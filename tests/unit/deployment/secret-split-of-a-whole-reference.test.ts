@@ -642,7 +642,7 @@ describe('a nested stack', () => {
       expect(row).toEqual(NOTHING);
       expect(shown.changes.get('Child')!.changeType).toBe('NO_CHANGE');
     }
-    expectNoPlaintext({ ...h, states: new Map() }, shown.printed);
+    expectNoPlaintext(h, shown.printed);
 
     await h.deploy(parent, APPROVED, child);
     expect(h.sent.length > 0).toBe(moves);

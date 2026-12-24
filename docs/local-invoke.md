@@ -166,6 +166,8 @@ roughly 50 MB.
 cdkd mounts the function's asset directory read-only at `/var/task`. It
 writes inline code to a temporary directory, at the path the function's
 `Handler` implies: `index.handler` becomes `index.js`.
+Inline code that loads `cfn-response` or `cfnresponse` gets that module too, as
+[a deployed function does](cli-deploy-custom-resources.md#inline-handlers-and-the-cfn-response-module).
 
 Two kinds of function are rejected:
 

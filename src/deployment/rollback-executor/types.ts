@@ -43,6 +43,13 @@ export interface CompletedOperation {
    */
   previousResourceType?: string | undefined;
   /**
+   * Top-level properties this update changed whose earlier value `previousState` holds as `***`.
+   * Written, empty included, whenever it holds one: absent means an older journal.
+   */
+  movedKeys?: string[] | undefined;
+  /** The nested stack ran only for its outputs, so its own journal may hold nothing for this run. */
+  nestedOutputsRead?: true | undefined;
+  /**
    * false = updated in place even if physicalId changed (SQS QueuePolicy, SNS TopicPolicy);
    * absent: a changed id means replacement.
    */
@@ -114,7 +121,15 @@ export interface FailedOperation {
    * is empty.
    */
   attemptedProperties?: Record<string, unknown> | undefined;
+  /** As on `CompletedOperation`. */
+  movedKeys?: string[] | undefined;
   updatePolicy?: Record<string, unknown> | undefined;
+}
+
+export interface HeldValue {
+  readonly value: unknown;
+  /** The deploy sent this value too, so it is what AWS holds now, not proven to be the earlier one. */
+  readonly sentNow: boolean;
 }
 
 export interface RollbackExecutorContext {
@@ -154,6 +169,8 @@ export interface RollbackExecutorContext {
   producerRegionsIncomplete?: boolean | undefined;
   nestedChildRevert?: boolean | undefined;
   nestedChildStack?: string | undefined;
+  /** Set only for the rollback of the running deploy: values its records hold as `***`. */
+  heldValuesFor?: ((logicalId: string) => ReadonlyMap<string, HeldValue> | undefined) | undefined;
   logOnlyNeedlesFor?: ((logicalId: string) => RecordedSecretValues | undefined) | undefined;
   maskStackSecretNames?:
     | ((own: ReadonlyArray<RecordedSecretValues | undefined>) => (text: string) => string)

@@ -452,6 +452,7 @@ describe('CDKD_CR_S3_ENDPOINT_URL off https:443 warns once (issue #5871)', () =>
       expect(warned[0]).toContain(`${CR_S3_ENDPOINT_ENV}=https://<host>`);
       expect(warned[0]).toContain('a certificate the Lambda runtime trusts');
       expect(warned[0]).toContain('Python cfnresponse handlers are unaffected');
+      expect(warned[0]).toContain('inline Node.js handlers that require the cfn-response module');
       // The origin only, never a path.
       expect(warned[0]).not.toContain('/pre');
     }

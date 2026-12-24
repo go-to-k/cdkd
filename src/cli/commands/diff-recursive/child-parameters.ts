@@ -28,6 +28,8 @@ import { collectRefTargets, isScalarList } from './parameters-conditions.js';
 import { rowValueTrusted } from './trust.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js';
+import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
+import { heldVersionSources, holdVersion } from '../../../deployment/same-content-versions.js';
 
 export function noEchoFedChildParameters(
   parentStackRow: { Properties?: Record<string, unknown> },
@@ -145,6 +147,15 @@ export async function resolveChildStackParameters(
     ...(producerLookup && { producerLookup }),
     ...(consumerAccount && { consumerAccount }),
   });
+  const rowId = Object.keys(parentTemplate.Resources ?? {}).find(
+    (id) => parentTemplate.Resources[id] === parentStackRow
+  );
+  const recorded: unknown =
+    rowId === undefined ? undefined : parentState.resources?.[rowId]?.properties?.['Parameters'];
+  const recordedParameters = (
+    recorded !== null && typeof recorded === 'object' ? recorded : {}
+  ) as Record<string, unknown>;
+  const versionSources = heldVersionSources(parentState.resources);
   const resolved: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(rawParams as Record<string, unknown>)) {
     if (trust === undefined || !rowValueTrusted(value, parentState, parentConditions, trust)) {
@@ -154,7 +165,7 @@ export async function resolveChildStackParameters(
     // there.
     const skippedSecretReferences = new Set<string>();
     try {
-      const resolvedValue = await resolver.resolve(value, {
+      const context: ResolverContext = {
         template: parentTemplate,
         resources: parentState.resources,
         secretNameNeedles: stateSecretNameNeedles(parentState.resources),
@@ -175,7 +186,14 @@ export async function resolveChildStackParameters(
         skippedSecretReferences,
         ...(inheritedStandIns && { secretStandInTokens: inheritedStandIns }),
         ...(attributeHealer && { attributeHealer }),
-      });
+      };
+      const resolvedValue = await holdVersion(
+        value,
+        await resolver.resolve(value, context),
+        recordedParameters[name],
+        versionSources,
+        (one) => resolver.resolve(one, context)
+      );
       if (resolvedValue === AWS_NO_VALUE) continue;
       const childValue = isScalarList(resolvedValue)
         ? resolvedValue.map((element) => String(element)).join(',')

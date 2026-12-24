@@ -19,6 +19,7 @@ import {
   recordFreshNoEchoValuesIn,
   recordLogOnlyValue,
 } from '../../secret-redaction.js';
+import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { composedOfTemplateText } from '../../secret-redaction/public-provenance.js';
 
@@ -39,7 +40,8 @@ export async function resolveBase64(
   // which must diff UPDATE.
   if (
     context.skipDynamicReferences === true &&
-    keepsSecretReferenceToken(resolvedValue) &&
+    (keepsSecretReferenceToken(resolvedValue) ||
+      (mentionsMask(resolvedValue) && !composedOfTemplateText(value))) &&
     !(
       context.recordedSecretValues !== undefined &&
       embedsFreshNoEchoValue(resolvedValue, context.recordedSecretValues)

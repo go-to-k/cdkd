@@ -1204,8 +1204,8 @@ expect_only_warm_throughput_drift() { # usage: expect_only_warm_throughput_drift
   row="$(sed -nE 's/^  ~ (VectorTable[A-Za-z0-9]* \(AWS::DynamoDB::GlobalTable\))$/\1/p' "${DRIFT_OUT}")"
   expected="⚠ ${heading}: drift detected on 1 resource
   ~ ${row}
-    - WarmThroughput: {\"ReadUnitsPerSecond\":13000}
-    + WarmThroughput: {\"ReadUnitsPerSecond\":14000}
+    - WarmThroughput.ReadUnitsPerSecond: 13000
+    + WarmThroughput.ReadUnitsPerSecond: 14000
     ! ${row}: WarmThroughput"
   # The whole output is compared, so any other row, notice or error fails.
   if [ -z "${row}" ] ||

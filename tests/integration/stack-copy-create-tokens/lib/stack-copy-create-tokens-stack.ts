@@ -4,6 +4,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as efs from 'aws-cdk-lib/aws-efs';
 import * as fsx from 'aws-cdk-lib/aws-fsx';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 /**
  * covers: AWS::EFS::FileSystem
@@ -13,13 +14,24 @@ export class StackCopyCreateTokensStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    const fs = new efs.CfnFileSystem(this, 'TokenScopeFs', {
-      encrypted: true,
-      performanceMode: 'generalPurpose',
-    });
-    fs.applyRemovalPolicy(
-      process.env.CDKD_TEST_RETAIN === 'true' ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY
-    );
+    if (process.env.CDKD_TEST_DROP_FS !== 'true') {
+      const fs = new efs.CfnFileSystem(this, 'TokenScopeFs', {
+        encrypted: true,
+        performanceMode: 'generalPurpose',
+      });
+      fs.applyRemovalPolicy(
+        process.env.CDKD_TEST_RETAIN === 'true'
+          ? cdk.RemovalPolicy.RETAIN
+          : cdk.RemovalPolicy.DESTROY
+      );
+      new cdk.CfnOutput(this, 'FileSystemId', { value: fs.ref });
+
+      if (process.env.CDKD_TEST_FAIL === 'true') {
+        // allow-mode-gated-drop: SQS refuses this queue, so the deploy fails after the file system.
+        const failing = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 9999999 });
+        failing.addDependency(fs);
+      }
+    }
 
     // Constant comment: both copies must send an identical OAI config.
     const oai = new cloudfront.CfnCloudFrontOriginAccessIdentity(this, 'TokenScopeOai', {
@@ -27,7 +39,6 @@ export class StackCopyCreateTokensStack extends cdk.Stack {
     });
     oai.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    new cdk.CfnOutput(this, 'FileSystemId', { value: fs.ref });
     new cdk.CfnOutput(this, 'OaiId', { value: oai.ref });
   }
 }

@@ -1264,6 +1264,13 @@
       ]
     },
     {
+      "name": "custom-resource-inline-response-module",
+      "annotated": true,
+      "scenarios": [
+        "custom-resource-async-poll"
+      ]
+    },
+    {
       "name": "custom-resource-masked-service-token",
       "annotated": true,
       "scenarios": [
@@ -1643,6 +1650,11 @@
     },
     {
       "name": "drift-unapplied-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "drift-unread-properties",
       "annotated": false,
       "scenarios": []
     },
@@ -3771,6 +3783,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-launch-template-version",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-leftover-settings",
       "annotated": true,
       "scenarios": [
@@ -4681,6 +4698,7 @@
       "description": "Custom Resource backed by Lambda + cfn-response via S3 pre-signed URL polling.",
       "fixtures": [
         "cloudfront-function-url",
+        "custom-resource-inline-response-module",
         "custom-resource-provider",
         "destroy-interrupt",
         "vpc-lambda-cr-race"
@@ -5537,6 +5555,7 @@
     "drift-sibling-recapture-subnet-ipv6",
     "drift-sns-sibling-subscription",
     "drift-unapplied-update",
+    "drift-unread-properties",
     "drift-verbatim-readback",
     "dynamodb-autoscaling",
     "dynamodb-fix-forward-orphan",
@@ -5797,6 +5816,7 @@
     "rollback-deferred-old-gone",
     "rollback-inplace-revert-order",
     "rollback-invalid-refusal",
+    "rollback-launch-template-version",
     "rollback-lost-copy-settle",
     "rollback-minted-id-survivor",
     "rollback-orphan-reader-keep",

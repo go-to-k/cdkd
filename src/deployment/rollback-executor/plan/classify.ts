@@ -1,4 +1,5 @@
-import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
+import { holdsMaskLeaf, mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
+import { maskedPropertyFingerprintsOf } from '../../masked-property-fingerprints.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import type { ResourceState } from '../../../types/state.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
@@ -276,6 +277,23 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
+/** Two masks compare equal whatever they stand for: the fingerprints tell a property that moved. */
+function maskHidesMove(
+  op: CompletedOperation,
+  previous: ResourceState,
+  current: ResourceState
+): boolean {
+  const before = maskedPropertyFingerprintsOf(previous);
+  const after = maskedPropertyFingerprintsOf(current);
+  const moved = op.movedKeys ?? [...before.keys()].filter((key) => after.has(key));
+  return moved.some(
+    (key) =>
+      holdsMaskLeaf(current.properties[key]) &&
+      // Without fingerprints nothing shows the property went back, so the replay decides.
+      (!before.has(key) || before.get(key) !== after.get(key))
+  );
+}
+
 export function classifyRollbackOp(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
@@ -353,7 +371,8 @@ export function classifyRollbackOp(
   if (
     op.previousState &&
     deepEqual(current.properties, op.previousState.properties) &&
-    unsettledPropertiesOf(current).size === 0
+    unsettledPropertiesOf(current).size === 0 &&
+    !maskHidesMove(op, op.previousState, current)
   ) {
     if (templatePoliciesDiffer(current, op.previousState)) return 'restore-policies';
     return 'skip-already-done';

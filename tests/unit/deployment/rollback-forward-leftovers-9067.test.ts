@@ -133,7 +133,12 @@ async function rollBack(arm: 'completed' | 'failed', world: World, options: Opti
       if (updates > 1 && options.marks !== undefined) context?.markUnsettled?.(options.marks);
       if (updates > 1 && options.refusesPutBack) throw new Error('InvalidRequest');
       if (updates > 1 && options.leavesUnsettled !== undefined) {
-        return { physicalId: id, wasReplaced: false, leftUnsettled: [options.leavesUnsettled] };
+        return {
+          physicalId: id,
+          wasReplaced: false,
+          leftUnsettled: [options.leavesUnsettled],
+          ...(options.answers && { attributes: options.answers }),
+        };
       }
       live = apply(live, desired);
       const attributes = options.attributes?.map((name) => [name, live[name]] as const);
@@ -210,6 +215,34 @@ const attributes = (idle: string, more: Bag[] = []) => [{ Key: 'idle', Value: id
 
 describe.each(['completed', 'failed'] as const)('the rollback of a %s update', (arm) => {
   const applied = arm === 'completed';
+  it.each<[string, string | undefined, string, string[] | undefined]>([
+    ['makes', undefined, '4', undefined],
+    ['makes without applying the setting', 'B', '4', []],
+    ['keeps', undefined, '3', ['1']],
+  ])('claims no earlier version for the one a put-back %s (#9140)', async (_name, leavesUnsettled, second, expected) => {
+    const { record, provider } = await rollBack(
+      arm,
+      { declared: { A: '1' }, before: { A: '1', B: 'old', LatestVersionNumber: '1' }, forward: { A: '2', B: 'new' } },
+      {
+        type: 'AWS::EC2::LaunchTemplate',
+        // Cloud Control answers the version among the properties.
+        current: { A: '2', B: 'new', LatestVersionNumber: '2' },
+        afterRevert: { LatestVersionNumber: '3' },
+        attributes: [],
+        answers: { LatestVersionNumber: second },
+        reverted: { attributes: { LatestVersionNumber: '3' } },
+        restored: { attributes: { LatestVersionNumber: '1' } },
+        ...(leavesUnsettled && { leavesUnsettled }),
+      }
+    );
+    expect(provider.update).toHaveBeenCalledTimes(applied ? 2 : 1);
+    const current = applied ? second : '3';
+    const earlier = applied ? expected : ['1'];
+    expect(record.attributes).toEqual({ LatestVersionNumber: current });
+    expect(vi.mocked(logger.warn).mock.calls.flat().join('\n')).not.toContain('LatestVersionNumber');
+    // An accepted change may have moved the baseline the setting comes from.
+    expect(record.sameContentVersions).toEqual(earlier && { LatestVersionNumber: { current, earlier } });
+  });
   it('keeps a tag only the failed deploy declared out of the baseline (#9094)', async () => {
     const tag = (Key: string) => ({ Key, Value: '1' });
     const before = { Tags: [tag('A')] };

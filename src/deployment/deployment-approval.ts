@@ -4,6 +4,7 @@ import {
   findDestructiveChanges,
   orphanedLogicalIds,
   pendingOldCopyDeletes,
+  type DestructiveChange,
   type OldCopiesKeptForConsumers,
 } from '../analyzer/destructive-changes.js';
 import {
@@ -26,6 +27,8 @@ import type { DeployEngineOptions } from './deploy-engine/options.js';
 import { enclosingDeadlineExpired, whileEnclosingDeadlinesPaused } from './resource-deadline.js';
 import { replaceResourceIdsFor } from './replace-resource-targets.js';
 import { markNonRetryable } from './retryable-errors.js';
+
+const REPLACEMENT_IMPACTS: ReadonlySet<string> = new Set(['WILL_REPLACE', 'MAY_REPLACE']);
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
@@ -59,8 +62,6 @@ export type UnaskedReplacements = Map<
   {
     /** The other such resources it reads. */
     reads: ReadonlySet<string>;
-    /** The question would have listed it as a possible replacement. */
-    listed: boolean;
     /** Properties whose replacement `--allow-change` approves. */
     allowedPaths: ReadonlySet<string>;
   }
@@ -82,8 +83,11 @@ export async function requireDeploymentApproval(args: {
   template: CloudFormationTemplate;
   recreateTargetIds?: Iterable<string> | undefined;
   secretMask?: (() => (text: string) => string) | undefined;
-  /** Called with the replacements left out of the question: each must be asked about if it comes. */
-  leaveForLater?: (unasked: UnaskedReplacements) => void;
+  /**
+   * Called with the replacements left out of the question, and the ids it or a rule approves as
+   * replaced: any other replacement must be asked about if it comes.
+   */
+  leaveForLater?: (unasked: UnaskedReplacements, listed: ReadonlySet<string>) => void;
   securityShown?:
     | ((
         compute: () => Promise<SecurityDiff>,
@@ -162,11 +166,31 @@ export async function requireDeploymentApproval(args: {
       if (asked.has(id) && !onlyRechecksListed) continue;
       unasked.set(id, {
         reads,
-        listed: onlyRechecksListed && asked.has(id),
         allowedPaths: new Set(ceilings(change).filter((path) => !openPaths.has(path))),
       });
     }
-    args.leaveForLater(unasked);
+    const replacedIds = (found: readonly DestructiveChange[]): string[] =>
+      found
+        .filter((c) => c.oldCopy !== true && REPLACEMENT_IMPACTS.has(c.impact))
+        .map((c) => c.logicalId);
+    const listed = new Set(replacedIds(destructiveChanges));
+    const wholeRule = new Set(
+      (filtered?.allowed ?? []).filter((a) => a.property === undefined).map((a) => a.logicalId)
+    );
+    // A property rule leaves an uncertain replacement open: another property may cause it instead.
+    const approvedByRule = replacedIds(
+      findDestructiveChanges(
+        args.stackName,
+        planned,
+        args.records,
+        args.template,
+        recreateTargets
+      ).filter((c) => c.impact === 'WILL_REPLACE' || wholeRule.has(c.logicalId))
+    ).filter((id) => !listed.has(id) && !rechecks.has(id));
+    args.leaveForLater(
+      unasked,
+      new Set([...(onlyRechecksListed ? [] : listed), ...approvedByRule])
+    );
     if (onlyRechecksListed) {
       if (allowedChanges !== undefined) args.reportAllowed?.(allowedChanges);
       return false;
@@ -332,31 +356,64 @@ export async function checkDestructivePlan(args: {
   await hook(args.stackName, destroying);
 }
 
+function withoutAllowedReplacements(
+  level: 'any-change' | 'destructive',
+  replaced: ResourceChange[],
+  args: Pick<
+    Parameters<typeof approveLateReplacement>[0],
+    'options' | 'stackName' | 'records' | 'template'
+  >
+): { open: ResourceChange[]; allowed: AllowedChange[] } {
+  const { allowChange } = args.options;
+  if (!allowChange?.appliesTo(level)) return { open: replaced, allowed: [] };
+  const { changes, allowed } = allowChange.filter({
+    stackName: args.stackName,
+    check: level,
+    changes: replaced,
+    records: args.records,
+    template: args.template,
+    recreateTargets: new Set(replaced.map((c) => c.logicalId)),
+    late: true,
+  });
+  const open = new Set(changes.map((c) => c.logicalId));
+  return { open: replaced.filter((c) => open.has(c.logicalId)), allowed };
+}
+
 export async function approveLateReplacement(args: {
-  options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
+  options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment' | 'allowChange'>;
   stackName: string;
   change: ResourceChange;
   alsoReplaced?: () => Promise<readonly ResourceChange[]>;
   records: Readonly<Record<string, ResourceState>>;
   template?: CloudFormationTemplate | undefined;
   onAsked?: () => void;
+  reportAllowed?: (message: string) => void;
+  /** Called with the ids the question names. */
+  noteOpen?: (logicalIds: string[]) => void;
 }): Promise<boolean> {
   const level = args.options.requireApproval ?? 'never';
   const approve = args.options.approveDeployment;
   if (level === 'never' || level === 'broadening' || approve === undefined) return true;
   if (enclosingDeadlineExpired()) return false;
   try {
-    const alsoReplaced = (await args.alsoReplaced?.()) ?? [];
+    const replaced = [args.change, ...((await args.alsoReplaced?.()) ?? [])];
+    const { open, allowed } = withoutAllowedReplacements(level, replaced, args);
+    if (allowed.length > 0) {
+      args.reportAllowed?.(formatAllowedChanges(allowed, `--require-approval=${level}`));
+    }
+    if (open.length === 0) return true;
+    args.noteOpen?.(open.map((c) => c.logicalId));
     const approved = await whileEnclosingDeadlinesPaused(() =>
       approve({
         stackName: args.stackName,
         level,
-        counts: { create: 0, update: 1 + alsoReplaced.length, delete: 0 },
+        counts: { create: 0, update: open.length, delete: 0 },
         destructiveChanges: findDestructiveChanges(
           args.stackName,
-          [args.change, ...alsoReplaced],
+          open,
           args.records,
-          args.template
+          args.template,
+          new Set(open.filter((c) => !c.propertyChanges?.length).map((c) => c.logicalId))
         ),
       })
     );

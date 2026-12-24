@@ -922,6 +922,34 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/deploy-engine/update/compare-record.ts#compareWithRecord#holdsMaskLeaf(currentProps[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit keeps the unmoved value in memory for a rollback of this run; nothing is written or sent',
+  },
+  'src/deployment/nested-output-reads.ts#maskedOutputsOf#holdsMaskLeaf(attributes[name])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit only runs the nested stack again for a reader this deploy sends; a public literal costs that run',
+  },
+  'src/deployment/nested-output-supply.ts#read#holdsMaskLeaf(record.attributes)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: an attribute named only at deploy; a hit REFUSES the reader (fails closed)',
+  },
+  'src/deployment/rollback-executor/plan/classify.ts#maskHidesMove#holdsMaskLeaf(current.properties[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: needs a moved key as well; a hit sends the operation to the replay, which refuses or restores it, instead of skipping it as already reverted',
+  },
+  'src/deployment/rollback-executor/replay-noecho.ts#movedKeyTest#holdsMaskLeaf(live.properties[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: asked only for a leaf the baseline holds masked, in a journal without `movedKeys`; a live side that is no mask is a value the deploy put there, so it only REFUSES (fails closed)',
+  },
+  'src/deployment/deploy-engine/rollback/adopt-orphans.ts#redactOperationsForJournal#holdsMaskLeaf(before)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit WRITES the names of the changed properties to the journal, never a value',
+  },
+  'src/deployment/deploy-engine/rollback/adopt-orphans.ts#redactOperationsForJournal#holdsMaskLeaf((before as Record<string, unknown>)[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit WRITES the name of a changed property to the journal, never a value',
+  },
   "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#valueMentionsDynamicReference(value)": {
     count: 1,
     why: "go-to-k/cdkd#8610: a hit EXCLUDES the key from the unapplied-write comparison (the capture names nothing, drift adds no change), so the key keeps its pre-#8610 treatment; it never unmasks or prints a value",
@@ -1146,6 +1174,30 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   'src/provisioning/providers/ssm-parameter/import.ts#importImpl#mentionsDynamicReference(declared)': {
     count: 1,
     why: "the import input's Value (the template's, or on the heal path the record's redacted properties): no provenance field arrives in the input",
+  },
+  "src/deployment/deploy-engine/update/repeated-secret-repair.ts#stampRepairedKeys#holdsMaskLeaf(record.properties[key])": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit stamps the template's fingerprint for a key just proven equal; it never unmasks",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#carriesSecretMask(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#valueMentionsDynamicReference(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#withoutRepeatedSecrets#mentionsMask(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit keeps a value read from AWS out of the record, so the next deploy reads it again",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#withoutRepeatedSecrets#valueMentionsDynamicReference(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit keeps a value read from AWS out of the record, so the next deploy reads it again",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#withRepeatedPropertiesMasked#holdsMaskLeaf(stored.value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the attribute that repeats the property; it never unmasks",
   },
 };
 

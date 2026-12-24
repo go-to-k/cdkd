@@ -27,6 +27,7 @@ import { resolveKeyUnit } from './params-conditions.js';
 import { nameIsNeverAResource, resolveRef } from './refs.js';
 import { resolvePseudoParameter } from './functions.js';
 import { resolveGetAtt } from './getatt.js';
+import { openPartReads, type PartReads } from './getatt/unresolved-reads.js';
 
 export function subPlaceholderWarning(
   _resolver: IntrinsicFunctionResolver,
@@ -133,6 +134,8 @@ export async function resolveSub(
     string,
     Pick<IntrinsicLeafResolution, 'input' | 'substitutions' | 'complete'>
   >;
+  const variableReads = new Map<string, PartReads>();
+  const partReads: Array<{ reads: PartReads; text: string }> = [];
   let listRefusal: IntrinsicResolutionRefusalError | undefined;
 
   const subTemplateKind = (value: unknown): string =>
@@ -169,10 +172,12 @@ export async function resolveSub(
           complete: resolved.complete,
         };
       } else {
+        const reads = openPartReads(resolver, context);
+        variableReads.set(key, reads);
         variables[key] =
           context.abandonedResolutions === undefined
-            ? await resolver.resolveValue(val, context)
-            : await resolveKeyUnit(resolver, key, val, context, context.abandonedResolutions);
+            ? await resolver.resolveValue(val, reads.context)
+            : await resolveKeyUnit(resolver, key, val, reads.context, context.abandonedResolutions);
         variableSources[key] = val;
         // CloudFormation validates every map value, whether or not the template uses it.
         listRefusal ??= subListRefusal(
@@ -233,6 +238,8 @@ export async function resolveSub(
 
     if (Object.hasOwn(variables, varNameStr)) {
       replacement = String(variables[varNameStr]);
+      const reads = variableReads.get(varNameStr);
+      if (reads !== undefined) partReads.push({ reads, text: replacement });
       twinReplacement = Object.hasOwn(variableTwins, varNameStr)
         ? variableTwins[varNameStr]
         : productLogTwin(resolver, variables[varNameStr], context);
@@ -283,7 +290,9 @@ export async function resolveSub(
           if (refError instanceof IntrinsicResolutionRefusalError) throw refError;
           if (fallback) {
             try {
-              const value = await resolveGetAtt(resolver, varNameStr, context);
+              const reads = openPartReads(resolver, context);
+              const value = await resolveGetAtt(resolver, varNameStr, reads.context);
+              partReads.push({ reads, text: String(value) });
               const refusal = subListRefusal(
                 resolver,
                 `the variable \${${varNameStr}}`,
@@ -374,6 +383,7 @@ export async function resolveSub(
     complete &&= substituted.complete;
   }
   if (listRefusal) throw listRefusal;
+  for (const { reads, text } of partReads) reads.settle(text, result);
   recordLeafResolution(resolver, context, source, {
     input,
     output: result,

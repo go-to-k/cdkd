@@ -6,6 +6,7 @@ import {
   ListTagsForResourceCommand,
   ResourceNotFoundException,
 } from '@aws-sdk/client-cloudwatch-logs';
+import { readResourcePolicy } from './resource-policy.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import {
   type ReadCurrentStateContext,
@@ -175,6 +176,20 @@ export async function readCurrentState(
       if (!isResourceNotFound(err) && !standardOnly(err)) throw err;
     }
     result['FieldIndexPolicies'] = fieldIndexPolicies;
+
+    if (found.arn) {
+      const arn = found.arn.replace(/:\*$/, '');
+      Object.assign(
+        result,
+        await readResourcePolicy(
+          this,
+          logicalId,
+          arn,
+          properties?.['ResourcePolicyDocument'],
+          context
+        )
+      );
+    }
 
     return result;
   } catch (err) {

@@ -33,6 +33,7 @@ import {
   type NestedShared,
   type NestedTemplate,
   type ParameterInput,
+  type RepeatedProperty,
   type Taint,
   type Walk,
 } from './input-walk.js';
@@ -387,19 +388,31 @@ export async function maskedInputWalk(
   templateValue: unknown,
   sources: MaskedInputSources,
   covered?: ReadonlySet<string>
-): Promise<{ fingerprint: string; form: unknown; proven: boolean } | undefined> {
+): Promise<
+  | {
+      fingerprint: string;
+      legacy?: string;
+      repeats: readonly RepeatedProperty[];
+      form: unknown;
+      proven: boolean;
+    }
+  | undefined
+> {
   let part: InputForm;
+  let legacy: InputForm | undefined;
+  const walk = (): Walk => newWalk(sources, undefined, covered);
+  const echoed: RepeatedProperty[] = [];
   try {
-    part = await inputForm(
-      templateValue,
-      covered === undefined ? newWalk(sources) : newWalk(sources, undefined, covered)
-    );
+    part = await inputForm(templateValue, { ...walk(), echoed });
+    if (echoed.length > 0) legacy = await inputForm(templateValue, walk());
   } catch (error) {
     if (error instanceof UnknownInput) return undefined;
     throw error;
   }
   return {
     fingerprint: inputFingerprintOf(part.form, templateValue),
+    ...(legacy !== undefined && { legacy: inputFingerprintOf(legacy.form, templateValue) }),
+    repeats: echoed,
     form: part.form,
     proven: covered !== undefined && isProven(part),
   };

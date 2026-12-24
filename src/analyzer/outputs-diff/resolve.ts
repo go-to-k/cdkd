@@ -30,6 +30,7 @@ import { safeStringify } from '../../utils/aws-failure-text.js';
 import { keepsSecretReferenceToken } from '../../deployment/intrinsic-resolver/context.js';
 import type { ResolvedTemplateOutputs } from './types.js';
 import { containsSecretDynamicReference, isUnresolvedValue, templateUsesSub } from './values.js';
+import { type HeldVersionSources, holdVersion } from '../../deployment/same-content-versions.js';
 
 /**
  * Must mirror the deploy's `resolveOutputs` (condition skip, Export.Name as second key, never
@@ -48,7 +49,8 @@ export async function resolveTemplateOutputs(
     noEchoNameSources?: NoEchoPositionSources;
     noEchoNameParametersAnyVerdict?: ReadonlySet<string>;
     noEchoAttributeIsNoEcho?: (logicalId: string, attribute: string) => boolean;
-  }
+  },
+  versionSources?: HeldVersionSources
 ): Promise<ResolvedTemplateOutputs> {
   const resolveValue = outputsPass?.resolveInto(outputsPass.secrets) ?? resolveFn;
   const exporting: Array<{
@@ -221,7 +223,13 @@ export async function resolveTemplateOutputs(
     try {
       // Resolve a clone: the template is shared, and no resolved value (maybe a secret) may stay
       // reachable from it.
-      value = await resolveValue(structuredClone(output.Value));
+      value = await holdVersion(
+        output.Value,
+        await resolveValue(structuredClone(output.Value)),
+        storedOutputs?.[outputKey],
+        versionSources,
+        resolveValue
+      );
     } catch (error) {
       logger.debug(
         `Diff could not resolve output ${stripForDisplay(outputKey)}: ${stripForDisplay(safeStringify(error))}`

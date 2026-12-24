@@ -70,7 +70,13 @@ import {
   redactionRewrittenPaths,
   readsProducerReplacedThisRun,
 } from './helpers.js';
+import { readsNestedOutput, readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
+import {
+  holdReplayValues,
+  readsRepeatedSecret,
+  repairRepeatedSecretReads,
+} from './repeated-secret-repair.js';
 import { settleSplitPieces } from './settle-split-pieces.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
@@ -95,6 +101,7 @@ export async function compareWithRecord(
     noEchoSources,
     parameterCoordinates,
     attributeCoordinates,
+    embeddedCoordinates,
     staleCoordinates,
     comparisonCoordinates,
     movedMasked,
@@ -236,6 +243,18 @@ export async function compareWithRecord(
       }
     }
   }
+  const repeatedRepairs = repairRepeatedSecretReads({
+    record: currentResource,
+    bags: new Set(repairable),
+    templateProps: desiredProps,
+    resolvedProps,
+    desired: desiredForSkipCheck,
+    secrets: updateSecrets,
+    inputFingerprints: engine.secretsRun.perResourceInputFingerprints.get(logicalId),
+    repairKey,
+    hold: (key, value) =>
+      holdReplayValues(engine.secretsRun.replayHeldValues, logicalId, key, value, false),
+  });
   const literalRewrites = secretRerenderPairs(updateSecrets);
   if (literalRewrites.length > 0) {
     for (const bag of new Set(repairable)) {
@@ -364,7 +383,7 @@ export async function compareWithRecord(
   };
   const otherFreshAt = (key: string): FreshNoEchoLeaf[] => {
     const leaves = freshNoEchoLeafPositions(resolvedProps[key], updateSecrets, 'other');
-    for (const leaf of positionalLeavesAt(attributeCoordinates, key)) {
+    for (const leaf of positionalLeavesAt([...attributeCoordinates, ...embeddedCoordinates], key)) {
       if (!leaves.some((known) => keyOrderFreeJson(known.path) === keyOrderFreeJson(leaf.path))) {
         leaves.push(leaf);
       }
@@ -426,9 +445,6 @@ export async function compareWithRecord(
         : safeMsg`${logicalId}.${key} is a create-only property, and the value at its NoEcho position changed since the last deploy: ${logicalId} is replaced.`
     );
   };
-  const suppliesFreshMaskOnlyValue =
-    pendingParameterLeaves.size > 0 ||
-    Object.keys(resolvedProps).some((key) => otherFreshAt(key).length > 0);
   // If a producer was replaced this run, an equal `{{resolve:}}` form can hide a value AWS lacks:
   // send the resource, never skip.
   const rewrittenPaths = readsProducerReplacedThisRun(engine, template, logicalId, stateResources)
@@ -458,12 +474,50 @@ export async function compareWithRecord(
     movedMasked.size === 0 &&
     rewrittenPaths.size === 0 &&
     keyOrderFreeJson(desiredForSkipCheckAsWritten) === keyOrderFreeJson(currentPropsAsWritten);
+  // The value is known in this run only because an unchanged child ran: it is what was sent before.
+  const suppliesFreshMaskOnlyValue =
+    pendingParameterLeaves.size > 0 ||
+    Object.keys(resolvedProps).some(
+      (key) =>
+        otherFreshAt(key).length > 0 &&
+        !(
+          recordMatchesDesired &&
+          readsOnlyUnchangedChildren(
+            desiredProps[key],
+            engine.secretsRun.unchangedChildRuns,
+            engine.replacementRun.plan
+          )
+        )
+    );
   const unsettledNames = unsettledPropertiesOf(currentResource);
   const movedAsWritten = (key: string): boolean =>
     movedMasked.has(key) ||
     rewrittenPaths.has(key) ||
     keyOrderFreeJson(desiredForSkipCheckAsWritten[key]) !==
       keyOrderFreeJson(currentPropsAsWritten[key]);
+  for (const key of Object.keys(currentProps)) {
+    if (!holdsMaskLeaf(currentProps[key]) || repeatedRepairs.has(key) || movedAsWritten(key))
+      continue;
+    const source = desiredProps[key];
+    if (
+      change.nestedOutputsRead !== true &&
+      !readsRepeatedSecret(source, updateSecrets) &&
+      !readsNestedOutput(source, stateResources)
+    ) {
+      continue;
+    }
+    holdReplayValues(engine.secretsRun.replayHeldValues, logicalId, key, resolvedProps[key], true);
+  }
+  const heldNow = engine.secretsRun.replayHeldValues.get(logicalId);
+  engine.secretsRun.movedKeys.set(
+    logicalId,
+    Object.keys(currentProps).filter(
+      (key) =>
+        movedAsWritten(key) ||
+        (repeatedRepairs.has(key) &&
+          keyOrderFreeJson(heldNow?.get(key)?.value) !== keyOrderFreeJson(resolvedProps[key]))
+    )
+  );
   const applyAttributeOnlyUpdate = (
     attributeChanges: NonNullable<typeof change.attributeChanges>
   ): void => {
@@ -572,6 +626,7 @@ export async function compareWithRecord(
     suppliesFreshMaskOnlyValue,
     provenanceUnchanged,
     recordMatchesDesired,
+    repairedRepeats: repeatedRepairs.size > 0,
     unsettledNames,
     movedAsWritten,
     applyAttributeOnlyUpdate,

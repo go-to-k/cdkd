@@ -11,9 +11,10 @@ import {
 } from '../consumer-held-superseded.js';
 import { supersededResourcesOf } from '../../superseded-resources.js';
 import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
-import { redactOutputs } from '../masking.js';
+import { redactOutputs, rememberRecoverableMaskedOutputs } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
+import { forgetSettledCreates, sdkProviders } from '../../../provisioning/create-token-holders.js';
 import {
   supersededJournalSegmentsField,
   supersededJournalStampPending,
@@ -94,20 +95,26 @@ export async function deployWithoutChanges(
   // `Fn::ImportValue` fails.
   let persistedOutputs: Record<string, unknown> = currentState.outputs ?? {};
   if (!engine.options.dryRun) {
-    const resolvedOutputs = redactOutputs(
-      engine.maskingDeps(),
-      await withSharedDrainBudget(() =>
-        resolveOutputs(
-          engine.outputsRun,
-          engine.outputsDeps(),
-          effectiveTemplate,
-          currentState.resources,
-          stackName,
-          outputsDigestSource,
-          parameterValues,
-          conditions
-        )
+    const outputsBeforeRedaction = await withSharedDrainBudget(() =>
+      resolveOutputs(
+        engine.outputsRun,
+        engine.outputsDeps(),
+        effectiveTemplate,
+        currentState.resources,
+        stackName,
+        outputsDigestSource,
+        parameterValues,
+        conditions,
+        currentState.outputs
       )
+    );
+    const resolvedOutputs = redactOutputs(engine.maskingDeps(), outputsBeforeRedaction);
+    rememberRecoverableMaskedOutputs(
+      engine.maskingDeps(),
+      stackName,
+      outputsBeforeRedaction,
+      resolvedOutputs,
+      engine.outputsRun.maskReadOutputs
     );
     // Drain BEFORE deciding the outputs bag: a secret recorded during this await must be seen by
     // the save-time check.
@@ -410,17 +417,20 @@ export async function deployWithoutChanges(
   // removed from the template).
   if (!engine.options.dryRun)
     await warnOfUnrecordedCreates(engine, currentState.resources, () => false);
-  const journaledOrphansLeft = engine.options.dryRun
-    ? 0
-    : await settleJournalAfterSuccess(
-        engine.rollbackDeps(),
-        stackName,
-        [],
-        currentState,
-        currentState.resources,
-        currentEtag === undefined,
-        effectiveTemplate
-      );
+  const [journaledOrphansLeft] = engine.options.dryRun
+    ? [0]
+    : await Promise.all([
+        settleJournalAfterSuccess(
+          engine.rollbackDeps(),
+          stackName,
+          [],
+          currentState,
+          currentState.resources,
+          currentEtag === undefined,
+          effectiveTemplate
+        ),
+        forgetSettledCreates(currentState, sdkProviders(engine.providerRegistry)),
+      ]);
   clock.lap('no-change path');
 
   return {

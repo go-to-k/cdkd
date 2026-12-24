@@ -1,5 +1,6 @@
 import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
 import { derivedSecretTextOf } from '../secret-redaction/consumed-references.js';
+import { derivedSecretCoordinatesOf } from '../secret-redaction/derived-secret-leaves.js';
 import {
   MIN_NEEDLE_LENGTH,
   containsCarriedSubFloorText,
@@ -19,7 +20,7 @@ import {
   splitInputFingerprint,
   templateCarriesNeedle,
 } from './core.js';
-import { isPlainObject, type MaskedInputSources } from './input-walk.js';
+import { isPlainObject, type MaskedInputSources, type RepeatedProperty } from './input-walk.js';
 import {
   everyOtherInputConcrete,
   everyOtherInputProven,
@@ -30,6 +31,10 @@ export type InputFingerprinter = (key: string) => Promise<string | undefined>;
 
 export type BindingFingerprinter = InputFingerprinter & {
   binding(key: string): Promise<string | undefined>;
+  /** The fingerprint an older cdkd stamped, where today's takes in more. */
+  legacy(key: string): Promise<string | undefined>;
+  /** The producer properties `legacy` does not cover. */
+  repeats(key: string): Promise<readonly RepeatedProperty[]>;
   form(key: string): Promise<unknown>;
   concrete(key: string): Promise<boolean>;
   passedSecretBinding(
@@ -60,7 +65,7 @@ export function inputFingerprinter(
   sources: MaskedInputSources,
   coveredFor?: (key: string) => ReadonlySet<string> | undefined
 ): BindingFingerprinter {
-  type Walked = Promise<{ fingerprint: string; form: unknown; proven: boolean } | undefined>;
+  type Walked = ReturnType<typeof maskedInputWalk>;
   const memo = new Map<string, Walked>();
   const walk = (key: string) => {
     let pending = memo.get(key);
@@ -103,6 +108,8 @@ export function inputFingerprinter(
   const fingerprinter = async (key: string) => (await walk(key))?.fingerprint;
   return Object.assign(fingerprinter, {
     form: async (key: string) => (await walk(key))?.form,
+    legacy: async (key: string) => (await walk(key))?.legacy,
+    repeats: async (key: string) => (await walk(key))?.repeats ?? [],
     binding: async (key: string) => {
       const walked = await walk(key);
       return walked?.proven === true ? walked.fingerprint : undefined;
@@ -181,6 +188,23 @@ export function possiblyMaskedKeys(
       (needle) => text.includes(needle) || text.includes(JSON.stringify(needle).slice(1, -1))
     );
   });
+}
+
+/** The keys the save may mask: by their value, or by the position of a piece of a secret. */
+export function maskableKeysOf(
+  templateProps: Record<string, unknown>,
+  resolvedProps: Record<string, unknown>,
+  secrets: RecordedSecretValues | undefined,
+  corpora: ReadonlyArray<RecordedSecretValues | undefined>
+): string[] {
+  const placed =
+    secrets === undefined ? [] : derivedSecretCoordinatesOf(templateProps, resolvedProps, secrets);
+  return [
+    ...new Set([
+      ...possiblyMaskedKeys(resolvedProps, corpora),
+      ...placed.map((coordinate) => String(coordinate[0])),
+    ]),
+  ];
 }
 
 export async function maskedInputFingerprintsFor(
@@ -304,7 +328,12 @@ export async function movedMaskedProperties(
   },
   templateProps: Record<string, unknown>,
   fingerprinter?: InputFingerprinter,
-  onRebaseline?: (key: string, fingerprint: string) => void,
+  onRebaseline?: (
+    key: string,
+    fingerprint: string,
+    /** Set where an older stamp says nothing about these producer properties. */
+    unseen?: readonly RepeatedProperty[]
+  ) => void,
   onUnverified?: (key: string, verdict: UnverifiedPassedSecret | 'none') => void
 ): Promise<string[]> {
   const recorded = maskedPropertyFingerprintsOf(record);
@@ -313,6 +342,14 @@ export async function movedMaskedProperties(
   if (properties === null || typeof properties !== 'object') return [];
   const inputs = maskedPropertyInputFingerprintsOf(record);
   const moved: string[] = [];
+  const inputsDiffer = async (key: string, now: string, bound: string): Promise<boolean> => {
+    const was = splitInputFingerprint(bound).input;
+    if (splitInputFingerprint(now).input === was) return false;
+    const legacy = await (fingerprinter as Partial<BindingFingerprinter>).legacy?.(key);
+    if (legacy === undefined || splitInputFingerprint(legacy).input !== was) return true;
+    onRebaseline?.(key, now, await (fingerprinter as Partial<BindingFingerprinter>).repeats?.(key));
+    return false;
+  };
   for (const [key, fingerprint] of recorded) {
     if (!Object.hasOwn(templateProps, key) || !Object.hasOwn(properties, key)) continue;
     if (!holdsMaskLeaf((properties as Record<string, unknown>)[key])) continue;
@@ -329,11 +366,7 @@ export async function movedMaskedProperties(
     const bound = inputs.get(key);
     if (passed === 'none') {
       const now = await fingerprinter(key);
-      if (
-        bound !== undefined &&
-        now !== undefined &&
-        splitInputFingerprint(now).input !== splitInputFingerprint(bound).input
-      ) {
+      if (bound !== undefined && now !== undefined && (await inputsDiffer(key, now, bound))) {
         moved.push(key);
       } else {
         onUnverified?.(key, 'none');
@@ -346,10 +379,7 @@ export async function movedMaskedProperties(
       if (now !== undefined && bound === undefined) {
         onRebaseline?.(key, now);
         onUnverified?.(key, passed);
-      } else if (
-        now === undefined ||
-        splitInputFingerprint(now).input !== splitInputFingerprint(bound!).input
-      ) {
+      } else if (now === undefined || (await inputsDiffer(key, now, bound!))) {
         moved.push(key);
       } else {
         onUnverified?.(key, passed);
@@ -360,7 +390,7 @@ export async function movedMaskedProperties(
     const now = await fingerprinter(key);
     if (now === undefined) continue;
     if (bound !== undefined) {
-      if (splitInputFingerprint(now).input !== splitInputFingerprint(bound).input) moved.push(key);
+      if (await inputsDiffer(key, now, bound)) moved.push(key);
     } else {
       onRebaseline!(key, now);
     }
@@ -498,6 +528,39 @@ export function withMaskedPropertyFingerprints(
     ...(fingerprints !== undefined && { maskedPropertyFingerprints: fingerprints }),
     ...(inputs !== undefined && { maskedPropertyInputFingerprints: inputs }),
     ...(references !== undefined && { maskedPropertyReferenceFingerprints: references }),
+  };
+}
+
+/** Matches no template text, so the next deploy sends the property. */
+const UNPROVEN_FINGERPRINT = `${FINGERPRINT_PREFIX}unproven`;
+
+/**
+ * A failed update keeps the bag AWS still holds. Masking a value it held in the clear would make
+ * the retry compare equal and leave the old value in place.
+ */
+export function withUnprovenMasks(
+  stored: ResourceState,
+  held: unknown,
+  attempted: Readonly<Record<string, unknown>> | undefined
+): ResourceState {
+  if (!isPlainObject(held) || !isPlainObject(stored.properties)) return stored;
+  const known = isPlainObject(stored.maskedPropertyFingerprints)
+    ? stored.maskedPropertyFingerprints
+    : {};
+  const unproven = Object.entries(stored.properties).filter(
+    ([key, value]) =>
+      holdsMaskLeaf(value) &&
+      Object.hasOwn(held, key) &&
+      !holdsMaskLeaf(held[key]) &&
+      canonicalJson(held[key]) !== canonicalJson(attempted?.[key])
+  );
+  if (unproven.length === 0) return stored;
+  return {
+    ...stored,
+    maskedPropertyFingerprints: {
+      ...known,
+      ...Object.fromEntries(unproven.map(([key]) => [key, UNPROVEN_FINGERPRINT])),
+    },
   };
 }
 

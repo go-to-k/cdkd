@@ -2,6 +2,7 @@ import {
   addDerivedSecretText,
   derivedSecretTextOf,
   hasSecretStamps,
+  secretEchoOf,
   secretReferencesConsumedBy,
 } from './consumed-references.js';
 import { dynamicReferenceSpans, dynamicReferenceTokens } from './redact-path/reference-tokens.js';
@@ -9,6 +10,7 @@ import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './p
 import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
 import { readsNoEchoSource } from './noecho-leaves.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
+import { selectedIndex } from './repeated-property.js';
 
 /**
  * Secret-derived text is found by provenance (resolver stamps), never by value: a transformed
@@ -41,10 +43,25 @@ function intrinsicKeyOf(value: object): string | undefined {
   return dispatchedIntrinsicKeyOf(value);
 }
 
+/** A call around the read is marked too, but holds it only where it selects that element. */
+function readsMaskedEcho(node: unknown, secrets: RecordedSecretValues): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some((item) => readsMaskedEcho(item, secrets));
+  const echo = secretEchoOf(secrets, node);
+  if (echo?.direct === true && echo.masked && echo.repeats) return true;
+  const args = (node as Record<string, unknown>)['Fn::Select'];
+  const at = Array.isArray(args) ? selectedIndex(args) : undefined;
+  if (at !== undefined) return readsMaskedEcho((args as unknown[][])[1]![at], secrets);
+  return Object.values(node).some((child) => readsMaskedEcho(child, secrets));
+}
+
 export function derivesTransformedSecret(source: unknown, secrets: RecordedSecretValues): boolean {
   if (!hasSecretStamps(secrets)) return false;
   if (source === null || typeof source !== 'object' || Array.isArray(source)) return false;
   if (intrinsicKeyOf(source) === undefined) return false;
+  if (secretEchoOf(secrets, source)?.masked === true && readsMaskedEcho(source, secrets)) {
+    return true;
+  }
   const seen = new Set<object>();
   const walk = (node: unknown): boolean => {
     if (node === null || typeof node !== 'object' || seen.has(node)) return false;
@@ -55,7 +72,8 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
       key !== undefined &&
       Object.hasOwn(SECRET_OPERAND_ROLES, key) &&
       SECRET_OPERAND_ROLES[key] === 'transforms' &&
-      secretReferencesConsumedBy(secrets, node).size > 0
+      (secretReferencesConsumedBy(secrets, node).size > 0 ||
+        secretEchoOf(secrets, node) !== undefined)
     ) {
       return true;
     }
@@ -107,7 +125,15 @@ export function recordDerivedSecretText(
   const noEchoNames = new Set(noEcho.keys());
   const readsNoEcho = (n: object): boolean =>
     noEchoNames.size > 0 && readsNoEchoSource(n, { parameters: noEchoNames });
-  if (secretReferencesConsumedBy(secrets, node).size === 0 && !readsNoEcho(node)) return;
+  const echo = secretEchoOf(secrets, node);
+  const echoed = [...(echo?.derived ?? []), ...(echo?.whole ?? [])];
+  if (
+    echoed.length === 0 &&
+    secretReferencesConsumedBy(secrets, node).size === 0 &&
+    !readsNoEcho(node)
+  ) {
+    return;
+  }
   if (!secretTextWalk(secrets, noEchoNames, undefined).derived(node)) return;
   const plaintexts: Array<string | undefined> = [];
   const walkStamps = (n: unknown): void => {
@@ -122,6 +148,9 @@ export function recordDerivedSecretText(
   const encodes = containsIntrinsic(node, 'Fn::Base64');
   const carriesSecretText = (leaf: string): boolean =>
     encodes ||
+    echoed.some(
+      (text) => text.includes(leaf) || leaf.includes(text) || sharesFloorRun(leaf, text)
+    ) ||
     plaintexts.some(
       (plaintext) =>
         plaintext === undefined || plaintext.includes(leaf) || sharesFloorRun(leaf, plaintext)
@@ -388,6 +417,8 @@ function secretTextWalk(
     const record = n as Record<string, unknown>;
     if (key === undefined) return Object.values(record).some((m) => walk(m, owner, mode));
     const args = record[key];
+    const echo = secrets === undefined ? undefined : secretEchoOf(secrets, n);
+    if (echo?.direct === true && (echo.masked || (mode === 'carries' && tokens))) return true;
     if (
       mode === 'carries' &&
       (key === 'Fn::Join' || key === 'Fn::Sub') &&

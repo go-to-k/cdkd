@@ -17,6 +17,7 @@ import {
   canonicalJson,
   maskedPropertyFingerprint,
   splitInputFingerprint,
+  unprovenInputFingerprint,
 } from '../../deployment/masked-property-fingerprints/core.js';
 import {
   isUnverifiedPassedSecret,
@@ -37,8 +38,11 @@ import {
   publicReferencesMoved,
   type PublicReferenceOf,
 } from '../../deployment/masked-property-fingerprints/public-references.js';
-import type { MaskedInputSources } from '../../deployment/masked-property-fingerprints/input-walk.js';
-import type { ResourceState } from '../../types/state.js';
+import type {
+  MaskedInputSources,
+  RepeatedProperty,
+} from '../../deployment/masked-property-fingerprints/input-walk.js';
+import type { ResourceChange, ResourceState } from '../../types/state.js';
 import type { MemberResolution } from './compare.js';
 
 /**
@@ -54,6 +58,7 @@ export async function maskUnmovedRedactionMasks(
     | (InputFingerprinter & {
         concrete?: (key: string) => Promise<boolean>;
         form?: (key: string) => Promise<unknown>;
+        legacy?: (key: string) => Promise<string | undefined>;
       })
     | undefined,
   publicReferences?: PublicReferenceOf,
@@ -90,7 +95,12 @@ export async function maskUnmovedRedactionMasks(
       now = undefined;
     }
     const comparable = bound !== undefined && now !== undefined;
-    if (comparable && splitInputFingerprint(now!).input !== splitInputFingerprint(bound!).input) {
+    if (
+      comparable &&
+      !sameInputs(now, bound) &&
+      // An older cdkd stamped the form without the producer's expression.
+      !sameInputs(await fingerprinter.legacy?.(key).catch(() => undefined), bound)
+    ) {
       continue;
     }
     if (
@@ -144,6 +154,44 @@ export async function maskUnmovedRedactionMasks(
   return out ?? desired;
 }
 
+function sameInputs(now: string | undefined, bound: string | undefined): boolean {
+  if (now === undefined || bound === undefined) return false;
+  return splitInputFingerprint(now).input === splitInputFingerprint(bound).input;
+}
+
+export interface UnseenMove {
+  logicalId: string;
+  key: string;
+  fingerprint: string;
+  unseen: readonly RepeatedProperty[];
+}
+
+/**
+ * A stamp from an older cdkd does not show that a producer moved. Where this run changes one, mark
+ * the stamp unproven instead of renewing it: a run that stops before the reader leaves it to the
+ * next one.
+ */
+export function refuseUnseenRebaselines(
+  changes: ReadonlyMap<string, ResourceChange>,
+  moves: readonly UnseenMove[],
+  rebaselined: Map<string, Record<string, string>> | undefined
+): void {
+  for (const { logicalId, key, fingerprint, unseen } of moves) {
+    const moved = unseen.some(({ logicalId: producer, property }) => {
+      const change = changes.get(producer);
+      if (change === undefined || change.changeType === 'NO_CHANGE') return false;
+      const changed = change.propertyChanges;
+      return (
+        change.changeType !== 'UPDATE' ||
+        changed === undefined ||
+        changed.some(({ path }) => path === property || path === 'Type')
+      );
+    });
+    const stamps = rebaselined?.get(logicalId);
+    if (moved && stamps !== undefined) stamps[key] = unprovenInputFingerprint(fingerprint);
+  }
+}
+
 export interface MaskedDiffInputs {
   sources?: MaskedInputSources | undefined;
   rebaselined?: Map<string, Record<string, string>>;
@@ -186,7 +234,7 @@ export async function settleSecretPieces(
     if (bound === undefined || fingerprinter?.form === undefined) continue;
     const now = await fingerprinter(key).catch(() => undefined);
     if (now === undefined) continue;
-    if (splitInputFingerprint(now).input !== splitInputFingerprint(bound).input) continue;
+    if (!sameInputs(now, bound)) continue;
     const form = await fingerprinter.form(key);
     if (settle(form, 'form')) continue;
     if (

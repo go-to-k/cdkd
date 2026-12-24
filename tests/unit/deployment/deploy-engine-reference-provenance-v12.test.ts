@@ -853,6 +853,10 @@ describe('ProvenanceCapture is rebuilt per deploy on a reused engine', () => {
   });
 });
 
+/** Every message of the failure and its causes. */
+const messagesOf = (error: unknown): string =>
+  error instanceof Error ? `${error.message}\n${messagesOf(error.cause)}` : '';
+
 describe('a recorded reference re-resolved at its recorded version (go-to-k/cdkd#4847)', () => {
   /** The same state without any v12 field: what today's path reads. */
   const withoutProvenance = (state: StackState | undefined): StackState => {
@@ -928,7 +932,7 @@ describe('a recorded reference re-resolved at its recorded version (go-to-k/cdkd
     });
   });
 
-  it("CONTROL: the same rotation with no field takes today's path (served as recorded, with the warning)", async () => {
+  it("CONTROL: the same rotation with no field is refused, not sent the text of the reference", async () => {
     const first = await deploy({ state: undefined, readerSpellsSecret: false });
     secret.queue = 'sdin-q-2';
     secret.version = V2;
@@ -938,7 +942,8 @@ describe('a recorded reference re-resolved at its recorded version (go-to-k/cdkd
       readerSpellsSecret: false,
       readerDescription: 'b',
     });
-    expect(run.sent['Reader']?.['Value']).toBe(RECORDED_ARN);
+    expect(run.sent['Reader']).toBeUndefined();
+    expect(messagesOf(run.thrown)).toContain('cdkd does not send the text of the reference to AWS');
     expect(log.warn.some((w) => w.includes('as recorded'))).toBe(true);
   });
 });

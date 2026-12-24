@@ -1,3 +1,5 @@
+import { nestedInputsUnchanged, runsForOutputsOnly } from '../nested-output-reads.js';
+import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { rollingSignalsFor, warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -24,6 +26,7 @@ import { isPinnedToCcApi, preparePropertiesForCcApi } from './routing.js';
 import { extractTemplateAttributes, propertiesToRecord } from './record-shape.js';
 import {
   stillUnsettledFields,
+  unsettledReplacedField,
   unsettledItemsOf,
   unsettledPropertiesOf,
   leftUnsettledItemsOf,
@@ -49,7 +52,11 @@ import {
   withoutInjectedRemovals,
 } from '../../provisioning/update-removal.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
-import { type ResourceState, hasUnverifiableParameterRefusal } from '../../types/state.js';
+import {
+  type ResourceChange,
+  type ResourceState,
+  hasUnverifiableParameterRefusal,
+} from '../../types/state.js';
 import { customResourceStackIdField } from '../../provisioning/custom-resource-stack-id.js';
 import { recordedTypedPayloadLeavesOf } from '../../provisioning/custom-resource-payload-types.js';
 import { customResourcePayloadLeaves } from './custom-resource-payload-leaves.js';
@@ -88,10 +95,12 @@ import {
 } from './update-in-place/update-failure-remedy.js';
 import { writeOnlySecretsForUpdate } from './update-in-place/write-only-secret-skip.js';
 import { baselinePendingField } from '../observed-capture-missed.js';
+import { takeCurrentVersions, versionsAfterUpdate } from '../same-content-versions.js';
 
 export async function updateInPlace(
   engine: DeployEngine,
   {
+    change,
     changedProperties,
     noEchoOnlyChangedProperties,
     conditions,
@@ -116,6 +125,7 @@ export async function updateInPlace(
     reattach,
     askBeforeUpdateReplaces,
   }: {
+    change: ResourceChange;
     changedProperties: ReadonlySet<string>;
     noEchoOnlyChangedProperties?: ReadonlySet<string>;
     conditions: Record<string, boolean> | undefined;
@@ -138,7 +148,7 @@ export async function updateInPlace(
     updateReplacePolicy: 'Delete' | 'Retain' | 'Snapshot' | undefined;
     updateSecrets: RecordedSecretValues;
     reattach?: boolean;
-    askBeforeUpdateReplaces?: () => Promise<void>;
+    askBeforeUpdateReplaces?: (nothingSent: boolean) => Promise<void>;
   }
 ): Promise<ResourceOutcomeSignal | void> {
   // A Cloud Control record stays there unless the routing decision sets sdkMigration; an SDK
@@ -187,8 +197,8 @@ export async function updateInPlace(
           )
         )
       : resolvedProps;
-  const clearForReplacement = async () => {
-    await askBeforeUpdateReplaces?.();
+  const clearForReplacement = async (nothingSent: boolean) => {
+    await askBeforeUpdateReplaces?.(nothingSent);
     return clearExportsForReplacement(engine, {
       stackName,
       logicalId,
@@ -349,7 +359,7 @@ export async function updateInPlace(
               maskSecrets: createSecretMasker(updateSecrets),
               maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
               expectedRegion: engine.stackRegion,
-              beforeReplace: async () => void (await clearForReplacement()),
+              beforeReplace: async () => void (await clearForReplacement(true)),
               recordedAttributes: currentResource.attributes,
               recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
               ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
@@ -381,6 +391,11 @@ export async function updateInPlace(
       undefined,
       updateProvider
     );
+    const childChangedNothing =
+      getCurrentNestedStackContext()?.childUnaddressed?.last?.changedNothing === true;
+    if (childChangedNothing && nestedInputsUnchanged(change, currentResource)) {
+      engine.secretsRun.unchangedChildRuns.add(logicalId);
+    }
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);
     attemptMarks = engine.unsettledItemMarks.get(logicalId);
@@ -436,7 +451,8 @@ export async function updateInPlace(
       );
     }
     if (ccUnsupported || replaceOptIn) {
-      const exportClearance = await clearForReplacement();
+      // A provider's typed refusal can follow a write it already made.
+      const exportClearance = await clearForReplacement(ccUnsupported);
       const fallbackStackInstanceId = getCurrentStackInstanceId();
       const fallbackGeneration =
         fallbackStackInstanceId === undefined
@@ -445,6 +461,7 @@ export async function updateInPlace(
       if (fallbackGeneration !== undefined) {
         engine.replacementRun.attemptedNameGeneration.set(logicalId, fallbackGeneration);
       }
+      takeCurrentVersions(resolvedProps);
       const replaceFallback = () =>
         replaceFallbackFor(engine, {
           exportClearance,
@@ -642,6 +659,12 @@ export async function updateInPlace(
       currentResource
     ),
     ...(carriedAttributes && { attributes: carriedAttributes }),
+    ...(!result.wasReplaced &&
+      versionsAfterUpdate(
+        { physicalId: result.physicalId, resourceType, attributes: carriedAttributes ?? {} },
+        currentResource,
+        resolvedProps
+      )),
     ...secretNamedAttributesField(
       result,
       result.attributes === undefined && !result.wasReplaced ? currentResource : undefined
@@ -669,6 +692,7 @@ export async function updateInPlace(
         recordedUnsettled,
         new Map<string, Iterable<string>>([...heldItems, ...leftUnsettledItemsOf(result)])
       ),
+      ...unsettledReplacedField(recordedUnsettled, result, resolvedProps, recordedProperties),
     }),
     ...(keepsParameterRefusal && {
       observedBaselineRefused: true as const,
@@ -734,7 +758,9 @@ export async function updateInPlace(
   const updatePartial = updatePartialReason(result);
   if (counts) {
     if (updatePartial !== undefined) counts.updatePartial++;
-    else counts.updated++;
+    else if (!runsForOutputsOnly(change) || !engine.secretsRun.unchangedChildRuns.has(logicalId)) {
+      counts.updated++;
+    }
   }
   if (progress) progress.current++;
   const updatePrefix = progress ? `[${progress.current}/${progress.total}] ` : '  ';

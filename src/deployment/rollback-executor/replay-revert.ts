@@ -50,7 +50,7 @@ import {
 } from './messages.js';
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { markNonRetryable } from '../retryable-errors.js';
-import { journaledPreviousState } from './revision-readers.js';
+import { heldRecordOf, journaledPreviousState } from './revision-readers.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
 import {
   resolveReplayProps,
@@ -62,7 +62,11 @@ import {
   updateWithRollbackRetry,
   recordAfterRollbackUpdate,
 } from './replay-retry.js';
-import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
+import {
+  maskRestoredNoEchoRecord,
+  sentNowNote,
+  substituteMarkedNoEchoLeaves,
+} from './replay-noecho.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter } from './replay-put-back.js';
 import {
@@ -489,6 +493,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     current.properties,
     revertVia
   );
+  const sentNow = new Set<string>();
   const noEcho = await substituteMarkedNoEchoLeaves({
     desired: await resolveReplayProps(
       sending.properties,
@@ -496,8 +501,10 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       secrets,
       ctx,
       op.logicalId,
-      sending
+      sending,
+      sentNow
     ),
+    op: { movedKeys: op.movedKeys },
     baseline: sending,
     live: current,
     logicalId: op.logicalId,
@@ -587,6 +594,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
             maskStackSecretNames: replayStackMask(s),
             expectedRegion: ctx.region,
             replayingState: true,
+            ...(op.nestedOutputsRead === true && { nestedOutputsRead: true as const }),
             markAttempted: owed.markAttempted,
             restoredObservedProperties: restored.observedProperties,
             ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
@@ -637,7 +645,10 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ? { ...restored, physicalId: current.physicalId }
     : restored;
   const revertedRecord = withRegeneratedVersions(
-    recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op)),
+    recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op), {
+      held: heldRecordOf(op) ?? previousState,
+      sent: desiredProps,
+    }),
     resolver,
     secrets,
     ctx.region
@@ -733,7 +744,9 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       mask(`  Rollback: ${safe(op.logicalId)} restored, ${updatePartialMessage(rollbackPartial)}`)
     );
   } else {
-    logger.info(`  Rollback: ${safe(op.logicalId)} restored successfully`);
+    logger.info(
+      `  Rollback: ${safe(op.logicalId)} restored successfully${sentNowNote(sentNow, noEcho.substituted)}`
+    );
   }
   await afterOp?.(op.logicalId);
   ctx.recordEvent?.({

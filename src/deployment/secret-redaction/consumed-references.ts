@@ -24,7 +24,72 @@ export function consumptionDepth(): number {
 }
 
 export function hasSecretStamps(secrets: RecordedSecretValues): boolean {
-  return (secretStamps.get(secrets)?.size ?? 0) > 0;
+  return (secretStamps.get(secrets)?.size ?? 0) > 0 || (echoes.get(secrets)?.size ?? 0) > 0;
+}
+
+/** Evaluate `fn` as its own outermost expression: its stamps reach no enclosing call. */
+export function withDetachedConsumption<T>(fn: () => Promise<T>): Promise<T> {
+  return path.run([], fn);
+}
+
+interface EchoRead {
+  /** True on the call that read the attribute, false on the calls around it. */
+  direct: boolean;
+  /** Text derived from a secret; a read of whole references adds none. */
+  readonly derived: Set<string>;
+  /** The secrets a read of whole references served. */
+  readonly whole: Set<string>;
+  masked: boolean;
+  /** False where the `NoEcho` rules alone find the value and repair its records. */
+  repeats: boolean;
+}
+
+/** Calls that read an attribute repeating a secret its producer received. */
+const echoes = new WeakMap<RecordedSecretValues, Map<object, EchoRead>>();
+
+function echoTableOf(secrets: RecordedSecretValues): Map<object, EchoRead> {
+  let table = echoes.get(secrets);
+  if (table === undefined) {
+    table = new Map();
+    echoes.set(secrets, table);
+  }
+  return table;
+}
+
+function addEcho(table: Map<object, EchoRead>, node: object, read: EchoRead): void {
+  const known = table.get(node);
+  if (known === undefined) {
+    table.set(node, { ...read, derived: new Set(read.derived), whole: new Set(read.whole) });
+    return;
+  }
+  known.direct ||= read.direct;
+  known.masked ||= read.masked;
+  known.repeats ||= read.repeats;
+  for (const text of read.derived) known.derived.add(text);
+  for (const text of read.whole) known.whole.add(text);
+}
+
+/** `derived` undefined: the attribute holds only whole references, which the pairs place. */
+export function noteSecretEcho(
+  secrets: RecordedSecretValues,
+  derived: readonly string[] | undefined,
+  whole: readonly string[] = [],
+  repeats = true
+): void {
+  const nodes = path.getStore() ?? [];
+  nodes.forEach((node, i) => {
+    addEcho(echoTableOf(secrets), node, {
+      direct: i === nodes.length - 1,
+      derived: new Set(derived ?? []),
+      whole: new Set(whole),
+      masked: derived !== undefined,
+      repeats,
+    });
+  });
+}
+
+export function secretEchoOf(secrets: RecordedSecretValues, node: object): EchoRead | undefined {
+  return echoes.get(secrets)?.get(node);
 }
 
 export function consumptionScopeOpenFor(node: object): boolean {
@@ -98,6 +163,7 @@ export function addDerivedSecretText(secrets: RecordedSecretValues, text: string
 
 export function carrySecretConsumption(from: RecordedSecretValues, to: RecordedSecretValues): void {
   for (const text of derivedText.get(from) ?? []) addDerivedSecretText(to, text);
+  for (const [node, read] of echoes.get(from) ?? []) addEcho(echoTableOf(to), node, read);
   const source = secretStamps.get(from);
   if (source === undefined || source.size === 0) return;
   const target = secretTableOf(to);
@@ -114,6 +180,7 @@ export function shareSecretConsumption(
 ): void {
   secretStamps.set(scope, secretTableOf(pass));
   derivedText.set(scope, derivedTextSetOf(pass));
+  echoes.set(scope, echoTableOf(pass));
 }
 
 export function referencesConsumedBy(

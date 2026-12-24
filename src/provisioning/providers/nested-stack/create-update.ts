@@ -139,7 +139,12 @@ export async function update(
   // Rollback revert must replay the child's journal (redeploying the current synth is a no-op);
   // keep it ahead of requireDeployContext.
   if (context?.replayingState === true) {
-    return this.revertFromChildJournal(ctx, logicalId, physicalId);
+    return this.revertFromChildJournal(
+      ctx,
+      logicalId,
+      physicalId,
+      context.nestedOutputsRead === true
+    );
   }
 
   this.requireDeployContext(ctx, 'update');
@@ -201,7 +206,8 @@ export async function revertFromChildJournal(
   this: NestedStackProvider,
   ctx: NestedStackProviderContext,
   logicalId: string,
-  physicalId: string
+  physicalId: string,
+  mayHoldNoSegment = false
 ): Promise<ResourceUpdateResult> {
   const childStackName = this.deriveChildStackName(ctx.parentStackName, logicalId);
   const run = getNestedRevertRun();
@@ -223,6 +229,7 @@ export async function revertFromChildJournal(
     childStackName,
     region: ctx.parentRegion,
     run,
+    mayHoldNoSegment,
     logger: this.logger,
     inheritedProducerRegions: getCurrentProducerRegions()?.(),
   });

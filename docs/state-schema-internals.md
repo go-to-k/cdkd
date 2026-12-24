@@ -125,8 +125,27 @@ The `create-tokens.json` sibling is the stack's create-token ledger. EFS file sy
 file systems and CloudFront origin access identities are created with a token
 the service binds to the resource for its whole life, so the token decides which
 resource a create gets back. The ledger holds a random `nonce` folded into those
-tokens, and a `sent` entry per logical id: the token its latest create sent and
-when it was first sent, written BEFORE the create is sent. It holds no secret.
+tokens, and a `sent` entry per logical id: the token its latest create sent,
+when it was first sent and the resource type (absent in an entry an older cdkd
+wrote), written BEFORE the create is sent. It holds no secret. All further
+fields are optional, and an older cdkd ignores them and drops them on its next
+write:
+
+- `createdId`: the physical id the create returned, written by a run that ends
+  without forgetting the entry. An entry has none when the run was killed, or
+  ended without learning what its create made (a timeout, a failed ledger
+  write), or when an older cdkd wrote it. It is removed before the same token is
+  sent again.
+- `earlier`: the unsettled creates of the same logical id that were sent with
+  other create-only properties. A changed create does not overwrite them.
+- `superseded`: another create of the logical id was sent after this one, or
+  `cdkd import` or `cdkd refactor` put a resource under it, so the resource the
+  record names may not be this create's and never settles this entry.
+- `holderUnknown` and `resentAt`: a successful deploy could not ask AWS about
+  the entry. The next create under that token then accepts only a resource made
+  after it is sent, not one as old as the entry.
+
+The rules:
 
 - The nonce is replaced whenever cdkd lets go of a resource it made while the
   resource still exists. The ledger is deleted, BEFORE `state.json`, with the
@@ -140,7 +159,31 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   does not hold the token the stack's next create sends, and that create makes
   a new one, as the AWS CDK CLI does.
 - A `sent` entry is kept until the deploy that wrote it SUCCEEDS and its state
-  record names the resource. So a deploy interrupted anywhere -- during the
+  record names the resource. An entry an earlier run left goes only once AWS
+  shows that nothing its token made exists outside the record: after a
+  successful deploy (also one with no changes, or one whose template dropped
+  the resource), after `cdkd rollback` deleted the resource, and in a destroy
+  ([#9145](https://github.com/go-to-k/cdkd/issues/9145)). EFS and origin access
+  identities are looked up by the token. FSx never reports a token: an entry with
+  a `createdId` is settled by that file system alone, and one without it (a
+  killed create) only when no untracked live file system was created since the
+  create was sent, less 24 hours for a wrong clock, or when the file system the
+  record names under that logical id was and no later create superseded the
+  entry (a destroy and a rollback ask that before they delete it). An entry with no type is looked up as every token type. When the record,
+  the template or the journal names one of them for its logical id, a failed
+  lookup or an FSx candidate of another type is ignored, and only a resource
+  found by the token counts there. Any other failed lookup
+  keeps the entry. Once a destroy or a rollback has deleted the FSx file system
+  that the record named under the logical id of an entry with no type, neither an
+  FSx candidate nor a failed FSx lookup keeps that entry; a candidate is named in
+  a warning. After `cdkd import` of the very file system a killed create made,
+  cdkd cannot tell that it is that one: while another untracked FSx file system
+  is young enough, each deploy warns, and a destroy deletes the stack's resources
+  but keeps the record and exits 2. `cdkd state orphan` then drops the record.
+  An entry goes too when AWS refused every create sent with its
+  token: a 4xx answer to a single attempt, other than throttling, a timeout or a
+  token already in use. A successful deploy that finds a resource left warns with its
+  id. So a deploy interrupted anywhere -- during the
   create, or after it but before the state record named the resource -- is
   re-run with the same token, and takes the resource that interrupted run made.
 - A deploy that finds no state record but a ledger that one was saved under
@@ -150,8 +193,9 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   still resumes.
 - A create of a type whose create refuses a taken name, under a name cdkd
   derives, writes a `create-by-name:<type>` entry with that name before it is
-  sent. The entry never replaces another for the logical id and licenses
-  nothing. It survives a re-run whose create did not return. A later collision
+  sent. The entry licenses nothing. It stands beside a token create of the
+  logical id, and each is settled on its own; it never replaces another entry by
+  name. It survives a re-run whose create did not return. A later collision
   names it as the cause. A successful deploy or a destroy that no record of it
   survives warns of it by name, then drops it. A ledger that cannot be written
   only warns for these creates.
@@ -177,21 +221,25 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   carries a physical id (a replacement's surviving old copy is recorded by a
   `RESOURCE_SKIPPED` row) -- is never deleted: a rotation that failed when
   a resource was kept leaves the kept copy's token in the ledger. Such a
-  holder, or a history that cannot be read, keeps the record as below. An entry whose logical id the record did not
-  name and whose `DeletionPolicy` keeps it (`Retain` / `RetainExceptOnCreate`)
-  is let go of, unlooked-up. One that cannot be settled -- an FSx file system,
-  no synthesized template and no record row giving its type (`cdkd state
-  destroy`), a logical id the template lacks, a failed lookup or delete --
-  keeps the record and the ledger: the destroy exits 2, and the next
-  `cdkd deploy` takes the resource back by its token
-  ([#7710](https://github.com/go-to-k/cdkd/issues/7710)). FSx has no lookup by
-  token, so an FSx entry whose logical id the record names is left alone: a
-  killed FSx replacement's new file system goes unrecorded with the ledger (a
-  known residual). This needs `elasticfilesystem:DescribeFileSystems` and
+  holder, or a history that cannot be read, keeps the record as below. An entry goes
+  without a lookup when the template, or else the record, keeps a resource of
+  the entry's type under that logical id (`DeletionPolicy: Retain` /
+  `RetainExceptOnCreate`); for an entry with no type, the first of the two that
+  names a token type decides. A policy for another type decides nothing. An entry that neither the template nor the record
+  gives a policy for (`cdkd state destroy`, a logical id the template dropped)
+  is looked up by its recorded type, or as every token type when it has none:
+  nothing found settles it, and a holder is named and never deleted. The same
+  holds when they give a policy for another type. A holder
+  that was not deleted, an FSx file system that may be a killed create's (also
+  under a logical id the record names), or a failed lookup or delete keeps the record and the ledger: the destroy
+  exits 2, and the next `cdkd deploy` takes the resource back by its token
+  ([#7710](https://github.com/go-to-k/cdkd/issues/7710)). This needs `elasticfilesystem:DescribeFileSystems`,
   `cloudfront:ListCloudFrontOriginAccessIdentities` /
-  `GetCloudFrontOriginAccessIdentityConfig` only when such an entry exists, and
-  `s3:ListBucketVersions` / `s3:GetObjectVersion` on the state bucket only when
-  a token holder is found (without them the record is kept). Residuals of that
+  `GetCloudFrontOriginAccessIdentityConfig` and `fsx:DescribeFileSystems` only when such an
+  entry exists. An entry with no type needs a type's permission only when the
+  record, the template or the journal names that type for its logical id, or when
+  they name no token type at all. `s3:ListBucketVersions` / `s3:GetObjectVersion`
+  on the state bucket are needed only when a token holder is found (without them the record is kept). Residuals of that
   history: on an unversioned bucket the earlier records are not there, so only
   the event history speaks, and `cdkd events prune` (`all` / `keep N`) empties
   it; a stack migrated from the legacy region-less key has no earlier versions
@@ -293,6 +341,10 @@ added to `startedReaders` (names only, never a value). The mark is in memory
 until the failure-time journal write, which records it. The rotation itself
 writes `readerStarted: false` with `readersPresent`. The mark sits on the
 rotation op, so filtering or dropping the reader's own entry loses nothing.
+An UPDATE whose `previousState` holds `***` records `movedKeys`, the names of the
+masked properties it changed (empty when none). A rollback refuses those, because
+reading AWS back returns the new value. Without the field, the saved property
+fingerprints of the two records decide.
 The rollback keeps the new copy when the mark is set, or when either field is
 absent, malformed or contradicts `startedReaders` (an older binary's
 journal). All additive, no `journalVersion` bump: a bump makes an older binary
@@ -1505,8 +1557,10 @@ before v12 whose secret was rotated before the first v12 deploy, and never
 replaced since, keeps the name of the old value. The one-time capture cannot
 match the current value to its physical id, so it records the region only;
 a reader of the resource's recorded attribute added later then fails the
-physical-id proof in that region and is served the recorded reference with
-the "cannot confirm the secret still holds the value" warning, as before v12.
+physical-id proof in that region, with the "cannot confirm the secret still
+holds the value" warning. A reader whose property would be the text of the
+reference is refused; one that embeds it in an `Fn::Sub` or `Fn::Join` gets the
+secret's current value, as before v12.
 It takes all of these together: a pre-v12 stack, a value read from another
 region's stack, the rotation before the upgrade with no replacement, and a
 reader added afterwards. Replacing (or updating the name of) the resource
@@ -1944,6 +1998,32 @@ unchanged.
 
 The `heldForConsumers` mark (#7017) was added without a bump although it is
 also a protection flag; it is unchanged here.
+
+### `sameContentVersions` (no version bump)
+
+On a resource AWS versions (a launch template, a state machine), by version
+attribute: `current` is the version the last revert made, and `earlier` lists the
+versions readers may still hold that have the same content (issue #9140).
+
+- **An earlier version is added** only by a revert (a rollback, or `cdkd drift
+  --revert`), and only when what it sent equals the `properties` of the record before the deploy. An
+  empty `earlier` says the opposite: `current` is not the content the record
+  declares, so a later revert claims nothing from it.
+- **Void** unless `current` is the recorded attribute. A `cdkd import` of
+  the same resource, or an in-place update that sent only tags, keeps the entry
+  of a version that did not move. An update that made a version, or a
+  replacement, drops it. After an update that sent more than tags, a version
+  that did not move gets an empty `earlier`: AWS may have answered with the
+  version before the update, or with none.
+- **Not claimed** for the version that a second update of the rollback makes to
+  put an undeclared setting back: the setting comes from the drift baseline, which
+  `cdkd drift --accept` may have changed.
+- **Bounded**: a rollback that reverted everything drops the earlier versions
+  that no dependent resource and no output holds.
+- **An older binary** ignores the field and replaces or updates the readers, as
+  it did before. If it moves the attribute, `current` no longer matches, so a
+  newer binary ignores what is left. It holds version numbers and ids only.
+
 ### `skippedOutputs` (informational, no version bump)
 
 An Output the deploy could NOT resolve is SKIPPED — warned about when the
@@ -2267,6 +2347,9 @@ CloudFormation does.
   nothing if AWS already holds the value, and then records the hash beside the
   unchanged reference. An older cdkd ignores the entry: it
   reads the field for masked properties only.
+  After a failed update, a property the save masks although
+  AWS still holds an older value gets `sha256:unproven` instead. It matches no
+  template text, so the next deploy sends the property.
 - `maskedPropertyInputFingerprints` (`inputs-sha256:`, then the text hash it
   belongs to after a `+`) hashes the template value with each NON-SECRET input
   replaced by what it resolved to: a parameter's value, a `Ref` /
@@ -2302,7 +2385,11 @@ parameter as its `Ref`, and these are kept as written:
   `NoEcho` parameter, a cross-stack value, a name the template does not
   declare or an `Fn::FindInMap` over a mapping holding a reference anywhere
   (or one it cannot name), directly or through another resource; a condition
-  reading such a mapping is kept whole the same way;
+  reading such a mapping is kept whole the same way. An `Fn::GetAtt` whose
+  attribute repeats a property built from a `{{resolve:...}}` reference is
+  hashed as that property's own expression, so a change to it is sent to the
+  reader. A fingerprint from an older cdkd, which kept the read as written,
+  still matches and is rewritten without an update;
 - an `Fn::GetAtt` on a custom resource, whose attributes may be `NoEcho` (its
   physical id is hashed), and one whose attribute NAME is built from any of
   these;
@@ -2862,10 +2949,12 @@ interface ResourceState {
   ccReadModelOmittedKeys?: string[]           // optional, no bump: keys cdkd's own create/update sent that the Cloud Control read right after lacked (issue #8171)
   ccUnsetKeysAtCapture?: string[]             // optional, no bump: keys a capture's read lacked and the template did not declare (registry snapshot on Cloud Control, the SDK provider's getDriftReadbackKeys otherwise); drift compares one AWS later sets (issues #8224, #8234)
   lateReadPathsUnsetAtCapture?: string[] // optional, no bump: the provider's late-read paths (blocks its read returns since a later release) a capture's read, or an --accept, found unset; drift compares a baseline lacking an unlisted one with the live block (issue #8456)
+  unreadKeysAtCapture?: string[]              // optional, no bump: keys a failed AWS call kept the capture's read from returning, so `observedProperties` says nothing about them; drift compares a declared one with `properties` and reports an undeclared one as not compared (`propertyNotRead`), and an older binary ignores it (issue #9150)
   ccRemovalShownKeys?: string[]               // optional, no bump: keys an in-place Cloud Control update removed that the read right after still showed; a deploy re-adding one confirms it (issue #8509)
   awsReadRecordedKeys?: string[]              // optional, no bump: keys whose `properties` value was copied from AWS's read (`cdkd import`'s pending changes, a rollback keeping a live value); a Cloud Control re-send of an unsettled key removes no nested member on its strength, and a successful deploy's rebuilt record drops it unless the key stays unsettled (issue #8724); an import that refuses the baseline it read writes at least an empty list, so no deploy takes one from before it (issue #9001)
   observedCaptureMissed?: true                // optional, no bump: the read right after cdkd's own create / update (or a rollback re-create) found the resource missing or failed, or the deploy failed before its drain installed the baseline (set when the record is built, issue #8575), so there is no observedProperties; drift reports the record as not compared (`captureMissed`) while it has no baseline, and an older binary ignores it (issue #8569)
   attributes?: Record<string, unknown>         // Attributes for Fn::GetAtt
+  sameContentVersions?: Record<string, { current: string; earlier: string[] }> // optional, no bump: see "`sameContentVersions` (no version bump)" (issue #9140)
   dependencies?: string[]                      // List of dependent logical IDs
   metadata?: Record<string, unknown>           // Additional metadata
   constructPath?: string                       // optional, no bump: the resource's `aws:cdk:path` at its last deploy; informational, no behavior reads it

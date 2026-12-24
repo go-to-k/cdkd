@@ -3,6 +3,7 @@ import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine
 import { recreateDirectionFor } from '../routing.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
+import { takeCurrentVersions } from '../../same-content-versions.js';
 import {
   findActionableSdkUnwired,
   findHandledUnwrittenCreateOnly,
@@ -41,6 +42,7 @@ import { withRebaselinedFingerprints } from '../../masked-property-fingerprints.
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { readsProducerReplacedThisRun, setAtCoordinate } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
+import { markRepairedRecord } from './repeated-secret-repair.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
@@ -136,6 +138,7 @@ export async function provisionUpdate(
     suppliesFreshMaskOnlyValue,
     provenanceUnchanged,
     recordMatchesDesired,
+    repairedRepeats,
     unsettledNames,
     movedAsWritten,
     applyAttributeOnlyUpdate,
@@ -171,15 +174,16 @@ export async function provisionUpdate(
     unchangedApartFromHeal &&
     change.nestedChildHeal !== true &&
     change.nestedStackTagsChanged !== true &&
+    change.nestedOutputsRead !== true &&
     !(change.providerReplacement !== undefined && change.propertyChanges?.length === 0);
   // Sending a redacted read would be refused; skip instead, leaving the parent unmarked so the
   // next deploy rechecks.
   const healRowReadsRedacted =
-    change.nestedChildHeal === true &&
+    (change.nestedChildHeal === true || change.nestedOutputsRead === true) &&
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;
-  if (healRowReadsRedacted) {
+  if (healRowReadsRedacted && change.nestedChildHeal === true) {
     engine.logger.warn(
       safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
     );
@@ -201,6 +205,7 @@ export async function provisionUpdate(
     }
   };
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
+    if (repairedRepeats) markRepairedRecord(currentResource);
     recordUnsent();
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);
@@ -714,14 +719,16 @@ export async function provisionUpdate(
   }
   const needsReplacement =
     propertyDrivenReplacement || recreateFlagged || lostWithParent !== undefined;
+  if (needsReplacement) takeCurrentVersions(resolvedProps);
 
-  const askUnasked = (notUpdatable: boolean): Promise<void> =>
+  const askUnasked = (notUpdatable: boolean, nothingSent = false): Promise<void> =>
     askUnaskedReplacement({
       engine,
       change,
       late,
       readers: (rows) => readersReplacedWith(createOnlyInputs, change, rows),
       notUpdatable,
+      nothingSent,
     });
   if (needsReplacement && lostWithParent === undefined) await askUnasked(false);
 
@@ -819,6 +826,6 @@ export async function provisionUpdate(
     recreateFlagged,
     needsReplacement,
     policyReplacement,
-    askBeforeUpdateReplaces: () => askUnasked(true),
+    askBeforeUpdateReplaces: (nothingSent) => askUnasked(true, nothingSent),
   });
 }

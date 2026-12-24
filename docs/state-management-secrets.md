@@ -34,10 +34,65 @@ already hold them, use [`cdkd scrub`](cli-scrub.md). This page is part of
 | The `Fn::Base64` encoding of a secret reference, such as EC2 `UserData` | `***` |
 | A value an intrinsic derives from a secret reference: an `Fn::Split` piece or list, a `Fn::Join` / `Fn::Sub` over a piece | `***` |
 | A value in which two secret values overlap, so no single reference renders it | `***` |
+| A value read with `Fn::GetAtt` from another resource's attribute that repeats a property built from a secret, such as an `AWS::SSM::Parameter`'s `Value` | What the record holds for that property: the reference text or `***` |
+| A piece that a nested stack cuts with `Fn::Split` from a parameter its parent filled with a whole secret | `***` in the nested stack's properties, attributes and outputs |
 
 A reference can be resolved again on the next deploy, so storing it costs
 nothing. A mask cannot be turned back into the value, and the rest of this
 page describes what follows from that.
+
+### A secret read through another resource's attribute
+
+When a deploy has to send such a value again, cdkd evaluates the property it
+came from again, so the template is the only source of the value. After you
+rotate a secret, a reader that changes for another reason receives today's
+value, even if the resource it reads was not updated.
+
+Where the record holds a reference and cdkd cannot confirm that the resource
+still holds the value the reference gives now, a resource that would be sent
+the text of the reference is refused: `Cannot resolve P.Arn for R: cdkd's
+recorded state holds a {{resolve:...}} reference there`. An `Fn::Sub` or
+`Fn::Join` around the read resolves the reference itself, so it is not
+refused. Deploy a change to the resource that is read in the same run, or use
+the `{{resolve:...}}` reference directly.
+
+An attribute the record does not hold is read from AWS. When it repeats a
+property built from a secret, cdkd does not add it to the record, and reads it
+again on each deploy that needs it.
+
+cdkd also follows a whole secret into an attribute with another name, and into
+longer text such as an ARN. It cannot follow a piece cut from a secret as far:
+a piece inside longer text, or one shorter than 4 characters under another
+name, is stored in plain text. Do not build a resource name from a piece of a
+secret.
+
+A nested stack's output that holds such a piece is stored as `***`, so its
+value is known only while that stack runs. When a deploy creates or updates a
+resource that reads the output, cdkd also runs the nested stack with its
+template and parameters unchanged. That run updates only what every run of it
+would send, such as a custom resource that reads a `NoEcho` parameter. The plan
+line counts it apart from the updates, `cdkd diff` does not list it, and an
+unchanged deploy does not start it. A run cannot give an output that AWS or a
+custom resource returned only once, such as an access key's secret, so cdkd
+refuses to create a resource that reads one.
+
+If a deploy fails after it sent a piece to a reader, its automatic rollback
+restores the reader's other properties and sends the piece again. After a
+rotation that is today's value, and the rollback says so. It refuses the reader
+when the deploy changed the property that holds the piece, or when the piece is
+shorter than 4 characters, because the record holds the earlier value only as
+`***`. A later `cdkd rollback` is refused for every such reader. In each case
+`cdkd deploy` of the earlier template sends the value again.
+
+> [!WARNING]
+> Versions of cdkd without this rule stored these values in plain text. The
+> next `cdkd deploy` replaces them in the record of each stack it deploys,
+> without updating any resource. It does not run a nested stack whose row in
+> the parent did not change, so for nested stacks run
+> [`cdkd scrub`](cli-scrub.md), which finds and replaces the values in every
+> record. Rotate the secret afterwards: earlier object versions of `state.json` still
+> hold it. Repair the record first, because neither command can recognise the
+> old value after a rotation.
 
 ## Values that are stored in the clear
 
@@ -125,7 +180,7 @@ stores `***` in every part of the record that would hold the value:
 | Part of the record | What is stored |
 | --- | --- |
 | `properties`, `observedProperties` | `***` at every position the parameter fills, whatever the type or length |
-| `attributes` | `***` for an attribute declared `NoEcho`, and for one that echoes the value back, such as an SSM parameter's `Value` |
+| `attributes` | `***` for an attribute declared `NoEcho`, and for one that echoes the value back, such as an SSM parameter's `Value`. An attribute cdkd read back from AWS is left out instead |
 | `outputs`, the exports index | `***` for an output whose value reads the parameter |
 | `rollback-journal.json` | The same masks |
 
@@ -240,7 +295,8 @@ when a record holds one, and never for a nested stack.
   neither the stored nor the live value. The position does not affect the exit
   code, and `--accept` and `--revert` leave it alone.
 - **`cdkd rollback`** reads a masked position back from AWS and sends that
-  value. It refuses when it cannot read the position.
+  value, and says so. It refuses when it cannot read the position, and when the
+  deploy changed that property, because AWS then holds the new value.
 - **`cdkd import` and `cdkd scrub`** store `***` at every position that
   today's template fills from a `NoEcho` parameter.
 - **`cdkd export`** exports the record. The exported template reads the
@@ -457,7 +513,7 @@ cdkd keeps no copy. See
 | Command | Behaviour |
 | --- | --- |
 | `cdkd drift` | Masks the live value; `--accept` refuses to write it into the baseline |
-| `cdkd rollback` | Refuses to replay a record that holds the mask |
+| `cdkd rollback` | Refuses to replay a record that holds the mask. The automatic rollback of a failed deploy can still restore a value that run resolved |
 | `cdkd export` | Blocks a resource whose properties hold the mask |
 
 ### The `Fn::Base64` encoding of a secret reference
@@ -467,9 +523,11 @@ because the encoding decodes straight back to the secret. The same commands
 refuse it in the same places.
 
 No custom resource is involved, so forcing one to run changes nothing. A
-deploy that changes the resource sends the encoding again. If another resource
-needs the value, have that resource build it from the secret's own reference,
-so that it does not read the encoded copy from the first resource.
+deploy that changes the resource sends the encoding again. Another resource
+can read the encoded copy through an attribute that repeats the property, as
+[A secret read through another resource's attribute](#a-secret-read-through-another-resource-s-attribute)
+describes. Through any other attribute the read is refused, so build the value
+from the secret's own reference there.
 
 ### Two secret values that overlap in one value
 
@@ -478,7 +536,9 @@ where another secret's value is `us-east-1` followed by the start of `B`'s),
 no single reference renders the shared characters, and storing one reference
 beside the rest would keep part of the other secret in the clear. cdkd stores
 the whole value as `***` instead, and the same commands refuse it in the same
-places. A deploy that changes the resource sends the value again; to end the
+places. Another resource can still read it through
+[an attribute that repeats the property](#a-secret-read-through-another-resource-s-attribute).
+A deploy that changes the resource sends the value again; to end the
 refusals, change the property, or rotate one of the secrets, so that the two
 values no longer overlap.
 

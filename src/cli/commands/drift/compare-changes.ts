@@ -149,11 +149,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       ].filter((key) => !grantKeys.includes(key))
     : [];
   const normalized = await canonicalizePrincipalUniqueIds(
-    withEmptyLists(
-      useObserved
-        ? withLateReadPathsHealed(resource, provider, comparisonBaseline, aws)
-        : comparisonBaseline
-    ),
+    withEmptyLists(withLateReadPathsHealed(resource, provider, comparisonBaseline, aws)),
     withEmptyLists(aws),
     resolvePrincipalUniqueId
   );

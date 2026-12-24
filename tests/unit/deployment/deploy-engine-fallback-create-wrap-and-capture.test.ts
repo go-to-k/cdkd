@@ -425,7 +425,7 @@ describe('the UPDATE-not-supported replacement fallback: create-failure wrap + o
         'MyResource',
         TYPE,
         { Mode: 'b' },
-        { afterOwnWrite: true }
+        { afterOwnWrite: true, unreadKeys: new Set() }
       );
     });
 

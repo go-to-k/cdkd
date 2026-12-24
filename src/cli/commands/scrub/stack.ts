@@ -54,7 +54,11 @@ import { stateSecretNameNeedles } from '../../../deployment/secret-name-needles.
 import { poisonRenderedSpellingsCollidingIn } from '../../../deployment/intrinsic-resolver/parameter-secrets.js';
 import { ScrubRefusalError } from './errors.js';
 import { SCRUBBED_STATE_OBJECT_DESCRIPTION, stateHistoryKeys } from './save-state.js';
-import type { NestedChildScrubInput, NestedChildScrubTarget } from './nested.js';
+import {
+  publicParameterTest,
+  type NestedChildScrubInput,
+  type NestedChildScrubTarget,
+} from './nested.js';
 import { allRecordedSecrets, type ConsumerRecord } from './outputs.js';
 import { ScrubResolvers } from './cross-region.js';
 import { memoizeCrossStackStateReads } from './cross-stack-refusals.js';
@@ -320,7 +324,10 @@ export async function scrubStack(
       ...(recordedSecretValues && { recordedSecretValues }),
       producerRegions,
       bestEffort: true,
-      ...(inheritedSecrets && { inheritedSecrets }),
+      ...(inheritedSecrets && {
+        inheritedSecrets,
+        holdsPublicParameter: publicParameterTest(stack.template, nestedInput),
+      }),
       ...(nestedInput && copiesOfParentRow(nestedInput.inheritedSecrets)),
     });
     const resolveCrossStackReads = makeCrossStackPrePass({

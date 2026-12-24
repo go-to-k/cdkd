@@ -16,6 +16,8 @@ import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { containsCreateOnlyCredential } from './secret-redaction/create-only-credential-copies.js';
 import type { RedactedAttributeRead } from './intrinsic-resolver/context/refusals.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
+import { eachAttributeRead } from './nested-output-reads.js';
+import type { NestedOutputSupply } from './nested-output-supply.js';
 
 export interface CreateOnlyCredentialRead {
   consumer: string;
@@ -492,6 +494,8 @@ export async function findMaskedCrossStackReads(input: {
   conditions?: Readonly<Record<string, boolean>> | undefined;
   recreateTargets?: ReadonlySet<string> | undefined;
   createOnlyPaths?: (resourceType: string) => Promise<ReadonlyArray<readonly string[]>>;
+  /** A masked output the deploy gets by running the nested stack again is no finding. */
+  supply?: NestedOutputSupply | undefined;
 }): Promise<MaskedCrossStackRead[]> {
   const found: MaskedCrossStackRead[] = [];
   const definitions = input.template.Resources ?? {};
@@ -541,14 +545,32 @@ export async function findMaskedCrossStackReads(input: {
       } catch {
         continue;
       }
+      const supplied =
+        reads.length > 0 && input.supply !== undefined
+          ? await suppliedRows(node, input.supply)
+          : new Set<string>();
       for (const read of reads) {
-        if (read.kind === 'attribute' && read.logicalId !== undefined) {
+        if (
+          read.kind === 'attribute' &&
+          read.logicalId !== undefined &&
+          !supplied.has(read.logicalId)
+        ) {
           found.push({ consumer, display: read.display, nestedRow: read.logicalId });
         }
       }
     }
   }
   return found;
+}
+
+async function suppliedRows(node: unknown, supply: NestedOutputSupply): Promise<Set<string>> {
+  const reads: Array<[string, string | undefined]> = [];
+  eachAttributeRead(node, (target, attribute) => reads.push([target, attribute]));
+  const rows = new Set(reads.map(([target]) => target));
+  for (const [target, attribute] of reads) {
+    if (attribute === undefined || !(await supply(target, attribute))) rows.delete(target);
+  }
+  return rows;
 }
 
 function isUntouchedNestedRow(

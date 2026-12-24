@@ -429,6 +429,7 @@
         "cc-to-sdk-reroute-rest-api",
         "destroy-nested-cross-region",
         "drift-nested-unset-members",
+        "drift-unread-properties",
         "local-invoke-nested-stack-from-state",
         "local-start-api-user-pool-authorizer",
         "noecho-restapi-body-mac",
@@ -489,6 +490,9 @@
           "literal"
         ],
         "drift-nested-unset-members": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "local-invoke-nested-stack-from-state": [
@@ -1158,7 +1162,8 @@
         "getatt-asg-arn-rule-name",
         "launchtemplate-asg-inplace",
         "remove-protection",
-        "remove-protection-compensation"
+        "remove-protection-compensation",
+        "rollback-launch-template-version"
       ],
       "signals": {
         "asg-destroy-running-instances": [
@@ -1212,6 +1217,10 @@
           "l2"
         ],
         "remove-protection-compensation": [
+          "l1",
+          "literal"
+        ],
+        "rollback-launch-template-version": [
           "l1",
           "literal"
         ]
@@ -1735,6 +1744,7 @@
         "cognito-schema-rollback",
         "cognito-userpool-user-ref",
         "drift-no-snapshot-spellings",
+        "drift-unread-properties",
         "export-common-shapes",
         "import-attribute-readback-final",
         "local-start-alb-cognito-from-state",
@@ -1801,6 +1811,9 @@
           "l2"
         ],
         "drift-no-snapshot-spellings": [
+          "l2"
+        ],
+        "drift-unread-properties": [
           "l2"
         ],
         "export-common-shapes": [
@@ -1970,6 +1983,7 @@
       "integs": [
         "cc-mrsc-global-table-destroy",
         "cc-update-read-back-defaults",
+        "drift-unread-properties",
         "dynamodb-globaltable",
         "dynamodb-globaltable-implied-stream",
         "dynamodb-globaltable-replica-settings",
@@ -1995,6 +2009,9 @@
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
+        ],
+        "drift-unread-properties": [
+          "l1"
         ],
         "dynamodb-globaltable": [
           "l1",
@@ -2066,6 +2083,7 @@
         "data-pipeline",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "dynamodb-autoscaling",
         "dynamodb-fix-forward-orphan",
@@ -2132,6 +2150,9 @@
         "drift-revert-autoscaling": [
           "l2",
           "literal"
+        ],
+        "drift-unread-properties": [
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -2324,6 +2345,7 @@
         "propagation-races-2",
         "remove-protection",
         "remove-protection-compensation",
+        "rollback-launch-template-version",
         "sgw-file-share-encryption-removal",
         "wait-condition-ec2-signal"
       ],
@@ -2378,6 +2400,10 @@
           "l2"
         ],
         "remove-protection-compensation": [
+          "l1",
+          "literal"
+        ],
+        "rollback-launch-template-version": [
           "l1",
           "literal"
         ],
@@ -2513,6 +2539,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
@@ -2900,6 +2927,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-minted-id-survivor": [
           "l2"
         ],
@@ -3068,6 +3098,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
         "sg-circular-dependency",
@@ -3432,6 +3463,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-minted-id-survivor": [
           "l2"
         ],
@@ -3663,6 +3697,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
@@ -4033,6 +4068,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-minted-id-survivor": [
           "l2"
         ],
@@ -4200,6 +4238,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
@@ -4572,6 +4611,9 @@
           "l2"
         ],
         "rollback-failure-injection": [
+          "l2"
+        ],
+        "rollback-launch-template-version": [
           "l2"
         ],
         "rollback-minted-id-survivor": [
@@ -5243,6 +5285,7 @@
         "replacement-rename-onto-holder",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
@@ -5724,6 +5767,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-leftover-settings": [
           "l1"
         ],
@@ -5927,6 +5973,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
         "sg-circular-dependency",
@@ -6289,6 +6336,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-minted-id-survivor": [
           "l2"
         ],
@@ -6407,6 +6457,7 @@
         "drift-sg-sibling-rules",
         "drift-sibling-recapture-subnet-ipv6",
         "drift-unapplied-update",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-association-replace",
         "ec2-eip-instance-association",
@@ -6510,6 +6561,7 @@
         "replacement-rename-onto-holder",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
@@ -6717,6 +6769,9 @@
           "literal"
         ],
         "drift-unapplied-update": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "drift-verbatim-readback": [
@@ -7057,6 +7112,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-leftover-settings": [
           "l1"
         ],
@@ -7137,6 +7195,7 @@
       "resourceType": "AWS::EC2::VPCEndpoint",
       "integs": [
         "cc-to-sdk-reroute-vpc-endpoint",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-vpc-endpoint"
       ],
@@ -7144,6 +7203,9 @@
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l1",
           "literal"
+        ],
+        "drift-unread-properties": [
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -7279,6 +7341,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
@@ -7666,6 +7729,9 @@
           "l2"
         ],
         "rollback-failure-injection": [
+          "l2"
+        ],
+        "rollback-launch-template-version": [
           "l2"
         ],
         "rollback-minted-id-survivor": [
@@ -8247,6 +8313,7 @@
       "integs": [
         "cc-to-sdk-reroute-mount-target",
         "drift-revert-vpc",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "ecs-fargate",
         "efs-immutable-replacement",
@@ -8263,6 +8330,9 @@
           "l1"
         ],
         "drift-revert-vpc": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "drift-verbatim-readback": [
@@ -8986,9 +9056,13 @@
     {
       "resourceType": "AWS::Glue::Connection",
       "integs": [
+        "drift-unread-properties",
         "glue-update-hardening"
       ],
       "signals": {
+        "drift-unread-properties": [
+          "l1"
+        ],
         "glue-update-hardening": [
           "l1"
         ]
@@ -8999,6 +9073,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-4",
         "drift-no-snapshot-spellings",
+        "drift-unread-properties",
         "glue-update-hardening"
       ],
       "signals": {
@@ -9007,6 +9082,9 @@
           "literal"
         ],
         "drift-no-snapshot-spellings": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "glue-update-hardening": [
@@ -9058,6 +9136,7 @@
         "cc-to-sdk-reroute-common-types-3",
         "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
+        "drift-unread-properties",
         "glue-update-hardening"
       ],
       "signals": {
@@ -9073,6 +9152,9 @@
           "l1"
         ],
         "drift-revert-readback-placeholders": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "glue-update-hardening": [
@@ -9119,10 +9201,14 @@
       "resourceType": "AWS::Glue::Trigger",
       "integs": [
         "drift-revert-readback-placeholders",
+        "drift-unread-properties",
         "glue-update-hardening"
       ],
       "signals": {
         "drift-revert-readback-placeholders": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "glue-update-hardening": [
@@ -9134,12 +9220,16 @@
       "resourceType": "AWS::Glue::Workflow",
       "integs": [
         "cc-to-sdk-reroute-common-types-4",
+        "drift-unread-properties",
         "glue-update-hardening"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-4": [
           "l1",
           "literal"
+        ],
+        "drift-unread-properties": [
+          "l1"
         ],
         "glue-update-hardening": [
           "l1"
@@ -9609,6 +9699,7 @@
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
         "drift-sdk-unset-keys",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-instance",
         "ec2-instance-fanout",
@@ -9723,6 +9814,7 @@
         "rollback-deferred-old-gone",
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-lost-copy-settle",
         "rollback-observed-baseline-refresh",
         "rollback-orphan-reader-keep",
@@ -9951,6 +10043,9 @@
         ],
         "drift-sdk-unset-keys": [
           "l1"
+        ],
+        "drift-unread-properties": [
+          "l2"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -10317,6 +10412,9 @@
           "literal"
         ],
         "rollback-failure-injection": [
+          "l2"
+        ],
+        "rollback-launch-template-version": [
           "l2"
         ],
         "rollback-lost-copy-settle": [
@@ -11050,6 +11148,7 @@
         "cross-stack-export-in-use",
         "cross-stack-replace-consumer-rollback",
         "custom-resource-getatt-data",
+        "custom-resource-inline-response-module",
         "custom-resource-masked-service-token",
         "custom-resource-noecho-nested",
         "custom-resource-payload-types",
@@ -11291,6 +11390,10 @@
         ],
         "custom-resource-getatt-data": [
           "l2"
+        ],
+        "custom-resource-inline-response-module": [
+          "l2",
+          "literal"
         ],
         "custom-resource-masked-service-token": [
           "l2",
@@ -12129,6 +12232,7 @@
         "drift-rotation-schedule-revert",
         "drift-sdk-unset-keys",
         "drift-sibling-query-logging-archive-rule",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "ec2-vpc",
         "ecs-fargate",
@@ -12264,6 +12368,9 @@
         "drift-sibling-query-logging-archive-rule": [
           "l1",
           "literal"
+        ],
+        "drift-unread-properties": [
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -14158,6 +14265,7 @@
         "drift-s3-fresh-bucket-baseline",
         "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
+        "drift-unread-properties",
         "drift-verbatim-readback",
         "dynamodb-globaltable",
         "dynamodb-stream-filter",
@@ -14210,6 +14318,7 @@
         "nested-cleanup-at-root",
         "nested-required-preflight",
         "nested-stack-rollback",
+        "nested-stack-secret",
         "noecho-named-producer",
         "noecho-parameter-masking",
         "noecho-restapi-body-mac",
@@ -14241,6 +14350,7 @@
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
         "rollback-invalid-refusal",
+        "rollback-launch-template-version",
         "rollback-lost-copy-settle",
         "rollback-nested-cross-region-secret",
         "rollback-observed-baseline-refresh",
@@ -14279,6 +14389,7 @@
         "sqs-fifo-unnamed",
         "ssm-document-replace",
         "ssm-secure-dynamic-ref",
+        "stack-copy-create-tokens",
         "state-destroy-consumer-order",
         "stepfunctions-removal-keep",
         "tags-propagation",
@@ -14447,6 +14558,9 @@
           "l1"
         ],
         "drift-sns-sibling-subscription": [
+          "l1"
+        ],
+        "drift-unread-properties": [
           "l1"
         ],
         "drift-verbatim-readback": [
@@ -14622,6 +14736,9 @@
         "nested-stack-rollback": [
           "l1"
         ],
+        "nested-stack-secret": [
+          "l1"
+        ],
         "noecho-named-producer": [
           "l2",
           "literal"
@@ -14729,6 +14846,9 @@
         "rollback-invalid-refusal": [
           "l1",
           "literal"
+        ],
+        "rollback-launch-template-version": [
+          "l1"
         ],
         "rollback-lost-copy-settle": [
           "l2",
@@ -14857,6 +14977,9 @@
         ],
         "ssm-secure-dynamic-ref": [
           "l2"
+        ],
+        "stack-copy-create-tokens": [
+          "l1"
         ],
         "state-destroy-consumer-order": [
           "l2"
@@ -15014,6 +15137,7 @@
         "cross-stack-references",
         "cross-stack-secret-import",
         "custom-resource-getatt-data",
+        "custom-resource-inline-response-module",
         "custom-resource-noecho-nested",
         "datasync-location-role",
         "deep-getatt-chains",
@@ -15116,6 +15240,7 @@
         "rollback-cross-region-secret",
         "rollback-deferred-old-gone",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-nested-cross-region-secret",
@@ -15238,6 +15363,9 @@
           "l2"
         ],
         "custom-resource-getatt-data": [
+          "l2"
+        ],
+        "custom-resource-inline-response-module": [
           "l2"
         ],
         "custom-resource-noecho-nested": [
@@ -15479,6 +15607,7 @@
           "literal"
         ],
         "nested-stack-secret": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -15591,6 +15720,10 @@
         ],
         "rollback-failure-injection": [
           "l2"
+        ],
+        "rollback-launch-template-version": [
+          "l1",
+          "literal"
         ],
         "rollback-leftover-settings": [
           "l1"
@@ -16130,6 +16263,7 @@
         "iam-propagation-stress",
         "import-attribute-readback-final",
         "replacement-immutable-name",
+        "rollback-launch-template-version",
         "secret-substring-literal",
         "stepfunctions",
         "stepfunctions-logging",
@@ -16150,6 +16284,10 @@
         ],
         "replacement-immutable-name": [
           "l2",
+          "literal"
+        ],
+        "rollback-launch-template-version": [
+          "l1",
           "literal"
         ],
         "secret-substring-literal": [
@@ -16283,6 +16421,7 @@
     "AWS::CodeStarConnections::Connection",
     "AWS::CodeStarNotifications::NotificationRule",
     "AWS::Cognito::IdentityPool",
+    "AWS::Cognito::IdentityPoolRoleAttachment",
     "AWS::Cognito::ManagedLoginBranding",
     "AWS::Cognito::UserPoolClient",
     "AWS::Cognito::UserPoolDomain",

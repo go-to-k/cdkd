@@ -33,7 +33,7 @@ export function refuseSecretDerivedName(
   );
 }
 
-function noEchoParametersOf(context: ResolverContext): ReadonlySet<string> {
+export function noEchoParametersOf(context: ResolverContext): ReadonlySet<string> {
   const template = context.template;
   if (template === undefined) return EMPTY;
   const known = namesByTemplate.get(template);

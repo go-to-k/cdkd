@@ -242,6 +242,59 @@ export class SecretsDynamicRefStack extends cdk.Stack {
       });
       overlapParam.addDependency(overlapSecret.node.defaultChild as cdk.CfnResource);
     }
+    // Each reader takes the secret from another resource's attribute, so only the producers name it.
+    const echo = process.env.CDKD_TEST_ATTR_ECHO;
+    if (echo !== undefined) {
+      const echoSecretName = `cdkd-test-dynref-echo-${process.env['CDK_DEFAULT_ACCOUNT'] ?? account}`;
+      const echoParam = (id: string, suffix: string, value: string, description?: string) =>
+        new ssm.CfnParameter(this, id, {
+          name: `cdkd-test-dynref-echo-${suffix}-${account}`,
+          type: 'String',
+          value,
+          description,
+        });
+      const whole = echoParam(
+        'EchoSource',
+        'source',
+        `{{resolve:secretsmanager:${echoSecretName}:SecretString:token}}`
+      );
+      // A token, because CDK splits a plain string at synthesis.
+      const token = cdk.SecretValue.secretsManager(echoSecretName, {
+        jsonField: 'token',
+      }).unsafeUnwrap();
+      const piece = echoParam(
+        'EchoPieceSource',
+        'piece-source',
+        cdk.Fn.select(1, cdk.Fn.split(':', token))
+      );
+      const wholeRead = whole.getAtt('Value').toString();
+      const pieceRead = piece.getAtt('Value').toString();
+      const wholeReader = echoParam(
+        'EchoWhole',
+        'whole',
+        wholeRead,
+        echo === 'fail' ? 'failed' : 'steady'
+      );
+      const pieceReader = echoParam(
+        'EchoPiece',
+        'piece',
+        pieceRead,
+        echo === 'fail-piece' ? 'failed' : echo === 'true' ? undefined : 'edited'
+      );
+      echoParam('EchoJoined', 'joined', cdk.Fn.join('-', ['app', pieceRead]));
+      // The reader itself cuts the piece, out of an attribute that repeats the whole secret.
+      echoParam('EchoSplit', 'split', cdk.Fn.select(1, cdk.Fn.split(':', wholeRead)));
+      if (echo === 'fail' || echo === 'fail-piece') {
+        // allow-mode-gated-drop: failure-injection queue that never succeeds at CREATE; the rollback and every later phase correctly omit it.
+        const failing = new sqs.CfnQueue(this, 'EchoFailQueue', { messageRetentionPeriod: 30 });
+        failing.addDependency(echo === 'fail' ? wholeReader : pieceReader);
+      }
+      new cdk.CfnOutput(this, 'EchoWholeOut', {
+        value: wholeRead,
+        exportName: `${this.stackName}-echo-whole`,
+      });
+      new cdk.CfnOutput(this, 'EchoPieceOut', { value: pieceRead });
+    }
     // Must be Fn::Sub: CDK rejects a literal export name with characters outside [A-Za-z0-9:-].
     // Keep U+09BC escaped (ASCII-only files).
     if (process.env.CDKD_TEST_MARK_SPLIT_EXPORT === 'true') {

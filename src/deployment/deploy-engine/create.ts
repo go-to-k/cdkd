@@ -71,7 +71,7 @@ import {
   inputFingerprinter,
   maskedInputFingerprintsFor,
   maskedReferenceFingerprintsFor,
-  possiblyMaskedKeys,
+  maskableKeysOf,
   publicReferencesOf,
   recordPassedParameterClasses,
 } from '../masked-property-fingerprints.js';
@@ -167,7 +167,7 @@ export async function provisionCreate(
       engine.secretsRun.fingerprintNoEchoValues,
       engine.options.inheritedSecrets,
     ];
-    const keys = possiblyMaskedKeys(resolvedProps, corpora);
+    const keys = maskableKeysOf(desiredProps, resolvedProps, context.recordedSecretValues, corpora);
     engine.secretsRun.perResourceInputFingerprints.set(
       logicalId,
       await maskedInputFingerprintsFor(keys, fingerprinter)

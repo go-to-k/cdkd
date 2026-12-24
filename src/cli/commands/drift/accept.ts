@@ -45,6 +45,7 @@ import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from
 import { settleUnsettled } from './report-json.js';
 import { withheldAcceptRefusal } from './withheld-members.js';
 import { stampAcceptedLateReadPaths } from '../../../provisioning/late-read-paths.js';
+import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
 import { displayDriftPath } from './report.js';
 
 function segmentsOf(path: string | readonly string[]): readonly string[] {
@@ -421,6 +422,9 @@ export async function runAccept(
           existing.observedProperties === undefined,
           accepted.map((change) => change.path)
         );
+        if (existing.observedProperties === undefined) {
+          settleUnreadKeysAtCapture(acceptedRecord, new Set(outcome.unreadKeys));
+        }
         const stored = recordWithoutRedactedSiblingMembers(acceptedRecord, siblings);
         if (stored !== acceptedRecord) {
           logger.warn(

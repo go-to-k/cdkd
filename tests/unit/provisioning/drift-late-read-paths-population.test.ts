@@ -15,7 +15,10 @@ const { realAws } = loadProviderRegistries();
 const sdkTypes = realAws.getRegisteredTypes().filter((t) => t.startsWith('AWS::'));
 
 const setAt = (path: string[], value: unknown): Record<string, unknown> =>
-  path.reduceRight<unknown>((inner, key) => ({ [key]: inner }), value) as Record<string, unknown>;
+  path.reduceRight<unknown>((inner, key) => {
+    const list = /^\[(.+)\]$/.exec(key)?.[1];
+    return list === undefined ? { [key]: inner } : [{ [list]: 'id', ...(inner as object) }];
+  }, value) as Record<string, unknown>;
 
 describe('drift late-read path declarations', () => {
   it('each late-read path roots in a read-back key and heals a baseline captured without it', () => {
@@ -31,8 +34,8 @@ describe('drift late-read path declarations', () => {
         expect(provider.getDriftReadbackKeys?.(type) ?? [], `${type} ${path}`).toContain(segments[0]);
         const aws = setAt(segments, { live: true });
         const legacy = setAt(segments.slice(0, -1), {});
-        expect(withLateReadPathsHealed({ resourceType: type }, provider, legacy, aws)).toStrictEqual(aws);
-        const stamped = { resourceType: type, lateReadPathsUnsetAtCapture: [path] };
+        expect(withLateReadPathsHealed({ resourceType: type, observedProperties: legacy }, provider, legacy, aws)).toStrictEqual(aws);
+        const stamped = { resourceType: type, observedProperties: legacy, lateReadPathsUnsetAtCapture: [path] };
         expect(withLateReadPathsHealed(stamped, provider, legacy, aws)).toBe(legacy);
       }
     }
@@ -40,7 +43,26 @@ describe('drift late-read path declarations', () => {
       expect.arrayContaining([
         'AWS::Glue::Table TableInput.ViewDefinition',
         'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration',
+        'AWS::DynamoDB::GlobalTable Replicas.[Region].ResourcePolicy',
       ])
     );
+  });
+
+  it('a template baseline takes the live value inside a list only', () => {
+    const type = 'AWS::DynamoDB::GlobalTable';
+    const provider = realAws.getProvider(type);
+    const replica = (region: string, extra: object = {}) => ({ Region: region, ...extra });
+    const policy = { ResourcePolicy: { PolicyDocument: { Statement: [] } } };
+    const aws = { Replicas: [replica('b', policy), replica('a')] };
+    expect(
+      withLateReadPathsHealed({ resourceType: type }, provider, { Replicas: [replica('a'), replica('b')] }, aws)
+    ).toEqual({ Replicas: [replica('a'), replica('b', policy)] });
+    const glue = 'AWS::Glue::Table';
+    const top = { TableInput: {} };
+    expect(
+      withLateReadPathsHealed({ resourceType: glue }, realAws.getProvider(glue), top, {
+        TableInput: { ViewDefinition: { x: 1 } },
+      })
+    ).toBe(top);
   });
 });

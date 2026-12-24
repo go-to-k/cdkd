@@ -355,7 +355,8 @@ exits `1`.
 Some replacements are known only once cdkd has resolved a value, such as the
 ARN of a renamed role inside a Batch compute environment's `ComputeResources`,
 or whether a hidden value differs from the one AWS holds. cdkd also asks when
-it cannot confirm a hidden value read from another resource. Under `any-change` and `destructive`, cdkd
+it cannot confirm a hidden value read from another resource, and when AWS
+rejects an update and only a replacement can make the change. Under `any-change` and `destructive`, cdkd
 asks about them when it reaches the resource, unless the question before the
 deploy already listed them. If you answer no, or there is no
 terminal:
@@ -364,11 +365,23 @@ terminal:
 | --- | --- |
 | A value cdkd can read | The deploy fails and that resource is left as it was; the other changes are rolled back as after any failure |
 | A hidden value (`NoEcho`) read from another resource | The same |
-| Nothing, but the resource reads a hidden value from another resource and AWS cannot make another change to it in place | The deploy fails and the resource is not replaced |
+| Nothing, but AWS rejects the update, or cannot make it without replacing the resource | The deploy fails and the resource is not replaced |
 | A hidden value the resource takes from its own parameter | The resource is kept with a warning, and the next deploy asks again |
 
-`--allow-change` approves only what cdkd can foresee before the deploy, so cdkd
-still asks about a replacement that appears later.
+To approve such a replacement beforehand, as a deploy without a terminal needs,
+write an `--allow-change` rule for the whole resource that names the level in
+force: `destructive=MyStack/MyTopic`, or `any-change=MyStack/MyTopic` under
+`any-change`. A rule without that prefix, or for one property, approves only
+what cdkd can foresee before the deploy.
+
+A few replacements inside one update are not asked about:
+
+- a custom resource whose handler returns a new ID, which cdkd learns only
+  afterwards;
+- a Route 53 record set whose type or set identifier changes, which one request
+  swaps;
+- a wait condition handle recorded by an old cdkd version, which gets a new URL
+  while nothing is deleted.
 
 The same happens at every level, without a question, when another state prefix
 also records the stack: cdkd refuses the replacement.
@@ -391,7 +404,8 @@ cdkd checks its direct deployment plan. It creates no CloudFormation change
 set. If all resource changes are allowed, `any-change` still asks when Outputs
 or exports change or cdkd cannot prove they stay the same, including dynamic
 references and attributes that may change during deployment. Explicit
-recreation and replacements discovered during deployment keep their own checks.
+recreation keeps its own checks, and so does a replacement discovered during
+the deployment, unless [a rule names it](#a-question-during-the-deploy).
 A rule cannot pre-approve removal or replacement of a nested stack under
 `destructive`, because its children would be deleted without a separate prompt.
 

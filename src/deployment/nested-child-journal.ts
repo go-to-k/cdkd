@@ -1,3 +1,4 @@
+import type { HeldValue } from './rollback-executor/types.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 /**
@@ -36,6 +37,7 @@ import {
   supersededResourcesOf,
   withoutSuperseded,
 } from './superseded-resources.js';
+import { withoutUnheldVersions } from './same-content-versions.js';
 import { segmentCleanupOptions } from './rollback-executor/replay-moved-id-cleanup.js';
 import {
   isMarkFor,
@@ -91,6 +93,12 @@ import { withRecordedDependencies } from './deploy-engine/record-shape.js';
 import { childStateSaver } from './nested-child-state-saver.js';
 import { trackNestedRevert } from './rollback-executor/invalid-refusals.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
+import {
+  letGoTakenBackCreates,
+  sdkProviders,
+  TrackedCopies,
+  noteRecordedCreates,
+} from '../provisioning/create-token-holders.js';
 import {
   ledgerForStack,
   withCreateTokenLedger,
@@ -240,6 +248,23 @@ export interface NestedRevertRun {
   /** Whether every stack above has a journal that can replay the row again. */
   readonly journaled: boolean;
   warnings: number;
+}
+
+type HeldValues = ReadonlyMap<string, ReadonlyMap<string, HeldValue>>;
+
+const heldByChildRun = new Map<string, HeldValues>();
+
+const childRunKey = (runId: string, childStackName: string, region: string): string =>
+  JSON.stringify([runId, childStackName, region]);
+
+/** For a revert later in this process: the journal and the records hold these values as `***`. */
+export function keepChildRunHeldValues(
+  runId: string,
+  childStackName: string,
+  region: string,
+  held: HeldValues
+): void {
+  if (held.size > 0) heldByChildRun.set(childRunKey(runId, childStackName, region), held);
 }
 
 const revertRunStorage = new AsyncLocalStorage<NestedRevertRun>();
@@ -512,6 +537,8 @@ async function revertNestedChildScoped(args: {
   childStackName: string;
   region: string;
   run: NestedRevertRun;
+  /** The child ran only for its outputs: one that changed nothing journaled nothing. */
+  mayHoldNoSegment?: boolean;
   logger: Logger;
   /** Absent reads as INCOMPLETE: the child then refuses every region-less secret reference. */
   inheritedProducerRegions?: ProducerRegionEvidence | undefined;
@@ -565,6 +592,7 @@ async function revertNestedChildScoped(args: {
         throw error;
       });
     const segments = (journal?.segments ?? []).filter((segment) => segment.runId === runId);
+    if (segments.length === 0 && args.mayHoldNoSegment === true) return { warnings: 0 };
     if (segments.length === 0) {
       refuse(
         'its rollback journal holds no segment for this deploy run, so there is no record of ' +
@@ -675,6 +703,8 @@ async function revertNestedChildScoped(args: {
       importedProducerRegions: producerRegions.regions,
       producerRegionsIncomplete: !producerRegions.complete,
       nestedChildRevert: true,
+      heldValuesFor: (id) =>
+        heldByChildRun.get(childRunKey(runId ?? '', childStackName, region))?.get(id),
       otherStacks: new OtherStackMembers({
         stateBackend: ctx.stateBackend,
         logger,
@@ -696,6 +726,7 @@ async function revertNestedChildScoped(args: {
     let warnings = 0;
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
     const settledBelow: SettledNestedRows = new Map();
+    const childLedger = ledgerForStack(ctx.stateBackend, childStackName, region);
     if (keyHolds.mustSaveAhead(stateResources)) {
       const notStarted =
         'it would keep an access key for resources that may still read it, and cdkd could not ' +
@@ -704,6 +735,14 @@ async function revertNestedChildScoped(args: {
       await save();
       if (displacedUnsaved || !saver.persisted()) refuse(notStarted);
     }
+    await noteRecordedCreates(
+      childLedger,
+      [
+        ...Object.entries(stateResources).map(([logicalId, row]) => ({ ...row, logicalId })),
+        ...segments.flatMap((segment) => segment.operations),
+      ],
+      sdkProviders(execCtx.providerRegistry)
+    );
     saver.begin();
     await snapshotSegmentSurvivors(execCtx, segments);
     holdStartedRotations(completedOps, true);
@@ -715,7 +754,7 @@ async function revertNestedChildScoped(args: {
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
-            withCreateTokenLedger(ledgerForStack(ctx.stateBackend, childStackName, region), () =>
+            withCreateTokenLedger(childLedger, () =>
               withReplaySegmentStart(segment.timestamp, () =>
                 withNestedRevertRun(runId, async (inner) => {
                   const replayed = await withPrintingSecrets(
@@ -773,11 +812,25 @@ async function revertNestedChildScoped(args: {
         )
       );
     }
+    if (restoring) {
+      Object.assign(stateResources, withoutUnheldVersions(stateResources, nextState()));
+    }
     keyHolds.end(failures === 0);
+    await childLedger.saveOutcomes();
     await save();
     saver.throwIfDeclined();
     if (displacedUnsaved) {
       refuse('a kept access key could not be recorded, so its state was not saved.');
+    }
+    if (saver.persisted()) {
+      await letGoTakenBackCreates(childLedger, rolledBackCreates, 0, {
+        tracked: TrackedCopies.of({
+          resources: stateResources,
+          orphans: [...(base.orphans ?? []), ...mintedOrphans],
+          supersededResources: base.supersededResources,
+        }),
+        providerFor: sdkProviders(execCtx.providerRegistry),
+      });
     }
     if (keyHolds.keepsKeys && !saver.persisted()) {
       refuse(

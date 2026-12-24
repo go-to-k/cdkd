@@ -29,6 +29,7 @@ export type {
 } from './masked-property-fingerprints/nested-outputs.js';
 export {
   inputFingerprinter,
+  maskableKeysOf,
   possiblyMaskedKeys,
   maskedInputFingerprintsFor,
   maskedPropertyFingerprintsFor,
@@ -41,6 +42,7 @@ export {
   isWrittenFromDeployedTemplate,
   markWrittenFromDeployedTemplate,
   withMaskedPropertyFingerprints,
+  withUnprovenMasks,
   backfillMaskedPropertyFingerprints,
 } from './masked-property-fingerprints/records.js';
 export type {

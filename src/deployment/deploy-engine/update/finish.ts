@@ -75,7 +75,7 @@ export interface FinishUpdateInput
   recreateFlagged: boolean;
   needsReplacement: boolean | undefined;
   policyReplacement?: boolean | undefined;
-  askBeforeUpdateReplaces: () => Promise<void>;
+  askBeforeUpdateReplaces: (nothingSent: boolean) => Promise<void>;
 }
 
 export async function finishUpdate(
@@ -309,6 +309,7 @@ export async function finishUpdate(
   );
   return markRestored(
     await updateInPlace(engine, {
+      change,
       conditions,
       counts,
       currentProps,
