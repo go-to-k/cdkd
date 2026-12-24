@@ -1264,6 +1264,11 @@
       ]
     },
     {
+      "name": "custom-resource-inline-response-module",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "custom-resource-masked-service-token",
       "annotated": true,
       "scenarios": [
@@ -5477,6 +5482,7 @@
     "cross-stack-early-delete-consumer",
     "cross-stack-export-in-use",
     "cross-stack-replace-consumer-rollback",
+    "custom-resource-inline-response-module",
     "custom-resource-noecho-nested",
     "custom-resource-payload-types",
     "custom-resource-physid-replace",

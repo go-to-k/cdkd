@@ -11019,6 +11019,7 @@
         "cross-stack-export-in-use",
         "cross-stack-replace-consumer-rollback",
         "custom-resource-getatt-data",
+        "custom-resource-inline-response-module",
         "custom-resource-masked-service-token",
         "custom-resource-noecho-nested",
         "custom-resource-payload-types",
@@ -11259,6 +11260,10 @@
         ],
         "custom-resource-getatt-data": [
           "l2"
+        ],
+        "custom-resource-inline-response-module": [
+          "l2",
+          "literal"
         ],
         "custom-resource-masked-service-token": [
           "l2",
@@ -14966,6 +14971,7 @@
         "cross-stack-references",
         "cross-stack-secret-import",
         "custom-resource-getatt-data",
+        "custom-resource-inline-response-module",
         "custom-resource-noecho-nested",
         "datasync-location-role",
         "deep-getatt-chains",
@@ -15189,6 +15195,9 @@
           "l2"
         ],
         "custom-resource-getatt-data": [
+          "l2"
+        ],
+        "custom-resource-inline-response-module": [
           "l2"
         ],
         "custom-resource-noecho-nested": [
