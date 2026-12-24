@@ -630,7 +630,7 @@ rollback-leftover-settings	2026-12-24T17:49:05Z	PASS	828	verify.sh	us-east-1, ow
 rollback-lost-copy-settle	2026-12-23T19:38:55Z	PASS	181	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-minted-id-survivor	2026-12-23T19:40:43Z	PASS	65	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-nested-cross-region-secret	2026-12-23T19:51:02Z	PASS	567	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-rollback-observed-baseline-refresh	2026-12-24T21:44:06Z	PASS	596	verify.sh	PR 9211: rc ok, orph clean
+rollback-observed-baseline-refresh	2026-12-24T22:48:13Z	PASS	616	verify.sh	PR 9211: rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-recreated-connection-readers	2026-12-23T20:04:41Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-regenerated-secret	2026-12-24T08:29:39Z	PASS	285	verify.sh	#9099/#9124: rc ok, orph clean
