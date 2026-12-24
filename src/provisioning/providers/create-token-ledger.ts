@@ -38,11 +38,16 @@ export interface CreateTokenLedgerStack {
 /** One create of a logical id, or (as a bare logical id) every create of it. */
 export type SentCreateRef = string | { readonly logicalId: string; readonly token: string };
 
-const isTokenCreate = (entry: SentCreateToken): boolean =>
-  !entry.base.startsWith(ADOPTING_CREATE_BASE);
+const isTokenCreate = (entry: SentCreateToken): boolean => !isNameIntentBase(entry.base);
 
-const supersededBy = (creates: readonly SentCreateToken[]): SentCreateToken[] =>
-  creates.map((entry) => ({ ...entry, superseded: true }));
+/**
+ * What stays of a logical id's creates beneath a newer one. A name-adopting intent goes: it would
+ * license a later create to take the holder of its name.
+ */
+const demoted = (creates: readonly SentCreateToken[]): SentCreateToken[] =>
+  creates
+    .filter((entry) => !entry.base.startsWith(ADOPTING_CREATE_BASE))
+    .map((entry) => (isTokenCreate(entry) ? { ...entry, superseded: true } : entry));
 
 export class CreateTokenLedger {
   private doc: CreateTokenLedgerDoc | undefined;
@@ -186,9 +191,7 @@ export class CreateTokenLedger {
         throw this.wrapLedgerError(logicalId, error);
       }
       const previous = doc.sent[logicalId];
-      const sentBefore = sentCreatesOf(this.withCreatedIds(doc).sent[logicalId]).filter(
-        isTokenCreate
-      );
+      const sentBefore = sentCreatesOf(this.withCreatedIds(doc).sent[logicalId]);
       const same = sentBefore.find((entry) => entry.base === base);
       const value = same?.token ?? derive(doc.nonce);
       const created = this.createdNow.get(value);
@@ -207,7 +210,7 @@ export class CreateTokenLedger {
       };
       setSentCreates(doc.sent, logicalId, [
         latest,
-        ...supersededBy(sentBefore.filter((e) => e !== same)),
+        ...demoted(sentBefore.filter((e) => e !== same)),
       ]);
       try {
         await this.persist(doc);
@@ -414,7 +417,12 @@ export class CreateTokenLedger {
 
   /** Must be written BEFORE any of these creates is sent. */
   recordSent(
-    entries: ReadonlyArray<{ logicalId: string; base: string; token: string }>,
+    entries: ReadonlyArray<{
+      logicalId: string;
+      base: string;
+      token: string;
+      onlyIfAbsent?: boolean;
+    }>,
     firstSentAt: number
   ): Promise<void> {
     return this.serialized(async () => {
@@ -429,9 +437,12 @@ export class CreateTokenLedger {
         for (const entry of entries) {
           const recorded = doc.sent[entry.logicalId];
           if (recorded?.base === entry.base && recorded.token === entry.token) continue;
+          // One killed create by name is enough to name: a second never replaces it.
+          const before = sentCreatesOf(recorded);
+          if (entry.onlyIfAbsent === true && !before.every(isTokenCreate)) continue;
           setSentCreates(doc.sent, entry.logicalId, [
             { base: entry.base, token: entry.token, firstSentAt },
-            ...supersededBy(sentCreatesOf(recorded).filter(isTokenCreate)),
+            ...demoted(before),
           ]);
           changed = true;
         }
@@ -467,18 +478,24 @@ export class CreateTokenLedger {
 
   settleAdoptingCreates(
     drop: readonly string[],
-    failedAt: ReadonlyMap<string, number>
+    failedAt: ReadonlyMap<string, number>,
+    wrote?: ReadonlyMap<string, { base: string; token: string }>
   ): Promise<void> {
     return this.serialized(async () => {
       try {
         const doc = await this.current();
         if (doc === null) return;
-        const adopting = (id: string): boolean =>
-          doc.sent[id]?.base.startsWith(ADOPTING_CREATE_BASE) === true;
+        // With `wrote`, only the entry this deploy wrote is settled: another may name a leftover.
+        const adopting = (id: string): boolean => {
+          const entry = doc.sent[id];
+          if (!isNameIntentBase(entry?.base)) return false;
+          const own = wrote?.get(id);
+          return wrote === undefined || (own?.base === entry!.base && own.token === entry!.token);
+        };
         let changed = false;
         for (const id of drop) {
           if (!adopting(id)) continue;
-          setSentCreates(doc.sent, id, sentCreatesOf(doc.sent[id]).filter(isTokenCreate));
+          setSentCreates(doc.sent, id, sentCreatesOf(doc.sent[id]).slice(1));
           changed = true;
         }
         for (const [id, at] of failedAt) {
@@ -606,6 +623,34 @@ export function boundCreateTokenLedger(): CreateTokenLedger | undefined {
 
 /** No token type's base may start with this prefix. */
 export const ADOPTING_CREATE_BASE = 'adopt-by-name:';
+/** A create of a type that refuses a taken name; never licenses taking a holder back. */
+export const CREATE_BY_NAME_BASE = 'create-by-name:';
+
+export function isNameIntentBase(base: string | undefined): boolean {
+  return (
+    base !== undefined &&
+    (base.startsWith(ADOPTING_CREATE_BASE) || base.startsWith(CREATE_BY_NAME_BASE))
+  );
+}
+
+export async function recordedCreatesByName(): Promise<
+  ReadonlyMap<string, RecordedAdoptingCreate> | undefined
+> {
+  const ledger = ledgerStore.getStore();
+  if (ledger === undefined) return undefined;
+  const out = new Map<string, RecordedAdoptingCreate>();
+  for (const [logicalId, latest] of Object.entries(await ledger.sentEntries())) {
+    const entry = sentCreatesOf(latest).find((e) => e.base.startsWith(CREATE_BY_NAME_BASE));
+    if (entry === undefined) continue;
+    out.set(logicalId, {
+      resourceType: entry.base.slice(CREATE_BY_NAME_BASE.length),
+      name: entry.token,
+      firstSentAt: entry.firstSentAt,
+      ...(entry.failedAt !== undefined && { failedAt: entry.failedAt }),
+    });
+  }
+  return out;
+}
 
 export async function recordedAdoptingCreates(): Promise<
   ReadonlyMap<string, RecordedAdoptingCreate> | undefined
@@ -634,14 +679,20 @@ export interface RecordedAdoptingCreate {
 }
 
 export async function recordAdoptingCreates(
-  creates: ReadonlyArray<{ logicalId: string; resourceType: string; name: string }>
+  creates: ReadonlyArray<{
+    logicalId: string;
+    resourceType: string;
+    name: string;
+    refusesTakenName?: boolean;
+  }>
 ): Promise<void> {
   const ledger = ledgerStore.getStore();
   if (ledger === undefined || creates.length === 0) return;
   await ledger.recordSent(
     creates.map((c) => ({
       logicalId: c.logicalId,
-      base: `${ADOPTING_CREATE_BASE}${c.resourceType}`,
+      base: `${c.refusesTakenName === true ? CREATE_BY_NAME_BASE : ADOPTING_CREATE_BASE}${c.resourceType}`,
+      ...(c.refusesTakenName === true && { onlyIfAbsent: true }),
       token: c.name,
     })),
     Date.now()
@@ -663,9 +714,10 @@ export async function ledgerAbandonedAt(): Promise<number | undefined> {
 
 export async function settleAdoptingCreates(
   drop: readonly string[],
-  failedAt: ReadonlyMap<string, number> = new Map()
+  failedAt: ReadonlyMap<string, number> = new Map(),
+  wrote?: ReadonlyMap<string, { base: string; token: string }>
 ): Promise<void> {
-  await ledgerStore.getStore()?.settleAdoptingCreates(drop, failedAt);
+  await ledgerStore.getStore()?.settleAdoptingCreates(drop, failedAt, wrote);
 }
 
 export function withCreateTokenLedger<T>(ledger: CreateTokenLedger, fn: () => T): T {
@@ -706,6 +758,29 @@ export function noteTokenRefused(token: string): void {
 
 export async function saveCreateOutcomes(): Promise<void> {
   await ledgerStore.getStore()?.saveOutcomes();
+}
+
+/**
+ * After a deploy succeeds: names each create-by-name intent whose resource no record holds, then
+ * drops them. Warns before the drop, so a kill in between loses neither.
+ */
+export async function settleUnrecordedCreatesByName(
+  isRecorded: (logicalId: string, name: string) => boolean,
+  warn: (left: { logicalId: string; resourceType: string; name: string }) => void
+): Promise<void> {
+  let intents: ReadonlyMap<string, RecordedAdoptingCreate> | undefined;
+  try {
+    intents = await recordedCreatesByName();
+  } catch {
+    return;
+  }
+  const left = [...(intents ?? [])].filter(([logicalId, i]) => !isRecorded(logicalId, i.name));
+  for (const [logicalId, i] of left)
+    warn({ logicalId, resourceType: i.resourceType, name: i.name });
+  // Only the intent: a token create under the same logical id is settled on its own.
+  if (left.length > 0) {
+    await forgetRecordedCreateTokens(left.map(([logicalId, i]) => ({ logicalId, token: i.name })));
+  }
 }
 
 /** Must list every type whose provider calls reserveStackCreateToken. */

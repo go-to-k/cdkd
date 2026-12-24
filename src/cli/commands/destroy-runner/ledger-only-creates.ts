@@ -4,7 +4,8 @@
  */
 import { withOwnDeleteDeadline } from '../../../deployment/own-delete-deadline.js';
 import {
-  ADOPTING_CREATE_BASE,
+  CREATE_BY_NAME_BASE,
+  isNameIntentBase,
   LEDGER_TOKEN_RESOURCE_TYPES,
   ledgerForStack,
   type CreateTokenLedger,
@@ -209,12 +210,21 @@ export async function ledgerOnlyCreatesKeepRecord(frame: LedgerOnlyCreatesFrame)
   }
   // Name-adopting create intents are skipped and never dropped: the next create meets the resource
   // by its name.
-  const entries = Object.entries(sent);
   const unsettled: Array<{ logicalId: string; why: string }> = [];
   const drop: SentCreateRef[] = [];
-  for (const [logicalId, latest] of entries) {
+  for (const [logicalId, latest] of Object.entries(sent)) {
     for (const entry of sentCreatesOf(latest)) {
-      if (entry.base.startsWith(ADOPTING_CREATE_BASE)) continue;
+      if (isNameIntentBase(entry.base)) {
+        if (entry.base.startsWith(CREATE_BY_NAME_BASE) && !frame.named.logicalIds.has(logicalId)) {
+          logger.warn(
+            safeMsg`${logicalId} (${entry.base.slice(CREATE_BY_NAME_BASE.length)}): an earlier deploy of ` +
+              safeMsg`this stack was about to create it under the name ${entry.token} and did not finish, ` +
+              `so this destroy does not delete it. If a resource of that name exists in AWS and is yours, ` +
+              `delete it by hand.`
+          );
+        }
+        continue;
+      }
       const outcome: Settled = frame.isInterrupted()
         ? unsettledBecause('the destroy was interrupted first')
         : await settle(frame, logicalId, entry);

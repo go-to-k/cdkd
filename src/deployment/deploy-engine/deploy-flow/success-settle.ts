@@ -1,10 +1,10 @@
 import { redactOutputs } from '../masking.js';
-import { maskCreateOnlyCredentialCopies } from '../../secret-redaction/create-only-credential-copies.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
-import { importableOutputs } from '../../../types/state.js';
+import { publishStackExports } from '../outputs/publish-index.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { forgetSettledCreates, sdkProviders } from '../../../provisioning/create-token-holders.js';
+import { warnOfUnrecordedCreates } from '../unrecorded-creates.js';
 import { buildDisplayOutputs } from '../outputs.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { StackState, ResourceChange } from '../../../types/state.js';
@@ -45,6 +45,11 @@ export async function settleSuccessfulDeploy(
   }
 ): Promise<DeployResult> {
   const ledgerAndKeptCleanup = (async (): Promise<void> => {
+    await warnOfUnrecordedCreates(
+      engine,
+      newState.resources,
+      (logicalId) => changes.get(logicalId)?.changeType === 'CREATE'
+    );
     await forgetSettledCreates(newState, sdkProviders(engine.providerRegistry));
     const readopted = (await engine.generatedNameGuard?.readoptedFromRetained()) ?? [];
     if (readopted.length > 0) {
@@ -78,19 +83,12 @@ export async function settleSuccessfulDeploy(
       template
     ),
     engine.exportIndexStore
-      ? engine.exportIndexStore.updateForStack(
+      ? publishStackExports(
+          engine.exportIndexStore,
+          { maskingDeps: engine.maskingDeps(), outputsRun: engine.outputsRun },
           stackName,
           engine.stackRegion,
-          // Exports only: indexing every output would let a plain Output shadow a real export in
-          // `Fn::ImportValue`.
-          importableOutputs(
-            maskCreateOnlyCredentialCopies(newState.resources, {
-              ...newState,
-              outputs: redactOutputs(engine.maskingDeps(), newState.outputs),
-            })
-          ),
-          newState,
-          engine.outputsRun.importedCredentialNeedles()
+          newState
         )
       : Promise.resolve(),
     ledgerAndKeptCleanup,

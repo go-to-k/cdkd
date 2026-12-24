@@ -296,9 +296,11 @@ resolve alike.
 
 - **cdkd state wins.** The fallback runs only after cdkd state has no match,
   so a name that exists in both resolves to the cdkd export.
-- **Nothing protects the reference.** cdkd does not record it in state, so
-  neither side is guarded at destroy time. Deleting the CloudFormation
-  producer breaks the consumer's next deploy.
+- **Nothing protects the CloudFormation producer.** cdkd records the read in
+  the consumer's state under the CloudFormation stack's name, but it cannot
+  stop CloudFormation deleting that stack, and deleting it breaks the
+  consumer's next deploy. Once the producer moves to cdkd under the same name,
+  an `Fn::ImportValue` read protects it from `cdkd destroy`.
 - **A failed lookup is not an error of its own.** Without
   `cloudformation:ListExports` or `cloudformation:DescribeStacks`, cdkd warns
   and reports the original not-found error.

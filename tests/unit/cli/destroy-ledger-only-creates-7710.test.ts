@@ -12,7 +12,10 @@ import {
   type LedgerOnlyCreatesFrame,
 } from '../../../src/cli/commands/destroy-runner/ledger-only-creates.js';
 import type { CreateTokenLedgerDoc } from '../../../src/state/create-token-ledger.js';
-import { ADOPTING_CREATE_BASE } from '../../../src/provisioning/providers/create-token-ledger.js';
+import {
+  ADOPTING_CREATE_BASE,
+  CREATE_BY_NAME_BASE,
+} from '../../../src/provisioning/providers/create-token-ledger.js';
 import { loadEverRecordedPhysicalIds } from '../../../src/deployment/kept-in-history.js';
 import type { DeploymentEvent } from '../../../src/types/deployment-events.js';
 
@@ -390,6 +393,26 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
   it('no ledger: nothing to settle', async () => {
     const t = frame({ doc: null });
     expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
+  });
+
+  it('a create-by-name intent no record names is warned of by name, never looked up or deleted (go-to-k/cdkd#9139)', async () => {
+    const stream = provider();
+    const t = frame({
+      doc: ledger([], {
+        S: { base: `${CREATE_BY_NAME_BASE}AWS::Kinesis::Stream`, token: 'MyStack-S-abc' },
+        Kept: { base: `${CREATE_BY_NAME_BASE}AWS::Kinesis::Stream`, token: 'MyStack-Kept-abc' },
+      }),
+      resources: { S: { Type: 'AWS::Kinesis::Stream' } },
+      named: { Kept: { physicalId: 'MyStack-Kept-abc', resourceType: 'AWS::Kinesis::Stream' } },
+      providers: { 'AWS::Kinesis::Stream': stream },
+    });
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
+    expect(stream.findByCreateToken).not.toHaveBeenCalled();
+    expect(stream.delete).not.toHaveBeenCalled();
+    expect(t.warns).toHaveLength(1);
+    expect(t.warns[0]).toContain('S (AWS::Kinesis::Stream)');
+    expect(t.warns[0]).toContain('MyStack-S-abc');
+    expect(t.warns[0]).toContain('delete it by hand');
   });
 });
 

@@ -58,6 +58,63 @@ describe('ledgerHoldsRecord (go-to-k/cdkd#7704)', () => {
     }
   });
 
+  it('names the import, not a take-back, when only create-by-name intents remain (go-to-k/cdkd#9139)', async () => {
+    const log = logger();
+    const doc = {
+      ledgerVersion: 1,
+      nonce: 'n',
+      sent: { S: { base: 'create-by-name:AWS::Kinesis::Stream', token: 'S-abc', firstSentAt: 1 } },
+    };
+    const held = await ledgerHoldsRecord({ loadCreateTokenLedger: vi.fn(async () => doc) }, 'S', 'us-east-1', log, nothingFindable);
+    expect(held).toBe(true);
+    expect(log.warns[0]).toContain('refuses the name and prints the');
+    expect(log.warns[0]).not.toContain('by its create token');
+  });
+
+  it('names the take-back when a token entry sits beside create-by-name intents (go-to-k/cdkd#9139)', async () => {
+    const log = logger();
+    const doc = {
+      ledgerVersion: 1,
+      nonce: 'n',
+      sent: {
+        S: { base: 'create-by-name:AWS::Kinesis::Stream', token: 'S-abc', firstSentAt: 1 },
+        Files: { base: 'Files', token: 'Files', firstSentAt: 1 },
+      },
+    };
+    expect(await ledgerHoldsRecord({ loadCreateTokenLedger: vi.fn(async () => doc) }, 'S', 'us-east-1', log, nothingFindable)).toBe(true);
+    expect(log.warns[0]).toContain('by its create token');
+  });
+
+  it.each([
+    ['gone', [], 'refuses the name and prints the'],
+    ['live', ['fs-1'], 'by its create token'],
+  ])('one logical id with a name intent over a token create that is %s (go-to-k/cdkd#9145)', async (_name, found, says) => {
+    const log = logger();
+    const earlier = [{ base: 'b', token: 't', firstSentAt: 1, resourceType: 'AWS::EFS::FileSystem' }];
+    const doc = {
+      ledgerVersion: 1,
+      nonce: 'n',
+      sent: { S: { base: 'create-by-name:AWS::Kinesis::Stream', token: 'S-abc', firstSentAt: 1, earlier } },
+    };
+    const providerFor = (() => ({ findByCreateToken: async () => found })) as never;
+    expect(await ledgerHoldsRecord({ loadCreateTokenLedger: async () => doc }, 'S', 'us-east-1', log, providerFor)).toBe(true);
+    expect(log.warns[0]).toContain(says);
+  });
+
+  it('a name intent over an FSx create that only may have made what is there promises no take-back (go-to-k/cdkd#9145)', async () => {
+    const log = logger();
+    const earlier = [{ base: 'b', token: 't', firstSentAt: 1, resourceType: 'AWS::FSx::FileSystem' }];
+    const doc = {
+      ledgerVersion: 1,
+      nonce: 'n',
+      sent: { S: { base: 'create-by-name:AWS::Kinesis::Stream', token: 'S-abc', firstSentAt: 1, earlier } },
+    };
+    const providerFor = (() => ({ findCreatedSince: async () => [{ id: 'fs-1', afterSend: true }] })) as never;
+    expect(await ledgerHoldsRecord({ loadCreateTokenLedger: async () => doc }, 'S', 'us-east-1', log, providerFor)).toBe(true);
+    expect(log.warns[0]).toContain('Delete it in AWS if this stack made it');
+    expect(log.warns[0]).not.toContain('takes such a resource back');
+  });
+
   it('keeps it while the ledger names a create, naming it and cdkd deploy before cdkd destroy', async () => {
     const log = logger();
     const held = await ledgerHoldsRecord(

@@ -15,7 +15,9 @@ import {
   CreateTokenLedger,
   LEDGER_TOKEN_RESOURCE_TYPES,
   noteTokenCreated,
+  noteTokenRefused,
   reserveStackCreateToken,
+  settleUnrecordedCreatesByName,
   withCreateTokenLedger,
 } from '../../../src/provisioning/providers/create-token-ledger.js';
 import { ledgerHoldsRecord } from '../../../src/cli/commands/rollback/ledger-hold.js';
@@ -29,6 +31,8 @@ import { applyStackRefactor } from '../../../src/cli/commands/refactor/apply.js'
 import { withStackScope } from '../../../src/provisioning/resource-name.js';
 import {
   parseCreateTokenLedger,
+  sentCreatesOf,
+  setSentCreates,
   type CreateTokenLedgerDoc,
   type SentCreateToken,
 } from '../../../src/state/create-token-ledger.js';
@@ -181,7 +185,13 @@ function worldOf(type: string, life: Life, knows: Knows, refused: boolean): Worl
 const logger = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() });
 
 /** Whether the entry (or the whole ledger, with the record) is let go of. */
-async function run(route: Route, w: World, declared: string, policy?: string): Promise<boolean> {
+async function run(
+  route: Route,
+  w: World,
+  declared: string,
+  policy?: string,
+  log = logger()
+): Promise<boolean> {
   if (route === 'deploy') {
     await withCreateTokenLedger(w.ledger, () => forgetSettledCreates(w, w.providerFor));
     return w.sent()['Fs'] === undefined;
@@ -219,13 +229,14 @@ async function run(route: Route, w: World, declared: string, policy?: string): P
               ? { Fs: { Type: declared, ...(policy !== undefined && { DeletionPolicy: policy }) } }
               : {},
         };
-  return destroyWith(w, named, template);
+  return destroyWith(w, named, template, log);
 }
 
 async function destroyWith(
   w: World,
   named: ReturnType<typeof namedAtStart>,
-  template: object | undefined
+  template: object | undefined,
+  log = logger()
 ): Promise<boolean> {
   return !(await ledgerOnlyCreatesKeepRecord({
     ctx: {
@@ -239,7 +250,7 @@ async function destroyWith(
     providerFor: w.providerFor,
     isInterrupted: () => false,
     recordedBefore: async () => new Set(),
-    logger: logger(),
+    logger: log,
     result: { deletedCount: 0, skippedCount: 0 } as never,
   }));
 }
@@ -823,6 +834,115 @@ describe('a record that takes on a file system no create made (#9145)', () => {
     expect(w.sent()['Fs']!.superseded).toBe(true);
     w.resources['Fs'] = fsNew;
     expect(await run('deploy', w, FSX)).toBe(false);
+  });
+});
+
+describe('a name intent and a token create under one logical id (#9145, #9139)', () => {
+  const NAME = 'S-Fs-abc';
+  const intentOf = (kind: 'create-by-name:' | 'adopt-by-name:'): SentCreateToken => ({
+    base: `${kind}AWS::Kinesis::Stream`,
+    token: NAME,
+    firstSentAt: SENT_AT,
+  });
+  const byName = intentOf('create-by-name:');
+  const sentOf = (w: World): SentCreateToken[] => sentCreatesOf(w.sent()['Fs']);
+  const put = (w: World, order: 'over' | 'beneath'): World => {
+    const token = w.sent()['Fs']!;
+    setSentCreates(w.sent(), 'Fs', order === 'over' ? [byName, token] : [token, byName]);
+    return again(w);
+  };
+  const cases = TYPES.flatMap((type) =>
+    (['the type', 'nothing'] as const).flatMap((knows) =>
+      (['gone', 'killed create', 'recorded', 'killed replacement'] as const).flatMap((life) =>
+        [false, true].flatMap((refused) =>
+          (['over', 'beneath'] as const).flatMap((order) =>
+            (['deploy', 'rollback', 'destroy', 'destroy, dropped', 'state destroy'] as const).map((route) => ({
+              type, knows, life, refused, order, route,
+            }))
+          )
+        )
+      )
+    )
+  );
+
+  it.each(cases)(
+    '$type, knows $knows, $life, refused=$refused, intent $order it: $route',
+    async ({ type, knows, life, refused, order, route }) => {
+      const alone = worldOf(type, life, knows, refused);
+      const settled = await run(route, alone, type);
+      const base = worldOf(type, life, knows, refused);
+      const mixed = put(base, order);
+      const w = world({ live: base.live, resources: base.resources, sent: mixed.sent(), refused });
+      warn.mockClear();
+      if (route === 'deploy') {
+        const told: string[] = [];
+        await withCreateTokenLedger(w.ledger, () =>
+          settleUnrecordedCreatesByName(
+            (id) => w.resources[id] !== undefined,
+            ({ name }) => told.push(name)
+          )
+        );
+        expect(told).toEqual(w.resources['Fs'] === undefined ? [NAME] : []);
+      }
+      const log = logger();
+      const letGo = await run(route, w, type, undefined, log);
+      expect(w.live).toEqual(alone.live);
+      if (route.includes('destroy')) {
+        // The record goes, or stays, by the token create alone; the intent is told of once.
+        expect(letGo).toBe(settled);
+        expect(log.warn.mock.calls.filter(([line]) => String(line).includes(NAME))).toHaveLength(
+          life === 'gone' || life === 'killed create' ? 1 : 0
+        );
+        return;
+      }
+      expect(sentOf(w).map((e) => e.token)).toEqual(settled ? [] : ['tok']);
+    }
+  );
+
+  it('neither send drops the other entry, and a third keeps both', async () => {
+    const w = world({ live: [], resources: {}, sent: { Fs: byName } });
+    const first = await inStack(w, () => send('a'));
+    expect(sentOf(w).map((e) => e.token)).toEqual([first.value, NAME]);
+    const second = await inStack(w, () => send('b'));
+    expect(sentOf(w).map((e) => e.token)).toEqual([second.value, first.value, NAME]);
+    expect(sentOf(w).map((e) => e.superseded)).toEqual([undefined, true, undefined]);
+    // The first create again: the killed one it finds is its own.
+    expect((await inStack(again(w), () => send('a'))).value).toBe(first.value);
+  });
+
+  it('a create sent over a name-adopting intent takes away its license', async () => {
+    const w = world({ live: [], resources: {}, sent: { Fs: intentOf('adopt-by-name:') } });
+    const { value } = await inStack(w, () => send('a'));
+    expect(sentOf(w).map((e) => e.token)).toEqual([value]);
+  });
+
+  it('a settled name intent uncovers the token create, and a create by name beneath it', async () => {
+    const w = put(worldOf(EFS, 'killed create', 'the type', false), 'beneath');
+    await w.ledger.recordSent([{ logicalId: 'Fs', ...intentOf('adopt-by-name:') }], 5);
+    expect(sentOf(w).map((e) => e.token)).toEqual([NAME, 'tok', NAME]);
+    await w.ledger.settleAdoptingCreates(['Fs'], new Map());
+    expect(sentOf(w).map((e) => [e.token, e.superseded])).toEqual([['tok', true], [NAME, undefined]]);
+  });
+
+  it.each(['over', 'beneath'] as const)('a refused create leaves the intent %s it', async (order) => {
+    const w = put(world({ live: [], resources: {}, sent: { Fs: { base: 'x', token: 'tok', firstSentAt: 1, resourceType: EFS } } }), order);
+    const { value } = await inStack(w, async () => {
+      const token = await send('a');
+      noteTokenRefused(token.value);
+      return token;
+    });
+    await w.ledger.saveOutcomes();
+    const left = sentOf(w).map((e) => e.token);
+    expect(left).not.toContain(value);
+    expect([...left].sort()).toEqual([NAME, 'tok'].sort());
+  });
+
+  it.each(['over', 'beneath'] as const)('what a create returned is written with the intent %s it', async (order) => {
+    const w = put(worldOf(EFS, 'killed create', 'the type', false), order);
+    w.ledger.noteCreated('tok', EFS, 'mine');
+    await w.ledger.saveOutcomes();
+    expect(sentOf(w).find((e) => e.token === 'tok')!.createdId).toBe('mine');
+    expect(sentOf(w).find((e) => e.token === NAME)).toEqual(expect.not.objectContaining({ createdId: 'mine' }));
   });
 });
 

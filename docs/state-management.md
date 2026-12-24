@@ -103,7 +103,10 @@ Three of these need a word more:
   value of every export in the region, and `Fn::ImportValue` is answered from
   it.
 - `create-tokens.json` lets a re-run find an EFS, FSx or CloudFront origin
-  access identity that an interrupted create already made. It holds no secret.
+  access identity that an interrupted create already made. It also names
+  each create a deploy is about to send under a name cdkd derives, for a type
+  whose create refuses a taken name, until the resource is recorded. It holds
+  no secret.
 
 Two more objects exist to keep one stack name to one deployment. They are
 described with the checks that use them:

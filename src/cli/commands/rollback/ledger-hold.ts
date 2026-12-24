@@ -28,10 +28,12 @@ export async function ledgerHoldsRecord(
   logger: ConsoleLogger,
   providerFor: ProviderSource
 ): Promise<boolean> {
-  const kept = (why: string, exact = true): true => {
-    const next = exact
-      ? `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes such a resource back by its create token`
-      : `Delete it in AWS if this stack made it. ${strangerRemedy()}`;
+  const kept = (why: string, found: 'token' | 'name' | 'possible' = 'token'): true => {
+    const next = {
+      token: `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes such a resource back by its create token`,
+      name: `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next: where such a resource exists, its create refuses the name and prints the ${proseQuoted(cdkdRemedy('cdkd import'))} that adopts it`,
+      possible: `Delete it in AWS if this stack made it. ${strangerRemedy()}`,
+    }[found];
     logger.warn(
       safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} ${next}; ${proseQuoted(cdkdRemedy('cdkd destroy'))} of this record would drop the ledger, and with it the only record of that resource.`
     );
@@ -49,7 +51,11 @@ export async function ledgerHoldsRecord(
       `a create that the create-token ledger names may have left a resource that no rollback deleted: ${left
         .map(({ logicalId, why }) => `${logicalId} (${why})`)
         .join('; ')}.`,
-      left.some(({ exact }) => exact)
+      left.every(({ byName }) => byName)
+        ? 'name'
+        : left.some(({ exact, byName }) => exact && !byName)
+          ? 'token'
+          : 'possible'
     );
   } catch (error) {
     logger.debug(safeMsg`Create-token ledger read failed: ${asIsMessage(String(error))}`);

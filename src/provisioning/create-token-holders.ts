@@ -9,10 +9,11 @@ import { getLogger } from '../utils/logger.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import type { ProviderRegistry } from './provider-registry.js';
 import {
-  ADOPTING_CREATE_BASE,
   boundCreateTokenLedger,
+  CREATE_BY_NAME_BASE,
   type CreateTokenLedger,
   forgetRecordedCreateTokens,
+  isNameIntentBase,
   LEDGER_TOKEN_RESOURCE_TYPES,
   type SentCreateRef,
   warnCreatesNotForgotten,
@@ -234,8 +235,7 @@ export function strangerRemedy(): string {
   return `If this stack did not make it, ${proseQuoted(cdkdRemedy('cdkd state orphan'))} drops this record`;
 }
 
-const isNameIntent = (entry: SentCreateToken): boolean =>
-  entry.base.startsWith(ADOPTING_CREATE_BASE);
+const isNameIntent = (entry: SentCreateToken): boolean => isNameIntentBase(entry.base);
 
 type Verdict = 'settled' | { holders: TokenHolders } | { failed: string };
 
@@ -256,27 +256,37 @@ async function judge(
   }
 }
 
+export interface UnsettledCreate {
+  logicalId: string;
+  why: string;
+  exact: boolean;
+  /** A create of a type that refuses a taken name: no token finds it. */
+  byName: boolean;
+}
+
 /** Why the ledger still has to name each create, or no entry when none does. Never throws. */
 export async function unsettledCreates(
   sent: Readonly<Record<string, SentCreateToken>>,
   query: TokenHolderQuery
-): Promise<Array<{ logicalId: string; why: string; exact: boolean }>> {
-  const left: Array<{ logicalId: string; why: string; exact: boolean }> = [];
+): Promise<UnsettledCreate[]> {
+  const left: UnsettledCreate[] = [];
   for (const [logicalId, latest] of Object.entries(sent)) {
     for (const entry of sentCreatesOf(latest)) {
       if (isNameIntent(entry)) {
-        left.push({ logicalId, why: 'its create may have been sent', exact: true });
+        const byName = entry.base.startsWith(CREATE_BY_NAME_BASE);
+        left.push({ logicalId, why: 'its create may have been sent', exact: true, byName });
         continue;
       }
       const verdict = await judge(logicalId, entry, query);
       if (verdict === 'settled') continue;
       left.push(
         'failed' in verdict
-          ? { logicalId, why: `its lookup failed: ${verdict.failed}`, exact: true }
+          ? { logicalId, why: `its lookup failed: ${verdict.failed}`, exact: true, byName: false }
           : {
               logicalId,
               why: describeHolders(verdict.holders),
               exact: verdict.holders.exact,
+              byName: false,
             }
       );
     }
