@@ -25,7 +25,8 @@
              "states"   registers again any wanted target not registered (main)
    Measured: Cloud Control's delete of a group with a draining target ended in
    a 409, or stayed in progress for over 30 min after the drain had ended.
-   Not modelled: the 5 min bound of the wait; a refused RegisterTargets and a failed ListTargets, both
+   Not modelled: the 5 min bound of the wait and Ctrl-C, which
+   send no delete, and a wait whose reads are refused; a refused RegisterTargets and a failed ListTargets, both
    reported as not applied for an added target
    (unit-pinned: lattice-draining-targets-9083.test.ts).
 

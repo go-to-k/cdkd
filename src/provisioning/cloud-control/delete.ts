@@ -579,10 +579,12 @@ export async function deleteThroughCloudControl(
     throwIfDeadlineExpired(lastAttemptError);
     await awaitTargetsDrained(
       resourceType,
+      logicalId,
       {
         physicalId,
         region: () => this.cloudControlClient.config.region(),
         debug: (message) => this.logger.debug(message),
+        info: (message) => this.logger.info(message),
       },
       (ms) => this.sleep(ms)
     );

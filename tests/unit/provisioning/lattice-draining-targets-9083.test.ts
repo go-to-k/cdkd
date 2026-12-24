@@ -47,6 +47,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { confirmedUpdate } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
+import { resetInterruptWatchLatch } from '../../../src/provisioning/interrupt-watch.js';
 import { CC_SILENT_NOOP_TAG } from '../../../src/provisioning/cloud-control/unapplied-update.js';
 
 const TYPE = 'AWS::VpcLattice::TargetGroup';
@@ -326,16 +327,51 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
       const { sleep, done } = remove();
       await done;
       expect(latticeSend).toHaveBeenCalledTimes(2);
-      expect(sleep).toHaveBeenCalledWith(3_000);
+      expect(sleep).toHaveBeenCalled();
       expect(deleted()).toHaveLength(1);
     });
 
-    it('does not hold the delete forever, nor where the states cannot be read', async () => {
+    it('ends the delete with a named reason where it does not drain in 5 minutes', async () => {
+      const { sleep, done } = remove();
+      await expect(done).rejects.toThrow(/still draining its targets after 5 minutes/);
+      expect(sleep.mock.calls.reduce((sum, [ms]) => sum + ms, 0)).toBe(300_000);
+      expect(deleted()).toHaveLength(0);
+    });
+
+    it('is read again after a throttled read', async () => {
+      latticeSend.mockReset();
+      latticeSend
+        .mockResolvedValueOnce({ items: [status(TAKEN_OFF, 'DRAINING')] })
+        .mockRejectedValueOnce(
+          Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+        )
+        .mockResolvedValueOnce({ items: [] });
       await remove().done;
-      expect(latticeSend).toHaveBeenCalledTimes(100);
+      expect(latticeSend).toHaveBeenCalledTimes(3);
+      expect(deleted()).toHaveLength(1);
+    });
+
+    it('does not hold the delete where the states cannot be read', async () => {
       latticeSend.mockRejectedValue(new Error('AccessDeniedException'));
       await remove().done;
-      expect(deleted()).toHaveLength(2);
+      expect(deleted()).toHaveLength(1);
+    });
+
+    it('sends no delete after Ctrl-C', async () => {
+      resetInterruptWatchLatch();
+      const keep = vi.fn();
+      process.on('SIGINT', keep);
+      try {
+        const { sleep, done } = remove();
+        sleep.mockImplementation(async () => {
+          process.emit('SIGINT');
+        });
+        await expect(done).rejects.toThrow(/drain/);
+        expect(deleted()).toHaveLength(0);
+      } finally {
+        process.off('SIGINT', keep);
+        resetInterruptWatchLatch();
+      }
     });
 
     it('costs another type nothing', async () => {

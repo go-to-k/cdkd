@@ -6,9 +6,16 @@ import type {
 import { isIPv6 } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
+import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { ProvisioningError } from '../../utils/error-handler.js';
 import { isPlainObject } from '../cc-patch-model.js';
+import { startInterruptWatch } from '../interrupt-watch.js';
+import { markNotGone } from '../not-gone.js';
+import { readsStatusAgain } from '../status-read-again.js';
+import { sleepUnlessInterrupted } from './handler-settle.js';
 import type { UnappliedPath } from './unapplied-update.js';
 
 const TARGET_GROUP_TYPE = 'AWS::VpcLattice::TargetGroup';
@@ -130,26 +137,46 @@ export async function settleLatticeTargets(
  */
 export async function awaitTargetsDrained(
   resourceType: string,
-  group: Group,
+  logicalId: string,
+  group: Group & { info: (message: string) => void },
   sleep: (ms: number) => Promise<void>
 ): Promise<void> {
   if (resourceType !== TARGET_GROUP_TYPE) return;
-  await withClient(group, async (client) => {
-    for (let waited = 0; waited < DRAIN_WAIT_MS; waited += DRAIN_POLL_MS) {
-      throwIfDeadlineExpired();
-      try {
-        const { draining } = await targetStates(client, group.physicalId);
-        if (draining.size === 0) return;
-        if (waited === 0) group.debug(`Waiting for ${draining.size} target(s) to drain`);
-      } catch (error) {
-        group.debug(
-          `Could not read the target states of a target group: ${describeAwsFailure(error).detail}`
-        );
-        return;
+  const what = safeMsg`Waiting for the targets of ${logicalId} to drain`;
+  const watch = startInterruptWatch(what);
+  try {
+    await withClient(group, async (client) => {
+      for (let waited = 0; waited < DRAIN_WAIT_MS; waited += DRAIN_POLL_MS) {
+        throwIfDeadlineExpired();
+        try {
+          if ((await targetStates(client, group.physicalId)).draining.size === 0) return;
+          if (waited === 0) group.info(`${what} before its delete; this usually takes a minute`);
+        } catch (error) {
+          if (!readsStatusAgain(error, group, what)) {
+            group.debug(
+              `Could not read the target states of a target group: ${describeAwsFailure(error).detail}`
+            );
+            return;
+          }
+        }
+        if (!(await sleepUnlessInterrupted(sleep, DRAIN_POLL_MS, watch))) {
+          throw markNotGone(watch.onInterrupted());
+        }
       }
-      await sleep(DRAIN_POLL_MS);
-    }
-  });
+      throw markNonRetryable(
+        markNotGone(
+          new ProvisioningError(
+            safeMsg`${logicalId} was not deleted: VPC Lattice is still draining its targets after ${DRAIN_WAIT_MS / 60_000} minutes. Run the command again once they are gone.`,
+            resourceType,
+            logicalId,
+            group.physicalId
+          )
+        )
+      );
+    });
+  } finally {
+    watch.dispose();
+  }
 }
 
 async function registerTargets(
