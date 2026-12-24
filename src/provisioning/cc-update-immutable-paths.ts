@@ -14,7 +14,10 @@ export const CC_UPDATE_REFUSED_PATHS: ReadonlyMap<
     [['AliasAttributes'], ['UsernameAttributes'], ['UsernameConfiguration']],
   ],
   ['AWS::EC2::Instance', [['BlockDeviceMappings']]],
-  ['AWS::OpenSearchService::Application', [['IamIdentityCenterOptions']]],
+  [
+    'AWS::OpenSearchService::Application',
+    [['AppConfigs'], ['DataSources'], ['IamIdentityCenterOptions']],
+  ],
 ]);
 
 let registry: ReplacementRulesRegistry | undefined;

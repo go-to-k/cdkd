@@ -28,10 +28,17 @@ import { convertDeleteBag } from './scalar-coerce.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { deleteSkipReason } from './delete-outcome.js';
 import { readsNoEchoDeleteValues } from './noecho-delete-reresolution.js';
-import { isMarkedNonRetryable } from './retryable-errors.js';
+import { isCcHandlerDenial, isMarkedNonRetryable, isThrottleRefusal } from './retryable-errors.js';
 import { runDeleteAttempt } from '../provisioning/providers/deletion-protection-compensation/flip-record.js';
 import { equalIdNamesDifferentResources } from './type-change-guard.js';
 import { sleepWithinDeadline, throwIfDeadlineExpired } from './resource-deadline.js';
+import {
+  isDeleteAccepted,
+  isDeleteStarted,
+  isRefusedByName,
+  markDeleteStarted,
+} from '../provisioning/delete-started.js';
+import { isWaitAbandonedError } from '../provisioning/wait-abandoned.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 import { isMarkedNameTaken } from '../provisioning/name-taken.js';
 import { oldCopyGoneCause, takenNameKeptRemedy } from './old-copy-mismatch.js';
@@ -421,22 +428,28 @@ export async function deleteSupersededEntry(
   }
 ): Promise<SupersededDeleteOutcome> {
   const record = entry.state;
+  let judge: (() => Promise<HolderJudgement>) | undefined;
   // Must run before anything is sent, the snapshot included.
   if (Object.prototype.hasOwnProperty.call(entry, 'identity')) {
     const journaled: unknown = entry.identity;
+    const { holderProvider } = input;
+    if (typeof journaled === 'string' && journaled !== '' && holderProvider !== undefined) {
+      judge = () =>
+        judgeJournaledHolder({
+          provider: holderProvider,
+          resourceType: record.resourceType,
+          physicalId: record.physicalId,
+          region: input.region,
+          journaled,
+          interrupted: input.stop,
+        });
+    }
     const judged: HolderJudgement =
       typeof journaled !== 'string' || journaled === ''
         ? { incomparable: 'the recorded generation is malformed' }
-        : input.holderProvider === undefined
+        : judge === undefined
           ? { incomparable: 'cdkd reads no holder for this resource type' }
-          : await judgeJournaledHolder({
-              provider: input.holderProvider,
-              resourceType: record.resourceType,
-              physicalId: record.physicalId,
-              region: input.region,
-              journaled,
-              interrupted: input.stop,
-            });
+          : await judge();
     if (judged === 'gone') return { kind: 'gone' };
     if (isUnreadHolder(judged)) {
       return {
@@ -555,7 +568,7 @@ export async function deleteSupersededEntry(
     // end the delete with the protection left off.
     const attempt = input.removeProtection === true ? () => runDeleteAttempt(true, send) : send;
     result = await input.withDeadline(deletionContext, () =>
-      input.once === true ? attempt() : retryWhileInUse(attempt, input.stop)
+      input.once === true ? attempt() : retryWhileInUse(attempt, input.stop, judge)
     );
   } catch (error) {
     const cause = oldCopyGoneCause(error, record.resourceType);
@@ -611,20 +624,44 @@ export function isInUseOrConflictRefusal(error: unknown): boolean {
 }
 
 /**
- * A non-retryable refusal is final even with "in use" in its cause chain: the provider already
- * waited.
+ * Not once AWS accepted the delete: what it throttled is a read after it. A named refusal can
+ * quote a throttle's words.
  */
-export async function retryWhileInUse<T>(send: () => Promise<T>, stop: () => boolean): Promise<T> {
+function isThrottledDelete(error: unknown): boolean {
+  return (
+    isThrottleRefusal(error) &&
+    !isWaitAbandonedError(error) &&
+    !isDeleteAccepted(error) &&
+    !isRefusedByName(error) &&
+    !isCcHandlerDenial(error)
+  );
+}
+
+/**
+ * Re-sends a delete refused as in use or throttled: no later step of the run sends it again.
+ * `judgeHolder` runs before each re-send: the name can have been taken again during the wait.
+ */
+export async function retryWhileInUse<T>(
+  send: () => Promise<T>,
+  stop: () => boolean,
+  judgeHolder?: () => Promise<HolderJudgement>
+): Promise<T> {
   let lastRefusal: unknown;
+  let started = false;
   for (let attempt = 1; ; attempt++) {
     throwIfDeadlineExpired(lastRefusal);
     try {
       return await send();
     } catch (error) {
+      // Read before the mark of an earlier attempt is carried onto this error.
+      const retried = isInUseRefusal(error) || isThrottledDelete(error);
+      // An earlier attempt may have stripped the resource: a clean refusal now does not undo that.
+      if (started) markDeleteStarted(error);
+      started ||= isDeleteStarted(error) || !isRefusedByName(error);
       if (
         attempt >= supersededInUseRetry.attempts ||
         stop() ||
-        !isInUseRefusal(error) ||
+        !retried ||
         isMarkedNonRetryable(error)
       ) {
         throw error;
@@ -633,6 +670,12 @@ export async function retryWhileInUse<T>(send: () => Promise<T>, stop: () => boo
       // markNotGone: stopping on this refusal does not show the copy is gone.
       if (!(await sleepWithinDeadline(supersededInUseRetry.delayMs))) throw markNotGone(error);
       if (stop()) throw error;
+      if (judgeHolder !== undefined) {
+        const judged = await judgeHolder();
+        const ours = judged === 'ours' || (typeof judged === 'object' && 'incomparable' in judged);
+        if (!ours) throw markNotGone(error);
+        if (stop()) throw error;
+      }
     }
   }
 }

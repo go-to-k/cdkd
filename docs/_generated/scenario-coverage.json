@@ -870,6 +870,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-refused-update-shapes",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-removal-cfn-completes",
       "annotated": false,
       "scenarios": []
@@ -2417,6 +2422,14 @@
       "scenarios": [
         "drift-revert-roundtrip",
         "migrate-from-cfn-handover"
+      ]
+    },
+    {
+      "name": "import-migrate-cross-stack-protect",
+      "annotated": true,
+      "scenarios": [
+        "migrate-from-cfn-handover",
+        "multi-stack-importvalue-strong-ref"
       ]
     },
     {
@@ -5030,6 +5043,7 @@
         "import-lambda-url-attributes",
         "import-migrate-appsync",
         "import-migrate-cfn-drift",
+        "import-migrate-cross-stack-protect",
         "import-migrate-custom-resource-stackid",
         "import-migrate-pending-change",
         "import-migrate-removed-resource",
@@ -5066,6 +5080,7 @@
       "scenario": "multi-stack-importvalue-strong-ref",
       "description": "Cross-stack `Fn::ImportValue` strong-reference + persistent exports index (schema v4 imports[]).",
       "fixtures": [
+        "import-migrate-cross-stack-protect",
         "import-value-strong-ref",
         "importvalue-chain"
       ]
@@ -5404,6 +5419,7 @@
     "cc-read-masked-members",
     "cc-read-only-block-removals",
     "cc-readback-omitted-removal",
+    "cc-refused-update-shapes",
     "cc-removal-cfn-completes",
     "cc-removal-end-states",
     "cc-removal-lifted-refusals",

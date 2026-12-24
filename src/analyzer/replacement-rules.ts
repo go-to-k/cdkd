@@ -12,6 +12,7 @@ export {
   blockDeviceMappingsDifferOnlyInDeleteOnTermination,
   durableConfigPresenceToggled,
   workloadIdentityTemplatePresenceToggled,
+  thingGroupKindChanged,
   eventInvokeConfigFunctionChanged,
   attributeTypeChangedForSharedAttribute,
   dynamoDbLocalSecondaryIndexesRemoved,

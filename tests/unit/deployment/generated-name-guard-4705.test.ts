@@ -44,6 +44,9 @@ vi.mock('../../../src/provisioning/providers/create-token-ledger.js', () => ({
     return ledger.abandonedNoteOk;
   }),
   ledgerAbandonedAt: vi.fn(async () => ledger.abandonedAt),
+  recordedCreatesByName: vi.fn(async () => new Map()),
+  ADOPTING_CREATE_BASE: 'adopt-by-name:',
+  CREATE_BY_NAME_BASE: 'create-by-name:',
 }));
 
 import {
@@ -1236,6 +1239,18 @@ describe('review rounds H and S', () => {
       ledger.settleFailures = 2;
       const warn = await settled();
       expect(ledger.drops).toEqual([]);
+      expect(ledger.abandonedNotes).toHaveLength(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('license only what existed by now'));
+    });
+    it('a lost failedAt stamp alone (nothing to drop) still bounds the run (go-to-k/cdkd#9139)', async () => {
+      ledger.settleFailures = 2;
+      const warn = vi.fn();
+      const guard = GeneratedNameGuard.start(inputOf([create('A', QUEUE)], { [QUEUE]: providerOf() }, { warn }))!;
+      guard.recordPlannedIntents();
+      await guard.admit('A', {});
+      guard.noteSent('A');
+      guard.noteFailed('A', Object.assign(new Error('internal'), { $metadata: { httpStatusCode: 500 } }));
+      await guard.settle();
       expect(ledger.abandonedNotes).toHaveLength(1);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('license only what existed by now'));
     });

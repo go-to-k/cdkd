@@ -40,6 +40,7 @@ describe('ccKeptRemovalKeysToOmit (#8169)', () => {
   it.each([
     ['AWS::WAFv2::IPSet', 'IPAddressVersion', 'IPV6'],
     ['AWS::WAFv2::RuleGroup', 'Capacity', 17],
+    ['AWS::RedshiftServerless::ExpressConfiguration', 'MaxCapacity', 128],
   ] as const)('keeps %s.%s while still updating the description (#8040)', (type, key, value) => {
     const previous = { [key]: value, Description: 'before' };
     const desired = { Description: 'after' };

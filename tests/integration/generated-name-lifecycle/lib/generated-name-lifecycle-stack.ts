@@ -41,6 +41,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  *   GNL_CHILD_PATH  ChildRole's Path
  *   GNL_EXTRA       '1' adds ExtraQ (Delete) and ExtraKeptQ (Retain)
  *   GNL_ORPHANQ     '1' adds OrphanQ (Retain)
+ *   GNL_KILLED      '1' adds KilledTable, a plain create the fixture kills
  *   GNL_FAIL        '1' adds Fail, a queue AWS refuses, after GNL_FAIL_AFTER
  */
 export class GeneratedNameLifecycleStack extends cdk.Stack {
@@ -163,6 +164,14 @@ export class GeneratedNameLifecycleStack extends cdk.Stack {
       (child.nestedStackResource as cdk.CfnResource).overrideLogicalId('Child');
     }
 
+    if (env('GNL_KILLED', '0') === '1') {
+      const killed = new dynamodb.Table(this, 'KilledTableL2', {
+        partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
+        billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      });
+      keep('KilledTable', pin(killed, 'KilledTable'));
+    }
     if (env('GNL_EXTRA', '0') === '1') {
       keep(
         'ExtraQ',

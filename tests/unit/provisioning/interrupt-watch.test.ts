@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vite-plus/test';
 
+import { isRetryableDeleteFailure, isRetryableTransientError } from '../../../src/deployment/retryable-errors.js';
 import {
   isInterruptWatchSigintListener,
   InterruptedWaitError,
@@ -481,5 +482,17 @@ describe('isInterruptedWaitError — the cause-chain classifier', () => {
     const lookAlike = new Error('a wait interrupted by user (SIGINT)');
     lookAlike.name = 'InterruptedWaitError';
     expect(isInterruptedWaitError(lookAlike)).toBe(false);
+  });
+});
+
+// Every provider wraps the error with its logical id, whose text can match a transient pattern.
+describe('an interrupted wait is final for every retry loop (go-to-k/cdkd#9121)', () => {
+  it.each(['user', 'sibling-failure'] as const)('whatever the wrapper says (%s)', (cause) => {
+    const wrapped = new Error('Failed to delete DependencyViolationConnection: stopped', {
+      cause: new InterruptedWaitError('The wait', cause),
+    });
+    expect(isRetryableDeleteFailure(new Error(wrapped.message))).toBe(true);
+    expect(isRetryableDeleteFailure(wrapped)).toBe(false);
+    expect(isRetryableTransientError(wrapped, wrapped.message)).toBe(false);
   });
 });

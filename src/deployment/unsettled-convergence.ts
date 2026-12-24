@@ -5,6 +5,7 @@ import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-pro
 import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
 import { withAliasesPrevious, withAliasesRead } from '../provisioning/cc-read-model-aliases.js';
 import { dropDeclaredReadOnlyPaths } from '../provisioning/cc-declared-read-only-paths.js';
+import { sentAsRead } from '../provisioning/cloud-control/kms-key-spelling.js';
 import { ignoredReadOnlyPaths } from '../provisioning/cloud-control/declared-read-only.js';
 import {
   unknownListPaths,
@@ -311,6 +312,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export interface SentValueComparator {
   readonly provider: ResourceProvider;
   readonly resourceType: string;
+  readonly physicalId: string | undefined;
   readonly ignorePaths: readonly string[];
   readonly unorderedPaths: readonly string[];
   readonly writeOnlyPaths: ReadonlyArray<readonly string[]>;
@@ -321,6 +323,7 @@ export interface SentValueComparator {
 export async function sentValueComparator(
   provider: ResourceProvider,
   resourceType: string,
+  physicalId: string | undefined,
   /** The template's properties: a provider compares some keys only where they are declared. */
   declared?: Record<string, unknown>
 ): Promise<SentValueComparator> {
@@ -347,6 +350,7 @@ export async function sentValueComparator(
   return {
     provider,
     resourceType,
+    physicalId,
     ignorePaths,
     unorderedPaths,
     writeOnlyPaths,
@@ -391,11 +395,12 @@ export function sentValueUnheld(
     physicalId
   );
   if (verdict !== undefined) return !verdict;
+  const sent = sentAsRead(cmp.resourceType, cmp.physicalId, sentDesired, live);
   return (
     calculateResourceDrift(
       cmp.canonical(
         withoutUnreadWriteOnlyLeaves(
-          { [name]: sentDesired[name] },
+          { [name]: sent[name] },
           { [name]: live[name] },
           cmp.writeOnlyPaths
         )
@@ -479,7 +484,7 @@ async function keptAfterUpdate(
       desired,
       args.recordedProperties,
     ]);
-    const cmp = await sentValueComparator(provider, args.resourceType);
+    const cmp = await sentValueComparator(provider, args.resourceType, args.physicalId);
     const { ignorePaths, unorderedPaths, canonical } = cmp;
     const sentDesired = sentFold(provider, args.resourceType, desired);
     const kept: string[] = [];

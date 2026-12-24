@@ -212,7 +212,12 @@ export async function deleteReplacedAfterCreate(
               label: `Old ${logicalId}`,
               warn: (message) => deps.logger.warn(message),
             },
-            () => retryWhileInUse(sendDelete, () => deps.interrupted())
+            () =>
+              retryWhileInUse(
+                sendDelete,
+                () => deps.interrupted(),
+                holderJudge(run, deps, logicalId, oldResourceType, currentResource.physicalId)
+              )
           )
         : sendDelete()
     );
@@ -360,6 +365,26 @@ export async function deleteReplacedAfterCreate(
   }
 }
 
+function holderJudge(
+  run: ReplacementRunState,
+  deps: ReplacementDeps,
+  logicalId: string,
+  resourceType: string,
+  physicalId: string
+): (() => ReturnType<typeof judgeJournaledHolder>) | undefined {
+  const journaled = run.replacedOldIdentity.get(logicalId);
+  if (journaled === undefined) return undefined;
+  return () =>
+    judgeJournaledHolder({
+      provider: () => deps.providerRegistry().getProvider(resourceType),
+      resourceType,
+      physicalId,
+      region: deps.stackRegion,
+      journaled,
+      interrupted: () => deps.interrupted(),
+    });
+}
+
 async function journaledHolderIsOurs(
   run: ReplacementRunState,
   deps: ReplacementDeps,
@@ -367,16 +392,9 @@ async function journaledHolderIsOurs(
   oldResourceType: string,
   oldResource: ResourceState
 ): Promise<boolean> {
-  const journaled = run.replacedOldIdentity.get(logicalId);
-  if (journaled === undefined) return true;
-  const judged = await judgeJournaledHolder({
-    provider: () => deps.providerRegistry().getProvider(oldResourceType),
-    resourceType: oldResourceType,
-    physicalId: oldResource.physicalId,
-    region: deps.stackRegion,
-    journaled,
-    interrupted: () => deps.interrupted(),
-  });
+  const judge = holderJudge(run, deps, logicalId, oldResourceType, oldResource.physicalId);
+  if (judge === undefined) return true;
+  const judged = await judge();
   if (judged === 'ours') return true;
   const shown = displayPhysicalId(oldResource.resourceType, oldResource.physicalId);
   if (typeof judged === 'object' && 'incomparable' in judged) {

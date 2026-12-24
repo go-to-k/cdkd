@@ -1,0 +1,10 @@
+{
+  "name": "cdkd-integ-cc-refused-update-shapes",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd fixture: a scaling policy switched from step to simple, a thing group gaining a query, a system released late (go-to-k/cdkd#9101, #9105, #9106)",
+  "scripts": { "build": "tsc", "watch": "tsc -w" },
+  "devDependencies": { "@types/node": "^20.0.0", "typescript": "^5.0.0" },
+  "dependencies": { "aws-cdk-lib": "^2.260.0", "constructs": "^10.0.0" },
+  "type": "module"
+}

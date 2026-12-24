@@ -23,10 +23,10 @@ deploy via cdkd.
    values carry a per-run suffix (fixed names, fresh values), and the
    consumer's two SSM parameters must land with exactly those values —
    a stale leftover from a prior run cannot satisfy the assertions.
-2. **Weak-reference contract.** The consumer's `state.json` records NO
-   `imports[]` and NO `outputReads[]` entries for the CFn-sourced
-   resolutions (cdkd cannot destroy-protect a producer it does not
-   manage).
+2. **The reads are recorded.** The consumer's `state.json` records one
+   `imports[]` and one `outputReads[]` entry naming the CloudFormation
+   producer stack, so the producer is protected once it moves to cdkd under
+   that name. The reference stays weak while CloudFormation manages it.
 3. **`--no-cfn-fallback` opt-out (live).** Re-deploying the consumer
    with the flag must FAIL at resolve time with the cdkd-state-only
    not-found error, and that error must not claim CloudFormation was

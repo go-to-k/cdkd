@@ -469,7 +469,7 @@ function referencedIds(value: unknown, conditions: Record<string, boolean>): str
  * Never drop an entry. Union raw, then redact all, so a plaintext spelling in the previous record
  * is rewritten too.
  */
-function persistCrossStackReads(
+export function persistCrossStackReads(
   stackState: StackState,
   recordedImports: readonly StateImportEntry[],
   recordedOutputReads: readonly StateOutputReadEntry[],
