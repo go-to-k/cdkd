@@ -253,11 +253,7 @@ export async function rollbackFailedDeploy(
     if (autoRollbackJournaled && !autoRollbackClean) {
       await journalOwnUpdateMarks(engine, stackName, ownMarksChanged);
     }
-    if (
-      rollbackResult.interrupted &&
-      rollbackResult.failures === 0 &&
-      rollbackResult.skipped === 0
-    ) {
+    if (rollbackResult.interrupted) {
       const remedy = autoRollbackJournaled
         ? recoveryHint(
             engine.rollbackDeps(),

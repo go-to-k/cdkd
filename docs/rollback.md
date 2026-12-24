@@ -176,7 +176,9 @@ things are outside its reach:
     form cdkd cannot match, such as a KMS key for an alias.
   - The resource's own update failed, or moved it from an SDK provider to Cloud
     Control, so cdkd cannot tell what that update wrote.
-  - The update reset the setting by leaving it out of a block it replaced.
+  - The rollback's own update reset the setting, by leaving it out of a block it
+    replaced or because AWS resets what an update omits. That can happen even
+    where the failed deploy declared the value AWS already held.
 
   The rollback then names the setting, and `cdkd drift` reports it. Drift has
   nothing to compare a setting with when it holds a secret, when it held an empty
@@ -189,6 +191,13 @@ things are outside its reach:
   The extra update sends the previous template again, as a deploy would. If it
   removes something you added outside cdkd, such as another environment variable,
   the rollback names that setting and `cdkd drift` reports it.
+
+  Some settings cannot be removed at all, such as a network interface's
+  `SourceDestCheck`. For those the rollback sends the value AWS held before the
+  failed deploy, and the previous template still deploys unchanged. Where cdkd
+  recorded no usable value, or AWS refuses it, the rollback names the setting:
+  either it keeps the failed deploy's value and records it, and says what to
+  declare, or `cdkd drift` reports it.
 
   Tags are not covered, and neither is a resource deployed with
   `--no-capture-observed-state`: cdkd knows no earlier value there.
