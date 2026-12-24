@@ -56,6 +56,7 @@ import {
   isRetryableTransientError,
   retryClassificationText,
 } from '../../../src/deployment/retryable-errors.js';
+import { isInUseRefusal } from '../../../src/deployment/superseded-resources.js';
 import { withRetry } from '../../../src/deployment/retry.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control-provider.js';
 import { ACMCertificateProvider } from '../../../src/provisioning/providers/acm-certificate-provider.js';
@@ -90,6 +91,9 @@ const MEASURED = {
     'Certificate: ASCAXXXJN2LNRPNQ2QDL6 is currently in use by ' +
     'arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/b7-fix-7874-alb2/6b99b8fdecb2189b. ' +
     'Please remove it first before deleti',
+  latticeTargetGroup:
+    'DELETE failed for TargetGroup: TargetGroup has targets registered with it. ' +
+    '(Service: VpcLattice, Status Code: 409, Request ID: 7bc61a95-c8ce-46c4-8533-17087d77cae9) (SDK Attempt Count: 1)',
 } as const;
 
 /**
@@ -197,7 +201,12 @@ const ROUTES: Array<[string, () => Promise<unknown>]> = [
   ['trust store (Cloud Control)', async () => trustStoreRefusal()],
   ['certificate (ACM provider)', certificateRefusal],
   ['IAM server certificate (Cloud Control)', async () => serverCertificateRefusal()],
+  ['VPC Lattice target group (Cloud Control)', async () => new Error(MEASURED.latticeTargetGroup)],
 ];
+
+it('the delete of a replaced VPC Lattice target group is retried as in use', () => {
+  expect(isInUseRefusal(new Error(MEASURED.latticeTargetGroup))).toBe(true);
+});
 
 describe("the deploy engine's and rollback's delete loop (withRetry)", () => {
   beforeEach(() => mockAcmSend.mockReset());
@@ -320,7 +329,10 @@ describe('`cdkd destroy` (destroy-runner delete loop)', () => {
       } as never);
       let settled = false;
       void run.finally(() => (settled = true));
-      for (let i = 0; i < 20 && !settled; i++) await vi.advanceTimersByTimeAsync(5_000);
+      for (let i = 0; i < 20 && !settled; i++) {
+        await vi.dynamicImportSettled();
+        await vi.advanceTimersByTimeAsync(5_000);
+      }
       const result = await run;
 
       expect(deletes).toEqual(['lst-1', held, held]);
