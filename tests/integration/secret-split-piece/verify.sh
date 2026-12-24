@@ -149,14 +149,24 @@ assert_state() { # assert_state <phase>
     exit 1
   fi
 }
-changed_parameters() { # changed_parameters <phase> -> the changed logical ids, `!` where replaced
+diff_json() { # diff_json <phase>
   local out
   out="$(node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" \
-    --region "${REGION}" --json 2>/dev/null)" || { echo "FAIL ($1): cdkd diff --json failed" >&2; exit 1; }
+    --region "${REGION}" --json 2>/dev/null)" || { echo "FAIL ($1): cdkd diff --json failed" >&2; return 1; }
   if has_secret "${out}"; then
     echo "FAIL ($1): cdkd diff --json printed a secret value (output withheld)" >&2
-    exit 1
+    return 1
   fi
+  printf '%s\n' "${out}"
+}
+piece_output_change() { # piece_output_change <phase> -> the change type of the Piece output
+  local out
+  out="$(diff_json "$1")" || return 1
+  jq -r '[.. | objects | .outputChanges? // empty | .[] | select(.name == "Piece") | .changeType] | first // "none"' <<<"${out}"
+}
+changed_parameters() { # changed_parameters <phase> -> the changed logical ids, `!` where replaced
+  local out
+  out="$(diff_json "$1")" || return 1
   jq -r '[.. | objects | select(has("logicalId") and has("changeType") and .changeType != "NO_CHANGE")
     | .logicalId + (if ([.propertyChanges[]?.requiresReplacement] | any) then "!" else "" end)]
     | unique | join(" ")' <<<"${out}"
@@ -184,6 +194,35 @@ fi
 SAME_NAMED_MODIFIED="$(aws ssm get-parameter --name "${UNCUT}" --region "${REGION}" \
   --query Parameter.LastModifiedDate --output text)"
 
+echo "==> Phase 1b: a failed deploy rolls the pieces back to the whole secrets"
+export CDKD_TEST_FAIL=true
+if node "${LOCAL_DIST}" deploy "${STACK}" --yes --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" >"${LOG}" 2>&1; then
+  echo "FAIL (Phase 1b): premise: the deploy with a refused parameter succeeded" >&2
+  exit 1
+fi
+unset CDKD_TEST_FAIL
+if has_secret "$(cat "${LOG}")"; then
+  echo "FAIL (Phase 1b): the failed deploy printed a secret value (output withheld)" >&2
+  exit 1
+fi
+show_log
+expect_parameter "Phase 1b" "Plain" "${PREFIX}/plain" Value "${WHOLE}"
+expect_parameter "Phase 1b" "SamePlain" "${PREFIX}/same-plain" Value "${UNCUT}"
+SAME_PLAIN_VERSION="$(aws ssm get-parameter --name "${PREFIX}/same-plain" --region "${REGION}" \
+  --query Parameter.Version --output text)"
+if [ "${SAME_PLAIN_VERSION}" -lt 3 ]; then
+  echo "FAIL (Phase 1b): premise: SamePlain was not sent and rolled back (version ${SAME_PLAIN_VERSION})" >&2
+  exit 1
+fi
+assert_gone "the refused parameter exists" aws ssm get-parameter --name "${PREFIX}/refused" --region "${REGION}"
+assert_state "Phase 1b"
+CHANGED="$(changed_parameters "Phase 1b")"
+if [ -n "${CHANGED}" ]; then
+  echo "FAIL (Phase 1b): cdkd diff shows a change after the rollback: ${CHANGED}" >&2
+  exit 1
+fi
+
 echo "==> Phase 2: cdkd diff shows the change to the first piece"
 export CDKD_TEST_UPDATE=true
 CHANGED="$(changed_parameters "Phase 2")"
@@ -194,6 +233,11 @@ for id in Plain 'Named!'; do
   fi
 done
 
+if [ "$(piece_output_change "Phase 2")" != "MODIFY" ]; then
+  echo "FAIL (Phase 2): cdkd diff does not show the Piece output as modified" >&2
+  exit 1
+fi
+
 echo "==> Phase 3: deploy the pieces"
 run_cdkd "the update deploy" deploy "${STACK}" --yes --force-stateful-recreation
 expect_parameter "Phase 3" "Plain" "${PREFIX}/plain" Value "${FIRST}"
@@ -203,8 +247,11 @@ assert_gone "the parameter under the old name still exists" aws ssm get-paramete
 assert_state "Phase 3"
 
 echo "==> Phase 3b: a piece equal to the whole secret was neither sent nor replaced"
-expect_parameter "Phase 3b" "SamePlain" "${PREFIX}/same-plain" Version 1
+expect_parameter "Phase 3b" "SamePlain" "${PREFIX}/same-plain" Version "${SAME_PLAIN_VERSION}"
 expect_parameter "Phase 3b" "SameNamed" "${UNCUT}" LastModifiedDate "${SAME_NAMED_MODIFIED}"
+
+PLAIN_VERSION="$(aws ssm get-parameter --name "${PREFIX}/plain" --region "${REGION}" \
+  --query Parameter.Version --output text)"
 
 echo "==> Phase 4: nothing is left to show or send"
 CHANGED="$(changed_parameters "Phase 4")"
@@ -213,8 +260,8 @@ if [ -n "${CHANGED}" ]; then
   exit 1
 fi
 run_cdkd "the unchanged deploy" deploy "${STACK}" --yes
-expect_parameter "Phase 4" "Plain" "${PREFIX}/plain" Version 2
-expect_parameter "Phase 4" "SamePlain" "${PREFIX}/same-plain" Version 1
+expect_parameter "Phase 4" "Plain" "${PREFIX}/plain" Version "${PLAIN_VERSION}"
+expect_parameter "Phase 4" "SamePlain" "${PREFIX}/same-plain" Version "${SAME_PLAIN_VERSION}"
 
 echo "==> Phase 5: destroy"
 if ! node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -235,6 +282,18 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-
 
 cleanup
 trap - EXIT INT TERM
+for secret in "${SECRET_CUT}" "${SECRET_UNCUT}"; do
+  if deleted="$(aws secretsmanager describe-secret --secret-id "${secret}" --region "${REGION}" \
+    --query DeletedDate --output text 2>&1)"; then
+    if [ "${deleted}" = "None" ]; then
+      echo "FAIL: secret ${secret} still exists after the cleanup" >&2
+      exit 1
+    fi
+  elif ! grep -q ResourceNotFoundException <<<"${deleted}"; then
+    echo "FAIL: could not tell whether secret ${secret} is deleted: ${deleted}" >&2
+    exit 1
+  fi
+done
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "secret-split-piece state teardown"
 
