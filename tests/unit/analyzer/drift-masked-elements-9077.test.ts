@@ -52,15 +52,17 @@ const masked = (value: unknown, member: string): unknown =>
       : value;
 
 describe('an unordered list the baseline holds partly masked (#9077)', () => {
-  it.each(Object.entries(LISTS))('%s', (_label, live) => {
+  it.each(Object.entries(LISTS))('%s', (label, live) => {
+    // Such a list needs no declaration to be unordered.
+    const unordered = label === 'keyed by Key' ? [] : ['L'];
     for (const member of ['A', 'Z', 'Key']) {
       const state = { L: masked(live, member) };
       for (const order of permutations(live)) {
-        expect(left(state, { L: order }, ['L']), JSON.stringify([state, order])).toEqual([]);
+        expect(left(state, { L: order }, unordered), JSON.stringify([state, order])).toEqual([]);
         const last = order.at(-1)!;
         for (const key of Object.keys(last).filter((k) => k !== member && k !== 'L')) {
           const edited = [...order.slice(0, -1), { ...last, [key]: 'edited' }];
-          expect(left(state, { L: edited }, ['L']), JSON.stringify(edited)).toEqual(['L']);
+          expect(left(state, { L: edited }, unordered), JSON.stringify(edited)).toEqual(['L']);
         }
       }
     }

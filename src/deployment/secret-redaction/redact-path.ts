@@ -271,11 +271,9 @@ export function redactByPath(
       const masked = maskSecretMembers<unknown>(placed, source, {
         nodeOf: (node) => node,
         childOf: (node, key) => (node as Record<string | number, unknown>)[key],
-        // A reference's value counts too, unless the walk above put the reference back.
-        isSecret: (node, live) =>
-          derivesTransformedSecret(node, secrets) ||
-          (mentionsReferenceItself(node) &&
-            !(typeof live === 'string' && mentionsDynamicReference(live))),
+        // A reference the walk above put back survives this mask.
+        isSecret: (node) =>
+          derivesTransformedSecret(node, secrets) || mentionsReferenceItself(node),
         holdsSecret: (node) =>
           holdsDerivedSecret(node, secrets) || valueMentionsDynamicReference(node),
         isOpaque: (node) => isPlainObject(node) && dispatchedIntrinsicKeyOf(node) !== undefined,
