@@ -88,7 +88,10 @@ unapplied.
 
 `--recreate-via-cc-api <LogicalId>` deletes the named resource and creates it
 again through Cloud Control API. The new resource is recorded on Cloud Control
-(`provisionedBy: 'cc-api'` in state) and stays there on later deploys.
+(`provisionedBy: 'cc-api'` in state) and stays there on later deploys, except
+for the few types that return to the SDK provider by themselves on their next
+change. `cdkd diff` marks that move `[returning to SDK provider]`, and
+[`--pin-cc-api`](cli-deploy-safety-routing.md#pin-cc-api-deploy) declines it.
 
 ```bash
 cdkd deploy MyStack --recreate-via-cc-api MyLambda --yes

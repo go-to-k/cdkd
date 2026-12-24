@@ -753,6 +753,22 @@
  },
  {
   "type": "AWS::CloudWatch::MetricStream",
+  "region": "us-east-1",
+  "path": "ExcludeFilters",
+  "template": [
+   {
+    "Namespace": "AWS/EC2"
+   }
+  ],
+  "aws": [
+   {
+    "MetricNames": [],
+    "Namespace": "AWS/EC2"
+   }
+  ]
+ },
+ {
+  "type": "AWS::CloudWatch::MetricStream",
   "region": "us-east-2",
   "path": "IncludeFilters",
   "template": [

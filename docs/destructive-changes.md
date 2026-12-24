@@ -22,6 +22,108 @@ cdkd deploy --require-approval=destructive
 Both use the same rule for what counts as destructive, so a change the diff
 flags is the change the deploy asks about.
 
+## Recommended setup
+
+A replacement deletes the old resource unless its removal policy is `RETAIN`.
+Like the AWS CDK CLI, cdkd replaces most resources without asking. To stop
+first, choose where the check belongs. Either one works alone, and you can use
+both:
+
+| | In a separate step | In the deploy |
+| --- | --- | --- |
+| How | `cdkd diff --fail-on=destructive` | `"requireApproval": "destructive"` in `cdk.json` |
+| Choose it when | The deploy should only deploy, or the change should be seen before the merge | One setting should cover the terminal and CI, with no extra step |
+| On a destructive change | The step exits non-zero and the pipeline stops there | On a terminal the deploy asks; in CI it fails |
+| Stacks checked | Only the stacks you name | Every stack the deploy changes, dependencies included |
+| Compared with | What cdkd had recorded when the step ran | What cdkd has recorded when the deploy starts |
+| A replacement known only during the deploy | Not shown, or shown as `may be replaced` | Asked about, except after a rejected update |
+
+Both read `allowChange`, so an expected change is let through in one place.
+
+### Check in a separate step
+
+Run the diff before the deploy, or in the pull-request check:
+
+```bash
+cdkd diff --all --fail-on=destructive && cdkd deploy --all
+```
+
+Check the same stacks as you deploy. `cdkd deploy MyStack` also deploys the
+stacks `MyStack` depends on, and `cdkd diff MyStack` does not show them. For a
+single stack, name its dependencies in the diff too, or deploy it alone:
+
+```bash
+cdkd diff MyStack --fail-on=destructive && cdkd deploy MyStack --exclusively
+```
+
+Leave `requireApproval` unset, and the deploy does not ask about a replacement.
+It still refuses to replace some
+[resources that hold data](cli-deploy-safety.md#stateful-resource-guard).
+
+When the diff runs only in the pull-request check, another deploy can land in
+between. Run it again right before the deploy to check against what is deployed
+by then.
+
+### Check in the deploy
+
+Set the level once in `cdk.json`:
+
+```json
+{
+  "requireApproval": "destructive"
+}
+```
+
+> [!IMPORTANT]
+> With `--yes` or `--require-approval never`, the deploy no longer stops. Remove
+> them from the deploy command of a pipeline that relies on this. If that
+> pipeline runs outside the directory that holds `cdk.json`, pass
+> `--require-approval=destructive` itself: cdkd reads the file from the current
+> directory only.
+
+The AWS CDK CLI reads `requireApproval` from the same file, so it also applies
+to `cdk deploy`. Only one level applies at a time: `destructive` replaces the
+AWS CDK CLI's default, `broadening`, which asks before IAM permissions or
+security-group rules widen. To keep that check, add `--fail-on=broadening` to
+the pull-request check: with `cdk diff` for a stack the AWS CDK CLI deploys, and
+with `cdkd diff` for a stack cdkd deploys.
+
+### Let an expected change through
+
+Code updates and new resources pass either check. For a replacement or a
+deletion you expect, add the resource to `allowChange` in the pull request that
+needs it:
+
+```json
+{
+  "allowChange": [
+    "destructive=AWS::ECS::TaskDefinition",
+    "destructive=MyStack/MyTable"
+  ]
+}
+```
+
+The consent is then part of the review. Remove an entry meant for one change
+after the deploy, or it also allows the next replacement or deletion. Recent
+versions of the AWS CDK CLI read `allowChange` too.
+
+### What neither check stops
+
+Neither catches a replacement cdkd falls back to when AWS rejects an update
+during the deploy. To keep the old resource there too, set
+`RemovalPolicy.RETAIN`.
+
+An allowed change can still be refused: cdkd does not delete and re-create a
+[resource that holds data](cli-deploy-safety.md#stateful-resource-guard)
+without `--force-stateful-recreation`, unless its policy is `RETAIN`.
+
+> [!WARNING]
+> v1.0.0 removes that refusal, and with it `--force-stateful-recreation`,
+> `--replace` and `--replace-resource`, which are deprecated now. From then on, a
+> resource that holds data is replaced like any other, and its data is lost
+> unless its policy is `RETAIN` or one of the two checks above stops the deploy.
+> Set one up before you upgrade.
+
 ## What counts as destructive
 
 A change is destructive when it replaces, deletes or orphans a resource that
@@ -108,9 +210,9 @@ reads it too. The flag wins over the file:
 ```
 
 > [!IMPORTANT]
-> Without a terminal, as in CI, the deploy fails instead of asking. Pass
-> `--yes` to approve every question, or gate the pipeline on
-> `cdkd diff --fail-on=destructive` before the deploy step.
+> Without a terminal, as in CI, the deploy fails instead of asking. Let an
+> expected change through with [`allowChange`](#allow-change-let-an-expected-change-through).
+> `--yes` approves every question.
 
 A `--recreate-via-*` target counts as a replacement, so it asks too.
 `--dry-run` never asks. To ask about IAM and security-group changes instead,
