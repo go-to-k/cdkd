@@ -207,6 +207,10 @@ cdkd state show WebApp-pr-123 --json
 
 ### Check a PR without deploying
 
+[`cdkd validate`](cli-validate.md) (experimental) exits `1` when it finds a
+problem that would stop the deploy, and lists the problems of every stack in
+one run. With `--strict` it also fails on warnings.
+
 `cdkd diff --fail` exits `1` when the deploy would change anything.
 `cdkd diff --fail-on=destructive` exits `1` only when it would replace,
 delete or orphan a resource.

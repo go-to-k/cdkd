@@ -767,6 +767,7 @@ declare the parameter `Type: String`.
   `--fail-on=destructive` with `cdkd deploy --require-approval`
 - [cdkd deploy](cli-deploy.md): applying what this previews
 - [cdkd deploy: safety & compatibility flags](cli-deploy-safety.md): `--no-cfn-fallback` and the other guards
+- [`cdkd validate`](cli-validate.md): only the problems that would stop a deploy, over every stack
 - [`cdkd drift`](cli-drift.md): compare state against what AWS actually holds
 - [`cdkd scrub`](cli-scrub.md): repair state records holding plaintext secrets
 - [Use Another Stack's Outputs](cross-stack-references.md): how `Fn::ImportValue` and `Fn::GetStackOutput` resolve
