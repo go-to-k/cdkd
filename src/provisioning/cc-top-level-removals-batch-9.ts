@@ -108,7 +108,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
     {
       IntegrationSubtype: refusedViaCc16(
         'an AWS_PROXY integration without IntegrationSubtype needs IntegrationUri',
-        'keep IntegrationSubtype, or declare IntegrationUri in the same deploy',
+        'keep IntegrationSubtype, or declare IntegrationUri and IntegrationMethod without RequestParameters in the same deploy',
         { onlyWhileUndeclared: ['IntegrationUri'] }
       ),
       TlsConfig: KEPT_14,

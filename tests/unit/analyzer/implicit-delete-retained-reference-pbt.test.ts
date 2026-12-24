@@ -298,6 +298,7 @@ describe('delete a retained reference before its target (#8260)', () => {
     ['AWS::DocDBElastic::Cluster', 'VpcSecurityGroupIds', ['sg-0a1b'], 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
     ['AWS::EMRServerless::Application', 'IdentityCenterConfiguration', { IdentityCenterInstanceArn: arnOf('sso', 'instance/ssoins-1') },
       'AWS::SSO::Instance', arnOf('sso', 'instance/ssoins-1')],
+    ['AWS::Redshift::RedshiftIdcApplication', 'AuthorizedTokenIssuerList', [{ TrustedTokenIssuerArn: arnOf('sso', 'trustedTokenIssuer/ssoins-1/tti-1') }], 'AWS::SSO::TrustedTokenIssuer', arnOf('sso', 'trustedTokenIssuer/ssoins-1/tti-1')],
     ['AWS::ResilienceHubV2::Service', 'AssociatedSystems', [{ SystemArn: arnOf('resiliencehub', 'system/s:1') }],
       'AWS::ResilienceHubV2::System', arnOf('resiliencehub', 'system/s:1')],
     ['AWS::ResilienceHubV2::Service', 'DevOpsAgentConfiguration', { AgentSpaceArn: arnOf('aidevops', 'agentspace/a') },
@@ -323,7 +324,7 @@ describe('delete a retained reference before its target (#8260)', () => {
       SameArn: lookup,
     }).resources)).toEqual([{ before: 'Holder', after: 'Target' }]);
     expect(retainedReferences({ ...holder, properties: { [key]: value } })).toEqual(new Set());
-    for (const invalid of ['invalid/id', 7, null, { Other: 'x' }]) {
+    for (const invalid of ['invalid/id', 7, null, { Other: 'x' }, { VpcId: 'invalid/id', SubnetIds: ['x'] }]) {
       expect(retainedReferences({ ...holder, observedProperties: { [key]: invalid } })).toEqual(new Set());
     }
   });

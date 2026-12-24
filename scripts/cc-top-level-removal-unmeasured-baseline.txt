@@ -109,7 +109,7 @@ AWS::CustomerProfiles::Integration EventTriggerNames ObjectTypeNames Scope
 AWS::CustomerProfiles::Recommender Description RecommenderConfig Tags
 AWS::DMS::Endpoint ElasticsearchSettings NeptuneSettings
 AWS::DataBrew::Dataset Source
-AWS::DataBrew::Job EncryptionKeyArn OutputLocation
+AWS::DataBrew::Job OutputLocation
 AWS::DataExchange::EventAction Tags
 AWS::DataPipeline::Pipeline Activate ParameterObjects ParameterValues PipelineObjects PipelineTags
 AWS::DataZone::Connection Description
@@ -194,11 +194,11 @@ AWS::GameLift::ContainerGroupDefinition TotalVcpuLimit
 AWS::GameLift::GameServerGroup BalancingStrategy GameServerProtectionPolicy Tags
 AWS::GameLift::MatchmakingConfiguration CreationTime
 AWS::GameLiftStreams::StreamGroup DefaultApplication
-AWS::GlobalAccelerator::Accelerator FlowLogsS3Bucket FlowLogsS3Prefix IpAddresses
+AWS::GlobalAccelerator::Accelerator IpAddresses
 AWS::GlobalAccelerator::CrossAccountAttachment Principals
 AWS::Glue::Integration DataFilter
 AWS::Glue::IntegrationResourceProperty SourceProcessingProperties
-AWS::Grafana::Workspace OrganizationalUnits RoleArn
+AWS::Grafana::Workspace OrganizationalUnits
 AWS::GuardDuty::CustomDetectionRuleAssociation Tags
 AWS::GuardDuty::Member Status
 AWS::IAM::SAMLProvider PrivateKeyList
@@ -305,7 +305,6 @@ AWS::MediaPackage::Asset EgressEndpoints PackagingGroupId ResourceId SourceArn S
 AWS::MediaPackage::Channel HlsIngest
 AWS::MediaPackage::OriginEndpoint CmafPackage
 AWS::MediaPackage::PackagingConfiguration CmafPackage DashPackage HlsPackage MssPackage PackagingGroupId Tags
-AWS::MediaPackageV2::Channel MultiviewConfiguration
 AWS::MediaPackageV2::OriginEndpointPolicy CdnAuthConfiguration
 AWS::MediaTailor::PlaybackConfiguration TranscodeProfileName
 AWS::MemoryDB::Cluster ClusterEndpoint
@@ -398,11 +397,9 @@ AWS::RDS::DBClusterEndpoint ExcludedMembers StaticMembers
 AWS::RDS::DBInstance AvailabilityZone DBSecurityGroups Domain LicenseModel ReplicaMode TdeCredentialArn
 AWS::RDS::DBProxyTargetGroup ConnectionPoolConfigurationInfo DBClusterIdentifiers DBInstanceIdentifiers Tags
 AWS::RDS::Integration DataRules
-AWS::RTBFabric::InboundExternalLink LinkAttributes Tags
 AWS::RTBFabric::LinkRoutingRule Tags
 AWS::RTBFabric::OutboundExternalLink LinkAttributes
-AWS::RTBFabric::RequesterGateway Description
-AWS::RTBFabric::ResponderGateway AcmCertificateArn Description DomainName GatewayType ListenerConfig ManagedEndpointConfiguration TrustStoreConfiguration
+AWS::RTBFabric::ResponderGateway AcmCertificateArn GatewayType ListenerConfig ManagedEndpointConfiguration
 AWS::Rbin::Rule Status
 AWS::Redshift::Cluster AquaConfigurationStatus ClusterSecurityGroups ClusterVersion Encrypted Endpoint HsmClientCertificateIdentifier HsmConfigurationIdentifier ResourceAction RevisionTarget RotateEncryptionKey SnapshotCopyManual
 AWS::Redshift::EndpointAuthorization VpcIds

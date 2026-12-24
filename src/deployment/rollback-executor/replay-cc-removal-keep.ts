@@ -316,7 +316,7 @@ export function keptRemovalWarning(
       ? `a Cloud Control deploy of a template without ${safe(property)} is refused, before any ` +
         `AWS call while the record holds AWS's read-back of it, else by Cloud Control`
       : !row?.onlyViaCloudControl
-        ? `a deploy of a template without ${safe(property)} is refused${siblingText(row)}`
+        ? `a deploy of a template without ${safe(property)} is refused${row ? besideText(row) : ''}`
         : row.onlyWhileRecordedMember !== undefined
           ? `a Cloud Control deploy of a template without ${safe(property)} is refused` +
             (row.onlyWhileUndeclared
@@ -342,13 +342,13 @@ function besideText(row: CcRemovalMeasurement): string {
   return absent ? ` while it omits ${absent.map(safe).join(' and ')} too` : siblingText(row);
 }
 
-function siblingText(row: CcRemovalMeasurement | undefined): string {
-  const sibling = row?.onlyWhileSiblingValue;
+function siblingText(row: CcRemovalMeasurement): string {
+  const sibling = row.onlyWhileSiblingValue;
   if (sibling) {
     const omitted = sibling.orUndeclared ? ', or omits it' : '';
     return ` while it sets ${safe(sibling.property)} to ${sibling.values.map(String).map(safe).join(' or ')}${omitted}`;
   }
-  const others = row?.unlessSiblingChanges;
+  const others = row.unlessSiblingChanges;
   return others ? ` unless it also changes ${others.map(safe).join(' or ')}` : '';
 }
 

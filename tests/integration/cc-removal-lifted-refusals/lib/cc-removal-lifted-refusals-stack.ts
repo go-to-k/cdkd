@@ -206,6 +206,8 @@ export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
       name: `cdkd-clr-${suffix}`,
       registry: { name: `cdkd-clr-${suffix}` },
       dataFormat: 'AVRO',
+      // Glue refuses a Compatibility change without it.
+      checkpointVersion: { isLatest: true },
       compatibility: removal ? 'FULL' : 'BACKWARD',
       schemaDefinition: JSON.stringify({
         type: 'record',

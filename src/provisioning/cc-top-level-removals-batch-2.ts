@@ -309,6 +309,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::DataBrew::Job',
     {
+      EncryptionKeyArn: refused16(
+        'DataBrew requires EncryptionKeyArn while EncryptionMode is SSE-KMS',
+        'keep EncryptionKeyArn, or change EncryptionMode in the same deploy',
+        { onlyWhileSiblingValue: { property: 'EncryptionMode', values: ['SSE-KMS'] } }
+      ),
       DataCatalogOutputs: RESET,
       DatabaseOutputs: RESET,
       DatasetName: KEPT,
@@ -487,6 +492,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::GlobalAccelerator::Accelerator',
     {
+      FlowLogsS3Bucket: refused16(
+        'Global Accelerator requires FlowLogsS3Bucket while FlowLogsEnabled is true',
+        'keep FlowLogsS3Bucket, or set FlowLogsEnabled to false in the same deploy',
+        { onlyWhileSiblingValue: { property: 'FlowLogsEnabled', values: [true] } }
+      ),
+      FlowLogsS3Prefix: refused16(
+        'Global Accelerator requires FlowLogsS3Prefix while FlowLogsEnabled is true',
+        'keep FlowLogsS3Prefix, or set FlowLogsEnabled to false in the same deploy',
+        { onlyWhileSiblingValue: { property: 'FlowLogsEnabled', values: [true] } }
+      ),
       Enabled: KEPT,
       FlowLogsEnabled: RESET,
       IpAddressType: KEPT,

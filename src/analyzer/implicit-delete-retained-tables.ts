@@ -104,6 +104,12 @@ export const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly A
     ]),
   ],
   [
+    'AWS::Redshift::RedshiftIdcApplication',
+    new Map<string, readonly ArnPath[]>([
+      ['AuthorizedTokenIssuerList', [['AWS::SSO::TrustedTokenIssuer', 'TrustedTokenIssuerArn']]],
+    ]),
+  ],
+  [
     'AWS::ResilienceHubV2::Service',
     new Map<string, readonly ArnPath[]>([
       ['AssociatedSystems', [['AWS::ResilienceHubV2::System', 'SystemArn']]],

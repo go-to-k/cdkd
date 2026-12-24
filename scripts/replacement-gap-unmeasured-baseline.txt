@@ -128,16 +128,11 @@ removal AWS::MediaStore::Container CorsPolicy
 removal AWS::ODB::CloudVmCluster DbNodes
 removal AWS::Organizations::Account RoleName
 removal AWS::RDS::DBSecurityGroup DBSecurityGroupIngress
-removal AWS::RTBFabric::InboundExternalLink LinkAttributes
 removal AWS::RTBFabric::Link HttpResponderAllowed
 removal AWS::RTBFabric::OutboundExternalLink LinkAttributes
-removal AWS::RTBFabric::RequesterGateway Description
 removal AWS::RTBFabric::ResponderGateway AcmCertificateArn
-removal AWS::RTBFabric::ResponderGateway Description
-removal AWS::RTBFabric::ResponderGateway DomainName
 removal AWS::RTBFabric::ResponderGateway GatewayType
 removal AWS::RTBFabric::ResponderGateway ManagedEndpointConfiguration
-removal AWS::RTBFabric::ResponderGateway TrustStoreConfiguration
 removal AWS::SES::DedicatedIpPool ScalingMode
 removal AWS::SageMaker::App Tags
 removal AWS::SageMaker::FeatureGroup OnlineStoreConfig

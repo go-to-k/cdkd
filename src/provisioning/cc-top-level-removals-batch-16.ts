@@ -42,7 +42,7 @@ export const IN_BATCH_3_16 = {
   },
   schema: {
     CheckpointVersion: refused16(
-      'Glue rejects a schema update with nothing else to change',
+      'without CheckpointVersion Glue has nothing to change, or no checkpoint for a Compatibility change',
       'keep CheckpointVersion, or change Description in the same deploy',
       { unlessSiblingChanges: ['Description'] }
     ),
@@ -78,7 +78,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_16: ReadonlyArray<
       TypeVersionArn: refused16(
         'CloudFormation requires TypeName and VersionId together, or TypeVersionArn alone',
         'keep TypeVersionArn in the template',
-        { onlyWhileUndeclared: ['TypeName', 'VersionId'] }
+        { onlyWhileUndeclared: ['VersionId'] }
       ),
       VersionId: refused16(
         'CloudFormation requires TypeName and VersionId together, or TypeVersionArn alone',
@@ -98,7 +98,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_16: ReadonlyArray<
       TypeVersionArn: refused16(
         'CloudFormation requires TypeName and VersionId together, or TypeVersionArn alone',
         'keep TypeVersionArn in the template',
-        { onlyWhileUndeclared: ['TypeName', 'VersionId'] }
+        { onlyWhileUndeclared: ['VersionId'] }
       ),
       VersionId: refused16(
         'CloudFormation requires TypeName and VersionId together, or TypeVersionArn alone',
@@ -135,12 +135,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_16: ReadonlyArray<
       ),
       KinesisVideoStreamConfig: refused16(
         'Connect requires KinesisVideoStreamConfig while StorageType is KINESIS_VIDEO_STREAM',
-        'keep KinesisVideoStreamConfig, or change StorageType in the same deploy',
+        'keep KinesisVideoStreamConfig in the template',
         { onlyWhileSiblingValue: { property: 'StorageType', values: ['KINESIS_VIDEO_STREAM'] } }
       ),
       S3Config: refused16(
         'Connect requires S3Config while StorageType is S3',
-        'keep S3Config, or change StorageType in the same deploy',
+        'keep S3Config in the template',
         { onlyWhileSiblingValue: { property: 'StorageType', values: ['S3'] } }
       ),
     },
@@ -210,6 +210,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_16: ReadonlyArray<
   ['AWS::ObservabilityAdmin::DatasetIntegration', { Tags: RESET_16 }],
   ['AWS::ObservabilityAdmin::S3TableIntegration', { Tags: RESET_16 }],
   ['AWS::ObservabilityAdmin::TelemetryRule', { Tags: RESET_16 }],
+  [
+    'AWS::RTBFabric::InboundExternalLink',
+    {
+      LinkAttributes: refused16(
+        'RTB Fabric cannot update this setting after creation',
+        'keep LinkAttributes in the template'
+      ),
+      Tags: RESET_16,
+    },
+  ],
   ['AWS::Redshift::QEV2IdcApplication', { Tags: RESET_16 }],
   [
     'AWS::Redshift::RedshiftIdcApplication',

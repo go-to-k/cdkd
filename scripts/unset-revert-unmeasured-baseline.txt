@@ -1608,7 +1608,7 @@ cc-api AWS::Route53Resolver::ResolverQueryLoggingConfig DestinationArn Name Tags
 cc-api AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation ResolverQueryLogConfigId ResourceId
 cc-api AWS::Route53Resolver::ResolverRule DelegationRecord DomainName Name ResolverEndpointId RuleType TargetIps
 cc-api AWS::Route53Resolver::ResolverRuleAssociation Name ResolverRuleId VPCId
-cc-api AWS::RTBFabric::InboundExternalLink GatewayId LinkAttributes LinkLogSettings Tags
+cc-api AWS::RTBFabric::InboundExternalLink GatewayId LinkAttributes LinkLogSettings
 cc-api AWS::RTBFabric::Link GatewayId LinkAttributes LinkLogSettings PeerGatewayId
 cc-api AWS::RTBFabric::LinkRoutingRule Conditions GatewayId LinkId Priority Tags
 cc-api AWS::RTBFabric::OutboundExternalLink GatewayId LinkAttributes LinkLogSettings PublicEndpoint

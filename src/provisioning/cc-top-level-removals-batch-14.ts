@@ -304,7 +304,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ConnectCampaignFlowArn: refused16(
         'the campaign service requires ConnectCampaignFlowArn while Type is JOURNEY',
         'keep ConnectCampaignFlowArn in the template',
-        { onlyWhileSiblingValue: { property: 'Type', values: ['JOURNEY'] } }
+        { onlyWhileSiblingValue: { property: 'Type', values: ['JOURNEY'], orUndeclared: true } }
       ),
       Source: refused16(
         'the campaign service rejects an update that removes the source',
@@ -674,7 +674,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
     {
       BillingMode: refusedViaCc16(
         'without BillingMode the table is PROVISIONED, which needs its write capacity settings',
-        'keep BillingMode, or declare WriteProvisionedThroughputSettings in the same deploy',
+        'keep BillingMode, or declare WriteProvisionedThroughputSettings and the replica read capacity settings in the same deploy',
         { onlyWhileUndeclared: ['WriteProvisionedThroughputSettings'] }
       ),
       GlobalTableWitnesses: refusedViaCc15(
@@ -837,6 +837,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   [
     'AWS::Grafana::Workspace',
     {
+      RoleArn: refused16(
+        'Grafana requires RoleArn while AccountAccessType is CURRENT_ACCOUNT',
+        'keep RoleArn in the template',
+        { onlyWhileSiblingValue: { property: 'AccountAccessType', values: ['CURRENT_ACCOUNT'] } }
+      ),
       DataSources: KEPT_14,
       Description: KEPT_14,
       GrafanaVersion: KEPT_14,

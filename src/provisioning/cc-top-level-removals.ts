@@ -208,7 +208,7 @@ const BATCH_1_ROWS: ReadonlyArray<
       ),
       PolicyType: refused16(
         'without PolicyType the policy is SimpleScaling, which needs ScalingAdjustment',
-        'keep PolicyType, or declare ScalingAdjustment in the same deploy',
+        'keep PolicyType in the template',
         { onlyWhileUndeclared: ['ScalingAdjustment'] }
       ),
       PredictiveScalingConfiguration: refused16(
@@ -218,7 +218,7 @@ const BATCH_1_ROWS: ReadonlyArray<
       ),
       ScalingAdjustment: refused16(
         'Auto Scaling requires ScalingAdjustment while PolicyType is SimpleScaling',
-        'keep ScalingAdjustment, or change PolicyType in the same deploy',
+        'keep ScalingAdjustment, or change PolicyType to StepScaling with StepAdjustments in the same deploy',
         {
           onlyWhileSiblingValue: {
             property: 'PolicyType',
@@ -229,7 +229,7 @@ const BATCH_1_ROWS: ReadonlyArray<
       ),
       StepAdjustments: refused16(
         'Auto Scaling requires StepAdjustments while PolicyType is StepScaling',
-        'keep StepAdjustments, or change PolicyType in the same deploy',
+        'keep StepAdjustments in the template',
         { onlyWhileSiblingValue: { property: 'PolicyType', values: ['StepScaling'] } }
       ),
       TargetTrackingConfiguration: refused16(
@@ -379,12 +379,12 @@ const BATCH_1_ROWS: ReadonlyArray<
     {
       AllowedOAuthFlows: refused16(
         'Cognito requires AllowedOAuthFlows while AllowedOAuthFlowsUserPoolClient is true',
-        'keep AllowedOAuthFlows, or change AllowedOAuthFlowsUserPoolClient in the same deploy',
+        'keep AllowedOAuthFlows, or set AllowedOAuthFlowsUserPoolClient to false and remove AllowedOAuthFlows and AllowedOAuthScopes together',
         { onlyWhileSiblingValue: { property: 'AllowedOAuthFlowsUserPoolClient', values: [true] } }
       ),
       AllowedOAuthScopes: refused16(
         'Cognito requires AllowedOAuthScopes while AllowedOAuthFlowsUserPoolClient is true',
-        'keep AllowedOAuthScopes, or change AllowedOAuthFlowsUserPoolClient in the same deploy',
+        'keep AllowedOAuthScopes, or set AllowedOAuthFlowsUserPoolClient to false and remove AllowedOAuthFlows and AllowedOAuthScopes together',
         { onlyWhileSiblingValue: { property: 'AllowedOAuthFlowsUserPoolClient', values: [true] } }
       ),
       AccessTokenValidity: KEPT,

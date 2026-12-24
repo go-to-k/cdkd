@@ -25,13 +25,14 @@ function planRefuses(
   property: string,
   kept: Props = {},
   changed: Changed = {},
-  viaCloudControl = true
+  viaCloudControl = true,
+  held: unknown = 'v'
 ): boolean {
   const before = Object.fromEntries(
     Object.entries(changed).filter(([, [old]]) => old !== undefined).map(([k, [old]]) => [k, old])
   );
   const propertyChanges = [
-    { path: property, oldValue: 'v', newValue: undefined, requiresReplacement: false },
+    { path: property, oldValue: held, newValue: undefined, requiresReplacement: false },
     ...Object.entries(changed).map(([path, [oldValue, newValue, flags]]) => ({
       path, oldValue, newValue, requiresReplacement: false, ...flags,
     })),
@@ -45,7 +46,7 @@ function planRefuses(
         resourceType,
         physicalId: 'p',
         provisionedBy: viaCloudControl ? 'cc-api' : 'sdk',
-        properties: { [property]: 'v', ...kept, ...before },
+        properties: { [property]: held, ...kept, ...before },
       } as unknown as ResourceState,
     },
     routesToCloudControl: () => viaCloudControl,
@@ -114,14 +115,18 @@ const REFUSED_BY_A_SIBLING_VALUE: ReadonlyArray<
   ['AWS::Connect::InstanceStorageConfig', 'KinesisVideoStreamConfig', 'StorageType', ['KINESIS_VIDEO_STREAM'], ['S3']],
   ['AWS::Connect::InstanceStorageConfig', 'S3Config', 'StorageType', ['S3'], ['KINESIS_STREAM']],
   ['AWS::ConnectCampaignsV2::Campaign', 'ChannelSubtypeConfig', 'Type', ['MANAGED'], ['JOURNEY']],
-  ['AWS::ConnectCampaignsV2::Campaign', 'ConnectCampaignFlowArn', 'Type', ['JOURNEY'], ['MANAGED']],
+  ['AWS::ConnectCampaignsV2::Campaign', 'ConnectCampaignFlowArn', 'Type', ['JOURNEY'], ['MANAGED'], DEFAULT],
+  ['AWS::DataBrew::Job', 'EncryptionKeyArn', 'EncryptionMode', ['SSE-KMS'], ['SSE-S3']],
   ['AWS::DynamoDB::Table', 'ProvisionedThroughput', 'BillingMode', ['PROVISIONED'], ['PAY_PER_REQUEST'], DEFAULT],
   ['AWS::ECR::Repository', 'ImageTagMutabilityExclusionFilters', 'ImageTagMutability', EXCLUSIONS, ['IMMUTABLE', 'MUTABLE']],
   ['AWS::ECR::RepositoryCreationTemplate', 'ImageTagMutabilityExclusionFilters', 'ImageTagMutability', EXCLUSIONS, ['IMMUTABLE', 'MUTABLE']],
   ['AWS::EFS::FileSystem', 'ProvisionedThroughputInMibps', 'ThroughputMode', ['provisioned'], ['elastic', 'bursting']],
   ['AWS::EntityResolution::IdNamespace', 'RoleArn', 'Type', ['SOURCE'], ['TARGET']],
+  ['AWS::GlobalAccelerator::Accelerator', 'FlowLogsS3Bucket', 'FlowLogsEnabled', [true, 'true'], [false, 'false']],
+  ['AWS::GlobalAccelerator::Accelerator', 'FlowLogsS3Prefix', 'FlowLogsEnabled', [true, 'true'], [false, 'false']],
   ['AWS::Glue::Trigger', 'Predicate', 'Type', ['CONDITIONAL'], ['ON_DEMAND', 'SCHEDULED']],
   ['AWS::Glue::Trigger', 'Schedule', 'Type', ['SCHEDULED'], ['ON_DEMAND', 'CONDITIONAL']],
+  ['AWS::Grafana::Workspace', 'RoleArn', 'AccountAccessType', ['CURRENT_ACCOUNT'], ['ORGANIZATION']],
   ['AWS::LakeFormation::Resource', 'RoleArn', 'UseServiceLinkedRole', [false, 'false'], [true, 'true']],
   ['AWS::MediaTailor::Function', 'AwsServiceRequestConfiguration', 'FunctionType', ['AWS_SERVICE_REQUEST'], ['HTTP_REQUEST']],
   ['AWS::MediaTailor::Function', 'ConcurrentExecutorConfiguration', 'FunctionType', ['CONCURRENT_EXECUTOR'], ['HTTP_REQUEST']],
@@ -140,10 +145,10 @@ const LIFTED_BY_A_DECLARED_SIBLING: ReadonlyArray<[string, string, readonly stri
   ['AWS::ApiGatewayV2::Integration', 'IntegrationSubtype', ['IntegrationUri']],
   ['AWS::AutoScaling::ScalingPolicy', 'PolicyType', ['ScalingAdjustment']],
   ['AWS::CloudFormation::HookDefaultVersion', 'TypeName', ['TypeVersionArn']],
-  ['AWS::CloudFormation::HookDefaultVersion', 'TypeVersionArn', ['TypeName', 'VersionId']],
+  ['AWS::CloudFormation::HookDefaultVersion', 'TypeVersionArn', ['VersionId']],
   ['AWS::CloudFormation::HookDefaultVersion', 'VersionId', ['TypeVersionArn']],
   ['AWS::CloudFormation::ResourceDefaultVersion', 'TypeName', ['TypeVersionArn']],
-  ['AWS::CloudFormation::ResourceDefaultVersion', 'TypeVersionArn', ['TypeName', 'VersionId']],
+  ['AWS::CloudFormation::ResourceDefaultVersion', 'TypeVersionArn', ['VersionId']],
   ['AWS::CloudFormation::ResourceDefaultVersion', 'VersionId', ['TypeVersionArn']],
   ['AWS::CustomerProfiles::ObjectType', 'TemplateId', ['Fields', 'Keys']],
   ['AWS::DynamoDB::GlobalTable', 'BillingMode', ['WriteProvisionedThroughputSettings']],
@@ -186,7 +191,11 @@ const NO_LIFT: ReadonlyArray<[string, readonly string[]]> = [
   ['AWS::IdentityStore::User', ['DisplayName']],
   ['AWS::MSK::Cluster', ['StorageMode']],
   ['AWS::MWAA::Environment', ['IdentityCenterConfiguration']],
+  ['AWS::MediaPackageV2::Channel', ['MultiviewConfiguration']],
   ['AWS::NetworkSecurityManager::Rule', ['Configuration']],
+  ['AWS::RTBFabric::InboundExternalLink', ['LinkAttributes']],
+  ['AWS::RTBFabric::RequesterGateway', ['Description']],
+  ['AWS::RTBFabric::ResponderGateway', ['Description', 'DomainName', 'TrustStoreConfiguration']],
   ['AWS::Redshift::Cluster', ['ClusterParameterGroupName']],
   ['AWS::ResilienceHubV2::TestTemplate', ['Actions', 'EvaluationCriteria']],
   ['AWS::S3::AccessGrant', ['ApplicationArn']],
@@ -232,6 +241,10 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
     }
   });
 
+  it.each(['HookDefaultVersion', 'ResourceDefaultVersion'])('%s: TypeName alone does not replace TypeVersionArn', (name) => {
+    expect(refused(`AWS::CloudFormation::${name}`, 'TypeVersionArn', {}, { TypeName: [undefined, 'T'] })).toBe(true);
+  });
+
   it.each(LIFTED_BY_A_CHANGED_SIBLING)('%s %s: only while nothing else changes', (type, property, siblings, kept) => {
     expect(refused(type, property)).toBe(true);
     expect(refused(type, property, {}, { Tags: [[{ Key: 'a', Value: '1' }], [{ Key: 'a', Value: '2' }]] }), 'Tags changed').toBe(true);
@@ -251,7 +264,7 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
   it.each(NO_LIFT)('%s: refuses %j beside any other change', (type, properties) => {
     for (const property of properties) {
       expect(refused(type, property), property).toBe(true);
-      expect(refused(type, property, {}, { Tags: [['x'], ['y']], Description: ['x', 'y'] }), property).toBe(true);
+      expect(refused(type, property, {}, { Tags: [['x'], ['y']], Other: ['x', 'y'] }), property).toBe(true);
       // The new resource never held the value.
       expect(planRefuses(type, property, {}, { Name: ['a', 'b', { requiresReplacement: true }] }), property).toBe(false);
     }
@@ -263,6 +276,13 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
       classifyCcRemovals(type, {}, { SingleSignOn: value }, CC_TOP_LEVEL_REMOVALS, [], true).keep;
     expect(find({ Type: 'IAM_IDC', UserAssignment: 'AUTOMATIC' })).toEqual(['SingleSignOn']);
     expect(find({ Type: 'DISABLED' })).toEqual([]);
+    const plan = (value: Props) => planRefuses(type, 'SingleSignOn', {}, {}, true, value);
+    expect(plan({ Type: 'IAM_IDC' })).toBe(true);
+    expect(plan({ Type: 'DISABLED' })).toBe(false);
+  });
+
+  it('treats a removed ID namespace role as kept, so destroy deletes the namespace first', () => {
+    expect(confirmableRemovals('AWS::EntityResolution::IdNamespace', {}, new Set(['RoleArn']))).toEqual([]);
   });
 
   it('leaves the SDK route of an SDK-backed type alone', () => {
@@ -282,6 +302,9 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
     const text = (type: string, property: string) => keptRemovalWarning('R', type, property);
     expect(text('AWS::Glue::Schema', 'Description')).toContain(
       'without Description is refused unless it also changes CheckpointVersion or Compatibility'
+    );
+    expect(text('AWS::AutoScaling::ScalingPolicy', 'PolicyType')).toContain(
+      'without PolicyType is refused while it omits ScalingAdjustment too'
     );
     expect(text('AWS::EFS::FileSystem', 'ProvisionedThroughputInMibps')).toContain(
       'without ProvisionedThroughputInMibps is refused while it sets ThroughputMode to provisioned'

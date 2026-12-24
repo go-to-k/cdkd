@@ -320,7 +320,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
     {
       CustomLaunchTemplate: refused16(
         'PCS requires CustomLaunchTemplate while LaunchTemplateMode is CUSTOM',
-        'keep CustomLaunchTemplate, or change LaunchTemplateMode in the same deploy',
+        'keep CustomLaunchTemplate, or set LaunchTemplateMode to MANAGED with SecurityGroupIds and AmiId in the same deploy',
         {
           onlyWhileSiblingValue: {
             property: 'LaunchTemplateMode',

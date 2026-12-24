@@ -475,8 +475,34 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
     },
   ],
   ['AWS::RTBFabric::OutboundExternalLink', { Tags: RESET_15 }],
-  ['AWS::RTBFabric::RequesterGateway', { Tags: RESET_15 }],
-  ['AWS::RTBFabric::ResponderGateway', { Tags: RESET_15 }],
+  [
+    'AWS::RTBFabric::RequesterGateway',
+    {
+      Description: refused16(
+        'RTB Fabric cannot update this setting after creation',
+        'keep Description in the template'
+      ),
+      Tags: RESET_15,
+    },
+  ],
+  [
+    'AWS::RTBFabric::ResponderGateway',
+    {
+      Description: refused16(
+        'RTB Fabric cannot update this setting after creation',
+        'keep Description in the template'
+      ),
+      DomainName: refused16(
+        'RTB Fabric cannot update this setting after creation',
+        'keep DomainName in the template'
+      ),
+      TrustStoreConfiguration: refused16(
+        'RTB Fabric cannot update this setting after creation',
+        'keep TrustStoreConfiguration in the template'
+      ),
+      Tags: RESET_15,
+    },
+  ],
   ['AWS::ResourceExplorer2::Index', { Tags: RESET_15 }],
   [
     'AWS::Route53GlobalResolver::AccessSource',

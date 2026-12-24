@@ -250,7 +250,9 @@ echo "==> Deploy (the Glue schema's Description removal alone: refused before an
 if ALONE_OUT=$(CDKD_TEST_UPDATE=true CLR_GLUE_ALONE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1); then
   echo "FAIL: cdkd deployed a Glue schema Description removal with nothing else to change" >&2; exit 1
 fi
-grep -q 'keep Description in the template' <<<"${ALONE_OUT}" || { echo "FAIL: the deploy failed for another reason: $(tail -5 <<<"${ALONE_OUT}" | mask)" >&2; exit 1; }
+grep -q 'GlueSchema .*keep Description in the template' <<<"${ALONE_OUT}" || { echo "FAIL: the deploy failed for another reason: $(tail -5 <<<"${ALONE_OUT}" | mask)" >&2; exit 1; }
+grep -q 'Refusing to deploy' <<<"${ALONE_OUT}" || { echo "FAIL: the Description removal reached AWS instead of being refused by the plan" >&2; exit 1; }
+[ "$(member .Description "$(read_glue)")" = "cdkd integ glue schema" ] || { echo "FAIL: the refused deploy changed the live Glue schema" >&2; exit 1; }
 RECORDED=$(recorded_property GlueSchema Description)
 [ "${RECORDED}" = "cdkd integ glue schema" ] || { echo "FAIL: the refused deploy changed the recorded Glue schema Description: ${RECORDED}" >&2; exit 1; }
 echo "    OK: refused, and the state is unchanged"
