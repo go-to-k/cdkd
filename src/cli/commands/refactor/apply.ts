@@ -17,6 +17,7 @@ import {
   mappingPairs,
   type MappingEnvironment,
 } from '../../../analyzer/refactor-pairing.js';
+import { supersedeSentCreates } from '../../../provisioning/providers/create-token-ledger.js';
 import type { AmbiguousMoveGroup, MoveOverride } from '../refactor-move.js';
 import { toLogicalIdRenames, type StackRefactorPlan } from './plan.js';
 
@@ -24,7 +25,12 @@ export async function applyStackRefactor(input: {
   plan: StackRefactorPlan;
   stateBackend: Pick<
     S3StateBackend,
-    'getState' | 'saveState' | 'rotateCreateTokenNonce' | 'loadRollbackJournal'
+    | 'getState'
+    | 'saveState'
+    | 'rotateCreateTokenNonce'
+    | 'loadRollbackJournal'
+    | 'loadCreateTokenLedger'
+    | 'saveCreateTokenLedger'
   >;
   lockManager: Pick<LockManager, 'acquireLock' | 'releaseLock'>;
   recovery: LockRecoveryContext;
@@ -63,6 +69,13 @@ export async function applyStackRefactor(input: {
       plan.stackName,
       plan.region,
       plan.renames.map((r) => r.from)
+    );
+    await supersedeSentCreates(
+      stateBackend,
+      plan.stackName,
+      plan.region,
+      plan.renames.map((r) => r.to),
+      renamed.resources
     );
     await stateBackend.saveState(plan.stackName, plan.region, renamed, {
       expectedEtag: plan.etag,

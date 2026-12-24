@@ -14,6 +14,7 @@ import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
 import { redactOutputs } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
+import { forgetSettledCreates, sdkProviders } from '../../../provisioning/create-token-holders.js';
 import {
   supersededJournalSegmentsField,
   supersededJournalStampPending,
@@ -410,17 +411,20 @@ export async function deployWithoutChanges(
   // removed from the template).
   if (!engine.options.dryRun)
     await warnOfUnrecordedCreates(engine, currentState.resources, () => false);
-  const journaledOrphansLeft = engine.options.dryRun
-    ? 0
-    : await settleJournalAfterSuccess(
-        engine.rollbackDeps(),
-        stackName,
-        [],
-        currentState,
-        currentState.resources,
-        currentEtag === undefined,
-        effectiveTemplate
-      );
+  const [journaledOrphansLeft] = engine.options.dryRun
+    ? [0]
+    : await Promise.all([
+        settleJournalAfterSuccess(
+          engine.rollbackDeps(),
+          stackName,
+          [],
+          currentState,
+          currentState.resources,
+          currentEtag === undefined,
+          effectiveTemplate
+        ),
+        forgetSettledCreates(currentState, sdkProviders(engine.providerRegistry)),
+      ]);
   clock.lap('no-change path');
 
   return {

@@ -77,8 +77,12 @@ topic_arn() { # usage: topic_arn <exported|orphaned|other|stuck> <v1|v2>
 cleanup() {
   echo "==> Cleanup: consumer, producers in both engines, topics, parameters, state"
   set +e
-  aws logs put-log-group-deletion-protection --log-group-identifier "${PROTECTED_LOG_GROUP}" \
-    --no-deletion-protection-enabled --region "${REGION}" >/dev/null 2>&1
+  local out
+  if ! out="$(aws logs put-log-group-deletion-protection --log-group-identifier "${PROTECTED_LOG_GROUP}" \
+    --no-deletion-protection-enabled --region "${REGION}" 2>&1)" \
+    && ! grep -q ResourceNotFoundException <<<"${out}"; then
+    echo "WARN: could not clear the deletion protection of ${PROTECTED_LOG_GROUP}: ${out}" >&2
+  fi
   for stack in "${CONSUMER}" "${LATE}" "${STUCK}" "${OTHER}" "${EXPORTED}" "${ORPHANED}"; do
     node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET:-}" \
       --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes >/dev/null 2>&1
@@ -181,7 +185,7 @@ assert_param exported v1
 
 echo "==> Phase 6: diff sees the new values, and deploy applies them"
 set +e
-OUT="$(node "${LOCAL_DIST}" diff "${CONSUMER}" "${STATE_ARGS[@]}" -e --fail 2>&1)"
+OUT="$(node "${LOCAL_DIST}" diff "${CONSUMER}" "${STATE_ARGS[@]}" --fail 2>&1)"
 RC=$?
 set -e
 if [ "${RC}" -ne 1 ] || ! grep -q "${TOPIC_PREFIX}-exported-v2" <<<"${OUT}" || ! grep -q "${TOPIC_PREFIX}-orphaned-v2" <<<"${OUT}"; then
@@ -200,9 +204,12 @@ aws s3 cp "s3://${STATE_BUCKET}/${INDEX_KEY}" - --region "${REGION}" \
     '.exports.CdkdStaleImportGhostTopic = {value: "gone", producerStack: $s, producerRegion: $r}' \
   | aws s3 cp - "s3://${STATE_BUCKET}/${INDEX_KEY}" --region "${REGION}" --content-type application/json
 assert_index "with a planted leftover" "CdkdStaleImportGhostTopic CdkdStaleImportOtherTopic"
+set +e
 OUT="$(node "${LOCAL_DIST}" state orphan "${GHOST}" "${STATE_ARGS[@]}" --yes 2>&1)"
-if ! grep -q "Removed 1 leftover export" <<<"${OUT}"; then
-  echo "FAIL: state orphan did not say it dropped the leftover entry:" >&2
+RC=$?
+set -e
+if [ "${RC}" -ne 0 ] || ! grep -q "Removed 1 leftover export" <<<"${OUT}"; then
+  echo "FAIL: state orphan exited ${RC}; wanted 0 and a line saying it dropped the leftover entry:" >&2
   printf '%s\n' "${OUT}" >&2
   exit 1
 fi
@@ -215,8 +222,8 @@ set +e
 OUT="$(node "${LOCAL_DIST}" destroy "${STUCK}" "${STATE_ARGS[@]}" --force 2>&1)"
 RC=$?
 set -e
-if [ "${RC}" -eq 0 ]; then
-  echo "FAIL: the destroy of ${STUCK} succeeded although its log group is protected:" >&2
+if [ "${RC}" -eq 0 ] || ! grep -qi "protect" <<<"${OUT}"; then
+  echo "FAIL: the destroy of ${STUCK} exited ${RC}; wanted a refusal to delete its protected log group:" >&2
   printf '%s\n' "${OUT}" | tail -30 >&2
   exit 1
 fi

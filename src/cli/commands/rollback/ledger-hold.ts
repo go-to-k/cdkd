@@ -4,10 +4,11 @@
  */
 import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
 import {
-  CREATE_BY_NAME_BASE,
-  type CreateTokenLedger,
-} from '../../../provisioning/providers/create-token-ledger.js';
-import type { RolledBackCreate } from '../../../state/name-generation.js';
+  strangerRemedy,
+  TrackedCopies,
+  unsettledCreates,
+  type ProviderSource,
+} from '../../../provisioning/create-token-holders.js';
 import {
   nestedStackHolding,
   type EmptyConsumerReader,
@@ -24,34 +25,19 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { releaseRegistryMarkerQuietly } from '../registry-release.js';
 import { stackRegionShown } from './render.js';
 
-/**
- * Use the replay's own ledger instance: its cached copy is persisted later and would undo a second
- * writer.
- */
-export async function letGoTakenBackCreates(
-  ledger: Pick<CreateTokenLedger, 'letGo'>,
-  creates: readonly RolledBackCreate[],
-  from: number
-): Promise<number> {
-  // Capture the length before the await, so a create noted meanwhile is handled next time.
-  const through = creates.length;
-  const letGo = creates
-    .slice(from, through)
-    .filter((create) => create.record !== undefined)
-    .map((create) => create.logicalId);
-  return letGo.length === 0 || (await ledger.letGo(letGo)) ? through : from;
-}
-
 export async function ledgerHoldsRecord(
   stateBackend: Pick<S3StateBackend, 'loadCreateTokenLedger'>,
   stackName: string,
   region: string,
-  logger: ConsoleLogger
+  logger: ConsoleLogger,
+  providerFor: ProviderSource
 ): Promise<boolean> {
-  const kept = (why: string, byNameOnly = false): true => {
-    const next = byNameOnly
-      ? `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next: where such a resource exists, its create refuses the name and prints the ${proseQuoted(cdkdRemedy('cdkd import'))} that adopts it`
-      : `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes such a resource back by its create token`;
+  const kept = (why: string, found: 'token' | 'name' | 'possible' = 'token'): true => {
+    const next = {
+      token: `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes such a resource back by its create token`,
+      name: `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next: where such a resource exists, its create refuses the name and prints the ${proseQuoted(cdkdRemedy('cdkd import'))} that adopts it`,
+      possible: `Delete it in AWS if this stack made it. ${strangerRemedy()}`,
+    }[found];
     logger.warn(
       safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} ${next}; ${proseQuoted(cdkdRemedy('cdkd destroy'))} of this record would drop the ledger, and with it the only record of that resource.`
     );
@@ -59,12 +45,21 @@ export async function ledgerHoldsRecord(
   };
   try {
     const ledger = await stateBackend.loadCreateTokenLedger(stackName, region);
-    const sent = Object.entries(ledger?.sent ?? {});
-    const unundone = sent.map(([logicalId]) => logicalId);
-    if (unundone.length === 0) return false;
+    // The record this guards is empty, so it tracks no resource.
+    const left = await unsettledCreates(ledger?.sent ?? {}, {
+      tracked: new TrackedCopies(),
+      providerFor,
+    });
+    if (left.length === 0) return false;
     return kept(
-      `the create-token ledger names ${unundone.join(', ')}, whose create no rollback undid, so a resource it made may still exist.`,
-      sent.every(([, entry]) => entry.base.startsWith(CREATE_BY_NAME_BASE))
+      `a create that the create-token ledger names may have left a resource that no rollback deleted: ${left
+        .map(({ logicalId, why }) => `${logicalId} (${why})`)
+        .join('; ')}.`,
+      left.every(({ byName }) => byName)
+        ? 'name'
+        : left.some(({ exact, byName }) => exact && !byName)
+          ? 'token'
+          : 'possible'
     );
   } catch (error) {
     logger.debug(safeMsg`Create-token ledger read failed: ${asIsMessage(String(error))}`);
@@ -109,9 +104,12 @@ export async function removeFullyRolledBackRecord(
   region: string,
   logger: ConsoleLogger,
   emptied: boolean,
-  record: Pick<StackState, 'imports' | 'outputReads'>
+  record: Pick<StackState, 'imports' | 'outputReads'>,
+  providerFor: ProviderSource
 ): Promise<void> {
-  if (!emptied || (await ledgerHoldsRecord(stateBackend, stackName, region, logger))) return;
+  if (!emptied || (await ledgerHoldsRecord(stateBackend, stackName, region, logger, providerFor))) {
+    return;
+  }
   if (await nestedStacksHoldRecord(stateBackend, stackName, region, record, logger)) return;
   const { indexSettled } = await removeStackRecord(stateBackend, exportIndex, {
     stackName,

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { readdirSync, readFileSync } from 'node:fs';
 import { setStdinIsTty } from '../../../stdin-tty.js';
 import type { StackState } from '../../../../src/types/state.js';
+import { noteTokenCreated } from '../../../../src/provisioning/providers/create-token-ledger.js';
 
 vi.mock('../../../../src/utils/logger.js', () => {
   const l = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => l };
@@ -489,6 +490,62 @@ describe('rollbackCommand', () => {
     expect([stack, region]).toEqual(['S', 'us-east-1']);
     expect(doc.nonce).not.toBe('n-0');
     expect(doc.sent.Fs).toBeUndefined();
+  });
+
+  it('writes what a create the replay sent returned, though the replay then fails (go-to-k/cdkd#9145)', async () => {
+    const op = {
+      logicalId: 'Fs',
+      changeType: 'CREATE',
+      resourceType: 'AWS::EFS::FileSystem',
+      physicalId: 'fs-1',
+    };
+    const backend = installSetup({
+      listStacks: vi.fn().mockResolvedValue([{ stackName: 'S', region: 'us-east-1' }]),
+      getState: vi.fn().mockResolvedValue({
+        state: {
+          version: 8,
+          stackName: 'S',
+          region: 'us-east-1',
+          resources: {
+            Fs: {
+              physicalId: 'fs-1',
+              resourceType: 'AWS::EFS::FileSystem',
+              properties: {},
+              attributes: {},
+              dependencies: [],
+            },
+          },
+          outputs: {},
+          lastModified: 1,
+        },
+        etag: 'e0',
+      }),
+      loadRollbackJournal: vi.fn().mockResolvedValue({
+        journalVersion: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [
+          { timestamp: 1, reason: 'no-rollback-failure', initialDeploy: false, operations: [op] },
+        ],
+      }),
+      loadCreateTokenLedger: vi.fn().mockResolvedValue({
+        ledgerVersion: 1,
+        nonce: 'n-0',
+        sent: { Fs: { base: 'b', token: 't', firstSentAt: 1 } },
+      }),
+      saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
+    });
+
+    replayProvider.delete.mockImplementationOnce(async () => {
+      noteTokenCreated('t', 'AWS::EFS::FileSystem', 'fs-9');
+      throw new Error('refused');
+    });
+    await rollbackCommand('S', { ...baseOpts }).catch(() => undefined);
+
+    expect(backend.saveCreateTokenLedger!.mock.calls.at(-1)![2].sent.Fs).toMatchObject({
+      token: 't',
+      createdId: 'fs-9',
+    });
   });
 
   it('REFUSES a non-interactive run when neither --force nor --yes is passed', async () => {

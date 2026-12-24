@@ -150,6 +150,24 @@ describe('cdkd state orphan and the exports index', () => {
     expect(names('us-east-1')).toEqual(['c', 'd', 'e']);
   });
 
+  it('keeps the entries of a nested child whose record names no region', async () => {
+    seed('cdkd/Prod~Live/state.json', { version: 1, stackName: 'Prod~Live', resources: {}, outputs: {}, lastModified: 1 });
+    seedIndex('us-east-1', { a: entry('Prod~Live', 'us-east-1'), b: entry('Prod~Gone', 'us-east-1') });
+    await orphan('Prod');
+    expect(names('us-east-1')).toEqual(['a']);
+  });
+
+  it('drops the entries of nested children after the record when the pass before it fails', async () => {
+    seedRecord('Prod', 'us-east-1');
+    seedIndex('us-east-1', { a: entry('Prod~Gone', 'us-east-1'), b: entry('Other', 'us-east-1') });
+    let failed = false;
+    denied = (c) =>
+      !failed && c.constructor.name === 'PutObjectCommand' && c.input.Key === indexKey('us-east-1') && (failed = true);
+    await orphan('Prod');
+    expect(failed).toBe(true);
+    expect(names('us-east-1')).toEqual(['b']);
+  });
+
   it('when the listing fails once, the pass after the record drops the entries without a warning', async () => {
     seedRecord('Prod', 'us-east-1');
     seedIndex('us-east-1', { a: entry('Prod', 'us-east-1') });

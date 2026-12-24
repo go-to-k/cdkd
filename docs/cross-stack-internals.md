@@ -118,8 +118,9 @@ it drops the entries too; the next deploy publishes them again.
   after its own region, not the stack's. Only the entries whose
   `producerStack` and `producerRegion` both match are dropped. A missing file
   is never created.
-- **A failed removal is a warning** that prints the `cdkd state orphan` command
-  that finishes it. That command also drops entries an older cdkd left, those
+- **A failed removal is a warning.** For a deleted record it prints the
+  `cdkd state orphan` command that finishes it; for the record a failed destroy
+  kept it says to run the destroy again. `cdkd state orphan` also drops entries an older cdkd left, those
   of nested children with no record of their own included.
 
 Some entries can still stay behind, all cleared by `cdkd state orphan <stack>`:
@@ -132,6 +133,8 @@ Some entries can still stay behind, all cleared by `cdkd state orphan <stack>`:
   read before the removal.
 - Another process imports the export through the index file of a region that is
   not the stack's own and held no entry.
+- A destroy is killed after it saved a record with the outputs emptied, and
+  before it dropped the entries. Running the destroy again drops them too.
 
 The model is `specs/tla/export-index-removal/`
 ([#9202](https://github.com/go-to-k/cdkd/issues/9202)).

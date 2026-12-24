@@ -323,14 +323,30 @@ describe("an earlier deploy's unfinished create", () => {
     expect(store.current()!.sent['S']).toMatchObject({ base: `${ADOPTING_CREATE_BASE}${QUEUE}`, token: 'App-S-queue' });
   });
 
-  it("never replaces another entry for the id: an earlier create's token survives", async () => {
+  it("never drops another entry for the id: an earlier create's token stays beneath it", async () => {
     const store = storeOf(sentDoc({ S: { base: 'cdkd-S-token', token: 'fs-token', firstSentAt: 1 } }));
     await run(store, async () => {
       const guard = GeneratedNameGuard.start(inputOf([create('S', STREAM)], refusingProvider()))!;
       guard.recordPlannedIntents();
       await guard.admit('S', {});
     });
-    expect(store.current()!.sent['S']).toMatchObject({ base: 'cdkd-S-token', token: 'fs-token' });
+    expect(store.current()!.sent['S']).toMatchObject({
+      base: `${CREATE_BY_NAME_BASE}${STREAM}`,
+      earlier: [{ base: 'cdkd-S-token', token: 'fs-token', superseded: true }],
+    });
+  });
+
+  it('never replaces another name intent for the id', async () => {
+    const other = { base: `${CREATE_BY_NAME_BASE}${STREAM}`, token: 'other-name', firstSentAt: 1 };
+    for (const entry of [other, { base: 'b', token: 'fs-token', firstSentAt: 2, earlier: [other] }]) {
+      const store = storeOf(sentDoc({ S: entry }));
+      await run(store, async () => {
+        const guard = GeneratedNameGuard.start(inputOf([create('S', STREAM)], refusingProvider()))!;
+        guard.recordPlannedIntents();
+        await guard.admit('S', {});
+      });
+      expect(store.current()!.sent['S']).toEqual(entry);
+    }
   });
 });
 

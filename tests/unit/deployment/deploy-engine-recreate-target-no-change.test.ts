@@ -80,7 +80,11 @@ function makeProvider(createdPhysicalId: string): ProviderDouble {
 describe('a --recreate-via-* target with no template change is recreated (#2651)', () => {
   let sdk: ProviderDouble;
   let cc: ProviderDouble;
-  let mockStateBackend: { getState: ReturnType<typeof vi.fn>; saveState: ReturnType<typeof vi.fn> };
+  let mockStateBackend: {
+    getState: ReturnType<typeof vi.fn>;
+    saveState: ReturnType<typeof vi.fn>;
+    loadCreateTokenLedger: ReturnType<typeof vi.fn>;
+  };
   let mockDiffCalculator: {
     calculateDiff: ReturnType<typeof vi.fn>;
     hasChanges: ReturnType<typeof vi.fn>;
@@ -98,6 +102,7 @@ describe('a --recreate-via-* target with no template change is recreated (#2651)
     mockStateBackend = {
       getState: vi.fn(),
       saveState: vi.fn().mockResolvedValue('etag-new'),
+      loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
       // No journal: the success settle reads it first (go-to-k/cdkd#4600).
       loadRollbackJournal: vi.fn().mockResolvedValue(null),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),

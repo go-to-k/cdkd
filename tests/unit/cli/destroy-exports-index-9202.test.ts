@@ -75,7 +75,11 @@ beforeEach(() => {
   seed(indexKey('eu-west-1'), { indexVersion: 1, region: 'eu-west-1', exports: { P: entry('Other') }, lastModified: 1 });
 });
 
-async function destroy(stuck: boolean) {
+async function destroy(
+  stuck: boolean,
+  releaseLock = vi.fn(async () => undefined),
+  adjust: (store: Awaited<ReturnType<typeof commandExportIndex>>) => void = () => undefined
+) {
   const inner = s3.clientFor({ id: 'p', dead: false, deletesFailed: 0 });
   const client = {
     config: inner.config,
@@ -97,11 +101,12 @@ async function destroy(stuck: boolean) {
     stateBackend,
     logger: { debug: vi.fn(), warn: (m) => warnings.push(m) },
   });
+  adjust(exportIndexStore);
   sent.length = 0;
   const { state } = (await stateBackend.getState('Prod', REGION))!;
   return runDestroyForStack('Prod', state, {
     stateBackend,
-    lockManager: { acquireLock: vi.fn(async () => true), releaseLock: vi.fn(async () => undefined) } as never,
+    lockManager: { acquireLock: vi.fn(async () => true), releaseLock } as never,
     providerRegistry: {
       getProviderFor: () => ({
         provider: {
@@ -152,6 +157,54 @@ describe('cdkd destroy and the exports index', () => {
     await destroy(true);
     expect((JSON.parse(s3.body(RECORD)!) as { outputs: object }).outputs).toEqual({ E: 'v' });
     expect(names(REGION)).toEqual(['E', 'O']);
+  });
+
+  it("writes again another region's file that held an entry, to refuse an import's write-back", async () => {
+    seed(indexKey('eu-west-1'), { indexVersion: 1, region: 'eu-west-1', exports: { E: entry('Prod'), P: entry('Other') }, lastModified: 1 });
+    await destroy(false);
+    expect(names('eu-west-1')).toEqual(['P']);
+    expect(sent.filter((c) => c.startsWith('Put')).sort()).toEqual([
+      'PutObject eu-west-1',
+      'PutObject eu-west-1',
+      'PutObject us-east-1',
+      'PutObject us-east-1',
+    ]);
+  });
+
+  it('writes every file after a first pass that could not list them', async () => {
+    let failed = false;
+    refuse = (c) => !failed && c.constructor.name === 'ListObjectsV2Command' && String(c.input.Prefix).includes('/_index/') && (failed = true);
+    const result = await destroy(false);
+    expect([failed, result.stateDeleted]).toEqual([true, true]);
+    expect(sent.filter((c) => c === 'PutObject eu-west-1')).toHaveLength(1);
+    expect(warnings).toEqual([]);
+  });
+
+  it('drops the entries when only a save in between emptied the record', async () => {
+    let saves = 0;
+    let writes = 0;
+    refuse = (c) =>
+      c.constructor.name === 'PutObjectCommand' &&
+      ((c.input.Key === RECORD && ++saves > 1) || (c.input.Key === indexKey(REGION) && ++writes === 1));
+    await destroy(true);
+    expect(saves).toBeGreaterThan(1);
+    expect(writes).toBeGreaterThan(1);
+    expect((JSON.parse(s3.body(RECORD)!) as { outputs: object }).outputs).toEqual({});
+    expect(names(REGION)).toEqual(['O']);
+  });
+
+  it('releases the lock when dropping the entries of a kept record throws', async () => {
+    const releaseLock = vi.fn(async () => undefined);
+    let calls = 0;
+    const result = await destroy(true, releaseLock, (store) => {
+      const real = store.removeStack.bind(store);
+      store.removeStack = async (...args) => {
+        if (++calls > 1) throw new Error('broken');
+        return real(...args);
+      };
+    });
+    expect([calls, result.errorCount]).toEqual([2, 1]);
+    expect(releaseLock).toHaveBeenCalledTimes(1);
   });
 
   it('says once that the entries stay when the index cannot be written, and names the way out', async () => {

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { describe, expect, expectTypeOf, it } from 'vite-plus/test';
 import { removeStackRecord, type StackExportsRemover } from '../../../src/state/stack-record-removal.js';
 import type { DestroyRunnerContext } from '../../../src/cli/commands/destroy-runner/types.js';
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import { ROOT, SRC, isNode, parseOrThrow, scanSites, tsFiles, walkNodes, type Node } from '../_choke-point-sites.js';
 
 const REMOVAL = 'src/state/stack-record-removal.ts';
@@ -72,7 +73,7 @@ function settled(name: string, file: string, text: string): boolean[] {
 
 const sources = (): Array<[string, string]> => tsFiles(SRC).map((path) => [path, readFileSync(path, 'utf8')]);
 
-describe('every path that deletes a state record drops its exports-index entries', () => {
+describe('every path that deletes a state record drops its exports-index entries', { timeout: CONTENDED_CASE_TIMEOUT_MS }, () => {
   it('no source file deletes a record on its own', () => {
     expect(directDeletes()).toEqual([]);
     expect(rawRecordDeletes()).toEqual([

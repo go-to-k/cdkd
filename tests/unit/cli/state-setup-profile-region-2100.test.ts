@@ -68,13 +68,18 @@ vi.mock('../../../src/state/lock-manager.js', () => ({
 
 const indexRegion = vi.hoisted(() => ({ value: [] as string[] }));
 const removals = vi.hoisted(() => [] as string[][]);
+type IndexOptions = {
+  others?: () => Promise<Array<{ removeStack: (stack: string, region: string) => Promise<unknown> }>>;
+};
 vi.mock('../../../src/state/export-index-store.js', () => ({
   ExportIndexStore: vi.fn((...args: unknown[]) => {
     indexRegion.value.push(args[3] as string);
     return {
       removeStack: async (stack: string, region: string) => {
         removals.push([args[3] as string, stack, region]);
-        return { ok: true, removed: [] };
+        // As the real store does: the other regions' files after its own.
+        for (const other of ((await (args[5] as IndexOptions).others?.()) ?? [])) await other.removeStack(stack, region);
+        return { ok: true, heldIn: [], removed: [] };
       },
     };
   }),

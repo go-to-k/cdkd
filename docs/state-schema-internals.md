@@ -125,8 +125,27 @@ The `create-tokens.json` sibling is the stack's create-token ledger. EFS file sy
 file systems and CloudFront origin access identities are created with a token
 the service binds to the resource for its whole life, so the token decides which
 resource a create gets back. The ledger holds a random `nonce` folded into those
-tokens, and a `sent` entry per logical id: the token its latest create sent and
-when it was first sent, written BEFORE the create is sent. It holds no secret.
+tokens, and a `sent` entry per logical id: the token its latest create sent,
+when it was first sent and the resource type (absent in an entry an older cdkd
+wrote), written BEFORE the create is sent. It holds no secret. All further
+fields are optional, and an older cdkd ignores them and drops them on its next
+write:
+
+- `createdId`: the physical id the create returned, written by a run that ends
+  without forgetting the entry. An entry has none when the run was killed, or
+  ended without learning what its create made (a timeout, a failed ledger
+  write), or when an older cdkd wrote it. It is removed before the same token is
+  sent again.
+- `earlier`: the unsettled creates of the same logical id that were sent with
+  other create-only properties. A changed create does not overwrite them.
+- `superseded`: another create of the logical id was sent after this one, or
+  `cdkd import` or `cdkd refactor` put a resource under it, so the resource the
+  record names may not be this create's and never settles this entry.
+- `holderUnknown` and `resentAt`: a successful deploy could not ask AWS about
+  the entry. The next create under that token then accepts only a resource made
+  after it is sent, not one as old as the entry.
+
+The rules:
 
 - The nonce is replaced whenever cdkd lets go of a resource it made while the
   resource still exists. The ledger is deleted, BEFORE `state.json`, with the
@@ -140,7 +159,31 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   does not hold the token the stack's next create sends, and that create makes
   a new one, as the AWS CDK CLI does.
 - A `sent` entry is kept until the deploy that wrote it SUCCEEDS and its state
-  record names the resource. So a deploy interrupted anywhere -- during the
+  record names the resource. An entry an earlier run left goes only once AWS
+  shows that nothing its token made exists outside the record: after a
+  successful deploy (also one with no changes, or one whose template dropped
+  the resource), after `cdkd rollback` deleted the resource, and in a destroy
+  ([#9145](https://github.com/go-to-k/cdkd/issues/9145)). EFS and origin access
+  identities are looked up by the token. FSx never reports a token: an entry with
+  a `createdId` is settled by that file system alone, and one without it (a
+  killed create) only when no untracked live file system was created since the
+  create was sent, less 24 hours for a wrong clock, or when the file system the
+  record names under that logical id was and no later create superseded the
+  entry (a destroy and a rollback ask that before they delete it). An entry with no type is looked up as every token type. When the record,
+  the template or the journal names one of them for its logical id, a failed
+  lookup or an FSx candidate of another type is ignored, and only a resource
+  found by the token counts there. Any other failed lookup
+  keeps the entry. Once a destroy or a rollback has deleted the FSx file system
+  that the record named under the logical id of an entry with no type, neither an
+  FSx candidate nor a failed FSx lookup keeps that entry; a candidate is named in
+  a warning. After `cdkd import` of the very file system a killed create made,
+  cdkd cannot tell that it is that one: while another untracked FSx file system
+  is young enough, each deploy warns, and a destroy deletes the stack's resources
+  but keeps the record and exits 2. `cdkd state orphan` then drops the record.
+  An entry goes too when AWS refused every create sent with its
+  token: a 4xx answer to a single attempt, other than throttling, a timeout or a
+  token already in use. A successful deploy that finds a resource left warns with its
+  id. So a deploy interrupted anywhere -- during the
   create, or after it but before the state record named the resource -- is
   re-run with the same token, and takes the resource that interrupted run made.
 - A deploy that finds no state record but a ledger that one was saved under
@@ -150,8 +193,9 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   still resumes.
 - A create of a type whose create refuses a taken name, under a name cdkd
   derives, writes a `create-by-name:<type>` entry with that name before it is
-  sent. The entry never replaces another for the logical id and licenses
-  nothing. It survives a re-run whose create did not return. A later collision
+  sent. The entry licenses nothing. It stands beside a token create of the
+  logical id, and each is settled on its own; it never replaces another entry by
+  name. It survives a re-run whose create did not return. A later collision
   names it as the cause. A successful deploy or a destroy that no record of it
   survives warns of it by name, then drops it. A ledger that cannot be written
   only warns for these creates.
@@ -177,21 +221,25 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   carries a physical id (a replacement's surviving old copy is recorded by a
   `RESOURCE_SKIPPED` row) -- is never deleted: a rotation that failed when
   a resource was kept leaves the kept copy's token in the ledger. Such a
-  holder, or a history that cannot be read, keeps the record as below. An entry whose logical id the record did not
-  name and whose `DeletionPolicy` keeps it (`Retain` / `RetainExceptOnCreate`)
-  is let go of, unlooked-up. One that cannot be settled -- an FSx file system,
-  no synthesized template and no record row giving its type (`cdkd state
-  destroy`), a logical id the template lacks, a failed lookup or delete --
-  keeps the record and the ledger: the destroy exits 2, and the next
-  `cdkd deploy` takes the resource back by its token
-  ([#7710](https://github.com/go-to-k/cdkd/issues/7710)). FSx has no lookup by
-  token, so an FSx entry whose logical id the record names is left alone: a
-  killed FSx replacement's new file system goes unrecorded with the ledger (a
-  known residual). This needs `elasticfilesystem:DescribeFileSystems` and
+  holder, or a history that cannot be read, keeps the record as below. An entry goes
+  without a lookup when the template, or else the record, keeps a resource of
+  the entry's type under that logical id (`DeletionPolicy: Retain` /
+  `RetainExceptOnCreate`); for an entry with no type, the first of the two that
+  names a token type decides. A policy for another type decides nothing. An entry that neither the template nor the record
+  gives a policy for (`cdkd state destroy`, a logical id the template dropped)
+  is looked up by its recorded type, or as every token type when it has none:
+  nothing found settles it, and a holder is named and never deleted. The same
+  holds when they give a policy for another type. A holder
+  that was not deleted, an FSx file system that may be a killed create's (also
+  under a logical id the record names), or a failed lookup or delete keeps the record and the ledger: the destroy
+  exits 2, and the next `cdkd deploy` takes the resource back by its token
+  ([#7710](https://github.com/go-to-k/cdkd/issues/7710)). This needs `elasticfilesystem:DescribeFileSystems`,
   `cloudfront:ListCloudFrontOriginAccessIdentities` /
-  `GetCloudFrontOriginAccessIdentityConfig` only when such an entry exists, and
-  `s3:ListBucketVersions` / `s3:GetObjectVersion` on the state bucket only when
-  a token holder is found (without them the record is kept). Residuals of that
+  `GetCloudFrontOriginAccessIdentityConfig` and `fsx:DescribeFileSystems` only when such an
+  entry exists. An entry with no type needs a type's permission only when the
+  record, the template or the journal names that type for its logical id, or when
+  they name no token type at all. `s3:ListBucketVersions` / `s3:GetObjectVersion`
+  on the state bucket are needed only when a token holder is found (without them the record is kept). Residuals of that
   history: on an unversioned bucket the earlier records are not there, so only
   the event history speaks, and `cdkd events prune` (`all` / `keep N`) empties
   it; a stack migrated from the legacy region-less key has no earlier versions
