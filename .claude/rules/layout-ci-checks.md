@@ -120,3 +120,4 @@ shared `gh-subject.ts`, run from `issue-conventions.yml` on `issues` /
   `.test.ts` or `.test-d.ts` it adds or modifies, or `Class-closure-test: none —
   <reason>` (implement.md §5-b). Not a body regex: quoted text must not
   trigger. One declared key (Tooling Policy rule 2); unreadable fails closed.
+  Skipped on this repository's own release-please PR.
