@@ -194,6 +194,7 @@ export async function calculateDiff(
     } else {
       const rawDesiredProps = desiredResource.Properties || {};
       const incomplete = new Set<string>();
+      const unmovedKeys = unmovedMaskedTextKeys(currentResource, rawDesiredProps);
       const recordedForCompare = (
         await convertScalars(desiredResource.Type, currentResource.properties, {
           ...(scalarConversion?.secretCorpora && { secretCorpora: scalarConversion.secretCorpora }),
@@ -267,7 +268,7 @@ export async function calculateDiff(
       };
       const resolvedProps = resolveFn
         ? await this.resolveBestEffort(rawDesiredProps, resolveFn, {
-            keys: unmovedMaskedTextKeys(currentResource, rawDesiredProps),
+            keys: unmovedKeys,
             members: maskedInputs?.members,
             incomplete,
           })
@@ -311,56 +312,59 @@ export async function calculateDiff(
       const desiredMasked = noEchoCompared?.desired ?? desiredPropsForCompare;
       const maskedFingerprinter =
         maskedInputs?.sources && inputFingerprinter(rawDesiredProps, maskedInputs.sources);
-      const settled = await settleSecretPieces(
-        currentResource,
-        rawDesiredProps,
-        currentCompared,
-        desiredMasked,
-        maskedFingerprinter,
-        maskedInputs?.publicReferences,
-        new Set(
-          Object.keys(desiredPropsForCompare).filter(
+      const maskWhole = (desired: Record<string, unknown>): Promise<Record<string, unknown>> =>
+        maskUnmovedRedactionMasks(
+          currentResource,
+          rawDesiredProps,
+          currentCompared,
+          desired,
+          maskedFingerprinter,
+          maskedInputs?.publicReferences,
+          (key) =>
+            this.logger.warn(
+              safeMsg`${logicalId}: ${key} is recorded masked and reads an input cdkd keeps as written or cannot resolve here, so it cannot be proven unchanged and is treated as unchanged. No replacement is planned over it.`
+            )
+        );
+      let desiredCompared: Record<string, unknown>;
+      if (unmovedKeys.size === 0) {
+        desiredCompared = await maskWhole(desiredMasked);
+      } else {
+        const settled = await settleSecretPieces(
+          currentResource,
+          rawDesiredProps,
+          currentCompared,
+          desiredMasked,
+          maskedFingerprinter,
+          maskedInputs?.publicReferences,
+          [...unmovedKeys].filter(
             (key) =>
-              !this.valuesEqual(desiredPropsForCompare[key], desiredAfterDrops[key]) ||
-              !this.valuesEqual(currentPropsForCompare[key], currentAfterDrops[key])
+              this.valuesEqual(desiredPropsForCompare[key], desiredAfterDrops[key]) &&
+              this.valuesEqual(currentPropsForCompare[key], currentAfterDrops[key])
           )
-        )
-      );
-      let whole = desiredMasked;
-      if (incomplete.size > 0 && maskedInputs?.members !== undefined) {
-        const asWritten = await sidesOf({
-          ...resolvedProps,
-          ...Object.fromEntries([...incomplete].map((key) => [key, rawDesiredProps[key]])),
-        });
-        resolvedDesiredProps = asWritten.resolvedDesiredProps;
-        whole = asWritten.noEchoCompared?.desired ?? asWritten.desiredPropsForCompare;
+        );
+        let whole = desiredMasked;
+        if (incomplete.size > 0 && maskedInputs?.members !== undefined) {
+          const asWritten = await sidesOf({
+            ...resolvedProps,
+            ...Object.fromEntries([...incomplete].map((key) => [key, rawDesiredProps[key]])),
+          });
+          resolvedDesiredProps = asWritten.resolvedDesiredProps;
+          whole = asWritten.noEchoCompared?.desired ?? asWritten.desiredPropsForCompare;
+        }
+        whole = { ...whole };
+        for (const key of unmovedKeys) {
+          if (Object.hasOwn(whole, key) && this.valuesEqual(settled[key], currentCompared[key])) {
+            whole[key] = currentCompared[key];
+          }
+        }
+        desiredCompared = withSettledPieces(
+          currentCompared,
+          { before: whole, after: await maskWhole(whole) },
+          settled,
+          unmovedKeys,
+          incomplete
+        );
       }
-      whole = Object.fromEntries(
-        Object.entries(whole).map(([key, value]) => [
-          key,
-          this.valuesEqual(settled[key], currentCompared[key]) ? currentCompared[key] : value,
-        ])
-      );
-      const desiredCompared = withSettledPieces(
-        currentCompared,
-        {
-          before: whole,
-          after: await maskUnmovedRedactionMasks(
-            currentResource,
-            rawDesiredProps,
-            currentCompared,
-            whole,
-            maskedFingerprinter,
-            maskedInputs?.publicReferences,
-            (key) =>
-              this.logger.warn(
-                safeMsg`${logicalId}: ${key} is recorded masked and reads an input cdkd keeps as written or cannot resolve here, so it cannot be proven unchanged and is treated as unchanged. No replacement is planned over it.`
-              )
-          ),
-        },
-        settled,
-        incomplete
-      );
       // Called only by a rule that reads it: a malformed name generation must not fail every diff.
       const identity = {
         physicalId: currentResource.physicalId,

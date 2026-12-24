@@ -5,11 +5,15 @@ vi.mock('../../../src/utils/logger.js', () => {
   const fns = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => fns };
   return { getLogger: () => fns };
 });
+const ssmReads = vi.hoisted((): string[] => []);
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     sts: { send: async () => ({ Account: '123456789012' }) },
     ssm: {
-      send: async () => ({ Parameter: { Value: 'first-second-third', Type: 'SecureString' } }),
+      send: async (command: { input: { Name: string } }) => {
+        ssmReads.push(command.input.Name);
+        return { Parameter: { Value: 'first-second-third', Type: 'SecureString' } };
+      },
     },
   }),
 }));
@@ -28,6 +32,7 @@ vi.mock('../../../src/deployment/noecho-mac-key.js', async (importOriginal) => (
 }));
 
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
@@ -65,19 +70,23 @@ function harness() {
   };
   const producerReads: string[] = [];
   const readsAtPlan: number[] = [];
+  const ssmReadsAtPlan: number[] = [];
   const plans: Array<ResourceChange | undefined> = [];
   class RecordingDiff extends DiffCalculator {
     override async calculateDiff(
       ...args: Parameters<DiffCalculator['calculateDiff']>
     ): ReturnType<DiffCalculator['calculateDiff']> {
       const before = producerReads.length;
+      const ssmBefore = ssmReads.length;
       const changes = await super.calculateDiff(...args);
       readsAtPlan.push(producerReads.length - before);
+      ssmReadsAtPlan.push(ssmReads.length - ssmBefore);
       plans.push(structuredClone(changes.get('R')));
       return changes;
     }
   }
   const deploy = async (type: string, properties: Record<string, unknown>, password: string) => {
+    clearRecordedSecretExpressions(); // as a new process
     const engine = new DeployEngine(
       {
         getState: vi.fn(async (name: string) => {
@@ -123,7 +132,7 @@ function harness() {
     } as CloudFormationTemplate);
     return state!;
   };
-  return { deploy, provider, plans, readsAtPlan };
+  return { deploy, provider, plans, readsAtPlan, ssmReadsAtPlan };
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -193,5 +202,29 @@ describe('a lookup beside a piece of a secret', () => {
     expect(readsAtPlan[1]).toBeLessThanOrEqual(most);
     expect(provider.update).not.toHaveBeenCalled();
     for (const row of plans[1]!.propertyChanges ?? []) expect(row.noEchoPromoted).toBe(true);
+  });
+});
+
+describe('a piece of an SSM parameter after a piece that does not resolve in a comparison', () => {
+  const secure = { 'Fn::Select': [0, { 'Fn::Split': ['-', '{{resolve:ssm:/pw}}'] }] };
+  const entry = (Name: string, Value: unknown) => ({ Name, Value });
+  const ecs = (...containers: unknown[]) => ({ ContainerDefinitions: containers });
+  const lambda = (Variables: unknown) => ({ Environment: { Variables } });
+
+  // The last two columns are what resolving the property whole gives.
+  it.each<[string, string, Record<string, unknown>, boolean, number]>([
+    ['the next list item', 'AWS::ECS::TaskDefinition', ecs({ Name: 'c', Environment: [entry('A', piece(1)), entry('B', secure)] }), true, 1],
+    ['a list item before it', 'AWS::ECS::TaskDefinition', ecs({ Name: 'c', Environment: [entry('A', secure), entry('B', piece(1))] }), true, 1],
+    ['the next map member', 'AWS::Lambda::Function', lambda({ A: piece(1), B: secure }), false, 0],
+    ['a map member before it', 'AWS::Lambda::Function', lambda({ A: secure, B: piece(1) }), true, 1],
+    ['another item of an outer list', 'AWS::ECS::TaskDefinition', ecs({ Name: 'c', Environment: [entry('A', piece(1))] }, { Name: 'd', Environment: [entry('B', secure)] }), true, 1],
+    ['the map member after a list', 'AWS::ECS::TaskDefinition', ecs({ Environment: [entry('A', piece(1))], Name: 'c', Secrets: [entry('B', secure)] }), false, 0],
+    ['the same map in a list', 'AWS::ECS::TaskDefinition', ecs({ Name: 'c', Environment: [{ Name: piece(1), Value: secure }] }), false, 0],
+  ])('%s', async (_, type, properties, unchanged, reads) => {
+    const { deploy, provider, plans, ssmReadsAtPlan } = harness();
+    await deploy(type, properties, 'password-one');
+    await deploy(type, properties, 'password-one');
+    expect(ssmReadsAtPlan[1]).toBe(reads);
+    expect(plans[1]!.changeType === 'NO_CHANGE').toBe(unchanged);
   });
 });

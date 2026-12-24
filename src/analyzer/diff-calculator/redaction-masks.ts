@@ -160,8 +160,8 @@ type SecretPieceFingerprinter = InputFingerprinter & {
 
 /**
  * Takes the recorded value for each masked leaf whose own source proves it unmoved, whatever its
- * neighbours hold. `reordered` names the keys whose items no longer stand where the template has
- * them.
+ * neighbours hold. `keys` are those of `unmovedMaskedTextKeys` whose items stand where the template
+ * has them.
  */
 export async function settleSecretPieces(
   record: ResourceState,
@@ -170,14 +170,12 @@ export async function settleSecretPieces(
   desired: Record<string, unknown>,
   fingerprinter: SecretPieceFingerprinter | undefined,
   publicReferences: PublicReferenceOf | undefined,
-  reordered: ReadonlySet<string>
+  keys: Iterable<string>
 ): Promise<Record<string, unknown>> {
   const out = { ...desired };
   const inputs = maskedPropertyInputFingerprintsOf(record);
-  for (const key of unmovedMaskedTextKeys(record, rawDesired)) {
-    if (reordered.has(key) || !Object.hasOwn(current, key) || !Object.hasOwn(desired, key)) {
-      continue;
-    }
+  for (const key of keys) {
+    if (!Object.hasOwn(current, key) || !Object.hasOwn(desired, key)) continue;
     if (!holdsMaskLeaf(current[key])) continue;
     const settle = (source: unknown, reads: SourceReads): boolean => {
       out[key] = settledSecretPieces(source, reads, current[key], out[key]);
@@ -208,12 +206,14 @@ export function withSettledPieces(
   current: Record<string, unknown>,
   whole: { before: Record<string, unknown>; after: Record<string, unknown> },
   settled: Record<string, unknown>,
+  keys: Iterable<string>,
   /** Keys `whole` compares as written, because a member did not resolve. */
   asWritten: ReadonlySet<string>
 ): Record<string, unknown> {
   const out = { ...whole.after };
-  for (const key of Object.keys(out)) {
-    if (!Object.hasOwn(current, key) || equalJson(out[key], current[key])) continue;
+  for (const key of keys) {
+    if (!Object.hasOwn(out, key) || !Object.hasOwn(current, key)) continue;
+    if (equalJson(out[key], current[key])) continue;
     if (!asWritten.has(key) && settled[key] === whole.before[key]) continue;
     if (equalJson(settled[key], current[key])) {
       out[key] = current[key];

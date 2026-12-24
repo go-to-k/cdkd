@@ -456,6 +456,11 @@ if [ "$(function_modified)" = "${MODIFIED_1}" ]; then
   echo "FAIL: Phase 4e the changed piece never reached the function" >&2
   exit 1
 fi
+# The verdict only: the values are secret.
+LIVE_4E="$(aws lambda get-function-configuration --function-name "${FUNCTION_NAME}" --region "${REGION}" \
+  --query Environment.Variables --output json \
+  | jq -r '(.FIRST | length > 0) and .FIRST == .LAST and .PASSWORD == "cdkd-integ-hidden-value" and ([.[] | contains("***")] | any | not)')"
+assert_eq "Phase 4e live variables of PieceFunction hold the resolved values after the change" "true" "${LIVE_4E}"
 assert_function_masked "Phase 4e (after the change)"
 assert_password_absent "Phase 4e (after the change)"
 assert_diff_clean "Phase 4e (after the change)"

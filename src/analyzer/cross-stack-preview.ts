@@ -395,10 +395,8 @@ export async function readsPreviewedOutput(
     resolve: (value: unknown) => Promise<unknown>;
   }
 ): Promise<boolean> {
-  const nameOf = async (part: unknown): Promise<unknown> =>
-    part === undefined || typeof part === 'string'
-      ? part
-      : scope.resolve(structuredClone(part)).catch(() => undefined);
+  const nameOf = (part: unknown): Promise<unknown> =>
+    scope.resolve(structuredClone(part)).catch(() => undefined);
   const visit = async (node: unknown): Promise<boolean> => {
     if (node === null || typeof node !== 'object') return false;
     for (const [key, arg] of Object.entries(node)) {

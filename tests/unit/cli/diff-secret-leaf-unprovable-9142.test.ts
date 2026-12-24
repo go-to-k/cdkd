@@ -310,6 +310,14 @@ describe.each([
   );
 });
 
+it.each([IMPORT, OUTPUT])('shows the planned value of %j beside a text that joins it with a secret', async (read) => {
+  const members = [M(join(read, '-', TOKEN)), M(read, 'arn-old')];
+  const row = await rowOf('map', members, { producer: 'known' });
+  const { Variables } = row.propertyChanges![0]!.newValue as { Variables: Record<string, unknown> };
+  expect(Variables['V1']).toBe('arn-new');
+  expect(Variables['V0']).not.toBe('***');
+});
+
 describe('one property', () => {
   it.each([
     ['OnPlain', 'NO_CHANGE'],

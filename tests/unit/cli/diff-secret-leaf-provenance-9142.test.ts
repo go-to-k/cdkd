@@ -397,7 +397,7 @@ describe('leaves whose proof is not the input fingerprint alone', () => {
   const settle = (
     leaf: unknown,
     over: {
-      reordered?: Set<string>;
+      reordered?: true;
       input?: string;
       references?: PublicReferenceOf;
       recordedReferences?: Record<string, string>;
@@ -423,7 +423,7 @@ describe('leaves whose proof is not the input fingerprint alone', () => {
         form: async () => raw,
       }) as never,
       over.references,
-      over.reordered ?? new Set()
+      over.reordered ? [] : ['Environment']
     );
   };
   const UNMOVED = { Environment: MASKED };
@@ -432,7 +432,7 @@ describe('leaves whose proof is not the input fingerprint alone', () => {
   it('a piece the recorded inputs prove, unless its items were reordered', async () => {
     const leaf = select(PIECE, { 'Fn::Join': ['', [text(PIECE)]] });
     expect(await settle(leaf)).toEqual(UNMOVED);
-    expect(await settle(leaf, { reordered: new Set(['Environment']) })).toEqual(MOVED);
+    expect(await settle(leaf, { reordered: true })).toEqual(MOVED);
   });
 
   it('a piece of a parameter the parent passed as a secret', async () => {
@@ -485,7 +485,7 @@ describe('the template text alone, with no input fingerprint', () => {
         { P: desired },
         undefined,
         undefined,
-        new Set()
+        ['P']
       )
     )['P'];
 

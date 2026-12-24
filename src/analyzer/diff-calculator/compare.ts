@@ -24,8 +24,8 @@ export interface MemberResolution {
   /** Verdicts the run cannot move: an `Fn::If` on any other is one member. */
   conditions: Readonly<Record<string, boolean>>;
   /**
-   * Whether to look up what comes after the first member that does not resolve. A deploy must not:
-   * resolving the property whole stops there.
+   * Whether to look up the map members after one that does not resolve. A deploy must not:
+   * resolving the property whole stops there. List items it resolves together, each on its own.
    */
   lookUpAfterFailure: boolean;
 }
@@ -87,8 +87,11 @@ async function resolveMembers(
   const resolve = (member: unknown): Promise<unknown> => resolveMembers(member, resolveFn, how);
   if (holdsSecretPiece(value)) {
     if (Array.isArray(value)) {
-      const items: unknown[] = [];
-      for (const item of value) items.push(await resolve(item));
+      const scopes = value.map(() => ({ ...how }));
+      const items = await Promise.all(
+        value.map((item, i) => resolveMembers(item, resolveFn, scopes[i]!))
+      );
+      how.failed ||= scopes.some(({ failed }) => failed);
       return items.filter((item) => item !== AWS_NO_VALUE);
     }
     const members = value as Record<string, unknown>;
