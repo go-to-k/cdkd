@@ -176,6 +176,9 @@ BUG_CONFIGS="$BUG_CONFIGS kms-pending-deletion/P-prefix:NoSilentPending kms-pend
 # ecs-protection/CdkdEcsProtection.tla (#9123).
 CI_CONFIGS="$CI_CONFIGS ecs-protection/E"
 BUG_CONFIGS="$BUG_CONFIGS ecs-protection/E-prefix:NoStuckGroup ecs-protection/E-owner:NoStrippedProtection ecs-protection/E-task:NoKilledTask"
+# ecs-drain/CdkdEcsDrain.tla (#9128).
+CI_CONFIGS="$CI_CONFIGS ecs-drain/D"
+BUG_CONFIGS="$BUG_CONFIGS ecs-drain/D-prefix:NoStuckDrain"
 # deadline-retry/CdkdDeadlineRetry.tla (#8836).
 CI_CONFIGS="$CI_CONFIGS deadline-retry/D"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-prefix:NoAttemptAfterTimeout"
@@ -259,6 +262,7 @@ module_for() {
     arming-identity) echo CdkdArmingIdentity.tla ;;
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
+    ecs-drain) echo CdkdEcsDrain.tla ;;
     ecs-protection) echo CdkdEcsProtection.tla ;;
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
     superseded-entries) echo CdkdSupersededEntries.tla ;;

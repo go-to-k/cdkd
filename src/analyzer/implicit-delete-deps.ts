@@ -139,6 +139,7 @@ export const IMPLICIT_DELETE_EDGE_KINDS: readonly ImplicitDeleteEdgeKind[] = [
     name: 'custom-resource-runtime',
     compute: (r, c, e) => computeCustomResourceRuntimeEdges(r, c, e),
   },
+  { name: 'ecs-service-runtime', compute: (r, c, e) => computeEcsServiceRuntimeEdges(r, c, e) },
   { name: 'nat-held-address', compute: (r, c, e) => computeNatHeldAddressEdges(r, c, e) },
   { name: 'stage-canary', compute: (r, c, e) => computeStageCanaryEdges(r, c, e) },
   { name: 'lambda-vpc-eni', compute: (r, c, e) => computeLambdaVpcEdges(r, c, e) },
@@ -851,26 +852,22 @@ function isVpcHandler(
   return recordedDependencies(handler).some((d) => own(d)?.resourceType === 'AWS::EC2::Subnet');
 }
 
-/**
- * A custom resource's handler runs during its Delete, so its role's policies and VPC network path
- * must be deleted after it.
- */
-function computeCustomResourceRuntimeEdges(
+type OwnResource = (id: string) => DeleteOrderingResource | undefined;
+
+function ownResource(
+  bag: Record<string, DeleteOrderingResource>,
+  id: string
+): DeleteOrderingResource | undefined {
+  return Object.prototype.hasOwnProperty.call(bag, id) && typeof bag[id] === 'object'
+    ? (bag[id] ?? undefined)
+    : undefined;
+}
+
+/** What running code loses when it is deleted first: its role's policies and its network path. */
+function runtimeTargets(
   resources: Record<string, DeleteOrderingResource>,
-  context: Record<string, DeleteOrderingResource>,
-  existing: readonly ImplicitDeleteEdge[]
-): ImplicitDeleteEdge[] {
-  const own = (bag: Record<string, DeleteOrderingResource>, id: string) =>
-    Object.prototype.hasOwnProperty.call(bag, id) && typeof bag[id] === 'object' && bag[id] !== null
-      ? bag[id]
-      : undefined;
-  const inContext = (id: string) => own(context, id);
-
-  const customResources = Object.entries(resources).filter(
-    ([, r]) => typeof r === 'object' && r !== null && isCustomResourceType(r.resourceType)
-  );
-  if (customResources.length === 0) return [];
-
+  inContext: OwnResource
+): { policiesOfRole: Map<string, string[]>; networkPath: string[] } {
   const policiesOfRole = new Map<string, string[]>();
   const networkPath: string[] = [];
   for (const [id, r] of Object.entries(resources)) {
@@ -884,10 +881,16 @@ function computeCustomResourceRuntimeEdges(
       policiesOfRole.set(roleId, list);
     }
   }
-  if (policiesOfRole.size === 0 && networkPath.length === 0) return [];
+  return { policiesOfRole, networkPath };
+}
 
-  const { add: addEdge, edges } = cycleSafeEdgeAdder(context, existing);
-
+function vpcReach(
+  context: Record<string, DeleteOrderingResource>,
+  inContext: OwnResource
+): {
+  vpcsOf: (id: string) => ReadonlySet<string>;
+  targetVpcs: (id: string) => ReadonlySet<string>;
+} {
   const vpcsOfMemo = new Map<string, ReadonlySet<string>>();
   const vpcsOf = (start: string): ReadonlySet<string> => {
     const cached = vpcsOfMemo.get(start);
@@ -924,6 +927,31 @@ function computeCustomResourceRuntimeEdges(
     }
     return viaAttachments;
   };
+  return { vpcsOf, targetVpcs };
+}
+
+/**
+ * A custom resource's handler runs during its Delete, so its role's policies and VPC network path
+ * must be deleted after it.
+ */
+function computeCustomResourceRuntimeEdges(
+  resources: Record<string, DeleteOrderingResource>,
+  context: Record<string, DeleteOrderingResource>,
+  existing: readonly ImplicitDeleteEdge[]
+): ImplicitDeleteEdge[] {
+  const inContext = (id: string) => ownResource(context, id);
+
+  const customResources = Object.entries(resources).filter(
+    ([, r]) => typeof r === 'object' && r !== null && isCustomResourceType(r.resourceType)
+  );
+  if (customResources.length === 0) return [];
+
+  const { policiesOfRole, networkPath } = runtimeTargets(resources, inContext);
+  if (policiesOfRole.size === 0 && networkPath.length === 0) return [];
+
+  const { add: addEdge, edges } = cycleSafeEdgeAdder(context, existing);
+
+  const { vpcsOf, targetVpcs } = vpcReach(context, inContext);
 
   for (const [crId, cr] of customResources) {
     const handlers = new Set<string>();
@@ -961,6 +989,66 @@ function computeCustomResourceRuntimeEdges(
       const vpcs = targetVpcs(targetId);
       if (vpcs.size === 0 || [...vpcs].some((vpc) => handlerVpcs.has(vpc))) {
         addEdge(crId, targetId);
+      }
+    }
+  }
+  return edges;
+}
+
+const FARGATE_PROVIDERS: ReadonlySet<unknown> = new Set(['FARGATE', 'FARGATE_SPOT']);
+
+function runsOnFargate(service: DeleteOrderingResource): boolean {
+  if (service.properties?.['LaunchType'] === 'FARGATE') return true;
+  const strategy: unknown = service.properties?.['CapacityProviderStrategy'];
+  return (
+    Array.isArray(strategy) &&
+    strategy.length > 0 &&
+    strategy.every((item: unknown) =>
+      FARGATE_PROVIDERS.has((item as Record<string, unknown> | null)?.['CapacityProvider'])
+    )
+  );
+}
+
+/**
+ * A deleted service stays DRAINING until the ECS agent of its instance reports the tasks stopped,
+ * so the instance's role policies and VPC network path must be deleted after it.
+ */
+function computeEcsServiceRuntimeEdges(
+  resources: Record<string, DeleteOrderingResource>,
+  context: Record<string, DeleteOrderingResource>,
+  existing: readonly ImplicitDeleteEdge[]
+): ImplicitDeleteEdge[] {
+  const services = Object.entries(resources).filter(
+    ([, r]) => r?.resourceType === 'AWS::ECS::Service' && !runsOnFargate(r)
+  );
+  if (services.length === 0) return [];
+  const inContext = (id: string) => ownResource(context, id);
+  const { policiesOfRole, networkPath } = runtimeTargets(resources, inContext);
+  if (policiesOfRole.size === 0 && networkPath.length === 0) return [];
+  const { add, edges } = cycleSafeEdgeAdder(context, existing);
+  const { vpcsOf, targetVpcs } = vpcReach(context, inContext);
+
+  const reach = (start: string): string[] => {
+    const seen = new Set<string>([start]);
+    for (const id of seen) for (const dep of recordedDependencies(inContext(id))) seen.add(dep);
+    return [...seen];
+  };
+  for (const [serviceId] of services) {
+    // Only a group the service depends on waits for it; any other is deleted beside it, which
+    // ends the instances and the drain.
+    const groups = reach(serviceId).filter(
+      (id) => inContext(id)?.resourceType === 'AWS::AutoScaling::AutoScalingGroup'
+    );
+    for (const groupId of groups) {
+      for (const id of reach(groupId)) {
+        for (const policyId of policiesOfRole.get(id) ?? []) add(serviceId, policyId);
+      }
+      const groupVpcs = vpcsOf(groupId);
+      for (const targetId of networkPath) {
+        const vpcs = targetVpcs(targetId);
+        if (vpcs.size === 0 || [...vpcs].some((vpc) => groupVpcs.has(vpc))) {
+          add(serviceId, targetId);
+        }
       }
     }
   }

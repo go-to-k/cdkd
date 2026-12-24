@@ -156,13 +156,15 @@ grep -q "Turning off the scale-in protection ECS left on" "${LOG}" || { echo "FA
 [ "$(count_of_type AWS::AutoScaling::AutoScalingGroup)" = "0" ] || { echo "FAIL: the group is still recorded" >&2; exit 1; }
 assert_capacity_gone
 
-echo "==> Phase 6: destroy"
+echo "==> Phase 6: deploy the capacity once more and destroy the whole stack while the service runs"
+deploy_capacity
 VPC="$(id_of_type AWS::EC2::VPC)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_capacity_gone
 assert_gone "VPC ${VPC} still exists after destroy" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — a group whose instances ECS protected is refused while a task runs and deleted once idle; destroy left nothing"
+echo "[verify] PASS — a group whose instances ECS protected is refused while a task runs and deleted once idle; a destroy with the service running left nothing"
