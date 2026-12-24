@@ -5,6 +5,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { recordSetNameKey } from '../../deployment/cc-create-keys.js';
 import { UNREVIEWED_HELD_KEY_TYPES } from '../unreviewed-safety.generated.js';
+import { readOnlyIdentifierPaths } from './declared-read-only.js';
 
 export function declaredCreateKey(
   resourceType: string,
@@ -13,6 +14,9 @@ export function declaredCreateKey(
   const fields = UNREVIEWED_HELD_KEY_TYPES.get(resourceType);
   if (!fields?.length) return undefined;
   if (resourceType === 'AWS::ApiGateway::Account') return 'ApiGatewayAccount';
+  // The create leaves these out, so AWS assigns them and the declared value names nothing.
+  const assigned = readOnlyIdentifierPaths(resourceType);
+  if (fields.some((field) => assigned.includes(field))) return undefined;
   const values: string[] = [];
   for (const field of fields) {
     const value = Object.hasOwn(properties, field) ? properties[field] : undefined;

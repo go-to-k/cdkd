@@ -19,7 +19,7 @@ import { CloudControlProvider } from '../../../src/provisioning/cloud-control-pr
 import { hasUnansweredCreate, withCreateTokens } from '../../../src/deployment/create-token-scope.js';
 import { createWithRollbackRetry } from '../../../src/deployment/rollback-executor/replay-retry.js';
 
-type Answer = 'ok' | 'lost' | 'throttled' | 'refused' | 'lost-then-throttled' | 'handler-failed';
+type Answer = 'ok' | 'read-only' | 'lost' | 'throttled' | 'refused' | 'lost-then-throttled' | 'handler-failed';
 
 const TYPE = 'AWS::SNS::Topic';
 let made: string[];
@@ -42,6 +42,12 @@ beforeEach(() => {
       const answer = answers.shift() ?? 'ok';
       if (answer === 'throttled') throw failure('ThrottlingException', 400);
       if (answer === 'refused') throw failure('ValidationException', 400);
+      if (answer === 'read-only') {
+        throw Object.assign(
+          new Error('Invalid desired state: readOnlyProperties [/properties/Compliance] cannot be specified'),
+          { name: 'ValidationException' }
+        );
+      }
       if (!kept.has(token)) {
         const id = `store-${kept.size + 1}`;
         kept.set(token, id);
@@ -66,12 +72,12 @@ beforeEach(() => {
 });
 
 /** The attempts of one operation, as the deploy engine runs them. */
-async function attempts(bags: Array<Record<string, unknown>>) {
+async function attempts(bags: Array<Record<string, unknown>>, type = TYPE) {
   return withCreateTokens('A', async () => {
     const results: Array<string | undefined> = [];
     for (const bag of bags) {
       results.push(
-        await new CloudControlProvider().create('A', TYPE, bag).then(
+        await new CloudControlProvider().create('A', type, bag).then(
           (created) => created.physicalId,
           () => undefined
         )
@@ -113,6 +119,16 @@ describe('a create sent again after its answer was lost (#9027)', () => {
     answers = ['lost'];
     await attempts([{ DisplayName: 'a' }, { DisplayName: 'b' }]);
     expect(new Set(tokens).size).toBe(2);
+  });
+
+  it('a lost second send without the read-only values (#9059) is found again as well', async () => {
+    const rule = { ConfigRuleName: 'r', Compliance: { Type: 'declared' } };
+    answers = ['read-only', 'lost', 'read-only', 'ok'];
+    expect(await attempts([rule, rule], 'AWS::Config::ConfigRule')).toEqual([undefined, 'store-1']);
+    expect(made).toEqual(['store-1']);
+    expect(tokens).toHaveLength(4);
+    expect(tokens[3]).toBe(tokens[1]);
+    expect(tokens[1]).not.toBe(tokens[0]);
   });
 
   it('two operations never share a token', async () => {

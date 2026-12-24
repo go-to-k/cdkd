@@ -25,7 +25,9 @@ export function readOnlyMembersUnder(resourceType: string, property: string): st
 
 function dottedReadOnlyPaths(resourceType: string): string[] {
   if (Object.hasOwn(Object.prototype, resourceType)) return [];
-  return (READ_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).map((path) => path.join('.'));
+  return (READ_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? [])
+    .filter((path) => !path.includes('*'))
+    .map((path) => path.join('.'));
 }
 
 function writablePart(resourceType: string, property: string, value: unknown): unknown {

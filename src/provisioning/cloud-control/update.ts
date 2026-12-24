@@ -107,6 +107,7 @@ import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-r
 import { withNatGatewayRulesRemoved } from '../cc-switch-removals.js';
 import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
+import { withReadOnlyElementPaths } from './declared-read-only.js';
 import {
   carryPurpose,
   requireFeatureKeysModel,
@@ -351,7 +352,7 @@ export async function applyUpdateInIdLogScope(
         ...sentNothing,
       };
     }
-    const readOnly = await getReadOnlyPropertyPaths(resourceType);
+    const readOnly = withReadOnlyElementPaths(resourceType, await getReadOnlyPropertyPaths(resourceType)); // prettier-ignore
     const bags = [cleanPreviousProperties, cleanProperties];
     if (dropDeclaredReadOnlyPaths(bags, readOnly, { resourceType, logicalId, physicalId })) {
       patch = gen(cleanPreviousProperties);
