@@ -9,8 +9,8 @@
  * Covered here:
  * - cdkd-first precedence (fallback fires ONLY on a cdkd-state miss)
  * - ListExports pagination
- * - weak-reference contract: CFn-sourced resolutions are NOT recorded into
- *   `recordedImports` / `recordedOutputReads`
+ * - CFn-sourced resolutions are recorded into `recordedImports` /
+ *   `recordedOutputReads` under the CloudFormation stack's name (#9138)
  * - `--no-cfn-fallback` opt-out (no CFn call, original error message)
  * - graceful degradation on lookup failure (warn + original not-found error)
  * - `Fn::GetStackOutput` region pinning + per-region client caching
@@ -124,7 +124,7 @@ beforeEach(() => {
 });
 
 describe('Fn::ImportValue - CloudFormation ListExports fallback (#1697)', () => {
-  it('resolves from CloudFormation exports on a cdkd-state miss, without recording an import', async () => {
+  it('resolves from CloudFormation exports on a cdkd-state miss and records the exporting stack', async () => {
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     primeCfn({
       listExports: async () => ({
@@ -147,9 +147,28 @@ describe('Fn::ImportValue - CloudFormation ListExports fallback (#1697)', () => 
     );
 
     expect(result).toBe('arn:aws:s3:::cfn-shared-bucket');
-    // Weak reference: a CFn-managed producer is never recorded into
-    // state.imports (cdkd cannot protect it at destroy time).
-    expect(recorded).toHaveLength(0);
+    // #9138: recorded under the CFn stack's name, so the producer is protected once migrated.
+    expect(recorded).toEqual([
+      { exportName: 'SharedBucketArn', sourceStack: 'CfnProducer', sourceRegion: 'us-east-1' },
+    ]);
+  });
+
+  it('records nothing for a CloudFormation export with no parseable ExportingStackId', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    primeCfn({
+      listExports: async () => ({
+        Exports: [
+          { Name: 'NoStack', Value: 'v1' },
+          { Name: 'BadStack', Value: 'v2', ExportingStackId: 'not-an-arn' },
+        ],
+      }),
+    });
+    const recorded: StateImportEntry[] = [];
+    const context = buildContext({ stateBackend: makeBackend([]), recordedImports: recorded });
+
+    expect(await resolver.resolve({ 'Fn::ImportValue': 'NoStack' }, context)).toBe('v1');
+    expect(await resolver.resolve({ 'Fn::ImportValue': 'BadStack' }, context)).toBe('v2');
+    expect(recorded).toEqual([]);
   });
 
   it('paginates ListExports until the export is found', async () => {
@@ -283,7 +302,7 @@ describe('Fn::ImportValue - CloudFormation ListExports fallback (#1697)', () => 
 });
 
 describe('Fn::GetStackOutput - CloudFormation DescribeStacks fallback (#1697)', () => {
-  it('resolves from CloudFormation stack outputs on a cdkd-state miss, without recording an output read', async () => {
+  it('resolves from CloudFormation stack outputs on a cdkd-state miss and records the read', async () => {
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     primeCfn({
       describeStacks: async (input) => {
@@ -308,9 +327,9 @@ describe('Fn::GetStackOutput - CloudFormation DescribeStacks fallback (#1697)', 
     );
 
     expect(result).toBe('https://api.example.com');
-    // Weak reference: outputReads names cdkd-managed producers for recreate
-    // warnings; a CFn-managed producer is never recreated by cdkd.
-    expect(outputReads).toHaveLength(0);
+    expect(outputReads).toEqual([
+      { sourceStack: 'CfnProducer', sourceRegion: 'us-east-1', outputName: 'ApiUrl' },
+    ]);
   });
 
   it('prefers cdkd state over CloudFormation (no CFn call on a state hit)', async () => {

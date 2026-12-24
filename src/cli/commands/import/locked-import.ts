@@ -46,6 +46,8 @@ import { captureObservedForImportedResources } from './observed-capture.js';
 import { writeRecordedMapping } from './overrides.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
 import { resolveImportedProperties } from './resolve-properties.js';
+import { recordImportedOutputs } from './outputs.js';
+import type { ExportIndexStore } from '../../../state/export-index-store.js';
 import { refuseImportPropertyViolations } from './required-properties.js';
 import {
   planDeployedOnlyResources,
@@ -124,6 +126,7 @@ export interface LockedImportContext {
   existingEtag: string | undefined;
   migrationPending: boolean;
   owner: string;
+  exportIndexStore?: ExportIndexStore;
 }
 
 /** Must be called inside the try whose finally releases the stack lock. */
@@ -156,6 +159,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     existingEtag,
     migrationPending,
     owner,
+    exportIndexStore,
   } = ctx;
   let { migrationTree } = ctx;
 
@@ -673,6 +677,14 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       ),
     };
   }
+  const importedOutputs = await recordImportedOutputs(
+    { stateBackend, lockManager, providerRegistry, exportIndexStore, logger },
+    stackInfo.stackName,
+    targetRegion,
+    recordTemplate,
+    stackState,
+    existingState
+  );
   await recordImportOnRollbackJournal(
     stateBackend,
     stackInfo.stackName,
@@ -689,6 +701,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     saveOptions
   );
   logger.info(`✓ State written: ${stackInfo.stackName} (${targetRegion})`);
+  await importedOutputs.publish(stackState);
   const recordIndex = newMigrationRecordIndex();
   const failedInChildren: string[] = [];
   registerStackRecords(recordIndex, stackInfo.stackName, rows, deployedOnlyIds);

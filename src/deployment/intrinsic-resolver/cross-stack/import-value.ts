@@ -11,6 +11,7 @@ import { sameRegion } from '../../../utils/aws-partition.js';
 import { type ResolverContext, carriesDynamicReference, quotedRender } from '../support.js';
 import { crossStackSourceKey } from '../../secret-redaction.js';
 import { reresolveCrossStackValue } from './reresolve.js';
+import { cfnStackNameOfStackId } from '../cfn-fallback.js';
 import { refuseSecretDerivedName } from './derived-name.js';
 import { recordMarkedExportNeedles } from './producer-credentials.js';
 import { credentialValueJudgeOf } from '../../../provisioning/nested-output-credentials.js';
@@ -239,10 +240,14 @@ export async function resolveImportValue(
     );
   }
 
-  // Not recorded in recordedImports: cdkd cannot strong-ref protect a producer it does not manage.
   if (resolver.cfnFallback) {
     const cfnExport = await resolver.cfnFallbackCache.lookupCfnExport(exportName, context);
     if (cfnExport) {
+      // Recorded so the producer is protected once it moves to cdkd under the same name.
+      const exportingStack = cfnStackNameOfStackId(cfnExport.exportingStackId);
+      if (exportingStack !== undefined) {
+        recordImport(resolver, context, exportName, exportingStack, resolver.resolverRegion);
+      }
       // not-in-class(cfnExport.exportingStackId ? `; exporting stack:
       // ${cfnExport.exportingStackId}` : ''): AWS-assigned stack ARN. Never log the export value.
       resolver.logger.info(

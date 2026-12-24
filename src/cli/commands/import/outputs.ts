@@ -1,0 +1,224 @@
+import { DagBuilder } from '../../../analyzer/dag-builder.js';
+import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
+import { DeployEngine } from '../../../deployment/deploy-engine.js';
+import { resolveOutputs } from '../../../deployment/deploy-engine/outputs.js';
+import { redactOutputs } from '../../../deployment/deploy-engine/masking.js';
+import {
+  captureStoredNoEchoNamingValues,
+  stateNamingSecrets,
+} from '../../../deployment/deploy-engine/masking.js';
+import { seedPersistedNoEchoAttributes } from '../../../deployment/deploy-engine/noecho.js';
+import { producerRegionEvidence } from '../../../deployment/deploy-engine/rollback.js';
+import { resolveDeployParameters } from '../../../deployment/deploy-engine/deploy-flow/parameters.js';
+import { evaluateDeployConditions } from '../../../deployment/deploy-engine/deploy-flow/conditions.js';
+import {
+  mergeResolvedOutputs,
+  settleOutputsMerge,
+} from '../../../deployment/deploy-engine/outputs/settle.js';
+import { publishStackExports } from '../../../deployment/deploy-engine/outputs/publish-index.js';
+import { isOutputSuppressedByCondition } from '../../../deployment/outputs-export-alias.js';
+import { bagHoldsSecretExpression } from '../../../deployment/no-change-outputs-merge.js';
+import { secretNamedRecordNeedles } from '../../../deployment/secret-name-needles.js';
+import { withSharedDrainBudget } from '../../../deployment/drain-budget.js';
+import { stackIdTailOf } from '../../../state/stack-id-tail.js';
+import type { ExportIndexStore } from '../../../state/export-index-store.js';
+import type { LockManager } from '../../../state/lock-manager.js';
+import type { S3StateBackend } from '../../../state/s3-state-backend.js';
+import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
+import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { importableOutputKeys, type StackState } from '../../../types/state.js';
+import type { Logger } from '../../../types/config.js';
+
+export interface ImportedOutputsDeps {
+  stateBackend: S3StateBackend;
+  lockManager: LockManager;
+  providerRegistry: ProviderRegistry;
+  exportIndexStore: ExportIndexStore | undefined;
+  logger: Pick<Logger, 'warn' | 'debug'>;
+}
+
+export interface ImportedOutputs {
+  /** Publishes the recorded exports; call only after the state save. Never throws. */
+  publish: (saved: StackState) => Promise<void>;
+}
+
+/**
+ * Records the template's Outputs on the imported record through the deploy engine's own outputs
+ * pass. Never throws: on failure the export set stays unknown (`exportNames` absent).
+ */
+export async function recordImportedOutputs(
+  deps: ImportedOutputsDeps,
+  stackName: string,
+  region: string,
+  template: CloudFormationTemplate,
+  stackState: StackState,
+  existingState: StackState | null
+): Promise<ImportedOutputs> {
+  const engine = new DeployEngine(
+    deps.stateBackend,
+    deps.lockManager,
+    new DagBuilder({ quiet: true }),
+    new DiffCalculator(),
+    deps.providerRegistry,
+    {},
+    region,
+    deps.exportIndexStore
+  );
+  const persisted: Record<string, unknown> = existingState?.outputs ?? {};
+  const previousExports = new Set(existingState ? importableOutputKeys(existingState) : []);
+  let indexNames: readonly string[] = [];
+  try {
+    engine.rebaseline(stackState.resources);
+    engine.runProducerRegionEvidence = () =>
+      producerRegionEvidence(engine.rollbackDeps(), stackState);
+    engine.signalReceiverStackId = stackState.signalReceiverStackId;
+    engine.runStackIdTail = () => stackIdTailOf(stackState, stackName);
+    const { parameterValues } = await resolveDeployParameters(engine, template);
+    const { conditions } = await evaluateDeployConditions(engine, {
+      stackName,
+      template,
+      currentState: stackState,
+      parameterValues,
+    });
+    const effectiveTemplate = engine.templateParser.filterResourcesByCondition(
+      template,
+      conditions
+    );
+    engine.noEchoRun.constructPathTemplate = effectiveTemplate;
+    engine.noEchoRun.noEchoConditions = conditions;
+    seedPersistedNoEchoAttributes(engine.noEchoRun, stackState.resources);
+    captureStoredNoEchoNamingValues(
+      engine.secretsRun,
+      engine.maskingDeps(),
+      stackState.resources,
+      effectiveTemplate,
+      conditions
+    );
+    engine.secretsRun.preDeploySecretNamedRecords = secretNamedRecordNeedles(
+      stackState.resources,
+      stateNamingSecrets(engine.secretsRun)
+    );
+    // Deep-copy before resolution, as the deploy does: a resolved value must never reach the digest.
+    const digestSource: CloudFormationTemplate = structuredClone({ ...template, Resources: {} });
+    const resolved = redactOutputs(
+      engine.maskingDeps(),
+      await withSharedDrainBudget(() =>
+        resolveOutputs(
+          engine.outputsRun,
+          engine.outputsDeps(),
+          effectiveTemplate,
+          stackState.resources,
+          stackName,
+          digestSource,
+          parameterValues,
+          conditions
+        )
+      )
+    );
+    const { outputsToPersist, exportNamesToPersist } = settleOutputsMerge(
+      engine.outputsRun,
+      engine.maskingDeps(),
+      deps.logger,
+      mergeResolvedOutputs(engine.outputsRun, {
+        persisted,
+        resolved,
+        declaredOutputs: effectiveTemplate.Outputs,
+        previousExportNames: previousExports,
+      }),
+      persisted,
+      resolved
+    );
+    const recorded = keepUnproducedStoredOutputs(
+      persisted,
+      existingState,
+      outputsToPersist,
+      exportNamesToPersist
+    );
+    const known =
+      recorded.exportNames !== undefined &&
+      !failedExportLeftUnpublished(effectiveTemplate, conditions, resolved, recorded.exportNames);
+    stackState.outputs = recorded.outputs as Record<string, string>;
+    if (known) stackState.exportNames = [...recorded.exportNames!];
+    else delete stackState.exportNames;
+    const skipped = engine.outputsRun.skippedOutputs;
+    if (skipped && Object.keys(skipped).length > 0) stackState.skippedOutputs = { ...skipped };
+    indexNames = (recorded.exportNames ?? exportNamesToPersist ?? []).filter((name) =>
+      Object.hasOwn(stackState.outputs, name)
+    );
+  } catch (err) {
+    // The error can quote a resolved value: log its class only.
+    deps.logger.warn(
+      `Could not resolve the stack's Outputs for the imported record (${err instanceof Error ? err.name : typeof err}); ` +
+        `its exports are recorded as unknown until the next cdkd deploy, and a destroy of this stack checks for consumers first.`
+    );
+    delete stackState.exportNames;
+    return { publish: async () => undefined };
+  }
+  const store = deps.exportIndexStore;
+  if (store === undefined || (indexNames.length === 0 && previousExports.size === 0)) {
+    return { publish: async () => undefined };
+  }
+  return {
+    publish: async (saved) => {
+      try {
+        await publishStackExports(
+          store,
+          { maskingDeps: engine.maskingDeps(), outputsRun: engine.outputsRun },
+          stackName,
+          region,
+          { ...saved, exportNames: [...indexNames] }
+        );
+      } catch (err) {
+        deps.logger.warn(
+          `Could not update the exports index for the imported stack (${err instanceof Error ? err.name : typeof err}); ` +
+            'a consumer reads its exports from state until the next cdkd deploy.'
+        );
+      }
+    },
+  };
+}
+
+/**
+ * An import never retires a stored output the template no longer produces: a deploy removes it,
+ * refusing first while a consumer imports it.
+ */
+function keepUnproducedStoredOutputs(
+  persisted: Record<string, unknown>,
+  existingState: StackState | null,
+  outputs: Record<string, unknown>,
+  exportNames: readonly string[] | undefined
+): { outputs: Record<string, unknown>; exportNames: readonly string[] | undefined } {
+  const unproduced = Object.keys(persisted).filter((key) => !Object.hasOwn(outputs, key));
+  if (existingState === null || unproduced.length === 0) return { outputs, exportNames };
+  const carried: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  Object.assign(carried, outputs);
+  for (const key of unproduced) carried[key] = persisted[key];
+  if (bagHoldsSecretExpression(outputs) && !bagHoldsSecretExpression(persisted)) {
+    return { outputs: persisted, exportNames: existingState.exportNames };
+  }
+  if (existingState.exportNames === undefined || exportNames === undefined) {
+    return { outputs: carried, exportNames: undefined };
+  }
+  const previous = new Set(importableOutputKeys(existingState));
+  return {
+    outputs: carried,
+    exportNames: [...new Set([...exportNames, ...unproduced.filter((key) => previous.has(key))])],
+  };
+}
+
+/** A declared export whose value did not resolve and is not carried leaves the set unknown. */
+function failedExportLeftUnpublished(
+  template: CloudFormationTemplate,
+  conditions: Record<string, boolean>,
+  resolved: Record<string, unknown>,
+  exportNames: readonly string[]
+): boolean {
+  for (const [key, output] of Object.entries(template.Outputs ?? {})) {
+    if (isOutputSuppressedByCondition(output, conditions)) continue;
+    const name = output.Export?.Name;
+    if (name === undefined) continue;
+    if (!Object.hasOwn(resolved, key) || resolved[key] !== undefined) continue;
+    if (typeof name !== 'string' || !exportNames.includes(name)) return true;
+  }
+  return false;
+}

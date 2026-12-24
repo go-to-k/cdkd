@@ -3338,7 +3338,7 @@ describe('write-capable commands refuse; read-only ones repair', () => {
     'src/cli/commands/import.ts': 'existingState?.outputs',
     'src/cli/commands/orphan.ts': 'rewriteResourceReferences(',
     'src/deployment/deploy-engine/deploy-flow.ts': 'currentState.outputs',
-    'src/cli/commands/destroy-runner.ts': 'state.outputs && Object.keys(',
+    'src/cli/commands/destroy-runner.ts': 'mayPublishImportedExports(state)',
   };
 
   it('rollback.ts is OUT of the outputs population because it reads no outputs', () => {

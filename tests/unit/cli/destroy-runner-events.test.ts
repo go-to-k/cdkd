@@ -97,6 +97,7 @@ describe('runDestroyForStack - #808 deployment events', () => {
       region: 'us-east-1',
       resources,
       outputs: {},
+      exportNames: [],
       lastModified: 0,
     };
   }

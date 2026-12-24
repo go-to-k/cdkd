@@ -9,13 +9,16 @@ import {
   exportInferredRegionForSdk,
   foldRegionOption,
   legacyStateBucketFallbackRegion,
+  reconcileExportIndexRegion,
   resolveEffectiveRegion,
   stackRegionResolver,
+  withOtherIndexRemoval,
 } from '../../region-options.js';
 import { Synthesizer, synthesisStatusMessage } from '../../../synthesis/synthesizer.js';
 import { refuseFailedLookups } from '../../../synthesis/failed-lookups.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { LockManager } from '../../../state/lock-manager.js';
+import { ExportIndexStore } from '../../../state/export-index-store.js';
 import {
   buildLockContentionMessage,
   type LockRecoveryContext,
@@ -133,6 +136,29 @@ export async function importCommand(
     });
     await stateBackend.verifyBucketExists();
     const lockManager = new LockManager(awsClients.s3, stateConfig);
+    const newIndexStore = (indexRegion: string): ExportIndexStore =>
+      new ExportIndexStore(
+        awsClients.s3,
+        stateBucket,
+        options.statePrefix,
+        indexRegion,
+        stateBackend,
+        { profile: options.profile }
+      );
+    const runIndexRegion = await reconcileExportIndexRegion({
+      effective: effectiveRegion,
+      probe: stateBackend,
+      statePrefix: options.statePrefix,
+      logger,
+    });
+    const exportIndexStore = withOtherIndexRemoval(newIndexStore(runIndexRegion), {
+      effective: effectiveRegion,
+      runIndexRegion,
+      statePrefix: options.statePrefix,
+      probe: stateBackend,
+      createStore: newIndexStore,
+      logger,
+    });
 
     const appCmd = options.app || resolveApp();
     if (!appCmd) {
@@ -518,6 +544,7 @@ export async function importCommand(
         existingEtag,
         migrationPending,
         owner,
+        exportIndexStore,
       });
     } finally {
       await lockManager.releaseLock(stackInfo.stackName, targetRegion).catch((err) => {

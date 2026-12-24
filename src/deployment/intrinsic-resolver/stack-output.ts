@@ -320,7 +320,8 @@ export async function resolveGetStackOutput(
             `OutputName=${loggedOutputName} ` +
             `(from CloudFormation stack outputs; weak reference — producer is not cdkd-managed)`
         );
-        // Not recorded in outputReads (cdkd never recreates a CFn producer) and not re-resolved.
+        // Recorded so the producer is protected once it moves to cdkd; not re-resolved.
+        recordOutputRead(resolver, context, stackName, region, outputName);
         return value;
       }
     }
