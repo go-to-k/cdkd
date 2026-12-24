@@ -225,7 +225,7 @@ assert_eq "the consumer reads the copy cdkd holds" "$(param_value shared-queue)"
 
 echo "==> Phase 4: the documented way back to CloudFormation's values"
 set +e
-OUT="$(node "${LOCAL_DIST}" destroy "${SHARED}" --force --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+OUT="$(node "${LOCAL_DIST}" destroy "${SHARED}" -e --force --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
 RC=$?
 set -e
 if [ "${RC}" -eq 0 ]; then
@@ -235,7 +235,8 @@ fi
 assert_line "${OUT}" "${APP}"
 cdkd_ok deploy "${APP}" -e --yes -c "literal=${SHARED_ARN}" >/dev/null
 assert_eq "the consumer holds the literal value" "$(param_value shared-queue)" "${SHARED_ARN}"
-cdkd_ok destroy "${SHARED}" --force >/dev/null
+cdkd_ok destroy "${SHARED}" -e --force >/dev/null
+assert_eq "the consumer survived the destroy of the copy" "$(param_value shared-queue)" "${SHARED_ARN}"
 assert_gone_eventually "the copy's queue is left" \
   aws sqs get-queue-attributes --queue-url "${COPY_URL}" --region "${REGION}"
 OUT="$(cdkd_ok deploy "${APP}" --yes)"
@@ -244,7 +245,7 @@ assert_eq "the consumer reads CloudFormation's queue again" "$(param_value share
 
 echo "==> Phase 5: destroy"
 for stack in "${APP}" "${NAMED_APP}" "${NAMED}"; do
-  cdkd_ok destroy "${stack}" --force >/dev/null
+  cdkd_ok destroy "${stack}" -e --force >/dev/null
   assert_gone "the state record of ${stack} is left" \
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "${stack}")"
 done

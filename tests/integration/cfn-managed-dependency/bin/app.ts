@@ -15,13 +15,15 @@ const props: cdk.StackProps = {
 const rev = (app.node.tryGetContext('rev') as string | undefined) ?? '1';
 const literal = app.node.tryGetContext('literal') as string | undefined;
 
-new QueueProducer(app, 'CdkdCfnDepShared', { ...props, exportName: 'CdkdCfnDepSharedQueue', rev });
-new QueueConsumer(app, 'CdkdCfnDepApp', {
+const shared = new QueueProducer(app, 'CdkdCfnDepShared', { ...props, exportName: 'CdkdCfnDepSharedQueue', rev });
+const consumer = new QueueConsumer(app, 'CdkdCfnDepApp', {
   ...props,
   // `-c literal=<arn>` takes the value out of the import, to free the copy for its destroy.
   value: literal ?? cdk.Fn.importValue('CdkdCfnDepSharedQueue'),
   parameterName: '/cdkd/cfn-managed-dependency/shared-queue',
 });
+// Declared too, as the CDK does for a value of another stack: a destroy without -e follows it.
+consumer.addDependency(shared);
 
 new FixedNameProducer(app, 'CdkdCfnDepNamed', props);
 new FixedNameConsumer(app, 'CdkdCfnDepNamedApp', props);

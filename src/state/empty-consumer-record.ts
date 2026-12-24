@@ -1,4 +1,5 @@
 import { revertFailedHasNothingToDo } from '../deployment/deploy-engine/rollback/applied-nothing.js';
+import { isNameIntentBase } from '../provisioning/providers/create-token-ledger.js';
 import type { RollbackJournalSegment } from '../types/rollback-journal.js';
 import type { StackState } from '../types/state.js';
 import { isEmptyList, recordHoldsNothing } from './record-holds-nothing.js';
@@ -40,10 +41,14 @@ async function sidecarsSettled(
 
 /** What an earlier deploy of a stack left although its record holds nothing. */
 export type EmptyRecordLeftover =
-  /** `cdkd rollback --revert-failed` undoes it. */
-  | 'rollback'
-  /** Only the stack's own next deploy finds it again: by its create token, or in a nested stack. */
-  | 'deploy';
+  /**
+   * The command that settles it: `rollback --revert-failed`; `destroy -e`, which deletes by create
+   * token; or `deploy`, the only one that works without a record.
+   */
+  | { settle: 'rollback' | 'destroy' | 'deploy' }
+  /** Creates by name with no recorded result. The holder of a name may be CloudFormation's own. */
+  | { names: string[] }
+  | { nested: string };
 
 export async function emptyRecordLeftover(
   backend: EmptyConsumerReader,
@@ -57,6 +62,8 @@ export async function emptyRecordLeftover(
     nestedStackHolding(backend, stackName, region),
   ]);
   const segments = journal?.segments ?? [];
+  const sent = Object.values(ledger?.sent ?? {});
+  const names = sent.filter((entry) => isNameIntentBase(entry.base)).map((entry) => entry.token);
   if (!segments.every(segmentLeftNothing)) {
     // Without a record, the rollback refuses a create whose id nothing recorded.
     const refused =
@@ -64,9 +71,13 @@ export async function emptyRecordLeftover(
       segments.some((segment) =>
         (segment.failedOperations ?? []).some((op) => op.changeType === 'CREATE' && !op.physicalId)
       );
-    return refused ? 'deploy' : 'rollback';
+    if (!refused) return { settle: 'rollback' };
+    return names.length > 0 ? { names } : { settle: 'deploy' };
   }
-  return Object.keys(ledger?.sent ?? {}).length > 0 || nested !== undefined ? 'deploy' : undefined;
+  if (sent.length > names.length && hasRecord) return { settle: 'destroy' };
+  if (names.length > 0) return { names };
+  if (sent.length > 0) return { settle: 'deploy' };
+  return nested === undefined ? undefined : { nested };
 }
 
 /**

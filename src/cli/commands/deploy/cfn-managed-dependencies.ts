@@ -77,11 +77,22 @@ function leftoverNote(
   if (leftover === 'unread') {
     return ' cdkd could not read whether an earlier cdkd deploy of it left a resource behind.';
   }
-  const command = (verb: string, flags: string[] = []): string =>
-    pasteableCommand(verb, [{ value: stackName, hole: 'stack' }], flags).command;
-  return leftover === 'rollback'
-    ? ` An earlier cdkd deploy of it may have left changes in AWS. Undo them with: ${command('cdkd rollback', ['--revert-failed'])}`
-    : ` An earlier cdkd deploy of it may have left a resource its state does not name. To find it, run ${command('cdkd deploy')}, which deploys the second copy and takes that resource back, then remove the copy: https://cdkd.dev/mixed-estates/#if-cdkd-already-made-a-second-copy`;
+  const command = (verb: string, flags: string[] = [], name = stackName): string =>
+    pasteableCommand(verb, [{ value: name, hole: 'stack' }], flags).command;
+  if ('names' in leftover) {
+    return safeMsg` An earlier cdkd deploy of it may have created a resource named ${leftover.names.join(', ')} without recording it. If AWS has one that CloudFormation did not create, delete it by hand.`;
+  }
+  if ('nested' in leftover) {
+    return ` An earlier cdkd deploy of it may have left resources in a nested stack. See them with: ${command('cdkd state show', [], leftover.nested)}`;
+  }
+  switch (leftover.settle) {
+    case 'rollback':
+      return ` An earlier cdkd deploy of it may have left changes in AWS. Undo them with: ${command('cdkd rollback', ['--revert-failed'])}`;
+    case 'destroy':
+      return ` An earlier cdkd deploy of it may have left a resource its state does not name. Delete only cdkd's with: ${command('cdkd destroy', ['-e'])}`;
+    case 'deploy':
+      return ` An earlier cdkd deploy of it may have left a resource, and no state record is left. To find it, run ${command('cdkd deploy')}, which deploys the second copy and takes that resource back, then remove the copy: https://cdkd.dev/mixed-estates/#if-cdkd-already-made-a-second-copy`;
+  }
 }
 
 export interface DeployStackSelection<T> {

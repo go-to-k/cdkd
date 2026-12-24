@@ -354,6 +354,12 @@ describe('selectDeployStacks: the line about a stack left to CloudFormation', ()
   });
   const ROLLBACK = 'Undo them with: cdkd rollback Shared --revert-failed';
   const DEPLOY = 'run cdkd deploy Shared,';
+  const DESTROY = "Delete only cdkd's with: cdkd destroy Shared -e";
+  const NAMED = 'created a resource named my-topic without recording it';
+  const NESTED = 'cdkd state show ';
+  const TOKEN = { base: 'b', token: 't', firstSentAt: 1 };
+  const BY_NAME = { ...TOKEN, base: 'create-by-name:AWS::SNS::Topic', token: 'my-topic' };
+  const ADOPTS = { ...BY_NAME, base: 'adopt-by-name:AWS::SNS::Topic' };
   const UNREAD = 'could not read whether an earlier cdkd deploy';
 
   it.each<[string, typeof sidecars, unknown, string | undefined]>([
@@ -372,8 +378,19 @@ describe('selectDeployStacks: the line about a stack left to CloudFormation', ()
       undefined,
       DEPLOY,
     ],
-    ['a sent create token', { sent: { Q: {} } }, EMPTY, DEPLOY],
-    ['a nested stack that holds something', { nested: ['Shared~N'] }, EMPTY, DEPLOY],
+    ['a sent create token', { sent: { Q: TOKEN } }, EMPTY, DESTROY],
+    ['a create token and a create by name', { sent: { Q: TOKEN, T: BY_NAME } }, EMPTY, DESTROY],
+    ['a create token without a record', { sent: { Q: TOKEN } }, undefined, DEPLOY],
+    ['a create by name', { sent: { T: BY_NAME } }, EMPTY, NAMED],
+    ['an adopting create by name', { sent: { T: ADOPTS } }, EMPTY, NAMED],
+    ['a create by name without a record', { sent: { T: BY_NAME } }, undefined, NAMED],
+    [
+      'a create by name in a journal cdkd rollback refuses',
+      { journal: segment({ operations: [create()], failedOperations: [create()] }), sent: { T: BY_NAME } },
+      undefined,
+      NAMED,
+    ],
+    ['a nested stack that holds something', { nested: ['Shared~N'] }, EMPTY, NESTED],
     ['an unreadable journal', { journal: new Error('AccessDenied') }, EMPTY, UNREAD],
   ])('%s', async (_name, held, state, note) => {
     Object.assign(sidecars, held);
@@ -381,7 +398,7 @@ describe('selectDeployStacks: the line about a stack left to CloudFormation', ()
     cfn.stacks.set(SHARED, 'CREATE_COMPLETE');
     await select([app[0]!], app, { ...states, ...(state !== undefined && { [SHARED]: state }) });
     const text = String(log.info.mock.calls[0]![0]);
-    for (const known of [ROLLBACK, DEPLOY, UNREAD]) {
+    for (const known of [ROLLBACK, DEPLOY, DESTROY, NAMED, NESTED, UNREAD]) {
       expect(text.includes(known)).toBe(known === note);
     }
   });

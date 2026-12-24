@@ -76,8 +76,8 @@ If cdkd cannot ask CloudFormation, it prints a warning and deploys the
 dependency. Pass `-e` to deploy only the stacks you name.
 
 An earlier `cdkd deploy` of the producer that failed can leave a resource
-although its record is empty. The line then also names the command that settles
-it.
+although its record is empty. The line then also says what may be left and
+what to do about it.
 
 ### If cdkd already made a second copy
 
@@ -90,10 +90,16 @@ aws cloudformation describe-stacks --stack-name SharedStack
 ```
 
 The consumers cdkd deployed read the copy's values, and go on doing so while
-cdkd has state for the producer. `cdkd destroy SharedStack` is refused as long
-as a consumer imports from it, so free the consumer first.
+cdkd has state for the producer. Free them before you destroy the copy:
 
-If the consumer can be deleted and created again:
+- `cdkd destroy SharedStack` also destroys every deployed stack that declares a
+  dependency on it, which the CDK adds when one stack uses a value of another.
+- `cdkd destroy SharedStack -e` destroys only the copy, and is refused while a
+  consumer still imports from it with `Fn::ImportValue`.
+
+If the consumer can be deleted and created again, destroy both. This also takes
+every other deployed stack that declares a dependency on either; the command
+lists them before it asks. Deploy those again too.
 
 ```bash
 cdkd destroy AppStack SharedStack   # deletes the consumer, then cdkd's copy
@@ -107,7 +113,8 @@ To keep the consumer's resources:
    `Outputs` in the `describe-stacks` answer.
 2. Run `cdkd deploy AppStack -e`. The consumer now uses CloudFormation's
    resources, and its state no longer imports from the copy.
-3. Run `cdkd destroy SharedStack`. It deletes only the copy.
+3. Run `cdkd destroy SharedStack -e`. It deletes only the copy. Without `-e` it
+   would delete `AppStack` too. Free every other consumer the same way first.
 4. Restore the CDK code and run `cdkd deploy AppStack`. It reads the same
    values from CloudFormation.
 
