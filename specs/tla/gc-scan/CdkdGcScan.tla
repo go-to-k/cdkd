@@ -20,6 +20,9 @@
      src/deployment/deploy-engine/deploy-flow.ts
      src/deployment/deploy-engine/deploy-flow/used-assets-check.ts
      src/assets/used-assets.ts
+     src/assets/file-asset-lookup.ts
+     src/assets/file-asset-publisher.ts
+     src/cli/commands/deploy/work-graph.ts
      src/cli/commands/gc/candidates.ts
 
    Code map:
@@ -44,16 +47,16 @@
    deploys and rollbacks. *)
 EXTENDS Naturals
 
-CONSTANTS ReadJournals, Settle, MaxRuns, Relist, DeployCheck, CondWrite, Gcs
+CONSTANTS ReadJournals, Settle, MaxRuns, Relist, DeployCheck, CondWrite, LedgerFirst, Gcs
 
 VARIABLES loc, op, ver, runs, pc, seen, v0, lock0, deleted
 
 vars == <<loc, op, ver, runs, pc, seen, v0, lock0, deleted>>
 
 \* The second spec's variables (`ReuseSpec`, below); `Spec` leaves them unchanged.
-VARIABLES present, named, sver, dpc, dlock, c0, mk, owner, closes, gpc, gv0, gcand
+VARIABLES present, named, sver, dpc, dlock, c0, looked, mk, owner, closes, gpc, gv0, gcand
 
-rvars == <<present, named, sver, dpc, dlock, c0, mk, owner, closes, gpc, gv0, gcand>>
+rvars == <<present, named, sver, dpc, dlock, c0, looked, mk, owner, closes, gpc, gv0, gcand>>
 
 Init ==
   /\ loc \in {"state", "journal"}
@@ -126,7 +129,7 @@ Next ==
 
 RInit ==
   /\ present = TRUE /\ named = FALSE /\ sver = 0
-  /\ dpc = "idle" /\ dlock = FALSE /\ c0 = 0
+  /\ dpc = "idle" /\ dlock = FALSE /\ c0 = 0 /\ looked = "unknown"
   /\ mk = "absent" /\ owner = "none" /\ closes = 0
   /\ gpc = [g \in Gcs |-> "idle"] /\ gv0 = [g \in Gcs |-> 0] /\ gcand = [g \in Gcs |-> FALSE]
 
@@ -143,23 +146,30 @@ TypeOK ==
 NoLiveAssetDeleted == ~deleted
 (* ---- go-to-k/cdkd#8870: a deploy using an asset gc deletes ------------------
 
-   An old asset B no stack names, which a deploy uses: it HEADs B during
-   publishing and uploads it when missing, takes its stack lock minutes later,
+   An old asset B no stack names, which a deploy uses: it HEADs B beside
+   the storage check, uploads it later when it was missing, takes its stack lock minutes later,
    and only then reads B and saves state naming it.  `Gcs` are `cdkd gc` /
    `cdkd bootstrap --destroy` runs, each scanning, prompting, then deleting B
    when no reference named it at the scan.  No age guard is modelled: a small
    `--older-than` makes a fresh upload a candidate too.
 
    Code map:
-     DHead     the publishers' existence check, then an upload on a miss; every
-               destination is in the run's ledger (used-assets.ts#noteManifestAssets);
+     DLook     file-asset-lookup.ts#start, beside the storage check: the answer
+               ("unknown" when the read failed) may be old when DPublish acts on it.
                `c0` is how many deletion windows had closed, the run's start that
-               used-assets-check.ts#settleUsedAssets compares on S3's clock
+               used-assets-check.ts#settleUsedAssets compares on S3's clock.
+               work-graph.ts#addStacksToWorkGraph creates the ledger first:
+               `LedgerFirst`; FALSE is a ledger created at DPublish
+     DPublish  file-asset-publisher.ts#publish: skips what DLook found, uploads
+               what it did not, asks again (and uploads on a miss) when unknown;
+               every destination is in the run's ledger
+               (used-assets.ts#noteManifestAssets).  An image, or a file in a
+               bucket cdkd does not manage, is only ever "unknown"
      DLock     deploy-flow.ts#doDeployWithPrefetch's acquireLockWithRetry
      DCheck    used-assets-check.ts#readGcMarkersForUsedAssets (the HEAD beside
                the state read), then used-assets-check.ts#settleUsedAssets (wait
                while `running`, an unreadable read included; re-check when a
-               window closed since DHead); `DeployCheck`
+               window closed since `c0`); `DeployCheck`
      DUse/DSave provisioning reads B; the save names it and releases the lock
      GScan     scan.ts#scanReferencedAssets / bootstrap-destroy.ts#scanStateReferences,
                refusing on a lock or a source changed mid-scan (modelled atomic),
@@ -188,14 +198,21 @@ NoLiveAssetDeleted == ~deleted
    `bootstrap --destroy`'s ECR DeleteRepository (force) may run on at ECR
    past that bound, which is acceptable: the whole storage is going away. *)
 
-DHead ==
-  /\ dpc = "idle"
-  /\ present' = TRUE /\ c0' = closes /\ dpc' = "headed"
-  /\ UNCHANGED <<named, sver, dlock, mk, owner, closes, gpc, gv0, gcand>>
+DLook ==
+  /\ dpc = "idle" /\ dpc' = "looked"
+  /\ looked' \in {IF present THEN "there" ELSE "absent", "unknown"}
+  /\ c0' = IF LedgerFirst THEN closes ELSE c0
+  /\ UNCHANGED <<present, named, sver, dlock, mk, owner, closes, gpc, gv0, gcand>>
+
+DPublish ==
+  /\ dpc = "looked" /\ dpc' = "headed"
+  /\ present' = (present \/ looked # "there")
+  /\ c0' = IF LedgerFirst THEN c0 ELSE closes
+  /\ UNCHANGED <<named, sver, dlock, looked, mk, owner, closes, gpc, gv0, gcand>>
 
 DLock ==
   /\ dpc = "headed" /\ dlock' = TRUE /\ dpc' = "locked"
-  /\ UNCHANGED <<present, named, sver, c0, mk, owner, closes, gpc, gv0, gcand>>
+  /\ UNCHANGED <<present, named, sver, c0, looked, mk, owner, closes, gpc, gv0, gcand>>
 
 \* Disabled while a run holds `running`: the deploy waits.
 DCheck ==
@@ -203,16 +220,16 @@ DCheck ==
   /\ DeployCheck => mk # "running"
   /\ dpc' = IF DeployCheck /\ closes > c0 /\ ~present THEN "refused" ELSE "checked"
   /\ dlock' = (dpc' # "refused")
-  /\ UNCHANGED <<present, named, sver, c0, mk, owner, closes, gpc, gv0, gcand>>
+  /\ UNCHANGED <<present, named, sver, c0, looked, mk, owner, closes, gpc, gv0, gcand>>
 
 DUse ==
   /\ dpc = "checked" /\ dpc' = "used"
-  /\ UNCHANGED <<present, named, sver, dlock, c0, mk, owner, closes, gpc, gv0, gcand>>
+  /\ UNCHANGED <<present, named, sver, dlock, c0, looked, mk, owner, closes, gpc, gv0, gcand>>
 
 DSave ==
   /\ dpc = "used"
   /\ named' = TRUE /\ sver' = sver + 1 /\ dlock' = FALSE /\ dpc' = "end"
-  /\ UNCHANGED <<present, c0, mk, owner, closes, gpc, gv0, gcand>>
+  /\ UNCHANGED <<present, c0, looked, mk, owner, closes, gpc, gv0, gcand>>
 
 GScan(g) ==
   /\ gpc[g] = "idle"
@@ -221,7 +238,7 @@ GScan(g) ==
        ELSE /\ gpc' = [gpc EXCEPT ![g] = "scanned"]
             /\ gv0' = [gv0 EXCEPT ![g] = sver]
             /\ gcand' = [gcand EXCEPT ![g] = present /\ ~named]
-  /\ UNCHANGED <<present, named, sver, dpc, dlock, c0, mk, owner, closes>>
+  /\ UNCHANGED <<present, named, sver, dpc, dlock, c0, looked, mk, owner, closes>>
 
 \* The prompt sits between GScan and GFlag.
 GFlag(g) ==
@@ -229,18 +246,18 @@ GFlag(g) ==
   /\ IF CondWrite /\ mk = "running"
        THEN gpc' = [gpc EXCEPT ![g] = "end"] /\ UNCHANGED <<mk, owner>>
        ELSE gpc' = [gpc EXCEPT ![g] = "flagged"] /\ mk' = "running" /\ owner' = g
-  /\ UNCHANGED <<present, named, sver, dpc, dlock, c0, closes, gv0, gcand>>
+  /\ UNCHANGED <<present, named, sver, dpc, dlock, c0, looked, closes, gv0, gcand>>
 
 GRelist(g) ==
   /\ gpc[g] = "flagged"
   /\ gpc' = [gpc EXCEPT ![g] =
                IF Relist /\ (dlock \/ sver # gv0[g]) THEN "closing" ELSE "relisted"]
-  /\ UNCHANGED <<present, named, sver, dpc, dlock, c0, mk, owner, closes, gv0, gcand>>
+  /\ UNCHANGED <<present, named, sver, dpc, dlock, c0, looked, mk, owner, closes, gv0, gcand>>
 
 GDelete(g) ==
   /\ gpc[g] = "relisted"
   /\ present' = (present /\ ~gcand[g]) /\ gpc' = [gpc EXCEPT ![g] = "closing"]
-  /\ UNCHANGED <<named, sver, dpc, dlock, c0, mk, owner, closes, gv0, gcand>>
+  /\ UNCHANGED <<named, sver, dpc, dlock, c0, looked, mk, owner, closes, gv0, gcand>>
 
 GClose(g) ==
   /\ gpc[g] = "closing"
@@ -248,17 +265,18 @@ GClose(g) ==
   /\ IF ~CondWrite \/ owner = g
        THEN mk' = "done" /\ closes' = closes + 1
        ELSE UNCHANGED <<mk, closes>>
-  /\ UNCHANGED <<present, named, sver, dpc, dlock, c0, owner, gv0, gcand>>
+  /\ UNCHANGED <<present, named, sver, dpc, dlock, c0, looked, owner, gv0, gcand>>
 
 RNext ==
-  \/ DHead \/ DLock \/ DCheck \/ DUse \/ DSave
+  \/ DLook \/ DPublish \/ DLock \/ DCheck \/ DUse \/ DSave
   \/ \E g \in Gcs : GScan(g) \/ GFlag(g) \/ GRelist(g) \/ GDelete(g) \/ GClose(g)
 
 ReuseSpec == Init /\ RInit /\ [][RNext /\ UNCHANGED vars]_<<vars, rvars>>
 
 ReuseTypeOK ==
   /\ present \in BOOLEAN /\ named \in BOOLEAN /\ dlock \in BOOLEAN
-  /\ dpc \in {"idle", "headed", "locked", "checked", "used", "end", "refused"}
+  /\ dpc \in {"idle", "looked", "headed", "locked", "checked", "used", "end", "refused"}
+  /\ looked \in {"there", "absent", "unknown"}
   /\ mk \in {"absent", "running", "done"}
   /\ \A g \in Gcs : gpc[g] \in {"idle", "scanned", "flagged", "relisted", "closing", "end"}
 

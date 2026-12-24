@@ -14,6 +14,7 @@ import {
   type AssetMode,
   quotedIfPlain,
   parseBootstrapMarker,
+  type BootstrapMarker,
 } from './asset-storage/marker.js';
 import { verifyAssetStorageExists } from './asset-storage/verify.js';
 import { ensureAssetStorage } from './asset-storage/ensure.js';
@@ -79,9 +80,11 @@ export class AssetModeResolver {
     return this.cache.get(canonicalizeRegion(rawRegion));
   }
 
-  // The region arrives unfolded (e.g. `US-EAST-1`); canonicalize for both the cache key and marker
-  // read.
-  resolve(rawRegion: string): Promise<AssetMode> {
+  /**
+   * The region arrives unfolded (e.g. `US-EAST-1`); canonicalize for both the cache key and marker
+   * read. `onMarker` hears an existing marker BEFORE its storage is verified: read only until then.
+   */
+  resolve(rawRegion: string, onMarker?: (marker: BootstrapMarker) => void): Promise<AssetMode> {
     if (this.useCdkBootstrapAssets) {
       return Promise.resolve({ mode: 'legacy' });
     }
@@ -90,7 +93,7 @@ export class AssetModeResolver {
     if (cached) return cached;
     // The raw region spelling is still needed for the marker's second probe; use the canonical one
     // everywhere else.
-    const inFlight = this.doResolve(region, rawRegion).catch((error: unknown) => {
+    const inFlight = this.doResolve(region, rawRegion, onMarker).catch((error: unknown) => {
       this.cache.delete(region);
       throw error;
     });
@@ -98,7 +101,11 @@ export class AssetModeResolver {
     return inFlight;
   }
 
-  private async doResolve(region: string, rawRegion: string): Promise<AssetMode> {
+  private async doResolve(
+    region: string,
+    rawRegion: string,
+    onMarker?: (marker: BootstrapMarker) => void
+  ): Promise<AssetMode> {
     const { body, resolvedKey } = await readBootstrapMarkerBody(this.stateBackend, rawRegion);
 
     if (body === null) {
@@ -123,6 +130,7 @@ export class AssetModeResolver {
     }
 
     const marker = parseBootstrapMarker(body, resolvedKey);
+    onMarker?.(marker);
     await verifyAssetStorageExists(marker, this.accountId, region, {
       ...(this.profile && { profile: this.profile }),
     });
