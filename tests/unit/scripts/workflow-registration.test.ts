@@ -37,7 +37,7 @@ const EXPECTED: readonly Expected[] = [
     jobIfs: {
       'pr-content': null,
       'class-closure':
-        "${{ !(startsWith(github.head_ref, 'release-please--') " +
+        "${{ !(github.head_ref == 'release-please--branches--main--components--cli' " +
         '&& github.event.pull_request.head.repo.full_name == github.repository) }}',
     },
   },
