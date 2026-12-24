@@ -194,17 +194,19 @@ case "${D_EXPORTER}" in
     exit 1
     ;;
 esac
-D_CHILD="$(aws cloudformation describe-stack-resources --stack-name CdkdMigXsDProd --region "${REGION}" \
+D_CHILD_ID="$(aws cloudformation describe-stack-resources --stack-name CdkdMigXsDProd --region "${REGION}" \
   --query "StackResources[?ResourceType=='AWS::CloudFormation::Stack'].LogicalResourceId" --output text)"
-if [ -z "${D_CHILD}" ] || [ "$(wc -w <<<"${D_CHILD}" | tr -d ' ')" != "1" ]; then
-  echo "[verify] FAIL: CdkdMigXsDProd should hold exactly one nested stack, found '${D_CHILD}'"
+if [ -z "${D_CHILD_ID}" ] || [ "$(wc -w <<<"${D_CHILD_ID}" | tr -d ' ')" != "1" ]; then
+  echo "[verify] FAIL: CdkdMigXsDProd should hold exactly one nested stack, found '${D_CHILD_ID}'"
   exit 1
 fi
+# Checked before D_CHILD is set, so cleanup never deletes a record an earlier run left.
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" \
-    --key "$(state_key "CdkdMigXsDProd~${D_CHILD}")" --region "${REGION}"; then
-  echo "[verify] FAIL: cdkd state $(state_key "CdkdMigXsDProd~${D_CHILD}") already exists — clean up first"
+    --key "$(state_key "CdkdMigXsDProd~${D_CHILD_ID}")" --region "${REGION}"; then
+  echo "[verify] FAIL: cdkd state $(state_key "CdkdMigXsDProd~${D_CHILD_ID}") already exists — clean up first"
   exit 1
 fi
+D_CHILD="${D_CHILD_ID}"
 echo "[verify] step 3 ok (pair D's nested stack: ${D_CHILD})"
 
 # python3 verdict over a state record: prints "ok" or the problem.
