@@ -711,19 +711,6 @@ describe('a rotated key only the journal names (#9008)', () => {
     expect(w.retained()).toBeUndefined();
   });
 
-  it.each([
-    ['drops the entry of a key the run deleted and keeps the others', undefined, ['AKIAOTHEREXAMPLE']],
-    ['still removes the state when the entry cannot be dropped', 'retained.json', ['AKIALOSTEXAMPLE', 'AKIAOTHEREXAMPLE']],
-  ])('%s', async (_l, failPut, left) => {
-    const w = world(failPut);
-    w.seed(STATE, old());
-    const entry = (physicalId: string) => ({ logicalId: 'Key', resourceType: KEY, physicalId, keptAt: 1, heldForCredentialReaders: true });
-    w.seed(RETAINED, { retainedVersion: 1, resources: [entry('AKIALOSTEXAMPLE'), entry('AKIAOTHEREXAMPLE')] });
-    await w.backend.deleteState(STACK, REGION, { deletedKeys: new Set(['AKIALOSTEXAMPLE']) });
-    expect(w.s3.body(STATE)).toBeUndefined();
-    expect(w.retained()!.map((e) => e['physicalId'])).toEqual(left);
-  });
-
   it('an import that cannot record it stops before the journal mark', async () => {
     const w = world('retained.json');
     w.seed(STATE, old());

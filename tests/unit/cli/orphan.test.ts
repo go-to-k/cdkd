@@ -235,6 +235,12 @@ describe('cdkd orphan (per-resource)', () => {
 
     expect(mockSaveState).not.toHaveBeenCalled();
     expect(mockReleaseLock).toHaveBeenCalledWith('MyStack', 'us-east-1');
+
+    mockRotateCreateTokenNonce.mockClear();
+    mockKeepLostKeys.mockRejectedValueOnce(new Error('retained.json denied'));
+    await expect(runOrphan(['MyStack/Bucket', '--app', 'noop', '--yes'])).rejects.toThrow();
+    expect(mockRotateCreateTokenNonce).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
   });
 
   it('--force does not splice a cached credential into a survivor, nor print it (go-to-k/cdkd#4602)', async () => {

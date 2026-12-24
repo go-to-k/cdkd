@@ -331,8 +331,8 @@ things are outside its reach:
 
   When every state save after the rotation failed, only the rollback journal
   names the new key. `cdkd rollback` records it as kept. `cdkd deploy` (of the
-  stack or its parent), `cdkd import` and `cdkd export` write it to
-  `retained.json` before they drop the journal or the record that shows the key
+  stack or its parent), `cdkd import`, `cdkd export`, `cdkd orphan` and
+  `cdkd state orphan --resource` write it to `retained.json` before they drop the journal or the record that shows the key
   is missing. An explicit `cdkd destroy` deletes it with the stack.
 
   A state that keeps a key has schema version 19. A cdkd that reads only older

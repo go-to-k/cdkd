@@ -650,6 +650,10 @@ describe('cdkd state orphan --resource', () => {
     mockRotateCreateTokenNonce.mockRejectedValueOnce(new Error('ledger write denied'));
     await expect(run(['orphan', 'App', '--resource', 'Gone', '-y'])).rejects.toThrow();
     expect(errors()).toMatch(/ledger write denied/);
+    mockRotateCreateTokenNonce.mockClear();
+    mockKeepLostKeys.mockRejectedValueOnce(new Error('retained.json denied'));
+    await expect(run(['orphan', 'App', '--resource', 'Gone', '-y'])).rejects.toThrow();
+    expect(mockRotateCreateTokenNonce).not.toHaveBeenCalled();
     expect(mockSaveState).not.toHaveBeenCalled();
     expect(mockReleaseLock).toHaveBeenCalledWith('App', 'us-east-1');
   });

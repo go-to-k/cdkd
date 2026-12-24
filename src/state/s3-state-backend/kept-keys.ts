@@ -57,16 +57,17 @@ export async function lostKeysOfJournal(
   if (!namesStartedRotation(journal)) return [];
   // Not `keyBearingBody`: a key that replaced another type leaves a state naming no key.
   const body = loadedState ?? (await backend.readStackFile(backend.getStateKey(stackName, region)));
-  let state: StackState | undefined;
+  if (body === null) {
+    const legacy = await backend.tryGetLegacy(stackName, region);
+    return legacy === null ? [] : lostKeyEntries(journal, legacy.state, outputsPublished);
+  }
+  let state: StackState;
   try {
-    state =
-      body === null
-        ? (await backend.tryGetLegacy(stackName, region))?.state
-        : (JSON.parse(body) as StackState);
+    state = JSON.parse(body) as StackState;
   } catch {
     throw unreadable(stackName, region, 'state');
   }
-  return state === undefined ? [] : lostKeyEntries(journal, state, outputsPublished);
+  return lostKeyEntries(journal, state, outputsPublished);
 }
 
 /** Before a save of `state` without some of its rows: they alone show which keys are lost. */
