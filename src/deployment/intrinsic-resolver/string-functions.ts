@@ -30,6 +30,8 @@ import {
   selectIndexPosition,
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
+import { noteSplitReferences, openPartReads } from './getatt/unresolved-reads.js';
+import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
 import { noteSecretEcho, secretEchoOf } from '../secret-redaction/consumed-references.js';
 import {
   splitOutsideDynamicReferences,
@@ -90,8 +92,9 @@ export async function resolveJoin(
   const [delimiter, rawValues] = joinArgs;
 
   let values: unknown = rawValues;
+  const listReads = openPartReads(resolver, context);
   if (!Array.isArray(values)) {
-    values = await resolver.resolveValue(values, context);
+    values = await resolver.resolveValue(values, listReads.context);
   }
 
   if (!Array.isArray(values)) {
@@ -105,11 +108,13 @@ export async function resolveJoin(
   // Drain every part before a rejection surfaces, and twin products only afterwards: a sibling can
   // record a secret later.
   const literalList = Array.isArray(rawValues);
+  const itemReads = values.map(() => openPartReads(resolver, context));
   const resolvedParts = await allSettledKeepingFirstRejection(
     () =>
       values.map(
         async (
-          v
+          v,
+          index
         ): Promise<
           LogTwin & {
             readonly product: boolean;
@@ -139,7 +144,7 @@ export async function resolveJoin(
               parameterSpans: [],
             };
           }
-          const raw = await resolver.resolveValue(v, context);
+          const raw = await resolver.resolveValue(v, itemReads[index]!.context);
           const resolved = String(raw);
           return {
             result: resolved,
@@ -179,6 +184,8 @@ export async function resolveJoin(
     substitutions.push(...joined.substitutions);
     complete &&= joined.complete;
   }
+  listReads.settle(values.map(String).join(delimiter), result);
+  itemReads.forEach((reads, index) => reads.settle(resolvedParts[index]!.result, result));
   recordLeafResolution(resolver, context, source, {
     input: resolvedParts.map((part) => part.input).join(delimiter),
     output: result,
@@ -223,7 +230,8 @@ export async function resolveSelect(
     );
   }
 
-  const resolvedList = await resolver.resolveValue(list, context);
+  const listReads = openPartReads(resolver, context);
+  const resolvedList = await resolver.resolveValue(list, listReads.context);
 
   if (!Array.isArray(resolvedList)) {
     // Deliberately a plain Error: `cdkd scrub` abandons only this key for it, but the whole
@@ -259,6 +267,7 @@ export async function resolveSelect(
   }
 
   const result: unknown = resolvedList[position];
+  listReads.settleItem(resolvedList, position);
   resolver.logger.debug(
     // Mask leaves before JSON.stringify: escaping defeats the literal needle match.
     `Resolved Fn::Select: index ${logOperand(resolver, String(position), context, { render: () => loggedPosition })} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, result, context)), context, { structured: true })}`
@@ -355,15 +364,14 @@ function noteCutInheritedSecrets(
   text: string,
   delimiter: string,
   pieces: readonly string[],
+  source: unknown,
   context: ResolverContext
 ): void {
-  const cut = [...(context.inheritedSecrets ?? [])].flatMap(([plaintext, form]) =>
-    plaintext !== '' &&
-    form !== SECRET_MASK &&
-    plaintext.includes(delimiter) &&
-    text.includes(plaintext)
-      ? [plaintext]
-      : []
+  // A public value can hold the same text.
+  const isPublic = context.holdsPublicParameter;
+  if (isPublic !== undefined && composedOfTemplateText(source, isPublic)) return;
+  const cut = [...(context.inheritedSecrets ?? [])].flatMap(([plaintext]) =>
+    plaintext !== '' && plaintext.includes(delimiter) && text.includes(plaintext) ? [plaintext] : []
   );
   if (cut.length === 0) return;
   noteSecretEcho(
@@ -450,11 +458,12 @@ export async function resolveSplit(
                 context.secretStandInTokens?.has(token) === true
         )
       : resolvedValue.split(delimiter);
+  noteSplitReferences(result, resolvedValue, String(delimiter));
   // Record pieces of log-only needles BEFORE the debug line; keep them log-only so persist walks
   // never read them.
   let lineContext = context;
   if (context.recordedSecretValues) {
-    noteCutInheritedSecrets(resolvedValue, String(delimiter), result, context);
+    noteCutInheritedSecrets(resolvedValue, String(delimiter), result, value, context);
     recordPersistedSecretSplitFragments(
       context.recordedSecretValues,
       resolvedValue,

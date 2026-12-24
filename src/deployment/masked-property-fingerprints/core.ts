@@ -28,6 +28,12 @@ export const INPUT_FINGERPRINT_PREFIX = 'inputs-sha256:';
 export const REFERENCE_FINGERPRINT_PREFIX = 'refs-sha256:';
 export const TEXT_HALF_SEPARATOR = '+';
 
+/** An input half no walk produces, so the property is sent again whatever its inputs hold. */
+export function unprovenInputFingerprint(entry: string): string {
+  const { text } = splitInputFingerprint(entry);
+  return `${INPUT_FINGERPRINT_PREFIX}unproven${TEXT_HALF_SEPARATOR}${text ?? ''}`;
+}
+
 export function splitInputFingerprint(entry: string): { input: string; text: string | undefined } {
   const at = entry.indexOf(TEXT_HALF_SEPARATOR);
   if (at < 0) return { input: entry, text: undefined };

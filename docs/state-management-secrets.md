@@ -48,6 +48,14 @@ came from again, so the template is the only source of the value. After you
 rotate a secret, a reader that changes for another reason receives today's
 value, even if the resource it reads was not updated.
 
+Where the record holds a reference and cdkd cannot confirm that the resource
+still holds the value the reference gives now, a resource that would be sent
+the text of the reference is refused: `Cannot resolve P.Arn for R: cdkd's
+recorded state holds a {{resolve:...}} reference there`. An `Fn::Sub` or
+`Fn::Join` around the read resolves the reference itself, so it is not
+refused. Deploy a change to the resource that is read in the same run, or use
+the `{{resolve:...}}` reference directly.
+
 An attribute the record does not hold is read from AWS. When it repeats a
 property built from a secret, cdkd does not add it to the record, and reads it
 again on each deploy that needs it.
@@ -60,9 +68,11 @@ secret.
 
 > [!WARNING]
 > Versions of cdkd without this rule stored these values in plain text. The
-> next `cdkd deploy` replaces them in the record without updating any
-> resource, and [`cdkd scrub`](cli-scrub.md) finds and replaces them too.
-> Rotate the secret afterwards: earlier object versions of `state.json` still
+> next `cdkd deploy` replaces them in the record of each stack it deploys,
+> without updating any resource. It does not run a nested stack whose row in
+> the parent did not change, so for nested stacks run
+> [`cdkd scrub`](cli-scrub.md), which finds and replaces the values in every
+> record. Rotate the secret afterwards: earlier object versions of `state.json` still
 > hold it. Repair the record first, because neither command can recognise the
 > old value after a rotation.
 

@@ -173,8 +173,13 @@ export interface Walk {
   stackChain: ReadonlySet<string>;
   shared: NestedShared;
   covered?: ReadonlySet<string> | undefined;
-  /** Set when a read's form took in the property it repeats. */
-  echoed?: { found: boolean } | undefined;
+  /** The properties whose expression a read's form took in. */
+  echoed?: RepeatedProperty[] | undefined;
+}
+
+export interface RepeatedProperty {
+  logicalId: string;
+  property: string;
 }
 
 export interface NestedShared {
@@ -422,12 +427,17 @@ async function repeatedPropertyInput(
   if (source === undefined || walk.inProgress.has(step)) return undefined;
   walk.inProgress.add(step);
   try {
-    const { form, concrete } = await inputForm(source.value, walk);
+    const { form } = await inputForm(source.value, walk);
     if (!mentionsDynamicReference(canonicalJson(form))) return undefined;
-    walk.echoed.found = true;
+    walk.echoed.push({
+      logicalId: target,
+      property: Object.hasOwn(properties as object, attribute)
+        ? attribute
+        : attribute.split('.')[0]!,
+    });
     return {
       form: await publicValuesIn(form, walk),
-      concrete: walk.tokensConcrete === true && concrete,
+      concrete: false,
     };
   } catch (error) {
     if (error instanceof UnknownInput) return undefined;
@@ -571,12 +581,12 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
     case 'Fn::Sub': {
       const outer = walk.echoed;
       if (outer === undefined) return subInput(operand, walk);
-      const own = { found: false };
+      const own: RepeatedProperty[] = [];
       walk.echoed = own;
       try {
         return await subInput(operand, walk);
       } finally {
-        outer.found ||= own.found;
+        outer.push(...own);
         walk.echoed = outer;
       }
     }
@@ -635,9 +645,9 @@ async function subInput(operand: unknown, walk: Walk): Promise<InputForm> {
     concrete &&= part.concrete;
     proven &&= walk.covered !== undefined && isProven(part);
   }
-  if (walk.echoed?.found === true) {
+  if ((walk.echoed?.length ?? 0) > 0) {
     const forms = { ...Object.fromEntries(placeholders), ...(vars.form as object) };
-    return { form: joinOfSub(text, forms), concrete };
+    return { form: joinOfSub(text, forms), concrete: false };
   }
   return {
     form: { 'Fn::Sub': [text, vars.form, Object.fromEntries(placeholders)] },

@@ -1505,8 +1505,10 @@ before v12 whose secret was rotated before the first v12 deploy, and never
 replaced since, keeps the name of the old value. The one-time capture cannot
 match the current value to its physical id, so it records the region only;
 a reader of the resource's recorded attribute added later then fails the
-physical-id proof in that region and is served the recorded reference with
-the "cannot confirm the secret still holds the value" warning, as before v12.
+physical-id proof in that region, with the "cannot confirm the secret still
+holds the value" warning. A reader whose property would be the text of the
+reference is refused; one that embeds it in an `Fn::Sub` or `Fn::Join` gets the
+secret's current value, as before v12.
 It takes all of these together: a pre-v12 stack, a value read from another
 region's stack, the rotation before the upgrade with no replacement, and a
 reader added afterwards. Replacing (or updating the name of) the resource

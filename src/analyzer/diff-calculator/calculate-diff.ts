@@ -61,7 +61,9 @@ import {
   unmovedMaskedTextKeys,
   settleSecretPieces,
   withSettledPieces,
+  refuseUnseenRebaselines,
   type MaskedDiffInputs,
+  type UnseenMove,
 } from './redaction-masks.js';
 import {
   type IntrinsicResolveFn,
@@ -134,6 +136,7 @@ export async function calculateDiff(
   this.logger.debug(`Desired resources: ${Object.keys(desiredResources).length}`);
 
   const processedLogicalIds = new Set<string>();
+  const unseenMoves: UnseenMove[] = [];
 
   const nameOf = await attributeNameLookup(
     desiredTemplate,
@@ -399,7 +402,7 @@ export async function calculateDiff(
         rawDesiredProps,
         maskedFingerprinter,
         maskedInputs?.rebaselined &&
-          ((key, fingerprint) => {
+          ((key, fingerprint, unseen) => {
             // A `NoEcho` leaf whose source is gone is decided by the deploy's readback, never
             // re-baselined unsent.
             if (
@@ -411,6 +414,7 @@ export async function calculateDiff(
             )
               return;
             rebaselined.push([key, fingerprint]);
+            if (unseen !== undefined) unseenMoves.push({ logicalId, key, fingerprint, unseen });
           }),
         (key, verdict) => unverified.push([key, verdict])
       );
@@ -645,6 +649,7 @@ export async function calculateDiff(
   } while (markRenames());
   // Must follow the replacement passes: a resource replaced anyway is not marked.
   dropSupersededProviderReplacements(changes);
+  refuseUnseenRebaselines(changes, unseenMoves, maskedInputs?.rebaselined);
 
   const summary = this.getSummary(changes);
   this.logger.debug(

@@ -106,6 +106,8 @@ export interface ResolverContext {
    * plaintext; never log them.
    */
   inheritedSecrets?: RecordedSecretValues;
+  /** Whether a parameter is known to hold no secret of a parent stack. */
+  holdsPublicParameter?: (name: string) => boolean;
   inheritedPhysicalNameCopies?: ReadonlySet<string>;
   inheritedReferenceProvenance?: ReadonlyMap<
     string,
@@ -157,6 +159,8 @@ export interface ResolverContext {
    * The resolver records, never throws.
    */
   redactedAttributeReads?: RedactedAttributeRead[];
+  /** Set by an enclosing `Fn::Sub` or `Fn::Join`, which may still resolve the references. */
+  unresolvedReads?: RedactedAttributeRead[] | undefined;
 
   /**
    * A non-empty bag MUST fail the operation: abandoned units stay unresolved in the value.

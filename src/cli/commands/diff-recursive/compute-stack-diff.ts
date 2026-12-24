@@ -833,7 +833,6 @@ export async function computeStackDiff(
   }
 
   const printingSecrets = printing.corpus();
-  let shownOutputChanges = outputChanges;
   let shownBlocking = blocking;
   let shownDeployRefusals = deployRefusals;
   // The logger would mask the refusals that otherwise warn; its needles are gone once they print.
@@ -848,6 +847,10 @@ export async function computeStackDiff(
       maskResourceChangeForDisplay(change, mask, secretReaders.holds),
     ])
   );
+  const nameCorpus = printingCorpusOf(printing.maskCorpus());
+  const shownOutputChanges = outputChanges.map((change) =>
+    maskOutputChangeForDisplay(change, mask, nameCorpus)
+  );
   if (hasMaskableValues(printing.maskCorpus())) {
     // Mask after each sanitizing step: stripping can assemble a secret that was not matchable
     // before.
@@ -855,10 +858,6 @@ export async function computeStackDiff(
       mask(stripForDisplay(mask(stripControlChars(mask(reason)))));
     shownBlocking = shownBlocking.map(maskReason);
     shownDeployRefusals = deployRefusals.map(maskReason);
-    const nameCorpus = printingCorpusOf(printing.maskCorpus());
-    shownOutputChanges = outputChanges.map((change) =>
-      maskOutputChangeForDisplay(change, mask, nameCorpus)
-    );
   }
 
   if (maskLine) shownBlocking = shownBlocking.map(maskLine);

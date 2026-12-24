@@ -226,6 +226,10 @@ async function deploy(opts: {
   };
 }
 
+/** Every message of the failure and its causes. */
+const messagesOf = (error: unknown): string =>
+  error instanceof Error ? `${error.message}\n${messagesOf(error.cause)}` : '';
+
 describe('a reader of an unchanged queue with an assembled secret-derived name (#4805)', () => {
   const JOINED = { 'Fn::Join': ['', ['{{resolve:secretsmanager:sdin', ':SecretString:queue::}}']] };
 
@@ -251,7 +255,7 @@ describe('a reader of an unchanged queue with an assembled secret-derived name (
       queueName: JOINED,
       outputReads: [{ sourceStack: 'P', sourceRegion: 'us-west-2', outputName: 'N' }],
     });
-    expect(run.thrown).toBeDefined();
+    expect(messagesOf(run.thrown)).toContain('cdkd does not send the text of the reference to AWS');
     expect(run.calls).toEqual([]);
     expect(run.sent).toEqual([]);
   });

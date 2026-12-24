@@ -455,7 +455,12 @@ async function evaluateSource(
     inheritNestedStackParameterAssociations(own, context.inheritedSecrets);
   }
   const { provenanceSink: _reader, ...rest } = context;
-  const ownContext = { ...rest, recordedSecretValues: own, redactedAttributeReads: reads };
+  const ownContext = {
+    ...rest,
+    recordedSecretValues: own,
+    redactedAttributeReads: reads,
+    unresolvedReads: undefined,
+  };
   let value: unknown;
   try {
     value = await withDetachedConsumption(() => resolver.resolveValue(source, ownContext));
@@ -627,7 +632,7 @@ function namesResource(physicalId: unknown, name: string): boolean {
   return names.some((held) => held === name || held === name.toLowerCase());
 }
 
-/** Whether a resource would be sent a recorded reference that cdkd could not resolve. */
+/** Whether a read serves a recorded reference that cdkd could not resolve. */
 export function leavesRepeatedReference(served: unknown, context: ResolverContext): boolean {
   if (context.bestEffort === true || context.skipDynamicReferences || context.provenanceCapture) {
     return false;

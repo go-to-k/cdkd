@@ -86,7 +86,9 @@ export interface RedactedAttributeRead {
   readonly logicalId?: string;
   readonly key?: string;
   readonly declaredNoEcho?: true;
-  /** The record holds a `{{resolve:...}}` reference cdkd could not resolve, not a mask. */
-  readonly unresolvedReference?: true;
+  /** The `{{resolve:...}}` references the record holds and cdkd could not resolve, not a mask. */
+  readonly unresolvedReferences?: readonly string[];
+  /** An `Fn::Split` cut one of them, so nothing can resolve it any more. */
+  readonly cutReference?: true;
   readonly display: string;
 }

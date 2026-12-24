@@ -162,7 +162,7 @@ export function refuseRedactedAttributeReads(
       logicalId
     );
   }
-  if (reads.every((read) => read.unresolvedReference === true)) {
+  if (reads.every((read) => read.unresolvedReferences !== undefined)) {
     const producers = [
       ...new Set(reads.map((read) => read.logicalId).filter((id): id is string => !!id)),
     ];

@@ -43,6 +43,8 @@ import {
   type NestedChildScrubTarget,
   nestedChildRefusal,
   nestedChildParameters,
+  publicParameterTest,
+  publicRowParameters,
 } from './nested.js';
 import {
   allRecordedSecrets,
@@ -202,6 +204,10 @@ export async function scrubStackRewritePass({
         parameters,
         // Pass the row's OWN secrets bag, as `withCurrentResourceSecrets` binds it on deploy.
         inheritedSecrets: perResourceSecrets.get(logicalId) ?? new Map<string, string>(),
+        publicParameters: publicRowParameters(
+          templateResources[logicalId]?.Properties,
+          publicParameterTest(stack.template, nestedInput)
+        ),
         ...((): Pick<NestedChildScrubInput, 'noEchoParameters' | 'noEchoConditionalParameters'> => {
           const filled = noEchoFilledRowParameters(
             templateResources[logicalId]?.Properties,

@@ -18,7 +18,7 @@ import {
   splitInputFingerprint,
   templateCarriesNeedle,
 } from './core.js';
-import { isPlainObject, type MaskedInputSources } from './input-walk.js';
+import { isPlainObject, type MaskedInputSources, type RepeatedProperty } from './input-walk.js';
 import {
   everyOtherInputConcrete,
   everyOtherInputProven,
@@ -31,6 +31,8 @@ export type BindingFingerprinter = InputFingerprinter & {
   binding(key: string): Promise<string | undefined>;
   /** The fingerprint an older cdkd stamped, where today's takes in more. */
   legacy(key: string): Promise<string | undefined>;
+  /** The producer properties `legacy` does not cover. */
+  repeats(key: string): Promise<readonly RepeatedProperty[]>;
   form(key: string): Promise<unknown>;
   concrete(key: string): Promise<boolean>;
   passedSecretBinding(
@@ -105,6 +107,7 @@ export function inputFingerprinter(
   return Object.assign(fingerprinter, {
     form: async (key: string) => (await walk(key))?.form,
     legacy: async (key: string) => (await walk(key))?.legacy,
+    repeats: async (key: string) => (await walk(key))?.repeats ?? [],
     binding: async (key: string) => {
       const walked = await walk(key);
       return walked?.proven === true ? walked.fingerprint : undefined;
@@ -299,7 +302,12 @@ export async function movedMaskedProperties(
   },
   templateProps: Record<string, unknown>,
   fingerprinter?: InputFingerprinter,
-  onRebaseline?: (key: string, fingerprint: string) => void,
+  onRebaseline?: (
+    key: string,
+    fingerprint: string,
+    /** Set where an older stamp says nothing about these producer properties. */
+    unseen?: readonly RepeatedProperty[]
+  ) => void,
   onUnverified?: (key: string, verdict: UnverifiedPassedSecret | 'none') => void
 ): Promise<string[]> {
   const recorded = maskedPropertyFingerprintsOf(record);
@@ -313,7 +321,7 @@ export async function movedMaskedProperties(
     if (splitInputFingerprint(now).input === was) return false;
     const legacy = await (fingerprinter as Partial<BindingFingerprinter>).legacy?.(key);
     if (legacy === undefined || splitInputFingerprint(legacy).input !== was) return true;
-    onRebaseline?.(key, now);
+    onRebaseline?.(key, now, await (fingerprinter as Partial<BindingFingerprinter>).repeats?.(key));
     return false;
   };
   for (const [key, fingerprint] of recorded) {

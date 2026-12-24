@@ -42,7 +42,7 @@ log.
 
 | You see | Meaning |
 | --- | --- |
-| `***` | A `NoEcho` parameter supplied the value. |
+| `***` | A `NoEcho` parameter supplied the value, or the template now names a secret here and the state record holds plain text as the old value. |
 | `(previous NoEcho value)` | The old value is hidden. |
 | A placeholder that points at `cdkd scrub` | An output's old value is withheld. |
 | `app-*** (name masked: it contains a secret)` | An export name contains a secret. |

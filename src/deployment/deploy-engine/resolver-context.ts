@@ -93,6 +93,8 @@ export function buildResolverContext(
     ...(deps.options.inheritedSecrets &&
       carriesInheritedRedaction(deps.options.inheritedSecrets) && {
         inheritedSecrets: deps.options.inheritedSecrets,
+        holdsPublicParameter: (name: string) =>
+          deps.secretsRun().fingerprintParameters?.parameterInput(name).kind === 'value',
       }),
     ...(deps.options.inheritedPhysicalNameCopies && {
       inheritedPhysicalNameCopies: deps.options.inheritedPhysicalNameCopies,

@@ -41,7 +41,19 @@ const H = vi.hoisted(() => ({
   secrets: new Map<string, string>(),
   calls: 0,
   publicValue: 'public-image-id',
+  /** Undoes the refusal of a reference left in a property, as before it existed. */
+  sendsReferences: false,
 }));
+
+vi.mock('../../../src/deployment/intrinsic-resolver/getatt/secret-echo.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/deployment/intrinsic-resolver/getatt/secret-echo.js')>();
+  return {
+    ...actual,
+    leavesRepeatedReference: (...args: Parameters<typeof actual.leavesRepeatedReference>) =>
+      !H.sendsReferences && actual.leavesRepeatedReference(...args),
+  };
+});
 
 vi.mock('../../../src/utils/logger.js', () => {
   const push = (...args: unknown[]): void => {
@@ -114,17 +126,20 @@ vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
 
 const A = 'QZXWVUTSRP-LKJHGFDSAM';
 const TOKEN = '{{resolve:secretsmanager:s-a}}';
+const SECOND = '{{resolve:secretsmanager:s-b}}';
 const SECURE_TOKEN = '{{resolve:ssm-secure:/secure}}';
 const SHORT_TOKEN = '{{resolve:secretsmanager:s-short}}';
 const NOECHO = 'NNBBVVCCXX-ZZLLKKJJHH';
 
 beforeEach(() => {
+  H.sendsReferences = false;
   H.lines.length = 0;
   H.calls = 0;
   H.publicValue = 'public-image-id';
   H.secrets.clear();
   H.secrets.set('s-a', A);
   H.secrets.set('s-short', 'q7-Zk');
+  H.secrets.set('s-b', NOECHO);
 });
 
 const split = (leaf: unknown, i = 0): unknown => ({ 'Fn::Select': [i, { 'Fn::Split': ['-', leaf] }] });
@@ -1327,9 +1342,13 @@ const diffOf = async (
 
 it('cdkd diff hides plain text in an old record where it holds no secret to mask by', async () => {
   const e = engine([['R']]);
-  const template = { Resources: { R: parameter(TOKEN) } } as unknown as CloudFormationTemplate;
+  const template = {
+    Resources: { R: parameter(TOKEN) },
+    Outputs: { OR: { Value: attr('R'), Export: { Name: 'export-R' } } },
+  } as unknown as CloudFormationTemplate;
   await e.deploy(template);
-  writeInTheClear(e, { R: e.sent.get('R')! });
+  writeInTheClear(e, { R: e.sent.get('R')!, RR: e.sent.get('R')! });
+  expect(e.state().outputs['OR']).toBe(A);
   const node = { displayName: 'stack', stackName: 'stack', region: 'us-east-1', children: [], ...EMPTY_NODE, ...(await diffOf(e, template, {})) } as never;
   const text: string[] = [JSON.stringify(diffTreeToJson(node))];
   renderDiffTree(node, true, (line) => text.push(line));
@@ -1381,6 +1400,35 @@ describe('a record stamped before a reader followed the attribute', () => {
       const { e } = await upgraded();
       const { changes } = await diffOf(e, templateOf(held));
       expect([...changes.values()].filter((c) => c.changeType !== 'NO_CHANGE')).toEqual([]);
+    });
+
+    it(`${name}: a producer that moves on the first deploy reaches the reader`, async () => {
+      const { e } = await upgraded();
+      const { changes } = await diffOf(e, templateOf(moved));
+      expect(changes.get('R')!.changeType).toBe('UPDATE');
+      await e.deploy(templateOf(moved));
+      expect(e.ops).toEqual(['update P', 'update R']);
+      expect(e.sent.get('R')!['Value']).toBe(Buffer.from(`${A}/LKJHGFDSAM`).toString('base64'));
+      e.ops.length = 0;
+      await e.deploy(templateOf(moved));
+      expect(e.ops).toEqual([]);
+    });
+
+    it(`${name}: and does so on the next deploy where the reader failed`, async () => {
+      const { e } = await upgraded();
+      await e.deploy(templateOf(moved), ['R']).catch(() => undefined);
+      await e.deploy(templateOf(moved));
+      expect(e.ops.at(-1)).toBe('update R');
+      expect(e.sent.get('R')!['Value']).toBe(Buffer.from(`${A}/LKJHGFDSAM`).toString('base64'));
+    });
+
+    it(`${name}: a producer edited elsewhere does not send the reader`, async () => {
+      const { e, now } = await upgraded();
+      const edited = templateOf(held);
+      edited.Resources['P']!.Properties!['Description'] = 'new';
+      await e.deploy(edited);
+      expect(e.ops).toEqual(['update P']);
+      expect(stamped(e)).toBe(now);
     });
 
     it(`${name}: the deploy after it still sends a moved producer to the reader`, async () => {
@@ -1591,6 +1639,13 @@ describe('a reader that joins a repeated secret to other text', () => {
     join: { 'Fn::Join': ['-', ['app', attr('P')]] },
     sub: { 'Fn::Sub': 'app/${P.Value}' },
     subVariable: { 'Fn::Sub': ['app/${V}', { V: attr('P') }] },
+    encoded: { 'Fn::Base64': { 'Fn::Join': ['-', ['app', attr('P')]] } },
+    besideReference: { 'Fn::Join': ['-', [TOKEN, attr('P')]] },
+    besidePublicReference: { 'Fn::Join': ['-', ['{{resolve:ssm:/public}}', attr('P')]] },
+    besideParameters: { 'Fn::Sub': '${Attr}/${P.Value}/${AWS::Region}' },
+    cut: { 'Fn::Select': [0, { 'Fn::Split': ['/', { 'Fn::Sub': '${P.Value}/x' }] }] },
+    map: { a: { 'Fn::Join': ['-', ['app', attr('P')]] }, b: 'x', c: attr('P', 'Type') },
+    list: [{ 'Fn::Sub': 'app/${P.Value}' }, 'x', { 'Fn::Sub': '${P.Type}' }],
   };
 
   for (const [name, producer] of Object.entries(PRODUCERS)) {
@@ -1682,6 +1737,74 @@ describe('a recorded reference inside an attribute no property names', () => {
     expect(e.ops).toEqual(['update R']);
     expect(e.sent.get('R')!['Value']).toBe(`arn:aws:ssm:us-east-1:123456789012:parameter/${A}`);
   });
+
+  const Arn = attr('P', 'Arn');
+  const joined = { 'Fn::Join': ['', ['c=', Arn, ';']] };
+  const pieceOf = (i: number, delimiter = '-'): unknown => ({ 'Fn::Select': [i, { 'Fn::Split': [delimiter, Arn] }] });
+  const cut = pieceOf(2);
+  const EMBEDDED: Record<string, unknown> = {
+    bare: Arn,
+    sub: { 'Fn::Sub': 'c=${P.Arn};' },
+    subVariable: { 'Fn::Sub': ['c=${V};', { V: Arn }] },
+    unusedVariable: { 'Fn::Sub': ['c', { V: Arn }] },
+    nestedSub: { 'Fn::Sub': ['c=${V};', { V: { 'Fn::Sub': '${P.Arn}/x' } }] },
+    join: joined,
+    joinOfJoin: { 'Fn::Join': ['', ['a', joined]] },
+    joinOfSelected: { 'Fn::Join': ['', ['a', { 'Fn::Select': [1, ['z', Arn]] }]] },
+    joinOfWholeSplit: { 'Fn::Join': ['-', { 'Fn::Split': ['-', Arn] }] },
+    cut,
+    joinOfCut: { 'Fn::Join': ['', ['a', cut]] },
+    joinOfCutBesideReference: { 'Fn::Join': ['', [cut, TOKEN]] },
+    regionOfArn: pieceOf(3, ':'),
+    joinOfRegion: { 'Fn::Join': ['', ['a', pieceOf(3, ':')]] },
+    firstPiece: pieceOf(0),
+    lastPiece: pieceOf(1),
+    wholeReferencePiece: { 'Fn::Join': ['', ['a', pieceOf(1, 'parameter/')]] },
+    bareReferencePiece: pieceOf(1, 'parameter/'),
+    pieceAfterReference: pieceOf(6, ':'),
+    unselected: { 'Fn::Select': [0, ['z', Arn]] },
+    base64: { 'Fn::Base64': Arn },
+    base64OfJoin: { 'Fn::Base64': joined },
+    map: { a: { b: joined } },
+    mapOfBare: { a: { b: Arn } },
+    joinBesideBare: { a: joined, b: Arn },
+    list: [{ 'Fn::Sub': 'c=${P.Arn};' }],
+  };
+  for (const [producer, attributes] of [
+    ['an ARN over the secret', (id: string) => (id === 'P' ? { Arn: `arn:aws:ssm:us-east-1:123456789012:parameter/${A}:v:w:x:y:z` } : {})],
+    ['public text that happens to hold it', (id: string) => (id === 'P' ? { Arn: `a:b:c:d-e-f/parameter/${A}istrators:v:w:x:y:z` } : {})],
+    ['two secrets', (id: string) => (id === 'P' ? { Arn: `a:b:c:us/${A}/parameter/${NOECHO}:v:w:x:y:z` } : {})],
+  ] as const) {
+    const refused: string[] = [];
+    for (const [shape, value] of Object.entries(EMBEDDED)) {
+      it(`${shape} over ${producer}: refused only where the property still holds the reference`, async () => {
+        const outcome = async (sends: boolean): Promise<{ first: unknown; second: unknown; e: Engine }> => {
+          H.sendsReferences = sends;
+          const e = engine([['P'], ['R']], { attributesOf: attributes });
+          const body = (description: string): CloudFormationTemplate =>
+            stack({ P: parameter(TOKEN, { Description: SECOND }), R: parameter(value, { Description: description }) });
+          await e.deploy(body('a'));
+          const first = e.sent.get('R')!['Value'];
+          e.sent.clear();
+          await e.deploy(body('b')).catch(() => undefined);
+          return { first, second: e.sent.get('R')?.['Value'], e };
+        };
+        const before = await outcome(true);
+        const now = await outcome(false);
+        if (JSON.stringify(before.second) !== JSON.stringify(before.first)) {
+          refused.push(shape);
+          expect(now.second).toBeUndefined();
+          return;
+        }
+        expect(now.second).toEqual(now.first);
+        expect(leaks({ ...now.e, written: now.e.written.slice(-1) }, ['QZXWVUTSRP'], undefined)).toEqual([]);
+      });
+    }
+    it(`${producer}: both outcomes occur`, () => {
+      expect(refused).toEqual(expect.arrayContaining(['bare', 'base64', 'mapOfBare', 'joinBesideBare']));
+      expect(refused).not.toEqual(expect.arrayContaining(['sub']));
+    });
+  }
 
   it('an unchanged reader is not refused', async () => {
     const e = engine([['P'], ['R']], { attributesOf });
@@ -1823,10 +1946,13 @@ describe('the guards of an evaluated or fresh read', () => {
 describe('a child stack that cuts a piece itself', () => {
   interface Run {
     child: Engine;
-    deploy: (body: Record<string, unknown>) => Promise<void>;
+    parent: Engine;
+    template: () => CloudFormationTemplate;
+    /** `parentMoves: false` leaves the parent's row as it was. */
+    deploy: (body: Record<string, unknown>, parentMoves?: boolean) => Promise<void>;
   }
-  const nested = (passed: unknown): Run => {
-    const child = engine([['R']]);
+  const nested = (passed: unknown, more: Record<string, unknown> = {}, levels = [['R']]): Run => {
+    const child = engine(levels);
     let body: Record<string, unknown> = {};
     const run = async (_type: string, props: Record<string, unknown>): Promise<void> => {
       const bag = getCurrentResourceSecrets();
@@ -1840,29 +1966,36 @@ describe('a child stack that cuts a piece itself', () => {
         parentStackInfo: { parentStack: 'stack', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
       });
       child.ops.length = 0;
-      await child.deploy({ Parameters: { In: { Type: 'String' } }, ...body } as never);
+      await child.deploy({ Parameters: PARAMETERS, ...body } as never);
     };
     const parent = engine([['Child']], { onCreate: run, onUpdate: run });
     let count = 0;
+    const template = (): CloudFormationTemplate =>
+      stack({
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: {
+            TemplateURL: 'https://example.com/t.json',
+            Parameters: { In: passed, ...more },
+            Tags: [{ Key: 'n', Value: String(count) }],
+          },
+        },
+      });
     return {
       child,
-      deploy: async (next) => {
+      parent,
+      template,
+      deploy: async (next, parentMoves = true) => {
         body = next;
-        count += 1;
-        await parent.deploy(
-          stack({
-            Child: {
-              Type: 'AWS::CloudFormation::Stack',
-              Properties: {
-                TemplateURL: 'https://example.com/t.json',
-                Parameters: { In: passed },
-                Tags: [{ Key: 'n', Value: String(count) }],
-              },
-            },
-          })
-        );
+        if (parentMoves) count += 1;
+        await parent.deploy(template());
       },
     };
+  };
+  const PARAMETERS = {
+    In: { Type: 'String' },
+    Pub: { Type: 'String', Default: `${A}-prod` },
+    Other: { Type: 'String', Default: 'none' },
   };
   const In = { Ref: 'In' };
   const CUTS: [string, unknown, unknown, string, string][] = [];
@@ -1905,6 +2038,99 @@ describe('a child stack that cuts a piece itself', () => {
     // Saves made before the repair copy the outputs the older cdkd stored.
     child.written.splice(0, child.written.length - 1);
     check();
+  });
+
+  /** `cdkd scrub` over the parent, then over its child with what the parent hands down. */
+  const scrubNested = async (run: Run, body: Record<string, unknown>): Promise<void> => {
+    const scrub = async (e: Engine, stackInfo: unknown, extra: object): Promise<Awaited<ReturnType<typeof scrubStack>>> =>
+      scrubStack(
+        stackInfo as never,
+        'us-east-1',
+        {
+          getState: async () => ({ state: structuredClone(e.state()), etag: 'e' }),
+          saveState: async (_s: string, _r: string, state: StackState) => {
+            e.mutate((held) => {
+              held.resources = state.resources;
+              held.outputs = state.outputs;
+            });
+            return 'e2';
+          },
+          purgeNoncurrentVersions: async () => undefined,
+          listStacks: async () => [],
+        } as never,
+        { acquireLockWithRetry: async () => undefined, releaseLock: async () => undefined } as never,
+        { dryRun: false, logger: getLogger(), ...extra } as never
+      );
+    const { nestedChildren } = await scrub(run.parent, { stackName: 'stack', template: run.template() }, {});
+    expect(nestedChildren[0]!.input).toBeDefined();
+    await scrub(
+      run.child,
+      { stackName: 'stack', template: { Parameters: PARAMETERS, ...structuredClone(body) } },
+      { nestedChild: nestedChildren[0] }
+    );
+  };
+
+  it.each(CUTS)('%s: an older record under an unchanged parent is repaired by cdkd scrub', async (_name, token, value, _real, piece) => {
+    const run = nested(token);
+    const body = { Resources: { R: parameter(value) }, Outputs: { O: { Value: value } } };
+    await run.deploy(body);
+    const fixed = structuredClone(run.child.state().resources['R']!.properties);
+    writeInTheClear(run.child, { R: run.child.sent.get('R')! });
+    run.child.written.length = 0;
+    await run.deploy(body, false);
+    expect(run.child.written).toEqual([]);
+    expect(JSON.stringify(run.child.state().resources['R']!.properties)).toContain(piece);
+    await scrubNested(run, body);
+    expect(run.child.state().resources['R']!.properties).toEqual(fixed);
+    expect(run.child.state().outputs['O']).toBe('***');
+    await run.deploy(body);
+    expect(run.child.ops).toEqual([]);
+  });
+
+  const PUBLIC_SOURCES: Record<string, { value: unknown; more?: Record<string, unknown> }> = {
+    'a default': { value: split({ Ref: 'Pub' }, 2) },
+    'a default through Fn::Sub': { value: split({ 'Fn::Sub': '${Pub}' }, 2) },
+    'template text': { value: split(`${A}-prod`, 2) },
+    'a value the parent passes': { value: split({ Ref: 'Pub' }, 2), more: { Pub: `${A}-prod` } },
+  };
+  for (const [name, { value, more }] of Object.entries(PUBLIC_SOURCES)) {
+    it(`a piece of ${name} that happens to hold the secret stays readable`, async () => {
+      const run = nested(TOKEN, more);
+      // A public value equal to a whole secret is masked by the value rules, so read a piece past it.
+      const body = {
+        Resources: { R: parameter(value), W: parameter(In) },
+        Outputs: { O: { Value: value } },
+      };
+      await run.deploy(body);
+      expect(run.child.sent.get('R')!['Value']).toBe('prod');
+      expect(run.child.state().resources['R']!.properties['Value']).toBe('prod');
+      expect(run.child.state().outputs['O']).toBe('prod');
+      await scrubNested(run, body);
+      expect(run.child.state().resources['R']!.properties['Value']).toBe('prod');
+    });
+  }
+
+  it('a public attribute without the secret stays readable where it equals a piece', async () => {
+    const run = nested(TOKEN, {}, [['P'], ['R']]);
+    await run.deploy({
+      Resources: { P: parameter('x-LKJHGFDSAM'), R: parameter(split(attr('P'), 1)) },
+    });
+    expect(run.child.state().resources['R']!.properties['Value']).toBe('LKJHGFDSAM');
+  });
+
+  it('pieces of a NoEcho value the parent passes are masked, and an unchanged redeploy sends nothing', async () => {
+    const run = nested({ Ref: 'Np' });
+    const body = {
+      Resources: { R: parameter(split(In)) },
+      Outputs: { O: { Value: split(In) } },
+    };
+    await run.deploy(body);
+    expect(run.child.sent.get('R')!['Value']).toBe('NNBBVVCCXX');
+    expect(run.child.state().resources['R']!.properties['Value']).toBe('***');
+    expect(run.child.state().outputs['O']).toBe('***');
+    await run.deploy(body);
+    expect(run.child.ops).toEqual([]);
+    expect(leaks(run.child, ['NNBBVVCCXX'], undefined)).toEqual([]);
   });
 
   it('a split that leaves the secret whole keeps the reference', async () => {

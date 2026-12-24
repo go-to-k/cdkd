@@ -62,7 +62,6 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { lookupResourceRecord } from './refs.js';
 import {
   noteAttributeSecrecy,
-  pushRedactedAttributeRead,
   recordCredentialAttributeRead,
   recordSecretNamedRead,
   sourceKeyOf,
@@ -73,6 +72,7 @@ import {
   noteFreshSecretEcho,
   settleLiveSecretEcho,
 } from './getatt/secret-echo.js';
+import { pushUnresolvedRead, referenceTokensIn } from './getatt/unresolved-reads.js';
 import { reresolveRecordedReferences } from './getatt/reresolve.js';
 import { assembleFlatObjectAttribute } from './getatt/flat-object-attributes.js';
 import { liveWritableAttribute } from './getatt/writable-live.js';
@@ -453,11 +453,11 @@ async function servedFromRecord(
     sourceKey
   );
   if (leavesRepeatedReference(served, context)) {
-    pushRedactedAttributeRead(resolver, context, {
+    pushUnresolvedRead(resolver, context, {
       kind: 'attribute',
       logicalId,
       key: displayMasked(resolver, attributeName, context),
-      unresolvedReference: true,
+      unresolvedReferences: referenceTokensIn(served),
       display,
     });
   }

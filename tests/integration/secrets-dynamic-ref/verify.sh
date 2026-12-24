@@ -2548,16 +2548,9 @@ if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] || [ "$(echo_live_descriptio
   exit 1
 fi
 echo_assert_state "state.json after the refused rollback"
-echo_deploy "the deploy after the refused rollback" edit
-if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] || [ "$(echo_live_description piece)" != "edited" ]; then
-  echo "FAIL: the deploy after the refused rollback did not restore the reader (issue #9160)" >&2
-  exit 1
-fi
-echo_assert_state "state.json after the deploy that followed the refused rollback"
-aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ECHO_HEALTHY}" --quiet
-echo "    OK: the rollback of a piece's reader is refused, and the next deploy restores it (#9160)"
 
-# Every object version this phase wrote: state.json, the journal, the events.
+# Every object version this phase wrote: state.json, the journal, the events. Before the next deploy,
+# which deletes the journal and its versions when it succeeds.
 ECHO_SCANNED=0
 ECHO_SCANNED_KEYS=""
 while read -r echo_key echo_version; do
@@ -2577,6 +2570,15 @@ for echo_wanted in state.json rollback-journal.json deployments/; do
   fi
 done
 echo "    OK: none of the ${ECHO_SCANNED} object versions this phase wrote holds the secret (#9160)"
+
+echo_deploy "the deploy after the refused rollback" edit
+if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] || [ "$(echo_live_description piece)" != "edited" ]; then
+  echo "FAIL: the deploy after the refused rollback did not restore the reader (issue #9160)" >&2
+  exit 1
+fi
+echo_assert_state "state.json after the deploy that followed the refused rollback"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ECHO_HEALTHY}" --quiet
+echo "    OK: the rollback of a piece's reader is refused, and the next deploy restores it (#9160)"
 
 # A record an older cdkd wrote: scrub finds and repairs it.
 echo_seed

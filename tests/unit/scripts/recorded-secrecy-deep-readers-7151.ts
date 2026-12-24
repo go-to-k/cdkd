@@ -635,7 +635,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   },
   "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#leavesRepeatedReference#valueMentionsDynamicReference(served)": {
     count: 1,
-    why: "go-to-k/cdkd#9160: a hit refuses the resource, so the reference text is never sent as a value",
+    why: "go-to-k/cdkd#9160: a hit refuses the resource unless an enclosing Fn::Sub or Fn::Join resolves the reference, so its text is never sent as a value",
   },
   "src/deployment/deploy-engine/update/repeated-secret-repair.ts#storedFormOf#isMaskLeaf(stored)": {
     count: 1,
