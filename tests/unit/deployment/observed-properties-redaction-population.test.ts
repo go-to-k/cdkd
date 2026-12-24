@@ -160,6 +160,13 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'journaled record before a failed delete-first replacement re-creates the old resource ' +
       '(go-to-k/cdkd#6958), as the reverse replacement does.',
   },
+  'src/deployment/rollback-executor/prior-baseline.ts': {
+    sites: 1,
+    why:
+      "`withPriorSnapshot` (go-to-k/cdkd#9067): an older journal segment's snapshot, in state " +
+      'form and without the keys that may repeat a secret, on an in-memory copy. With a mask in ' +
+      'it the copy is only compared, never stored.',
+  },
   'src/deployment/rollback-executor/replay-observed-refresh.ts': {
     sites: 4,
     why:
@@ -294,8 +301,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(38);
-    expect(Object.keys(EXPECTED)).toHaveLength(27);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(39);
+    expect(Object.keys(EXPECTED)).toHaveLength(28);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

@@ -64,6 +64,8 @@ interface Cell {
   live: Bag;
   stored: Bag | undefined;
   drift: string[];
+  /** The rollback names what is not back. */
+  warns?: true;
   siblings?: Record<string, ResourceState>;
   extra?: Partial<ResourceState>;
   forwardExtra?: Partial<ResourceState>;
@@ -92,8 +94,10 @@ const CELLS: Record<string, Cell> = {
     snapshot: { Tags: tags('old'), Cfg: 'default' },
     forward: { Tags: tags('old'), Cfg: 'forward' },
     live: { Tags: tags('old'), Cfg: 'other-default' },
-    stored: { Tags: tags('old'), Cfg: 'other-default' },
-    drift: [],
+    // The value from before that deploy is gone (go-to-k/cdkd#9067).
+    stored: { Tags: tags('old'), Cfg: 'default' },
+    drift: ['Cfg'],
+    warns: true,
   },
   'not sent and declared': {
     declared: group(7),
@@ -458,7 +462,7 @@ describe.each(['completed', 'failed'] as const)('the revert of a %s update', (ar
     // An update AWS is still applying is polled first, as before.
     const polled = cell.forwardExtra?.unsettledProperties !== undefined;
     expect(provider.readCurrentState.mock.calls.length).toBeLessThanOrEqual(polled ? 3 : 1);
-    expect(vi.mocked(logger.warn!)).toHaveBeenCalledTimes(polled ? 1 : 0);
+    expect(vi.mocked(logger.warn!)).toHaveBeenCalledTimes(polled || cell.warns ? 1 : 0);
   });
 
   it('keeps the earlier value without waiting for AWS too', async () => {

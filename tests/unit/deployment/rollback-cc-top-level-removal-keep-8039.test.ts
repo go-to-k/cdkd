@@ -130,6 +130,12 @@ interface ArmRun {
   record: ResourceState | undefined;
 }
 
+/** Reads made before the revert was sent. One after it looks for what the failed deploy left (go-to-k/cdkd#9067). */
+const readsBeforeUpdate = (run: { readCurrentState: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> }): number => {
+  const sent = run.update.mock.invocationCallOrder[0] ?? Infinity;
+  return run.readCurrentState.mock.invocationCallOrder.filter((order) => order < sent).length;
+};
+
 async function runArm(
   arm: 'revert' | 'revert-failed',
   {
@@ -569,7 +575,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
         attempted: { ...base, [property]: [SG_FORWARD] },
         live: async () => ({ ...base, [property]: [SG_LIVE] }),
       });
-      expect(run.readCurrentState).not.toHaveBeenCalled();
+      expect(readsBeforeUpdate(run)).toBe(0);
       expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
       expect(warned(run)).toContain(`AWS may keep the ${property}`);
     });
@@ -602,7 +608,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
         attempted: { ...base, [property]: [ref] },
         live: async () => ({ ...base, [property]: [SG_LIVE] }),
       });
-      expect(run.readCurrentState).not.toHaveBeenCalled();
+      expect(readsBeforeUpdate(run)).toBe(0);
       expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
       expect(warned(run)).toContain(`AWS may keep the ${property}`);
       expect(warned(run)).not.toContain(SG_LIVE);
@@ -630,7 +636,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
         attempted: { ...base, [property]: [SG_FORWARD] },
         live: async () => ({ ...base }),
       });
-      expect(run.readCurrentState).toHaveBeenCalledTimes(1);
+      expect(readsBeforeUpdate(run)).toBe(1);
       expect(Object.hasOwn(run.update.mock.calls[0]![3], property)).toBe(false);
       expect(Object.hasOwn(run.record?.properties ?? {}, property)).toBe(false);
       expect(warned(run)).not.toContain(property);

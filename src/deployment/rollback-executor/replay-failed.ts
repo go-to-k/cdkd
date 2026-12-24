@@ -73,6 +73,7 @@ import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.j
 import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
 import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-removal-keep.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
+import { putBackAfter } from './replay-put-back.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -789,6 +790,22 @@ export async function replayFailedOperationsUnbound(
                     capture: ctx.captureObservedState,
                     otherStacks: ctx.otherStacks,
                     publicTokens: new Set([ctx.region, stackName]),
+                    ...putBackAfter(revertFailedResult, {
+                      provider,
+                      op,
+                      physicalId: current.physicalId,
+                      forwardProps: attemptedProps,
+                      applied: false,
+                      restored: prev,
+                      current,
+                      maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
+                      shared: {},
+                      ctx,
+                      isInterrupted: options.isInterrupted,
+                      secrets,
+                      mask,
+                      inScope: inOriginalPrefix,
+                    }),
                   }
                 ),
                 op.logicalId,

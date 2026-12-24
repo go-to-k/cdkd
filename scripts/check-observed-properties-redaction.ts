@@ -201,6 +201,14 @@ export const EXEMPTIONS: readonly Exemption[] = [
       '`withRefreshedObservedBaseline`',
   },
   {
+    file: 'src/deployment/rollback-executor/prior-baseline.ts',
+    fn: 'withPriorSnapshot',
+    count: 1,
+    reason:
+      'an in-memory copy with an older journal segment\'s snapshot, already in state form and without the ' +
+      'keys that may repeat a secret (go-to-k/cdkd#9067)',
+  },
+  {
     file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
     fn: 'withRefreshedObservedBaseline',
     count: 1,
@@ -267,6 +275,15 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     reason:
       'the deploy-start refresh of a record with no baseline (a missed capture), and an in-place update\'s ' +
       'keys it left unchanged (proven by the earlier baseline)',
+  },
+  {
+    file: 'src/deployment/rollback-executor/prior-baseline.ts',
+    fn: 'withPriorSnapshot',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason:
+      'an in-memory copy with an older journal segment\'s snapshot, already in state form and without the ' +
+      'keys that may repeat a secret (go-to-k/cdkd#9067)',
   },
   {
     file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',

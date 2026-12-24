@@ -1,0 +1,5 @@
+{
+  "scenarios": [
+    "rollback-restore-undeclared-setting"
+  ]
+}
