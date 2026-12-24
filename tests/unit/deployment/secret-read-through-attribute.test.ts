@@ -179,7 +179,10 @@ function engine(levels: string[][]): Engine {
     getAttribute: async (physicalId: string, _type: string, attribute: string) =>
       live.get(physicalId)?.[attribute],
     readCurrentState: async (physicalId: string) => structuredClone(live.get(physicalId)),
-    import: async () => ({ physicalId: 'p', attributes: {} }),
+    import: async (input: { knownPhysicalId?: string }) => ({
+      physicalId: input.knownPhysicalId ?? 'p',
+      attributes: structuredClone(live.get(input.knownPhysicalId ?? '') ?? {}),
+    }),
   };
   const backend = {
     getState: async () => ({ state, etag: state === null ? undefined : 'e' }),
@@ -361,6 +364,12 @@ describe('a producer that moves', () => {
 });
 
 for (const [name, producer] of Object.entries(PRODUCERS)) {
+  // cdkd cannot tell whether a reader holds a `NoEcho` value it recorded as the mask, so it reads
+  // the producer back from AWS and sends the reader that value again.
+  const resent = (ids: string[]): string[] =>
+    name.startsWith('noEcho')
+      ? [...Object.keys(READERS).map((n) => `R${n}`), 'Chain'].map((id) => `update ${id}`).sort()
+      : ids;
   describe(`a producer that holds ${name}`, () => {
     it('no reader stores, publishes or prints it, and an unchanged redeploy sends nothing', async () => {
       const e = engine(LEVELS);
@@ -382,7 +391,8 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       const before = JSON.stringify(e.state().resources);
       e.ops.length = 0;
       const second = await e.deploy(template);
-      expect(e.ops).toEqual([]);
+      expect([...e.ops].sort()).toEqual(resent([]));
+      expect(e.sent.get('Rwhole')!['Value']).toBe(p);
       expect(leaks(e, producer.never, second)).toEqual([]);
       const after = e.state().resources;
       for (const [id, record] of Object.entries(JSON.parse(before) as typeof after)) {
@@ -419,7 +429,7 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       e.written.length = 0;
       H.lines.length = 0;
       const result = await e.deploy(template);
-      expect(e.ops).toEqual([]);
+      expect([...e.ops].sort()).toEqual(resent([]));
       expect(leaks({ ...e, written: [e.written.at(-1) ?? 'none'] }, producer.never, result)).toEqual([]);
       const after = e.state();
       for (const id of Object.keys(after.resources)) {
@@ -430,7 +440,7 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       expect(after.outputs).toEqual(repairedForm.outputs);
       e.ops.length = 0;
       await e.deploy(template);
-      expect(e.ops).toEqual([]);
+      expect([...e.ops].sort()).toEqual(resent([]));
     });
 
     it('cdkd scrub repairs such a record', async () => {
@@ -506,7 +516,7 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       const edited = structuredClone(template);
       edited.Resources['Chain']!.Properties!['Description'] = 'new';
       const result = await e.deploy(edited);
-      expect(e.ops).toEqual(['update Chain']);
+      expect([...e.ops].sort()).toEqual(resent(['update Chain']));
       expect(e.sent.get('Chain')!['Value']).toBe(p);
       expect(leaks(e, producer.never, result)).toEqual([]);
     });

@@ -38,10 +38,6 @@ interface EchoRead {
   /** Text derived from a secret; a read of whole references adds none. */
   readonly derived: Set<string>;
   masked: boolean;
-  /** Re-evaluated from an unchanged record. */
-  recorded: boolean;
-  /** A value this run made. */
-  fresh: boolean;
 }
 
 /** Calls that read an attribute repeating a secret its producer received. */
@@ -64,16 +60,13 @@ function addEcho(table: Map<object, EchoRead>, node: object, read: EchoRead): vo
   }
   known.direct ||= read.direct;
   known.masked ||= read.masked;
-  known.recorded ||= read.recorded;
-  known.fresh ||= read.fresh;
   for (const text of read.derived) known.derived.add(text);
 }
 
 /** `derived` undefined: the attribute holds only whole references, which the pairs place. */
 export function noteSecretEcho(
   secrets: RecordedSecretValues,
-  derived: readonly string[] | undefined,
-  origin: 'recorded' | 'fresh'
+  derived: readonly string[] | undefined
 ): void {
   const nodes = path.getStore() ?? [];
   nodes.forEach((node, i) => {
@@ -81,23 +74,8 @@ export function noteSecretEcho(
       direct: i === nodes.length - 1,
       derived: new Set(derived ?? []),
       masked: derived !== undefined,
-      recorded: origin === 'recorded',
-      fresh: origin === 'fresh',
     });
   });
-}
-
-/** A `NoEcho` attribute of a producer this run wrote: placed elsewhere, but it is a new value. */
-export function noteFreshAttributeRead(secrets: RecordedSecretValues): void {
-  for (const node of path.getStore() ?? []) {
-    addEcho(echoTableOf(secrets), node, {
-      direct: false,
-      derived: new Set(),
-      masked: false,
-      recorded: false,
-      fresh: true,
-    });
-  }
 }
 
 export function secretEchoOf(secrets: RecordedSecretValues, node: object): EchoRead | undefined {

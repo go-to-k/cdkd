@@ -38,8 +38,7 @@ import {
 } from '../../secret-redaction/repeated-property.js';
 import { valueMentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
-import { canonicalJson, readsNoEchoSource } from '../../secret-redaction/noecho-leaves.js';
-import { declaresNoEcho } from '../../noecho-declared.js';
+import { canonicalJson } from '../../secret-redaction/noecho-leaves.js';
 
 function scalarLeaves(value: unknown): string[] {
   if (typeof value === 'number' || typeof value === 'boolean') return [String(value)];
@@ -85,8 +84,7 @@ function carryStoredForm(
   from: RecordedSecretValues,
   to: RecordedSecretValues,
   context: ResolverContext,
-  sourceKey: string | undefined,
-  origin: 'recorded' | 'fresh'
+  sourceKey: string | undefined
 ): void {
   const hiddenText = derivedTextIn(value, stored);
   const derived = hiddenText ?? [];
@@ -117,7 +115,7 @@ function carryStoredForm(
   if (!masked && !whole) return;
   const text = derived.filter((leaf) => leaf !== '');
   hideFromLines(resolver, text, to, context);
-  noteSecretEcho(to, masked ? text : undefined, origin);
+  noteSecretEcho(to, masked ? text : undefined);
 }
 
 /**
@@ -152,7 +150,7 @@ export function noteFreshSecretEcho(
     ? storedForm(value, source.value, producer)
     : redactForState(value, { provenance: 'value-scan', secrets: producer });
   if (holdsProducerName(value, stored, producer, record)) return;
-  carryStoredForm(resolver, value, stored, producer, bag, context, sourceKey, 'fresh');
+  carryStoredForm(resolver, value, stored, producer, bag, context, sourceKey);
 }
 
 function storedForm(value: unknown, source: unknown, secrets: RecordedSecretValues): unknown {
@@ -189,16 +187,6 @@ function declaresNoEchoAttribute(resource: ResourceState, attributeName: string)
   return Array.isArray(names) && names.includes(attributeName);
 }
 
-function noEchoNamesOf(context: ResolverContext): ReadonlySet<string> {
-  const declared = context.template?.Parameters;
-  if (declared === null || typeof declared !== 'object') return new Set();
-  return new Set(
-    Object.entries(declared).flatMap(([name, definition]) =>
-      declaresNoEcho(definition) ? [name] : []
-    )
-  );
-}
-
 /**
  * A record that holds the mask or a reference where the producer repeats a property: evaluate that
  * property's own expression again. `undefined` leaves the value to the caller's refusals.
@@ -218,7 +206,9 @@ export async function evaluateRecordedSecretEcho(
   if (
     isCustomResourceType(resource.resourceType) ||
     resource.resourceType === NESTED_STACK_RESOURCE_TYPE ||
-    isCreateOnlyCredentialAttribute(resource.resourceType, attributeName)
+    isCreateOnlyCredentialAttribute(resource.resourceType, attributeName) ||
+    // Served from a readback of AWS or refused, never from today's parameter value.
+    declaresNoEchoAttribute(resource, attributeName)
   ) {
     return undefined;
   }
@@ -240,18 +230,6 @@ export async function evaluateRecordedSecretEcho(
   if (context.skipDynamicReferences) return undefined;
   // Only `cdkd scrub` reads records an older cdkd wrote before anything repaired them.
   if (!hidden && context.bestEffort !== true) return undefined;
-  const noEcho = declaresNoEchoAttribute(resource, attributeName);
-  if (
-    noEcho &&
-    !readsNoEchoSource(source.value, {
-      parameters: noEchoNamesOf(context),
-      attributeIsNoEcho: (id, attribute) =>
-        Object.hasOwn(context.resources, id) &&
-        declaresNoEchoAttribute(context.resources[id]!, attribute),
-    })
-  ) {
-    return undefined;
-  }
   if (!hidden && canonicalJson(recorded) === canonicalJson(source.value)) return undefined;
 
   const reads: NonNullable<ResolverContext['redactedAttributeReads']> = [];
@@ -270,8 +248,7 @@ export async function evaluateRecordedSecretEcho(
     return undefined;
   }
   if (reads.length > 0 || value === undefined) return undefined;
-  // A `NoEcho` value is masked by position whatever its length, so the scan does not decide it.
-  const stored = noEcho ? recorded : storedForm(value, source.value, own);
+  const stored = storedForm(value, source.value, own);
   if (canonicalJson(scalarLeaves(stored)) !== canonicalJson(scalarLeaves(recorded))) {
     if (hidden || canonicalJson(scalarLeaves(value)) !== canonicalJson(scalarLeaves(recorded))) {
       return undefined;
@@ -280,7 +257,7 @@ export async function evaluateRecordedSecretEcho(
   if (hidden && !(await stillHeldByProducer(value, stored, attributeName, resource))) {
     return undefined;
   }
-  carryStoredForm(resolver, value, stored, own, bag, context, sourceKey, 'recorded');
+  carryStoredForm(resolver, value, stored, own, bag, context, sourceKey);
   return { value: hidden ? value : recorded };
 }
 
