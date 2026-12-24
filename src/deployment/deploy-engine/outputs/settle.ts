@@ -38,7 +38,7 @@ export function settleOutputsMerge(
   maskingDeps: MaskingDeps,
   logger: Pick<Logger, 'warn'>,
   mergeIn: NoChangeOutputsMerge | undefined,
-  persisted: Record<string, unknown>,
+  persistedOutputs: Record<string, unknown>,
   resolved: Record<string, unknown>
 ): {
   merge: NoChangeOutputsMerge | undefined;
@@ -54,7 +54,7 @@ export function settleOutputsMerge(
     }
     if (
       merge.carriedKeys.length > 0 &&
-      !bagHoldsSecretExpression(persisted) &&
+      !bagHoldsSecretExpression(persistedOutputs) &&
       bagHoldsSecretExpression(redactOutputs(maskingDeps, merge.outputs))
     ) {
       merge = { kind: 'kept', reason: 'mixed-generation' };
@@ -67,7 +67,7 @@ export function settleOutputsMerge(
   return {
     merge,
     outputsToPersist:
-      merge === undefined ? resolved : merge.kind === 'merged' ? merge.outputs : persisted,
+      merge === undefined ? resolved : merge.kind === 'merged' ? merge.outputs : persistedOutputs,
     exportNamesToPersist:
       merge === undefined
         ? run.resolvedExportNames
