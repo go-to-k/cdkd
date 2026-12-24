@@ -372,6 +372,47 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       expect(leaks(e, producer.never, result)).toEqual([]);
     });
 
+    it('a record an older cdkd wrote in the clear is repaired without an update', async () => {
+      const e = engine(LEVELS);
+      const template = templateFor(producer.value);
+      await e.deploy(template);
+      const repairedForm = structuredClone(e.state());
+      const sent = Object.fromEntries([...e.sent].map(([id, props]) => [id, structuredClone(props)]));
+      e.mutate((state) => {
+        for (const [id, record] of Object.entries(state.resources)) {
+          if (id === 'P' || id === 'Public') continue;
+          const raw = record as unknown as Record<string, unknown>;
+          raw['properties'] = structuredClone(sent[id]);
+          raw['attributes'] = structuredClone(sent[id]);
+          raw['observedProperties'] = structuredClone(sent[id]);
+          for (const key of Object.keys(raw)) {
+            if (/^masked|^derivedSecret|^noEcho|^referenceProvenance/.test(key)) delete raw[key];
+          }
+        }
+        for (const name of Object.keys(state.outputs)) {
+          const reader = sent[`R${name.replace(/^O|^export-/, '')}`];
+          if (reader !== undefined) (state.outputs as Record<string, unknown>)[name] = reader['Value'];
+        }
+      });
+      expect(JSON.stringify(e.state())).toContain(String(sent['Rwhole']!['Value']));
+      e.ops.length = 0;
+      e.written.length = 0;
+      H.lines.length = 0;
+      const result = await e.deploy(template);
+      expect(e.ops).toEqual([]);
+      expect(leaks({ ...e, written: [e.written.at(-1) ?? 'none'] }, producer.never, result)).toEqual([]);
+      const after = e.state();
+      for (const id of Object.keys(after.resources)) {
+        for (const field of ['properties', 'attributes', 'observedProperties'] as const) {
+          expect(after.resources[id]![field], `${id}.${field}`).toEqual(repairedForm.resources[id]![field]);
+        }
+      }
+      expect(after.outputs).toEqual(repairedForm.outputs);
+      e.ops.length = 0;
+      await e.deploy(template);
+      expect(e.ops).toEqual([]);
+    });
+
     it('the end of a chain is sent the real value while the middle stays unchanged', async () => {
       const e = engine(LEVELS);
       const template = templateFor(producer.value);

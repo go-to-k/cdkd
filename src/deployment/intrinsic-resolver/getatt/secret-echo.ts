@@ -32,7 +32,10 @@ import {
   passProvenanceFor,
   recordReferenceProvenanceEntry,
 } from '../../secret-redaction/reference-provenance.js';
-import { propertyNamedBy } from '../../secret-redaction/repeated-property.js';
+import {
+  builtFromDynamicReference,
+  propertyNamedBy,
+} from '../../secret-redaction/repeated-property.js';
 import { valueMentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
 import { canonicalJson, readsNoEchoSource } from '../../secret-redaction/noecho-leaves.js';
@@ -55,6 +58,20 @@ function derivedTextIn(value: unknown, stored: unknown): string[] | undefined {
     if (inner !== undefined) found = [...(found ?? []), ...inner];
   }
   return found;
+}
+
+function hideFromLines(
+  resolver: IntrinsicFunctionResolver,
+  text: readonly string[],
+  bag: RecordedSecretValues,
+  context: ResolverContext
+): void {
+  const printing = context.secretNameSink ?? context.printingSecrets ?? bag;
+  for (const leaf of text) {
+    recordLogOnlyValue(printing, leaf);
+    // The needle scan has a length floor; the twin of a whole value has none.
+    rememberLogTwin(resolver, context, leaf, SECRET_MASK);
+  }
 }
 
 /**
@@ -99,12 +116,7 @@ function carryStoredForm(
   }
   if (!masked && !whole) return;
   const text = derived.filter((leaf) => leaf !== '');
-  const printing = context.secretNameSink ?? context.printingSecrets ?? to;
-  for (const leaf of text) {
-    recordLogOnlyValue(printing, leaf);
-    // The needle scan has a length floor; the twin of a whole value has none.
-    rememberLogTwin(resolver, context, leaf, SECRET_MASK);
-  }
+  hideFromLines(resolver, text, to, context);
   noteSecretEcho(to, masked ? text : undefined, origin);
 }
 
@@ -201,12 +213,8 @@ export async function evaluateRecordedSecretEcho(
   sourceKey: string | undefined
 ): Promise<{ value: unknown } | undefined> {
   const bag = context.recordedSecretValues;
-  if (bag === undefined || context.skipDynamicReferences || context.provenanceCapture) {
-    return undefined;
-  }
+  if (bag === undefined || context.provenanceCapture) return undefined;
   const hidden = carriesSecretMask(recorded) || valueMentionsDynamicReference(recorded);
-  // Only `cdkd scrub` reads records an older cdkd wrote before anything repaired them.
-  if (!hidden && context.bestEffort !== true) return undefined;
   if (
     isCustomResourceType(resource.resourceType) ||
     resource.resourceType === NESTED_STACK_RESOURCE_TYPE ||
@@ -220,6 +228,18 @@ export async function evaluateRecordedSecretEcho(
   if (producer?.Type !== resource.resourceType) return undefined;
   const source = propertyNamedBy(producer.Properties, attributeName);
   if (source === undefined) return undefined;
+  // An older cdkd recorded this in the clear: keep it out of the lines until a deploy repairs it.
+  if (
+    !hidden &&
+    builtFromDynamicReference(source.value, (id) =>
+      Object.hasOwn(template!, id) ? template![id]?.Properties : undefined
+    )
+  ) {
+    hideFromLines(resolver, scalarLeaves(recorded), bag, context);
+  }
+  if (context.skipDynamicReferences) return undefined;
+  // Only `cdkd scrub` reads records an older cdkd wrote before anything repaired them.
+  if (!hidden && context.bestEffort !== true) return undefined;
   const noEcho = declaresNoEchoAttribute(resource, attributeName);
   if (
     noEcho &&

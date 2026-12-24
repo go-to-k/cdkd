@@ -72,6 +72,7 @@ import {
   readsProducerReplacedThisRun,
 } from './helpers.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
+import { markRepairedRecord, repairRepeatedSecretReads } from './repeated-secret-repair.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
 export async function compareWithRecord(
@@ -236,6 +237,15 @@ export async function compareWithRecord(
       }
     }
   }
+  const repeatedRepairs = repairRepeatedSecretReads({
+    record: currentResource,
+    bags: new Set(repairable),
+    templateProps: desiredProps,
+    resolvedProps,
+    desired: desiredForSkipCheck,
+    secrets: updateSecrets,
+    repairKey,
+  });
   const literalRewrites = secretRerenderPairs(updateSecrets);
   if (literalRewrites.length > 0) {
     for (const bag of new Set(repairable)) {
@@ -452,6 +462,7 @@ export async function compareWithRecord(
     movedMasked.size === 0 &&
     rewrittenPaths.size === 0 &&
     keyOrderFreeJson(desiredForSkipCheckAsWritten) === keyOrderFreeJson(currentPropsAsWritten);
+  if (recordMatchesDesired && repeatedRepairs.size > 0) markRepairedRecord(currentResource);
   const unsettledNames = unsettledPropertiesOf(currentResource);
   const movedAsWritten = (key: string): boolean =>
     movedMasked.has(key) ||
