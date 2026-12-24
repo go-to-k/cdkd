@@ -185,6 +185,11 @@ It runs the same per-stack steps as `cdkd destroy`. The data guards, the
 the exit codes are therefore the same, and
 [cdkd destroy](cli-destroy.md) documents them.
 
+Named stacks are destroyed consumers first: a stack whose record imports an
+export of another named stack through `Fn::ImportValue` goes before it,
+whatever order you typed. A consumer you do not name still blocks its
+producer's destroy.
+
 | Flag | Default | Description |
 | --- | --- | --- |
 | `[stacks...]` | — | Stack names to destroy. Required. |

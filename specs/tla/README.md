@@ -63,6 +63,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `unread-removal/CdkdUnreadRemoval.tla` | Removing a readable switch together with its write-only settings on Cloud Control (a Cloud WAN attachment's NAT gateway, a Cognito pool's MFA) across failed updates and their retries or reverts | #9041 (fixed: the removal turns off what this stack recorded, or sent while AWS showed it off, and nothing else) |
 | `lattice-target-drain/CdkdLatticeDrain.tla` | A VPC Lattice target taken off and declared again by Cloud Control updates while AWS drains it | #9083 (fixed: cdkd judges the targets by their states and registers a wanted one AWS does not hold) |
 | `ledger-entry/CdkdLedgerEntry.tla` | One logical id's create-token ledger entry through creates, replacements, dropped templates, rollbacks and destroys | #9145 (fixed: an entry goes once AWS holds nothing its token made, and a destroy looks an undeclared one up) |
+| `state-destroy-order/CdkdStateDestroyOrder.tla` | `cdkd state destroy` over named stacks linked by `Fn::ImportValue`, typed in any order, and the active-import refusal that ends the run | #9137 (fixed: the named stacks are destroyed consumers first) |
 | `create-interval/CdkdCreateInterval.tla` | Creates of a type AWS accepts once per minute per account and Region (`AWS::HealthLake::FHIRDatastore`), sent by one process, with a handler that reaches the service late, and beside another process | #9027 (fixed: the sends of one process are spaced; a create that failed is still never re-sent) |
 
 ## Running
@@ -375,6 +376,9 @@ the model changed so that an invariant that held on main no longer does.
 | `unread-removal/U-prefix` | `Evidence = "previous"`: the step asks the previous side alone, which after a failed update is AWS's read-back | RecordedTurnsOff | **violated: #9041**, pre-fix witness |
 | `unread-removal/U-prefix-marks` | `Evidence = "marks"`: any key a failed update left unsettled counts as this stack's | LeavesUnowned | **violated**: turns off a feature that was on before the update |
 | `lattice-target-drain/D-prefix-delete` | as D with `WaitDrain = FALSE`: the delete is sent while a target drains (main before #9083) | NoStuckDelete | **violated: #9083**, pre-fix witness |
+| `state-destroy-order/S` | `ConsumersFirst = TRUE` (main), a chain c→b→a, all three named in any order | TypeOK, AllNamedDestroyed, NoImportedProducerDestroyed | holds (CI) — #9137 fixed |
+| `state-destroy-order/U` | as S, with a consumer that is not named | TypeOK, AllNamedDestroyed, NoImportedProducerDestroyed | holds (CI): the unnamed consumer still blocks its producer |
+| `state-destroy-order/S-prefix` | `ConsumersFirst = FALSE`: the typed order (main before #9137) | AllNamedDestroyed | **violated: #9137**, pre-fix witness |
 | `lattice-target-drain/D` | `SettleBy = "states"`, `WaitDrain = TRUE` (main), 4 updates that take one target off or declare it again, then a delete; a drain ends at any moment | TypeOK, AppliedIsTrue, NoFalseNoop, NoStuckDelete | holds (CI) — #9083 fixed |
 | `lattice-target-drain/D-prefix` | `SettleBy = "list"`: the Cloud Control list alone decides (main before #9083) | AppliedIsTrue | **violated: #9083**, a target declared again is reported applied and never registered |
 | `lattice-target-drain/D-prefix-noop` | as D-prefix | NoFalseNoop | **violated: #9083**, a target taken off is reported not applied |

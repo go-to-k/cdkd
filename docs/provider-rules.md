@@ -1723,9 +1723,13 @@ beside an unchanged `Policy`). `onlyWhileMemberDeclared`
 refuses only while a sibling object declares a member (Lambda `Runtime`
 beside `Code.ZipFile`, #8673), and `onlyWhileRecordedMember` only while the
 recorded value holds a member value (an on-demand Kinesis stream's
-`StreamModeDetails`, #8876); any other row whose outcome depends on a
-sibling's VALUE (a policy type, a destination kind) is not recorded and
-stays in the baseline.
+`StreamModeDetails`, #8876). `onlyWhileSiblingValue` refuses only while a
+sibling ends the update with one of the listed values (a policy type, a
+destination kind), and `unlessSiblingChanges` refuses unless a listed sibling
+changes in the same update; with `liftNeedsUnchanged`, a change to that other
+sibling keeps the refusal, because AWS needs the removed value for it. A row
+whose outcome none of these conditions can express is not recorded and stays
+in the baseline.
 A `refuse-cc-cannot` row is refused the same way where CloudFormation applies
 the removal but Cloud Control cannot (its handler sends nothing AWS acts on);
 `refusedWhenEmptied` also refuses an emptied list (CodeBuild Fleet `Tags`,

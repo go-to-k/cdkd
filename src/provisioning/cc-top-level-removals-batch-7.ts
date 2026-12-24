@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_16, RESET_16, refused16 } from './cc-top-level-removals-batch-16.js';
 import { RESET_15 } from './cc-top-level-removals-batch-15.js';
 import { RESET_8874 } from './cc-lifted-removal-rows.js';
 import { KEPT_14, RESET_14, kept8876, refused14 } from './cc-top-level-removals-batch-14.js';
@@ -184,6 +185,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::CustomerProfiles::ObjectType',
     {
+      TemplateId: refused16(
+        'an object type needs a template or its own fields and keys ("Missing fields")',
+        'keep TemplateId, or declare Fields and Keys in the same deploy',
+        { onlyWhileUndeclared: ['Fields', 'Keys'] }
+      ),
       Fields: refused14(
         'the keys of an object type refer to its fields ("Missing fields")',
         'keep Fields in the template',
@@ -231,6 +237,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::EMRServerless::Application',
     {
+      IdentityCenterConfiguration: KEPT_16,
       AutoStartConfiguration: KEPT_14,
       ImageConfiguration: kept8876(
         'Cloud Control would clear a custom image that CloudFormation keeps'
@@ -438,15 +445,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
       CustomerMetadataProperties: RESET,
     },
   ],
-  [
-    'AWS::Wisdom::KnowledgeBase',
-    {
-      Tags: RESET,
-    },
-  ],
+  ['AWS::Wisdom::KnowledgeBase', { RenderingConfiguration: RESET_16, Tags: RESET }],
   [
     'AWS::Wisdom::MessageTemplate',
-    { DefaultAttributes: KEPT, Description: KEPT, Language: KEPT, Tags: RESET },
+    {
+      GroupingConfiguration: KEPT_16,
+      DefaultAttributes: KEPT,
+      Description: KEPT,
+      Language: KEPT,
+      Tags: RESET,
+    },
   ],
   [
     'AWS::Wisdom::QuickResponse',
