@@ -10,6 +10,8 @@ const SIBLING_TYPE = {
   SecurityGroupEgress: 'AWS::EC2::SecurityGroupEgress',
 } as const;
 type List = (typeof LISTS)[number];
+// The registry schema's top-level keys holding a write-only member (SourceSecurityGroupName).
+const WRITE_ONLY: ReadonlySet<string> = new Set(['SecurityGroupIngress']);
 
 const rule = (port: number, description?: string): Record<string, unknown> => ({
   IpProtocol: 'tcp',
@@ -41,7 +43,11 @@ function run(
   siblingLists: readonly List[],
   target: Record<string, unknown>,
   groupName: string | undefined,
-  extra: { previous?: Record<string, unknown>; desired?: Record<string, unknown> } = {}
+  extra: {
+    previous?: Record<string, unknown>;
+    desired?: Record<string, unknown>;
+    writeOnly?: ReadonlySet<string> | 'unknown';
+  } = {}
 ): () => void {
   const previous: Record<string, unknown> = { ...extra.previous };
   const desired: Record<string, unknown> = { ...extra.desired };
@@ -54,8 +60,9 @@ function run(
   const records = siblingLists.map(
     (key, i) => [`Rule${i}`, { resourceType: SIBLING_TYPE[key], properties: { ...target } }] as const
   );
+  const writeOnly = extra.writeOnly === 'unknown' ? undefined : (extra.writeOnly ?? WRITE_ONLY);
   return () =>
-    refuseCcGroupRevertChangingRules('Sg', GROUP, SG, desired, previous, records, groupName);
+    refuseCcGroupRevertChangingRules('Sg', GROUP, SG, desired, previous, records, groupName, writeOnly);
 }
 
 const subsets = <T>(items: readonly T[]): T[][] =>
@@ -114,6 +121,35 @@ describe("a Cloud Control group's revert refuses only a list it sends that a sam
         desired: { GroupDescription: 'b' },
       })
     ).toThrow('its SecurityGroupIngress would be sent,');
+  });
+
+  it('a list going from absent to empty counts as sent', () => {
+    const records = [
+      ['Rule', { resourceType: SIBLING_TYPE.SecurityGroupEgress, properties: { GroupId: GROUP } }],
+    ] as const;
+    const send = (): void =>
+      refuseCcGroupRevertChangingRules(
+        'Sg', GROUP, SG, { SecurityGroupEgress: [] }, {}, records, undefined, WRITE_ONLY
+      );
+    expect(send).toThrow('its SecurityGroupEgress would be sent,');
+  });
+
+  it('an unknown write-only set counts every present list as sent once anything changes', () => {
+    expect(
+      run(['SecurityGroupIngress'], ['SecurityGroupEgress'], { GroupId: GROUP }, undefined, {
+        writeOnly: 'unknown',
+      })
+    ).toThrow('its SecurityGroupEgress would be sent,');
+  });
+
+  it('a schema that makes egress write-only too sends both lists even on a Tags-only revert', () => {
+    expect(
+      run([], ['SecurityGroupIngress', 'SecurityGroupEgress'], { GroupId: GROUP }, undefined, {
+        previous: { Tags: [{ Key: 'k', Value: 'a' }] },
+        desired: { Tags: [{ Key: 'k', Value: 'b' }] },
+        writeOnly: new Set(['SecurityGroupIngress', 'SecurityGroupEgress']),
+      })
+    ).toThrow('its SecurityGroupIngress and SecurityGroupEgress would be sent,');
   });
 
   it('a standalone rule on ANOTHER group never refuses', () => {

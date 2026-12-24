@@ -4,7 +4,9 @@ import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { sgProtocolKey } from './sg-support.js';
 import { scalarText } from '../../comparable-scalars.js';
 import { sgRevokesHeldBySiblings, sgRulesReadFailure } from './sg-rule-by-id.js';
-import { NESTED_MEMBER_ROWS, siblingsOf } from '../../write-only-travel.js';
+import { isDeepStrictEqual } from 'node:util';
+import { getWriteOnlyKeysKeptWhenOmitted } from '../../write-only-properties.js';
+import { writeOnlyKeysSent } from '../../cloud-control/nested-write-only-keys.js';
 import type { SecurityGroupRule } from '@aws-sdk/client-ec2';
 
 export function sgRuleDiffKey(
@@ -136,7 +138,9 @@ export function refuseCcGroupRevertChangingRules(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   records: Iterable<readonly [string, { resourceType?: unknown; properties?: unknown }]>,
-  groupName?: unknown
+  groupName?: unknown,
+  /** The type's top-level write-only keys; `undefined` (unknown) counts every list as sent. */
+  writeOnly?: ReadonlySet<string>
 ): void {
   // A rule whose target cannot be identified counts as naming this group (fail safe).
   const named = (value: unknown): value is string =>
@@ -164,19 +168,26 @@ export function refuseCcGroupRevertChangingRules(
     }
   }
   if (siblingTypes.size === 0) return;
-  const list = (bag: Record<string, unknown>, key: string): string =>
-    JSON.stringify(Array.isArray(bag[key]) ? bag[key] : []);
-  const keyChanged = (key: string): boolean =>
-    JSON.stringify(properties[key] ?? null) !== JSON.stringify(previousProperties[key] ?? null);
-  // Cloud Control re-sends a list holding write-only members whenever a key it travels with changes.
-  const travel = NESTED_MEMBER_ROWS.find(([type]) => type === resourceType)?.[1];
+  const changedKey = (key: string): boolean =>
+    !isDeepStrictEqual(properties[key], previousProperties[key]);
+  const anyChanged = [
+    ...new Set([...Object.keys(properties), ...Object.keys(previousProperties)]),
+  ].some(changedKey);
+  // Mirrors CloudControlProvider.update: a write-only-carrying key is re-sent unless kept when omitted.
+  const kept =
+    writeOnly === undefined
+      ? undefined
+      : getWriteOnlyKeysKeptWhenOmitted(
+          resourceType,
+          properties,
+          previousProperties,
+          writeOnlyKeysSent(writeOnly, new Set(), properties, previousProperties)
+        );
   const sent = (key: string): boolean => {
-    if (list(properties, key) !== list(previousProperties, key)) return true;
-    const travelsWith = travel?.get(key);
-    return (
-      travelsWith !== undefined &&
-      siblingsOf(travelsWith, key, [properties, previousProperties]).some(keyChanged)
-    );
+    if (changedKey(key)) return true;
+    if (properties[key] === undefined) return false;
+    if (writeOnly === undefined) return anyChanged;
+    return writeOnly.has(key) && kept?.has(key) !== true;
   };
   const changed = (['SecurityGroupIngress', 'SecurityGroupEgress'] as const).filter(
     (key) => siblingTypes.has(CC_RULE_LIST_SIBLING_TYPE[key]) && sent(key)
