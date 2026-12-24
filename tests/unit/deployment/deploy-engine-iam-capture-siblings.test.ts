@@ -174,8 +174,9 @@ describe('DeployEngine - IAM principal observed-capture sibling context', () => 
     const calls = mockProvider.readCurrentState.mock.calls;
     for (let i = calls.length - 1; i >= 0; i--) {
       if (calls[i]![1] !== logicalId) continue;
-      const { afterOwnWrite, previousProperties, ...rest } = (calls[i]![4] ?? {}) as Record<string, unknown>;
+      const { afterOwnWrite, previousProperties, unreadKeys, ...rest } = (calls[i]![4] ?? {}) as Record<string, unknown>;
       expect(afterOwnWrite).toBe(true);
+      expect(unreadKeys).toEqual(new Set());
       // What an in-place update replaced (go-to-k/cdkd#9094).
       expect(previousProperties).toEqual(replaced);
       return Object.keys(rest).length === 0 ? undefined : rest;
@@ -796,7 +797,7 @@ describe('DeployEngine - IAM principal observed-capture sibling context', () => 
     const capture = mockProvider.readCurrentState.mock.calls.find(
       (call) => call[0] === 'phys-Topic'
     );
-    expect(capture?.[4]).toEqual({ afterOwnWrite: true });
+    expect(capture?.[4]).toEqual({ afterOwnWrite: true, unreadKeys: new Set() });
   });
 
   it('passes no capture context for a non-IAM-principal resource (S3 bucket)', async () => {

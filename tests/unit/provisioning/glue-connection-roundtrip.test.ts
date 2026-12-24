@@ -34,13 +34,13 @@ vi.mock('@aws-sdk/client-glue', async () => {
   };
 });
 
-const { debugSpy } = vi.hoisted(() => ({ debugSpy: vi.fn() }));
+const { debugSpy, warnSpy } = vi.hoisted(() => ({ debugSpy: vi.fn(), warnSpy: vi.fn() }));
 
 vi.mock('../../../src/utils/logger.js', () => {
   const childLogger = {
     debug: debugSpy,
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: warnSpy,
     error: vi.fn(),
     child: vi.fn(function (this: unknown) { return this; }),
   };
@@ -489,7 +489,7 @@ describe('GlueConnectionProvider Tags (go-to-k/cdkd#2762)', () => {
     );
   });
 
-  it('keeps the connection NAME out of a failed GetTags debug line (go-to-k/cdkd#2007)', async () => {
+  it('keeps the connection NAME out of a failed GetTags warning (go-to-k/cdkd#2007)', async () => {
     mockSend.mockImplementation((cmd) => {
       if (cmd instanceof GetConnectionCommand) {
         return Promise.resolve({ Connection: { Name: 'secret-derived-conn-name' } });
@@ -509,14 +509,15 @@ describe('GlueConnectionProvider Tags (go-to-k/cdkd#2762)', () => {
       return Promise.resolve({});
     });
     debugSpy.mockClear();
+    warnSpy.mockClear();
     const result = (await provider.readCurrentState(
       'secret-derived-conn-name',
       'L',
       'AWS::Glue::Connection'
     )) as Record<string, unknown>;
-    expect(result['Tags']).toEqual([]);
-    const lines = debugSpy.mock.calls.map((c) => String(c[0]));
-    expect(lines.some((l) => l.includes('GetTags failed for a Glue connection'))).toBe(true);
+    expect(result).not.toHaveProperty('Tags');
+    const lines = [...debugSpy.mock.calls, ...warnSpy.mock.calls].map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('A Glue connection: Tags not read'))).toBe(true);
     expect(lines.some((l) => l.includes('secret-derived-conn-name'))).toBe(false);
     expect(lines.some((l) => l.includes(':connection/'))).toBe(false);
   });

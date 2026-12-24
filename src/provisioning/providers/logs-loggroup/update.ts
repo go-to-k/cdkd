@@ -30,6 +30,7 @@ import { isTruthyCfnBoolean } from '../../data-delete-intent.js';
 import { toCfnInteger, toFiniteNumber } from '../../dynamodb-warm-throughput.js';
 import { renderDisableCommand, UNNAMEABLE_ID_CLAUSE } from '../../replacement-protection-advice.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
+import { applyResourcePolicy } from './resource-policy.js';
 import { isAbsentRetention, assertUsableRetention } from './shared.js';
 
 export async function update(
@@ -313,6 +314,13 @@ export async function applyUpdate(
       }
     }
   }
+
+  await applyResourcePolicy(
+    this,
+    async () => (await this.buildArn(physicalId)).replace(/:\*$/, ''),
+    properties['ResourcePolicyDocument'],
+    previousProperties['ResourcePolicyDocument']
+  );
 
   const tagPlan = planTagDiff(previousProperties['Tags'], properties['Tags']);
   const tagWarning = tagPlanWarning(tagPlan, resourceType, logicalId);

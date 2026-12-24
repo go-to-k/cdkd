@@ -410,12 +410,17 @@ if [ -z "${LEFT}" ]; then
   exit 1
 fi
 for arn in ${LEFT}; do
-  if ! LEFT_STATUS="$(aws rds describe-db-instance-automated-backups --db-instance-automated-backups-arn "${arn}" \
-      --region "${DEST_REGION}" --query 'DBInstanceAutomatedBackups[0].Status' --output text 2>&1)"; then
-    echo "FAIL [#8546]: could not read the left backup ${arn}: ${LEFT_STATUS}" >&2
-    rm -f "${DESTROY_LOG}"
-    exit 1
-  fi
+  # RDS answers 'replicating' for a while after the source instance is gone.
+  for _ in $(seq 1 60); do
+    if ! LEFT_STATUS="$(aws rds describe-db-instance-automated-backups --db-instance-automated-backups-arn "${arn}" \
+        --region "${DEST_REGION}" --query 'DBInstanceAutomatedBackups[0].Status' --output text 2>&1)"; then
+      echo "FAIL [#8546]: could not read the left backup ${arn}: ${LEFT_STATUS}" >&2
+      rm -f "${DESTROY_LOG}"
+      exit 1
+    fi
+    [ "${LEFT_STATUS}" != "replicating" ] && break
+    sleep 10
+  done
   [ "${LEFT_STATUS}" = "retained" ] ||
     { echo "FAIL [#8546] premise: the left backup ${arn} is '${LEFT_STATUS}', not retained" >&2; rm -f "${DESTROY_LOG}"; exit 1; }
 done

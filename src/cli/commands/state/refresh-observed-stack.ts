@@ -1,3 +1,4 @@
+import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import {
   type CrossStackWriterLoader,
@@ -262,7 +263,7 @@ export async function refreshObservedForStack(
             return;
           }
           try {
-            const readContext = buildReadCurrentStateContext(
+            const { unreadAtCapture: _replaced, ...readContext } = buildReadCurrentStateContext(
               state,
               logicalId,
               otherStacks.siblings
@@ -372,6 +373,11 @@ export async function refreshObservedForStack(
               })
             );
             stampCcUnsetKeysAtCapture(resource, provider, routedTo);
+            settleUnreadKeysAtCapture(
+              resource,
+              readContext.unreadKeys ?? new Set(),
+              previous && { ...resource, observedProperties: previous }
+            );
             // Clear BOTH fields, only after a capture: a marker without its reason is re-stamped
             // by the next deploy.
             if (logicalId === acceptId) {

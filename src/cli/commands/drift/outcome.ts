@@ -31,7 +31,8 @@ export type NotComparedCause =
   | 'derivedSecret'
   | 'unreadableRecord'
   | 'unreadableMap'
-  | 'captureMissed';
+  | 'captureMissed'
+  | 'propertyNotRead';
 
 /** A fixed historical boundary: do not bind it to the current state schema version. */
 export const PRE_V10_BASELINE_WARNING_FLOOR = 10;
@@ -67,6 +68,8 @@ export type DriftOutcome =
        */
       secretsIncomplete: boolean;
       notComparedCause: NotComparedCause | undefined;
+      /** The keys behind `propertyNotRead`. */
+      unreadKeys?: readonly string[];
     }
   | { kind: 'clean'; logicalId: string; resourceType: string }
   | {
@@ -74,6 +77,7 @@ export type DriftOutcome =
       logicalId: string;
       resourceType: string;
       notComparedCause: NotComparedCause;
+      unreadKeys?: readonly string[];
     }
   | { kind: 'unsupported'; logicalId: string; resourceType: string }
   | {
