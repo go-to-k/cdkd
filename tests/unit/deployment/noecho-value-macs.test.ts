@@ -507,11 +507,19 @@ describe('withNoEchoValueMacs (the save)', () => {
     expect(
       withNoEchoValueMacs(prior, bag, templateProps, sources, current, new Set(['Value'])).noEchoValueMacs
     ).toEqual({ Value: { P: 'old', 'cdkd:passed': member } });
-    // No template to read: a dropped member is left.
+    // No template to read: one that proves nothing is left, and is not read as a failed send.
     expect(withNoEchoValueMacs(prior, bag, undefined, sources, current).noEchoValueMacs).toEqual({
-      Value: { 'cdkd:passed': { fingerprint: 'cdkd:dropped' } },
-      Other: { 'cdkd:passed': { fingerprint: 'cdkd:dropped' } },
+      Value: { 'cdkd:passed': { fingerprint: 'cdkd:unproven' } },
+      Other: { 'cdkd:passed': { fingerprint: 'cdkd:unproven' } },
     });
+    // A failed send whose value the provider then kept: counted as changed, it would never settle.
+    const failed = {
+      ...prior,
+      noEchoValueMacs: { Value: { 'cdkd:passed': { fingerprint: 'cdkd:dropped' } } },
+    } as unknown as typeof prior;
+    expect(
+      withNoEchoValueMacs(failed, bag, templateProps, sources, current, new Set(['Value'])).noEchoValueMacs
+    ).toMatchObject({ Value: { 'cdkd:passed': { fingerprint: 'cdkd:unproven' } } });
   });
 });
 

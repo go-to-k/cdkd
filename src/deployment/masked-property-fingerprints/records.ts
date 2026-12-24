@@ -7,6 +7,7 @@ import {
   printingCorpusOf,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { passedSecretSendFailed } from '../passed-secret-marks.js';
 import { holdsSplit, recordsReferenceUnmasked } from './split-reads.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -52,7 +53,8 @@ export type BindingFingerprinter = InputFingerprinter & {
 
 /**
  * `'none'` is a move only where the hashed inputs differ; an unverified verdict never is by
- * itself, or a stateful create-only key is refused on every deploy.
+ * itself, or a stateful create-only key is refused on every deploy. A key a failed update sent is
+ * `'changed'` whatever the MACs say.
  */
 export type PassedSecretVerdict = 'n/a' | 'confirmed' | 'changed' | 'none' | UnverifiedPassedSecret;
 
@@ -134,6 +136,7 @@ export function inputFingerprinter(
       (await everyOtherInputConcrete(templateProps[key], sources)),
     passedSecretBinding,
     passedSecretVerdict: async (key: string, record: unknown): Promise<PassedSecretVerdict> => {
+      if (passedSecretSendFailed(record, key)) return 'changed';
       const bound = await passedSecretBinding(key);
       if (bound === undefined) return 'n/a';
       if (bound.fingerprint === undefined || sources.passedSecretMacs === undefined) return 'none';

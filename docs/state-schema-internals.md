@@ -2237,7 +2237,10 @@ stack with no instance id.
   stamps today's member, bound to the input fingerprint the record holds or
   the plan re-baselines, and the key is compared from then on. With no KMS
   this run, or in a dry run, nothing is stamped, and the warning repeats on
-  every deploy. A member that exists but proves nothing (malformed, under
+  every deploy. A failed update replaces the members of the keys it sent with
+  `cdkd:dropped`, which counts as a move until the key is sent again, whether
+  KMS answers or not: AWS may hold either value. A member that exists but
+  proves nothing (malformed, `cdkd:unproven`, under
   another key, bound to another input fingerprint, or no KMS this run) is
   never backfilled. It warns on every deploy until the key is sent again. A
   key whose other inputs are not all proven (kept as written, or unknown
