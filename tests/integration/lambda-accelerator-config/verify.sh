@@ -235,9 +235,9 @@ echo "==> Phase 3: re-deploy without AcceleratorConfig (expected to be refused)"
 if CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_LOG}" 2>&1; then
   cat "${DEPLOY_LOG}" >&2
-  echo "FAIL: the deploy removing AcceleratorConfig succeeded; update() must refuse it" >&2; exit 1
+  echo "FAIL: the deploy removing AcceleratorConfig succeeded; the plan must refuse it" >&2; exit 1
 fi
-if ! grep -q 'cannot lose its AcceleratorConfig' "${DEPLOY_LOG}"; then
+if ! grep -qF 'AcceleratorConfig cannot be changed this way on an existing resource' "${DEPLOY_LOG}"; then
   cat "${DEPLOY_LOG}" >&2
   echo "FAIL: the removal deploy failed without the AcceleratorConfig refusal" >&2; exit 1
 fi

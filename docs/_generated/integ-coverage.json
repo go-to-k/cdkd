@@ -14820,6 +14820,7 @@
         "fallback-recreate-children",
         "getatt-fallback-guard",
         "getstackoutput-crossregion",
+        "globaltable-keyschema-replace",
         "iam-access-key",
         "import-attribute-readback",
         "import-attribute-readback-final",
@@ -15106,6 +15107,9 @@
         ],
         "getstackoutput-crossregion": [
           "l1",
+          "l2"
+        ],
+        "globaltable-keyschema-replace": [
           "l2"
         ],
         "iam-access-key": [

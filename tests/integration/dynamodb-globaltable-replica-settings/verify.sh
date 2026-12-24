@@ -731,7 +731,7 @@ echo "    ${TABLE3}: GlobalTableSettingsReplicationMode ENABLED"
 
 echo "==> Phase 1c: an LSI added to a live table, and a replication mode on two replicas, are refused"
 deploy_refused "idx,lsi" "${LOG_DIR}/phase1c-lsi.log" \
-  "LocalSecondaryIndexes is immutable on AWS::DynamoDB::GlobalTable" "Phase 1c (lsi)"
+  "LocalSecondaryIndexes cannot be changed this way on an existing resource" "Phase 1c (lsi)"
 LSI="$(aws dynamodb describe-table --table-name "${TABLE3}" --region "${REGION}" \
   --query 'length(Table.LocalSecondaryIndexes || `[]`)' --output text)"
 if [ "${LSI}" != "0" ]; then

@@ -613,6 +613,7 @@ export async function computeStackDiff(
       uncertain: uncertainRefusals,
       unsettledConditions: undecidedConditions,
     }),
+    createRouteOf: options.createRouteOf,
     template: effectiveTemplate,
     ccRouteUnavailableReason,
     conditionSettled: conditionSettledIn(conditions, stillUnknown),
