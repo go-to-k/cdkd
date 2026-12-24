@@ -5255,6 +5255,7 @@
     "--start-time",
     "--state",
     "--state-kms-key-id",
+    "--state-machine-alias-arn",
     "--state-machine-arn",
     "--statement-id",
     "--statistic",
