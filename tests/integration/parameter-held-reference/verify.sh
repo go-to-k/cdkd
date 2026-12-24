@@ -37,26 +37,27 @@ SECRET_NAME="cdkd-held-ref-in-${ACCOUNT_ID}"
 SECURE_NAME="cdkd-held-ref-in-secure-${ACCOUNT_ID}"
 PUBLIC_NAME="cdkd-held-ref-in-public-${ACCOUNT_ID}"
 SECRET_VALUE="held-secret-marker-9209"
+ROTATED_VALUE="held-rotated-marker-9209"
 SECURE_VALUE="held-secure-marker-9209"
 PUBLIC_VALUE="held-public-marker-9209"
 SECRET_TOKEN="{{resolve:secretsmanager:${SECRET_NAME}:SecretString:pw}}"
 SECURE_TOKEN="{{resolve:ssm-secure:${SECURE_NAME}:1}}"
 PUBLIC_TOKEN="{{resolve:ssm:${PUBLIC_NAME}:1}}"
-ROWS="secret secure public mapped joined nested own"
+ROWS="secret secure public mapped joined nested own hidden hiddenjoined hiddennested hiddenown"
 FUNCTION="cdkd-held-ref-out"
 ROLE_NAME="cdkd-held-ref-out-role"
 
 expected_value() {
   case "$1" in
-    secret | mapped | nested | own) echo "${SECRET_VALUE}" ;;
+    secret | mapped | nested | own | hidden | hiddennested | hiddenown) echo "${SECRET_VALUE}" ;;
     secure) echo "${SECURE_VALUE}" ;;
     public) echo "${PUBLIC_VALUE}" ;;
-    joined) echo "joined-${SECRET_VALUE}" ;;
+    joined | hiddenjoined) echo "joined-${SECRET_VALUE}" ;;
   esac
 }
 token_of() {
   case "$1" in
-    secret | mapped | nested | own) echo "${SECRET_TOKEN}" ;;
+    secret | mapped | nested | own | hidden | hiddennested | hiddenown) echo "${SECRET_TOKEN}" ;;
     secure) echo "${SECURE_TOKEN}" ;;
     public) echo "${PUBLIC_TOKEN}" ;;
   esac
@@ -125,7 +126,7 @@ run_cdkd() { # usage: run_cdkd <cli> <log> <args...>
   shift 2
   node "${cli}" "$@" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" \
     >"${log}" 2>&1 || rc=$?
-  if grep -qE "${SECRET_VALUE}|${SECURE_VALUE}" "${log}"; then
+  if grep -qE "${SECRET_VALUE}|${SECURE_VALUE}|${ROTATED_VALUE}" "${log}"; then
     echo "FAIL: the output of cdkd $1 holds a secret value (output withheld)" >&2
     exit 1
   fi
@@ -152,7 +153,7 @@ assert_state() {
   for key in $(state_keys); do
     aws s3 cp "s3://${STATE_BUCKET}/${key}" - >>"${WORK}/state.json"
   done
-  if grep -qE "${SECRET_VALUE}|${SECURE_VALUE}" "${WORK}/state.json"; then
+  if grep -qE "${SECRET_VALUE}|${SECURE_VALUE}|${ROTATED_VALUE}" "${WORK}/state.json"; then
     echo "FAIL: $1: a state record holds a secret value" >&2
     exit 1
   fi
@@ -181,7 +182,7 @@ run_cdkd "${LOCAL_DIST}" "${WORK}/again.log" deploy "${STACK}" --yes
 run_cdkd "${LOCAL_DIST}" "${WORK}/diff.log" diff "${STACK}" --recursive --fail
 
 echo "==> Phase 3: the records and the AWS values an earlier cdkd left behind"
-for row in secret secure public mapped nested own; do
+for row in secret secure public mapped nested own hidden hiddennested hiddenown; do
   jq -n --arg v "$(token_of "${row}")" '{Variables: {HELD: $v}}' >"${WORK}/env.json"
   aws lambda update-function-configuration --function-name "${FUNCTION}-${row}" \
     --environment "file://${WORK}/env.json" --region "${REGION}" >/dev/null
@@ -191,11 +192,14 @@ STATE_COUNT=0
 for key in $(state_keys); do
   aws s3 cp "s3://${STATE_BUCKET}/${key}" "${WORK}/old.json" --quiet
   # A first deploy that only sent text recorded no provenance, a later write an empty entry;
-  # what was joined had been resolved, and names its Region.
+  # what was joined had been resolved, and names its Region. A NoEcho value left the mask, and
+  # here no MAC, so AWS is what tells the text from the value.
   case "${key}" in *"~"*) child=true ;; *) child=false ;; esac
   jq --arg value "${PUBLIC_VALUE}" --arg token "${PUBLIC_TOKEN}" --argjson child "${child}" '
     .resources |= with_entries(
-      if (.value.referenceProvenance | type) != "object" or .key == "Joined" then .
+      if .key == "Hidden" or .key == "HiddenNested" or .key == "HiddenOwn" or .key == "Child"
+        then del(.value.noEchoValueMacs) else . end
+      | if (.value.referenceProvenance | type) != "object" or .key == "Joined" then .
       elif $child then .value.referenceProvenance |= map_values({})
       else del(.value.referenceProvenance) end)
     | walk(if type == "object" then del(.throughParameter) elif . == $value then $token else . end)
@@ -230,8 +234,8 @@ AFTER="$(sent_at)"
 for row in ${ROWS}; do
   before="$(sed -n "s/^${row}=//p" <<<"${BEFORE}")"
   after="$(sed -n "s/^${row}=//p" <<<"${AFTER}")"
-  if [ "${row}" = joined ]; then
-    [ "${after}" = "${before}" ] || { echo "FAIL: joined was sent again, though it was right" >&2; exit 1; }
+  if [ "${row}" = joined ] || [ "${row}" = hiddenjoined ]; then
+    [ "${after}" = "${before}" ] || { echo "FAIL: ${row} was sent again, though it was right" >&2; exit 1; }
   elif [ "${after}" = "${before}" ]; then
     echo "FAIL: ${row} was not sent" >&2
     exit 1
@@ -242,7 +246,18 @@ run_cdkd "${LOCAL_DIST}" "${WORK}/settled.log" deploy "${STACK}" --yes
 [ "$(sent_at)" = "${AFTER}" ] || { echo "FAIL: the values were sent a second time: $(sent_at)" >&2; exit 1; }
 run_cdkd "${LOCAL_DIST}" "${WORK}/drift.log" drift "${STACK}"
 
-echo "==> Phase 4: destroy"
+echo "==> Phase 4: a rotated secret is not a change"
+aws secretsmanager put-secret-value --secret-id "${SECRET_NAME}" --region "${REGION}" \
+  --secret-string "{\"pw\":\"${ROTATED_VALUE}\"}" >/dev/null
+run_cdkd "${LOCAL_DIST}" "${WORK}/rotated.log" deploy "${STACK}" --yes
+[ "$(sent_at)" = "${AFTER}" ] || { echo "FAIL: a rotation alone sent an update: $(sent_at)" >&2; exit 1; }
+if ! grep -qE 'Hidden.*rotated' "${WORK}/rotated.log"; then
+  cat "${WORK}/rotated.log" >&2
+  echo "FAIL: the deploy does not say that the secret was rotated" >&2
+  exit 1
+fi
+
+echo "==> Phase 5: destroy"
 LEFT_KEYS="$(state_keys)"
 run_cdkd "${LOCAL_DIST}" "${WORK}/destroy.log" destroy "${STACK}" --force
 for row in ${ROWS}; do

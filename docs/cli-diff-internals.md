@@ -274,9 +274,9 @@ CloudFormation change set prints `****`. This covers a property's `old:` /
 encoding the diff derives from the value (an `Fn::Base64`), each piece of an
 `Fn::Split` over it, and a nested child that receives the parent's value through
 a parameter it does not itself declare `NoEcho`, a list parameter split out of
-it included. A `NoEcho` parameter fed a SECRET `{{resolve:...}}` reference
-(`secretsmanager`, `ssm-secure`, or `ssm` to a `SecureString`) prints as that
-expression, like every secret reference here.
+it included. Where a `NoEcho` parameter holds a `{{resolve:...}}` reference,
+the diff reads no secret: a property already sent it compares equal, masked, and
+a new resource shows the expression, like every secret reference here.
 
 Since state schema `version: 11`, state stores `***` wherever a `NoEcho`
 parameter supplied a value, and `cdkd diff` compares the desired side masked the
@@ -523,8 +523,8 @@ piece, as the deploy's child keeps the secret, when the parent's deploy
 resolves that reference before handing the value down: one the parent's row
 spells, one its own parameter or mapping holds, or one it received itself.
 Text the child's own parameter or mapping holds is split as text first, and the
-references left in the pieces are resolved. A `NoEcho` parameter keeps the
-reference as text. A secret whose value itself holds the delimiter splits differently on the
+references left in the pieces are resolved, those of a `NoEcho` parameter by the
+deploy only. A secret whose value itself holds the delimiter splits differently on the
 deploy, so a resource reading such a split reports a change on every run.
 
 `cdkd diff` additionally warns for any parameter whose declared `Type` **could**

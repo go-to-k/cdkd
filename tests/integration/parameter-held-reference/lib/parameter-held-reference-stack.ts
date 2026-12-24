@@ -23,6 +23,8 @@ class ChildStack extends cdk.NestedStack {
     const passed = new cdk.CfnParameter(this, 'Passed', { type: 'String' });
     const role = new cdk.CfnParameter(this, 'RoleArn', { type: 'String' });
     row(this, 'Nested', role.valueAsString, passed.valueAsString);
+    const hidden = new cdk.CfnParameter(this, 'PassedHidden', { type: 'String' });
+    row(this, 'HiddenNested', role.valueAsString, hidden.valueAsString);
   }
 }
 
@@ -37,6 +39,8 @@ class OwnTextStack extends cdk.NestedStack {
     const role = new cdk.CfnParameter(this, 'RoleArn', { type: 'String' });
     const own = new cdk.CfnParameter(this, 'OwnText', { default: props.text });
     row(this, 'Own', role.valueAsString, own.valueAsString);
+    const hidden = new cdk.CfnParameter(this, 'OwnHidden', { default: props.text, noEcho: true });
+    row(this, 'HiddenOwn', role.valueAsString, hidden.valueAsString);
   }
 }
 
@@ -54,6 +58,7 @@ export class ParameterHeldReferenceStack extends cdk.Stack {
     const publicToken = `{{resolve:ssm:cdkd-held-ref-in-public-${this.account}:1}}`;
 
     const secret = new cdk.CfnParameter(this, 'SecretText', { default: secretToken });
+    const hidden = new cdk.CfnParameter(this, 'HiddenText', { default: secretToken, noEcho: true });
     const secure = new cdk.CfnParameter(this, 'SecureText', { default: secureToken });
     const open = new cdk.CfnParameter(this, 'PublicText', { default: publicToken });
     const map = new cdk.CfnMapping(this, 'Texts', { mapping: { all: { secret: secretToken } } });
@@ -70,8 +75,17 @@ export class ParameterHeldReferenceStack extends cdk.Stack {
     // Resolved by every earlier cdkd: the redeploy over an older record must not send it.
     row(this, 'Joined', role.roleArn, cdk.Fn.join('', ['joined-', secret.valueAsString]));
 
+    // Compared by a MAC: the record holds the mask, not the reference.
+    row(this, 'Hidden', role.roleArn, hidden.valueAsString);
+    // Refused by every earlier cdkd.
+    row(this, 'HiddenJoined', role.roleArn, cdk.Fn.join('', ['joined-', hidden.valueAsString]));
+
     new ChildStack(this, 'Child', {
-      parameters: { Passed: secret.valueAsString, RoleArn: role.roleArn },
+      parameters: {
+        Passed: secret.valueAsString,
+        PassedHidden: hidden.valueAsString,
+        RoleArn: role.roleArn,
+      },
     });
     new OwnTextStack(this, 'OwnChild', {
       text: secretToken,

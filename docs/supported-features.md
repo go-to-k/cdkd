@@ -476,10 +476,10 @@ AWS.
 A dynamic reference can also be the value of a template parameter or of a
 mapping. A property that reads it with `Ref` or `Fn::FindInMap` gets the
 resolved value, and a condition compares the text, as in CloudFormation.
-`Fn::Split` and `Fn::Select` work on the text first. Two
-cases differ: cdkd keeps the reference in a `NoEcho` parameter unresolved, and
-it resolves an `ssm` reference without a version, which CloudFormation refuses
-in a parameter.
+`Fn::Split` and `Fn::Select` work on the text first. A `NoEcho` parameter may
+[hold one too](state-management-secrets.md#a-noecho-parameter-that-holds-a-dynamic-reference).
+One case differs: cdkd resolves an `ssm` reference without a version, which
+CloudFormation refuses in a parameter.
 
 ## Deploy behavior
 
