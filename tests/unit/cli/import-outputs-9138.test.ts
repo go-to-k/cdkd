@@ -475,7 +475,7 @@ describe('recordImportedOutputs (#9138)', () => {
       template({
         Url: {
           Value: { 'Fn::GetAtt': ['Missing', 'Arn'] },
-          Export: { Name: { 'Fn::Sub': '${AWS::StackName}:Url' } },
+          Export: { Name: { 'Fn::Sub': '${AWS::StackName}:Url' } as unknown as string },
         },
       }),
       state,
