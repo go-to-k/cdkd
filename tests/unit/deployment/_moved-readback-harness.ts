@@ -31,6 +31,12 @@ export interface Route {
   render?: (sent: Bag) => Bag;
 }
 
+/** The object a `DefinitionS3Location` names. */
+export const S3_BODY = JSON.stringify({
+  StartAt: 'A',
+  States: { A: { Type: 'Pass', Result: { token: 'x-${T}-y', plain: 'as-is' }, End: true } },
+});
+
 export const ROUTES = {
   sfn: { type: 'AWS::StepFunctions::StateMachine', provisionedBy: 'sdk' },
   flow: {
@@ -40,7 +46,8 @@ export const ROUTES = {
       ...rest,
       // Measured: only a text body has its placeholders filled.
       Definition:
-        Definition ?? JSON.parse(filled(textOf(DefinitionString), DefinitionSubstitutions)),
+        Definition ??
+        JSON.parse(filled(textOf(DefinitionString ?? S3_BODY), DefinitionSubstitutions)),
     }),
   },
   sfnCc: {
@@ -48,7 +55,10 @@ export const ROUTES = {
     provisionedBy: 'cc-api',
     render: ({ DefinitionString, Definition, DefinitionSubstitutions, ...rest }) => ({
       ...rest,
-      DefinitionString: filled(textOf(DefinitionString ?? Definition), DefinitionSubstitutions),
+      DefinitionString: filled(
+        textOf(DefinitionString ?? Definition ?? S3_BODY),
+        DefinitionSubstitutions
+      ),
     }),
   },
   /** A service that repeats a declared value inside another property. */
@@ -119,6 +129,9 @@ export async function movedReadbackHarness(route: Route): Promise<MovedHarness> 
         return { stateMachineArn: ARN, creationDate: new Date(0), updateDate: new Date(0) };
       },
     } as never);
+    vi.spyOn(provider as unknown as Bag, 'getS3Client').mockReturnValue({
+      send: async () => ({ Body: { transformToString: async () => S3_BODY } }),
+    });
     h.provider = provider;
   } else {
     const { CloudControlProvider } = (await vi.importActual(

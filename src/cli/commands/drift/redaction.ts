@@ -43,6 +43,7 @@ import {
 } from '../../../deployment/secret-redaction.js';
 import type { ResourceState } from '../../../types/state.js';
 import { derivedSecretLeavesOf } from '../../../deployment/secret-redaction/derived-secret-leaves.js';
+import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
 import { maskRenderedDefinition } from '../../../deployment/secret-redaction/rendered-definition.js';
 import { secretReferenceTest } from '../../../deployment/secret-redaction/off-template-echo.js';
 import type { SecretPathSet } from './secret-resolution.js';
@@ -250,6 +251,28 @@ function partitionMarkedMaskChanges(
   return { kept, paths };
 }
 
+/**
+ * Before the permanent causes: `driftBaselineOf` hid a snapshot that nothing proves free of a
+ * secret, which a deploy of the resource replaces.
+ */
+export function partitionHiddenDefinitionChanges(
+  changes: PropertyDrift[],
+  record: ResourceState
+): { kept: PropertyDrift[]; hiddenPaths: string[] } {
+  const observed = record.observedProperties ?? {};
+  const isHidden = ({ path, stateValue, awsValue }: PropertyDrift): boolean =>
+    RENDERED_DEFINITION_KEYS.has(path) &&
+    isMaskLeaf(stateValue) &&
+    observed[path] !== undefined &&
+    observed[path] !== stateValue &&
+    awsValue !== undefined &&
+    awsValue !== null;
+  return {
+    kept: changes.filter((change) => !isHidden(change)),
+    hiddenPaths: changes.filter(isHidden).map(({ path }) => path),
+  };
+}
+
 /** Must run before redactDriftChanges, which would make the masked-equality test meaningless. */
 export function partitionUncertifiedBaselineChanges(
   changes: PropertyDrift[],
@@ -443,9 +466,11 @@ function withDeclaredForUnread(record: ResourceState): Record<string, unknown> {
  */
 export function driftBaselineOf(record: ResourceState): Record<string, unknown> {
   if (record.observedProperties === undefined) return record.properties ?? {};
-  const observed = maskRenderedDefinition(withDeclaredForUnread(record), record.properties ?? {}, {
-    isSecretReference: secretReferenceTest(),
-  });
+  const { bag: observed } = maskRenderedDefinition(
+    withDeclaredForUnread(record),
+    record.properties ?? {},
+    { isSecretReference: secretReferenceTest(), proof: record.provenDefinitionHash }
+  );
   if (record.resourceType !== 'AWS::ApiGateway::Method') return observed;
   const marked = noEchoLeavesOf(record);
   if (!marked?.length) return observed;

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -5,13 +6,14 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 const log = vi.hoisted(() => ({ lines: [] as string[] }));
 const VALUES = vi.hoisted(
   () =>
-    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531', shortpiece: 'someuser-w6V' }) as Record<string, string>
+    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531', shortpiece: 'someuser-w6V', breaker: 'q","leak":"tail9999' }) as Record<string, string>
 );
 
 vi.mock('../../../src/utils/logger.js', () => {
   const write = (...args: unknown[]): void => void log.lines.push(args.map(String).join(' '));
   const fns = {
     setLevel: vi.fn(),
+    getLevel: () => 'debug',
     debug: write,
     info: write,
     warn: write,
@@ -170,12 +172,16 @@ const KINDS: Record<string, Kind> = {
   'short NoEcho parameter': { value: { Ref: 'Pin' }, secret: 'k9X' },
   'short piece': { value: piece(ref('shortpiece')), secret: 'w6V', rotates: 'shortpiece' },
   'short piece of a NoEcho parameter': { value: piece({ Ref: 'Pp' }), secret: 'j5U' },
+  'value that ends its text': { value: ref('breaker'), secret: 'tail9999', rotates: 'breaker' },
+  'NoEcho value that ends its text': { value: { Ref: 'Pb' }, secret: 'tail8888' },
   'piece of a NoEcho parameter': { value: piece({ Ref: 'Pw' }), secret: '4242' },
 };
 const EXTRA = {
   Parameters: {
     Pw: { Type: 'String', NoEcho: true, Default: 'noechopw-4242' },
     Pin: { Type: 'String', NoEcho: true, Default: 'k9X' },
+    Pb: { Type: 'String', NoEcho: true, Default: 'q","leak":"tail8888' },
+    Pe: { Type: 'String', NoEcho: true, Default: '' },
     Pp: { Type: 'String', NoEcho: true, Default: 'someuser-j5U' },
   },
 };
@@ -213,7 +219,17 @@ const objectFilled = (route: Route): Shape => ({
   route,
   declare: (value) => ({ Definition: JSON.parse(BODY), DefinitionSubstitutions: { T: value } }),
 });
+const s3Filled = (route: Route): Shape => ({
+  route,
+  declare: (value) => ({
+    DefinitionS3Location: { Bucket: 'b', Key: 'k' },
+    DefinitionSubstitutions: { T: value },
+  }),
+});
 const SHAPES: Record<string, Shape> = {
+  'state machine, S3 body and substitutions': s3Filled(ROUTES.sfn),
+  'flow, S3 body and substitutions': s3Filled(ROUTES.flow),
+  'state machine on Cloud Control, S3 body and substitutions': s3Filled(ROUTES.sfnCc),
   'state machine, text': text(ROUTES.sfn),
   'state machine, Fn::Join': join(ROUTES.sfn),
   'state machine, Fn::Join with a list': {
@@ -263,14 +279,24 @@ const shows = (value: unknown, secret: string): boolean =>
 
 describe('a secret in a definition the service reads back rendered', () => {
   let exitSpy: ReturnType<typeof vi.spyOn>;
+  let timer: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
+    // A revert waits seconds before it reads again.
+    const { setTimeout: later } = globalThis;
+    timer = vi
+      .spyOn(globalThis, 'setTimeout')
+      .mockImplementation(((run: () => void, ms = 0) => later(run, ms >= 1000 ? 0 : ms)) as never);
     exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    mockRegistryShouldSkip.mockImplementation((type) => type === 'AWS::SSM::Parameter');
     mockVerifyBucketExists.mockResolvedValue(undefined);
     mockAcquireLock.mockResolvedValue(true);
     mockReleaseLock.mockResolvedValue(undefined);
     mockSaveState.mockResolvedValue('e');
   });
-  afterEach(() => exitSpy.mockRestore());
+  afterEach(() => {
+    exitSpy.mockRestore();
+    timer.mockRestore();
+  });
 
   const drift = async (
     h: MovedHarness,
@@ -350,11 +376,70 @@ describe('a secret in a definition the service reads back rendered', () => {
     expect(await leaksOfDrift(h, shape, kind, h.states.get(STACK)!)).toEqual([]);
   });
 
-  // A body the template joins is masked whole, and one text on Cloud Control holds both.
+  it('covers every type that takes a definition as text', () => {
+    const { types } = JSON.parse(
+      readFileSync('tests/fixtures/cfn-registry-top-level-properties.json', 'utf8')
+    ) as { types: Record<string, string[][]> };
+    const takesText = Object.entries(types)
+      .filter(([, paths]) =>
+        paths.some(([key]) => key === 'DefinitionString' || key === 'DefinitionSubstitutions')
+      )
+      .map(([type]) => type);
+    expect(takesText).toContain('AWS::StepFunctions::StateMachine');
+    for (const type of takesText) {
+      const own = Object.values(SHAPES).filter(({ route }) => route.type === type);
+      const keys = own.flatMap(({ declare }) => Object.keys(declare('v')));
+      const declarable = types[type]!.map(([key]) => key!).filter((key) => key.startsWith('Definition'));
+      expect([...new Set(keys)].sort(), type).toEqual(declarable.sort());
+    }
+  });
+
+  interface Verdict {
+    output: string;
+    exit: number;
+    isDrifted: boolean;
+    cause: string | undefined;
+  }
+  const verdictOf = async (h: MovedHarness, route: Route, state: StackState): Promise<Verdict> => {
+    exitSpy.mockClear();
+    const output = await drift(h, route, state, ['--json']);
+    const parsed = JSON.parse(output) as Bag;
+    const report = (Array.isArray(parsed) ? parsed[0] : parsed) as Bag;
+    const own = (list: Bag[] | undefined): Bag | undefined =>
+      list?.find(({ logicalId }) => logicalId === 'R');
+    return {
+      output,
+      exit: (exitSpy.mock.calls[0]?.[0] as number | undefined) ?? 0,
+      isDrifted: own(report['drifted']) !== undefined,
+      cause: own(report['notCompared'])?.['cause'] as string | undefined,
+    };
+  };
+
+  it.each(ROWS)('%s, %s: an edit is shown, or named as not compared', async (...row) => {
+    const [, , shape, kind] = row;
+    const h = await movedReadbackHarness(shape.route);
+    await h.deploy(shape.declare(kind.value), { extra: EXTRA });
+    await h.deploy(shape.declare(kind.value), { extra: EXTRA, other: 'two' });
+    const live = structuredClone(h.live);
+    for (const name of ['text beside the secret edited in AWS', 'public text edited in AWS']) {
+      h.live = structuredClone(live);
+      EDITS[name]!(h, kind.secret);
+      if (JSON.stringify(h.live) === JSON.stringify(live)) continue;
+      const { isDrifted, cause } = await verdictOf(h, shape.route, h.states.get(STACK)!);
+      expect(isDrifted || cause !== undefined, name).toBe(true);
+    }
+  });
+
+  const isTextOnCloudControl = (shape: Shape): boolean => shape.route === ROUTES.sfnCc;
   const PUBLIC_IS_APART = ROWS.filter(
-    ([, , shape, kind]) =>
-      (shape.route === ROUTES.sfn || shape.route === ROUTES.flow) &&
-      typeof shape.declare(kind.value)['DefinitionString'] !== 'object'
+    ([, kindName, shape, kind]) =>
+      shape.route !== ROUTES.echo &&
+      !isTextOnCloudControl(shape) &&
+      // The rest of such a value stands anywhere.
+      (!kindName.endsWith('ends its text') || shape === SHAPES['state machine, object']) &&
+      // The deploy masks a body joined over a derived value whole.
+      (typeof shape.declare(kind.value)['DefinitionString'] !== 'object' ||
+        JSON.stringify(kind.value).includes('"Ref"'))
   );
   it.each(PUBLIC_IS_APART)(
     '%s, %s: an edit of the public text is still shown',
@@ -362,11 +447,120 @@ describe('a secret in a definition the service reads back rendered', () => {
       const [, , shape, kind] = row;
       const h = await movedReadbackHarness(shape.route);
       await h.deploy(shape.declare(kind.value), { extra: EXTRA });
+      // The second save resolves nothing for `R`.
+      await h.deploy(shape.declare(kind.value), { extra: EXTRA, other: 'two' });
       EDITS['public text edited in AWS']!(h, kind.secret);
-      const output = await drift(h, shape.route, h.states.get(STACK)!, ['--json']);
-      expect(output).toContain('changed');
+      const { output, isDrifted } = await verdictOf(h, shape.route, h.states.get(STACK)!);
+      expect(isDrifted).toBe(true);
+      // Nothing in the record tells which text of an S3 body is public.
+      if (shape !== SHAPES['state machine, S3 body and substitutions']) {
+        expect(output).toContain('changed');
+      }
     }
   );
+
+  // The other two hold it at a place of the template, as any property does.
+  const RENDERED = Object.entries(SHAPES).filter(
+    ([name, { route }]) =>
+      route !== ROUTES.echo &&
+      name !== 'state machine, object' &&
+      name !== 'state machine on Cloud Control, text'
+  );
+  it.each(RENDERED)(
+    '%s: an empty NoEcho value hides nothing',
+    async (...row) => {
+      const [, shape] = row;
+      const h = await movedReadbackHarness(shape.route);
+      const properties = shape.declare({ Ref: 'Pe' });
+      await h.deploy(properties, { extra: EXTRA });
+      await h.deploy(properties, { extra: EXTRA, other: 'two' });
+      const live = structuredClone(h.live);
+      const state = h.states.get(STACK)!;
+      expect(await verdictOf(h, shape.route, state)).toMatchObject({ exit: 0, isDrifted: false });
+      for (const name of ['text beside the secret edited in AWS', 'public text edited in AWS']) {
+        h.live = structuredClone(live);
+        EDITS[name]!(h, '');
+        expect((await verdictOf(h, shape.route, state)).isDrifted, name).toBe(true);
+      }
+    }
+  );
+
+  describe('a snapshot an earlier version masked in part', () => {
+    const TWO = {
+      'Fn::Join': [
+        '',
+        ['{"long":"', { Ref: 'Pw' }, '","short":"n ', { Ref: 'Pin' }, '","plain":"as-is"}'],
+      ],
+    };
+    const LITERAL = {
+      'Fn::Join': ['', ['{"note":"*** n ***","short":"', { Ref: 'Pin' }, '","plain":"as-is"}']],
+    };
+    it.each([
+      ['beside a longer secret', TWO, { long: '***', short: 'n k9X', plain: 'as-is' }],
+      ['beside a public ***', LITERAL, { note: '*** n ***', short: 'k9X', plain: 'as-is' }],
+    ])('%s: drift hides the short one and names the definition', async (_name, body, old) => {
+      const shape: Shape = { route: ROUTES.sfn, declare: () => ({ DefinitionString: body }) };
+      const h = await movedReadbackHarness(shape.route);
+      await h.deploy(shape.declare(undefined), { extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      const record = state.resources['R']!;
+      const proven = record.observedProperties!['Definition'] as Bag;
+      expect(proven).toMatchObject({ short: '***', plain: 'as-is' });
+      expect(record.provenDefinitionHash).toMatch(/^[0-9a-f]{64}$/);
+
+      for (const hash of [undefined, record.provenDefinitionHash]) {
+        record.observedProperties = { ...record.observedProperties, Definition: old };
+        if (hash === undefined) delete record.provenDefinitionHash;
+        else record.provenDefinitionHash = hash;
+        const leaks = await leaksOfDrift(h, shape, KINDS['short NoEcho parameter']!, state);
+        expect(leaks.filter((leak) => !leak.endsWith('state'))).toEqual([]);
+        EDITS['public text edited in AWS']!(h, '');
+        expect(await verdictOf(h, shape.route, state)).toMatchObject({
+          exit: 2,
+          cause: 'uncertifiedBaseline',
+        });
+      }
+    });
+  });
+
+  it('keeps showing edits after an accept', async () => {
+    const h = await movedReadbackHarness(ROUTES.sfn);
+    const edited = (change: (body: Bag) => void) => (): void => {
+      const body = JSON.parse(h.live.definition!) as Bag;
+      change(body);
+      h.live.definition = JSON.stringify(body);
+    };
+    const accept = async (state: StackState): Promise<StackState> => {
+      await drift(h, ROUTES.sfn, state, ['--accept', '--yes']);
+      return structuredClone(mockSaveState.mock.calls[0]![2]);
+    };
+    const start = edited((body) => (body['StartAt'] = 'B'));
+
+    // The member that held the secret is removed, with no snapshot before it.
+    await h.deploy(text(ROUTES.sfn).declare(ref('long')), { capture: false, extra: EXTRA });
+    edited((body) => delete body['States']['A']['Result']['token'])();
+    const removed = await accept(h.states.get(STACK)!);
+    expect(removed.resources['R']!.observedProperties!['Definition']).toMatchObject({ StartAt: 'A' });
+    start();
+    expect((await verdictOf(h, ROUTES.sfn, removed)).output).toContain('StartAt');
+  });
+
+  it('sends the declared value back on a revert, and never the mask', async () => {
+    const h = await movedReadbackHarness(ROUTES.sfn);
+    const start = async (value: unknown): Promise<unknown[]> => {
+      await h.deploy(textFilled(ROUTES.sfn).declare(value), { extra: EXTRA });
+      EDITS['public text edited in AWS']!(h, '');
+      h.sent.length = 0;
+      await drift(h, ROUTES.sfn, h.states.get(STACK)!, ['--revert', '--yes']);
+      return h.sent.map((input) => (input as Bag)['definition']);
+    };
+    exitSpy.mockClear();
+    expect(await start(ref('pin'))).toEqual([asl('x-q7Z-y')]);
+    expect(exitSpy.mock.calls).toEqual([]);
+    for (const value of [piece(ref('long')), { Ref: 'Pin' }]) {
+      expect(JSON.stringify(await start(value))).not.toContain('***');
+    }
+  });
 
   it('finds a short value by its place in the template, not by its text', async () => {
     const h = await movedReadbackHarness(ROUTES.sfn);
@@ -434,6 +628,7 @@ describe('a secret in a definition the service reads back rendered', () => {
       };
       const leaks = await leaksOfDrift(h, shape, kind, state);
       expect(leaks.filter((leak) => !leak.endsWith('state'))).toEqual([]);
+      expect((await verdictOf(h, shape.route, state)).isDrifted).toBe(false);
 
       await h.deploy(shape.declare(kind.value), { extra: EXTRA, other: 'two' });
       expect(shows(h.states.get(STACK), kind.secret)).toBe(false);

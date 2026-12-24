@@ -420,6 +420,26 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "finds the reference tokens the replay resolves: it needs the marker KIND, and a plaintext leaf has nothing to resolve",
   },
+  'src/deployment/secret-redaction/rendered-definition.ts#holdsSecret#mentionsMask(text)': {
+    count: 1,
+    why: 'the mask inside a declared text marks a secret place (go-to-k/cdkd#9221); a wider `masked` hides MORE of the definition, never less',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#feedUntil#mentionsMask(filled)': {
+    count: 1,
+    why: 'a substitution that holds the mask is marked with no spelling of its own (go-to-k/cdkd#9221); a wider `masked` hides MORE of the definition, never less',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#markedDefinitionOf#isMaskLeaf(raw)': {
+    count: 1,
+    why: 'an unchanged record was not resolved, so what it sent tells no place (go-to-k/cdkd#9221); a wider `masked` hides MORE of the definition, never less',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#placed#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a leaf that holds the mask already stays as it is (go-to-k/cdkd#9221)',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#maskRenderedDefinition#isMaskLeaf(bag[key])': {
+    count: 1,
+    why: 'a definition masked whole already stays as it is (go-to-k/cdkd#9221)',
+  },
   // go-to-k/cdkd#7181: reached through the `live` / `held` locals that pair a readback leaf with the plaintext this write holds.
   "src/deployment/secret-redaction/off-template-echo.ts#learn#mentionsMask(value)": {
     count: 1,

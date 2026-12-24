@@ -42,6 +42,14 @@ describe('the debug line of a text with a short NoEcho parameter', () => {
     expect(lines.filter((line) => line.includes('947'))).toEqual([]);
   });
 
+  it('hides a short item of a list', async () => {
+    const joined = { 'Fn::Join': [',', { Ref: 'P' }] };
+    const list = { Type: 'CommaDelimitedList', NoEcho: true };
+    expect(await resolve(joined, list, ['longer-item', 'k9X'])).toBe('longer-item,k9X');
+    expect(lines.some((line) => line.includes('Resolved Fn::Join'))).toBe(true);
+    expect(lines.filter((line) => line.includes('k9X'))).toEqual([]);
+  });
+
   it('shows the text of a parameter that is not NoEcho', async () => {
     await resolve(READS['Join'], { Type: 'String' }, 'k9X');
     expect(lines).toContain('Resolved Fn::Join: x-k9X-y');

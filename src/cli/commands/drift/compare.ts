@@ -14,6 +14,9 @@ import {
   recordLogOnlyValue,
   unionOfSecretBags,
 } from '../../../deployment/secret-redaction.js';
+import { secretReferenceTest } from '../../../deployment/secret-redaction/off-template-echo.js';
+import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
+import { definitionSecretBreaksOut } from '../../../deployment/secret-redaction/rendered-definition.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
 import {
@@ -32,6 +35,7 @@ import {
 } from './secret-resolution.js';
 import {
   driftBaselineOf,
+  partitionHiddenDefinitionChanges,
   partitionNoEchoParameterChanges,
   partitionMaskedEchoChanges,
   partitionDerivedSecretChanges,
@@ -109,6 +113,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     for (const token of tokens) unresolvedTokens.add(token);
   };
   let comparisonBaseline = baseline;
+  let resolvedProperties: Record<string, unknown> = resource.properties ?? {};
   let secretResolutionFailed = false;
   try {
     comparisonBaseline = await resolveStateSecretExpressions(baseline, secretResolvers, secrets, {
@@ -122,14 +127,19 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     // Also resolve `properties` into the same map, so a secret the observed baseline lacks is
     // still redacted.
     if (useObserved) {
-      await resolveStateSecretExpressions(resource.properties ?? {}, secretResolvers, secrets, {
-        secretPaths,
-        onUnresolved: noteUnresolved,
-        logicalId,
-        consumerRegion: region,
-        record: resource,
-        producerRegions,
-      });
+      resolvedProperties = await resolveStateSecretExpressions(
+        resource.properties ?? {},
+        secretResolvers,
+        secrets,
+        {
+          secretPaths,
+          onUnresolved: noteUnresolved,
+          logicalId,
+          consumerRegion: region,
+          record: resource,
+          producerRegions,
+        }
+      );
     }
   } catch (err) {
     // A failed lookup must not abort the run: skip this resource's secret paths, and clear the
@@ -216,7 +226,12 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   });
   // Partition masks, then redact, before deciding clean/drifted: redaction masks AWS values and
   // can drop changes.
-  const noEchoPartitioned = partitionNoEchoParameterChanges(changes, resource, baseline);
+  const hiddenPartitioned = partitionHiddenDefinitionChanges(changes, resource);
+  const noEchoPartitioned = partitionNoEchoParameterChanges(
+    hiddenPartitioned.kept,
+    resource,
+    baseline
+  );
   const echoPartitioned = useObserved
     ? partitionMaskedEchoChanges(noEchoPartitioned.kept, resource, baseline)
     : { kept: noEchoPartitioned.kept, maskedEchoPaths: [] };
@@ -230,6 +245,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     resource.properties ?? {},
     baseline
   );
+  const uncertifiedPaths = [...hiddenPartitioned.hiddenPaths, ...partitioned.uncertifiedPaths];
   // Aliases go into `maskSecretPaths` only: they are readable back, so must not license the
   // `secretPaths` leaf drop.
   if (provider.getDriftSecretPathAliases) {
@@ -240,6 +256,15 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     )) {
       maskSecretPaths.add(alias);
     }
+  }
+  if (
+    definitionSecretBreaksOut(
+      resource.properties ?? {},
+      useObserved ? resolvedProperties : comparisonBaseline,
+      secretReferenceTest()
+    )
+  ) {
+    for (const key of RENDERED_DEFINITION_KEYS) maskSecretPaths.add(key);
   }
   const { changes: shown, withheld } = withholdUnexplained(
     resource,
@@ -259,7 +284,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   // Order matters: causes that affect the exit code must rank above the exit-0 ones.
   const notComparedCause: NotComparedCause | undefined = secretResolutionFailed
     ? 'refused'
-    : partitioned.uncertifiedPaths.length > 0
+    : uncertifiedPaths.length > 0
       ? 'uncertifiedBaseline'
       : captureMissedOf(resource)
         ? 'captureMissed'
@@ -300,7 +325,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       awsProperties: aws,
       secrets,
       printingNeedles: unionOfSecretBags([printing, stackSecretNames]),
-      uncertifiedPaths: partitioned.uncertifiedPaths,
+      uncertifiedPaths,
       noEchoParameterPaths: noEchoPartitioned.noEchoParameterPaths,
       maskedEchoPaths: echoPartitioned.maskedEchoPaths,
       derivedSecretPaths: derivedPartitioned.derivedSecretPaths,

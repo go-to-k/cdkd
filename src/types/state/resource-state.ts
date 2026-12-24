@@ -137,6 +137,12 @@ export interface ResourceState {
    */
   observedMaskedLeaves?: (string | number)[][] | undefined;
 
+  /**
+   * Hash of the masked definition in `observedProperties`, written by a save that saw every secret
+   * of it at its place. Void once that definition differs.
+   */
+  provenDefinitionHash?: string;
+
   derivedSecretLeaves?: (string | number)[][] | undefined;
 
   /**

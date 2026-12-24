@@ -45,6 +45,8 @@ NEW_PIECE="$(openssl rand -hex 10)"
 TEXT_ARN=""
 FILLED_ARN=""
 FLOW_ID=""
+# The state as cdkd saved it, before a phase seeds a record that holds the values.
+STATE_SAVED=""
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -72,6 +74,9 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     if [ "${destroy_rc}" -eq 0 ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
+    elif [ -n "${STATE_SAVED}" ]; then
+      # Keeps the record of what is left, without the values a seeded one holds.
+      aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 <<<"${STATE_SAVED}" || true
     fi
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" noncurrent || true
   fi
@@ -168,6 +173,42 @@ assert_drift_shows_no_secret() { # usage: assert_drift_shows_no_secret "<phase>"
   drift --json
   assert_no_secret "$1 cdkd drift --json" "${DRIFT_OUT}"
 }
+assert_no_version_holds_a_secret() { # usage: assert_no_version_holds_a_secret "<phase>"; state, journal and all else of the stack
+  local key version body count=0 listed
+  listed="$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "${STATE_PREFIX}" --output json |
+    jq -r '.Versions[]? | [.Key, .VersionId] | @tsv')"
+  while IFS=$'\t' read -r key version; do
+    [ -n "${key}" ] || continue
+    body="$(aws s3api get-object --bucket "${STATE_BUCKET}" --key "${key}" --version-id "${version}" /dev/stdout 2>/dev/null | tr -d '\0')" || {
+      echo "FAIL: $1 could not read a version of ${key##*/}" >&2
+      exit 1
+    }
+    assert_no_secret "$1 a version of ${key##*/}" "${body}"
+    case "${key}" in "${STATE_KEY}") count=$((count + 1)) ;; esac
+  done <<<"${listed}"
+  if [ "${count}" -eq 0 ]; then
+    echo "FAIL: $1 no version of state.json was read" >&2
+    exit 1
+  fi
+  echo "    $1: ${count} version(s) of state.json and every other object of the stack hold no secret"
+}
+write_marks() { # what changes when a machine or the flow is written
+  local arn
+  for arn in "${TEXT_ARN}" "${FILLED_ARN}"; do
+    aws stepfunctions describe-state-machine --state-machine-arn "${arn}" --region "${REGION}" --query revisionId --output text
+  done
+  aws cloudcontrol get-resource --type-name AWS::Bedrock::Flow --identifier "${FLOW_ID}" --region "${REGION}" \
+    --query ResourceDescription.Properties --output text | jq -r '.UpdatedAt'
+}
+set_definition() { # usage: set_definition <arn> <definition>; waits until AWS reads it back
+  aws stepfunctions update-state-machine --state-machine-arn "$1" --definition "$2" --region "${REGION}" >/dev/null
+  for _ in $(seq 1 12); do
+    if [ "$(machine_definition "$1")" = "$2" ]; then return 0; fi
+    sleep 5
+  done
+  echo "FAIL: AWS does not read back the definition set by hand" >&2
+  exit 1
+}
 set_secrets() { # usage: set_secrets <pin> <long>
   aws secretsmanager put-secret-value --secret-id "${RDS_SECRET_PREFIX}-pin" --secret-string "$1" --region "${REGION}" >/dev/null
   aws secretsmanager put-secret-value --secret-id "${RDS_SECRET_PREFIX}-long" --secret-string "$2" --region "${REGION}" >/dev/null
@@ -208,6 +249,47 @@ echo "==> Phase 2: drift is clean and shows no secret"
 assert_drift_shows_no_secret "Phase 2"
 drift
 assert_eq "Phase 2 drift exit code" "0" "${DRIFT_RC}"
+assert_no_version_holds_a_secret "Phase 2"
+
+echo "==> Phase 2b: an unchanged redeploy writes no definition"
+MARKS_BEFORE="$(write_marks)"
+assert_eq "Phase 2b values read" "3" "$(grep -cvE '^(null|)$' <<<"${MARKS_BEFORE}")"
+DEPLOY_OUT="$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || {
+  echo "FAIL: Phase 2b redeploy exited non-zero" >&2
+  exit 1
+}
+assert_no_secret "Phase 2b deploy output" "${DEPLOY_OUT}"
+assert_eq "Phase 2b revision of each machine and update time of the flow" "${MARKS_BEFORE}" "$(write_marks)"
+assert_no_version_holds_a_secret "Phase 2b"
+
+echo "==> Phase 2c: drift reports public text edited by hand"
+for id in FilledMachine TextMachine; do
+  arn="$(physical_id "${id}")"
+  BEFORE="$(machine_definition "${arn}")"
+  set_definition "${arn}" "${BEFORE//as-is/edited-by-hand}"
+  assert_drift_shows_no_secret "Phase 2c ${id}"
+  drift --json
+  assert_eq "Phase 2c drift exit code after an edit of ${id}" "1" "${DRIFT_RC}"
+  assert_holds "Phase 2c drift report of ${id}" "${DRIFT_OUT}" "edited-by-hand"
+  if [ "${id}" = "FilledMachine" ]; then
+    set_definition "${arn}" "${BEFORE}"
+    continue
+  fi
+  drift --revert --yes
+  assert_eq "Phase 2c drift --revert exit code" "0" "${DRIFT_RC}"
+  assert_no_secret "Phase 2c cdkd drift --revert" "${DRIFT_OUT}"
+  for _ in $(seq 1 12); do
+    AFTER="$(machine_definition "${arn}")"
+    if [ "${AFTER}" != "${BEFORE//as-is/edited-by-hand}" ]; then break; fi
+    sleep 5
+  done
+  assert_holds "Phase 2c ${id} after the revert (public text)" "${AFTER}" "as-is"
+  assert_holds "Phase 2c ${id} after the revert (pin)" "${AFTER}" "x-${PIN}-y"
+  assert_holds "Phase 2c ${id} after the revert (long)" "${AFTER}" "x-${LONG}-y"
+done
+drift
+assert_eq "Phase 2c drift exit code after the revert" "0" "${DRIFT_RC}"
+assert_no_version_holds_a_secret "Phase 2c"
 
 echo "==> Phase 3: after a rotation drift shows neither the old nor the new value"
 set_secrets "${NEW_PIN}" "cdkdinteg-${NEW_PIECE}"
@@ -220,6 +302,8 @@ STATE_SAVED="$(state_json)"
 jq '.resources |= map_values(del(.observedProperties, .observedMaskedLeaves))' <<<"${STATE_SAVED}" | put_state
 assert_eq "Phase 4 seeded record has no snapshot" "MISSING" "$(observed_result TextMachine plain)"
 assert_drift_shows_no_secret "Phase 4"
+drift
+assert_eq "Phase 4 drift exit code (AWS holds the old value)" "1" "${DRIFT_RC}"
 
 echo "==> Phase 5: a snapshot an older cdkd saved in the clear"
 set_secrets "${PIN}" "${LONG}"
@@ -231,6 +315,8 @@ jq --argjson text "$(machine_definition "${TEXT_ARN}")" --argjson filled "$(mach
 assert_holds "Phase 5 seeded state.json (pin)" "$(state_json)" "x-${PIN}-y"
 assert_holds "Phase 5 seeded state.json (piece)" "$(state_json)" "x-${PIECE}-y"
 assert_drift_shows_no_secret "Phase 5"
+drift
+assert_eq "Phase 5 drift exit code before scrub" "0" "${DRIFT_RC}"
 SCRUB_RC=0
 SCRUB_OUT="$(node "${LOCAL_DIST}" scrub "${STACK}" --dry-run --fail --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || SCRUB_RC=$?
 assert_eq "Phase 5 scrub --dry-run --fail exit code (a finding)" "1" "${SCRUB_RC}"
@@ -247,7 +333,14 @@ assert_eq "Phase 5 drift exit code after scrub" "0" "${DRIFT_RC}"
 echo "    drift printed none of it and scrub removed it"
 
 echo "==> Phase 6: destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+DESTROY_RC=0
+DESTROY_OUT="$(node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose 2>&1)" || DESTROY_RC=$?
+assert_no_secret "Phase 6 destroy output" "${DESTROY_OUT}"
+if [ "${DESTROY_RC}" -ne 0 ]; then
+  echo "FAIL: Phase 6 destroy exited ${DESTROY_RC}" >&2
+  tail -40 <<<"${DESTROY_OUT}" >&2
+  exit 1
+fi
 for arn in "${TEXT_ARN}" "${FILLED_ARN}"; do
   MACHINE_STATUS=DELETING
   for _ in $(seq 1 24); do
@@ -265,6 +358,11 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-
 cleanup
 trap - EXIT INT TERM
 for name in pin long; do
+  # A forced delete takes a moment to show.
+  for _ in $(seq 1 12); do
+    if gone_probe aws secretsmanager describe-secret --secret-id "${RDS_SECRET_PREFIX}-${name}" --region "${REGION}"; then break; fi
+    sleep 5
+  done
   assert_gone "secret ${name} still exists after cleanup" aws secretsmanager describe-secret --secret-id "${RDS_SECRET_PREFIX}-${name}" --region "${REGION}"
 done
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true

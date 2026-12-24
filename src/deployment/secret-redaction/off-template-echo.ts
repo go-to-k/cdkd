@@ -17,7 +17,7 @@ import {
   removedKeyOf,
   type PriorSecretRecord,
 } from './removed-secret-keys.js';
-import { maskRenderedDefinition } from './rendered-definition.js';
+import { maskRenderedDefinition, provenDefinitionHashOf } from './rendered-definition.js';
 import { priorUnderKeysOf } from '../../provisioning/readback-key-aliases.js';
 
 export interface OffTemplateEchoRecord {
@@ -27,6 +27,7 @@ export interface OffTemplateEchoRecord {
   physicalId?: unknown;
   noEchoLeaves?: unknown;
   observedMaskedLeaves?: unknown;
+  provenDefinitionHash?: string;
 }
 
 export type SecretReferenceTest = (token: string) => boolean;
@@ -349,6 +350,7 @@ export interface OffTemplateEchoInput {
   readonly noEchoLeaves?: unknown;
   readonly sourceProperties?: Record<string, unknown> | undefined;
   readonly secretTexts?: readonly string[] | undefined;
+  readonly provenDefinitionHash?: string | undefined;
   readonly physicalId?: unknown;
   readonly previous?: unknown;
   readonly publicTokens?: ReadonlySet<string> | undefined;
@@ -427,17 +429,19 @@ function mayBeUnsent(
 export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   bag: Record<string, unknown>;
   leaves: (string | number)[][];
+  isDefinitionProven: boolean;
 } {
   const { properties, publicTokens } = input;
   const readback = input.readback ?? input.bag;
   const resolved = input.resolvedProperties ?? properties;
   const physicalId = typeof input.physicalId === 'string' ? input.physicalId : '';
   const isSecretReference = secretReferenceTest(input.provenPublic);
-  const bag = maskRenderedDefinition(input.bag, properties, {
+  const { bag, isProven: isDefinitionProven } = maskRenderedDefinition(input.bag, properties, {
     isSecretReference,
     sent: input.resolvedProperties,
     source: input.sourceProperties,
     secretTexts: input.secretTexts,
+    proof: input.provenDefinitionHash,
   });
   const needles = new Set<string>();
   const exact = new Set<string>();
@@ -690,7 +694,11 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     masked,
     kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate))
   );
-  return { bag: remasked, leaves: canonicalCoordinates([...kept, ...hits]) };
+  return {
+    bag: remasked,
+    leaves: canonicalCoordinates([...kept, ...hits]),
+    isDefinitionProven,
+  };
 }
 
 /** Without a readback keep the positions, else the next writer has nothing to find a kept value by. */
@@ -837,7 +845,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     else delete next.observedMaskedLeaves;
     return next;
   }
-  const { bag, leaves } = maskOffTemplateEchoes({
+  const { bag, leaves, isDefinitionProven } = maskOffTemplateEchoes({
     bag: observed,
     ...(raw.readback !== undefined && { readback: raw.readback }),
     properties: record.properties ?? {},
@@ -845,6 +853,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     noEchoLeaves: record.noEchoLeaves,
     sourceProperties: raw.source,
     secretTexts: raw.secretTexts,
+    provenDefinitionHash: record.provenDefinitionHash,
     physicalId: record.physicalId,
     previous: record.observedMaskedLeaves,
     publicTokens,
@@ -852,7 +861,12 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     unsent,
   });
   const previous = JSON.stringify(observedMaskedLeavesOf(record) ?? []);
-  if (bag === observed && JSON.stringify(leaves) === previous) {
+  const proof = isDefinitionProven ? provenDefinitionHashOf(bag) : undefined;
+  if (
+    bag === observed &&
+    JSON.stringify(leaves) === previous &&
+    proof === record.provenDefinitionHash
+  ) {
     if (leaves.length === 0 && record.observedMaskedLeaves !== undefined) {
       const next = { ...record };
       delete next.observedMaskedLeaves;
@@ -863,5 +877,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
   const next = { ...record, observedProperties: bag };
   if (leaves.length > 0) next.observedMaskedLeaves = leaves;
   else delete next.observedMaskedLeaves;
+  if (proof !== undefined) next.provenDefinitionHash = proof;
+  else delete next.provenDefinitionHash;
   return next;
 }

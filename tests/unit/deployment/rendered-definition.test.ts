@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   maskRenderedDefinition,
+  provenDefinitionHashOf,
   renderedDefinitionSecretPaths,
   type DefinitionEvidence,
 } from '../../../src/deployment/secret-redaction/rendered-definition.js';
@@ -17,7 +18,7 @@ const mask = (
       maskRenderedDefinition({ Definition: definition }, properties, {
         isSecretReference,
         ...evidence,
-      })['Definition']
+      }).bag['Definition']
     )
   );
 
@@ -33,6 +34,7 @@ describe('maskRenderedDefinition', () => {
     const properties = { DefinitionString: `{"a":"x-${REF}-y"}` };
     expect(mask({ a: 'z-q7Z-y' }, properties)).toEqual({ a: '***' });
     expect(mask({ a: 'x-q7Z-y' }, properties, { secretTexts: ['other'] })).toEqual({ a: '***' });
+    expect(mask({ a: 'x-q"Z-y' }, properties)).toEqual({ a: '***' });
   });
 
   it('masks a value outside quotes, whatever it decodes to', () => {
@@ -84,8 +86,86 @@ describe('maskRenderedDefinition', () => {
     expect(mask(held, recorded, { sent })).toEqual({ a: '***', b: 'public', c: ['***'] });
     expect(mask({ q7Z: 1 }, recorded, { sent })).toBe('***');
     expect(mask(held, recorded)).toBe('***');
-    expect(mask({ a: '***', b: 'c' }, recorded)).toEqual({ a: '***', b: 'c' });
+    expect(mask({ a: '***', b: 'c' }, recorded)).toBe('***');
     expect(mask(held, { ...recorded, DefinitionSubstitutions: { U: 'public' } })).toEqual(held);
+  });
+
+  it('masks a number or a boolean that a body kept elsewhere decodes', () => {
+    const recorded = { DefinitionSubstitutions: { N: '***', F: '***', Q: '***' } };
+    const sent = { DefinitionSubstitutions: { N: '7.0', F: 'true', Q: 'a\\u0062' } };
+    expect(mask({ n: 7, f: true, q: 'xab', m: 8, g: false }, recorded, { sent })).toEqual({
+      n: '***',
+      f: '***',
+      q: '***',
+      m: 8,
+      g: false,
+    });
+    const ends = { DefinitionSubstitutions: { N: 'q","leak":"tail', F: 'true', Q: 'a' } };
+    expect(mask({ n: 'q', leak: 'tail' }, recorded, { sent: ends })).toBe('***');
+  });
+
+  describe('of a value that may end its text', () => {
+    const properties = { DefinitionString: `{"p":"as-is","o":{"a":"${REF}"},"l":["b"]}` };
+    const sentWith = (value: string): Record<string, unknown> => ({
+      DefinitionString: properties.DefinitionString.replace(REF, value),
+    });
+    const maskSent = (value: string, secretTexts = [value]): unknown =>
+      mask(JSON.parse(sentWith(value)['DefinitionString'] as string), properties, {
+        sent: sentWith(value),
+        secretTexts,
+      });
+
+    it('masks the whole when the rest of it stands elsewhere', () => {
+      expect(maskSent('q","leak":"tail')).toBe('***');
+      expect(maskSent('q"},"p":"tail","o":{"a":"r')).toBe('***');
+    });
+
+    it('keeps the rest when the value stays in its text', () => {
+      const kept = { p: 'as-is', o: { a: REF }, l: ['b'] };
+      expect(maskSent('q\\"r', ['q\\"r', 'q"r'])).toEqual({ ...kept, o: { a: '***' } });
+      expect(maskSent('q7Z', ['q7Z', 'another"'])).toEqual(kept);
+    });
+
+    it('masks the object around it when nothing was sent and it holds another member', () => {
+      expect(mask({ p: 'as-is', o: { a: 'q', leak: 'tail' }, l: ['b'] }, properties)).toEqual({
+        p: 'as-is',
+        o: '***',
+        l: ['b'],
+      });
+      expect(
+        mask({ p: 'as-is', o: { a: 'q7Z', none: [{}] }, l: ['b'] }, properties)
+      ).toEqual({ p: 'as-is', o: { a: REF, none: [{}] }, l: ['b'] });
+    });
+  });
+
+  it('keeps the rest when the member is gone and nothing took its place', () => {
+    const properties = { DefinitionString: `{"o":{"a":"x-${REF}"},"p":{"b":"c"},"l":["d"]}` };
+    const without = { o: {}, p: { b: 'c' }, l: ['d'] };
+    expect(mask(without, properties)).toEqual(without);
+    expect(mask({ ...without, l: [] }, properties)).toEqual({ ...without, l: [] });
+    expect(mask({ ...without, p: { b: 'c', e: 'x-q7Z' } }, properties)).toBe('***');
+    expect(mask({ ...without, p: { b: { e: 'x-q7Z' } } }, properties)).toBe('***');
+    expect(mask({ ...without, l: ['d', 'x-q7Z'] }, properties)).toBe('***');
+    expect(mask({ ...without, l: { d: 'x-q7Z' } }, properties)).toBe('***');
+  });
+
+  it('keeps the mask of a leaf that two references fill, or that an earlier pass spelled', () => {
+    const properties = { DefinitionString: `{"a":"${REF}-${REF}","b":"${REF}"}` };
+    expect(mask({ a: 'q7Z-q7Z', b: 'q7Z' }, properties)).toEqual({ a: '***', b: REF });
+    const spelled = 'x{{resolve:secretsmanager:other}}';
+    expect(mask({ a: 'q7Z-q7Z', b: spelled }, properties)).toEqual({ a: '***', b: '***' });
+  });
+
+  it('places a secret after an escaped quote', () => {
+    const body = `{"a":"say \\"x ${REF}","b":${REF}}`;
+    expect(mask({ a: 'say "x q7Z', b: 7 }, { DefinitionString: body })).toEqual({
+      a: `say "x ${REF}`,
+      b: '***',
+    });
+    expect(renderedDefinitionSecretPaths({ DefinitionString: body }, new Set(['DefinitionString']))).toEqual([
+      'Definition.a',
+      'Definition.b',
+    ]);
   });
 
   it('places a secret beside the empty lists a flow adds', () => {
@@ -124,6 +204,40 @@ describe('maskRenderedDefinition', () => {
       ).toEqual({ Step1: '1', pin: '***' });
     });
 
+    it('reads the escaped placeholder of a Sub, and the longest of two values', () => {
+      expect(
+        mask({ a: '${x}1', b: '1' }, recorded, {
+          sent: { DefinitionString: '{"a":"${x}1","b":"1"}' },
+          source: { DefinitionString: { 'Fn::Sub': '{"a":"${!x}${P}","b":"1"}' } },
+          secretTexts: ['1'],
+        })
+      ).toEqual({ a: '***', b: '1' });
+      const { DefinitionString } = { DefinitionString: '{"a":"abcd","b":"d"}' };
+      expect(
+        mask({ a: 'abcd', b: 'd' }, recorded, {
+          sent: { DefinitionString },
+          secretTexts: ['ab', 'abcd'],
+        })
+      ).toEqual({ a: '***', b: 'd' });
+    });
+
+    it('needs no place for an empty value, unless another part may hold a derived one', () => {
+      const held = { a: '', b: 'eHl6' };
+      const sentBody = { DefinitionString: JSON.stringify(held) };
+      const of = (other: unknown): unknown =>
+        mask(held, recorded, {
+          sent: sentBody,
+          source: {
+            DefinitionString: {
+              'Fn::Join': ['', ['{"a":"', { Ref: 'P' }, '","b":"', other, '"}']],
+            },
+          },
+          secretTexts: [],
+        });
+      expect(of({ Ref: 'Public' })).toEqual(held);
+      expect(of({ 'Fn::Base64': { Ref: 'P' } })).toBe('***');
+    });
+
     it('searches for the value where the template allows more than one place', () => {
       const parts = ['{"a":"', { Ref: 'P' }, 'a', { Ref: 'Q' }, '"}'];
       expect(
@@ -135,9 +249,13 @@ describe('maskRenderedDefinition', () => {
       ).toEqual({ a: '***' });
     });
 
-    it('masks everything when nothing tells the place, unless an earlier pass knew it', () => {
+    it('masks everything when nothing tells the place, unless an earlier pass proved it', () => {
+      const held = { a: '***', b: 'c' };
+      const proof = provenDefinitionHashOf({ Definition: held });
       expect(mask({ a: 'q7Z' }, recorded)).toBe('***');
-      expect(mask({ a: '***', b: 'c' }, recorded)).toEqual({ a: '***', b: 'c' });
+      expect(mask(held, recorded)).toBe('***');
+      expect(mask(held, recorded, { proof })).toEqual(held);
+      expect(mask({ ...held, b: 'q7Z' }, recorded, { proof })).toBe('***');
     });
   });
 });
