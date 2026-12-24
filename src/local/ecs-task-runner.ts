@@ -49,6 +49,7 @@ import {
   waitForContainerExit,
 } from './ecs-task-runner/containers.js';
 import { prepareImages, realizeDockerVolumes } from './ecs-task-runner/images.js';
+import { logPublishedHostPorts } from './ecs-task-runner/host-ports.js';
 import {
   buildDockerRunArgs,
   dynamicReferenceEnvKeys,
@@ -293,6 +294,13 @@ export async function runEcsTask(
     stateRegion: options.stateRecordRegion,
     profile: options.profile,
   });
+
+  if (!options.skipHostPortPublish) {
+    logPublishedHostPorts(task, {
+      overrides: options.hostPortOverrides,
+      containerHost: options.containerHost,
+    });
+  }
 
   const dockerCmds = new Map<string, string[]>();
   const dockerLoopbackPorts = new Map<string, number[]>();

@@ -439,9 +439,15 @@ listed_task_id "${FIRST_ID}" detach RUNNING >/dev/null
 
 ${CDKD} local stop-task "${TARGET}"
 assert_task_removed "${FIRST_ID}" detach
-SECOND_ID=$(start_detached) || { echo "FAIL: run-task failed after stop-task <target>"; exit 1; }
+SECOND_ID=$(start_detached --host-port 80=18081) || { echo "FAIL: run-task failed after stop-task <target>"; exit 1; }
 listed_task_id "${SECOND_ID}" detach RUNNING >/dev/null
 FIXTURE_TASK_ID="${SECOND_ID}"
+MOVED_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:18081/ || true)
+DECLARED_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:18080/ || true)
+[[ "${MOVED_CODE}" == 200 && "${DECLARED_CODE}" == 000 ]] || {
+  echo "FAIL: --host-port 80=18081 should answer on 18081 only (18081=${MOVED_CODE}, 18080=${DECLARED_CODE})"
+  exit 1
+}
 ${CDKD} local stop-task "${TARGET}"
 assert_task_removed "${SECOND_ID}" detach
 FIXTURE_TASK_ID=""

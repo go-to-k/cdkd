@@ -85,6 +85,7 @@ offline.
 | `--json` | off | Write the task ID and the health result as JSON. Requires `--detach`. |
 | `--keep-running` | off | Wait for the task to exit and leave its containers in place. |
 | `--cluster <name>` | `cdkd-local` | Cluster name the metadata endpoint reports, and the prefix of the Docker network name. |
+| `--host-port <containerPort=hostPort>` | — | Publish a container port on a different host port. Repeat the flag for more ports. See [Reaching a container from the host](#reaching-a-container-from-the-host). |
 | `--platform <platform>` | from `RuntimePlatform.CpuArchitecture` | Force `linux/amd64` or `linux/arm64` for both the image build or pull and `docker run`. |
 | `--no-pull` | off | Skip `docker pull` for every container image and the sidecar. |
 | `--ecr-role-arn <arn>` | — | Role to assume before authenticating to ECR, for another account's registry. No effect with `--no-pull`. |
@@ -180,6 +181,22 @@ cdkd publishes every `PortMappings` entry on `--container-host`, which is
 one, and the container port otherwise. A task with container port `8080`
 therefore answers at `127.0.0.1:8080` once its container is up.
 
+`--host-port <containerPort=hostPort>` moves one container port to another
+host port, replacing the entry's `HostPort` when it has one. It applies to
+every container that publishes that container port.
+
+```bash
+cdkd local run-task MyStack/MyService/TaskDef --host-port 80=8080 --host-port 443=8443
+```
+
+- cdkd warns and ignores the flag when no container publishes the container
+  port.
+- The run stops before any container starts when the flag would publish one
+  host port from two port mappings, as it does for two containers that share
+  a container port.
+
+Before the containers start, cdkd logs where each container port answers.
+
 ### Networking edge cases
 
 **Two tasks at once.** The subnet is fixed, so only one `run-task` can run at
@@ -194,11 +211,11 @@ in a run, so it is not affected.
 prints a warning. There is no network interface per task, and security groups
 are not enforced.
 
-**A host port below 1024.** `docker run` fails, because publishing a port
-below 1024 needs root and Docker Desktop on macOS refuses it. This command
-has no flag to move the port. Run the server on an unprivileged port, or use
-[`cdkd local start-service`](local-start-service.md), which remaps privileged
-ports and accepts `--host-port`.
+**A host port below 1024.** `docker run` fails where publishing a port below
+1024 needs root, as it does under rootless Docker. Move the port with
+`--host-port`, for example `--host-port 80=8080`.
+[`cdkd local start-service`](local-start-service.md) remaps privileged ports
+without the flag.
 
 ## AWS credentials in containers
 
