@@ -8,6 +8,7 @@ import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { buildDiffTree } from '../../../src/cli/commands/diff-recursive/build-tree.js';
+import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js';
 import type { DiffTreeNode } from '../../../src/cli/commands/diff-recursive/types.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import {
@@ -26,6 +27,8 @@ export interface SplitDiff {
   outputs: string[];
   child?: { changes: Map<string, ResourceChange>; outputs: string[] };
   printed: string;
+  /** What `cdkd diff --json` prints. */
+  json: string;
 }
 
 export interface Harness {
@@ -216,6 +219,7 @@ export function secretSplitHarness(): Harness {
         return {
           ...shown(node),
           ...(first && { child: shown(first) }),
+          json: JSON.stringify(diffTreeToJson(node)),
           printed: JSON.stringify(
             [node, ...node.children].map((at) => [[...at.changes], at.outputChanges])
           ),

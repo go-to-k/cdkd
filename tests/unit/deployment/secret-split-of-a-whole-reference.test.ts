@@ -289,6 +289,19 @@ describe('a secret rotated since the last deploy', () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain('create-only');
   });
 
+  it('keeps the mark of a row that only asks what the split reads out of the JSON diff', async () => {
+    store.value = UNDELIMITED;
+    const h = secretSplitHarness();
+    await h.deploy(templateOf(REF));
+    forgetFingerprints(h);
+    const shown = await h.diff(templateOf(SPELLINGS['first']!.of(REF)));
+    expect(shown.changes.get('Plain')!.propertyChanges![0]!.unreadPiece).toBe(true);
+    const { changes } = JSON.parse(shown.json) as { changes: Array<{ propertyChanges: object[] }> };
+    expect(changes.length).toBeGreaterThan(0);
+    expect(changes[0]!.propertyChanges[0]).toHaveProperty('newValue');
+    expect(shown.json).not.toContain('unreadPiece');
+  });
+
   it('replaces nothing where the record may only be older than the split', async () => {
     store.value = UNDELIMITED;
     const h = secretSplitHarness();
