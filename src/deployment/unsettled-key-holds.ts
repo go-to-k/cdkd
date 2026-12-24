@@ -1,4 +1,6 @@
-import { ACCESS_KEY, journalKeyRows, keyRecordsInFile } from '../state/kept-access-keys.js';
+import { ACCESS_KEY } from '../state/kept-access-keys.js';
+import { heldRotationKey } from './credential-rotation-marks.js';
+import { heldAndCurrentKeyIds } from './held-current-keys.js';
 import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
@@ -19,28 +21,31 @@ export interface UnsettledKeyHold {
   logicalId: string;
 }
 
-/** A loaded state, read leniently: a malformed one holds nothing as kept. */
+/** A loaded state, read leniently. */
 type StateLike = unknown;
 
 /**
- * The rotated access keys a journal keeps for started readers that the stack's state does not
- * record as held: the rollback decided to keep them but never saved it.
+ * The rotated access keys of a rollback that began and never saved its result: the state records
+ * each both as current and as held, and an open journal segment can still replay its rotation.
  */
 export function unsettledKeyHolds(journal: unknown, state: StateLike): UnsettledKeyHold[] {
+  const pending = heldAndCurrentKeyIds(state);
+  if (pending.size === 0) return [];
   const segments = (journal as { segments?: unknown } | null | undefined)?.segments;
   if (!Array.isArray(segments)) return [];
   const stamp = supersededJournalSegmentsOf(state as Pick<StackState, 'supersededJournalSegments'>);
-  const open = segments.filter(
-    (s: unknown) =>
-      !(s !== null && typeof s === 'object' && isSegmentSupersededBySuccess(stamp, s as never))
-  );
-  const held = new Set(
-    (keyRecordsInFile(state, 'state') ?? []).filter((r) => r.kind === 'kept').map((r) => r.keyId)
-  );
   const out: UnsettledKeyHold[] = [];
-  for (const row of journalKeyRows({ segments: open })) {
-    if (!row.held || held.has(row.keyId) || out.some((h) => h.keyId === row.keyId)) continue;
-    out.push({ keyId: row.keyId, logicalId: row.logicalId });
+  for (const segment of segments as Array<{ operations?: unknown } | null>) {
+    if (segment === null || typeof segment !== 'object') continue;
+    if (isSegmentSupersededBySuccess(stamp, segment as never)) continue;
+    for (const op of Array.isArray(segment.operations) ? (segment.operations as unknown[]) : []) {
+      const keyId = heldRotationKey(op);
+      if (keyId === undefined || !pending.has(keyId) || out.some((h) => h.keyId === keyId)) {
+        continue;
+      }
+      const logicalId = stringField(op, 'logicalId') ?? '(unnamed)';
+      out.push({ keyId, logicalId });
+    }
   }
   return out;
 }
@@ -56,8 +61,8 @@ function rollbackStackOf(stackName: string, parentStack: string | undefined): st
 }
 
 /**
- * Refuses `command` on a stack whose journal keeps an access key for readers its state never
- * recorded: only `cdkd rollback` records it, and anything else could delete or drop the key.
+ * Refuses `command` on a stack whose last rollback never saved its result: AWS may already be at
+ * the old configuration, and only `cdkd rollback` can record that.
  */
 export function refuseUnsettledKeyHolds(
   stackName: string,
@@ -69,20 +74,43 @@ export function refuseUnsettledKeyHolds(
   const holds = unsettledKeyHolds(journal, state);
   if (holds.length === 0) return;
   const owner = parentStack ?? stringField(state, 'parentStack');
-  const rollback = pasteableCommand('cdkd rollback', [
-    { value: rollbackStackOf(stackName, owner), hole: 'stack' },
-  ]).command;
+  const rollbackOf = (stack: string): string =>
+    pasteableCommand('cdkd rollback', [{ value: stack, hole: 'stack' }]).command;
+  const root = rollbackStackOf(stackName, owner);
+  const own =
+    root === stackName
+      ? ''
+      : ` If that stack has no rollback journal, run ${rollbackOf(stackName)}.`;
   const keys = holds.map((h) => safeMsg`${h.keyId} (${h.logicalId})`).join(', ');
   throw markNonRetryable(
     new CdkdError(
-      safeMsg`Not running ${command} on ${displayStackName(stackName)}: its last rollback kept the ` +
+      safeMsg`Not running ${command} on ${displayStackName(stackName)}: its last rollback keeps the ` +
         `access ${holds.length === 1 ? 'key' : 'keys'} ${keys} for resources that may still read ` +
-        `${holds.length === 1 ? 'it' : 'them'}, but could not save that to the stack's state, so ` +
-        `this command could delete ${holds.length === 1 ? 'it' : 'them'}. Nothing was changed. ` +
-        `Run ${rollback}, which records the kept ${holds.length === 1 ? 'key' : 'keys'}, then re-run.`,
+        `${holds.length === 1 ? 'it' : 'them'}, but its result was never saved to the stack's state. ` +
+        `Nothing was changed. Run ${rollbackOf(root)}, which finishes and records the rollback, ` +
+        `then re-run.${own}`,
       'UNSETTLED_ACCESS_KEY_HOLD'
     )
   );
+}
+
+/** `refuseUnsettledKeyHolds`, reading the journal only when the state calls for it. */
+export async function refuseUnsettledKeyHoldsOf(
+  backend: { loadRollbackJournal(stackName: string, region: string): Promise<unknown> },
+  stackName: string,
+  region: string,
+  state: StateLike,
+  command: string
+): Promise<void> {
+  if (heldAndCurrentKeyIds(state).size === 0) return;
+  let journal: unknown;
+  try {
+    journal = await backend.loadRollbackJournal(stackName, region);
+  } catch (error) {
+    refuseUnreadableKeyJournal(stackName, error, state, command);
+    throw error;
+  }
+  refuseUnsettledKeyHolds(stackName, journal, state, command);
 }
 
 const UNREADABLE_JOURNAL_GUIDE = 'https://cdkd.dev/rollback/#an-unreadable-rollback-journal';

@@ -20,34 +20,22 @@ import {
   carrySupersededIds,
   addSupersededIds,
 } from './shared.js';
-import {
-  keepKeyEntries,
-  keptKeysOfFiles,
-  withoutSettledHolds,
-  type KeptKeyEntry,
-} from './kept-keys.js';
+import { keepKeyEntries, keptKeysOfFiles, type KeptKeyEntry } from './kept-keys.js';
 import { journalKeyRows } from '../kept-access-keys.js';
-import { heldRotationKey } from '../../deployment/credential-rotation-marks.js';
 
-/** The access keys a journal keeps (its `Retain` failed creates and held rotations), by key id. */
+/** The access keys a journal keeps (its `Retain` failed creates), by key id. */
 export function journalRetainedKeys(journal: unknown): Map<string, KeptKeyEntry> {
-  const held = new Map<string, KeptKeyEntry>();
-  for (const row of journalKeyRows(journal)) {
-    const known = held.get(row.keyId);
-    if (known !== undefined && (known.heldForCredentialReaders === true || !row.held)) continue;
-    held.set(row.keyId, {
-      logicalId: row.logicalId,
-      physicalId: row.keyId,
-      ...(row.held && { heldForCredentialReaders: true as const }),
-    });
-  }
-  return held;
+  return new Map(
+    journalKeyRows(journal).map((row) => [
+      row.keyId,
+      { logicalId: row.logicalId, physicalId: row.keyId },
+    ])
+  );
 }
 
 /**
  * Before a journal write that drops a key it keeps, records the key in this stack's
- * `retained.json`; throws when it cannot, so the journal keeps its record. A held rotation the
- * stack's state records has its record already.
+ * `retained.json`; throws when it cannot, so the journal keeps its record.
  */
 async function keepLeavingKeys(
   backend: S3StateBackend,
@@ -60,12 +48,7 @@ async function keepLeavingKeys(
   const now = journalRetainedKeys(after);
   const leaving = [...held.values()].filter((e) => !now.has(e.physicalId));
   if (leaving.length === 0) return;
-  await keepKeyEntries(
-    backend,
-    stackName,
-    region,
-    await withoutSettledHolds(backend, stackName, region, leaving)
-  );
+  await keepKeyEntries(backend, stackName, region, leaving);
 }
 
 export async function loadRollbackJournal(
@@ -324,29 +307,6 @@ export async function markRollbackJournalSuperseded(
   const newest = journal?.segments[journal.segments.length - 1];
   if (!journal || !newest) return;
   addSupersededIds(newest, logicalIds);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
-}
-
-/** Marks each journaled started rotation of `keyIds` as kept for readers by the rollback. */
-export async function markRollbackJournalRotationHolds(
-  this: S3StateBackend,
-  stackName: string,
-  region: string,
-  keyIds: readonly string[]
-): Promise<void> {
-  const journal = await this.loadRollbackJournal(stackName, region);
-  if (!journal) return;
-  const marking = journal.segments
-    .flatMap((segment) => segment.operations)
-    .filter((op) => {
-      const id = heldRotationKey(op);
-      return id !== undefined && keyIds.includes(id) && op.rotationHoldDecided !== true;
-    });
-  if (marking.length === 0) return;
-  for (const op of marking) op.rotationHoldDecided = true;
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)

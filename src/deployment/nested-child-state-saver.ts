@@ -24,8 +24,6 @@ export function childStateSaver(args: {
   region: string;
   etag: string | undefined;
   nextState: () => StackState;
-  /** Runs on each save's one bag before it is sent, never once the saver declined. */
-  beforeSave?: (bag: StackState) => Promise<void>;
   shownChild: string;
   logicalId: string;
   logger: { warn: (message: string) => void };
@@ -40,15 +38,9 @@ export function childStateSaver(args: {
       persisted = false;
       if (declined !== undefined) return;
       let bag: StackState | undefined;
-      const built = async (): Promise<StackState> => {
-        if (bag === undefined) {
-          bag = nextState();
-          await args.beforeSave?.(bag);
-        }
-        return bag;
-      };
+      const built = (): StackState => (bag ??= nextState());
       try {
-        currentEtag = await stateBackend.saveState(childStackName, region, await built(), {
+        currentEtag = await stateBackend.saveState(childStackName, region, built(), {
           ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
         });
         persisted = true;
@@ -58,7 +50,7 @@ export function childStateSaver(args: {
             stateBackend,
             childStackName,
             region,
-            await built()
+            built()
           );
           persisted = true;
         } catch (retryError) {

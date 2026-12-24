@@ -290,10 +290,14 @@ The rollback keeps the new copy when the mark is set, or when either field is
 absent, malformed or contradicts `startedReaders` (an older binary's
 journal). All additive, no `journalVersion` bump: a bump makes an older binary
 refuse every journal; that binary instead ignores these fields and deletes the
-new copy as it did before. Every rollback driver sets `rotationHoldDecided: true`
-on the rotation op just before the state save that keeps its new key held, so
-only that mark makes the journal-only hold stop a later deploy, destroy or
-export; an older binary ignores it.
+new copy as it did before. Before its first step, every rollback saves into
+`state.json` a `supersededResources` row with `heldForCredentialReaders` for
+each such new key, beside the key's current record in `resources`; when that
+save fails, or a deploy's own rollback has no journal to fall back on, the
+rollback does not start. A state recording a key both ways therefore says that
+a rollback began and its result was never saved: while an open journal segment
+can still replay the rotation, deploy, destroy, export and import refuse, and
+the row makes the record version 19, which an older binary refuses.
 It is deliberately **not** part of the state
 schema (its own `journalVersion` field, no `StackState.version` bump) and
 **not** under the `deployments/` prefix (that layer survives destroy by

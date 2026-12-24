@@ -1,3 +1,4 @@
+import { refuseUnsettledKeyHoldsOf } from '../../../deployment/unsettled-key-holds.js';
 import { readFileSync } from 'node:fs';
 import { refuseImportOfKeysHeldElsewhere } from './held-key-elsewhere.js';
 import * as nodePath from 'node:path';
@@ -320,6 +321,13 @@ export async function importNestedStackChildrenRecursive(args: {
       );
 
       const childPrior = await stateBackend.getState(childStackName, childRegion);
+      await refuseUnsettledKeyHoldsOf(
+        stateBackend,
+        childStackName,
+        childRegion,
+        childPrior?.state,
+        'cdkd import'
+      );
       const childRouteConditions = await parameterIndependentVerdicts(
         childStateTemplate,
         childRegion

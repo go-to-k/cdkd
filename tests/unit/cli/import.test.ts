@@ -180,6 +180,7 @@ const registry = vi.hoisted(() => ({
   claimRegistryMarker: vi.fn(async () => 'claimed' as const),
   listTopLevelPrefixes: vi.fn(async () => [] as string[]),
 }));
+const mockLoadRollbackJournal = vi.hoisted(() => vi.fn<(stack: string, region: string) => Promise<unknown>>());
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     prefix: 'cdkd',
@@ -190,6 +191,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     stackInstanceIdForFirstWrite: mockStackInstanceIdForFirstWrite,
     peekStackInstanceSibling: mockPeekStackInstanceSibling,
     markRollbackJournalImported: mockMarkRollbackJournalImported,
+    loadRollbackJournal: mockLoadRollbackJournal,
     getRegistryMarker: registry.getRegistryMarker,
     claimRegistryMarker: registry.claimRegistryMarker,
     listTopLevelPrefixes: registry.listTopLevelPrefixes,
@@ -4757,6 +4759,54 @@ describe('cdkd import', () => {
         },
       });
     }
+
+    const unsavedRollback = () => {
+      const key = { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {}, attributes: {}, dependencies: [] };
+      return {
+        ...existingState({ Key: key }),
+        supersededResources: [{ logicalId: 'Key', supersededAt: 1, state: key, heldForCredentialReaders: { holders: [] } }],
+      };
+    };
+    const rotationJournal = {
+      segments: [
+        {
+          timestamp: 1,
+          operations: [
+            {
+              logicalId: 'Key', changeType: 'UPDATE', resourceType: 'AWS::IAM::AccessKey', physicalId: 'AKIANEWEXAMPLE',
+              readersPresent: true, readerStarted: true, startedReaders: ['Fn'],
+              previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+            },
+          ],
+        },
+      ],
+    };
+
+    it.each([
+      ['whole-stack', []],
+      ['selective', ['--resource', 'MyBucket=b']],
+    ])('a %s import stops on a rollback whose result was never saved (#9008)', async (_l, flags) => {
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', templateWithBucket())] });
+      mockGetState.mockResolvedValueOnce({ state: unsavedRollback(), etag: '"e"' });
+      mockLoadRollbackJournal.mockResolvedValue(rotationJournal);
+      mockHasProvider.mockReturnValue(true);
+      const imported = vi.fn(async () => ({ physicalId: 'b', attributes: {} }));
+      mockGetProvider.mockImplementation(() => ({ import: imported }));
+      await expect(runImport(['import', '--app', 'x', ...flags, '--yes'])).rejects.toThrow();
+      expect(mockLoadRollbackJournal).toHaveBeenCalledWith('S', 'us-east-1');
+      expect(imported).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it('an import of a stack no rollback left unsaved reads no journal (#9008)', async () => {
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', templateWithBucket())] });
+      mockGetState.mockResolvedValueOnce({ state: existingState(), etag: '"e"' });
+      mockHasProvider.mockReturnValue(true);
+      mockGetProvider.mockImplementation(() => ({ import: vi.fn(async () => ({ physicalId: 'b', attributes: {} })) }));
+      await runImport(['import', '--app', 'x', '--resource', 'MyBucket=b', '--yes']);
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+      expect(mockLoadRollbackJournal).not.toHaveBeenCalled();
+    });
 
     it('marks only the imported row on the rollback journal, not the preserved ones', async () => {
       mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', templateWithBucket())] });

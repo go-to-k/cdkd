@@ -18,6 +18,7 @@ import {
   withStackAccessKeys,
 } from '../../../src/deployment/stack-access-keys.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { heldAndCurrentKeyIds } from '../../../src/deployment/held-current-keys.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 
@@ -186,6 +187,7 @@ function harness(opts: {
   divergentBodyRegion?: string;
   ctxExtra?: Record<string, unknown>;
   inherited?: { regions: string[]; complete: boolean };
+  journaled?: boolean;
 }) {
   const stateBackend = {
     getState: vi.fn().mockResolvedValue(
@@ -209,7 +211,6 @@ function harness(opts: {
     stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
-    markRollbackJournalRotationHolds: vi.fn(async () => undefined),
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(true),
@@ -231,7 +232,12 @@ function harness(opts: {
   };
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   // The scope the provider hands in: what the parent driver reads afterwards.
-  const scope: NestedRevertRun = { runId: undefined, settled: new Map(), warnings: 0 };
+  const scope: NestedRevertRun = {
+    runId: undefined,
+    settled: new Map(),
+    journaled: opts.journaled ?? true,
+    warnings: 0,
+  };
   const run = (runId: string | undefined) => {
     (scope as { runId: string | undefined }).runId = runId;
     return revertNestedChildFromJournal({
@@ -434,48 +440,81 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     expect(seen).toEqual([false, false]);
   });
 
-  it("marks the child's journal before the save holding a started rotation's new key", async () => {
+  describe("a started rotation's hold (#9008)", () => {
+    const KEY_TYPE = 'AWS::IAM::AccessKey';
     const rotation = {
       logicalId: 'Key',
       changeType: 'UPDATE',
-      resourceType: 'AWS::IAM::AccessKey',
+      resourceType: KEY_TYPE,
       physicalId: 'AKIANEWEXAMPLE',
       wasReplaced: true,
       readersPresent: true,
       readerStarted: true,
       startedReaders: ['Fn'],
     };
-    const run = async (marked: boolean) => {
-      const h = harness({
-        segments: [seg('run-1', [], { operations: [{ ...rotation, ...(marked && { rotationHoldDecided: true }) }] as never })],
+    const record = (physicalId: string) => ({ physicalId, resourceType: KEY_TYPE, properties: { UserName: 'u' } });
+    const keyed = (journaled = true) =>
+      harness({
+        segments: [seg('run-1', [], { operations: [rotation] as never })],
+        state: childState({ Key: record('AKIANEWEXAMPLE') as never }),
+        journaled,
       });
-      replay.duringReplay = (_inner, ctx) => {
-        const host = (ctx['ccCreateHistory'] as { supersededHost: { supersededResources?: unknown[] } }).supersededHost;
-        host.supersededResources = [
-          ...(host.supersededResources ?? []),
-          {
-            logicalId: 'Key',
-            supersededAt: 1,
-            state: { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
-            heldForCredentialReaders: { holders: [] },
-          },
-        ];
-      };
-      try {
-        await h.run('run-1');
-      } finally {
-        replay.duringReplay = undefined;
-      }
-      return h;
+    /** What the real replay does: the key's record goes back, its new copy is held. */
+    const revertKey = (inner: Record<string, unknown>, ctx: Record<string, unknown>): void => {
+      inner['Key'] = record('AKIAOLDEXAMPLE');
+      const host = (ctx['ccCreateHistory'] as { supersededHost: { supersededResources?: unknown[] } }).supersededHost;
+      host.supersededResources = [
+        ...(host.supersededResources ?? []),
+        { logicalId: 'Key', supersededAt: 1, state: record('AKIANEWEXAMPLE'), heldForCredentialReaders: { holders: [] } },
+      ];
     };
-    const h = await run(false);
-    const mark = h.stateBackend.markRollbackJournalRotationHolds;
-    expect(mark.mock.calls).toEqual([[CHILD, REGION, ['AKIANEWEXAMPLE']]]);
-    expect(h.stateBackend.saveState).toHaveBeenCalled();
-    for (const at of h.stateBackend.saveState.mock.invocationCallOrder) {
-      expect(at).toBeGreaterThan(mark.mock.invocationCallOrder[0]!);
-    }
-    expect((await run(true)).stateBackend.markRollbackJournalRotationHolds).not.toHaveBeenCalled();
+    const sent = (h: ReturnType<typeof harness>): StackState[] =>
+      h.stateBackend.saveState.mock.calls.map((c: unknown[]) => c[2] as StackState);
+    const isPending = (st: StackState): boolean => heldAndCurrentKeyIds(st).size > 0;
+    const held = (st: StackState): boolean =>
+      (st.supersededResources ?? []).some((row) => row.heldForCredentialReaders !== undefined);
+
+    it('is saved beside the current record before the replay, and settled by the last save', async () => {
+      const h = keyed();
+      const at: number[] = [];
+      replay.duringReplay = (inner, ctx) => {
+        at.push(sent(h).length);
+        expect(isPending(sent(h).at(-1)!)).toBe(true);
+        revertKey(inner as never, ctx);
+      };
+      await h.run('run-1');
+      expect(at).toEqual([1]);
+      expect(isPending(sent(h).at(-1)!)).toBe(false);
+      expect(held(sent(h).at(-1)!)).toBe(true);
+    });
+
+    it.each([
+      ['no journal above can replay the row', false, 0],
+      ['the hold cannot be saved', true, 2],
+    ])('starts no step when %s', async (_l, journaled, saves) => {
+      const h = keyed(journaled);
+      h.stateBackend.saveState.mockRejectedValue(new Error('SlowDown'));
+      await expect(h.run('run-1')).rejects.toThrow(/no step ran/);
+      expect(replay.calls).toHaveLength(0);
+      expect(h.stateBackend.saveState.mock.calls.length).toBe(saves);
+    });
+
+    it('fails the row when the result is not saved, so the parent keeps its segment', async () => {
+      const h = keyed();
+      replay.duringReplay = (inner, ctx) => {
+        revertKey(inner as never, ctx);
+        h.stateBackend.saveState.mockRejectedValue(new Error('SlowDown'));
+      };
+      await expect(h.run('run-1')).rejects.toThrow(/its state was not saved/);
+      expect(h.scope.settled.size).toBe(0);
+    });
+
+    it('an unjournaled parent still reverts a child that keeps no key', async () => {
+      const h = harness({ segments: [seg('run-1', ['Q'])], journaled: false });
+      await h.run('run-1');
+      expect(replay.calls).toHaveLength(1);
+      expect(sent(h).some(held)).toBe(false);
+    });
   });
 
   it('runs each replay as the child: its name, no templates, the same run', async () => {

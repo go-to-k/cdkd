@@ -206,7 +206,7 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
       expect(mockDeleteState).not.toHaveBeenCalled();
     });
 
-    it('refuses a journal keeping an access key its state never recorded, even with --yes (#8841)', async () => {
+    it('refuses a rollback that never saved its result, even with --yes (#8841)', async () => {
       mockLoadRollbackJournal.mockResolvedValue({
         journalVersion: 1,
         stackName: STACK,
@@ -225,7 +225,6 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
                 readersPresent: true,
                 readerStarted: true,
                 startedReaders: ['Fn'],
-                rotationHoldDecided: true,
                 previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
               },
             ],
@@ -233,12 +232,75 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
         ],
       });
 
+      const record = stateRecord();
+      const key = { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} };
+      record.state['resources'] = { Key: key };
+      record.state['supersededResources'] = [
+        { logicalId: 'Key', supersededAt: 1, state: key, heldForCredentialReaders: { holders: [] } },
+      ];
+      mockGetState.mockResolvedValue(record);
+
       const message = await runExport([...baseArgs(), '--yes']);
 
       expect(exitSpy).toHaveBeenCalled();
       expect(message).toContain('Not running cdkd export');
       expect(message).toContain('AKIANEWEXAMPLE (Key)');
       expect(mockAcquireLock).not.toHaveBeenCalled();
+      expect(mockDeleteState).not.toHaveBeenCalled();
+    });
+
+    it("refuses a nested stack whose last rollback never saved its result (#9008)", async () => {
+      const row = { physicalId: 'arn:child', resourceType: 'AWS::CloudFormation::Stack', properties: {}, attributes: {}, dependencies: [] };
+      const parent = stateRecord();
+      parent.state['resources'] = { ...(parent.state['resources'] as object), Child: row };
+      const child = stateRecord();
+      const key = { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} };
+      Object.assign(child.state, {
+        stackName: `${STACK}~Child`,
+        parentStack: STACK,
+        parentLogicalId: 'Child',
+        parentRegion: REGION,
+        resources: { Key: key },
+        supersededResources: [
+          { logicalId: 'Key', supersededAt: 1, state: key, heldForCredentialReaders: { holders: [] } },
+        ],
+      });
+      mockGetState.mockImplementation((async (name: string) => (name === STACK ? parent : child)) as never);
+      mockLoadRollbackJournal.mockImplementation((async (name: string) =>
+        name === STACK
+          ? null
+          : {
+              journalVersion: 1,
+              stackName: name,
+              region: REGION,
+              segments: [
+                {
+                  timestamp: 1,
+                  reason: 'auto-rollback-started',
+                  initialDeploy: false,
+                  operations: [
+                    {
+                      logicalId: 'Key', changeType: 'UPDATE', resourceType: 'AWS::IAM::AccessKey', physicalId: 'AKIANEWEXAMPLE',
+                      readersPresent: true, readerStarted: true, startedReaders: ['Fn'],
+                      previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+                    },
+                  ],
+                },
+              ],
+            }) as never);
+      writeFileSync(
+        templatePath,
+        JSON.stringify({
+          ...TEMPLATE,
+          Resources: { ...TEMPLATE.Resources, Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'https://example.com/t.json' } } },
+        })
+      );
+
+      const message = await runExport([...baseArgs(), '--yes']);
+
+      expect(message).toContain('Not running cdkd export');
+      expect(message).toContain('AKIANEWEXAMPLE (Key)');
+      expect(cfnSend.mock.calls.filter((c) => /Create|Execute|Update/.test((c[0] as object).constructor.name))).toEqual([]);
       expect(mockDeleteState).not.toHaveBeenCalled();
     });
 

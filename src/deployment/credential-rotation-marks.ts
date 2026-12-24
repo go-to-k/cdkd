@@ -64,14 +64,3 @@ export function heldRotationKey(op: unknown): string | undefined {
     return undefined;
   return startedCredentialReaders(o, true).length > 0 ? (o.physicalId as string) : undefined;
 }
-
-/**
- * The new key of a journaled rotation a rollback decided to keep as held: it marks the op before the
- * save recording the hold. Unmarked, the key is the stack's current key.
- */
-export function decidedHeldRotationKey(op: unknown): string | undefined {
-  const id = heldRotationKey(op);
-  return id !== undefined && (op as { rotationHoldDecided?: unknown }).rotationHoldDecided === true
-    ? id
-    : undefined;
-}

@@ -1,9 +1,6 @@
 import { parseRollbackJournal } from '../types/rollback-journal.js';
 import { isReadableBag } from '../types/state.js';
-import {
-  decidedHeldRotationKey,
-  heldRotationKey,
-} from '../deployment/credential-rotation-marks.js';
+import { heldRotationKey } from '../deployment/credential-rotation-marks.js';
 
 export const ACCESS_KEY = 'AWS::IAM::AccessKey';
 
@@ -73,30 +70,20 @@ export function keptKeysInBody(body: string | null, kind: KeyFile): FileKeyRecor
 }
 
 /**
- * The access keys a journal records, leniently, for its writers and the operation's memory: each
- * `Retain` failed create, and each started rotation a rollback marked `rotationHoldDecided`
- * (`held`); an unmarked started rotation is not one. Malformed ops are skipped.
+ * The access keys a journal keeps, leniently, for its writers and the operation's memory: each
+ * `Retain` failed create. A started rotation's hold is the state's. Malformed ops are skipped.
  */
-export function journalKeyRows(
-  journal: unknown
-): Array<{ keyId: string; logicalId: string; held: boolean }> {
-  const rows: Array<{ keyId: string; logicalId: string; held: boolean }> = [];
+export function journalKeyRows(journal: unknown): Array<{ keyId: string; logicalId: string }> {
+  const rows: Array<{ keyId: string; logicalId: string }> = [];
   const segments = (journal as { segments?: unknown } | null | undefined)?.segments;
   if (!Array.isArray(segments)) return rows;
   for (const segment of segments as Array<Record<string, unknown> | null>) {
-    const operations = segment?.['operations'];
-    for (const op of Array.isArray(operations) ? operations : []) {
-      const id = decidedHeldRotationKey(op);
-      if (id !== undefined && wellFormed(id)) {
-        rows.push({ keyId: id, logicalId: logicalIdOf(op as Record<string, unknown>), held: true });
-      }
-    }
     const failed = segment?.['failedOperations'];
     for (const op of Array.isArray(failed) ? (failed as unknown[]) : []) {
       if (!isObject(op)) continue;
       const id = keyIdIn(op);
       if (typeof id === 'string' && op['deletionPolicy'] === 'Retain') {
-        rows.push({ keyId: id, logicalId: logicalIdOf(op), held: false });
+        rows.push({ keyId: id, logicalId: logicalIdOf(op) });
       }
     }
   }
@@ -112,8 +99,8 @@ function journalRecords(file: Record<string, unknown>): FileKeyRecord[] | undefi
   }
   const found: FileKeyRecord[] = [];
   for (const segment of file['segments'] as Array<Record<string, unknown>>) {
-    // A rotation whose reader started is kept once a rollback decided to keep it; before that its
-    // new key is still a record (the user-delete scan counts it), but no removal carries it over.
+    // A rotation's new key is a record (the user-delete scan counts it), but no removal carries it
+    // over: a rollback that keeps it holds it in the state first.
     for (const op of segment['operations'] as unknown[]) {
       const id = heldRotationKey(op);
       if (id === undefined) continue;
@@ -121,7 +108,7 @@ function journalRecords(file: Record<string, unknown>): FileKeyRecord[] | undefi
       const o = op as Record<string, unknown>;
       found.push({
         keyId: id,
-        kind: decidedHeldRotationKey(op) !== undefined ? 'kept' : 'current',
+        kind: 'current',
         logicalId: logicalIdOf(o),
         record: { physicalId: id },
         raw: op,

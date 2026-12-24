@@ -65,6 +65,7 @@ import {
 } from './ssm-parameter-preflight.js';
 import {
   buildCdkdStateStackTree,
+  refuseUnsettledChildKeyHolds,
   cdkd2cfnStackName,
   parseCfnChildStackNameOverrides,
 } from './stack-tree.js';
@@ -383,6 +384,7 @@ export async function exportCommand(
           state,
           lockRecovery
         );
+        await refuseUnsettledChildKeyHolds(stateBackend, nestedStackTree);
 
         reportDriftBaselineGaps(
           state,

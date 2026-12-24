@@ -58,7 +58,8 @@ import {
   StateOverwriteRefusedError,
 } from '../../../state/state-save-conflict.js';
 import { displacedKeyRecorder } from '../../retained-readoption.js';
-import { rotationHoldMarker } from '../../rotation-hold-marks.js';
+import { pendingHoldRows } from '../../pending-key-holds.js';
+import { savePendingHolds } from './pre-rollback-state.js';
 
 export function interruptedRemedy(parentStack: string | undefined, stackName: string): string {
   if (parentStack === undefined) return partialStateRemedy(stackName);
@@ -76,6 +77,26 @@ function partialStateRemedy(stackName: string): string {
     `  ${pasteableCommand('cdkd deploy', [matched]).command}\n` +
     `  ${pasteableCommand('cdkd rollback', [stack]).command}\n` +
     `  ${pasteableCommand('cdkd destroy', [matched]).command}`
+  );
+}
+
+function warnRollbackNotStarted(
+  engine: DeployRun['engine'],
+  stackName: string,
+  holds: readonly SupersededResourceRecord[],
+  journaled: boolean
+): void {
+  const keys = holds.map((h) => safeMsg`${h.state.physicalId} (${h.logicalId})`).join(', ');
+  const parentStack = engine.rollbackDeps().options.parentStackInfo?.parentStack;
+  engine.logger.warn(
+    safeMsg`The automatic rollback did not start: it would keep the access key(s) ${asIsMessage(keys)} for ` +
+      `resources that may read them, and cdkd could not save that first. Nothing was reverted; ` +
+      `the stack is as the failed deploy left it. ` +
+      safeMsg`${asIsMessage(
+        journaled
+          ? recoveryHint(engine.rollbackDeps(), interruptedRemedy(parentStack, stackName))
+          : `No rollback journal was written, so run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge the stack.`
+      )}`
   );
 }
 
@@ -175,6 +196,17 @@ export async function rollbackFailedDeploy(
       initialDeploy
     );
     await diagnoseBeforeRollback(engine, stackName, run.failuresToDiagnose);
+    const holds = pendingHoldRows(completedOperations, newResources);
+    if (holds.length > 0) {
+      const hold = autoRollbackJournaled
+        ? await savePendingHolds(engine, stackName, currentState, newResources, holds, currentEtag)
+        : ({ saved: false } as const);
+      if (!hold.saved) {
+        warnRollbackNotStarted(engine, stackName, holds, autoRollbackJournaled);
+        return;
+      }
+      currentEtag = hold.etag;
+    }
     const rollbackFailedOps = autoRollbackJournaled
       ? await settleOwnPendingCreates(
           engine,
@@ -200,7 +232,8 @@ export async function rollbackFailedDeploy(
         stillRunning: (logicalId) => engine.inFlightBodies.get(logicalId),
         recordMarks: (logicalId) => recordUnsettledMarks(engine, newResources, logicalId),
         onReverted: (logicalId, settled) => dropUnsettledMarks(engine, logicalId, settled),
-      }
+      },
+      autoRollbackJournaled
     );
     // A skipped op was not reverted, so its journal segment must be kept.
     autoRollbackClean =
@@ -321,15 +354,6 @@ export async function rollbackFailedDeploy(
       ),
       lastModified: Date.now(),
     };
-    if (autoRollbackJournaled) {
-      await rotationHoldMarker({
-        backend: engine.stateBackend,
-        stackName,
-        region: engine.stackRegion,
-        ops: completedOperations,
-        logger: engine.logger,
-      })(postRollbackState);
-    }
     await engine.stateBackend.saveState(
       stackName,
       engine.stackRegion,
@@ -430,9 +454,7 @@ export async function rollbackFailedDeploy(
               entry.heldForCredentialReaders !== undefined
                 ? safeMsg`  ${entry.logicalId}'s new ${entry.state.resourceType} ` +
                     safeMsg`(${displayPhysicalId(entry.state.resourceType, entry.state.physicalId)}) the rollback kept for its readers is NOT recorded. ` +
-                    (autoRollbackJournaled
-                      ? safeMsg`Recover the state first: the rollback journal is kept, and ${proseQuoted(cdkdRemedy(pasteableCommand('cdkd rollback', [{ value: (engine.rollbackDeps().options.parentStackInfo?.parentStack ?? stackName).split('~')[0]!, hole: 'stack' }]).command))} records the key again. `
-                      : `No rollback journal was written either, so no cdkd command records it again: note its id now. `) +
+                    safeMsg`Recover the state first: the rollback journal is kept, and ${proseQuoted(cdkdRemedy(pasteableCommand('cdkd rollback', [{ value: (engine.rollbackDeps().options.parentStackInfo?.parentStack ?? stackName).split('~')[0]!, hole: 'stack' }]).command))} records the key again. ` +
                     safeMsg`Do not delete it while a reader may use it: move every reader off it first, then run ${proseQuoted(deleteKeptKeyCommand(entry.state))}.`
                 : safeMsg`  ${entry.logicalId}'s new ${entry.state.resourceType} ` +
                     safeMsg`(${displayPhysicalId(entry.state.resourceType, entry.state.physicalId)}) the rollback left to delete is NOT recorded: ` +

@@ -154,7 +154,7 @@ export function keptKeyWriterBound(): boolean {
 export function noteJournalKeptAccessKeys(journal: unknown): void {
   const keys = scope.getStore();
   if (keys === undefined) return;
-  for (const row of journalKeyRows(journal)) if (!row.held) keys.retained.add(row.keyId);
+  for (const row of journalKeyRows(journal)) keys.retained.add(row.keyId);
 }
 
 /** Notes kept keys in memory only; the caller has made their durable record. */

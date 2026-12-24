@@ -159,7 +159,6 @@ function install(
     }),
     saveState: vi.fn().mockResolvedValue('etag-2'),
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
-    markRollbackJournalRotationHolds: vi.fn(async () => undefined),
     setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
     deleteState: vi.fn().mockResolvedValue(undefined),
     deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
@@ -313,24 +312,103 @@ describe('cdkd rollback holds a started rotation before its first destructive st
       (r) => r.state.physicalId === 'AKIANEWEXAMPLE' && r.heldForCredentialReaders !== undefined
     );
 
-  it('marks the rotation in the journal before the first save holding its new key', async () => {
+  const currentKey = (st: StackState): boolean => st.resources['Key']?.physicalId === 'AKIANEWEXAMPLE';
+  const run = (): Promise<{ code?: string; message?: string } | undefined> =>
+    rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).then(
+      () => undefined,
+      (e: unknown) => e as { code?: string; message?: string }
+    );
+
+  it('saves the hold beside the current record before the first provider call, and drops it from the last save', async () => {
     const backend = install([{ operations: [rotation] }]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
-    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(() => undefined);
-    const mark = backend['markRollbackJournalRotationHolds']!;
-    expect(mark.mock.calls).toEqual([[STACK, REGION, ['AKIANEWEXAMPLE']]]);
+    await run();
     const save = backend['saveState']!;
-    const holding = save.mock.calls.findIndex((c) => holdsKey(c[2] as StackState));
-    expect(holding).toBeGreaterThanOrEqual(0);
-    expect(mark.mock.invocationCallOrder[0]!).toBeLessThan(save.mock.invocationCallOrder[holding]!);
+    const first = save.mock.calls[0]![2] as StackState;
+    expect(holdsKey(first) && currentKey(first)).toBe(true);
+    const calls = [provider.create, provider.update, provider.delete].flatMap((m) => m.mock.invocationCallOrder);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(Math.min(...calls)).toBeGreaterThan(save.mock.invocationCallOrder[0]!);
+    const last = save.mock.calls.at(-1)![2] as StackState;
+    expect(holdsKey(last)).toBe(true);
+    expect(currentKey(last)).toBe(false);
   });
 
-  it('the retry over its own write sends the very bag the mark read', async () => {
+  it.each([
+    ['cannot be written', 'SlowDown', { kind: 'absent' }],
+    ['is refused over another write', 'PreconditionFailed', { kind: 'foreign' }],
+  ])('reverts nothing and keeps the journal when the hold %s', async (_l, message, own) => {
     const backend = install([{ operations: [rotation] }]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
-    backend['saveState']!.mockRejectedValueOnce(new Error('PreconditionFailed'));
-    backend['readOwnStateWrite'] = vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-1' });
-    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(() => undefined);
-    const [first, retry] = backend['saveState']!.mock.calls.map((c) => c[2]);
-    expect(retry).toBe(first);
+    backend['saveState']!.mockRejectedValue(new Error(message));
+    backend['readOwnStateWrite'] = vi.fn().mockResolvedValue(own);
+    backend['stackRef'] = vi.fn().mockReturnValue(STACK);
+    const thrown = await run();
+    expect(thrown?.code).toBe('ROLLBACK_KEY_HOLD_UNSAVED');
+    expect(thrown?.message).toContain('Nothing was reverted');
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(provider.update).not.toHaveBeenCalled();
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect(backend['popRollbackJournalSegment']).not.toHaveBeenCalled();
+    expect(backend['deleteRollbackJournal']).not.toHaveBeenCalled();
+  });
+
+  it('a rotation it fails to revert ends as the current key alone, so no later command stops on it', async () => {
+    const backend = install([
+      { operations: [{ ...rotation, oldDeletedBeforeCreate: true }] },
+    ]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    provider.create.mockRejectedValue(new Error('AccessDenied'));
+    expect(await run()).toBeDefined();
+    const saves = backend['saveState']!.mock.calls.map((c) => c[2] as StackState);
+    expect(holdsKey(saves[0]!) && currentKey(saves[0]!)).toBe(true);
+    expect(currentKey(saves.at(-1)!)).toBe(true);
+    expect(holdsKey(saves.at(-1)!)).toBe(false);
+    expect(backend['popRollbackJournalSegment']).not.toHaveBeenCalled();
+  });
+
+  /** Each S3 write of the rollback, in order, failing alone or with every later one. */
+  it.each(
+    Array.from({ length: 8 }, (_, n) => n).flatMap((n) => [[n, 'alone'] as const, [n, 'and every later one'] as const])
+  )('with S3 write %i failing %s, no provider call runs before the held key is saved, and it is never lost (#9008)', async (n, kind) => {
+    const backend = install([
+      { operations: [rotation] },
+      { operations: [userCreate] },
+    ]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    let writes = 0;
+    let journal = true;
+    let stored: StackState | undefined;
+    const seen: boolean[] = [];
+    const protectedNow = (): boolean => stored !== undefined && holdsKey(stored);
+    const write = (land: (args: unknown[]) => unknown) =>
+      async (...args: unknown[]): Promise<unknown> => {
+        const at = writes++;
+        if (kind === 'alone' ? at === n : at >= n) throw new Error('SlowDown');
+        return land(args);
+      };
+    backend['saveState']!.mockImplementation(write((a) => ((stored = structuredClone(a[2]) as StackState), 'e')));
+    backend['deleteRollbackJournal']!.mockImplementation(write(() => void (journal = false)));
+    backend['popRollbackJournalSegment']!.mockImplementation(write(() => 0));
+    backend['readOwnStateWrite'] = vi.fn().mockResolvedValue({ kind: 'own', etag: 'e' });
+    for (const [m, value] of [
+      [provider.create, { physicalId: 'x' }],
+      [provider.update, { physicalId: 'x', wasReplaced: false }],
+      [provider.delete, undefined],
+    ] as const) {
+      m.mockImplementation(async () => (seen.push(protectedNow()), value));
+    }
+    const thrown = await run();
+    expect(seen).not.toContain(false);
+    if (seen.length === 0) expect(thrown?.code).toBe('ROLLBACK_KEY_HOLD_UNSAVED');
+    else expect(protectedNow() || currentKey(stored!)).toBe(true);
+    // The journal goes only once the state's own save settled the key.
+    if (!journal) expect(currentKey(stored!)).toBe(false);
+  });
+
+  it('a stack whose journal keeps no key takes no hold save', async () => {
+    const backend = install([{ operations: [keyCreate] }]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    await run();
+    expect(backend['saveState']!.mock.calls.some((c) => holdsKey(c[2] as StackState))).toBe(false);
+    expect(Math.min(...provider.delete.mock.invocationCallOrder)).toBeLessThan(
+      backend['saveState']!.mock.invocationCallOrder[0]!
+    );
   });
 
   it("a malformed journal of a stack recording an access key stops with the keep-the-journal remedy", async () => {
@@ -350,25 +428,6 @@ describe('cdkd rollback holds a started rotation before its first destructive st
     expect(thrown.message).not.toContain("Remove the stack's rollback-journal.json");
     expect(thrown.message).toContain('https://cdkd.dev/rollback/#an-unreadable-rollback-journal');
     expect(backend['saveState']).not.toHaveBeenCalled();
-  });
-
-  it('a mark it cannot write warns and still saves the hold', async () => {
-    const backend = install([{ operations: [rotation] }]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
-    backend['markRollbackJournalRotationHolds']!.mockRejectedValue(new Error('SlowDown'));
-    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(() => undefined);
-    expect(backend['saveState']!.mock.calls.some((c) => holdsKey(c[2] as StackState))).toBe(true);
-  });
-
-  it.each([
-    ['a rotation an earlier rollback marked', [{ operations: [{ ...rotation, rotationHoldDecided: true }] }], true],
-    ['no started rotation', [{ operations: [keyCreate] }], false],
-  ])('marks nothing for %s', async (_l, segments, keyDeps) => {
-    const backend = install(segments as Record<string, unknown>[], keyDeps) as unknown as Record<
-      string,
-      ReturnType<typeof vi.fn>
-    >;
-    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(() => undefined);
-    expect(backend['markRollbackJournalRotationHolds']).not.toHaveBeenCalled();
   });
 
   it('--orphan of a rotation a reader may hold refuses before any write or AWS call', async () => {

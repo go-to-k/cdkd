@@ -28,7 +28,8 @@ import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import { unsettledKeyHolds } from '../../../src/deployment/unsettled-key-holds.js';
-import { rotationHoldMarker } from '../../../src/deployment/rotation-hold-marks.js';
+import { pendingHoldRows, takePendingHolds, withPendingHolds } from '../../../src/deployment/pending-key-holds.js';
+import { heldAndCurrentKeyIds } from '../../../src/deployment/held-current-keys.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 
 /**
@@ -221,7 +222,6 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         return Promise.resolve('etag-new');
       }),
       loadRollbackJournal: vi.fn().mockResolvedValue(null),
-      markRollbackJournalRotationHolds: vi.fn().mockResolvedValue(undefined),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
       warmConnections: vi.fn().mockResolvedValue(undefined),
@@ -273,6 +273,8 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       rotate?: boolean;
       keyChange?: 'CREATE' | 'DELETE';
       held?: boolean;
+      /** The current key is also held: a rollback began and never saved its result. */
+      unsavedHold?: boolean;
       failPlan?: boolean;
       keyRetainOnReplace?: boolean;
       keyDeletionRetain?: boolean;
@@ -315,6 +317,16 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
           ],
         }),
       } as StackState;
+    if (opts.unsavedHold && loaded.resources['Key']) {
+      loaded.supersededResources = [
+        {
+          logicalId: 'Key',
+          supersededAt: 1,
+          state: structuredClone(loaded.resources['Key']),
+          heldForCredentialReaders: { holders: [{ logicalId: 'Fn' }] },
+        },
+      ];
+    }
     backend['getState']!.mockResolvedValue({ state: loaded, etag: 'etag-old' });
     if (opts.journal !== undefined) backend['loadRollbackJournal']!.mockResolvedValue(opts.journal);
     const keyChange: ResourceChange =
@@ -625,9 +637,13 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       for (const state of saves) expect(JSON.stringify(state)).not.toContain(NEW);
     });
 
+    /** The rollback's result, not the hold it saves before its first step. */
+    const isResultSave = (state: StackState): boolean =>
+      JSON.stringify(state).includes('heldForCredentialReaders') && heldAndCurrentKeyIds(state).size === 0;
+
     it('a held key the failed save cannot record points at journal recovery and moving readers first', async () => {
       backend.saveState.mockImplementation((_s: string, _r: string, state: StackState) =>
-        JSON.stringify(state).includes('heldForCredentialReaders')
+        isResultSave(state)
           ? Promise.reject(new Error('SlowDown'))
           : (saves.push(structuredClone(state)), Promise.resolve('etag-new'))
       );
@@ -644,36 +660,96 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(segments.length).toBeGreaterThan(0);
     });
 
-    it('a held key neither the save nor the journal records names no journal recovery', async () => {
-      backend.saveState.mockImplementation((_s: string, _r: string, state: StackState) =>
-        JSON.stringify(state).includes('heldForCredentialReaders')
-          ? Promise.reject(new Error('SlowDown'))
-          : (saves.push(structuredClone(state)), Promise.resolve('etag-new'))
-      );
-      backend.appendRollbackJournalSegment.mockRejectedValue(new Error('SlowDown'));
-      expect(await deploy(['Param'])).toBeDefined();
-      const line = logs.lines.find((l) => l.includes('the rollback kept for its readers is NOT recorded'));
-      expect(line, logs.lines.join('\n')).toBeDefined();
-      expect(line).not.toContain('the rollback journal is kept');
-      expect(line).toContain('No rollback journal was written either');
-      expect(line).toContain('aws iam delete-access-key --user-name u --access-key-id AKIANEWEXAMPLE');
+    const saved = (): void => {
+      backend.saveState.mockImplementation((_s: string, _r: string, state: StackState) => {
+        saves.push(structuredClone(state));
+        return Promise.resolve('etag-new');
+      });
+    };
+    const slowDown = () => Promise.reject(new Error('SlowDown'));
+
+    it('saves the hold beside the current record before the first rollback step', async () => {
+      const order: string[] = [];
+      backend.saveState.mockImplementation((_s: string, _r: string, state: StackState) => {
+        saves.push(structuredClone(state));
+        order.push(heldAndCurrentKeyIds(state).size > 0 ? 'hold' : 'save');
+        return Promise.resolve('etag-new');
+      });
+      const create = provider.create.getMockImplementation() as (...a: unknown[]) => unknown;
+      const update = provider.update.getMockImplementation() as (...a: unknown[]) => unknown;
+      provider.create.mockImplementation((...a: unknown[]) => (order.push('aws'), create(...a)));
+      provider.update.mockImplementation((...a: unknown[]) => (order.push('aws'), update(...a)));
+      await deploy(['Switch', 'Cond']);
+      const hold = order.indexOf('hold');
+      expect(hold).toBeGreaterThan(0);
+      expect(order.slice(hold + 1)).toContain('aws');
+      const before = saves[order.slice(0, hold + 1).filter((o) => o !== 'aws').length - 1]!;
+      expect(before.resources['Key']!.physicalId).toBe('AKIANEWEXAMPLE');
+      expect(heldEntry(before.supersededResources)?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toEqual(['Switch']);
+      expect(stateSchemaVersionFor(before)).toBe(19);
+      expect(heldAndCurrentKeyIds(saves.at(-1)!).size).toBe(0);
     });
 
-    it('a refused overwrite with no journal written never says the journal is kept', async () => {
+    it.each([
+      ['the hold cannot be saved', true, false],
+      ['another process wrote the state', true, true],
+      ['no rollback journal was written', false, false],
+    ])('does not start when %s', async (_l, journaled, foreign) => {
+      if (journaled) {
+        backend.saveState.mockImplementation((_s: string, _r: string, state: StackState) =>
+          heldAndCurrentKeyIds(state).size > 0
+            ? Promise.reject(new Error(foreign ? 'PreconditionFailed' : 'SlowDown'))
+            : (saves.push(structuredClone(state)), Promise.resolve('etag-new'))
+        );
+        if (foreign) backend['readOwnStateWrite'] = vi.fn().mockResolvedValue({ kind: 'foreign' });
+        backend['stackRef'] = vi.fn().mockReturnValue('S');
+      } else {
+        backend.appendRollbackJournalSegment.mockImplementation(slowDown);
+      }
+      expect(await deploy(['Param'])).toBeDefined();
+      // Only the deploy's own calls reached AWS, and the state is what the failed deploy left.
+      expect(provider.create.mock.calls.filter((c) => c[0] === 'Key')).toHaveLength(1);
+      expect(provider.update).toHaveBeenCalledTimes(1);
+      expect(provider.delete).not.toHaveBeenCalled();
+      expect(saves.at(-1)!.resources['Key']!.physicalId).toBe('AKIANEWEXAMPLE');
+      expect(heldEntry(saves.at(-1)!.supersededResources)).toBeUndefined();
+      const line = logs.lines.find((l) => l.includes('The automatic rollback did not start'));
+      expect(line, logs.lines.join('\n')).toContain('AKIANEWEXAMPLE (Key)');
+      expect(line).toContain(journaled ? 'cdkd rollback' : 'No rollback journal was written, so run');
+      expect(line).not.toContain(NEW);
+      if (journaled) expect(backend.deleteRollbackJournal).not.toHaveBeenCalled();
+      // The journal it leaves stops no later deploy: nothing was reverted.
+      saved();
+      expect(unsettledKeyHolds({ segments }, saves.at(-1)!)).toEqual([]);
+    });
+
+    it('a rollback holding no key takes no extra save, and starts without a journal', async () => {
+      backend.appendRollbackJournalSegment.mockImplementation(slowDown);
+      await deploy(['Cond']);
+      expect(deletedNewKey()).toBe(true);
+      const withoutHold = backend.saveState.mock.calls.length;
+      expect(saves.every((st) => heldAndCurrentKeyIds(st).size === 0)).toBe(true);
+      backend.saveState.mockClear();
+      backend.appendRollbackJournalSegment.mockResolvedValue(undefined);
+      await deploy(['Param']);
+      expect(backend.saveState.mock.calls.length).toBe(withoutHold + 1);
+    });
+
+    it('a refused overwrite of the result says the journal is kept', async () => {
       backend.saveState.mockImplementation((_s: string, _r: string, state: StackState) =>
-        JSON.stringify(state).includes('heldForCredentialReaders')
+        isResultSave(state)
           ? Promise.reject(new Error('PreconditionFailed'))
           : (saves.push(structuredClone(state)), Promise.resolve('etag-new'))
       );
-      // The retry finds another process's write, so it refuses to overwrite.
       backend['readOwnStateWrite'] = vi.fn().mockResolvedValue({ kind: 'foreign' });
       backend['stackRef'] = vi.fn().mockReturnValue('S');
-      backend.appendRollbackJournalSegment.mockRejectedValue(new Error('SlowDown'));
       expect(await deploy(['Param'])).toBeDefined();
       const line = logs.lines.find((l) => l.includes('Failed to save state after rollback'));
-      expect(line, logs.lines.join('\n')).toBeDefined();
-      expect(line).not.toContain('The rollback journal is kept');
-      expect(line).toContain('No rollback journal was written');
+      expect(line, logs.lines.join('\n')).toContain('The rollback journal is kept');
+      // What is left on S3 is the hold beside the current record: the next command stops on it.
+      expect(unsettledKeyHolds({ segments }, saves.at(-1)!)).toEqual([
+        { keyId: 'AKIANEWEXAMPLE', logicalId: 'Key' },
+      ]);
     });
 
     it('a completed reader keeps the new key, held, though its revert succeeds', async () => {
@@ -687,22 +763,11 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       await deploy(['Ok', 'Cond']);
       expect(deletedNewKey()).toBe(false);
       expect(saves.at(-1)!.resources['Key']!.physicalId).toBe('AKIANEWEXAMPLE');
-      // Nothing is held, so nothing is marked, and the journal it leaves stops no later operation.
-      expect(backend['markRollbackJournalRotationHolds']).not.toHaveBeenCalled();
+      // The last save drops the hold, so the journal it leaves stops no later operation.
+      expect(heldEntry(saves.at(-1)!.supersededResources)).toBeUndefined();
       expect(segments.length).toBeGreaterThan(0);
       expect(unsettledKeyHolds({ segments }, saves.at(-1)!)).toEqual([]);
       expect(await deploy([], { journal: { segments: structuredClone(segments) } })).toBeUndefined();
-    });
-
-    it('marks the rotation in the journal before the save holding its new key', async () => {
-      await deploy(['Param']);
-      const mark = backend['markRollbackJournalRotationHolds']!;
-      expect(mark.mock.calls).toEqual([[STACK, expect.any(String), ['AKIANEWEXAMPLE']]]);
-      const holding = backend.saveState.mock.calls.findIndex((c: unknown[]) =>
-        JSON.stringify(c[2]).includes('heldForCredentialReaders')
-      );
-      expect(holding).toBeGreaterThanOrEqual(0);
-      expect(mark.mock.invocationCallOrder[0]!).toBeLessThan(backend.saveState.mock.invocationCallOrder[holding]!);
     });
 
     it('a reader through Fn::Join keeps the new key', async () => {
@@ -973,7 +1038,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
     it.each([
       ['a deploy removing the key, and its re-run', 'DELETE'],
       ['a deploy leaving the key, and its re-run', 'UPDATE'],
-    ])('a journal-only rotation hold for a started reader stops %s before any write', async (_l, change) => {
+    ])('a rollback that never saved its result stops %s before any write', async (_l, change) => {
       keyDeleteAsksScope();
       const rotated = {
         logicalId: 'Key',
@@ -983,7 +1048,6 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         readersPresent: true,
         readerStarted: true,
         startedReaders: ['Fn'],
-        rotationHoldDecided: true,
         previousState: { physicalId: 'AKIAPRIOREXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
       };
       const journal = {
@@ -992,13 +1056,35 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       const before = saves.length;
       for (let run = 0; run < 2; run++) {
         expect(
-          await deploy([], { ...(change === 'DELETE' && { keyChange: 'DELETE' }), journal })
+          await deploy([], { ...(change === 'DELETE' && { keyChange: 'DELETE' }), journal, unsavedHold: true })
         ).toMatchObject({ code: 'UNSETTLED_ACCESS_KEY_HOLD' });
       }
       expect(provider.delete).not.toHaveBeenCalled();
       expect(provider.create).not.toHaveBeenCalled();
       expect(saves.length).toBe(before);
       expect(backend['deleteRollbackJournal']?.mock.calls ?? []).toEqual([]);
+    });
+
+    it.each([
+      ['removing the key', 'DELETE'],
+      ['rotating it again', 'UPDATE'],
+    ])('with its journal settled by the parent, a deploy %s still never deletes the held key (#9008)', async (_l, change) => {
+      keyDeleteAsksScope();
+      await deploy([], { ...(change === 'DELETE' && { keyChange: 'DELETE' }), unsavedHold: true, journal: null });
+      const outcomes = await Promise.all(
+        provider.delete.mock.calls.flatMap((c, i) =>
+          c[1] === 'AKIAOLDEXAMPLE' ? [provider.delete.mock.results[i]!.value as Promise<unknown>] : []
+        )
+      );
+      expect(outcomes.every((o) => (o as { outcome?: string } | undefined)?.outcome === 'skipped')).toBe(true);
+      expect(saves.length).toBeGreaterThan(0);
+      for (const st of saves) {
+        expect(
+          st.supersededResources?.some(
+            (r) => r.state.physicalId === 'AKIAOLDEXAMPLE' && r.heldForCredentialReaders !== undefined
+          )
+        ).toBe(true);
+      }
     });
 
     it('a journal it cannot read stops a deploy of a stack recording an access key', async () => {
@@ -1019,7 +1105,6 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         readersPresent: true,
         readerStarted: true,
         startedReaders: ['Fn'],
-        rotationHoldDecided: true,
         previousState: { physicalId: 'AKIAPRIOREXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
       };
       expect(
@@ -1051,9 +1136,8 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       };
       const segment = { runId: 'r0', reason, operations: [rotated], failedOperations: [] };
       expect(await deploy([], { journal: { segments: [segment] } })).toBeUndefined();
-      // Once a rollback marks the rotation before saving its hold, the same journal stops the deploy.
-      const marked = { ...segment, operations: [{ ...rotated, rotationHoldDecided: true }] };
-      expect(await deploy([], { journal: { segments: [marked] } })).toMatchObject({
+      // The hold a rollback saved before its first step, and never settled, stops the same deploy.
+      expect(await deploy([], { journal: { segments: [segment] }, unsavedHold: true })).toMatchObject({
         code: 'UNSETTLED_ACCESS_KEY_HOLD',
       });
     });
@@ -1165,73 +1249,24 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expectKept((await replay(ops, state, failed)).supersededResources, ['Param']);
     });
 
-    it('marks only the unmarked started rotations whose new key the saved bag holds', async () => {
-      const mark = vi.fn().mockResolvedValue(undefined);
-      const op = (physicalId: string, extra: Record<string, unknown> = {}) => ({
-        logicalId: physicalId,
-        changeType: 'UPDATE',
-        resourceType: 'AWS::IAM::AccessKey',
-        physicalId,
-        wasReplaced: true,
-        readersPresent: true,
-        readerStarted: true,
-        startedReaders: ['Fn'],
-        previousState: { physicalId: `${physicalId}OLD`, resourceType: 'AWS::IAM::AccessKey', properties: {} },
-        ...extra,
-      });
-      const held = (physicalId: string) => ({
-        logicalId: physicalId,
-        supersededAt: 1,
-        state: { physicalId, resourceType: 'AWS::IAM::AccessKey', properties: {} },
-        heldForCredentialReaders: { holders: [] },
-      });
-      const markHolds = rotationHoldMarker({
-        backend: { markRollbackJournalRotationHolds: mark },
-        stackName: STACK,
-        region: 'us-east-1',
-        ops: [op('AKIAUNMARKED'), op('AKIAMARKED', { rotationHoldDecided: true }), op('AKIAUNHELD')],
-        logger: { warn: vi.fn() },
-      });
-      await markHolds({
-        supersededResources: [held('AKIAUNMARKED'), held('AKIAMARKED'), held('AKIAOTHERHELD')] as never,
-      });
-      expect(mark.mock.calls).toEqual([[STACK, 'us-east-1', ['AKIAUNMARKED']]]);
-    });
-
-    it('re-run after a rollback whose hold save was lost, it keeps the key held again and settles the journal', async () => {
+    it('re-run after a rollback whose result was never saved, it keeps the key held again and settles the journal', async () => {
       const { ops, failed, state } = await journaled(['Param']);
       const journal = {
         segments: [{ timestamp: 1, reason: 'auto-rollback-started', operations: ops, failedOperations: failed }],
       };
-      // Before any rollback decided to keep it, the new key is the stack's current key.
       expect(unsettledKeyHolds(journal, { resources: state } as never)).toEqual([]);
-      const marks: string[][] = [];
-      const markHolds = rotationHoldMarker({
-        backend: {
-          markRollbackJournalRotationHolds: async (_s: string, _r: string, ids: readonly string[]) => {
-            marks.push([...ids]);
-            for (const op of ops) if (ids.includes(op.physicalId!)) op.rotationHoldDecided = true;
-          },
-        },
-        stackName: STACK,
-        region: 'us-east-1',
-        ops,
-        logger: { warn: vi.fn() },
-      });
-      // The automatic rollback's replay marks the journal before its save, which is lost: state.json
-      // still holds the forward record.
-      const lost = await replay(ops, structuredClone(state), failed);
-      expectKept(lost.supersededResources, ['Param']);
-      await markHolds({ supersededResources: lost.supersededResources });
-      expect(marks).toEqual([['AKIANEWEXAMPLE']]);
-      expect(unsettledKeyHolds(journal, { resources: state } as never)).toEqual([
-        { keyId: 'AKIANEWEXAMPLE', logicalId: 'Key' },
-      ]);
-      await markHolds({ supersededResources: lost.supersededResources });
-      expect(marks).toHaveLength(1);
-      const host = await replay(ops, structuredClone(state), failed);
+      const saved = withPendingHolds(
+        { resources: structuredClone(state) } as Pick<StackState, 'resources' | 'supersededResources'>,
+        pendingHoldRows(ops, state)
+      );
+      // The rollback replays in AWS and its result is lost: S3 still has the hold beside the record.
+      await replay(ops, structuredClone(state), failed);
+      expect(unsettledKeyHolds(journal, saved)).toEqual([{ keyId: 'AKIANEWEXAMPLE', logicalId: 'Key' }]);
+      takePendingHolds(saved, ops);
+      expect(saved.supersededResources).toBeUndefined();
+      const host = await replay(ops, saved.resources, failed);
       expectKept(host.supersededResources, ['Param']);
-      expect(unsettledKeyHolds(journal, { resources: {}, ...host } as never)).toEqual([]);
+      expect(unsettledKeyHolds(journal, { resources: saved.resources, ...host } as never)).toEqual([]);
     });
 
     it('a delete-first rotation re-creates the old key beside the new one and keeps the new one held', async () => {

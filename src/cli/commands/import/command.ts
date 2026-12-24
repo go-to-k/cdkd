@@ -1,3 +1,4 @@
+import { refuseUnsettledKeyHoldsOf } from '../../../deployment/unsettled-key-holds.js';
 import { resolveStackTagsOverride } from '../../options/stack-tags.js';
 import { parseContextOptions } from '../../options.js';
 import { getLogger } from '../../../utils/logger.js';
@@ -379,6 +380,13 @@ export async function importCommand(
     if (existingState) {
       refuseMalformedState(existingState, stackInfo.stackName, targetRegion, lockRecovery);
     }
+    await refuseUnsettledKeyHoldsOf(
+      stateBackend,
+      stackInfo.stackName,
+      targetRegion,
+      existingState,
+      'cdkd import'
+    );
     // Selective mode only: a whole-stack import replaces the map and must stay a recovery route
     // for a malformed record.
     if (existingState && selectiveMode) {

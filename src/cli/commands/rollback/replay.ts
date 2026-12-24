@@ -1,5 +1,10 @@
 import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
-import { heldKeyIdsOf, rotationHoldMarker } from '../../../deployment/rotation-hold-marks.js';
+import {
+  pendingHoldRows,
+  settledHeldKeyIds,
+  takePendingHolds,
+  withPendingHolds,
+} from '../../../deployment/pending-key-holds.js';
 import { refuseKeyJournalParseFailure } from '../../../deployment/unsettled-key-holds.js';
 import { refuseOrphanedHeldRotations } from '../../../deployment/rollback-executor/orphan-targets.js';
 import {
@@ -28,7 +33,7 @@ import { resolvePendingCloudControlRequests } from '../../../deployment/cc-pendi
 import { AwsClients } from '../../../utils/aws-clients.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { forwardSigtermToSigint } from '../../../utils/interrupt-signals.js';
-import { PartialFailureError } from '../../../utils/error-handler.js';
+import { CdkdError, PartialFailureError } from '../../../utils/error-handler.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import {
   loadProviderClasses,
@@ -332,6 +337,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     );
     journal = await setAsideSuperseded(setup, stackName, region, journal, record.state);
     if (journal.segments.length === 0 && orphanedPending === 0) return;
+    const journaledOps = journal.segments.flatMap((segment) => segment.operations ?? []);
+    takePendingHolds(baseState, journaledOps);
     const stateResources = recordsToReplay(baseState);
     const mintedOrphans: StackOrphanRecord[] = [];
     const rolledBackCreates: RolledBackCreate[] = [];
@@ -479,17 +486,16 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     let currentEtag = record.etag;
     // A credential hold is what keeps its key from every later delete: an unsaved one fails the
     // rollback, so its journal segment stays for the re-run.
-    let savedHolds = heldKeyIdsOf(baseState);
+    let savedHolds = settledHeldKeyIds(baseState);
     let holdUnsaved = false;
     const keepDisplacedKeys = displacedKeyRecorder(stackName, logger);
-    const markHolds = rotationHoldMarker({
-      backend: setup.stateBackend,
-      stackName,
-      region,
-      ops: journal.segments.flatMap((segment) => segment.operations ?? []),
-      logger,
-    });
+    // Until the last save, each save also holds a rotated key not reverted yet.
+    let replaying = true;
+    const pendingHolds = (): SupersededResourceRecord[] =>
+      pendingHoldRows(journaledOps, stateResources);
+    let stateSaved = false;
     const saveState = async (): Promise<void> => {
+      stateSaved = false;
       if (declinedRewrite) return;
       if (!(await keepDisplacedKeys(baseState, mintedOrphans))) {
         holdUnsaved = true;
@@ -504,7 +510,10 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         (sent = {
           ...carriedState,
           ...stackInstanceIdCarriedFrom(withoutSuperseded(baseState)),
-          ...supersededAfterRollback(baseState, supersededHost, stateResources),
+          ...withPendingHolds(
+            supersededAfterRollback(baseState, supersededHost, stateResources),
+            replaying ? pendingHolds() : []
+          ),
           version: STATE_SCHEMA_VERSION_CURRENT,
           region,
           resources: { ...stateResources },
@@ -520,21 +529,13 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           ledgerLetGo
         );
       };
-      // One bag per save: the holds it marks are the holds it saves.
-      let bag: StackState | undefined;
-      const markedBag = async (): Promise<StackState> => {
-        if (bag === undefined) {
-          bag = next();
-          await markHolds(bag);
-        }
-        return bag;
-      };
       try {
-        currentEtag = await setup.stateBackend.saveState(stackName, region, await markedBag(), {
+        currentEtag = await setup.stateBackend.saveState(stackName, region, next(), {
           ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
         });
-        savedHolds = heldKeyIdsOf(sent ?? {});
+        savedHolds = settledHeldKeyIds(sent!);
         holdUnsaved = false;
+        stateSaved = true;
         await letGoRolledBackCreates();
       } catch {
         try {
@@ -542,14 +543,18 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
             setup.stateBackend,
             stackName,
             region,
-            await markedBag()
+            next()
           );
-          savedHolds = heldKeyIdsOf(sent ?? {});
+          savedHolds = settledHeldKeyIds(sent!);
           holdUnsaved = false;
+          stateSaved = true;
           await letGoRolledBackCreates();
         } catch (retryError) {
           // A bag that could not even be built may carry a hold: count it unsaved.
-          if (sent === undefined || [...heldKeyIdsOf(sent)].some((id) => !savedHolds.has(id))) {
+          if (
+            sent === undefined ||
+            [...settledHeldKeyIds(sent)].some((id) => !savedHolds.has(id))
+          ) {
             holdUnsaved = true;
           }
           if (retryError instanceof StateOverwriteRefusedError) {
@@ -586,11 +591,24 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     ctx.maskStackSecretNames = stackSecretNamesMasker(stateResources, undefined, () => [
       failedOpsPrinting,
     ]);
-    await snapshotSegmentSurvivors(ctx, journal.segments);
     const orphaned = orphanReaders(journal.segments, stateResources, orphanLogicalIds);
     // Before any pass of any segment, the failed-op passes included.
-    holdStartedRotations(journal.segments.flatMap((segment) => segment.operations ?? []));
+    holdStartedRotations(journaledOps);
     try {
+      if (pendingHolds().length > 0) {
+        await saveState();
+        if (!stateSaved) {
+          totalFailures++;
+          throw new CdkdError(
+            safeMsg`Not rolling back ${displayStackName(stackName)}: the rollback would keep an ` +
+              `access key for resources that may still read it, and cdkd could not save that to ` +
+              `the stack's state first (see the warning above). Nothing was reverted. ` +
+              `Re-run the rollback once the state bucket accepts writes.`,
+            'ROLLBACK_KEY_HOLD_UNSAVED'
+          );
+        }
+      }
+      await snapshotSegmentSurvivors(ctx, journal.segments);
       while (journal.segments.length > 0) {
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
@@ -788,6 +806,9 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           logger,
         });
       }
+      // Every key still current is one this rollback did not revert: its state is complete again.
+      replaying = false;
+      if (pendingHolds().length > 0) await saveState();
     } finally {
       await eventRecorder.finalize(
         totalFailures > 0 || interrupted || declinedRewrite ? 'FAILED' : 'SUCCEEDED'

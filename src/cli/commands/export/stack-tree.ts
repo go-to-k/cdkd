@@ -5,6 +5,7 @@ import {
   renderAssemblyPathEscape,
   resolveAssemblyPath,
 } from '../../../utils/assembly-path.js';
+import { refuseUnsettledKeyHoldsOf } from '../../../deployment/unsettled-key-holds.js';
 import { hasReadableResources } from '../../../state/malformed-resources-bag.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -319,4 +320,21 @@ export function buildPerStackImportNodes(
 export interface NestedStackRow {
   logicalId: string;
   childStackName: string;
+}
+
+/** Refuses the export while any nested stack's last rollback never saved its result. */
+export async function refuseUnsettledChildKeyHolds(
+  stateBackend: Pick<S3StateBackend, 'loadRollbackJournal'>,
+  tree: CdkdStateStackTree
+): Promise<void> {
+  for (const child of tree.nestedChildren.values()) {
+    await refuseUnsettledKeyHoldsOf(
+      stateBackend,
+      child.stackName,
+      child.region,
+      child.state,
+      'cdkd export'
+    );
+    await refuseUnsettledChildKeyHolds(stateBackend, child);
+  }
 }
