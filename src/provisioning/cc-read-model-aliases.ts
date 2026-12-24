@@ -1,7 +1,8 @@
 /** Add a row only by measurement against CloudFormation. */
 import { createHash } from 'node:crypto';
-import { UNSETTLED_ITEM_LENGTH_CAP } from '../state/unsettled-properties.js';
+import { UNSETTLED_ITEM_LENGTH_CAP, isUsableAttemptedName } from '../state/unsettled-properties.js';
 import type { UpdateContext } from '../types/resource/contexts.js';
+import type { ResourceUpdateResult } from '../types/resource/results.js';
 import { sameUncutValue } from './cloud-control/unapplied-update.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
 
@@ -160,6 +161,56 @@ export function markAttemptedAliasEntries(
       if (topics.length > 0) context?.markAttempted?.(name, topics.map(topicKey));
     }
   }
+}
+
+/** The topics of `bags` by the name `unsettledItems` keeps them under, when `keys` has an alias. */
+export function ownAliasItems(
+  resourceType: string,
+  keys: readonly string[],
+  bags: readonly (Bag | undefined)[],
+  maskSecrets: (text: string) => string = (text) => text
+): Record<string, string[]> {
+  const names = unsettledAliasNames(resourceType, new Set(keys));
+  const topics = bags
+    .flatMap((bag) => names.flatMap((name) => topicsOf(bag?.[name])))
+    .filter((topic) => isUsableAttemptedName(topic) && maskSecrets(topic) === topic)
+    .map(topicKey);
+  return topics.length > 0 ? { [names[1]!]: [...new Set(topics)] } : {};
+}
+
+/**
+ * `result` with both spellings unsettled when either is, and every topic this stack recorded or
+ * sent: the record may name none of them by the time AWS drops them.
+ */
+export function withAliasesLeftUnsettled(
+  resourceType: string,
+  result: ResourceUpdateResult,
+  sides: { readonly previous: Bag; readonly desired: Bag },
+  context: UpdateContext | undefined
+): ResourceUpdateResult {
+  const left = result.leftUnsettled ?? [];
+  const names = unsettledAliasNames(resourceType, new Set(left));
+  const readBack = names[1];
+  if (readBack === undefined) return result;
+  // Else `previous` is what AWS showed, other writers' entries included.
+  const previousIsOwn =
+    context?.desiredFromAwsReadback !== true &&
+    unsettledAliasNames(resourceType, context?.unsettledProperties).length === 0;
+  const own = ownAliasItems(
+    resourceType,
+    names,
+    [context?.unsettledRecordedValues, previousIsOwn ? sides.previous : undefined, sides.desired],
+    context?.maskSecrets
+  );
+  const given = names.flatMap((name) => [...(context?.unsettledItems?.get(name) ?? [])]);
+  return {
+    ...result,
+    leftUnsettled: [...new Set([...left, ...names])].sort(),
+    leftUnsettledItems: {
+      ...result.leftUnsettledItems,
+      [readBack]: [...new Set([...given, ...(own[readBack] ?? [])])],
+    },
+  };
 }
 
 function touches(path: string, key: string): boolean {

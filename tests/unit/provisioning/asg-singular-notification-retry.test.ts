@@ -33,7 +33,10 @@ import {
   withCcReadModelAliasOps,
 } from '../../../src/provisioning/cc-read-model-aliases.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
-import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
+import {
+  settleUnsettledPrevious,
+  unsettledAfterUpdate,
+} from '../../../src/deployment/unsettled-convergence.js';
 
 type Bag = Record<string, unknown>;
 type Op = { op: string; path: string; value?: unknown };
@@ -136,7 +139,18 @@ async function retry(args: {
       marked[path] = sent;
     },
   });
-  return { patches, live, result, marked, waited: (Date.now() - start) / 1000 };
+  const waited = (Date.now() - start) / 1000;
+  const kept = await unsettledAfterUpdate({
+    provider,
+    logicalId: 'Asg',
+    physicalId: 'asg',
+    resourceType: TYPE,
+    recordedProperties: recorded,
+    names,
+    desired,
+    attemptedItems: items,
+  });
+  return { patches, live, result, marked, waited, kept };
 }
 
 beforeEach(() => {
@@ -246,6 +260,7 @@ describe('AutoScalingGroup NotificationConfiguration after a failed update', () 
     const settled = await retry({ recorded: both, desired: both, live: [ONE, TWO], marks: [S, P] });
     expect(settled.live).toHaveLength(2);
     expect(settled.result.leftUnsettled).toBeUndefined();
+    expect(settled.kept).toEqual([]);
     const lost = await retry({
       recorded: both,
       desired: both,
@@ -255,6 +270,7 @@ describe('AutoScalingGroup NotificationConfiguration after a failed update', () 
     });
     expect(lost.live).toHaveLength(2);
     expect(lost.result.leftUnsettled).toBeUndefined();
+    expect(lost.kept).toEqual([]);
   });
 
   it('a topic name too long for the record is still known as sent', async () => {
@@ -376,6 +392,7 @@ describe('recorded x attempted x desired x live after a failed update', () => {
     }
     expect(same(done.live)).toEqual(same(expected));
     expect(done.result.leftUnsettled).toBeUndefined();
+    expect(done.kept).toEqual([]);
     const others = expected.filter((entry) => !want.some((own) => own === entry));
     const kept = warned.mock.calls.filter(([text]) => String(text).includes('AWS also holds'));
     expect(kept).toHaveLength(others.length > 0 ? 1 : 0);
