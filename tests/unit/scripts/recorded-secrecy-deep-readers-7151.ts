@@ -589,4 +589,12 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: a hit hides an attribute an older cdkd recorded in the clear from the diff phase's lines",
   },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#carriesSecretMask(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#valueMentionsDynamicReference(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
+  },
 };

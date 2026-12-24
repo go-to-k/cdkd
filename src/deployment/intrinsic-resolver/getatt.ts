@@ -66,7 +66,11 @@ import {
   recordSecretNamedRead,
   sourceKeyOf,
 } from './getatt/secrecy.js';
-import { evaluateRecordedSecretEcho, noteFreshSecretEcho } from './getatt/secret-echo.js';
+import {
+  evaluateRecordedSecretEcho,
+  noteFreshSecretEcho,
+  settleLiveSecretEcho,
+} from './getatt/secret-echo.js';
 import { reresolveRecordedReferences } from './getatt/reresolve.js';
 import { assembleFlatObjectAttribute } from './getatt/flat-object-attributes.js';
 import { liveWritableAttribute } from './getatt/writable-live.js';
@@ -406,9 +410,11 @@ export async function resolveGetAtt(
   }
 
   const live = await liveWritableAttribute(resolver, resource, logicalId, attributeName, context);
-  if (live !== undefined) return live.value;
+  if (live !== undefined) {
+    return settledEcho(resolver, logicalId, resource, attributeName, live.value, context);
+  }
 
-  const value = await constructWithStaleRecordHeal(
+  let value = await constructWithStaleRecordHeal(
     resolver,
     resource,
     attributeName,
@@ -417,18 +423,34 @@ export async function resolveGetAtt(
   );
   recordSecretNamedRead(logicalId, value, context);
   recordCredentialAttributeRead(resource.resourceType, attributeName, value, context);
-  noteFreshSecretEcho(
-    resolver,
-    logicalId,
-    attributeName,
-    value,
-    context,
-    sourceKeyOf(logicalId, attributeName)
-  );
+  value = await settledEcho(resolver, logicalId, resource, attributeName, value, context);
   resolver.logger.debug(
     `Resolved Fn::GetAtt: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resource.resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
   );
   return value;
+}
+
+async function settledEcho(
+  resolver: IntrinsicFunctionResolver,
+  logicalId: string,
+  resource: ResourceState,
+  attributeName: string,
+  value: unknown,
+  context: ResolverContext
+): Promise<unknown> {
+  const sourceKey = sourceKeyOf(logicalId, attributeName);
+  if (noteFreshSecretEcho(resolver, logicalId, attributeName, value, context, sourceKey)) {
+    return value;
+  }
+  return settleLiveSecretEcho(
+    resolver,
+    logicalId,
+    attributeName,
+    value,
+    resource,
+    context,
+    sourceKey
+  );
 }
 
 async function evaluatedEcho(

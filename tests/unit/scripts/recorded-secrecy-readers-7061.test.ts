@@ -1131,6 +1131,22 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "go-to-k/cdkd#9160: a hit stamps the template's fingerprint for a key just proven equal; it never unmasks",
   },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#carriesSecretMask(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#valueMentionsDynamicReference(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#withoutRepeatedSecrets#mentionsMask(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit keeps a value read from AWS out of the record, so the next deploy reads it again",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#withoutRepeatedSecrets#valueMentionsDynamicReference(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit keeps a value read from AWS out of the record, so the next deploy reads it again",
+  },
   "src/deployment/secret-redaction/repeated-property.ts#withRepeatedPropertiesMasked#holdsMaskLeaf(stored.value)": {
     count: 1,
     why: "go-to-k/cdkd#9160: a hit masks the attribute that repeats the property; it never unmasks",

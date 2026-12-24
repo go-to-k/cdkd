@@ -398,6 +398,96 @@ describe('a producer that moves', () => {
   }
 });
 
+describe('an attribute the record does not hold, read from AWS', () => {
+  for (const [type, attribute] of [
+    ['AWS::SSM::Parameter', 'Value'],
+    ['AWS::Lambda::Function', 'Description'],
+    ['AWS::Events::Rule', 'Description'],
+  ] as const) {
+    for (const [name, producer] of Object.entries(PRODUCERS)) {
+      it(`${type} ${attribute} holding ${name}`, async () => {
+        const e = engine([['P'], Object.keys(READERS).map((n) => `R${n}`)]);
+        const read = (node: unknown): unknown =>
+          JSON.parse(JSON.stringify(node).replaceAll('Value', attribute));
+        const template = (readers: boolean) =>
+          ({
+            Parameters: { Np: { Type: 'String', NoEcho: true, Default: NOECHO } },
+            Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+            Resources: {
+              P: { Type: type, Properties: { [attribute]: producer.value } },
+              ...(readers &&
+                Object.fromEntries(Object.entries(READERS).map(([n, node]) => [`R${n}`, parameter(read(node))]))),
+            },
+            ...(readers && { Outputs: { O: { Value: { 'Fn::GetAtt': ['P', attribute] } } } }),
+          }) as never;
+        const forget = (): void =>
+          e.mutate((s) => {
+            s.resources['P']!.attributes = {};
+          });
+        await e.deploy(template(false));
+        const held = live(e.sent.get('P')![attribute]);
+        forget();
+        H.lines.length = 0;
+        const result = await e.deploy(template(true));
+        expect(e.sent.get('Rwhole')!['Value']).toBe(held);
+        expect(e.sent.get('Rjoin')!['Value']).toBe(`x/${held}`);
+        expect(leaks(e, producer.never, result)).toEqual([]);
+        expect(e.state().resources['Rwhole']!.properties['Value']).toEqual(
+          e.state().resources['P']!.properties[attribute]
+        );
+        forget();
+        e.ops.length = 0;
+        H.lines.length = 0;
+        const second = await e.deploy(template(true));
+        if (!name.startsWith('noEcho')) {
+          expect(e.ops).toEqual([]);
+          expect(H.lines.some((line) => line.includes('No changes detected'))).toBe(true);
+        }
+        expect(leaks(e, producer.never, second)).toEqual([]);
+      });
+    }
+  }
+
+  it('a new reader of an attribute an older cdkd recorded in the clear stores nothing of it', async () => {
+    const e = engine([['P'], ['R']]);
+    const template = (readers: boolean) =>
+      ({
+        Resources: {
+          P: parameter(split(TOKEN)),
+          ...(readers && { R: parameter({ 'Fn::GetAtt': ['P', 'Value'] }) }),
+        },
+      }) as never;
+    await e.deploy(template(false));
+    e.mutate((s) => {
+      s.resources['P']!.attributes = { Value: 'QZXWVUTSRP' };
+    });
+    await e.deploy(template(true));
+    expect(e.sent.get('R')!['Value']).toBe('QZXWVUTSRP');
+    expect(e.state().resources['R']!.properties['Value']).toBe('***');
+  });
+
+  it('a value from before a rotation is masked', async () => {
+    const e = engine([['P'], ['R']]);
+    const template = (readers: boolean) =>
+      ({
+        Resources: {
+          P: parameter('{{resolve:secretsmanager:s-rot}}'),
+          ...(readers && { R: parameter({ 'Fn::GetAtt': ['P', 'Value'] }) }),
+        },
+      }) as never;
+    H.secrets.set('s-rot', A);
+    await e.deploy(template(false));
+    e.mutate((s) => {
+      s.resources['P']!.attributes = {};
+    });
+    H.secrets.set('s-rot', 'NEWVALUEXX-ROTATEDYYY');
+    const result = await e.deploy(template(true));
+    expect(e.sent.get('R')!['Value']).toBe(A);
+    expect(e.state().resources['R']!.properties['Value']).toBe('***');
+    expect(leaks(e, ['QZXWVUTSRP', 'LKJHGFDSAM', 'NEWVALUEXX'], result)).toEqual([]);
+  });
+});
+
 it('a reader whose old record was repaired in a failed update is sent a later move of its producer', async () => {
   const e = engine([['P'], ['R']]);
   const template = (piece: number, description: string) =>

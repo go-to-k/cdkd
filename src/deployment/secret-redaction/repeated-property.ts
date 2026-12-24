@@ -105,3 +105,18 @@ export function withRepeatedPropertiesMasked<
   }
   return next;
 }
+
+/**
+ * A value read from AWS for a property the record holds as a mask or a reference is that secret, or
+ * AWS's own form of it. Neither may be recorded, so the attribute stays absent and is read again.
+ */
+export function withoutRepeatedSecrets(
+  attributes: Readonly<Record<string, unknown>>,
+  properties: unknown
+): Readonly<Record<string, unknown>> {
+  const kept = Object.entries(attributes).filter(([name]) => {
+    const held = propertyNamedBy(properties, name)?.value;
+    return !mentionsMask(held) && !valueMentionsDynamicReference(held);
+  });
+  return kept.length === Object.keys(attributes).length ? attributes : Object.fromEntries(kept);
+}

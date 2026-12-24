@@ -2,6 +2,7 @@ import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand, logRender, maskValueLeaves } from './masking-display.js';
 import type { ResourceState } from '../../types/state.js';
+import { hideRepeatedSecretFromLines } from './getatt/secret-echo.js';
 import {
   AccountIdUnavailableError,
   IntrinsicResolutionRefusalError,
@@ -190,6 +191,7 @@ export function serveHealedAttribute(
 ): unknown {
   // Note secrecy BEFORE the log line.
   const noted = noteAttributeSecrecy(resolver, logicalId, attributeName, value, context);
+  hideRepeatedSecretFromLines(resolver, logicalId, attributeName, value, context);
   resolver.logger.debug(
     `Resolved Fn::GetAtt from a re-read of AWS (the state record lacked it): ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resourceType, attributeName) })}`
   );

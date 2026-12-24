@@ -149,7 +149,8 @@ function carryStoredForm(
 
 /**
  * A value a producer of THIS run holds in the clear. Its own pass knows which text is secret, so
- * nothing is looked up. Call before any line that prints the value.
+ * nothing is looked up. Call before any line that prints the value. Returns whether the value
+ * repeats a property, so its secrecy is settled.
  */
 export function noteFreshSecretEcho(
   resolver: IntrinsicFunctionResolver,
@@ -158,13 +159,13 @@ export function noteFreshSecretEcho(
   value: unknown,
   context: ResolverContext,
   sourceKey: string | undefined
-): void {
+): boolean {
   const bag = context.recordedSecretValues;
   const producer = context.producerSecrets?.(logicalId);
-  if (bag === undefined || producer === undefined || producer === bag) return;
-  if (!hasMaskableValues(producer) && derivedSecretTextOf(producer).size === 0) return;
+  if (bag === undefined || producer === undefined || producer === bag) return false;
+  if (!hasMaskableValues(producer) && derivedSecretTextOf(producer).size === 0) return false;
   if (value === undefined || carriesSecretMask(value) || valueMentionsDynamicReference(value)) {
-    return;
+    return false;
   }
   const record = Object.hasOwn(context.resources, logicalId)
     ? context.resources[logicalId]
@@ -178,8 +179,9 @@ export function noteFreshSecretEcho(
   const stored = repeats
     ? storedForm(value, source.value, producer)
     : redactForState(value, { provenance: 'value-scan', secrets: producer });
-  if (holdsProducerName(value, stored, producer, record)) return;
+  if (holdsProducerName(value, stored, producer, record)) return repeats;
   carryStoredForm(resolver, value, stored, source?.value, producer, bag, context, sourceKey);
+  return repeats;
 }
 
 function storedForm(value: unknown, source: unknown, secrets: RecordedSecretValues): unknown {
@@ -216,6 +218,133 @@ function declaresNoEchoAttribute(resource: ResourceState, attributeName: string)
   return Array.isArray(names) && names.includes(attributeName);
 }
 
+/** The template property the attribute repeats, for a producer whose attributes cdkd may evaluate. */
+function repeatedSource(
+  resource: ResourceState,
+  logicalId: string,
+  attributeName: string,
+  context: ResolverContext
+): { value: unknown } | undefined {
+  if (
+    isCustomResourceType(resource.resourceType) ||
+    resource.resourceType === NESTED_STACK_RESOURCE_TYPE ||
+    isCreateOnlyCredentialAttribute(resource.resourceType, attributeName)
+  ) {
+    return undefined;
+  }
+  const template = context.template?.Resources;
+  const producer =
+    template !== undefined && Object.hasOwn(template, logicalId) ? template[logicalId] : undefined;
+  if (producer?.Type !== resource.resourceType) return undefined;
+  return propertyNamedBy(producer.Properties, attributeName);
+}
+
+function repeatsSecret(
+  logicalId: string,
+  attributeName: string,
+  context: ResolverContext
+): boolean {
+  const template = context.template?.Resources ?? {};
+  return builtFromSecretReference({ 'Fn::GetAtt': [logicalId, attributeName] }, (id) => ({
+    template: Object.hasOwn(template, id) ? template[id]?.Properties : undefined,
+    recorded: Object.hasOwn(context.resources, id) ? context.resources[id]?.properties : undefined,
+  }));
+}
+
+/** Call before a line that prints a value read from AWS. */
+export function hideRepeatedSecretFromLines(
+  resolver: IntrinsicFunctionResolver,
+  logicalId: string,
+  attributeName: string,
+  value: unknown,
+  context: ResolverContext
+): void {
+  const bag = context.recordedSecretValues;
+  if (bag === undefined || !repeatsSecret(logicalId, attributeName, context)) return;
+  hideFromLines(resolver, scalarLeaves(value), bag, context);
+}
+
+/**
+ * A value read from AWS, for a producer this run did not write. Returns what to serve: the value,
+ * or in the diff phase, which looks nothing up, the producer's stored form.
+ */
+export async function settleLiveSecretEcho(
+  resolver: IntrinsicFunctionResolver,
+  logicalId: string,
+  attributeName: string,
+  value: unknown,
+  resource: ResourceState,
+  context: ResolverContext,
+  sourceKey: string | undefined
+): Promise<unknown> {
+  const bag = context.recordedSecretValues;
+  if (bag === undefined || context.provenanceCapture || value === undefined) return value;
+  if (carriesSecretMask(value) || valueMentionsDynamicReference(value)) return value;
+  const source = repeatedSource(resource, logicalId, attributeName, context);
+  if (source === undefined || !repeatsSecret(logicalId, attributeName, context)) return value;
+  hideFromLines(resolver, scalarLeaves(value), bag, context);
+  if (context.skipDynamicReferences) {
+    const held = propertyNamedBy(resource.properties, attributeName)?.value;
+    return carriesSecretMask(held) || valueMentionsDynamicReference(held) ? held : value;
+  }
+  const evaluated = await evaluateSource(
+    resolver,
+    logicalId,
+    attributeName,
+    source.value,
+    context,
+    {
+      warn: false,
+    }
+  );
+  if (
+    evaluated !== undefined &&
+    (carriesSecretMask(evaluated.stored) || valueMentionsDynamicReference(evaluated.stored)) &&
+    canonicalJson(scalarLeaves(evaluated.value)) === canonicalJson(scalarLeaves(value))
+  ) {
+    const { stored, own } = evaluated;
+    carryStoredForm(resolver, value, stored, source.value, own, bag, context, sourceKey);
+    return value;
+  }
+  // A `NoEcho` value, or a secret from before a rotation: no reference renders it.
+  if (evaluated !== undefined) carryConsumedPairs(source.value, evaluated.own, bag);
+  const text = scalarLeaves(value).filter((leaf) => leaf !== '');
+  for (const leaf of text) recordDerivedMaskOnlyValue(bag, leaf);
+  noteSecretEcho(bag, text);
+  return value;
+}
+
+/** The value and stored form of a producer property's own expression, in a bag of its own. */
+async function evaluateSource(
+  resolver: IntrinsicFunctionResolver,
+  logicalId: string,
+  attributeName: string,
+  source: unknown,
+  context: ResolverContext,
+  options: { warn: boolean }
+): Promise<{ value: unknown; stored: unknown; own: RecordedSecretValues } | undefined> {
+  const reads: NonNullable<ResolverContext['redactedAttributeReads']> = [];
+  const own: RecordedSecretValues = new Map();
+  if (context.inheritedSecrets && carriesInheritedRedaction(context.inheritedSecrets)) {
+    inheritNestedStackParameterAssociations(own, context.inheritedSecrets);
+  }
+  const { provenanceSink: _reader, ...rest } = context;
+  const ownContext = { ...rest, recordedSecretValues: own, redactedAttributeReads: reads };
+  let value: unknown;
+  try {
+    value = await withDetachedConsumption(() => resolver.resolveValue(source, ownContext));
+  } catch (error) {
+    // A deploy goes on to refuse the mask, and this is the cause it cannot name.
+    const report = options.warn ? 'warn' : 'debug';
+    resolver.logger[report](
+      safeMsg`Could not evaluate the property ${displayMasked(resolver, logicalId, context)}.${displayMasked(resolver, attributeName, context)} repeats: ${displayMasked(resolver, describeAwsFailure(error).detail, ownContext)}`
+    );
+    return undefined;
+  }
+  if (reads.length > 0 || value === undefined) return undefined;
+  return { value, stored: storedForm(value, source, own), own };
+}
+
 /**
  * A record that holds the mask or a reference where the producer repeats a property: evaluate that
  * property's own expression again. `undefined` leaves the value to the caller's refusals.
@@ -232,58 +361,43 @@ export async function evaluateRecordedSecretEcho(
   const bag = context.recordedSecretValues;
   if (bag === undefined || context.provenanceCapture) return undefined;
   const hidden = carriesSecretMask(recorded) || valueMentionsDynamicReference(recorded);
-  if (
-    isCustomResourceType(resource.resourceType) ||
-    resource.resourceType === NESTED_STACK_RESOURCE_TYPE ||
-    isCreateOnlyCredentialAttribute(resource.resourceType, attributeName) ||
-    // Served from a readback of AWS or refused, never from today's parameter value.
-    declaresNoEchoAttribute(resource, attributeName)
-  ) {
-    return undefined;
-  }
-  const template = context.template?.Resources;
-  const producer =
-    template !== undefined && Object.hasOwn(template, logicalId) ? template[logicalId] : undefined;
-  if (producer?.Type !== resource.resourceType) return undefined;
-  const source = propertyNamedBy(producer.Properties, attributeName);
+  // Served from a readback of AWS or refused, never from today's parameter value.
+  if (declaresNoEchoAttribute(resource, attributeName)) return undefined;
+  const source = repeatedSource(resource, logicalId, attributeName, context);
   if (source === undefined) return undefined;
   // An older cdkd recorded this in the clear: keep it out of the lines until a deploy repairs it.
-  if (
-    !hidden &&
-    builtFromSecretReference({ 'Fn::GetAtt': [logicalId, attributeName] }, (id) => ({
-      template: Object.hasOwn(template!, id) ? template![id]?.Properties : undefined,
-      recorded: Object.hasOwn(context.resources, id)
-        ? context.resources[id]?.properties
-        : undefined,
-    }))
-  ) {
-    hideFromLines(resolver, scalarLeaves(recorded), bag, context);
-  }
+  const older = !hidden && repeatsSecret(logicalId, attributeName, context);
+  if (older) hideFromLines(resolver, scalarLeaves(recorded), bag, context);
   if (context.skipDynamicReferences) return undefined;
-  // Only `cdkd scrub` reads records an older cdkd wrote before anything repaired them.
-  if (!hidden && context.bestEffort !== true) return undefined;
+  if (!hidden && context.bestEffort !== true) {
+    // A producer of this run is settled from its own pass, without a lookup.
+    if (!older || context.producerSecrets?.(logicalId) !== undefined) return undefined;
+    return {
+      value: await settleLiveSecretEcho(
+        resolver,
+        logicalId,
+        attributeName,
+        recorded,
+        resource,
+        context,
+        sourceKey
+      ),
+    };
+  }
   if (!hidden && canonicalJson(recorded) === canonicalJson(source.value)) return undefined;
 
-  const reads: NonNullable<ResolverContext['redactedAttributeReads']> = [];
-  const own: RecordedSecretValues = new Map();
-  if (context.inheritedSecrets && carriesInheritedRedaction(context.inheritedSecrets)) {
-    inheritNestedStackParameterAssociations(own, context.inheritedSecrets);
-  }
-  const { provenanceSink: _reader, ...rest } = context;
-  const ownContext = { ...rest, recordedSecretValues: own, redactedAttributeReads: reads };
-  let value: unknown;
-  try {
-    value = await withDetachedConsumption(() => resolver.resolveValue(source.value, ownContext));
-  } catch (error) {
-    // A deploy goes on to refuse the mask, and this is the cause it cannot name.
-    const report = hidden && context.bestEffort !== true ? 'warn' : 'debug';
-    resolver.logger[report](
-      safeMsg`Could not evaluate the property ${displayMasked(resolver, logicalId, context)}.${displayMasked(resolver, attributeName, context)} repeats: ${displayMasked(resolver, describeAwsFailure(error).detail, ownContext)}`
-    );
-    return undefined;
-  }
-  if (reads.length > 0 || value === undefined) return undefined;
-  const stored = storedForm(value, source.value, own);
+  const evaluated = await evaluateSource(
+    resolver,
+    logicalId,
+    attributeName,
+    source.value,
+    context,
+    {
+      warn: hidden && context.bestEffort !== true,
+    }
+  );
+  if (evaluated === undefined) return undefined;
+  const { value, stored, own } = evaluated;
   if (canonicalJson(scalarLeaves(stored)) !== canonicalJson(scalarLeaves(recorded))) {
     if (hidden || canonicalJson(scalarLeaves(value)) !== canonicalJson(scalarLeaves(recorded))) {
       return undefined;
@@ -317,6 +431,13 @@ async function stillHeldByProducer(
     cachedCreateOnlyPropertyPaths(resource.resourceType) ??
     getCreateOnlyPropertyPaths(resource.resourceType)
   ).catch(() => undefined);
-  if (paths === undefined || createOnlyLookupFellBack(resource.resourceType)) return false;
+  if (paths === undefined) return false;
+  // A failed lookup answers from the bundled snapshot; a type outside it stays unknown.
+  if (
+    createOnlyLookupFellBack(resource.resourceType) &&
+    cachedCreateOnlyPropertyPaths(resource.resourceType) === undefined
+  ) {
+    return false;
+  }
   return !paths.some((path) => path[0] === property);
 }

@@ -47,6 +47,10 @@ came from again, so the template is the only source of the value. After you
 rotate a secret, a reader that changes for another reason receives today's
 value, even if the resource it reads was not updated.
 
+An attribute the record does not hold is read from AWS. When it repeats a
+property built from a secret, cdkd does not add it to the record, and reads it
+again on each deploy that needs it.
+
 > [!WARNING]
 > Versions of cdkd without this rule stored these values in plain text. The
 > next `cdkd deploy` replaces them in the record without updating any
