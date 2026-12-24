@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts, #8006) */
+import { refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
@@ -125,6 +126,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::Batch::JobDefinition',
     {
+      NodeProperties: refused16(
+        'Batch requires NodeProperties while Type is multinode',
+        'keep NodeProperties, or set Type to a value other than multinode in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['multinode'] } }
+      ),
       ConsumableResourceProperties: RESET,
       ContainerProperties: refused(
         'a container job definition needs a container image ("ECS Container Image must be provided."); Cloud Control and CloudFormation both fail this update',
@@ -303,6 +309,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::DataBrew::Job',
     {
+      EncryptionKeyArn: refused16(
+        'DataBrew requires EncryptionKeyArn while EncryptionMode is SSE-KMS',
+        'keep EncryptionKeyArn, or set EncryptionMode to a value other than SSE-KMS in the same deploy',
+        { onlyWhileSiblingValue: { property: 'EncryptionMode', values: ['SSE-KMS'] } }
+      ),
+      OutputLocation: refused16(
+        'DataBrew requires OutputLocation on a job whose Type is PROFILE',
+        'keep OutputLocation in the template',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['PROFILE'] } }
+      ),
       DataCatalogOutputs: RESET,
       DatabaseOutputs: RESET,
       DatasetName: KEPT,
@@ -481,6 +497,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::GlobalAccelerator::Accelerator',
     {
+      FlowLogsS3Bucket: refused16(
+        'Global Accelerator requires FlowLogsS3Bucket while FlowLogsEnabled is true',
+        'keep FlowLogsS3Bucket, or set FlowLogsEnabled to false in the same deploy',
+        { onlyWhileSiblingValue: { property: 'FlowLogsEnabled', values: [true] } }
+      ),
+      FlowLogsS3Prefix: refused16(
+        'Global Accelerator requires FlowLogsS3Prefix while FlowLogsEnabled is true',
+        'keep FlowLogsS3Prefix, or set FlowLogsEnabled to false in the same deploy',
+        { onlyWhileSiblingValue: { property: 'FlowLogsEnabled', values: [true] } }
+      ),
       Enabled: KEPT,
       FlowLogsEnabled: RESET,
       IpAddressType: KEPT,

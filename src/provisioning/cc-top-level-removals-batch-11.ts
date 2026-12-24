@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-11 (dated in scripts/cfn-verdicts.ts) */
+import { refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15, RESET_15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_CMK_UNLESS_CUSTOM, keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import { KEPT_14, RESET_14 } from './cc-top-level-removals-batch-14.js';
@@ -395,6 +396,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   [
     'AWS::EC2::NetworkInterfaceAttachment',
     {
+      EnaSrdSpecification: refused16(
+        'EC2 rejects the update with nothing else to change ("No attributes specified")',
+        'keep EnaSrdSpecification in the template',
+        { unlessSiblingChanges: ['EnaQueueCount'] }
+      ),
       DeleteOnTermination: RESET_11,
       EnaQueueCount: refused11(
         'removing EnaQueueCount sends EC2 an attachment update it rejects ("Only one attachment property can be specified")',

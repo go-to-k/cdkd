@@ -4308,6 +4308,11 @@
       "scenarios": []
     },
     {
+      "name": "state-destroy-consumer-order",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "state-info-command",
       "annotated": true,
       "scenarios": []
@@ -5803,6 +5808,7 @@
     "stack-lock-renewal",
     "stage-assets",
     "state-bucket-kms",
+    "state-destroy-consumer-order",
     "stepfunctions-removal-keep",
     "stepfunctions-s3-definition",
     "stepfunctions-sync-managed-rule",
