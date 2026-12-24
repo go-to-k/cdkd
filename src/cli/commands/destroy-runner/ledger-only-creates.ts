@@ -7,6 +7,7 @@ import {
   ADOPTING_CREATE_BASE,
   LEDGER_TOKEN_RESOURCE_TYPES,
   ledgerForStack,
+  type CreateTokenLedger,
   type CreateTokenLedgerBackend,
   type SentCreateRef,
 } from '../../../provisioning/providers/create-token-ledger.js';
@@ -29,6 +30,7 @@ import {
   strangerRemedy,
   TrackedCopies,
   untrackedHolders,
+  warnLeftUnheld,
   type TokenHolders,
 } from '../../../provisioning/create-token-holders.js';
 import type { DeleteResourceFrame } from './delete-resource.js';
@@ -44,6 +46,8 @@ export interface LedgerOnlyCreatesFrame {
   stackName: string;
   region: string;
   named: NamedAtStart;
+  /** The one `noteRecordedCreates` noted in before the deletes, if any ran. */
+  ledger?: CreateTokenLedger;
   providerFor: (resourceType: string) => ResourceProvider | Promise<ResourceProvider>;
   isInterrupted: () => boolean;
   recordedBefore: () => Promise<ReadonlySet<string>>;
@@ -103,6 +107,17 @@ export function namedAtStart(
   return { logicalIds, copies, recorded };
 }
 
+/** What the state and the journal name, as rows. */
+export function* namedRows(
+  state: Pick<StackState, 'resources'> | undefined,
+  journaled: Parameters<typeof namedAtStart>[1]
+): Generator<{ logicalId: string; resourceType?: unknown; physicalId?: unknown }> {
+  for (const [logicalId, row] of Object.entries(state?.resources ?? {})) {
+    yield { logicalId, resourceType: row?.resourceType, physicalId: row?.physicalId };
+  }
+  for (const segment of journaled.segments) yield* segment.ops;
+}
+
 export function stackHistory(
   stateBackend: S3StateBackend,
   stackName: string,
@@ -151,7 +166,8 @@ export async function ledgerKeepsDestroyedRecord(
     | 'skippedStateTargets'
   >,
   region: string,
-  journaled: Parameters<typeof namedAtStart>[1]
+  journaled: Parameters<typeof namedAtStart>[1],
+  ledger: CreateTokenLedger
 ): Promise<boolean> {
   const { ctx, state, stackName, logger, result, lock, destroyProviderRegistry } = frame;
   const kept = await ledgerOnlyCreatesKeepRecord({
@@ -159,6 +175,7 @@ export async function ledgerKeepsDestroyedRecord(
     stackName,
     region,
     named: namedAtStart(state, journaled),
+    ledger,
     providerFor: (resourceType) =>
       destroyProviderRegistry.getProviderFor({ resourceType, provisionedBy: 'sdk' }).provider,
     isInterrupted: () => lock.interrupted,
@@ -178,7 +195,7 @@ const unsettledBecause = (why: string): Settled => ({ why });
 
 export async function ledgerOnlyCreatesKeepRecord(frame: LedgerOnlyCreatesFrame): Promise<boolean> {
   const { ctx, stackName, region, logger } = frame;
-  const ledger = ledgerForStack(ctx.stateBackend, stackName, region);
+  const ledger = frame.ledger ?? ledgerForStack(ctx.stateBackend, stackName, region);
   let sent: Record<string, SentCreateToken>;
   try {
     sent = await ledger.sentEntries();
@@ -274,6 +291,12 @@ async function settle(
       namedTypes: rows.map((row) => row.resourceType),
       ...(recorded?.physicalId !== undefined && {
         recorded: { resourceType: recorded.resourceType, physicalId: recorded.physicalId },
+      }),
+      ...(recorded !== undefined && {
+        deleted: {
+          types: [recorded.resourceType],
+          warn: (left: TokenHolders) => warnLeftUnheld(logicalId, left),
+        },
       }),
     });
   } catch (error) {

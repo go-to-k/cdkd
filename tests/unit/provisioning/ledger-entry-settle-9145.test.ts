@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   forgetSettledCreates,
   letGoTakenBackCreates,
+  noteRecordedCreates,
   TrackedCopies,
 } from '../../../src/provisioning/create-token-holders.js';
 import {
@@ -185,6 +186,8 @@ async function run(route: Route, w: World, declared: string, policy?: string): P
     return w.sent()['Fs'] === undefined;
   }
   const named = namedAtStart({ resources: w.resources }, { segments: [] });
+  const recordedRows = Object.entries(w.resources).map(([logicalId, row]) => ({ ...row, logicalId }));
+  await noteRecordedCreates(w.ledger, recordedRows, w.providerFor);
   const takeBack = (): void => {
     for (const { physicalId, resourceType } of Object.values(w.resources)) {
       w.remove(resourceType, physicalId);
@@ -204,6 +207,7 @@ async function run(route: Route, w: World, declared: string, policy?: string): P
   }
   takeBack();
   if (route === 'rollback empties') {
+    await w.ledger.saveOutcomes();
     return !(await ledgerHoldsRecord(w.backend, 'S', 'us-east-1', logger() as never, w.providerFor));
   }
   const template =
@@ -231,6 +235,7 @@ async function destroyWith(
     stackName: 'S',
     region: 'us-east-1',
     named,
+    ledger: w.ledger,
     providerFor: w.providerFor,
     isInterrupted: () => false,
     recordedBefore: async () => new Set(),
@@ -257,6 +262,7 @@ describe('a create-token ledger entry goes exactly when AWS holds nothing its to
 
   it.each(rows)('$type, knows $knows, $life, refused=$refused: $route', async (row) => {
     const { type, knows, life, refused, route } = row;
+    warn.mockClear();
     const w = worldOf(type, life, knows, refused);
     const isMine = (r?: { resourceType: string; physicalId: string }): boolean =>
       r?.physicalId === 'mine' && r.resourceType === type;
@@ -279,6 +285,20 @@ describe('a create-token ledger entry goes exactly when AWS holds nothing its to
       expect(letGo).toBe(!refused);
       return;
     }
+    // An older cdkd settled an entry whose record names an FSx file system without asking, so nothing
+    // may hold it once that one is deleted; what may be left is only told.
+    if (
+      type === FSX &&
+      knows === 'nothing' &&
+      w.resources['Fs']?.resourceType === FSX &&
+      (destroys || route === 'rollback')
+    ) {
+      expect(letGo).toBe(true);
+      expect(warn.mock.calls.flat().some((line) => /no longer tracks it/.test(String(line)))).toBe(
+        !refused && life === 'killed replacement'
+      );
+      return;
+    }
     // The one rule that may never break: a live resource nothing else names keeps its entry.
     if (left) expect(letGo).toBe(false);
 
@@ -292,8 +312,8 @@ describe('a create-token ledger entry goes exactly when AWS holds nothing its to
     const fsxAmbiguous =
       knows !== 'the id' &&
       type === FSX &&
-      // A successful deploy sees its own file system among the young ones, which accounts for the token.
-      !(mineRecorded && route === 'deploy') &&
+      // Its own file system is among the young ones while the record holds it, which accounts for the token.
+      !mineRecorded &&
       w.live.some((r) => r.type === FSX && r.createdAt >= SENT_AT && r.id !== 'mine') &&
       life !== 'killed create beside a recorded sibling';
     expect(letGo).toBe(!fsxAmbiguous);
@@ -319,6 +339,37 @@ describe('a create-token ledger entry goes exactly when AWS holds nothing its to
     })) as never;
     await withCreateTokenLedger(w.ledger, () => forgetSettledCreates(w, providerFor));
     expect(w.sent()['Fs']).toBeDefined();
+  });
+
+  it.each(['destroy', 'state destroy', 'rollback'] as const)(
+    '%s: a superseded create keeps its entry though the recorded file system is young enough',
+    async (route) => {
+      const w = worldOf(FSX, 'recorded, and a stranger', 'the type', false);
+      w.sent()['Fs']!.superseded = true;
+      expect(await run(route, w, FSX)).toBe(false);
+    }
+  );
+
+  it('nor does one within the clock margin only account for it before a destroy', async () => {
+    const noteCreated = vi.fn();
+    const w = worldOf(FSX, 'recorded', 'the type', false);
+    const ledger = { sentEntries: async () => w.sent(), noteCreated };
+    const row = [{ logicalId: 'Fs', resourceType: FSX, physicalId: 'mine' }];
+    for (const afterSend of [false, true]) {
+      const providerFor = (() => ({ findCreatedSince: async () => [{ id: 'mine', afterSend }] })) as never;
+      await noteRecordedCreates(ledger, row, providerFor);
+      expect(noteCreated).toHaveBeenCalledTimes(afterSend ? 1 : 0);
+    }
+  });
+
+  it('what is asked before the deletes costs nothing without such an entry', async () => {
+    const providerFor = vi.fn();
+    const ledger = { sentEntries: vi.fn(async () => ({})), noteCreated: vi.fn() };
+    await noteRecordedCreates(ledger, [{ logicalId: 'B', resourceType: 'AWS::S3::Bucket', physicalId: 'b' }], providerFor);
+    expect(ledger.sentEntries).not.toHaveBeenCalled();
+    const done = worldOf(FSX, 'recorded', 'the id', false);
+    await noteRecordedCreates(done.ledger, [{ logicalId: 'Fs', resourceType: FSX, physicalId: 'mine' }], done.providerFor);
+    expect(done.lookups).not.toHaveBeenCalled();
   });
 
   it('a destroy settles every create of a logical id, not only the newest', async () => {

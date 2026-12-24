@@ -95,6 +95,7 @@ import {
   letGoTakenBackCreates,
   sdkProviders,
   TrackedCopies,
+  noteRecordedCreates,
 } from '../provisioning/create-token-holders.js';
 import {
   ledgerForStack,
@@ -710,6 +711,14 @@ async function revertNestedChildScoped(args: {
       await save();
       if (displacedUnsaved || !saver.persisted()) refuse(notStarted);
     }
+    await noteRecordedCreates(
+      childLedger,
+      [
+        ...Object.entries(stateResources).map(([logicalId, row]) => ({ ...row, logicalId })),
+        ...segments.flatMap((segment) => segment.operations),
+      ],
+      sdkProviders(execCtx.providerRegistry)
+    );
     saver.begin();
     await snapshotSegmentSurvivors(execCtx, segments);
     holdStartedRotations(completedOps, true);

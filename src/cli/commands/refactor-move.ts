@@ -740,18 +740,22 @@ export async function finishPendingMoves(input: {
     for (const [destKey, list] of additions) {
       const dest = read.get(destKey)!;
       const s = stacks.get(destKey)!;
-      const next = insertMovedRecords(dest.state, list, { Resources: {} });
       await supersedeSentCreates(
         stateBackend,
         s.stackName,
         s.region,
         list.map((m) => m.to),
-        next.resources
+        Object.fromEntries(list.map((m) => [m.to, m.record]))
       );
-      await stateBackend.saveState(s.stackName, s.region, next, {
-        expectedEtag: dest.etag,
-        ...(dest.migrationPending && { migrateLegacy: true }),
-      });
+      await stateBackend.saveState(
+        s.stackName,
+        s.region,
+        insertMovedRecords(dest.state, list, { Resources: {} }),
+        {
+          expectedEtag: dest.etag,
+          ...(dest.migrationPending && { migrateLegacy: true }),
+        }
+      );
     }
     if (finished.length > 0) {
       const done = new Set(finished.map((f) => f.from));

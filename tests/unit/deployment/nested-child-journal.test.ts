@@ -440,6 +440,32 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     }
   );
 
+  it('asks which create made a file system before the revert deletes it (go-to-k/cdkd#9145)', async () => {
+    const type = 'AWS::FSx::FileSystem';
+    const live = new Set(['fs-q', 'fs-stranger']);
+    replay.deletedCreateFor.set('Q', 1);
+    replay.duringReplay = () => void live.delete('fs-q');
+    const provider = {
+      findCreatedSince: async () => [...live].map((id) => ({ id, afterSend: true })),
+      createdResourceExists: async (_t: string, id: string) => live.has(id),
+    };
+    const h = harness({
+      segments: [seg('run-1', ['Q'])],
+      state: childState({ Q: { physicalId: 'fs-q', resourceType: type } }),
+      ctxExtra: { providerRegistry: { getProviderFor: () => ({ provider }) } },
+    });
+    let doc: { sent: Record<string, unknown> } = {
+      sent: { Q: { base: 'b', token: 'tok', firstSentAt: 1, resourceType: type } },
+    };
+    h.stateBackend.loadCreateTokenLedger.mockImplementation(async () => structuredClone(doc));
+    h.stateBackend.saveCreateTokenLedger.mockImplementation(async (_s, _r, next) => {
+      doc = structuredClone(next);
+    });
+    await h.run('run-1').catch(() => undefined);
+    expect(live.has('fs-q')).toBe(false);
+    expect(doc.sent).toEqual({});
+  });
+
   it('writes what a create sent again by the revert returned (go-to-k/cdkd#9145)', async () => {
     replay.duringReplay = () => noteTokenCreated('tok', 'AWS::EFS::FileSystem', 'fs-9');
     const h = harness({ segments: [seg('run-1', ['Q'])] });

@@ -169,11 +169,14 @@ The rules:
   killed create) only when no untracked live file system was created since the
   create was sent, less 24 hours for a wrong clock, or when the file system the
   record names under that logical id was and no later create superseded the
-  entry. An entry with no type is looked up as every token type. When the record,
+  entry (a destroy and a rollback ask that before they delete it). An entry with no type is looked up as every token type. When the record,
   the template or the journal names one of them for its logical id, a failed
   lookup or an FSx candidate of another type is ignored, and only a resource
   found by the token counts there. Any other failed lookup
-  keeps the entry. An entry goes too when AWS refused every create sent with its
+  keeps the entry. Once a destroy or a rollback has deleted the FSx file system
+  that the record named under the logical id of an entry with no type, neither an
+  FSx candidate nor a failed FSx lookup keeps that entry; a candidate is named in
+  a warning. An entry goes too when AWS refused every create sent with its
   token: a 4xx answer to a single attempt, other than throttling, a timeout or a
   token already in use. A successful deploy that finds a resource left warns with its
   id. So a deploy interrupted anywhere -- during the

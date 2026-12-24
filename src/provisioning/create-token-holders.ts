@@ -88,6 +88,12 @@ export interface TokenHolderQuery {
   recorded?: { resourceType: string; physicalId: string } | undefined;
   /** Types the record, the template or the journal names, for an entry that records none. */
   namedTypes?: readonly string[];
+  /**
+   * For an entry that records no type, once the resource of these types that the record named is
+   * deleted: AWS can no longer show that it was the one the token made. An inexact answer is told
+   * to `warn` and holds nothing.
+   */
+  deleted?: { types: readonly string[]; warn: (holders: TokenHolders) => void };
 }
 
 /** `undefined`: AWS holds nothing, untracked, of this type that the token made. Throws when AWS cannot tell. */
@@ -148,19 +154,70 @@ export async function untrackedHolders(
   }
   const named = (query.namedTypes ?? []).filter((type) => LEDGER_TOKEN_RESOURCE_TYPES.has(type));
   const strict = named.length > 0 ? new Set(named) : LEDGER_TOKEN_RESOURCE_TYPES;
+  const deletedInexactly = async (type: string): Promise<boolean> =>
+    query.deleted?.types.includes(type) === true &&
+    !has<TokenLookup>(await query.providerFor(type), 'findByCreateToken');
   let possible: TokenHolders | undefined;
+  let left: TokenHolders | undefined;
   for (const resourceType of LEDGER_TOKEN_RESOURCE_TYPES) {
     let answer: Awaited<ReturnType<typeof holdersOfType>>;
     try {
       answer = await holdersOfType(resourceType, entry, query);
     } catch (error) {
-      if (strict.has(resourceType)) throw error;
+      if (strict.has(resourceType) && !(await deletedInexactly(resourceType))) throw error;
       continue;
     }
     if (answer.typeKnown) return answer.holders;
-    if (strict.has(resourceType)) possible ??= answer.holders;
+    if (!strict.has(resourceType)) continue;
+    if (await deletedInexactly(resourceType)) left ??= answer.holders;
+    else possible ??= answer.holders;
   }
+  if (possible === undefined && left !== undefined) query.deleted?.warn(left);
   return possible;
+}
+
+export function warnLeftUnheld(logicalId: string, holders: TokenHolders): void {
+  getLogger().warn(
+    safeMsg`${logicalId}: an earlier deploy may have left a resource behind: ${describeHolders(holders)}. cdkd no longer tracks it: delete it in AWS if this stack made it and you do not need it.`
+  );
+}
+
+/**
+ * Must run BEFORE a destroy or a rollback deletes what the records name: a service that reports no
+ * token shows only while the resource lives that the entry's create made it. Never throws: what it
+ * cannot tell stays unsettled.
+ */
+export async function noteRecordedCreates(
+  ledger: Pick<CreateTokenLedger, 'sentEntries' | 'noteCreated'>,
+  rows: Iterable<{ logicalId: unknown; resourceType?: unknown; physicalId?: unknown }>,
+  providerFor: ProviderSource
+): Promise<void> {
+  try {
+    for (const { logicalId, resourceType, physicalId } of rows) {
+      if (typeof logicalId !== 'string' || typeof physicalId !== 'string') continue;
+      if (typeof resourceType !== 'string' || !LEDGER_TOKEN_RESOURCE_TYPES.has(resourceType)) {
+        continue;
+      }
+      const provider: unknown = await providerFor(resourceType);
+      if (has<TokenLookup>(provider, 'findByCreateToken')) continue;
+      if (!has<TokenlessLookup>(provider, 'findCreatedSince')) continue;
+      const sent = await ledger.sentEntries();
+      const creates = sentCreatesOf(Object.hasOwn(sent, logicalId) ? sent[logicalId] : undefined);
+      for (const entry of creates) {
+        if (isNameIntent(entry) || entry.superseded === true) continue;
+        if (entry.createdId !== undefined) continue;
+        if (entry.resourceType !== undefined && entry.resourceType !== resourceType) continue;
+        const since = await provider.findCreatedSince(resourceType, entry.firstSentAt);
+        if (since.some(({ id, afterSend }) => afterSend && id === physicalId)) {
+          ledger.noteCreated(entry.token, resourceType, physicalId);
+        }
+      }
+    }
+  } catch (error) {
+    getLogger().debug(
+      safeMsg`Could not tell which create made a recorded resource: ${describeAwsFailure(error).summary}`
+    );
+  }
 }
 
 export function describeHolders({ resourceType, ids, exact }: TokenHolders): string {
@@ -291,7 +348,7 @@ export async function letGoTakenBackCreates(
   ledger: Pick<CreateTokenLedger, 'letGo' | 'sentEntries' | 'retryLetGo'>,
   creates: readonly RolledBackCreate[],
   from: number,
-  query: Omit<TokenHolderQuery, 'recorded' | 'namedTypes'>
+  query: Omit<TokenHolderQuery, 'recorded' | 'namedTypes' | 'deleted'>
 ): Promise<number> {
   // Capture the length before the await, so a create noted meanwhile is handled next time.
   const through = creates.length;
@@ -318,7 +375,11 @@ export async function letGoTakenBackCreates(
     for (const entry of creates) {
       if (
         isNameIntent(entry) ||
-        (await judge(logicalId, entry, { ...query, namedTypes: [...types] })) === 'settled'
+        (await judge(logicalId, entry, {
+          ...query,
+          namedTypes: [...types],
+          deleted: { types: [...types], warn: (left) => warnLeftUnheld(logicalId, left) },
+        })) === 'settled'
       ) {
         letGo.push({ logicalId, token: entry.token });
       }

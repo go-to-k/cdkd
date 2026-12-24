@@ -58,6 +58,7 @@ import {
   letGoTakenBackCreates,
   sdkProviders,
   TrackedCopies,
+  noteRecordedCreates,
 } from '../../../provisioning/create-token-holders.js';
 import { removeFullyRolledBackRecord } from './ledger-hold.js';
 import {
@@ -616,6 +617,14 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
       started = true;
       await snapshotSegmentSurvivors(ctx, journal.segments);
+      await noteRecordedCreates(
+        createTokenLedger,
+        [
+          ...Object.entries(stateResources).map(([logicalId, row]) => ({ ...row, logicalId })),
+          ...journal.segments.flatMap((segment) => segment.operations),
+        ],
+        sdkProviders(providerRegistry)
+      );
       while (journal.segments.length > 0) {
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;

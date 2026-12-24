@@ -27,7 +27,6 @@ function madeNothing(error: unknown): boolean {
     typeof status === 'number' &&
     status >= 400 &&
     status < 500 &&
-    status !== 408 &&
-    status !== 429
+    status !== 408
   );
 }

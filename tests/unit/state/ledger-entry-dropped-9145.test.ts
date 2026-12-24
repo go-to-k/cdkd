@@ -184,6 +184,25 @@ describe("another stack's file system never holds an entry whose own is known (#
     expect(w.violations).toEqual([]);
   });
 
+  it.each([
+    ['destroyed', 'typed', stateDestroy],
+    ['destroyed', 'untyped', stateDestroy],
+    ['rolled back', 'typed', rollback],
+    ['rolled back', 'untyped', rollback],
+  ] as const)('%s when its id was never written (%s entry)', async (_name, kind, cmd) => {
+    const w = await runTokenless([failed]);
+    const stored = w.s3.objects.get(w.keys.ledger)!;
+    const doc = JSON.parse(stored.body);
+    delete doc.sent.B;
+    delete doc.sent.A.createdId;
+    if (kind === 'untyped') delete doc.sent.A.resourceType;
+    stored.body = JSON.stringify(doc);
+    await runCommand(w, cmd, 1);
+    expect(w.aws.size).toBe(0);
+    expect(sentIds(w)).toEqual([]);
+    expect(w.state()).toBeUndefined();
+  });
+
   it('a create killed before its id was written keeps the entry, whoever made the young ones', async () => {
     const w = await runTokenless([
       deploy({ killWhen: (step) => step.startsWith('create A') }),
@@ -194,7 +213,7 @@ describe("another stack's file system never holds an entry whose own is known (#
   });
 });
 
-it.each(['resources', 'orphans'])('a rollback lets go of an entry whose resource %s of the record name under another id (#9145)', async (where) => {
+it.each(['resources', 'orphans', 'supersededResources'])('a rollback lets go of an entry whose resource %s of the record name under another id (#9145)', async (where) => {
   const w = await run([failed]);
   const token = w.json<{ sent: Record<string, { token: string }> }>(w.keys.ledger)!.sent['A']!.token;
   w.aws.set('fs-moved', { logicalId: 'Moved', token, gen: 1 });
@@ -202,6 +221,7 @@ it.each(['resources', 'orphans'])('a rollback lets go of an entry whose resource
   const state = JSON.parse(stored.body);
   const moved = { ...state.resources.A, physicalId: 'fs-moved', resourceType: TYPE };
   if (where === 'resources') state.resources.Moved = moved;
+  else if (where === 'supersededResources') state.supersededResources = [{ logicalId: 'Moved', state: moved, supersededAt: 1 }];
   else state.orphans = [{ logicalId: 'Moved', state: moved, orphanedAt: 1 }];
   stored.body = JSON.stringify(state);
   await runCommand(w, rollback, 1);
