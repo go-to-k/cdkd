@@ -87,10 +87,11 @@ cdkd events SharedStack --run '<runId>'
 
 Look for a create with no outcome, or one the rollback did not undo, also in a
 nested stack. A run that was killed can miss its last two seconds. Before you
-delete a resource by hand, check that it is not CloudFormation's own:
+delete a resource by hand, check that it is not CloudFormation's own. Repeat the command for each nested
+stack it lists:
 
 ```bash
-aws cloudformation describe-stack-resources --stack-name SharedStack
+aws cloudformation list-stack-resources --stack-name SharedStack
 ```
 
 > [!WARNING]

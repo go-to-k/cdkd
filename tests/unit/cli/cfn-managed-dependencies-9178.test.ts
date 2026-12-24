@@ -113,7 +113,8 @@ const sidecarReads: string[] = [];
 const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
 const reads: string[] = [];
 /** What the sidecars of `Shared` hold; an Error is what reading them throws. */
-const sidecars: { journal?: unknown; sent?: unknown; nested?: string[] } = {};
+const sidecars: { journal?: unknown; sent?: unknown; nested?: string[]; nestedSent?: unknown } =
+  {};
 const answer = async (value: unknown): Promise<unknown> => {
   if (value instanceof Error) throw value;
   return value ?? null;
@@ -139,9 +140,10 @@ async function select(
         sidecarReads.push(name);
         return answer(name === 'Shared' && sidecars.journal);
       }) as never,
-      loadCreateTokenLedger: vi.fn(async (name: string) =>
-        answer(name === 'Shared' && sidecars.sent !== undefined && { sent: sidecars.sent })
-      ) as never,
+      loadCreateTokenLedger: vi.fn(async (name: string) => {
+        const sent = name === 'Shared' ? sidecars.sent : sidecars.nestedSent;
+        return answer(sent !== undefined && { sent });
+      }) as never,
       listNestedStackNames: vi.fn(async () => sidecars.nested ?? []) as never,
     } as never,
     regionFor: async (_name, pinned) => pinned ?? 'eu-west-1',
@@ -162,7 +164,7 @@ beforeEach(() => {
   cfn.profiles.length = 0;
   reads.length = 0;
   sidecarReads.length = 0;
-  for (const key of ['journal', 'sent', 'nested'] as const) delete sidecars[key];
+  for (const key of ['journal', 'sent', 'nested', 'nestedSent'] as const) delete sidecars[key];
 });
 
 const APP = 'us-east-1/App';
@@ -338,8 +340,10 @@ describe('selectDeployStacks: selection', () => {
 
 describe('selectDeployStacks: the line about a stack left to CloudFormation', () => {
   const app = [stack('App', { dependencyNames: ['Shared'] }), stack('Shared')];
-  const segment = (operations: unknown[]) => ({
-    segments: [{ initialDeploy: true, reason: 'no-rollback-failure', operations }],
+  const segment = (operations: unknown[], failedOperations: unknown[] = []) => ({
+    segments: [
+      { initialDeploy: true, reason: 'no-rollback-failure', operations, failedOperations },
+    ],
   });
   const CREATE = { logicalId: 'Q', resourceType: 'AWS::SQS::Queue', changeType: 'CREATE' };
   const TOKEN = { base: 'b', token: 't', firstSentAt: 1 };
@@ -351,14 +355,17 @@ describe('selectDeployStacks: the line about a stack left to CloudFormation', ()
     ['nothing left', {}, false],
     ['the journal of a finished rollback', { journal: segment([]) }, false],
     ['a journal with an operation', { journal: segment([CREATE]) }, true],
+    ['a failed create AWS gave an id', { journal: segment([], [{ ...CREATE, physicalId: 'q' }]) }, true],
     ['a create token', { sent: { Q: TOKEN } }, true],
     ['a create by name', { sent: { T: { ...TOKEN, base: 'create-by-name:AWS::SNS::Topic' } } }, true],
     ['a nested stack that holds something', { nested: ['Shared~N'] }, true],
+    ["a nested stack's create token", { nested: ['Shared~N'], nestedSent: { Q: TOKEN } }, true],
     ['an unreadable journal', { journal: new Error('AccessDenied') }, true],
   ])('%s', async (_name, held, noted) => {
     Object.assign(sidecars, held);
     cfn.stacks.set(SHARED, 'CREATE_COMPLETE');
-    await select([app[0]!], app, held.nested ? { 'us-east-1/Shared~N': HELD } : {});
+    const nested = held.nestedSent ? EMPTY : HELD;
+    await select([app[0]!], app, held.nested ? { 'us-east-1/Shared~N': nested } : {});
     expect(String(log.info.mock.calls[0]![0]).endsWith(NOTE)).toBe(noted);
   });
 

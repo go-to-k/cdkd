@@ -74,7 +74,7 @@ cleanup() {
         --query 'Contents[].Key' --output text 2>&1)"; then
         leftovers+=("cdkd stack ${stack}, not checked: ${out}")
       elif grep -qE '/(create-tokens|rollback-journal|lock)\.json' <<<"${out}"; then
-        leftovers+=("cdkd stack ${stack} has no state record, but an unfinished deploy left: ${out}")
+        leftovers+=("cdkd stack ${stack} has no state record, but an unfinished deploy left: ${out}. Find and delete its resources, then delete these keys by hand; until then every run stops here.")
       fi
     done
   fi

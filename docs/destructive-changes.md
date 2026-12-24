@@ -50,7 +50,9 @@ cdkd diff --all --fail-on=destructive && cdkd deploy --all
 
 Check the same stacks as you deploy. `cdkd deploy MyStack` also deploys the
 stacks `MyStack` depends on, and `cdkd diff MyStack` does not show them. For a
-single stack, name its dependencies in the diff too, or deploy it alone:
+single stack, name its dependencies in the diff too, or deploy it alone.
+[A dependency CloudFormation manages](mixed-estates.md) is not deployed, so
+leave that one out of the diff:
 
 ```bash
 cdkd diff MyStack --fail-on=destructive && cdkd deploy MyStack --exclusively
