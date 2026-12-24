@@ -87,7 +87,7 @@ export class RollbackLeftoverSettingsStack extends cdk.Stack {
       ...(fail && { description: 'added' }),
     });
 
-    // Its own update fails: Cloud Control applies the ownership controls, then S3 refuses the ACL.
+    // Its own update fails: S3 refuses the ACL, and may or may not have applied the ownership first.
     const bucket = new s3.CfnBucket(this, 'Bucket', {
       ...(fail && {
         ownershipControls: { rules: [{ objectOwnership: 'ObjectWriter' }] },

@@ -14,7 +14,7 @@ live, and some reset one instead.
 | Cognito user pool client | top-level properties, Cloud Control | put back |
 | Target group | an attribute list, SDK provider | put back |
 | Athena workgroup | declared as AWS held it, and reset by the revert | named and reported |
-| S3 bucket | its own update fails, and moved it to Cloud Control | named and reported |
+| S3 bucket | its own update fails, and moved it to Cloud Control; S3 may or may not have applied the ownership first | as before, or named and reported |
 | Network interface | `SourceDestCheck`, whose removal AWS refuses | the earlier value is sent; the template still diffs clean |
 | SNS topic, Secrets Manager secret | an unset attribute that reads back as its default | put back, and not named |
 

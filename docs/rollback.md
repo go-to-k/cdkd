@@ -198,7 +198,10 @@ things are outside its reach:
   unchanged. Where cdkd recorded no usable value, the setting was changed outside
   cdkd since, or AWS refuses the value, the rollback names the setting instead:
   either it keeps the failed deploy's value and records it, and says what to
-  declare, or `cdkd drift` reports it.
+  declare, or `cdkd drift` reports it. One case fails instead: when AWS refuses
+  both the removal and the earlier value while a failed deploy rolls back a
+  resource whose own update failed, that revert fails and stays recorded for
+  `cdkd rollback --revert-failed`.
 
   Tags are not covered, and neither is a resource deployed with
   `--no-capture-observed-state`: cdkd knows no earlier value there.

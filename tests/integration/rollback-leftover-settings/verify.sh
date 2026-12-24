@@ -154,7 +154,11 @@ assert_rolled_back() { # assert_rolled_back <phase label> <log of the run that r
     expected="${expected} WorkGroup:WorkGroupConfiguration.PublishCloudWatchMetricsEnabled"
     assert_named "$1" WorkGroup "$2"
   fi
-  if [ "$(live_ownership)" != "BucketOwnerEnforced" ]; then
+  local ownership
+  ownership="$(live_ownership)"
+  echo "    $1: bucket ownership: ${ownership}"
+  case "${ownership}" in unreadable*) echo "FAIL: $1: bucket ownership is ${ownership}" >&2; exit 1 ;; esac
+  if [ "${ownership}" != "BucketOwnerEnforced" ]; then
     expected="Bucket:OwnershipControls ${expected}"
     assert_named "$1" Bucket "$2"
   fi
@@ -321,7 +325,8 @@ expect_eq "first failure: no snapshot of the updated target group" \
 failing_deploy second "${LOG_DIR}/kept.log" --no-rollback
 expect_eq "kept failure: target group holds the new value" "$(live_delay)" "17"
 expect_eq "kept failure: the interface holds the new value" "$(live_source_dest_check)" "False"
-expect_eq "kept failure: the bucket's failed update changed its ownership" "$(live_ownership)" "ObjectWriter"
+# S3 refuses the bucket's ACL with or without having applied the ownership, so this is not asserted.
+echo "    bucket ownership after the failed update: $(live_ownership)"
 RC=0
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert-failed --force >"${LOG_DIR}/rollback.log" 2>&1 || RC=$?
 sed 's/^/  /' "${LOG_DIR}/rollback.log"
