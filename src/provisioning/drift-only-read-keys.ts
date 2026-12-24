@@ -11,7 +11,8 @@ export interface DriftOnlyReadKeysSource {
   getDriftOnlyKeptOnRemovalKeys?(resourceType: string): readonly string[];
 }
 
-function driftOnlyReadKeysOf(
+/** Keys no ordinary read answers, so that a read without one shows nothing. */
+export function driftOnlyReadKeysOf(
   provider: unknown,
   resourceType: string,
   properties: Record<string, unknown>

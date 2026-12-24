@@ -111,7 +111,11 @@ group, a security group's rules, a resource policy, and the public access
 settings of a bucket, subnet or database. For any other property your app does
 not declare, it takes what AWS holds then, because AWS moves some of them itself
 (an Auto Scaling group's `DesiredCapacity`). So does a rollback under
-`--no-wait` for a property it sent.
+`--no-wait` for a property it sent. A setting only the failed deploy declared is
+the exception: where a rollback could not put it back, the snapshot keeps what it
+had before that deploy, so drift reports the setting. A rollback also keeps
+reporting a difference drift reported before it, at a property that neither the
+failed deploy nor the restored template declares.
 
 A deploy or a rollback that changes a list of managed policies, inline policies,
 groups or security group rules sends only its own changes, so a member added

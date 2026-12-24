@@ -49,6 +49,12 @@ function res(type: string, properties: Record<string, unknown>): ResourceState {
   };
 }
 
+/** Reads made before the revert was sent. One after it looks for what the failed deploy left (go-to-k/cdkd#9067). */
+const readsBeforeUpdate = (run: { readCurrentState: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> }): number => {
+  const sent = run.update.mock.invocationCallOrder[0] ?? Infinity;
+  return run.readCurrentState.mock.invocationCallOrder.filter((order) => order < sent).length;
+};
+
 async function runArm(
   arm: 'revert' | 'revert-failed',
   opts: {
@@ -249,7 +255,7 @@ describe('failed op revert through Cloud Control (#8081)', () => {
     expect(run.warned).not.toContain('ReplicaSpecifications');
   });
 
-  it('warns that AWS may keep the write-only value, never sends the attempted one, reads nothing', async () => {
+  it('warns that AWS may keep the write-only value, never sends the attempted one, reads nothing first', async () => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
       current: { ...BASE },
@@ -259,7 +265,7 @@ describe('failed op revert through Cloud Control (#8081)', () => {
     expect(Object.hasOwn(run.record?.properties ?? {}, 'ReplicaSpecifications')).toBe(false);
     expect(run.warned).toContain('AWS may keep the ReplicaSpecifications');
     expect(run.warned).toContain('Cloud Control never reads a write-only value back');
-    expect(run.readCurrentState).not.toHaveBeenCalled();
+    expect(readsBeforeUpdate(run)).toBe(0);
   });
 });
 

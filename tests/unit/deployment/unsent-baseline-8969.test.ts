@@ -410,7 +410,9 @@ async function move(writer: string, write: (typeof WRITERS)[keyof typeof WRITERS
   // The top level is what the write sent; only `Replicas` is under test.
   const { Replicas: _r, ...rest } = to;
   const read = { ...rest, ...live };
-  const { Replicas: _s, ...earlier } = from;
+  const { Replicas: _s, ...before } = from;
+  // The record a rollback restores was read under its own template.
+  const earlier = writer === 'rollback' ? Object.fromEntries(Object.entries(before).filter(([key]) => Object.hasOwn(to, key))) : before;
   const snapshot = { ...earlier, ...replicas(c.was, ...others) };
   // A rollback restores `after`; the snapshot of the deploy it undoes holds `before`.
   const rollback = writer === 'rollback';

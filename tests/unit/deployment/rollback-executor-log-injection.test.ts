@@ -807,7 +807,7 @@ describe('rollback-executor logs cannot forge a line from a planted journal (#30
         !/function\s*$/.test(src.slice(Math.max(0, m.index! - 20), m.index!)) &&
         !/^\s*(\/\/|\*|\/\*)/.test(lineStart(m.index!))
     );
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(6);
     for (const m of calls) {
       let depth = 1;
       let k = m.index! + m[0].length;

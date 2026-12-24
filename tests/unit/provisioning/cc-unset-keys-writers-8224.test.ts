@@ -27,6 +27,8 @@ const STAMPS = [
 
 /** Every other writer of `observedProperties`, and why it leaves the list. */
 const LEAVES: Readonly<Record<string, string>> = {
+  'src/deployment/rollback-executor/prior-baseline.ts':
+    'a copy the rollback re-read is compared with, never saved (go-to-k/cdkd#9067)',
   'src/cli/commands/drift/accept.ts':
     'writes accepted live values into the bag; listAcceptedRemovals adds a key it accepts as removed',
   'src/provisioning/providers/elbv2/oidc-secret.ts':

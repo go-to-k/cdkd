@@ -511,7 +511,8 @@ describe('who may be turned off: record x failed update x command x change by ha
     'neither | none | deploy': ['off', 'on', 'on'],
     'neither | none | rollback': ['off', 'on', 'on'],
     'neither | refused | deploy': ['off', 'on', 'on'],
-    'neither | refused | rollback': ['off', 'on warn', 'on warn'],
+    // After an update, a second warning names the switch the restored template lacks.
+    'neither | refused | rollback': ['off', 'on warn2', 'on warn'],
     'write-only | accepted | rollback': ['on warn', 'on warn', 'on warn'],
     'neither | accepted | rollback': ['on>off warn', 'on>off warn', 'on warn'],
   };
@@ -524,8 +525,9 @@ describe('who may be turned off: record x failed update x command x change by ha
       'neither | accepted | deploy': ['on warn', 'on warn', 'on warn'],
     },
     [NAT_GATEWAY_ATTACHMENT_TYPES[3]]: {
-      'switch | none | rollback': ['on warn', 'on warn', 'on warn'],
-      'write-only | refused | rollback': ['off', 'on warn', 'on warn'],
+      'switch | none | rollback': ['on warn2', 'on warn2', 'on warn'],
+      'write-only | refused | rollback': ['off', 'on warn2', 'on warn'],
+      'write-only | accepted | rollback': ['on warn2', 'on warn2', 'on warn'],
       'write-only | accepted | deploy': ['on>off warn', 'on>off warn', 'on warn'],
       'neither | accepted | deploy': ['on>off warn', 'on>off warn', 'on warn'],
     },

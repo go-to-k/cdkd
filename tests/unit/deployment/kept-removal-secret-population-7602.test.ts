@@ -286,6 +286,7 @@ describe('a secret at a removed key is never persisted from a readback (go-to-k/
       // The automatic rollback's in-memory forward record spells no reference;
       // the op's resolved bag rewrites the readback leaf into its reference.
       const secrets = new Map([[PLAINTEXT, '{{resolve:secretsmanager:app/7602:SecretString:k}}']]);
+      const warn = vi.fn();
       const out = await withRefreshedObservedBaseline(restored, {
         provider: {
           readCurrentState: vi.fn(async () => ({ Fixture7602: 'kept-7602', Description: PLAINTEXT })),
@@ -297,13 +298,15 @@ describe('a secret at a removed key is never persisted from a readback (go-to-k/
         secrets,
         noEcho: { substituted: [] },
         mask: (text) => text,
-        logger: { debug: vi.fn() },
+        logger: { debug: vi.fn(), warn },
         inScope: (fn) => fn(),
         capture: undefined,
         publicTokens: new Set(['us-east-1', 'Stack7602']),
       });
       expect(JSON.stringify(out)).not.toContain(PLAINTEXT);
       expect(out.observedMaskedLeaves).toEqual([['Description']]);
+      expect(warn.mock.calls.flat().join()).toMatch(/at Description, .*It holds a secret/);
+      expect(warn.mock.calls.flat().join()).not.toContain(PLAINTEXT);
     });
 
     it('a refresh that takes no readback (capture off) still names the key, and the next readback masks it', async () => {

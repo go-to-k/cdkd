@@ -119,7 +119,7 @@ or `cdkd rollback <stack> --revert-failed` retries the revert. Under
 
 ### What a rollback cannot bring back
 
-A rollback restores the stack's resources and their configuration. Four
+A rollback restores the stack's resources and their configuration. Five
 things are outside its reach:
 
 - **A deleted resource.** Once the deploy has deleted a resource, the
@@ -141,6 +141,37 @@ things are outside its reach:
   properties cdkd recorded at the last deploy. cdkd does not read the live
   resource first. If someone edited the resource in the console before the
   failed deploy, that edit is not restored.
+- **A setting only the failed deploy declared, where AWS had none before.** Many
+  AWS APIs keep a value an update leaves out, so sending the previous template
+  does not clear a setting the failed deploy added. cdkd puts back the value AWS
+  held before that deploy with one more update. The setting stays where cdkd
+  cannot be sure, or cannot send the value:
+  - AWS held none before, or AWS refuses the update.
+  - cdkd recorded the earlier value, or a value beside it in the same block,
+    masked.
+  - The setting is one whose change replaces the resource, or one that a resource
+    outside the stack can write. Where a resource in the stack writes it, the
+    rollback leaves it to that resource and does not name it.
+  - A value the template declares was changed outside cdkd, or AWS answers it in a
+    form cdkd cannot match, such as a KMS key for an alias.
+  - The resource's own update failed, or moved it from an SDK provider to Cloud
+    Control, so cdkd cannot tell what that update wrote.
+  - The update reset the setting by leaving it out of a block it replaced.
+
+  The rollback then names the setting, and `cdkd drift` reports it. Drift has
+  nothing to compare a setting with when it holds a secret, when it held an empty
+  value before, or when cdkd recorded no snapshot of the resource; the rollback
+  says so instead. If reading the resource back fails, the rollback names the
+  settings it could not check. When several unfinished deploys are undone by
+  separate commands, only the first of them names the setting, and `cdkd drift`
+  can stop reporting it once an older deploy is undone too.
+
+  The extra update sends the previous template again, as a deploy would. If it
+  removes something you added outside cdkd, such as another environment variable,
+  the rollback names that setting and `cdkd drift` reports it.
+
+  Tags are not covered, and neither is a resource deployed with
+  `--no-capture-observed-state`: cdkd knows no earlier value there.
 - **A secret a new copy minted.** A resource the deploy updated with a secret
   that a new copy of another resource created, such as an
   `AWS::IAM::AccessKey` rotated by a `Serial` change, keeps it. cdkd never

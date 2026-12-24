@@ -54,6 +54,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
   'src/deployment/deploy-engine/observed-capture-expected.ts':
     "the deploy-start refresh's install (go-to-k/cdkd#8661): no own write, so no key list",
   'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',
+  'src/deployment/rollback-executor/prior-baseline.ts':
+    'a copy the rollback re-read is compared with, never saved (go-to-k/cdkd#9067)',
   'src/deployment/rollback-executor/revision-readers.ts':
     'restores an older revision whole: its key list belongs to its own properties',
   'src/deployment/rollback-executor/replay-observed-refresh.ts':

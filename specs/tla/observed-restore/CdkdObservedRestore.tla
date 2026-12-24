@@ -439,7 +439,9 @@ Revert(prev, failedDecl, u, cur) ==
                   /\ after # prev.obs
       \* replay-revert-unapplied.ts#baselineAfterRevert (#8963): the revert sent
       \* nothing for a declared P, so its snapshot stays unless AWS holds the declared
-      \* value.  An undeclared P takes the read, as after a deploy.
+      \* value.  An undeclared P takes the read, as after a deploy, unless the read
+      \* still shows what only the failed deploy declared: then it keeps the snapshot
+      \* (#leftoversIn, #9067).  No P here reaches that, as the revert sends prev.obs.
       untouched == prev.decl # None /\ failedDecl = prev.decl /\ ~u /\ after # prev.decl
   IN <<after, x[2],
        \* replay-observed-refresh.ts#withRefreshedObservedBaseline: re-read only a record that has a snapshot;
