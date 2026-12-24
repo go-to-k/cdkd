@@ -50,7 +50,7 @@ import {
 } from './messages.js';
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { markNonRetryable } from '../retryable-errors.js';
-import { journaledPreviousState } from './revision-readers.js';
+import { heldRecordOf, journaledPreviousState } from './revision-readers.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
 import {
   resolveReplayProps,
@@ -604,7 +604,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     : restored;
   const revertedRecord = withRegeneratedVersions(
     recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op), {
-      held: journaledPreviousState(op) ?? previousState,
+      held: heldRecordOf(op) ?? previousState,
       sent: desiredProps,
       sameCopy: previousState.physicalId === current.physicalId,
     }),

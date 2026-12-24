@@ -52,7 +52,8 @@ const logger = {
 
 const ENTRY_POINTS = ['rollback', 'failed-update revert', 'drift --revert'] as const;
 type EntryPoint = (typeof ENTRY_POINTS)[number];
-type Attributes = Record<string, unknown>;
+type Bag = Record<string, unknown>;
+type Attributes = Bag;
 
 const record = (type: string, value: string, attributes: Attributes): ResourceState => ({
   physicalId: 'phys',
@@ -243,6 +244,54 @@ describe('a revert records the versions with the same content (#9140)', () => {
     });
     expect(next.sameContentVersions).toBeUndefined();
     expect(next.attributes).toEqual(versions('3'));
+  });
+
+  it.each([
+    ['its own revert sends the moved value', true],
+    ['the rollback sends it the moved value', false],
+  ])('names nothing when a job definition it reads moved: %s', async (_name, reverted) => {
+    const JD = 'AWS::Batch::JobDefinition';
+    const arn = (n: number) => `arn:aws:batch:us-east-1:123456789012:job-definition/jd:${n}`;
+    const jd = (n: number, setting: string): ResourceState => ({
+      ...record(JD, setting, { JobDefinitionArn: arn(n) }),
+      physicalId: 'jd',
+    });
+    const sm = (jobArn: string, revision: string): ResourceState => ({
+      ...record('AWS::StepFunctions::StateMachine', jobArn, { StateMachineRevisionId: revision }),
+      dependencies: ['Jd'],
+    });
+    const opOf = (logicalId: string, previousState: ResourceState) =>
+      ({
+        logicalId,
+        changeType: 'UPDATE',
+        resourceType: previousState.resourceType,
+        physicalId: previousState.physicalId,
+        previousState,
+      }) as unknown as CompletedOperation;
+    const state: Record<string, ResourceState> = {
+      Jd: jd(2, 'new'),
+      Sm: reverted ? sm(arn(2), 'r2') : sm(arn(1), 'r1'),
+    };
+    const update = vi.fn((logicalId: string, _id: string, _type: string, sent: Bag) =>
+      Promise.resolve(
+        logicalId === 'Jd'
+          ? { physicalId: 'jd', wasReplaced: false, attributes: { JobDefinitionArn: arn(3) } }
+          : inPlace({ StateMachineRevisionId: `r3-${String(sent['Setting'])}` })
+      )
+    );
+    const ops = [opOf('Jd', jd(1, 'old')), ...(reverted ? [opOf('Sm', sm(arn(1), 'r1'))] : [])];
+    const ctx: RollbackExecutorContext = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider: { update }, provisionedBy: 'sdk' }),
+      } as unknown as RollbackExecutorContext['providerRegistry'],
+    };
+    await replayRollback(ops, state, 'S', ctx, { reversalUpstreams: reverted ? [] : ['Jd'] });
+    const sentToSm = update.mock.calls.filter(([id]) => id === 'Sm').map((call) => call[3]);
+    expect(sentToSm).toEqual([{ Setting: arn(3) }]);
+    expect(state['Sm']!.attributes).toEqual({ StateMachineRevisionId: `r3-${arn(3)}` });
+    expect(state['Sm']!.sameContentVersions).toBeUndefined();
   });
 
   it('names nothing after `drift --accept` and `drift --revert` sent other content', () => {

@@ -54,7 +54,6 @@ async function outputsMayChange(
     conditions,
     state.outputs,
     undefined,
-    heldVersionSources(state.resources),
     {
       secrets: new Map(),
       resolveInto: (bag) => (value) =>
@@ -68,7 +67,8 @@ async function outputsMayChange(
         engine.options.parameters
       ),
       ...(sources && { noEchoNameSources: sources }),
-    }
+    },
+    heldVersionSources(state.resources)
   );
   if (resolved.resolutionFailed || !outputMapsEqual(state.outputs ?? {}, resolved.outputs)) {
     return true;

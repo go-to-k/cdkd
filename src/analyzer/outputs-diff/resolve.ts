@@ -37,7 +37,6 @@ export async function resolveTemplateOutputs(
   conditions?: Record<string, boolean>,
   storedOutputs?: Record<string, unknown>,
   skippedOutputKeys?: ReadonlySet<string>,
-  versionSources?: HeldVersionSources,
   outputsPass?: {
     resolveInto: (bag: RecordedSecretValues) => IntrinsicResolveFn;
     secrets: RecordedSecretValues;
@@ -45,7 +44,8 @@ export async function resolveTemplateOutputs(
     noEchoNameSources?: NoEchoPositionSources;
     noEchoNameParametersAnyVerdict?: ReadonlySet<string>;
     noEchoAttributeIsNoEcho?: (logicalId: string, attribute: string) => boolean;
-  }
+  },
+  versionSources?: HeldVersionSources
 ): Promise<ResolvedTemplateOutputs> {
   const resolveValue = outputsPass?.resolveInto(outputsPass.secrets) ?? resolveFn;
   const exporting: Array<{

@@ -670,7 +670,6 @@ export async function computeStackDiff(
     conditions,
     currentState.outputs,
     bindingSkipped,
-    heldVersionSources(stateForDiff.resources),
     {
       resolveInto: (bag) => resolveRecordingInto(bag, diffSecrets),
       secrets: outputsPassSecrets,
@@ -683,7 +682,8 @@ export async function computeStackDiff(
         noEchoNameParametersAnyVerdict: inheritedNoEchoParametersAnyVerdict,
       }),
       noEchoAttributeIsNoEcho: recordDeclaresNoEchoAttribute,
-    }
+    },
+    heldVersionSources(stateForDiff.resources)
   );
   const templateHasSecretReference =
     resolved.templateHasSecretReference ||
