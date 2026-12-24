@@ -36,6 +36,8 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR="$(mktemp -d)"
 SECRET_ARN=""
 FN_NAME=""
+NESTED_ARN=""
+NESTED_FN=""
 
 expect_eq() { # expect_eq <description> <actual> <expected>
   if [ "$2" != "$3" ]; then echo "FAIL: $1: expected '$3', got '$2'" >&2; exit 1; fi
@@ -45,9 +47,9 @@ state_output() { # state_output <output name>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s).outputs?.[process.argv[1]];process.stdout.write(v===undefined?"":String(v))})' "$1"
 }
-secret_password() { # the secret's current password (kept in a variable, never printed)
+secret_password() { # secret_password [arn]: its current password (kept in a variable, never printed)
   local raw
-  raw="$(aws secretsmanager get-secret-value --secret-id "${SECRET_ARN}" --region "${REGION}" \
+  raw="$(aws secretsmanager get-secret-value --secret-id "${1:-${SECRET_ARN}}" --region "${REGION}" \
     --query SecretString --output text)" || return 1
   node -e 'process.stdout.write(JSON.parse(process.argv[1]).password)' "${raw}"
 }
@@ -66,8 +68,8 @@ hold_secret_password() { # the named Hold secret's password (kept in a variable,
     --query SecretString --output text)" || return 1
   node -e 'process.stdout.write(JSON.parse(process.argv[1]).password)' "${raw}"
 }
-function_pw() { # the function's PW variable (kept in a variable, never printed)
-  aws lambda get-function-configuration --function-name "${FN_NAME}" --region "${REGION}" \
+function_pw() { # function_pw [name]: its PW variable (kept in a variable, never printed)
+  aws lambda get-function-configuration --function-name "${1:-${FN_NAME}}" --region "${REGION}" \
     --query 'Environment.Variables.PW' --output text
 }
 
@@ -80,6 +82,9 @@ cleanup() {
   aws secretsmanager delete-secret --secret-id CdkdRollbackRegeneratedSecret-hold \
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   [ -n "${FN_NAME}" ] && aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" >/dev/null 2>&1
+  [ -n "${NESTED_FN}" ] && aws lambda delete-function --function-name "${NESTED_FN}" --region "${REGION}" >/dev/null 2>&1
+  [ -n "${NESTED_ARN}" ] && aws secretsmanager delete-secret --secret-id "${NESTED_ARN}" \
+    --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   [ -n "${SECRET_ARN}" ] && aws secretsmanager delete-secret --secret-id "${SECRET_ARN}" \
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   local url
@@ -110,7 +115,9 @@ env -u ROLLBACK_SECRET_FAIL node "${LOCAL_DIST}" deploy "${STACK}" \
 
 SECRET_ARN="$(state_output SecretArn)"
 FN_NAME="$(state_output FunctionName)"
-[ -n "${SECRET_ARN}" ] && [ -n "${FN_NAME}" ] || { echo "FAIL: stack outputs missing" >&2; exit 1; }
+NESTED_ARN="$(state_output NestedSecretArn)"
+NESTED_FN="$(state_output NestedReaderName)"
+[ -n "${SECRET_ARN}" ] && [ -n "${FN_NAME}" ] && [ -n "${NESTED_ARN}" ] && [ -n "${NESTED_FN}" ] || { echo "FAIL: stack outputs missing" >&2; exit 1; }
 PRE_PW="$(secret_password)"
 expect_eq "v1 password length" "${#PRE_PW}" "20"
 expect_eq "v1 function PW equals the secret's password" \
@@ -334,11 +341,63 @@ if aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | grep -
 fi
 echo "    OK: state carries no plaintext"
 
+echo "==> Phase 5: a nested stack's secret changes and its reader's own update in the parent fails -- expect FAILURE"
+PRE5_PW="$(secret_password "${NESTED_ARN}")"
+expect_eq "pre-v5 nested reader PW equals the nested secret's password" \
+  "$([ "$(function_pw "${NESTED_FN}")" = "${PRE5_PW}" ] && echo yes || echo no)" "yes"
+set +e
+ROLLBACK_SECRET_FAIL=nested node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy-v5.log" 2>&1
+DEPLOY_RC=$?
+set -e
+if [ "${DEPLOY_RC}" -eq 0 ]; then
+  echo "FAIL: the v5 deploy unexpectedly SUCCEEDED (the reader's update did not fail)" >&2
+  exit 1
+fi
+RB5_PW="$(secret_password "${NESTED_ARN}")"
+expect_eq "v5 rolled-back nested password length" "${#RB5_PW}" "20"
+expect_eq "the v5 rollback regenerated the nested secret" \
+  "$([ "${RB5_PW}" != "${PRE5_PW}" ] && echo yes || echo no)" "yes"
+if grep -qF -e "${PRE5_PW}" -e "${RB5_PW}" -e "${V4_PW}" "${LOG_DIR}/deploy-v5.log"; then
+  echo "FAIL: the deploy log carries the secret's plaintext" >&2
+  exit 1
+fi
+sed 's/^/  /' "${LOG_DIR}/deploy-v5.log"
+if ! grep -E 'NestedReader[A-Za-z0-9]* was not restored after a secret' "${LOG_DIR}/deploy-v5.log" \
+  | grep -qF "cdkd drift ${STACK} --revert"; then
+  echo "FAIL: the rollback did not name the nested secret's reader, which keeps the old password (go-to-k/cdkd#9124)" >&2
+  exit 1
+fi
+expect_eq "premise: the reader still holds the old password" \
+  "$([ "$(function_pw "${NESTED_FN}")" = "${PRE5_PW}" ] && echo yes || echo no)" "yes"
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${LOG_DIR}/drift-v5.log" 2>&1 || true
+if grep -qF -e "${PRE5_PW}" -e "${RB5_PW}" -e "${V4_PW}" "${LOG_DIR}/drift-v5.log"; then
+  echo "FAIL: the drift log carries the secret's plaintext" >&2
+  exit 1
+fi
+sed 's/^/  /' "${LOG_DIR}/drift-v5.log"
+expect_eq "nested reader PW equals the nested secret's current password" \
+  "$([ "$(function_pw "${NESTED_FN}")" = "${RB5_PW}" ] && echo yes || echo no)" "yes"
+
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "function ${FN_NAME} still exists after destroy" \
   aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}"
 echo "    OK: function gone"
+assert_gone "function ${NESTED_FN} still exists after destroy" \
+  aws lambda get-function --function-name "${NESTED_FN}" --region "${REGION}"
+# One read: a deleted secret can answer with DeletedDate set, and a moment later not at all.
+if NESTED_DELETED="$(aws secretsmanager describe-secret --secret-id "${NESTED_ARN}" --region "${REGION}" \
+    --query 'DeletedDate' --output text 2>&1)"; then
+  [ "${NESTED_DELETED}" != "None" ] || { echo "FAIL: the nested secret is still ACTIVE after destroy" >&2; exit 1; }
+else
+  grep -qi 'ResourceNotFoundException' <<<"${NESTED_DELETED}" || {
+    echo "FAIL: describe-secret of the nested secret undetermined: ${NESTED_DELETED}" >&2
+    exit 1
+  }
+fi
+echo "    OK: nested reader and secret gone"
 assert_gone "parameter ${HOLD_PARAM} still exists after destroy" \
   aws ssm get-parameter --name "${HOLD_PARAM}" --region "${REGION}"
 echo "    OK: parameter gone"

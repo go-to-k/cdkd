@@ -1,4 +1,6 @@
+import { warnOfFailedReadersBehind } from '../../rollback-executor/readers-behind.js';
 import {
+  regeneratedRevision,
   regeneratedSecretsSoFar,
   withRegeneratedSecrets,
 } from '../../rollback-executor/regenerated-scope.js';
@@ -269,6 +271,7 @@ async function performRollbackBody(
           cleanup: { ...cleanup, ...resolvers },
         }
       );
+      const restoredAt = regeneratedRevision();
       const completedResult = await withPrintingSecrets(
         replayPrintingBag(deps, completedReplayEntries(completedOperations), stateResources),
         () =>
@@ -288,6 +291,16 @@ async function performRollbackBody(
             }),
             ...cleanup,
           })
+      );
+      warnOfFailedReadersBehind(
+        failedOperations.filter((_, i) => {
+          const orphan = orphanOps[orphanIndexes.indexOf(i)];
+          return !deferred.has(i) && (orphan === undefined || !lateOps.includes(orphan));
+        }),
+        stateResources,
+        stackName,
+        ctx,
+        restoredAt
       );
       const unsettledDeferred =
         deferred.size === 0

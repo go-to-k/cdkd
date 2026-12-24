@@ -107,6 +107,7 @@ export async function replayFailedOperations(
                 ]),
                 previousRecords: new Map([...(options.resolverRecords ?? []), ...failedRecords]),
                 unrestoredSecrets: options.unrestoredSecrets,
+                leaveNestedStacks: options.leaveNestedStacks,
                 stateResources,
                 stackName,
                 ctx,

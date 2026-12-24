@@ -35,7 +35,9 @@ also deleted the resolver of the added field), and a schema AppSync refuses
    AppSync deletes the resolver on `Query.b` with the field; the automatic
    rollback must put both back, and so must `cdkd rollback` after two
    such failures under `--no-rollback`, the second on `v3` (`Query.a`,
-   `Query.c`), which also lacks `Query.b` (#9068).
+   `Query.c`), which also lacks `Query.b` (#9068). The same holds for the
+   resolver on `Query.n`, which a nested stack holds and which the failed
+   deploys do not reach (#9099).
 7. Destroys the stack and checks that both APIs and state are gone.
 
 Build the repository first. The maintainer runs this fixture via `/run-integ

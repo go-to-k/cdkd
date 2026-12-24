@@ -353,6 +353,7 @@ gates:
       - "src/deployment/rollback-executor/replay-lost-resolvers.ts"
       - "src/deployment/rollback-executor/regenerated-scope.ts"
       - "src/deployment/rollback-executor/regenerated-secrets.ts"
+      - "src/deployment/rollback-executor/readers-behind.ts"
       - "src/deployment/rollback-executor/replay-props.ts"
       - "src/deployment/rollback-executor/replay-secrets.ts"
       - "src/deployment/rollback-executor/replay-observed-refresh.ts"

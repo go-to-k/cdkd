@@ -78,6 +78,7 @@ export async function revertUnsettledFailedUpdates(
     hooks: UnsettledRevertHooks | undefined;
     cleanup?: Partial<ReturnType<typeof segmentCleanupOptions>> & {
       leaveResolvers?: ReadonlySet<string>;
+      leaveNestedStacks?: ReadonlySet<string>;
       resolverRecords?: ReadonlyMap<string, ResourceState>;
       unrestoredSecrets?: ReadonlySet<string> | undefined;
     };

@@ -1,5 +1,7 @@
+import { warnOfFailedReadersBehind } from '../../../deployment/rollback-executor/readers-behind.js';
 import {
   noteRegeneratedSecrets,
+  regeneratedRevision,
   regeneratedSecretsSoFar,
   withRegeneratedSecrets,
 } from '../../../deployment/rollback-executor/regenerated-scope.js';
@@ -741,6 +743,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                       failedOpWarnings += counts.warnings;
                     }
                   );
+                  const restoredAt = regeneratedRevision();
                   const replayResult = await withPrintingSecrets(
                     journaledOrphanPrintingBag(
                       completedReplayEntries(completedOps),
@@ -762,6 +765,15 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                           lateFailedOps: { ops: lateRecreates, run: passes.late },
                         }),
                       })
+                  );
+                  warnOfFailedReadersBehind(
+                    failedForGuard.filter(
+                      (op) => !deferredReaders.includes(op) && !lateRecreates.includes(op)
+                    ),
+                    stateResources,
+                    stackName,
+                    ctx,
+                    restoredAt
                   );
                   if (
                     deferredReaders.length > 0 &&
