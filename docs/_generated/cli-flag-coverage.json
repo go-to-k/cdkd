@@ -101,7 +101,6 @@
         "apigw-restapi-spec",
         "appsync",
         "cc-update-read-back-defaults",
-        "cfn-managed-dependency",
         "cross-stack-secret-import",
         "custom-resource-getatt-data",
         "dynamic-ref-cross-region",

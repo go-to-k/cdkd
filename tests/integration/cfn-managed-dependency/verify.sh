@@ -103,8 +103,8 @@ on_exit() {
 }
 
 trap on_exit EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'trap - EXIT; (exit 130); cleanup || true; exit 130' INT
+trap 'trap - EXIT; (exit 143); cleanup || true; exit 143' TERM
 
 if [ -z "${STATE_BUCKET:-}" ]; then
   echo "FAIL: STATE_BUCKET env var is required" >&2
