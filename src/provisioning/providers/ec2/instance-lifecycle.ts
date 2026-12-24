@@ -12,6 +12,7 @@ import {
   ReplaceIamInstanceProfileAssociationCommand,
   DisassociateIamInstanceProfileCommand,
 } from '@aws-sdk/client-ec2';
+import { markDeleteAccepted } from '../../delete-started.js';
 import { sdkWaitCapMs, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 import {
   deadlineWaiterConfig,
@@ -499,7 +500,7 @@ export async function terminateInstance(
         continue;
       }
       const cause = error instanceof Error ? error : undefined;
-      throw this.wrapDeleteError(
+      const failure = this.wrapDeleteError(
         maskerOrIdentity(context?.maskSecrets),
         error,
         (text) =>
@@ -511,6 +512,7 @@ export async function terminateInstance(
             cause
           )
       );
+      throw flip.deleteAccepted ? markDeleteAccepted(failure) : failure;
     }
   }
 }

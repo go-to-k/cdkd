@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from 'node:util';
 import { comparedWithoutServiceAdded } from '../cc-service-added-entries.js';
 import {
   mentionsMaskedIdSegment,
   valueMentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import { sentAsRead } from './kms-key-spelling.js';
 import { accountKey } from '../policy-document-content.js';
 import type { JsonPatchGenerator, JsonPatchOp } from '../json-patch-generator.js';
 import type { UpdateContext } from '../../types/resource/contexts.js';
@@ -146,7 +148,8 @@ export function resender(
         'unsettledProperties' | 'unsettledRecordedValues' | 'unsettledForwardValues'
       >
     | undefined,
-  whole?: ReadonlySet<string>
+  whole?: Pick<ReadonlySet<string>, 'has'>,
+  onRespelled?: (name: string) => void
 ): (previous: Record<string, unknown>) => JsonPatchOp[] {
   const names = unsettled?.unsettledProperties;
   const recorded = unsettled?.unsettledRecordedValues;
@@ -171,6 +174,7 @@ export function resender(
         !holdsStandIn(previous[name]) &&
         showsDesired(value, previous[name])
       ) {
+        if (mayHoldRespelledMember(value, previous[name])) onRespelled?.(name);
         const leaves = [
           ...droppedMemberRemovals(
             [name],
@@ -200,6 +204,39 @@ export function declaredLeafOps(path: UnappliedPath, value: unknown, base: unkno
   return Object.keys(value)
     .filter((member) => value[member] !== undefined)
     .flatMap((member) => declaredLeafOps([...path, member], value[member], base[member]));
+}
+
+/** Whether an object lacks a declared member and holds an undeclared one, as a respelled one does. */
+export function mayHoldRespelledMember(value: unknown, base: unknown): boolean {
+  if (!isObject(value) || !isObject(base)) return false;
+  const lacks = Object.keys(value).some((m) => value[m] !== undefined && base[m] === undefined);
+  const adds = Object.keys(base).some((m) => base[m] !== undefined && value[m] === undefined);
+  return (
+    (lacks && adds) || Object.keys(value).some((m) => mayHoldRespelledMember(value[m], base[m]))
+  );
+}
+
+/** Exact, unlike `sameUncutValue`: a value under another name has no other evidence. */
+function sameExactValue(a: unknown, b: unknown): boolean {
+  if (holdsStandIn(a) || holdsStandIn(b)) return false;
+  const text = (v: unknown): unknown => (typeof v === 'object' ? v : String(v));
+  return isDeepStrictEqual(text(a), text(b));
+}
+
+/**
+ * Whether AWS shows each declared member it lacks under another name. Every undeclared member named
+ * after it must hold its value (one can be stale); without such a name, every undeclared member.
+ */
+export function holdsRespelledMembers(value: unknown, base: unknown): boolean {
+  if (!isObject(value) || !isObject(base)) return true;
+  const others = Object.keys(base).filter((m) => base[m] !== undefined && value[m] === undefined);
+  return Object.keys(value).every((m) => {
+    if (value[m] === undefined) return true;
+    if (base[m] !== undefined) return holdsRespelledMembers(value[m], base[m]);
+    const related = others.filter((other) => other.toLowerCase().includes(m.toLowerCase()));
+    const under = related.length > 0 ? related : others;
+    return under.length > 0 && under.every((other) => sameExactValue(value[m], base[other]));
+  });
 }
 
 export function droppedMemberRemovals(
@@ -324,10 +361,20 @@ function canonical(value: unknown): unknown {
   return null;
 }
 
-/** The same, comparing nothing the service added to a declared list by itself. */
+/**
+ * The same, comparing nothing the service added to a declared list by itself, and a KMS key as AWS
+ * spells it.
+ */
 export function unappliedDeclaredPaths(
   resourceType: string,
-  args: Parameters<typeof unappliedUpdatePaths>[0]
+  args: Parameters<typeof unappliedUpdatePaths>[0] & { physicalId?: string | undefined }
 ): ReturnType<typeof unappliedUpdatePaths> {
-  return unappliedUpdatePaths(comparedWithoutServiceAdded(resourceType, args));
+  const { physicalId, live } = args;
+  return unappliedUpdatePaths(
+    comparedWithoutServiceAdded(resourceType, {
+      ...args,
+      previous: sentAsRead(resourceType, physicalId, args.previous, live),
+      desired: sentAsRead(resourceType, physicalId, args.desired, live),
+    })
+  );
 }

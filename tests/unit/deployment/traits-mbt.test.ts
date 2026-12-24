@@ -1,7 +1,7 @@
 /**
  * Model-based test of specs/tla/traits/CdkdTraits.tla: every trace of
  * `tests/fixtures/tla-mbt/traits.json` (the `-prefix` witnesses of #7532,
- * #7619, #7632, #7653, #7723, #7725, #7747, #8534, #8803 and #9025, and a coverage sample of
+ * #7619, #7632, #7653, #7723, #7725, #7747, #8534, #8803, #9025, #9106 and #9121, and a coverage sample of
  * traits/R-7632's state graph, written by `specs/tla/run.sh mbt traits`)
  * replayed on the REAL code through the traits harness (`_traits-harness.ts`),
  * with the harness's invariants (P1, P2, P3rb, P3destroy,
@@ -302,9 +302,12 @@ export function mapTraits(trace: Trace): Mapped {
   const kinds: Kind[] = (['generic', 'generic', 'generic', 'evaluator'] as Kind[]).slice(0, n);
   if (replace) kinds[0] = 'deleteFirst';
   if (n === 4) kinds[2] = 'evaluator';
+  // PendingDelete: C is a connection AWS still tests when the rollback deletes it.
+  const tested = trace.config.startsWith('traits/R-9121');
+  if (tested) kinds[1] = 'connection';
   const traits: Traits[] = [
     pTraits,
-    cTraits,
+    tested ? { ...cTraits, pend: w(init['pend']) } : cTraits,
     { ...none, conf: n === 4 ? SHORT : 0 },
     { ...none, conf: SHORT },
   ].slice(0, n);
@@ -353,6 +356,7 @@ const OUTCOME_CLASS: Record<string, string> = {
   inuse: 'retry',
   nameHold: 'retry',
   conf: 'retry',
+  testing: 'retry',
   inuseLive: 'fail',
   fail: 'fail',
   missingProducer: 'fail',

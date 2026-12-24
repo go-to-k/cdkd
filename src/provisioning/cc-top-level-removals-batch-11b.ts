@@ -453,7 +453,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   ],
   ['AWS::Redshift::SnapshotCopyGrant', { Tags: RESET_11 }],
   ['AWS::Redshift::UsageLimit', { BreachAction: KEPT_11, Tags: RESET_11 }],
-  ['AWS::RedshiftServerless::ExpressConfiguration', { ConfigParameters: KEPT_11 }],
+  [
+    'AWS::RedshiftServerless::ExpressConfiguration',
+    {
+      ConfigParameters: KEPT_11,
+      MaxCapacity: {
+        measuredOn: '2026-12-24',
+        evidence: '#9102',
+        verdict: 'kept-cfn-parity',
+        omitRemoval:
+          'Redshift Serverless refuses an update without MaxCapacity, while CloudFormation keeps the value',
+      },
+    },
+  ],
   [
     'AWS::RedshiftServerless::Namespace',
     {

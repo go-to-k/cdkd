@@ -22,7 +22,14 @@ import type {
   ResourceNotFound,
 } from '../../../types/resource.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+import { waitUnlessInterrupted } from '../../cloud-control/handler-settle.js';
+import { InterruptedWaitError } from '../../interrupt-watch.js';
 import { markNotGone } from '../../not-gone.js';
+import {
+  deadlineRetrySleep,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import {
   redactedDeleteAddressFields,
   redactedDeleteAddressSkip,
@@ -301,6 +308,38 @@ export async function connectionUpdate(
   }
 }
 
+/** AWS tests a new connection for minutes, and the create does not wait for it. */
+const TEST_BOUND_MS = 15 * 60_000;
+const TEST_POLL_MS = 10_000;
+
+async function deleteOnceTested(
+  what: string,
+  send: () => Promise<unknown>,
+  onWait: () => void
+): Promise<void> {
+  const end = Date.now() + TEST_BOUND_MS;
+  for (let waited = false; ; waited = true) {
+    throwIfDeadlineExpired();
+    try {
+      await send();
+      return;
+    } catch (error) {
+      const testing =
+        error instanceof Error &&
+        error.name === 'InvalidInputException' &&
+        /^Connection .+ is in progress and cannot be deleted/.test(error.message);
+      if (!testing) throw error;
+      if (!waited) onWait();
+      const sleep = (ms: number): Promise<void> => deadlineRetrySleep(ms, error);
+      const pause = Math.min(TEST_POLL_MS, end - Date.now());
+      if (!(await waitUnlessInterrupted(sleep, pause, what))) {
+        throw new InterruptedWaitError(what);
+      }
+      if (Date.now() >= end) throw markNonRetryable(error);
+    }
+  }
+}
+
 export async function connectionDelete(
   this: GlueConnectionProvider,
   logicalId: string,
@@ -338,11 +377,19 @@ export async function connectionDelete(
     );
   }
   try {
-    await this.getClient().send(
-      new DeleteConnectionCommand({
-        ConnectionName: physicalId,
-        ...(target.catalogId !== undefined && { CatalogId: target.catalogId }),
-      })
+    await deleteOnceTested(
+      safeMsg`Glue Connection ${logicalId} delete wait`,
+      () =>
+        this.getClient().send(
+          new DeleteConnectionCommand({
+            ConnectionName: physicalId,
+            ...(target.catalogId !== undefined && { CatalogId: target.catalogId }),
+          })
+        ),
+      () =>
+        this.logger.info(
+          safeMsg`Glue Connection ${logicalId}: AWS is still testing the connection and refuses its delete until that ends; waiting (go-to-k/cdkd#9121)`
+        )
     );
   } catch (error) {
     if (error instanceof EntityNotFoundException) {

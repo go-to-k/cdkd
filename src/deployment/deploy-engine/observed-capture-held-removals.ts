@@ -63,7 +63,7 @@ export async function heldRemovedKeys(args: {
   );
   if (candidates.length === 0) return [];
   try {
-    const cmp = await sentValueComparator(provider, record.resourceType);
+    const cmp = await sentValueComparator(provider, record.resourceType, record.physicalId);
     const sentPrevious = sentDesiredOf(cmp, previous);
     return candidates.filter((key) => {
       const sent = sentPrevious[key];
