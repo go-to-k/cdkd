@@ -48,7 +48,11 @@ import {
 } from '../cc-read-back-empty-keys.js';
 import { withCcReadBackExclusiveKeyRemovals } from '../cc-read-back-exclusive-keys.js';
 import { withCcReadBackShapeKeyRemovals as shapeKeyRemovals } from '../cc-read-back-shape-keys.js';
-import { withCcReadModelAliasOps } from '../cc-read-model-aliases.js';
+import {
+  markAttemptedAliasEntries,
+  withAliasesLeftUnsettled,
+  withCcReadModelAliasOps,
+} from '../cc-read-model-aliases.js';
 import { retryDebugLogs, sendWithEmptyKeyRetry } from '../cc-model-validation-empty-key-retry.js';
 import {
   isApiGatewayV2Import,
@@ -226,7 +230,13 @@ export async function update(
         });
       }
     );
-    return properties === declared ? result : withDeclaredSubscription(result, declared);
+    const left = withAliasesLeftUnsettled(
+      resourceType,
+      result,
+      { previous: previousProperties, desired: properties },
+      context
+    );
+    return properties === declared ? left : withDeclaredSubscription(left, declared);
   });
 }
 
@@ -659,6 +669,7 @@ export async function applyUpdateInIdLogScope(
         `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
       );
       const token = updateResponse.ProgressEvent.RequestToken;
+      markAttemptedAliasEntries(resourceType, ops, cleanProperties, context);
       const wait = settleSecondCallRefusal(
         this.waitForOperation(token, logicalId, 'UPDATE', resourceType),
         {

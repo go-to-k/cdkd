@@ -207,6 +207,18 @@ cdkd state show WebApp-pr-123 --json
 
 ### Check a PR without deploying
 
+[`cdkd validate`](cli-validate.md) (experimental) exits `1` when it finds a
+problem that would stop the deploy, and lists the problems of every stack in
+one run. Pass the same context as the deploy:
+
+```bash
+npx cdkd validate -c prNumber=123
+```
+
+For a stack that uses a CloudFormation macro, such as a SAM transform, it skips
+the deploy checks and prints a warning. With `--strict` it fails on that
+warning and on any other.
+
 `cdkd diff --fail` exits `1` when the deploy would change anything.
 `cdkd diff --fail-on=destructive` exits `1` only when it would replace,
 delete or orphan a resource.

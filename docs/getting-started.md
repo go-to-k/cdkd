@@ -143,8 +143,10 @@ the [benchmarks](benchmarks.md) come from this flag.
 
 | You want to | Run | Read |
 | --- | --- | --- |
+| Find what would stop a deploy, before running it (experimental) | `cdkd validate MyStack` | [`cdkd validate`](cli-validate.md) |
 | See what the next deploy would change | `cdkd diff MyStack` | [`cdkd diff`](cli-diff.md) |
 | See what changed in AWS outside cdkd | `cdkd drift MyStack` | [Detect and Fix Drift](drift.md) |
+| Find out why a deploy failed (experimental) | `cdkd diagnose MyStack` | [`cdkd diagnose`](cli-diagnose.md) |
 | Keep what a failed deploy created, to inspect it | `cdkd deploy --no-rollback` | [Roll Back a Failed Deploy](rollback.md) |
 | Undo a failed or interrupted deploy | `cdkd rollback MyStack` | [Roll Back a Failed Deploy](rollback.md) |
 | Clear a lock left by a killed process | `cdkd force-unlock MyStack` | [`cdkd force-unlock`](cli-force-unlock.md) |
@@ -176,8 +178,8 @@ the app's source code is gone.
 
 | Commands | Need the CDK app |
 | --- | --- |
-| `deploy`, `destroy`, `diff`, `synth`, `list`, `import`, `export`, `orphan`, `scrub`, `publish-assets` | Yes |
-| `bootstrap`, `drift`, `rollback`, `events`, `gc`, `force-unlock` | No |
+| `deploy`, `destroy`, `diff`, `validate`, `synth`, `list`, `import`, `export`, `orphan`, `refactor`, `scrub`, `publish-assets` | Yes |
+| `bootstrap`, `drift`, `rollback`, `events`, `diagnose`, `gc`, `force-unlock` | No |
 | [`cdkd state ...`](cli-state.md): `info`, `list`, `resources`, `show`, `orphan`, `destroy`, `migrate`, `refresh-observed` | No |
 | [`cdkd local list-tasks`, `cdkd local stop-task`](local-run-task.md#list-and-stop-retained-tasks) | No |
 | [`cdkd local ...`](local-emulation.md): `invoke`, `start-api`, `run-task`, `start-service`, `start-alb`, `start-cloudfront`, `invoke-agentcore`, `start-agentcore`, `start-web-function`, `start-microvm` | Yes |

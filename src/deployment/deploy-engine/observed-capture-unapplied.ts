@@ -1,9 +1,10 @@
 import type { Logger } from '../../types/config.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
-import { withUnsettledProperties } from '../../state/unsettled-properties.js';
+import { withUnsettledItems, withUnsettledProperties } from '../../state/unsettled-properties.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { ownAliasItems } from '../../provisioning/cc-read-model-aliases.js';
 import { listsOwnTags } from '../../provisioning/cloud-control/service-tag-types.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import { calculateResourceDrift } from '../../analyzer/drift-calculator.js';
@@ -118,10 +119,14 @@ export async function markUnappliedSentKeys(
   if (named.length === 0) return;
   const keys = await notInTransition(provider, logicalId, record, named);
   if (keys.length === 0) return;
-  const marked = withUnsettledProperties(record, keys);
+  const marked = withUnsettledItems(
+    withUnsettledProperties(record, keys),
+    new Map(Object.entries(ownAliasItems(record.resourceType, keys, [prior.properties])))
+  );
   if (marked.unsettledProperties !== undefined) {
     record.unsettledProperties = marked.unsettledProperties;
   }
+  if (marked.unsettledItems !== undefined) record.unsettledItems = marked.unsettledItems;
   logger.warn(
     safeMsg`${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): the update reported success, but the read right after it still shows the previous ${displaySafe(keys.join(', '))}; cdkd keeps ${keys.length === 1 ? 'it' : 'them'} unsettled, 'cdkd drift' reports ${keys.length === 1 ? 'it' : 'them'} against the template's value, and the next deploy sends ${keys.length === 1 ? 'it' : 'them'} again. If the template spells a value AWS normalizes, use AWS's spelling; to keep what AWS holds instead, run ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} (go-to-k/cdkd#8610).`
   );
