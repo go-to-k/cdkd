@@ -648,7 +648,7 @@ export async function updateInPlace(
       versionsAfterUpdate(
         { physicalId: result.physicalId, resourceType, attributes: carriedAttributes ?? {} },
         currentResource,
-        result.attributes
+        resolvedProps
       )),
     ...secretNamedAttributesField(
       result,

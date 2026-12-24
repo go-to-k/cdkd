@@ -29,7 +29,7 @@ import {
   heldVersionSources,
   holdVersion,
   withoutUnheldVersions,
-} from '../../../src/deployment/same-content-versions.js';
+ versionsAfterUpdate } from '../../../src/deployment/same-content-versions.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import type { ResourceUpdateResult } from '../../../src/types/resource.js';
 
@@ -523,6 +523,25 @@ describe('what an unchanged reader keeps (#9140)', () => {
     const next = withoutUnheldVersions({ Lt, R } as never, { outputs } as never)['Lt']!;
     expect(next.sameContentVersions?.['LatestVersionNumber']?.earlier ?? []).toEqual(expected);
     expect(next.sameContentVersions === undefined).toBe(expected.length === 0);
+  });
+});
+
+describe('a version an in-place update did not move (#9140)', () => {
+  const claim = { LatestVersionNumber: { current: '5', earlier: ['1'] } };
+  const none = { LatestVersionNumber: { current: '5', earlier: [] } };
+  it.each<[string, Record<string, unknown>, Partial<ResourceState>, unknown]>([
+    ['tags alone', { A: 1, Tags: ['x'] }, {}, claim],
+    ['another property', { A: 2 }, {}, none],
+    ['a removed property', {}, {}, none],
+    ['tags beside an unsettled property', { A: 1, Tags: ['x'] }, { unsettledProperties: ['A'] }, none],
+  ])('is claimed as before only after %s', (_name, sent, extra, expected) => {
+    const previous: ResourceState = {
+      ...record('AWS::EC2::LaunchTemplate', 'old', { LatestVersionNumber: '5' }),
+      properties: { A: 1 },
+      sameContentVersions: claim,
+      ...extra,
+    };
+    expect(versionsAfterUpdate(previous, previous, sent)).toEqual({ sameContentVersions: expected });
   });
 });
 

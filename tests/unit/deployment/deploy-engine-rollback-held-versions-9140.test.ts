@@ -70,6 +70,7 @@ const template = (
     description?: string;
     tag?: string;
     imports?: boolean;
+    exportsRevision?: boolean;
   } = {}
 ): CloudFormationTemplate => ({
   Resources: {
@@ -132,7 +133,10 @@ const template = (
       },
     }),
   },
-  Outputs: { Version: { Value: version, Export: { Name: 'LtVersion' } } },
+  Outputs: {
+    Version: { Value: version, Export: { Name: 'LtVersion' } },
+    ...(extra.exportsRevision && { Revision: { Value: revision, Export: { Name: 'SmRevision' } } }),
+  },
 });
 
 describe('DeployEngine - a rolled-back launch template and its readers (#9140)', () => {
@@ -142,9 +146,11 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
   let created: Record<string, number>;
   let updated: string[];
   let unanswered: boolean;
+  let stale: boolean;
+  let replaces: boolean;
   let refused: string | undefined;
   let producerReads: number;
-  let consumes: boolean;
+  let consumes: string | undefined;
   let provider: Record<string, ReturnType<typeof vi.fn>>;
 
   beforeEach(() => {
@@ -154,9 +160,11 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     created = {};
     updated = [];
     unanswered = false;
+    stale = false;
+    replaces = false;
     refused = undefined;
     producerReads = 0;
-    consumes = false;
+    consumes = undefined;
     const attributes = (logicalId: string) =>
       logicalId === 'Lt'
         ? { LatestVersionNumber: String(latest), DefaultVersionNumber: '1' }
@@ -183,11 +191,16 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
           return Promise.reject(Object.assign(new Error('refused'), { name: 'ValidationError' }));
         }
         updated.push(logicalId);
+        if (logicalId === 'Lt' && replaces) {
+          latest = 1;
+          return Promise.resolve({ physicalId: 'lt-new', wasReplaced: true, attributes: attributes(logicalId) });
+        }
         if (logicalId === 'Lt') latest++;
+        const read = attributes(logicalId);
         // A change of the tags alone makes no revision.
         if (logicalId === 'Sm' && next['DefinitionString'] !== previous['DefinitionString']) revisions++;
         if (logicalId === 'Sm' && unanswered) return Promise.resolve({ physicalId, wasReplaced: false });
-        return Promise.resolve({ physicalId, wasReplaced: false, attributes: attributes(logicalId) });
+        return Promise.resolve({ physicalId, wasReplaced: false, attributes: stale ? read : attributes(logicalId) });
       }),
       delete: vi.fn(() => Promise.resolve()),
       getAttribute: vi.fn(),
@@ -207,7 +220,7 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
           }
           producerReads++;
           const record = { physicalId: 'p', resourceType: 'AWS::SSM::Parameter', properties: {} };
-          const consumed = { sourceStack: 'lt-stack', sourceRegion: REGION, exportName: 'LtVersion' };
+          const consumed = { sourceStack: 'lt-stack', sourceRegion: REGION, exportName: consumes };
           return Promise.resolve({
             state: {
               version: 19,
@@ -348,6 +361,36 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     expect(state!.resources['Sm']!.sameContentVersions).toBeUndefined();
   });
 
+  it('claims nothing from a revision that a stale read answered', async () => {
+    await rolledBack();
+    const published = idOf('SmVersion');
+    stale = true;
+    // AWS refuses to publish from the revision the stale read names.
+    await expect(deploy(template('t3.large'))).rejects.toThrow('Failed to update resource SmVersion');
+    stale = false;
+    expect(state!.resources['Sm']!.sameContentVersions?.['StateMachineRevisionId']?.earlier ?? []).toEqual([]);
+    expect(idOf('SmVersion')).toBe(published);
+  });
+
+  it('starts a replaced launch template without a claim', async () => {
+    await deploy(template('t3.micro'));
+    replaces = true;
+    await deploy(template('t3.small'));
+    replaces = false;
+    expect(state!.resources['Lt']!.physicalId).toBe('lt-new');
+    expect(state!.resources['Lt']!.sameContentVersions).toBeUndefined();
+  });
+
+  it('keeps an imported revision over a tag edit', async () => {
+    const extra = { exportsRevision: true };
+    await deploy(template('t3.micro', extra));
+    await expect(deploy(template('t3.small', { ...extra, failing: true }))).rejects.toThrow('Failed to create');
+    consumes = 'SmRevision';
+    await deploy(template('t3.micro', { ...extra, tag: 'a' }));
+    expect(updated).toEqual(['Sm']);
+    expect(state!.outputs!['SmRevision']).toBe('rev-1');
+  });
+
   it('claims nothing from a revision an update made without answering it', async () => {
     await deploy(template('t3.micro'));
     unanswered = true;
@@ -447,7 +490,7 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
 
   it('deploys another change while a stack imports the held version, and refuses to move it', async () => {
     await rolledBack();
-    consumes = true;
+    consumes = 'LtVersion';
     await deploy(template('t3.micro', { maxSize: '1' }));
     expect(updated).toEqual(['Asg']);
     expect(state!.outputs!['LtVersion']).toBe('1');

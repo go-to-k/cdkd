@@ -1951,15 +1951,16 @@ On a resource AWS versions (a launch template, a state machine), by version
 attribute: `current` is the version the last revert made, and `earlier` lists the
 versions readers may still hold that have the same content (issue #9140).
 
-- **Written** only by a revert (a rollback, or `cdkd drift --revert`), and only
-  when what it sent equals the `properties` of the record before the deploy. An
+- **An earlier version is added** only by a revert (a rollback, or `cdkd drift
+  --revert`), and only when what it sent equals the `properties` of the record before the deploy. An
   empty `earlier` says the opposite: `current` is not the content the record
   declares, so a later revert claims nothing from it.
-- **Void** unless `current` is the recorded attribute. An in-place update or a
-  `cdkd import` of the same resource keeps the entry of a version that did not
-  move, such as after a tag edit of a state machine. One that made a version, or
-  a replacement, drops it. An update that returned no attributes writes an empty
-  `earlier`, since it may have made a version nobody read.
+- **Void** unless `current` is the recorded attribute. A `cdkd import` of
+  the same resource, or an in-place update that sent only tags, keeps the entry
+  of a version that did not move. An update that made a version, or a
+  replacement, drops it. After an update that sent more than tags, a version
+  that did not move gets an empty `earlier`: AWS may have answered with the
+  version before the update, or with none.
 - **Not claimed** for the version that a second update of the rollback makes to
   put an undeclared setting back: the setting comes from the drift baseline, which
   `cdkd drift --accept` may have changed.

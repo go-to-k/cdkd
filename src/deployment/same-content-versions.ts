@@ -154,20 +154,31 @@ export function carriedVersions(
   return Object.keys(entries).length === 0 ? {} : { sameContentVersions: entries };
 }
 
+/** Whether the update sent nothing but tags, an unsettled property being sent again. */
+function sentOnlyTags(sent: Readonly<Bag>, previous: ResourceState): boolean {
+  if ((previous.unsettledProperties ?? []).length > 0) return false;
+  const before: Bag = previous.properties ?? {};
+  return [...new Set([...Object.keys(sent), ...Object.keys(before)])].every(
+    (key) => key === 'Tags' || keyOrderFreeJson(sent[key]) === keyOrderFreeJson(before[key])
+  );
+}
+
 /**
- * `carriedVersions` after an in-place update. One that returned no attributes may have minted a
- * version nobody read, so the recorded one may not be the content the record declares.
+ * `carriedVersions` after an in-place update. When more than tags was sent, an unmoved version can
+ * be a stale read, so it may not be the content the record declares.
  */
 export function versionsAfterUpdate(
   next: Pick<ResourceState, 'physicalId' | 'resourceType' | 'attributes'>,
   previous: ResourceState,
-  returned: Record<string, unknown> | undefined
+  sent: Readonly<Bag>
 ): Pick<ResourceState, 'sameContentVersions'> {
-  if (returned !== undefined) return carriedVersions(next, previous);
+  if (sentOnlyTags(sent, previous)) return carriedVersions(next, previous);
   const entries: Record<string, SameContentVersion> = {};
   for (const attribute of versionAttributesOf(next.resourceType)) {
     const current = recordedVersion(next, attribute);
-    if (current !== undefined) entries[attribute] = { current, earlier: [] };
+    if (current !== undefined && current === recordedVersion(previous, attribute)) {
+      entries[attribute] = { current, earlier: [] };
+    }
   }
   return Object.keys(entries).length === 0 ? {} : { sameContentVersions: entries };
 }
