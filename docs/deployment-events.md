@@ -64,8 +64,8 @@ guard events in detail, are in [Deployment Event Format](deployment-events-forma
    ```
 :::
 
-The command reads only the state bucket. It does not synthesize the CDK app
-and takes no lock.
+With a stack name, the command reads only the state bucket. Without one, it
+synthesizes the CDK app to find its only stack. It takes no lock.
 
 ## The events one run records
 

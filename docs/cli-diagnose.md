@@ -17,7 +17,10 @@ and this command reads them for you. It is cdkd's counterpart of
 > release can change or remove it, and the release notes call that out.
 
 ```bash
-# the last failed run
+# the last failed run of the app's only stack
+cdkd diagnose
+
+# the last failed run of a named stack
 cdkd diagnose MyStack
 
 # a run from `cdkd events MyStack`
@@ -27,8 +30,9 @@ cdkd diagnose MyStack --run '<runId>'
 cdkd diagnose MyStack --json
 ```
 
-The command does not synthesize the app, takes no stack lock and changes
-nothing.
+Without a stack name, the command synthesizes the app to find its stack, and
+stops with an error when the app has more than one. With a name, it does not
+need the app. It takes no stack lock and changes nothing.
 
 ## During a deploy
 
@@ -73,10 +77,14 @@ What it cannot show:
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `<stacks...>` | required | Stack names (physical CloudFormation names). |
+| `[stacks...]` | the app's only stack | Stack names (physical CloudFormation names). |
 | `--run <runId>` | the last failed run | The run to diagnose. Takes a single stack. |
-| `--stack-region <region>` | discovered | Region of the stack. Needed when it has history in more than one. |
+| `--stack-region <region>` | discovered | Region of the stack. Needed when it has history in more than one, unless the app's only stack sets its own region. |
 | `--json` | `false` | Print a JSON array, one object per stack. |
+| `-a`, `--app <command>` | `CDKD_APP`, then `cdk.json` | CDK app command or cloud assembly directory. Read only when no stack is named. |
+| `--output <path>` | `cdk.out` | Output directory for that synthesis. |
+| `-c`, `--context <key=value>` | | Context value for that synthesis. Repeatable. |
+| `--lookups`, `--no-lookups` | on | Whether that synthesis performs context lookups. |
 | `--state-bucket <bucket>` | `CDKD_STATE_BUCKET`, then `cdk.json` | Bucket holding the event history. |
 | `--state-prefix <prefix>` | `cdkd` | Key prefix for state files. |
 | `--profile <profile>` | | AWS profile. |

@@ -5,8 +5,11 @@ import {
   plainOrDescribed,
   withheldTargetClause,
 } from '../../utils/pasteable-command.js';
+import { soleAppStack, type SoleAppStackOptions } from './sole-app-stack.js';
 import {
+  appOptions,
   commonOptions,
+  contextOptions,
   regionOption,
   parseDuration,
   stateOptions,
@@ -81,12 +84,10 @@ function residueSweepNote(
   return ` No earlier versions were found under its deployments/ prefix in ${safeRegion} either.`;
 }
 
-interface EventsCommandOptions {
+interface EventsCommandOptions extends SoleAppStackOptions {
   roleArn?: string;
   stateBucket?: string;
   statePrefix?: string;
-  region?: string;
-  profile?: string;
   verbose?: boolean;
   json?: boolean;
   run?: string;
@@ -94,7 +95,7 @@ interface EventsCommandOptions {
 }
 
 export async function eventsCommand(
-  stackName: string,
+  stackArg: string | undefined,
   options: EventsCommandOptions
 ): Promise<void> {
   const logger = getLogger();
@@ -139,7 +140,15 @@ export async function eventsCommand(
 
     const reader = new DeploymentEventsReader(stateBackend);
 
-    const targetRegion = await resolveEventsRegion(reader, stackName, options.stackRegion);
+    const target: { stackName: string; region?: string | undefined } =
+      stackArg === undefined ? await soleAppStack(options) : { stackName: stackArg };
+    const { stackName } = target;
+    const targetRegion = await resolveEventsRegion(
+      reader,
+      stackName,
+      options.stackRegion,
+      target.region
+    );
 
     if (options.run) {
       const events = await reader.readRunEvents(stackName, targetRegion, options.run);
@@ -175,7 +184,8 @@ export async function eventsCommand(
 export async function resolveEventsRegion(
   reader: DeploymentEventsReader,
   stackName: string,
-  explicitRegion?: string
+  explicitRegion?: string,
+  appRegion?: string
 ): Promise<string> {
   if (explicitRegion) return canonicalizeRegion(explicitRegion);
   const regions = await reader.listRegions(stackName);
@@ -190,6 +200,9 @@ export async function resolveEventsRegion(
         `unless a warning says otherwise.`,
       'EVENTS_NOT_FOUND'
     );
+  }
+  if (regions.length > 1 && appRegion !== undefined && regions.includes(appRegion)) {
+    return appRegion;
   }
   if (regions.length > 1) {
     // Name stack and regions only if pasteable: quoted `$(...)` still runs when pasted beside the
@@ -500,7 +513,10 @@ export function colorizeEventType(eventType: DeploymentEvent['eventType']): stri
 export function createEventsCommand(): Command {
   const cmd = new Command('events')
     .description("Read back structured deployment events (cdkd's DescribeStackEvents equivalent)")
-    .argument('<stack>', 'Stack name (physical CloudFormation name)')
+    .argument(
+      '[stack]',
+      'Stack name (physical CloudFormation name; auto-detected for single-stack apps)'
+    )
     .option('--run <runId>', "Read a single run's full event stream instead of the run listing")
     .option(
       '--stack-region <region>',
@@ -510,16 +526,20 @@ export function createEventsCommand(): Command {
     .option('--json', 'Output as JSON', false)
     .option('--format <format>', "Output format ('json' is equivalent to --json)")
     .action(
-      withErrorHandling((stack: string, options: EventsCommandOptions & { format?: string }) => {
-        const merged: EventsCommandOptions = {
-          ...options,
-          json: options.json === true || options.format === 'json',
-        };
-        return eventsCommand(stack, merged);
-      })
+      withErrorHandling(
+        (stack: string | undefined, options: EventsCommandOptions & { format?: string }) => {
+          const merged: EventsCommandOptions = {
+            ...options,
+            json: options.json === true || options.format === 'json',
+          };
+          return eventsCommand(stack, merged);
+        }
+      )
     );
 
-  [...commonOptions, ...stateOptions].forEach((opt) => cmd.addOption(opt));
+  [...commonOptions, ...appOptions, ...stateOptions, ...contextOptions].forEach((opt) =>
+    cmd.addOption(opt)
+  );
   cmd.addOption(regionOption);
 
   cmd.addCommand(createEventsPruneCommand());
