@@ -36,6 +36,15 @@ const piece = (index: number): unknown => ({
   'Fn::Select': [index, { 'Fn::Split': ['-', '{{resolve:ssm-secure:/app/pw}}'] }],
 });
 
+const PRODUCER = {
+  stackName: 'Producer',
+  region: 'us-east-1',
+  version: 16,
+  lastModified: 0,
+  resources: {},
+  outputs: { Res: 'arn-1' },
+} as unknown as StackState;
+
 function harness() {
   let state: StackState | null = null;
   let live: Record<string, unknown> = {};
@@ -54,12 +63,16 @@ function harness() {
     getAttribute: vi.fn(),
     readCurrentState: vi.fn(async () => structuredClone(live)),
   };
+  const producerReads: string[] = [];
+  const readsAtPlan: number[] = [];
   const plans: Array<ResourceChange | undefined> = [];
   class RecordingDiff extends DiffCalculator {
     override async calculateDiff(
       ...args: Parameters<DiffCalculator['calculateDiff']>
     ): ReturnType<DiffCalculator['calculateDiff']> {
+      const before = producerReads.length;
       const changes = await super.calculateDiff(...args);
+      readsAtPlan.push(producerReads.length - before);
       plans.push(structuredClone(changes.get('R')));
       return changes;
     }
@@ -67,7 +80,13 @@ function harness() {
   const deploy = async (type: string, properties: Record<string, unknown>, password: string) => {
     const engine = new DeployEngine(
       {
-        getState: vi.fn(async () => (state === null ? null : { state: structuredClone(state), etag: 'e' })),
+        getState: vi.fn(async (name: string) => {
+          if (name === 'Producer') {
+            producerReads.push('read');
+            return { state: PRODUCER, etag: 'p' };
+          }
+          return state === null ? null : { state: structuredClone(state), etag: 'e' };
+        }),
         saveState: vi.fn(async (_n: string, _r: string, next: StackState) => {
           state = structuredClone(next);
           return 'etag';
@@ -104,7 +123,7 @@ function harness() {
     } as CloudFormationTemplate);
     return state!;
   };
-  return { deploy, provider, plans };
+  return { deploy, provider, plans, readsAtPlan };
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -153,5 +172,26 @@ describe.each(SHAPES)('%s', (type, appliesNoEchoAlone, properties) => {
 
     await deploy(type, properties(2), 'password-two');
     expect(sent()).toBe(afterNoEcho + 1);
+  });
+});
+
+describe('a lookup beside a piece of a secret', () => {
+  const READ = { 'Fn::GetStackOutput': { StackName: 'Producer', OutputName: 'Res' } };
+  const HIDDEN = { Ref: 'Password' };
+
+  // The numbers are the reads of the same plan with the property resolved whole.
+  it.each<[string, Record<string, unknown>, number]>([
+    ['before the piece', { A: READ, B: piece(1), C: HIDDEN }, 2],
+    ['after the piece', { A: piece(1), B: READ, C: HIDDEN }, 1],
+    ['before two nested pieces', { A: READ, B: piece(1), C: piece(2) }, 2],
+    ['twice', { A: READ, B: piece(1), C: READ, D: HIDDEN }, 3],
+  ])('is read no more often by the plan of an unchanged deploy: %s', async (_, variables, most) => {
+    const { deploy, provider, plans, readsAtPlan } = harness();
+    const properties = { Environment: { Variables: variables } };
+    await deploy('AWS::Lambda::Function', properties, 'password-one');
+    await deploy('AWS::Lambda::Function', properties, 'password-one');
+    expect(readsAtPlan[1]).toBeLessThanOrEqual(most);
+    expect(provider.update).not.toHaveBeenCalled();
+    for (const row of plans[1]!.propertyChanges ?? []) expect(row.noEchoPromoted).toBe(true);
   });
 });

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vite-plus/test';
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
-import { maskUnmovedRedactionMasks } from '../../../src/analyzer/diff-calculator/redaction-masks.js';
+import { settleSecretPieces } from '../../../src/analyzer/diff-calculator/redaction-masks.js';
 import {
   publicReferenceFingerprint,
   type PublicReferenceOf,
@@ -397,7 +397,7 @@ describe('leaves whose proof is not the input fingerprint alone', () => {
   const settle = (
     leaf: unknown,
     over: {
-      verdict?: string;
+      reordered?: Set<string>;
       input?: string;
       references?: PublicReferenceOf;
       recordedReferences?: Record<string, string>;
@@ -405,7 +405,7 @@ describe('leaves whose proof is not the input fingerprint alone', () => {
   ) => {
     const raw = propertyOf(leaf);
     const input = `inputs-sha256:1+${maskedPropertyFingerprint(raw)}`;
-    return maskUnmovedRedactionMasks(
+    return settleSecretPieces(
       {
         physicalId: 'r',
         resourceType: 'AWS::Lambda::Function',
@@ -421,29 +421,22 @@ describe('leaves whose proof is not the input fingerprint alone', () => {
       { Environment: { Variables: { A: '***', B: 'as resolved' } } },
       Object.assign(async () => over.input ?? input, {
         form: async () => raw,
-        concrete: async () => false,
-        passedSecretVerdict: async () => over.verdict ?? 'n/a',
       }) as never,
-      over.references
+      over.references,
+      over.reordered ?? new Set()
     );
   };
   const UNMOVED = { Environment: MASKED };
   const MOVED = { Environment: { Variables: { A: '***', B: 'as resolved' } } };
 
-  it.each([
-    ['confirmed', UNMOVED],
-    ['changed', MOVED],
-    ['none', MOVED],
-    ['absent', MOVED],
-    ['n/a', MOVED],
-  ])('a parameter the parent passed as a secret, verdict %s', async (verdict, expected) => {
-    expect(await settle(select(PIECE, { Ref: 'Passed' }), { verdict })).toEqual(expected);
+  it('a piece the recorded inputs prove, unless its items were reordered', async () => {
+    const leaf = select(PIECE, { 'Fn::Join': ['', [text(PIECE)]] });
+    expect(await settle(leaf)).toEqual(UNMOVED);
+    expect(await settle(leaf, { reordered: new Set(['Environment']) })).toEqual(MOVED);
   });
 
-  it('a confirmed parameter whose other inputs moved', async () => {
-    const leaf = select(PIECE, { Ref: 'Passed' });
-    const input = 'inputs-sha256:2+sha256:x';
-    expect(await settle(leaf, { verdict: 'confirmed', input })).toEqual(MOVED);
+  it('a piece of a parameter the parent passed as a secret', async () => {
+    expect(await settle(select(PIECE, { Ref: 'Passed' }))).toEqual(MOVED);
   });
 
   it('a piece of an SSM parameter, by whether its reference is proven unmoved', async () => {
@@ -480,7 +473,7 @@ describe('leaves whose proof is not the input fingerprint alone', () => {
 describe('the template text alone, with no input fingerprint', () => {
   const settle = async (raw: unknown, recorded: unknown, desired: unknown) =>
     (
-      await maskUnmovedRedactionMasks(
+      await settleSecretPieces(
         {
           physicalId: 'r',
           resourceType: 'AWS::Lambda::Function',
@@ -490,7 +483,9 @@ describe('the template text alone, with no input fingerprint', () => {
         { P: raw },
         { P: recorded },
         { P: desired },
-        undefined
+        undefined,
+        undefined,
+        new Set()
       )
     )['P'];
 

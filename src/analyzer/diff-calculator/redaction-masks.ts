@@ -14,6 +14,7 @@ import {
 } from '../../deployment/secret-redaction.js';
 import {
   REFUSED_FINGERPRINT,
+  canonicalJson,
   maskedPropertyFingerprint,
   splitInputFingerprint,
 } from '../../deployment/masked-property-fingerprints/core.js';
@@ -36,7 +37,9 @@ import {
   publicReferencesMoved,
   type PublicReferenceOf,
 } from '../../deployment/masked-property-fingerprints/public-references.js';
+import type { MaskedInputSources } from '../../deployment/masked-property-fingerprints/input-walk.js';
 import type { ResourceState } from '../../types/state.js';
+import type { MemberResolution } from './compare.js';
 
 /**
  * Masks desired where the record holds `***`, else a perpetual diff or replacement; a change the
@@ -56,20 +59,29 @@ export async function maskUnmovedRedactionMasks(
   publicReferences?: PublicReferenceOf,
   onUnprovable?: (key: string) => void
 ): Promise<Record<string, unknown>> {
-  const unmovedText = unmovedMaskedTextKeys(record, rawDesired);
-  if (unmovedText.size === 0) return desired;
+  if (fingerprinter === undefined) return desired;
+  const fingerprints = maskedPropertyFingerprintsOf(record);
+  if (fingerprints.size === 0) return desired;
   const inputs = maskedPropertyInputFingerprintsOf(record);
   let out: Record<string, unknown> | undefined;
   for (const key of Object.keys(current)) {
-    if (!Object.hasOwn(desired, key) || !unmovedText.has(key)) continue;
+    if (!Object.hasOwn(desired, key) || !Object.hasOwn(rawDesired, key)) continue;
     if (!holdsMaskLeaf(current[key])) continue;
-    const settle = (source: unknown, reads: SourceReads): void => {
-      const before = (out ?? desired)[key];
-      const after = settledSecretPieces(source, reads, current[key], before);
-      if (after !== before) (out ??= { ...desired })[key] = after;
-    };
-    settle(rawDesired[key], 'text');
-    if (fingerprinter === undefined || equalJson(current[key], (out ?? desired)[key])) continue;
+    if (holdsMaskLeaf(desired[key]) && !isMaskLeaf(current[key])) continue;
+    // A comparison fetches no secret, so a piece taken out of one leaves the whole property as
+    // written.
+    const unresolved = readsAnyInput(rawDesired[key]) && equalJson(desired[key], rawDesired[key]);
+    const masksNothing = equalJson(maskedWhere(current[key], desired[key]), desired[key]);
+    if (masksNothing && !unresolved) continue;
+    if (
+      dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 &&
+      !readsAnyInput(rawDesired[key])
+    ) {
+      continue;
+    }
+    const fingerprint = fingerprints.get(key);
+    if (fingerprint === undefined || fingerprint === REFUSED_FINGERPRINT) continue;
+    if (maskedPropertyFingerprint(rawDesired[key]) !== fingerprint) continue;
     const bound = inputs.get(key);
     let now: string | undefined;
     try {
@@ -81,41 +93,16 @@ export async function maskUnmovedRedactionMasks(
     if (comparable && splitInputFingerprint(now!).input !== splitInputFingerprint(bound!).input) {
       continue;
     }
-    if (comparable && fingerprinter.form !== undefined) {
-      const form = await fingerprinter.form(key);
-      settle(form, 'form');
-      if (
-        !equalJson(current[key], (out ?? desired)[key]) &&
-        !(await publicReferencesMoved(
-          record,
-          key,
-          rawDesired[key],
-          publicReferences,
-          fingerprinter
-        ))
-      ) {
-        settle(form, 'form-and-unmoved-references');
-      }
-    }
     if (
-      holdsMaskLeaf(desired[key]) &&
-      !isMaskLeaf(current[key]) &&
-      !(comparable && (await passedSecretVerdictOf(fingerprinter, key, record)) === 'confirmed')
+      unresolved &&
+      comparable &&
+      fingerprinter.form !== undefined &&
+      holdsOnlyValuesAndSecrets(await fingerprinter.form(key), 'form')
     ) {
+      (out ??= { ...desired })[key] = current[key];
       continue;
     }
-    const settled = (out ?? desired)[key];
-    if (equalJson(maskedWhere(current[key], settled), settled)) continue;
-    // A member that did not resolve and is not proven above may have changed.
-    if (readsAnyInput(settled) && readsAnyInput(maskedWhere(current[key], rawDesired[key]))) {
-      continue;
-    }
-    if (
-      dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 &&
-      !readsAnyInput(rawDesired[key])
-    ) {
-      continue;
-    }
+    if (masksNothing) continue;
     // As-written (secret, `NoEcho`) or unknown inputs make equal fingerprints prove nothing;
     // comparing the mask then would differ forever.
     let concrete = false;
@@ -152,9 +139,93 @@ export async function maskUnmovedRedactionMasks(
       continue;
     }
     if (unprovable) onUnprovable?.(key);
-    (out ??= { ...desired })[key] = maskedWhere(current[key], settled);
+    (out ??= { ...desired })[key] = maskedWhere(current[key], desired[key]);
   }
   return out ?? desired;
+}
+
+export interface MaskedDiffInputs {
+  sources?: MaskedInputSources | undefined;
+  rebaselined?: Map<string, Record<string, string>>;
+  passedSecretBackfills?: Map<string, Record<string, PassedSecretBackfill>>;
+  publicReferences?: PublicReferenceOf;
+  members?: MemberResolution;
+  /** Whether a value reads an output another stack of this `cdkd diff` changes. */
+  readsMovedOutput?: (value: unknown) => Promise<boolean>;
+}
+
+type SecretPieceFingerprinter = InputFingerprinter & {
+  form?: (key: string) => Promise<unknown>;
+};
+
+/**
+ * Takes the recorded value for each masked leaf whose own source proves it unmoved, whatever its
+ * neighbours hold. `reordered` names the keys whose items no longer stand where the template has
+ * them.
+ */
+export async function settleSecretPieces(
+  record: ResourceState,
+  rawDesired: Record<string, unknown>,
+  current: Record<string, unknown>,
+  desired: Record<string, unknown>,
+  fingerprinter: SecretPieceFingerprinter | undefined,
+  publicReferences: PublicReferenceOf | undefined,
+  reordered: ReadonlySet<string>
+): Promise<Record<string, unknown>> {
+  const out = { ...desired };
+  const inputs = maskedPropertyInputFingerprintsOf(record);
+  for (const key of unmovedMaskedTextKeys(record, rawDesired)) {
+    if (reordered.has(key) || !Object.hasOwn(current, key) || !Object.hasOwn(desired, key)) {
+      continue;
+    }
+    if (!holdsMaskLeaf(current[key])) continue;
+    const settle = (source: unknown, reads: SourceReads): boolean => {
+      out[key] = settledSecretPieces(source, reads, current[key], out[key]);
+      return equalJson(current[key], out[key]);
+    };
+    if (settle(rawDesired[key], 'text')) continue;
+    const bound = inputs.get(key);
+    if (bound === undefined || fingerprinter?.form === undefined) continue;
+    const now = await fingerprinter(key).catch(() => undefined);
+    if (now === undefined) continue;
+    if (splitInputFingerprint(now).input !== splitInputFingerprint(bound).input) continue;
+    const form = await fingerprinter.form(key);
+    if (settle(form, 'form')) continue;
+    if (
+      !(await publicReferencesMoved(record, key, rawDesired[key], publicReferences, fingerprinter))
+    ) {
+      settle(form, 'form-and-unmoved-references');
+    }
+  }
+  return out;
+}
+
+/**
+ * The comparison is unchanged where every leaf is proven, or where the whole-property rule masks
+ * it as it would without the leaf proofs; otherwise it shows the proven leaves as recorded.
+ */
+export function withSettledPieces(
+  current: Record<string, unknown>,
+  whole: { before: Record<string, unknown>; after: Record<string, unknown> },
+  settled: Record<string, unknown>,
+  /** Keys `whole` compares as written, because a member did not resolve. */
+  asWritten: ReadonlySet<string>
+): Record<string, unknown> {
+  const out = { ...whole.after };
+  for (const key of Object.keys(out)) {
+    if (!Object.hasOwn(current, key) || equalJson(out[key], current[key])) continue;
+    if (!asWritten.has(key) && settled[key] === whole.before[key]) continue;
+    if (equalJson(settled[key], current[key])) {
+      out[key] = current[key];
+      continue;
+    }
+    const masked =
+      whole.after[key] === whole.before[key]
+        ? settled[key]
+        : maskedWhere(current[key], settled[key]);
+    if (!asWritten.has(key) || !equalJson(masked, current[key])) out[key] = masked;
+  }
+  return out;
 }
 
 /** The keys whose record holds the fingerprint of today's template text. */
@@ -193,19 +264,27 @@ function settledSecretPieces(
     (isMaskLeaf(recorded) || (!isContainer(source) && holdsMaskLeaf(recorded))) &&
     valueMentionsDynamicReference(source);
   const asWritten = written && reads !== 'form-and-unmoved-references';
-  if ((asWritten || computed) && holdsOnlyValuesAndSecrets(source, reads)) return recorded;
+  const proven = (): boolean =>
+    holdsOnlyValuesAndSecrets(source, reads) ||
+    (reads !== 'form-and-unmoved-references' &&
+      holdsOnlyValuesAndSecrets(composedTexts(source), reads));
+  if ((asWritten || computed) && proven()) return recorded;
   if (!isContainer(source)) return desired;
   if (Array.isArray(source)) {
-    const items = source.filter((item) => !isNoValue(item));
-    // Unequal lengths: an item was left out, so positions no longer pair.
     if (!Array.isArray(recorded) || !Array.isArray(desired)) return desired;
-    if (items.length !== recorded.length || items.length !== desired.length) return desired;
-    const out = desired.map((item, i) => settledSecretPieces(items[i], reads, recorded[i], item));
-    return out.some((item, i) => item !== desired[i]) ? out : desired;
+    const items = source.filter((item) => !isNoValue(item));
+    const kept = desired.filter((item) => !isNoValue(item));
+    // Unequal lengths: an item was left out, so positions no longer pair.
+    if (items.length !== recorded.length || items.length !== kept.length) return desired;
+    const out = kept.map((item, i) => settledSecretPieces(items[i], reads, recorded[i], item));
+    return out.length !== desired.length || out.some((item, i) => item !== desired[i])
+      ? out
+      : desired;
   }
   if (!isPlainObject(recorded) || !isPlainObject(desired)) return desired;
-  let changed = false;
-  const entries = Object.entries(desired).map(([key, value]): [string, unknown] => {
+  const kept = Object.entries(desired).filter(([, value]) => !isNoValue(value));
+  let changed = kept.length !== Object.keys(desired).length;
+  const entries = kept.map(([key, value]): [string, unknown] => {
     if (!Object.hasOwn(source, key) || !Object.hasOwn(recorded, key)) return [key, value];
     const next = settledSecretPieces(source[key], reads, recorded[key], value);
     changed ||= next !== value;
@@ -254,6 +333,42 @@ function holdsOnlyValuesAndSecrets(source: unknown, reads: SourceReads, split = 
   });
 }
 
+/** The source with each text put together from literals alone spelled whole. */
+function composedTexts(source: unknown): unknown {
+  if (Array.isArray(source)) return source.map(composedTexts);
+  if (!isPlainObject(source)) return source;
+  const out = Object.fromEntries(
+    Object.entries(source).map(([key, member]) => [key, composedTexts(member)])
+  );
+  const key = intrinsicKey(out);
+  const operand = key === undefined ? undefined : out[key];
+  if (key === 'Fn::Join' && Array.isArray(operand)) {
+    const [delimiter, parts] = operand as unknown[];
+    if (typeof delimiter === 'string' && Array.isArray(parts) && parts.every(isText)) {
+      return parts.join(delimiter);
+    }
+  }
+  if (key === 'Fn::Sub') {
+    const [text, own, placeholders] = Array.isArray(operand) ? (operand as unknown[]) : [operand];
+    if (typeof text !== 'string' || text.includes('${!')) return out;
+    const values = {
+      ...(isPlainObject(placeholders) && placeholders),
+      ...(isPlainObject(own) && own),
+    };
+    const names = subPlaceholders(text);
+    if (names.every((name) => Object.hasOwn(values, name) && isText(values[name]))) {
+      return text.replace(/\$\{([^}]*)\}/g, (whole, name: string) =>
+        Object.hasOwn(values, name) ? String(values[name]) : whole
+      );
+    }
+  }
+  return out;
+}
+
+function isText(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
 /** Only a reference spelled whole is one `publicReferencesMoved` has compared. */
 function withoutSsmReferences(text: string): string {
   return dynamicReferenceTokens(text)
@@ -278,7 +393,7 @@ function readsAnyInput(value: unknown): boolean {
 }
 
 function equalJson(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return canonicalJson(a) === canonicalJson(b);
 }
 
 function maskedWhere(recorded: unknown, desired: unknown): unknown {

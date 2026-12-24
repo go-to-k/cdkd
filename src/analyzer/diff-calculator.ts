@@ -12,15 +12,11 @@ import type {
 import { getLogger, type ConsoleLogger } from '../utils/logger.js';
 import { ReplacementRulesRegistry, type ReplacementSiblings } from './replacement-rules.js';
 import { TemplateParser } from './template-parser.js';
-import type {
-  MaskedInputSources,
-  PublicReferenceOf,
-} from '../deployment/masked-property-fingerprints.js';
 import type { MaskerFn } from '../provisioning/masked-retry-logger.js';
 import type { LockRecoveryContext } from '../state/lock-contention-message.js';
 import type { ReadProvenanceSources } from './read-provenance-promotion.js';
 import { calculateDiff } from './diff-calculator/calculate-diff.js';
-import type { PassedSecretBackfill } from './diff-calculator/redaction-masks.js';
+import type { MaskedDiffInputs } from './diff-calculator/redaction-masks.js';
 import {
   promoteReadProvenanceDependents,
   loadSyntheticCreateOnlyPaths,
@@ -34,6 +30,7 @@ import {
 import { promoteSiblingMovedAttributeDependents } from './diff-calculator/sibling-moved-attrs.js';
 import {
   resolveBestEffort,
+  type MemberwiseResolution,
   compareAttributes,
   compareProperties,
   maskedEditRequiresReplacement,
@@ -87,12 +84,7 @@ export class DiffCalculator {
     freshParameters?: ReadonlySet<string>,
     maskForLog?: MaskerFn,
     recreateTargets?: ReadonlySet<string>,
-    maskedInputs?: {
-      sources: MaskedInputSources;
-      rebaselined?: Map<string, Record<string, string>>;
-      passedSecretBackfills?: Map<string, Record<string, PassedSecretBackfill>>;
-      publicReferences?: PublicReferenceOf;
-    },
+    maskedInputs?: MaskedDiffInputs,
     refusalRecovery?: LockRecoveryContext,
     noEchoCompare?: NoEchoCompareFn,
     readProvenance?: ReadProvenanceSources,
@@ -241,7 +233,7 @@ export class DiffCalculator {
   resolveBestEffort(
     properties: Record<string, unknown>,
     resolveFn: IntrinsicResolveFn,
-    memberwise?: ReadonlySet<string>
+    memberwise?: MemberwiseResolution
   ): Promise<Record<string, unknown>> {
     return resolveBestEffort.call(this, properties, resolveFn, memberwise);
   }

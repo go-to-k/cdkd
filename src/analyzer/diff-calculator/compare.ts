@@ -14,54 +14,122 @@ import {
   intrinsicKey,
   isPlainObject,
 } from '../../deployment/masked-property-fingerprints/input-walk.js';
+import { valueMentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { maskerOrIdentity, type MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { DiffCalculator } from '../diff-calculator.js';
 import { type IntrinsicResolveFn, replacementSidesForLog } from './shared.js';
 
+export interface MemberResolution {
+  /** Verdicts the run cannot move: an `Fn::If` on any other is one member. */
+  conditions: Readonly<Record<string, boolean>>;
+  /**
+   * Whether to look up what comes after the first member that does not resolve. A deploy must not:
+   * resolving the property whole stops there.
+   */
+  lookUpAfterFailure: boolean;
+}
+
+/** How a property holding a piece of a secret, which a comparison cannot take out, is resolved. */
+export interface MemberwiseResolution {
+  keys: ReadonlySet<string>;
+  members: MemberResolution | undefined;
+  /** Filled with the keys of which a member did not resolve. */
+  incomplete: Set<string>;
+}
+
 export async function resolveBestEffort(
   this: DiffCalculator,
   properties: Record<string, unknown>,
   resolveFn: IntrinsicResolveFn,
-  memberwise?: ReadonlySet<string>
+  memberwise?: MemberwiseResolution
 ): Promise<Record<string, unknown>> {
   const resolved: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(properties)) {
+    const piece = memberwise?.keys.has(key) === true && holdsSecretPiece(value);
+    if (piece && memberwise.members !== undefined) {
+      const how = { ...memberwise.members, failed: false };
+      const members = await resolveMembers(value, resolveFn, how);
+      if (how.failed) memberwise.incomplete.add(key);
+      if (members !== AWS_NO_VALUE) resolved[key] = members;
+      continue;
+    }
     try {
-      // Resolve a clone: callers reuse this template, and a resolved value written into it reads
-      // as a literal at deploy, skipping real changes.
+      // Clone first, or a `Fn::Split` hoisted into the shared template becomes `['a','b']`. Clone
+      // inside the try: structuredClone throws DataCloneError on a function value.
       const resolvedValue = await resolveFn(structuredClone(value));
-      // The resolver drops AWS::NoValue only inside an enclosing object; a top-level symbol kept
-      // here diffs as a change.
+      // Drop a top-level `Ref: AWS::NoValue` as deploy does, or the kept symbol plans a phantom
+      // UPDATE.
       if (resolvedValue === AWS_NO_VALUE) continue;
       resolved[key] = resolvedValue;
     } catch {
-      resolved[key] = memberwise?.has(key) ? await resolveMembers(value, resolveFn) : value;
+      resolved[key] = value;
+      if (piece) memberwise.incomplete.add(key);
     }
   }
   return resolved;
 }
 
-/** Leaves only the members that do not resolve as written. */
-async function resolveMembers(value: unknown, resolveFn: IntrinsicResolveFn): Promise<unknown> {
-  const resolveMember = async (member: unknown): Promise<unknown> => {
-    try {
-      return await resolveFn(structuredClone(member));
-    } catch {
-      return resolveMembers(member, resolveFn);
+function holdsSecretPiece(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(holdsSecretPiece);
+  if (!isPlainObject(value)) return false;
+  return Object.entries(value).some(([key, member]) =>
+    key === 'Fn::Split' ? valueMentionsDynamicReference(member) : holdsSecretPiece(member)
+  );
+}
+
+/** Resolves each member once, and leaves only the ones that do not resolve as written. */
+async function resolveMembers(
+  value: unknown,
+  resolveFn: IntrinsicResolveFn,
+  how: MemberResolution & { failed: boolean }
+): Promise<unknown> {
+  const resolve = (member: unknown): Promise<unknown> => resolveMembers(member, resolveFn, how);
+  if (holdsSecretPiece(value)) {
+    if (Array.isArray(value)) {
+      const items: unknown[] = [];
+      for (const item of value) items.push(await resolve(item));
+      return items.filter((item) => item !== AWS_NO_VALUE);
     }
-  };
-  if (Array.isArray(value)) {
-    const items: unknown[] = [];
-    for (const item of value) items.push(await resolveMember(item));
-    return items.filter((item) => item !== AWS_NO_VALUE);
+    const members = value as Record<string, unknown>;
+    const key = intrinsicKey(members);
+    if (key === undefined) {
+      const entries: Array<[string, unknown]> = [];
+      for (const [name, member] of Object.entries(members)) {
+        entries.push([name, await resolve(member)]);
+      }
+      return Object.fromEntries(entries.filter(([, member]) => member !== AWS_NO_VALUE));
+    }
+    const branches = members['Fn::If'];
+    if (Array.isArray(branches) && branches.length === 3) {
+      const [name, whenTrue, whenFalse] = branches as unknown[];
+      if (typeof name === 'string' && Object.hasOwn(how.conditions, name)) {
+        return resolve(how.conditions[name] ? whenTrue : whenFalse);
+      }
+    }
   }
-  if (!isPlainObject(value) || intrinsicKey(value) !== undefined) return value;
-  const entries: Array<[string, unknown]> = [];
-  for (const [key, member] of Object.entries(value)) {
-    entries.push([key, await resolveMember(member)]);
+  if (how.failed && !how.lookUpAfterFailure && mayLookUp(value)) return value;
+  try {
+    return await resolveFn(structuredClone(value));
+  } catch {
+    how.failed = true;
+    return value;
   }
-  return Object.fromEntries(entries.filter(([, member]) => member !== AWS_NO_VALUE));
+}
+
+const LOOKUPS = new Set(['Fn::ImportValue', 'Fn::GetStackOutput', 'Fn::GetAZs', 'Fn::GetAtt']);
+
+/** Whether resolving a value may read more than the template, its parameters and the state. */
+function mayLookUp(value: unknown): boolean {
+  if (typeof value === 'string') return valueMentionsDynamicReference(value);
+  if (Array.isArray(value)) return value.some(mayLookUp);
+  if (!isPlainObject(value)) return false;
+  return Object.entries(value).some(
+    ([key, member]) =>
+      LOOKUPS.has(key) ||
+      (key === 'Fn::Sub' && /\$\{[^}!]*\./.test(JSON.stringify(member))) ||
+      mayLookUp(member)
+  );
 }
 
 /** State from older cdkd lacks these fields, so undefined on both sides must read as unchanged. */

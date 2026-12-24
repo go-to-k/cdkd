@@ -96,9 +96,13 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "needs the marker SHAPE (a whole leaf, not a partial one); a hit only counts with a source proven unmoved",
   },
-  "src/analyzer/diff-calculator/redaction-masks.ts#settledSecretPieces#valueMentionsDynamicReference(source)": {
+  "src/analyzer/diff-calculator/compare.ts#mayLookUp#valueMentionsDynamicReference(value)": {
     count: 1,
-    why: "the template text or its input form, not a record: a hit requires a secret reference before the leaf is taken for one",
+    why: "the template text, not a record: a hit leaves a member after a failed one as written, so a deploy reads nothing more for it",
+  },
+  "src/analyzer/diff-calculator/redaction-masks.ts#settleSecretPieces#holdsMaskLeaf(current[key])": {
+    count: 1,
+    why: "only a property holding the marker has leaves to settle; a miss leaves it compared as resolved",
   },
   "src/analyzer/drift-calculator.ts#diffAt#mentionsDynamicReference(stateValue)": {
     count: 1,
