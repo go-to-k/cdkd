@@ -30,7 +30,7 @@ import {
   selectIndexPosition,
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
-import { secretEchoOf } from '../secret-redaction/consumed-references.js';
+import { noteSecretEcho, secretEchoOf } from '../secret-redaction/consumed-references.js';
 import {
   splitOutsideDynamicReferences,
   standsForInheritedSecret,
@@ -347,6 +347,32 @@ function readsRepeatedReference(value: unknown, context: ResolverContext): boole
   );
 }
 
+/**
+ * A child stack may cut a whole secret its parent handed down. The parent's pair places the whole
+ * text only, and no reference in the child's template marks the piece.
+ */
+function noteCutInheritedSecrets(
+  text: string,
+  delimiter: string,
+  pieces: readonly string[],
+  context: ResolverContext
+): void {
+  const cut = [...(context.inheritedSecrets ?? [])].flatMap(([plaintext, form]) =>
+    plaintext !== '' &&
+    form !== SECRET_MASK &&
+    plaintext.includes(delimiter) &&
+    text.includes(plaintext)
+      ? [plaintext]
+      : []
+  );
+  if (cut.length === 0) return;
+  noteSecretEcho(
+    context.recordedSecretValues!,
+    pieces.filter((piece) => piece !== '' && cut.some((secret) => secret.includes(piece))),
+    cut
+  );
+}
+
 export async function resolveSplit(
   resolver: IntrinsicFunctionResolver,
   splitArgs: [string, unknown],
@@ -428,6 +454,7 @@ export async function resolveSplit(
   // never read them.
   let lineContext = context;
   if (context.recordedSecretValues) {
+    noteCutInheritedSecrets(resolvedValue, String(delimiter), result, context);
     recordPersistedSecretSplitFragments(
       context.recordedSecretValues,
       resolvedValue,

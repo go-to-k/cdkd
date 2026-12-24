@@ -1755,3 +1755,109 @@ describe('the guards of an evaluated or fresh read', () => {
     expect(read('p')).toEqual({ settled: false, carried: 1 });
   });
 });
+
+describe('a child stack that cuts a piece itself', () => {
+  interface Run {
+    child: Engine;
+    deploy: (body: Record<string, unknown>) => Promise<void>;
+  }
+  const nested = (passed: unknown): Run => {
+    const child = engine([['R']]);
+    let body: Record<string, unknown> = {};
+    const run = async (_type: string, props: Record<string, unknown>): Promise<void> => {
+      const bag = getCurrentResourceSecrets();
+      const classes = passedParameterClassesOf(bag);
+      child.configure({
+        parameters: props['Parameters'],
+        ...(bag && carriesInheritedRedaction(bag) && { inheritedSecrets: bag }),
+        inheritedReferenceProvenance: snapshotPassProvenance(bag),
+        ...(classes && { passedParameterClasses: classes }),
+        passedNoEchoParameters: passedNoEchoParametersOf(bag),
+        parentStackInfo: { parentStack: 'stack', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
+      });
+      child.ops.length = 0;
+      await child.deploy({ Parameters: { In: { Type: 'String' } }, ...body } as never);
+    };
+    const parent = engine([['Child']], { onCreate: run, onUpdate: run });
+    let count = 0;
+    return {
+      child,
+      deploy: async (next) => {
+        body = next;
+        count += 1;
+        await parent.deploy(
+          stack({
+            Child: {
+              Type: 'AWS::CloudFormation::Stack',
+              Properties: {
+                TemplateURL: 'https://example.com/t.json',
+                Parameters: { In: passed },
+                Tags: [{ Key: 'n', Value: String(count) }],
+              },
+            },
+          })
+        );
+      },
+    };
+  };
+  const In = { Ref: 'In' };
+  const CUTS: [string, unknown, unknown, string, string][] = [];
+  for (const [secret, token, index, piece] of [
+    ['a Secrets Manager secret', TOKEN, 0, 'QZXWVUTSRP'],
+    ['a SecureString', SECURE_TOKEN, 0, 'QZXWVUTSRP'],
+    ['a short piece', SHORT_TOKEN, 1, 'Zk'],
+  ] as const) {
+    CUTS.push(
+      [`${secret}, split`, token, split(In, index), piece, piece],
+      [`${secret}, split of a Sub`, token, split({ 'Fn::Sub': '${In}' }, index), piece, piece],
+      [`${secret}, joined piece`, token, { 'Fn::Join': ['/', ['x', split(In, index)]] }, `x/${piece}`, piece]
+    );
+  }
+  it.each(CUTS)('%s: masked, sent once, and repaired in an older record', async (_name, token, value, real, piece) => {
+    const { child, deploy } = nested(token);
+    const body = (description: string): Record<string, unknown> => ({
+      Resources: { R: parameter(value, { Description: description }) },
+      Outputs: { O: { Value: value }, Whole: { Value: In } },
+    });
+    const check = (): void => {
+      expect(child.sent.get('R')!['Value']).toBe(real);
+      expect(child.state().resources['R']!.properties['Value']).toBe('***');
+      expect(child.state().outputs).toEqual({ O: '***', Whole: token });
+      expect(leaks(child, [piece], undefined)).toEqual([]);
+    };
+    await deploy(body('a'));
+    check();
+    await deploy(body('a'));
+    expect(child.ops).toEqual([]);
+    check();
+    await deploy(body('b'));
+    expect(child.ops).toEqual(['update R']);
+    check();
+
+    writeInTheClear(child, { R: child.sent.get('R')! });
+    H.lines.length = 0;
+    await deploy(body('b'));
+    expect(child.ops).toEqual([]);
+    // Saves made before the repair copy the outputs the older cdkd stored.
+    child.written.splice(0, child.written.length - 1);
+    check();
+  });
+
+  it('a split that leaves the secret whole keeps the reference', async () => {
+    const { child, deploy } = nested({ 'Fn::Join': [':', ['pre', TOKEN]] });
+    const body = { Resources: { R: parameter({ 'Fn::Select': [1, { 'Fn::Split': [':', In] }] }) } };
+    await deploy(body);
+    expect(child.state().resources['R']!.properties['Value']).toBe(TOKEN);
+    await deploy(body);
+    expect(child.ops).toEqual([]);
+  });
+
+  it('a child that moves to another piece sends it', async () => {
+    const { child, deploy } = nested(TOKEN);
+    await deploy({ Resources: { R: parameter(split(In, 0)) } });
+    await deploy({ Resources: { R: parameter(split(In, 1)) } });
+    expect(child.ops).toEqual(['update R']);
+    expect(child.sent.get('R')!['Value']).toBe('LKJHGFDSAM');
+    expect(leaks(child, ['LKJHGFDSAM'], undefined)).toEqual([]);
+  });
+});

@@ -35,6 +35,7 @@ already hold them, use [`cdkd scrub`](cli-scrub.md). This page is part of
 | A value an intrinsic derives from a secret reference: an `Fn::Split` piece or list, a `Fn::Join` / `Fn::Sub` over a piece | `***` |
 | A value in which two secret values overlap, so no single reference renders it | `***` |
 | A value read with `Fn::GetAtt` from another resource's attribute that repeats a property built from a secret, such as an `AWS::SSM::Parameter`'s `Value` | What the record holds for that property: the reference text or `***` |
+| A piece that a nested stack cuts with `Fn::Split` from a parameter its parent filled with a whole secret | `***` in the nested stack's properties, attributes and outputs |
 
 A reference can be resolved again on the next deploy, so storing it costs
 nothing. A mask cannot be turned back into the value, and the rest of this

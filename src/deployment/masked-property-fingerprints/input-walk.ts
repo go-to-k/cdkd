@@ -1,6 +1,5 @@
 import {
   holdsMaskLeaf,
-  mayOpenPublicReference,
   mentionsDynamicReference,
   mentionsDynamicReferenceTo,
 } from '../secret-redaction/recorded-secrecy.js';
@@ -426,10 +425,9 @@ async function repeatedPropertyInput(
     const { form, concrete } = await inputForm(source.value, walk);
     if (!mentionsDynamicReference(canonicalJson(form))) return undefined;
     walk.echoed.found = true;
-    const held = await publicValuesIn(form, walk);
     return {
-      form: held,
-      concrete: walk.tokensConcrete === true && concrete && !holdsPublicReference(held),
+      form: await publicValuesIn(form, walk),
+      concrete: walk.tokensConcrete === true && concrete,
     };
   } catch (error) {
     if (error instanceof UnknownInput) return undefined;
@@ -437,12 +435,6 @@ async function repeatedPropertyInput(
   } finally {
     walk.inProgress.delete(step);
   }
-}
-
-function holdsPublicReference(form: unknown): boolean {
-  if (typeof form === 'string') return mayOpenPublicReference(form, false);
-  if (Array.isArray(form)) return form.some(holdsPublicReference);
-  return isPlainObject(form) && Object.values(form).some(holdsPublicReference);
 }
 
 /** The reader's own text never spells the producer's public references, so their values go in. */
