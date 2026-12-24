@@ -39,9 +39,10 @@ DETACH_DONE_LINE="Detached VPC config from Lambda"
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  if [ -x "${LOCAL_DIST}" ] || [ -f "${LOCAL_DIST}" ]; then
+  if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ] &&
+    aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1 ||
-      echo "    state destroy failed: destroy ${STACK} with a fixed cdkd (s3://${STATE_BUCKET:-}/${STATE_KEY})" >&2
+      echo "    state destroy failed: destroy ${STACK} with a fixed cdkd (s3://${STATE_BUCKET}/${STATE_KEY})" >&2
   fi
   rm -f "${OUTPUTS}" "${DESTROY_LOG}"
   set -eu
