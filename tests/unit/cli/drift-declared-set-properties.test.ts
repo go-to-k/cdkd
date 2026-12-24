@@ -198,8 +198,25 @@ describe('cdkd drift --revert threads declaredSetProperties to update() (go-to-k
     const context = update.mock.calls[0]![5] as {
       desiredFromAwsReadback?: boolean;
       declaredSetProperties?: ReadonlySet<string>;
+      recordedTemplate?: Record<string, unknown>;
     };
     expect(context.desiredFromAwsReadback).toBe(true);
     expect(context.declaredSetProperties).toEqual(new Set(expected));
+    expect(context.recordedTemplate).toEqual({ Name: 'b-1', ...templateDeclares });
+  });
+
+  it('gives no template while the record is unsettled, as it can lack a declared member', async () => {
+    const update = vi.fn().mockResolvedValue({ physicalId: 'b-1' });
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      stateWith({ ...busRecord({}), unsettledProperties: ['Name'] } as ResourceState)
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Name: 'b-1', DeadLetterConfig: { Arn: DLQ } }),
+      update,
+    });
+    await runRevert();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0]![5]).not.toHaveProperty('recordedTemplate');
   });
 });

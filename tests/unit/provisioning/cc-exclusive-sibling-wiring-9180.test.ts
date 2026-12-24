@@ -166,7 +166,7 @@ describe('every route to a Cloud Control update (go-to-k/cdkd#9180)', () => {
   it('a member removed in the same update leaves nothing to re-send without', async () => {
     await update(bag('BACKWARD', BY_NUMBER), bag('NONE', { IsLatest: true, VersionNumber: 1 }));
     expect(sentPatches()).toHaveLength(1);
-    expect(sentPatches()[0]).toContainEqual({ op: 'replace', path: '/CheckpointVersion', value: BY_NUMBER });
+    expect(sentPatches()[0]).toContainEqual({ op: 'add', path: '/CheckpointVersion', value: BY_NUMBER });
   });
 
   it('a protection flip takes no part', () => {

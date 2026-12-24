@@ -227,14 +227,21 @@ describe('an AWS-filled member excluded by a declared one (go-to-k/cdkd#8165, #9
         type: 'AWS::Example::Thing', live, template, patch, revert: false,
         fixed: () => false, answer: () => refusal(text),
       });
-      return (out.sends[1] ?? []).slice(1).map((op) => op.path);
+      return (out.sends[1] ?? []).filter(({ op }) => op === 'remove').map((op) => op.path);
     };
     expect(await removedFor('declaredName is invalid')).toEqual(['/FirstConfig/FilledName']);
     // A top-level sibling can be a setting made outside cdkd.
     expect(await removedFor('firstConfig is invalid')).toEqual([]);
     // The innermost named object has nothing to remove, so the next one out does.
     expect(await removedFor('innerConfig.declaredId is invalid')).toEqual(['/SecondConfig/FilledArn']);
+    live.SecondConfig.InnerConfig = { DeclaredId: 'e', FilledId: 'f' } as never;
+    expect(await removedFor('innerConfig.declaredId is invalid')).toEqual([
+      '/SecondConfig/InnerConfig/FilledId',
+    ]);
     expect(await removedFor('Access denied: declaredName')).toEqual([]);
     expect(await removedFor('Rate exceeded for declaredName')).toEqual([]);
+    // An op of the update itself writes a member the template lacks (a companion it needs).
+    patch.push({ op: 'replace', path: '/FirstConfig/FilledName', value: 'b2' });
+    expect(await removedFor('declaredName is invalid')).toEqual([]);
   });
 });
