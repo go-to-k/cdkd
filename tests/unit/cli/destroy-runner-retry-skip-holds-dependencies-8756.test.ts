@@ -150,6 +150,7 @@ describe('runDestroyForStack holds what a retried skip depends on (#8756)', () =
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       stackDestroy: true,
       eventRecorder: {

@@ -81,6 +81,7 @@ describe('DeployEngine refuses a malformed `outputs` bag at the load (go-to-k/cd
     updateForStack: ReturnType<typeof vi.fn>;
     prefetch: ReturnType<typeof vi.fn>;
     lookup: ReturnType<typeof vi.fn>;
+    loadCount: 1,
     patchEntry: ReturnType<typeof vi.fn>;
   };
 
@@ -102,6 +103,7 @@ describe('DeployEngine refuses a malformed `outputs` bag at the load (go-to-k/cd
       updateForStack: vi.fn().mockResolvedValue(undefined),
       prefetch: vi.fn().mockResolvedValue(undefined),
       lookup: vi.fn().mockResolvedValue(null),
+      loadCount: 1,
       patchEntry: vi.fn().mockResolvedValue(undefined),
     };
   });

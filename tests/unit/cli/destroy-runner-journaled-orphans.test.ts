@@ -171,6 +171,7 @@ describe('runDestroyForStack: proven failed-CREATE orphans in the journal (go-to
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
     };
   }
@@ -993,6 +994,7 @@ describe('runDestroyForStack: proven failed-CREATE orphans in the journal (go-to
       mockLoadJournal.mockResolvedValue(journalOf([structuredClone(orphanOp)]));
       await runDestroyForStack('TestStack', makeState({}), {
         ...makeCtx(),
+        exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
         skipConfirmation: false,
         removeProtection: true,
       });

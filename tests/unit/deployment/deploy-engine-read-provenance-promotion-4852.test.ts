@@ -187,6 +187,7 @@ async function deploy(opts: {
           lookup: vi.fn(async (name: string) =>
             Object.hasOwn(opts.exportIndex!, name) ? opts.exportIndex![name] : undefined
           ),
+          loadCount: 1,
           patchEntry: vi.fn().mockResolvedValue(undefined),
           prefetch: vi.fn(),
           updateForStack: vi.fn().mockResolvedValue(undefined),

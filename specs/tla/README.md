@@ -68,6 +68,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `lattice-target-drain/CdkdLatticeDrain.tla` | A VPC Lattice target taken off and declared again by Cloud Control updates while AWS drains it | #9083 (fixed: cdkd judges the targets by their states and registers a wanted one AWS does not hold) |
 | `ledger-entry/CdkdLedgerEntry.tla` | One logical id's create-token ledger entry through creates, replacements, dropped templates, rollbacks and destroys | #9145 (fixed: an entry goes once AWS holds nothing its token made, and a destroy looks an undeclared one up) |
 | `state-destroy-order/CdkdStateDestroyOrder.tla` | `cdkd state destroy` over named stacks linked by `Fn::ImportValue`, typed in any order, and the active-import refusal that ends the run | #9137 (fixed: the named stacks are destroyed consumers first) |
+| `export-index-removal/CdkdExportIndexRemoval.tla` | Removing a stack's state record and its entries in the exports index, beside other processes' imports of its export, with a failed index write or a kill in between | #9202 (fixed: the entries go before the record and again after it, and an import does not write back what it read before the file changed) |
 | `create-interval/CdkdCreateInterval.tla` | Creates of a type AWS accepts once per minute per account and Region (`AWS::HealthLake::FHIRDatastore`), sent by one process, with a handler that reaches the service late, and beside another process | #9027 (fixed: the sends of one process are spaced; a create that failed is still never re-sent) |
 | `reverted-version/CdkdRevertedVersion.tla` | A versioned resource (an EC2 launch template, a state machine) and a reader of its version, over deploys, failed deploys with their rollback, and `cdkd drift --revert` before and after an `--accept` | #9140 (fixed: a revert records its new version and the earlier ones it proved to have the same content, and a reader that holds one is kept, modelled as `Rule = "proven"`) |
 
@@ -407,6 +408,14 @@ the model changed so that an invariant that held on main no longer does.
 | `state-destroy-order/S` | `ConsumersFirst = TRUE` (main), a chain c→b→a, all three named in any order | TypeOK, AllNamedDestroyed, NoImportedProducerDestroyed | holds (CI) — #9137 fixed |
 | `state-destroy-order/U` | as S, with a consumer that is not named | TypeOK, AllNamedDestroyed, NoImportedProducerDestroyed | holds (CI): the unnamed consumer still blocks its producer |
 | `state-destroy-order/S-prefix` | `ConsumersFirst = FALSE`: the typed order (main before #9137) | AllNamedDestroyed | **violated: #9137**, pre-fix witness |
+| `export-index-removal/E` | all fixes on (main), two imports, index writes may fail | TypeOK, NoSilentStaleEntry | holds (CI) — #9202 fixed |
+| `export-index-removal/K` | as E, with a kill between two steps and no import running | TypeOK, NoSilentStaleEntry | holds (CI) |
+| `export-index-removal/E-prefix` | `First = Again = FALSE` (`state orphan`, `export` before #9202: the entries were left) | NoSilentStaleEntry | **violated: #9202**, pre-fix witness |
+| `export-index-removal/K-after-prefix` | `First = FALSE` (`destroy` before #9202: the entries went only after the record) | NoSilentStaleEntry | **violated**, pre-fix witness — a kill in between |
+| `export-index-removal/E-first-only` | `Again = FALSE` | NoSilentStaleEntry | **violated**, witness — an import scanned the record before it was deleted |
+| `export-index-removal/E-rewrite` | `Rewrite = FALSE` | NoSilentStaleEntry | **violated**, witness — the file did not change, so that import's write is accepted |
+| `export-index-removal/E-guard` | `Guard = FALSE` | NoSilentStaleEntry | **violated**, witness — that import re-sends its write on the new ETag |
+| `export-index-removal/K-overlap` | a kill while an import holds what it read | NoSilentStaleEntry | **violated**, a known limit: `cdkd state orphan` of the stack drops the entry |
 | `lattice-target-drain/D` | `SettleBy = "states"`, `WaitDrain = TRUE` (main), 4 updates that take one target off or declare it again, then a delete; a drain ends at any moment | TypeOK, AppliedIsTrue, NoFalseNoop, NoStuckDelete | holds (CI) — #9083 fixed |
 | `lattice-target-drain/D-prefix` | `SettleBy = "list"`: the Cloud Control list alone decides (main before #9083) | AppliedIsTrue | **violated: #9083**, a target declared again is reported applied and never registered |
 | `lattice-target-drain/D-prefix-noop` | as D-prefix | NoFalseNoop | **violated: #9083**, a target taken off is reported not applied |

@@ -80,6 +80,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
       world.stateProbes.push([stack, region]);
       return world.state.has(`${stack}/${region}`);
     }),
+    listRawKeys: vi.fn(async () => [...world.indexRegions].map((r) => `cdkd/_index/${r}/exports.json`)),
     rawObjectExists: vi.fn(async (key: string) => {
       const m = /^cdkd\/_index\/([^/]+)\/exports\.json$/.exec(key);
       return m !== null && world.indexRegions.has(m[1]!);
@@ -93,11 +94,14 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
 }));
 
 const indexRegions = vi.hoisted(() => ({ value: [] as string[] }));
-/** Every `removeStack` / `removeStackIfPresent`, as [file, stack, region]. */
+/** Every `removeStack`, as [file, stack, region]. */
 const indexRemovals = vi.hoisted(() => [] as string[][]);
 type NestedCtx = { exportIndexStore: { removeStack(s: string, r: string): Promise<void> } };
 /** The nested-stack context each stack's deploy ran under. */
 const nestedContexts = vi.hoisted(() => [] as NestedCtx[]);
+type IndexOptions = {
+  others?: () => Promise<Array<{ removeStack: (stack: string, region: string) => Promise<unknown> }>>;
+};
 vi.mock('../../../src/state/export-index-store.js', () => ({
   ExportIndexStore: vi.fn((...args: unknown[]) => {
     indexRegions.value.push(args[3] as string);
@@ -105,9 +109,9 @@ vi.mock('../../../src/state/export-index-store.js', () => ({
       indexRegion: args[3],
       removeStack: async (stack: string, region: string) => {
         indexRemovals.push([args[3] as string, stack, region]);
-      },
-      removeStackIfPresent: async (stack: string, region: string) => {
-        indexRemovals.push([`${args[3] as string} (if present)`, stack, region]);
+        // As the real store does: the other regions' files after its own.
+        for (const other of ((await (args[5] as IndexOptions).others?.()) ?? [])) await other.removeStack(stack, region);
+        return { ok: true, heldIn: [], removed: [] };
       },
     };
   }),
@@ -448,18 +452,21 @@ describe('a bare cdkd deploy under a non-us-east-1 profile (go-to-k/cdkd#2100)',
       await nestedContexts[0]!.exportIndexStore.removeStack('Parent~Child', 'ap-northeast-1');
       expect(indexRemovals).toEqual([
         ['us-east-1', 'Parent~Child', 'ap-northeast-1'],
-        ['ap-northeast-1 (if present)', 'Parent~Child', 'ap-northeast-1'],
+        ['ap-northeast-1', 'Parent~Child', 'ap-northeast-1'],
       ]);
     });
 
-    it("THE OTHER POLARITY: under a NAMED region the nested child leaves only the run's file", async () => {
+    it("under a NAMED region the nested child leaves the other region's file too", async () => {
       process.env['AWS_REGION'] = 'ap-northeast-1';
       world.indexRegions.add('us-east-1');
       world.indexRegions.add('ap-northeast-1');
       synthStacks.value = [makeStack('Parent')];
       await runDeploy(['Parent', '--yes']);
       await nestedContexts[0]!.exportIndexStore.removeStack('Parent~Child', 'ap-northeast-1');
-      expect(indexRemovals).toEqual([['ap-northeast-1', 'Parent~Child', 'ap-northeast-1']]);
+      expect(indexRemovals).toEqual([
+        ['ap-northeast-1', 'Parent~Child', 'ap-northeast-1'],
+        ['us-east-1', 'Parent~Child', 'ap-northeast-1'],
+      ]);
     });
 
     it('with no us-east-1 index, the profile region file is the one', async () => {

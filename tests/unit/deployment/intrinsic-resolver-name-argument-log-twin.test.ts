@@ -1184,6 +1184,7 @@ describe('issue #3150: Fn::ImportValue export name', () => {
   it('the state-scan arm: its origin and the index patch failure', async () => {
     const exportIndex = {
       lookup: vi.fn(async () => undefined),
+      loadCount: 1,
       patchEntry: vi.fn(async () => {
         throw new Error('index write refused');
       }),
@@ -1235,6 +1236,7 @@ describe('issue #3150: Fn::ImportValue export name', () => {
         producerStack: `exp-${PIN}`,
         producerRegion: 'us-east-1',
       })),
+      loadCount: 1,
       patchEntry: vi.fn(async () => undefined),
     } as unknown as ExportIndexStore;
     const resolver = new IntrinsicFunctionResolver('us-east-1');
@@ -1261,6 +1263,7 @@ describe('issue #3150: Fn::ImportValue export name', () => {
         producerStack: 'Producer',
         producerRegion: 'us-west-1',
       })),
+      loadCount: 1,
       patchEntry: vi.fn(async () => undefined),
     } as unknown as ExportIndexStore;
     await new IntrinsicFunctionResolver('us-east-1')
@@ -1319,6 +1322,7 @@ describe('issue #3150: Fn::ImportValue export name', () => {
         producerStack: 'Producer',
         producerRegion: 'US-WEST-1',
       })),
+      loadCount: 1,
       patchEntry: vi.fn(async () => undefined),
     } as unknown as ExportIndexStore;
     const resolver = new IntrinsicFunctionResolver('us-east-1');
@@ -1334,6 +1338,7 @@ describe('issue #3150: Fn::ImportValue export name', () => {
     const reads: Array<{ display: string }> = [];
     const exportIndex = {
       lookup: vi.fn(async () => ({ value: '***', producerStack: 'Producer', producerRegion: 'us-east-1' })),
+      loadCount: 1,
       patchEntry: vi.fn(async () => undefined),
     } as unknown as ExportIndexStore;
     await new IntrinsicFunctionResolver('us-east-1')
@@ -1366,6 +1371,7 @@ describe('issue #3150: Fn::ImportValue export name', () => {
         producerStack: 'Producer',
         producerRegion: 'us-east-1',
       })),
+      loadCount: 1,
       patchEntry: vi.fn(async () => undefined),
     } as unknown as ExportIndexStore;
     const resolver = new IntrinsicFunctionResolver('us-east-1');
@@ -3004,6 +3010,7 @@ describe('the other Fn::ImportValue log lines mask through the secret bags (go-t
             stateBackend: backendWith('Producer', { SharedExport: 'literal-v' }),
             exportIndex: {
               lookup: vi.fn(async () => undefined),
+              loadCount: 1,
               patchEntry: vi.fn(async () => {
                 throw new Error(
                   `Access Denied: s3:PutObject on cdkd/_index/us-east-1/exports.json (x-amz-meta-note: ${quoted})`
@@ -3451,6 +3458,7 @@ describe('go-to-k/cdkd#3950: the hand-quoted renders these mocks reach are descr
         stateBackend: backendWith('Producer', { [value]: 'v' }),
         exportIndex: {
           lookup: vi.fn(async () => undefined),
+          loadCount: 1,
           patchEntry: vi.fn(async () => {
             throw new Error('index write refused');
           }),

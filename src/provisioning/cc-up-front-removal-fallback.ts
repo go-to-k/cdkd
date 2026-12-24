@@ -1,5 +1,11 @@
 import type { JsonPatchOp } from './json-patch-generator.js';
 import { isContentRefusalCode } from './cc-named-member-retry.js';
+import {
+  isRetryableTransientError,
+  isThrottleRefusal,
+  retryClassificationText,
+} from '../deployment/retryable-errors.js';
+import { isOpaqueHandlerFailure } from '../deployment/retryable-errors/fresh-principal-provenance.js';
 
 const INVALID_MODEL = 'Model validation failed (';
 
@@ -21,6 +27,24 @@ export function isRefusal(error: unknown): boolean {
   const code = (error as { ccErrorCode?: unknown } | null)?.ccErrorCode;
   return (
     refusalText(error) !== undefined && (isContentRefusalCode(code) || code === 'NotUpdatable')
+  );
+}
+
+const DENIED = /\b(?:not authori[sz]ed|unauthori[sz]ed|access ?denied(?:exception)?|forbidden)\b/i;
+
+/**
+ * AWS refused what the request holds. The caller re-sends a transient refusal itself, and that keeps
+ * the AWS-filled members.
+ */
+export function isSettledContentRefusal(error: unknown): boolean {
+  const text = refusalText(error);
+  return (
+    text !== undefined &&
+    isContentRefusalCode((error as { ccErrorCode?: unknown }).ccErrorCode) &&
+    !isRetryableTransientError(error, retryClassificationText(error)) &&
+    !isThrottleRefusal(error) &&
+    !isOpaqueHandlerFailure(error) &&
+    !DENIED.test(text)
   );
 }
 

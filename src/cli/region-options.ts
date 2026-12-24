@@ -260,55 +260,6 @@ export async function reconcileExportIndexRegion(input: {
   return LEGACY_DEFAULT_REGION;
 }
 
-/** Never create the other index file: that would change which file later commands pick. */
-export function withOtherIndexRemoval<
-  T extends { removeStack(stackName: string, region: string): Promise<void> },
->(
-  runStore: T,
-  input: {
-    effective: EffectiveRegion;
-    runIndexRegion: string;
-    statePrefix: string;
-    probe: ExportIndexProbe;
-    createStore: (indexRegion: string) => {
-      removeStackIfPresent(stackName: string, region: string): Promise<void>;
-    };
-    logger: { warn: (message: string) => void };
-  }
-): T {
-  const { effective, runIndexRegion, statePrefix, probe, createStore, logger } = input;
-  const other = runIndexRegion === LEGACY_DEFAULT_REGION ? effective.region : LEGACY_DEFAULT_REGION;
-  if (!regionNeedsReconciliation(effective) || other === runIndexRegion) return runStore;
-  let otherStore: Promise<ReturnType<typeof createStore> | undefined> | undefined;
-  const removeFromOther = async (stackName: string, region: string): Promise<void> => {
-    try {
-      otherStore ??= probe
-        .rawObjectExists(`${statePrefix}/_index/${other}/exports.json`)
-        .then((exists) => (exists ? createStore(other) : undefined));
-      await (await otherStore)?.removeStackIfPresent(stackName, region);
-    } catch (error) {
-      otherStore = undefined;
-      logger.warn(
-        safeMsg`Could not remove ${stackName}'s entries from the ${other} exports index (${(error as { name?: string }).name ?? 'error'}); a later Fn::ImportValue may read a stale value from it.`
-      );
-    }
-  };
-  return new Proxy(runStore, {
-    get(target, prop, receiver) {
-      if (prop === 'removeStack') {
-        return async (stackName: string, region: string): Promise<void> => {
-          await target.removeStack(stackName, region);
-          await removeFromOther(stackName, region);
-        };
-      }
-      const value: unknown = Reflect.get(target, prop, receiver);
-      return typeof value === 'function'
-        ? (value as (...a: unknown[]) => unknown).bind(target)
-        : value;
-    },
-  });
-}
-
 export interface MarkerReconcileProbe {
   getRawObject(key: string): Promise<string | null>;
 }

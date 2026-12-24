@@ -88,12 +88,56 @@ without index trust).
 
 | Caller | Trust the index? | Why |
 |---|---|---|
-| The resolver's `resolveImportValue` | **Yes**, with state.json fallback on miss | Deploy hot path; stale index just degrades to scan-once-and-patch |
+| The resolver's `resolveImportValue` | **Yes**, with state.json fallback on miss | Deploy hot path. A MISSING entry only costs a scan; an entry nobody updates is read as current |
 | `runDestroyForStack` strong-ref check | **No**, always scan state.json | Safety boundary; a stale index could let a destructive destroy through |
 
-The index is therefore **not load-bearing for correctness** — it can
-disappear entirely without affecting cdkd's safety guarantees, only
-its performance.
+The index can disappear entirely without affecting cdkd's safety
+guarantees, only its performance. The reverse does not hold: an entry that
+outlives its producer's record is silently trusted.
+
+### An entry leaves with its producer's record
+
+Every path that deletes a stack's record goes through `removeStackRecord`
+(`src/state/stack-record-removal.ts`): `cdkd destroy`, `cdkd state destroy`,
+`cdkd state orphan`, `cdkd export`, and the rollback of a first deploy. A
+destroy that fails part-way keeps its record but empties the outputs in it, so
+it drops the entries too; the next deploy publishes them again.
+
+- **The entries go first, then the record.** A kill in between leaves a
+  record without entries, which an import finds by scanning.
+- **The entries go once more after the record.** Another process may have
+  scanned the record before it was deleted and be about to write the entry
+  back. This second pass reads each file anew. It rewrites the files that held
+  an entry, and the file of the stack's own region, even with nothing to drop:
+  their ETag changes, and an import does not write back what it read before
+  the file changed. The other files are written only when an entry is there. A
+  destroy runs the first pass beside its deletes and the second beside its
+  other last writes. It skips the second when the record held no outputs and
+  the first pass succeeded.
+- **Every region's index file is cleaned.** A command names its index file
+  after its own region, not the stack's. Only the entries whose
+  `producerStack` and `producerRegion` both match are dropped. A missing file
+  is never created.
+- **A failed removal is a warning.** For a deleted record it prints the
+  `cdkd state orphan` command that finishes it; for the record a failed destroy
+  kept it says to run the destroy again. `cdkd state orphan` also drops entries an older cdkd left, those
+  of nested children with no record of their own included.
+
+Some entries can still stay behind, all cleared by `cdkd state orphan <stack>`:
+
+- The removal is killed right after it deleted the record, while another
+  process is importing from it.
+- The first pass could not write the index, and the removal is killed before
+  the second.
+- The index file is missing, and another process rebuilds it from records it
+  read before the removal.
+- Another process imports the export through the index file of a region that is
+  not the stack's own and held no entry.
+- A destroy is killed after it saved a record with the outputs emptied, and
+  before it dropped the entries. Running the destroy again drops them too.
+
+The model is `specs/tla/export-index-removal/`
+([#9202](https://github.com/go-to-k/cdkd/issues/9202)).
 
 ### Export names share one namespace with output names
 
@@ -814,7 +858,7 @@ maintained cross-region. This mirrors the same region resolution
 | Initial build | First `lookup()` call after the index file is absent (404) | 1 `listStacks` + N parallel `getState`, persisted as 1 PUT |
 | Patch on miss | `lookup()` miss → fallback scan succeeds → patches single entry | 1 PUT |
 | Update for stack | After successful deploy save — including a no-resource-diff deploy whose only change is an added/removed Output, so a producer that gains an export because a downstream stack started referencing it still publishes it | 1 PUT (read-modify-write with If-Match) |
-| Remove for stack | After successful destroy | 1 PUT (read-modify-write with If-Match) |
+| Remove for stack | Before and after the delete of its record; also after a destroy that failed part-way | Per index file 1 GET (once per command) and, when it held an entry, 1 PUT; then, for a stack with outputs, 1 GET, and 1 PUT for the files that held an entry and the stack's own region's. 1 LIST per command |
 | Rebuild on corruption | Index file JSON parse fails | Same as initial build |
 
 There is **no periodic rebuild, defrag, or vacuum**. The only events
@@ -836,8 +880,8 @@ read-time:
 
 Up to 5 retries with exponential backoff. After exhaustion the writer
 logs a warning and continues — the canonical `state.json` is
-unaffected, and the index self-heals on the next operation (next
-deploy of any stack, or the next `lookup()` miss-and-patch).
+unaffected. A missing entry heals on the next `lookup()` miss-and-patch; an
+old value stays until that stack's next deploy that changes something in it.
 
 ### Failure modes
 
@@ -845,7 +889,8 @@ deploy of any stack, or the next `lookup()` miss-and-patch).
 |---|---|---|
 | Index file absent | `lookup()` 404 | Auto-rebuild on first access |
 | Index file corrupt (JSON parse) | `lookup()` errors | Auto-rebuild on first access |
-| Index stale (post-deploy update failed) | `lookup()` returns stale or missing entry | Fallback scan retrieves correct value, patches entry incrementally |
+| Index stale (post-deploy update failed) | A missing entry costs a scan; an old value is returned as current. The deploy warns | A missing entry is patched by the scan. An old value stays until that stack's next deploy that changes something in it |
+| Entry whose producer has no record (left by an older cdkd, or by a removal that failed) | `lookup()` returns the old value | `cdkd state orphan <stack>` |
 | Index drift from out-of-band edit (`aws s3 cp` against `state.json` directly) | `lookup()` may return stale value | Next deploy of any affected stack repopulates correctly |
 | Producer record whose `outputs` map or `exportNames` list cannot be read | That producer contributes NO exports; every other producer in the region is indexed as usual, and a warning names the record | Repair or remove the record, then redeploy that stack |
 
@@ -919,7 +964,8 @@ The design points behind it:
   consumer's region. CloudFormation's own semantic for `Fn::ImportValue` is
   `ListExports`.
 - **`Fn::GetStackOutput`** (same-account only): when the producer has no
-  cdkd state record at `cdkd/{StackName}/{Region}/state.json`, the resolver
+  cdkd state record at `cdkd/{StackName}/{Region}/state.json`, or one that
+  holds nothing (what a rolled-back first deploy leaves), the resolver
   falls back to CloudFormation `DescribeStacks` and reads the stack's
   `Outputs` in the target region. The `RoleArn` path never takes the
   fallback.

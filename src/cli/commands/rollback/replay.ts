@@ -873,6 +873,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const survivingOrphans = orphansAfterRollback(baseState, mintedOrphans).orphans ?? [];
     await removeFullyRolledBackRecord(
       setup.stateBackend,
+      setup.exportIndexStore,
       stackName,
       region,
       logger,

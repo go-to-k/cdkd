@@ -102,6 +102,7 @@ function context(
     baseAwsClients: {} as unknown as AwsClients,
     baseRegion: REGION,
     stateBucket: 'state-bucket',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     skipConfirmation: true,
   };
 }

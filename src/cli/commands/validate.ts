@@ -1,6 +1,7 @@
 import { Command, Option } from 'commander';
 import { withDependencyStacks } from './deploy/dependency-closure.js';
 import type { DiffTreeNode } from './diff-recursive.js';
+import { stacksTheDeployRuns } from './diff-recursive/previewed-stacks.js';
 import {
   createStackTreeReader,
   type StackTreeOptions,
@@ -137,7 +138,14 @@ async function runValidate(
       ? matchStacks(allStacks, stackPatterns, { dedupe: 'identity' })
       : allStacks;
   if (named.length === 0) throw new Error(renderNoStackMatch(stackPatterns, allStacks));
-  const stacks = options.exclusively === true ? named : withDependencyStacks(named, allStacks);
+  const stateBucket = once(() =>
+    resolveStateBucketWithDefault(
+      options.stateBucket,
+      effectiveRegion.region,
+      legacyStateBucketFallbackRegion(effectiveRegion)
+    )
+  );
+  const stacks = await stacksToValidate(named, allStacks, options, effectiveRegion, stateBucket);
 
   logger.info(safeMsg`Validating ${stacks.length} of ${allStacks.length} stack(s)...`);
   const sections: Array<[title: string, findings: Finding[]]> = [
@@ -147,11 +155,47 @@ async function runValidate(
       'Deploy checks',
       [
         ...refusalFindings(() => refuseFailedLookups(stacks, allStacks, result.failedLookups)),
-        ...(await deployCheckFindings(stacks, allStacks, options, effectiveRegion)),
+        ...(await deployCheckFindings(stacks, allStacks, options, effectiveRegion, stateBucket)),
       ],
     ],
   ];
   report(sections, stacks.length, options.strict === true);
+}
+
+function once<T>(run: () => Promise<T>): () => Promise<T> {
+  let answer: Promise<T> | undefined;
+  return () => (answer ??= run());
+}
+
+async function stacksToValidate(
+  named: StackInfo[],
+  allStacks: StackInfo[],
+  options: ValidateCommandOptions,
+  effectiveRegion: EffectiveRegion,
+  stateBucket: () => Promise<string>
+): Promise<StackInfo[]> {
+  const awsClients = new AwsClients({
+    region: effectiveRegion.region,
+    ...(options.profile && { profile: options.profile }),
+  });
+  try {
+    return await stacksTheDeployRuns({
+      selected: named,
+      allStacks,
+      options,
+      effectiveRegion,
+      awsClients,
+      stateBucket,
+    });
+  } catch (error) {
+    // No state bucket: the deploy checks report it, and the other sections still run.
+    getLogger().debug(
+      safeMsg`Dependencies CloudFormation manages could not be told apart: ${errorText(error)}`
+    );
+    return withDependencyStacks(named, allStacks);
+  } finally {
+    awsClients.destroy();
+  }
 }
 
 function errorText(error: unknown): string {
@@ -259,7 +303,8 @@ async function deployCheckFindings(
   stacks: StackInfo[],
   allStacks: StackInfo[],
   options: ValidateCommandOptions,
-  effectiveRegion: EffectiveRegion
+  effectiveRegion: EffectiveRegion,
+  stateBucket: () => Promise<string>
 ): Promise<Finding[]> {
   const collisions = nameCollisionFindings(stacks, allStacks);
   const findings: Finding[] = [...collisions.findings];
@@ -300,6 +345,7 @@ async function deployCheckFindings(
       allStacks,
       options,
       effectiveRegion,
+      stateBucket,
       findings,
       (subject, stack) => {
         checking = { subject, stackName: stack.stackName };
@@ -316,6 +362,7 @@ async function checkStacks(
   allStacks: StackInfo[],
   options: ValidateCommandOptions,
   effectiveRegion: EffectiveRegion,
+  stateBucketOf: () => Promise<string>,
   findings: Finding[],
   checksStack: (subject: string, stack: StackInfo) => boolean,
   collisions: ReturnType<typeof nameCollisionFindings>['resolved']
@@ -329,11 +376,7 @@ async function checkStacks(
   setAwsClients(awsClients);
   let reader: StackTreeReader | undefined;
   try {
-    const stateBucket = await resolveStateBucketWithDefault(
-      options.stateBucket,
-      effectiveRegion.region,
-      legacyStateBucketFallbackRegion(effectiveRegion)
-    );
+    const stateBucket = await stateBucketOf();
     reader = createStackTreeReader({
       targetStacks: stacks,
       allStacks,
