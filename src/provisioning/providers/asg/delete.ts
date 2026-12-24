@@ -42,7 +42,11 @@ import {
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { readsStatusAgain } from '../../status-read-again.js';
-import { readEcsProtection, releaseScaleInProtection } from './ecs-managed-protection.js';
+import {
+  readEcsProtection,
+  releaseScaleInProtection,
+  type EcsProtection,
+} from './ecs-managed-protection.js';
 
 export async function deleteImpl(
   this: ASGProvider,
@@ -664,7 +668,7 @@ export async function scaleInThenDelete(
   if (typeof protection === 'string' && protection !== 'none') throw refusal;
   const stuck = instancesScaleInCannotTerminate(group.Instances ?? []);
   const ecs = stuck.length > 0 ? await readEcsProtection(provider, group, stuck) : undefined;
-  const toRelease = ecs?.kind === 'idle' || ecs?.kind === 'stopping' ? ecs.instanceIds : [];
+  let toRelease = ecs?.kind === 'idle' || ecs?.kind === 'stopping' ? ecs.instanceIds : [];
   if (stuck.length > toRelease.length) {
     throw new ScaleInRefusal(
       refusalText(
@@ -748,48 +752,63 @@ export async function scaleInThenDelete(
   }
 
   if (toRelease.length > 0) {
-    // The scale to 0 can wait minutes for a scaling activity, so a task may have started since.
-    let again = await readEcsProtection(provider, group, stuck);
-    while (again.kind === 'stopping' && withinBudget()) {
-      await pause();
-      throwIfDeadlineExpired();
-      again = await readEcsProtection(provider, group, stuck);
-    }
-    if (again.kind !== 'idle') {
-      throw new ScaleInRefusal(
-        refusalText(
-          `after scaling it to 0, ${stuck.length} instance(s) stay protected from scale in: ${describeInstances(stuck)}.${again.kind === 'not-ecs' ? '' : ` ECS manages this group, and ${again.reason}.`} ${STUCK_REMEDY}`
-        ),
-        resourceType,
-        logicalId,
-        physicalId,
-        refusalCause
-      );
-    }
-    provider.logger.info(
-      mask(
-        `Turning off the scale-in protection ECS left on ${toRelease.length} idle instance(s) of AutoScalingGroup ${logicalId}`
-      )
-    );
+    const held: { instances: readonly GroupInstance[] } = { instances: stuck };
     try {
-      await releaseScaleInProtection(provider, physicalId, toRelease, (count) => {
-        released += count;
-      });
+      // The scale to 0 can wait minutes for a scaling activity, so a task may have started since.
+      for (;;) {
+        const live = await provider.describeGroup(physicalId);
+        if (!live) return;
+        assertRecordedGroup(live, context, logicalId, resourceType, physicalId, refusalCause);
+        held.instances = instancesScaleInCannotTerminate(live.Instances ?? []);
+        const answer: EcsProtection =
+          held.instances.length === 0
+            ? { kind: 'idle', instanceIds: [] }
+            : await readEcsProtection(provider, live, held.instances);
+        if (answer.kind === 'idle') {
+          toRelease = answer.instanceIds;
+          break;
+        }
+        const readAgain =
+          answer.kind === 'stopping' || (answer.kind === 'held' && answer.transient === true);
+        if (!readAgain || !withinBudget()) {
+          throw new ScaleInRefusal(
+            refusalText(
+              `after scaling it to 0, ${held.instances.length} instance(s) stay protected from scale in, in Standby or retained: ${describeInstances(held.instances)}.${answer.kind === 'not-ecs' ? '' : ` ECS manages this group, and ${answer.reason}.`} ${STUCK_REMEDY}`
+            ),
+            resourceType,
+            logicalId,
+            physicalId,
+            refusalCause
+          );
+        }
+        await pause();
+      }
+      if (toRelease.length > 0) {
+        provider.logger.info(
+          mask(
+            `Turning off the scale-in protection ECS left on ${toRelease.length} idle instance(s) of AutoScalingGroup ${logicalId}`
+          )
+        );
+        await releaseScaleInProtection(provider, physicalId, toRelease, (count) => {
+          released += count;
+        });
+      }
     } catch (error) {
+      if (error instanceof ScaleInRefusal) throw error;
+      const cause = error instanceof Error ? error : undefined;
       if (enclosingDeadlineExpired()) {
-        const cause = error instanceof Error ? error : undefined;
         throw new ScaleInRefusal(deadlineText(true), resourceType, logicalId, physicalId, cause);
       }
       // The error can be about an instance that left, so only a read proves the group gone.
       if (provider.isNotFoundError(error) && !(await provider.describeGroup(physicalId))) return;
       throw new ScaleInRefusal(
         refusalText(
-          `after scaling it to 0, turning off the scale-in protection of ${describeInstances(stuck)} failed: ${describeAwsFailure(error).summary}. ${STUCK_REMEDY}`
+          `after scaling it to 0, turning off the scale-in protection of ${describeInstances(held.instances)} failed: ${describeAwsFailure(error).summary}. ${STUCK_REMEDY}`
         ),
         resourceType,
         logicalId,
         physicalId,
-        error instanceof Error ? error : undefined
+        cause
       );
     }
   }

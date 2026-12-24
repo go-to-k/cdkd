@@ -12,6 +12,7 @@ import { SetInstanceProtectionCommand, type AutoScalingGroup } from '@aws-sdk/cl
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 import type { ASGProvider } from '../asg-provider.js';
 
 /** ECS puts this tag on a group when a capacity provider with managed scaling is created on it. */
@@ -30,7 +31,7 @@ export type EcsProtection =
   | { kind: 'idle'; instanceIds: string[] }
   /** A deleted service's tasks count as not running while their containers still shut down. */
   | { kind: 'stopping'; instanceIds: string[]; reason: string }
-  | { kind: 'held'; reason: string };
+  | { kind: 'held'; reason: string; transient?: boolean };
 
 function chunks(ids: readonly string[]): string[][] {
   const out: string[][] = [];
@@ -101,6 +102,7 @@ export async function readEcsProtection(
     return {
       kind: 'held',
       reason: `cdkd could not ask ECS whether they run tasks: ${describeAwsFailure(error).summary}`,
+      transient: isTransientReadFailure(error),
     };
   } finally {
     client.destroy();

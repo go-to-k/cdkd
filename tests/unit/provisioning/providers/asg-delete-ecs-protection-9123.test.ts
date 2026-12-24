@@ -49,6 +49,10 @@ interface Setup {
   /** A task starts once the group is at 0. */
   taskAfterScale?: boolean;
   releaseError?: Error;
+  /** The read after the scale to 0 fails this many times. */
+  throttledReads?: number;
+  /** This instance leaves the group while the group is scaled to 0. */
+  leaves?: string;
   /** Reads in which a task is still shutting down. */
   stoppingReads?: number;
   /** A second, idle record of each instance, listed last. */
@@ -74,6 +78,7 @@ function run(setup: Setup): Promise<unknown> {
   let zero = false;
   let stale = setup.staleReads;
   let stopping = setup.stoppingReads ?? 0;
+  let throttled = setup.throttledReads ?? 0;
   const states = structuredClone(setup.states);
   asgSend.mockImplementation((command: Cmd) => {
     switch (command.constructor.name) {
@@ -90,6 +95,7 @@ function run(setup: Setup): Promise<unknown> {
       }
       case 'UpdateAutoScalingGroupCommand':
         zero = true;
+        if (setup.leaves) delete states[setup.leaves];
         return Promise.resolve({});
       case 'SetInstanceProtectionCommand':
         if (setup.releaseError) return Promise.reject(setup.releaseError);
@@ -130,6 +136,14 @@ function run(setup: Setup): Promise<unknown> {
   });
   ecsSend.mockImplementation((command: Cmd) => {
     if (setup.ecsError) return Promise.reject(setup.ecsError);
+    if (zero && throttled > 0) {
+      throttled--;
+      const error = Object.assign(new Error('Rate exceeded'), {
+        $metadata: { httpStatusCode: 400 },
+      });
+      error.name = 'ThrottlingException';
+      return Promise.reject(error);
+    }
     const { input } = command;
     switch (command.constructor.name) {
       case 'ListClustersCommand':
@@ -275,6 +289,16 @@ describe('deleting a group whose instances ECS protected (#9123)', () => {
       (c) => (c[0] as Cmd).constructor.name === 'SetInstanceProtectionCommand'
     );
     expect(asgSend.mock.invocationCallOrder[release]!).toBeGreaterThan(lastTaskRead);
+  });
+
+  it('asks ECS again after a throttled read once the group is at 0', async () => {
+    expect(await run({ ...IDLE, throttledReads: 2 })).toBeUndefined();
+    expect(input('SetInstanceProtection')).toHaveLength(1);
+  });
+
+  it('releases only the instances still in the group', async () => {
+    expect(await run({ ...IDLE, leaves: I2 })).toBeUndefined();
+    expect(input('SetInstanceProtection').map((i) => i['InstanceIds'])).toEqual([[I1]]);
   });
 
   it('refuses when a task never finishes stopping', async () => {
