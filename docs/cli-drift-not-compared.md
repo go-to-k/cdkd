@@ -295,9 +295,8 @@ tag added to an untagged queue, a website or access logging turned on for a
 bucket, or a dead-letter queue attached to a queue. It is not drift when the
 value is still empty, the schema's own default, made only of read-only members
 or of AWS service tags, or when the key is one that another resource type
-writes onto this one (such as a cluster's `CapacityProviders`, a topic's
-`Subscription` or the rules of a security group declared as separate
-resources), wherever that resource lives. An OpenSearch or Elasticsearch
+writes onto this one (such as a cluster's `CapacityProviders` or a topic's
+`Subscription`), wherever that resource lives. An OpenSearch or Elasticsearch
 domain's `AccessPolicies` is not compared either while the stack holds the
 custom resource CDK's `accessPolicies` creates for that domain. On a resource cdkd manages through
 its own SDK code, only the properties that type's read reports whenever they
@@ -320,6 +319,15 @@ the first reading counts only when another resource type writes it onto this
 one; any other key that appears there (a default AWS applies because of the
 update itself) is compared from then on. A snapshot an older cdkd recorded with
 the writer's value is cleared by `cdkd drift --accept` once the writer is gone.
+
+A security group's ingress rules are compared even when your template declares
+none on the group itself. A rule that a separate `AWS::EC2::SecurityGroupIngress`
+of any stack in the same state bucket and region declares is left out, and any
+other rule, such as one added in the console, is drift that
+`cdkd drift --revert` removes. They are not compared while cdkd cannot tell
+such a rule from its separate resource (a rule that names its group, or its
+source group, by name instead of id), or while an EMR cluster manages the
+group, because EMR adds its own rules.
 
 A key your template did not declare is still compared when cdkd recorded a
 real value for it, such as a default AWS applied. An IAM role's, user's or

@@ -50,7 +50,6 @@ export class DriftSgSiblingRulesStack extends cdk.Stack {
     const d = new ec2.CfnSecurityGroup(this, 'SgD', {
       groupDescription: 'cdkd 8931 group D',
       vpcId: vpc.vpcId,
-      // Drift skips the ingress of a group that declares none and was recorded with none.
       securityGroupIngress: [
         { ipProtocol: 'tcp', fromPort: 22, toPort: 22, cidrIp: '10.1.0.0/16' },
       ],
@@ -68,10 +67,27 @@ export class DriftSgSiblingRulesStack extends cdk.Stack {
       toPort: 7443,
     });
 
+    // Declares no ingress of its own: separate rules only (go-to-k/cdkd#9076).
+    const e = new ec2.CfnSecurityGroup(this, 'SgE', {
+      groupDescription: 'cdkd 9076 group E',
+      vpcId: vpc.vpcId,
+      tags: [{ key: 'phase', value: modes.includes('group-e') ? '2' : '1' }],
+    });
+    const separate = { groupId: e.attrGroupId, ipProtocol: 'tcp', cidrIp: '10.0.0.0/16' };
+    new ec2.CfnSecurityGroupIngress(this, 'EIngress', { ...separate, fromPort: 6379, toPort: 6379 });
+    if (modes.includes('group-e')) {
+      new ec2.CfnSecurityGroupIngress(this, 'EIngress2', {
+        ...separate,
+        fromPort: 6380,
+        toPort: 6380,
+      });
+    }
+
     new cdk.CfnOutput(this, 'GroupA', { value: a.securityGroupId });
     new cdk.CfnOutput(this, 'GroupB', { value: b.securityGroupId });
     new cdk.CfnOutput(this, 'GroupC', { value: c.attrGroupId });
     new cdk.CfnOutput(this, 'GroupD', { value: d.attrGroupId });
+    new cdk.CfnOutput(this, 'GroupE', { value: e.attrGroupId });
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
   }
 }

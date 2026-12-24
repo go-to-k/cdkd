@@ -14,6 +14,7 @@ import {
   type SgDirection,
   sgRuleOwnershipIdentity,
 } from '../provisioning/sg-sibling-rules.js';
+import { undeclaredIngressIsAttributable } from '../provisioning/sg-undeclared-ingress.js';
 import { stripSiblingOwnedParentMembers } from '../provisioning/sibling-owned-members.js';
 import {
   isStoredExpression,
@@ -111,9 +112,16 @@ export function withoutOutsideMembers(
     if (own === undefined || recorded === undefined) continue;
     const explained = new Set([...own, ...recorded]);
     if (direction !== undefined) {
-      // EC2 may spell a declared rule otherwise, and adds default rules where none is declared.
+      // EC2 may spell a declared rule otherwise, and adds default egress where none is declared.
       const held = new Set(live.map(identityOf));
-      if (own.length === 0 || own.some((id) => !held.has(id))) continue;
+      if (own.some((id) => !held.has(id))) continue;
+      const group = { physicalId, groupName: baseline['GroupName'] };
+      if (
+        own.length === 0 &&
+        (direction === 'egress' || !undeclaredIngressIsAttributable(group, context))
+      ) {
+        continue;
+      }
       const others = identitiesOf(siblingRules(physicalId, direction, context), list);
       if (others === undefined) continue;
       for (const id of others) explained.add(id);

@@ -1,0 +1,224 @@
+import { describe, expect, it } from 'vite-plus/test';
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { withoutOutsideMembers } from '../../../src/deployment/outside-members.js';
+import { siblingWrittenKeys } from '../../../src/provisioning/cc-unset-at-capture.js';
+import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
+import type { ReadCurrentStateContext } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+/**
+ * go-to-k/cdkd#9076: a rule added by hand to a group that declares no inline ingress was never
+ * reported, because another resource type can write the list. Drift and the baseline a later
+ * deploy or rollback stores are driven from ONE table, so neither can hide what the other reports.
+ */
+type Bag = Record<string, unknown>;
+type Siblings = NonNullable<ReadCurrentStateContext['siblings']>;
+
+const GROUP = 'sg-0123456789abcdef0';
+const NAME = 'the-group';
+const HAND = { IpProtocol: 'tcp', FromPort: 22, ToPort: 22, CidrIp: '0.0.0.0/0' };
+const OWN = { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/16' };
+const SECRET = '{{resolve:secretsmanager:s:SecretString}}';
+
+const sibling = (resourceType: string, properties: Bag): Siblings[string] => ({
+  resourceType,
+  physicalId: 'x',
+  properties,
+  attributes: {},
+});
+const rule = (properties: Bag): Siblings[string] =>
+  sibling('AWS::EC2::SecurityGroupIngress', properties);
+const emr = (instances: unknown): Siblings[string] =>
+  sibling('AWS::EMR::Cluster', { Instances: instances });
+
+const record = (properties: Bag, observed: Bag): ResourceState => ({
+  physicalId: GROUP,
+  resourceType: 'AWS::EC2::SecurityGroup',
+  properties,
+  observedProperties: observed,
+  attributes: {},
+  dependencies: [],
+  provisionedBy: 'sdk',
+});
+
+const provider = new EC2Provider();
+
+async function drifted(
+  live: unknown[],
+  siblings: Siblings | undefined,
+  recorded: unknown[] = [],
+  extra: Partial<ResourceState> = {},
+  properties: Bag = {}
+): Promise<string[]> {
+  const observed = { GroupName: NAME, SecurityGroupIngress: recorded };
+  const changes = await computeDriftChanges({
+    resource: { ...record(properties, observed), ...extra },
+    logicalId: 'Sg',
+    provider,
+    comparisonBaseline: observed,
+    aws: { GroupName: NAME, SecurityGroupIngress: live },
+    resolvePrincipalUniqueId: async () => undefined,
+    ...(siblings !== undefined && { readContext: { siblings } }),
+  });
+  return changes.map((c) => c.path);
+}
+
+/** What the next deploy or rollback that updates the group records. */
+const stored = (live: unknown[], siblings: Siblings | undefined): unknown =>
+  withoutOutsideMembers(
+    record({}, {}),
+    { GroupName: NAME, SecurityGroupIngress: live },
+    { GroupName: NAME, SecurityGroupIngress: [] },
+    siblings === undefined ? undefined : { siblings }
+  )['SecurityGroupIngress'];
+
+const REPORTED: Array<[string, unknown[], Siblings]> = [
+  ['nothing else writes the group', [HAND], {}],
+  ['a separate rule is there too', [OWN, HAND], { R: rule({ GroupId: GROUP, ...OWN }) }],
+  ['only another group has a separate rule', [HAND], { R: rule({ GroupId: 'sg-other', ...HAND }) }],
+  ['a rule names another group by name', [HAND], { R: rule({ GroupName: 'other', ...OWN }) }],
+  [
+    'an EMR cluster names other groups',
+    [HAND],
+    { E: emr({ EmrManagedMasterSecurityGroup: 'sg-a', EmrManagedSlaveSecurityGroup: 'sg-b' }) },
+  ],
+  ['an EMR cluster names no group', [HAND], { E: emr({}) }],
+];
+
+const QUIET: Array<[string, unknown[], Siblings]> = [
+  ['the only live rule is a separate one', [OWN], { R: rule({ GroupId: GROUP, ...OWN }) }],
+  [
+    'a rule names the group by name',
+    [OWN],
+    { R: rule({ GroupName: NAME, ...OWN }) },
+  ],
+  ['a rule whose group is redacted', [OWN], { R: rule({ GroupId: SECRET, ...OWN }) }],
+  ['a rule that names no group', [OWN], { R: rule({ ...OWN }) }],
+  [
+    'a rule whose peer AWS reads back by id',
+    [{ IpProtocol: 'tcp', FromPort: 1, ToPort: 1, SourceSecurityGroupId: 'sg-peer' }],
+    {
+      R: rule({
+        GroupId: GROUP,
+        IpProtocol: 'tcp',
+        FromPort: 1,
+        ToPort: 1,
+        SourceSecurityGroupName: 'peer',
+      }),
+    },
+  ],
+  [
+    'a rule whose ports cannot be read',
+    [OWN],
+    { R: rule({ GroupId: GROUP, ...OWN, FromPort: 'x' }) },
+  ],
+  ...(
+    ['EmrManagedMasterSecurityGroup', 'EmrManagedSlaveSecurityGroup', 'ServiceAccessSecurityGroup'] as const
+  ).map((key): [string, unknown[], Siblings] => [
+    `an EMR cluster manages the group as ${key}`,
+    [HAND],
+    { E: emr({ [key]: GROUP }) },
+  ]),
+  [
+    'an EMR cluster whose group is redacted',
+    [HAND],
+    { E: emr({ EmrManagedMasterSecurityGroup: SECRET }) },
+  ],
+  ['an EMR cluster whose Instances is unreadable', [HAND], { E: emr('***') }],
+];
+
+describe('an ingress rule added to a group that declares none (#9076)', () => {
+  it.each(REPORTED)('is drift: %s', async (_label, live, siblings) => {
+    expect(await drifted(live, siblings)).toEqual(['SecurityGroupIngress']);
+  });
+
+  it.each(REPORTED)('and the next write does not record it: %s', (_label, live, siblings) => {
+    expect(stored(live, siblings)).toEqual(live.filter((r) => r !== HAND));
+  });
+
+  it('is drift where an update recorded the list as another writer’s', async () => {
+    const siblings = { R: rule({ GroupId: GROUP, ...OWN }) };
+    const extra = { undeclaredWrittenKeys: ['SecurityGroupIngress'] };
+    expect(await drifted([OWN, HAND], siblings, [OWN], extra)).toEqual(['SecurityGroupIngress']);
+    expect(await drifted([OWN], siblings, [OWN], extra)).toEqual([]);
+  });
+
+  it('is not drift once recorded, and its later removal is not either', async () => {
+    expect(await drifted([HAND], {}, [HAND])).toEqual([]);
+    expect(await drifted([], {}, [HAND])).toEqual([]);
+  });
+
+  it('leaves a declared list to the ordinary comparison', async () => {
+    const properties = { SecurityGroupIngress: [OWN] };
+    expect(await drifted([OWN, HAND], undefined, [OWN], {}, properties)).toEqual([
+      'SecurityGroupIngress',
+    ]);
+  });
+});
+
+describe('a rule cdkd cannot tell from another writer’s stays quiet (#9076)', () => {
+  it.each(QUIET)('%s', async (_label, live, siblings) => {
+    expect(await drifted(live, siblings)).toEqual([]);
+    expect(stored(live, siblings)).toEqual(live);
+  });
+
+  it('no record of the other resources', async () => {
+    expect(await drifted([HAND], undefined)).toEqual([]);
+    expect(stored([HAND], undefined)).toEqual([HAND]);
+  });
+});
+
+/**
+ * Every whole top-level key another resource type writes is skipped while undeclared and recorded
+ * empty. Each needs a decision here: `compared`, or why an addition stays unreported.
+ */
+const COMPARED = 'compared';
+const IAM = 'compared by the undeclared-grant rule (#6627)';
+const LIVE = 'a scaler or service moves the value at run time, so AWS is right';
+const ATTACHED = 'services attach these by themselves (EBS, ECS, load balancers)';
+const SETTING = 'one value, not a list: a change cannot be told from the other resource’s write';
+const UNCOMPARED = 'undeclaredUncomparedDriftKeys, documented: any writer in any stack';
+const on = (type: string, keys: readonly string[], verdict: string): [string, string][] =>
+  keys.map((key) => [`${type}.${key}`, verdict]);
+
+const VERDICTS: Readonly<Record<string, string>> = Object.fromEntries([
+  ...on('AWS::EC2::SecurityGroup', ['SecurityGroupIngress'], COMPARED),
+  ...on('AWS::EC2::SecurityGroup', ['SecurityGroupEgress'], 'separateEgressComparedKeys: AWS adds a default'),
+  ...on('AWS::IAM::Role', ['ManagedPolicyArns', 'Policies'], IAM),
+  ...on('AWS::IAM::Group', ['ManagedPolicyArns', 'Policies'], IAM),
+  ...on('AWS::IAM::User', ['Groups', 'ManagedPolicyArns', 'Policies'], IAM),
+  ...on('AWS::IAM::ManagedPolicy', ['Groups', 'Roles', 'Users'], UNCOMPARED),
+  ...on('AWS::S3::Bucket', ['NotificationConfiguration'], UNCOMPARED),
+  ...on('AWS::Events::EventBus', ['Policy'], UNCOMPARED),
+  ...['RDS', 'DocDB', 'Neptune'].flatMap((service) =>
+    on(`AWS::${service}::GlobalCluster`, ['SourceDBClusterIdentifier'], UNCOMPARED)
+  ),
+  ...on('AWS::AccessAnalyzer::Analyzer', ['ArchiveRules'], 'not measured: whether the read returns an empty list'),
+  ...on(
+    'AWS::AutoScaling::AutoScalingGroup',
+    ['DesiredCapacity', 'MaxSize', 'MinSize'],
+    LIVE
+  ),
+  ...on('AWS::AutoScaling::AutoScalingGroup', ['LifecycleHookSpecificationList'], 'CodeDeploy adds its own hooks'),
+  ...on('AWS::ECS::Service', ['DesiredCount'], LIVE),
+  ...on('AWS::EMR::InstanceGroupConfig', ['InstanceCount'], LIVE),
+  ...on('AWS::ElastiCache::CacheCluster', ['NumCacheNodes'], LIVE),
+  ...on('AWS::ElastiCache::ReplicationGroup', ['NumNodeGroups', 'ReplicasPerNodeGroup'], LIVE),
+  ...on('AWS::EC2::Instance', ['BlockDeviceMappings', 'NetworkInterfaces', 'Volumes'], ATTACHED),
+  ...on('AWS::EC2::EIP', ['InstanceId'], SETTING),
+  ...on('AWS::EC2::Subnet', ['Ipv6CidrBlock'], SETTING),
+  ...on('AWS::EC2::VPC', ['VpcEncryptionControl'], SETTING),
+  ...on('AWS::Route53::HostedZone', ['QueryLoggingConfig'], SETTING),
+  ...on('AWS::ECS::Cluster', ['CapacityProviders', 'DefaultCapacityProviderStrategy'], SETTING),
+  ...on('AWS::SNS::Topic', ['Subscription'], 'subscribers add themselves, and a revert would cut them off'),
+]);
+
+describe('every undeclared key another resource type writes has a verdict (#9076)', () => {
+  const population = [...siblingWrittenKeys()].flatMap(([type, keys]) =>
+    [...keys].map((key) => `${type}.${key}`)
+  );
+
+  it('and no verdict is stale', () => {
+    expect(population.sort()).toEqual(Object.keys(VERDICTS).sort());
+  });
+});

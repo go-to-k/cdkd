@@ -41,6 +41,7 @@ GROUP_A=""
 GROUP_B=""
 GROUP_C=""
 GROUP_D=""
+GROUP_E=""
 RULE_SECRET=""
 RULE_CIDR=""
 VPC_ID=""
@@ -160,11 +161,13 @@ GROUP_A="$(jq -r '.outputs.GroupA // empty' <<<"${STATE_JSON}")"
 GROUP_B="$(jq -r '.outputs.GroupB // empty' <<<"${STATE_JSON}")"
 GROUP_C="$(jq -r '.outputs.GroupC // empty' <<<"${STATE_JSON}")"
 GROUP_D="$(jq -r '.outputs.GroupD // empty' <<<"${STATE_JSON}")"
+GROUP_E="$(jq -r '.outputs.GroupE // empty' <<<"${STATE_JSON}")"
 VPC_ID="$(jq -r '.outputs.VpcId // empty' <<<"${STATE_JSON}")"
 case "${GROUP_A}" in sg-?*) ;; *) echo "FAIL: GroupA output is not a group id: '${GROUP_A}'" >&2; exit 1 ;; esac
 case "${GROUP_B}" in sg-?*) ;; *) echo "FAIL: GroupB output is not a group id: '${GROUP_B}'" >&2; exit 1 ;; esac
 case "${GROUP_C}" in sg-?*) ;; *) echo "FAIL: GroupC output is not a group id: '${GROUP_C}'" >&2; exit 1 ;; esac
 case "${GROUP_D}" in sg-?*) ;; *) echo "FAIL: GroupD output is not a group id: '${GROUP_D}'" >&2; exit 1 ;; esac
+case "${GROUP_E}" in sg-?*) ;; *) echo "FAIL: GroupE output is not a group id: '${GROUP_E}'" >&2; exit 1 ;; esac
 case "${VPC_ID}" in vpc-?*) ;; *) echo "FAIL: VpcId output is not a VPC id: '${VPC_ID}'" >&2; exit 1 ;; esac
 read_ports
 expect_ports "SgA ingress" "${A_IN}" "443 5432"
@@ -538,12 +541,44 @@ for target in "SgC:${GROUP_C}:${SG_C_LID}" "SgB:${GROUP_B}:${SG_B_LID}"; do
   assert_drift_clean "revoking ${name}'s 9443 egress" CDKD_TEST_UPDATE=nofrom
 done
 
+echo "==> Phase 6e: a rule added to a group that declares no ingress itself is drift (go-to-k/cdkd#9076)"
+SG_E_LID="$(group_lid "${GROUP_E}")"
+[ -n "${SG_E_LID}" ] || { echo "FAIL: no AWS::EC2::SecurityGroup record holds ${GROUP_E}" >&2; exit 1; }
+expect_ports "SgE ingress (separate rule only)" "$(ports "${GROUP_E}" IpPermissions)" "6379"
+aws ec2 authorize-security-group-ingress --group-id "${GROUP_E}" --region "${REGION}" \
+  --ip-permissions 'IpProtocol=tcp,FromPort=9022,ToPort=9022,IpRanges=[{CidrIp=10.9.0.0/16}]' >/dev/null
+assert_only_hand_rule() { # usage: assert_only_hand_rule <drift JSON> <label>
+  local got
+  got="$(jq -c --arg l "${SG_E_LID}" '[.[] | (.drifted // [])[] | select(.logicalId == $l) | .changes[].awsValue[].FromPort]' <<<"$1")"
+  [ "${got}" = "[9022]" ] || { echo "FAIL: $2: SgE's drift names the ports ${got}, want [9022] (#9076)" >&2; exit 1; }
+  echo "    OK: $2: only the hand-added rule is named"
+}
+DRIFT_6E="$(revert_drift_json CDKD_TEST_UPDATE=nofrom)" || exit 1
+expect_group_drift "drift reports SgE's added 9022 ingress" "${DRIFT_6E}" "${SG_E_LID}" SecurityGroupIngress ""
+assert_only_hand_rule "${DRIFT_6E}" "before the deploy"
+echo "==> Phase 6e: a deploy that updates SgE and adds a separate rule does not record the added one"
+CDKD_TEST_UPDATE=nofrom,group-e node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes | withhold
+expect_ports "SgE ingress (after the deploy)" "$(ports "${GROUP_E}" IpPermissions)" "6379 6380 9022"
+DRIFT_6E="$(revert_drift_json CDKD_TEST_UPDATE=nofrom,group-e)" || exit 1
+expect_group_drift "drift still reports SgE's 9022 ingress" "${DRIFT_6E}" "${SG_E_LID}" SecurityGroupIngress ""
+assert_only_hand_rule "${DRIFT_6E}" "after the deploy"
+revert_identity_snapshot "${REVERT_DIR}/revert-ids-6e-before" "${STACK}" "${SG_E_LID}" || exit 1
+REVERT_6E_RC=0
+run_revert CDKD_TEST_UPDATE=nofrom,group-e >"${REVERT_DIR}/revert-6e.log" 2>&1 || REVERT_6E_RC=$?
+sed 's/^/    | /' "${REVERT_DIR}/revert-6e.log" | withhold
+revert_identity_verify "${REVERT_DIR}/revert-ids-6e-before" "${REVERT_DIR}/revert-ids-6e-after" 1 "${REVERT_DIR}/revert-6e.log" || exit 1
+[ "${REVERT_6E_RC}" -eq 0 ] || { echo "FAIL: Phase 6e: cdkd drift --revert exited ${REVERT_6E_RC}, want 0" >&2; exit 1; }
+expect_ports "SgE ingress (after the 6e revert)" "$(ports "${GROUP_E}" IpPermissions)" "6379 6380"
+assert_drift_clean "the phase 6e revert" CDKD_TEST_UPDATE=nofrom,group-e
+
 echo "==> Phase 7: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "security group ${GROUP_A} leaked" aws ec2 describe-security-groups --group-ids "${GROUP_A}"
 assert_gone "security group ${GROUP_B} leaked" aws ec2 describe-security-groups --group-ids "${GROUP_B}"
 assert_gone "security group ${GROUP_C} leaked" aws ec2 describe-security-groups --group-ids "${GROUP_C}"
 assert_gone "security group ${GROUP_D} leaked" aws ec2 describe-security-groups --group-ids "${GROUP_D}"
+assert_gone "security group ${GROUP_E} leaked" aws ec2 describe-security-groups --group-ids "${GROUP_E}"
 assert_gone "VPC ${VPC_ID} leaked" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}"
 assert_gone "state ${STATE_KEY} leaked" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 

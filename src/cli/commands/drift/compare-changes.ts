@@ -38,6 +38,7 @@ import { withoutClearedNestedMembers } from './revert-nested-unset.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
 import { separateEgressComparedKeys } from '../../../provisioning/sg-egress-holders.js';
+import { undeclaredIngressComparedKeys } from '../../../provisioning/sg-undeclared-ingress.js';
 import {
   formatOwnedPath,
   redactedSiblingLimits,
@@ -105,6 +106,13 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       resource.resourceType,
       resource.physicalId,
       resource.properties,
+      readContext
+    ),
+    ...undeclaredIngressComparedKeys(
+      resource.resourceType,
+      resource.physicalId,
+      resource.properties,
+      aws,
       readContext
     ),
   ];
