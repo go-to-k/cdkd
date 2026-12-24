@@ -286,6 +286,45 @@ const live = (value: unknown): string =>
     ? value
     : JSON.stringify(value);
 
+describe('a producer that moves', () => {
+  for (const [from, to] of [
+    [split(TOKEN), split(TOKEN, 1)],
+    [TOKEN, split(TOKEN)],
+    [split(TOKEN), TOKEN],
+    [TOKEN, 'public-text'],
+    ['public-text', split(TOKEN)],
+  ]) {
+    const title = `${JSON.stringify(from)} to ${JSON.stringify(to)}`;
+    it(`sends the new value to every reader: ${title}`, async () => {
+      const e = engine(LEVELS);
+      await e.deploy(templateFor(from));
+      e.ops.length = 0;
+      const result = await e.deploy(templateFor(to));
+      const p = live(e.sent.get('P')!['Value']);
+      expect(e.sent.get('Rwhole')!['Value']).toBe(p);
+      expect(e.sent.get('Rsub')!['Value']).toBe(`x/${p}/y`);
+      expect(e.sent.get('RbareSub')!['Value']).toBe(p);
+      expect(e.sent.get('Chain')!['Value']).toBe(p);
+      expect(leaks(e, ['QZXWVUTSRP', 'LKJHGFDSAM'], result)).toEqual([]);
+      e.ops.length = 0;
+      await e.deploy(templateFor(to));
+      expect(e.ops).toEqual([]);
+    });
+
+    it(`sends it on the next deploy after the readers failed: ${title}`, async () => {
+      const e = engine(LEVELS);
+      await e.deploy(templateFor(from));
+      const readers = [...Object.keys(READERS).map((n) => `R${n}`)];
+      await e.deploy(templateFor(to), readers).catch((error: unknown) => H.lines.push(String(error)));
+      await e.deploy(templateFor(to));
+      const p = live(e.sent.get('P')!['Value']);
+      expect(e.sent.get('Rwhole')!['Value']).toBe(p);
+      expect(e.sent.get('Rjoin')!['Value']).toBe(`x/${p}`);
+      expect(leaks(e, ['QZXWVUTSRP', 'LKJHGFDSAM'], undefined)).toEqual([]);
+    });
+  }
+});
+
 for (const [name, producer] of Object.entries(PRODUCERS)) {
   describe(`a producer that holds ${name}`, () => {
     it('no reader stores, publishes or prints it, and an unchanged redeploy sends nothing', async () => {
@@ -312,6 +351,9 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       expect(leaks(e, producer.never, second)).toEqual([]);
       const after = e.state().resources;
       for (const [id, record] of Object.entries(JSON.parse(before) as typeof after)) {
+        // A value under the needle floor gets its input fingerprint on the second save.
+        if (id === 'P') delete (after[id] as Record<string, unknown>)['maskedPropertyInputFingerprints'];
+        if (id === 'P') delete (record as Record<string, unknown>)['maskedPropertyInputFingerprints'];
         expect(after[id], id).toEqual(record);
       }
     });

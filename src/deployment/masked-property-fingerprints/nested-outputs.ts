@@ -387,19 +387,21 @@ export async function maskedInputWalk(
   templateValue: unknown,
   sources: MaskedInputSources,
   covered?: ReadonlySet<string>
-): Promise<{ fingerprint: string; form: unknown; proven: boolean } | undefined> {
+): Promise<{ fingerprint: string; legacy?: string; form: unknown; proven: boolean } | undefined> {
   let part: InputForm;
+  let legacy: InputForm | undefined;
+  const walk = (): Walk => newWalk(sources, undefined, covered);
   try {
-    part = await inputForm(
-      templateValue,
-      covered === undefined ? newWalk(sources) : newWalk(sources, undefined, covered)
-    );
+    const echoed = { found: false };
+    part = await inputForm(templateValue, { ...walk(), echoed });
+    if (echoed.found) legacy = await inputForm(templateValue, walk());
   } catch (error) {
     if (error instanceof UnknownInput) return undefined;
     throw error;
   }
   return {
     fingerprint: inputFingerprintOf(part.form, templateValue),
+    ...(legacy !== undefined && { legacy: inputFingerprintOf(legacy.form, templateValue) }),
     form: part.form,
     proven: covered !== undefined && isProven(part),
   };

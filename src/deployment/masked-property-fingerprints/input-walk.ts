@@ -3,6 +3,7 @@ import { printingCorpusOf, type RecordedSecretValues } from '../secret-redaction
 import { conditionsAssumedFalse } from '../assumed-conditions.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import { declaresNoEcho } from '../noecho-declared.js';
+import { propertyNamedBy } from '../secret-redaction/repeated-property.js';
 import { canonicalJson } from './core.js';
 import {
   getAttAttribute,
@@ -166,6 +167,8 @@ export interface Walk {
   stackChain: ReadonlySet<string>;
   shared: NestedShared;
   covered?: ReadonlySet<string> | undefined;
+  /** Set when a read's form took in the property it repeats. */
+  echoed?: { found: boolean } | undefined;
 }
 
 export interface NestedShared {
@@ -395,6 +398,38 @@ export async function resolvedInput(node: unknown, walk: Walk): Promise<InputFor
   return { form: resolved.value, concrete: true };
 }
 
+/**
+ * A masked read compares equal whatever its producer now holds, so take in the producer's own
+ * expression where the attribute repeats a property built from a dynamic reference.
+ */
+async function repeatedPropertyInput(
+  target: string,
+  attribute: string | undefined,
+  node: unknown,
+  walk: Walk
+): Promise<InputForm | undefined> {
+  if (walk.echoed === undefined || attribute === undefined) return undefined;
+  const definition = walk.resources[target];
+  const source = propertyNamedBy(
+    isPlainObject(definition) ? definition['Properties'] : undefined,
+    attribute
+  );
+  const step = `${target}.${attribute}`;
+  if (source === undefined || walk.inProgress.has(step)) return undefined;
+  walk.inProgress.add(step);
+  try {
+    const form = (await inputForm(source.value, walk)).form;
+    if (!mentionsDynamicReference(canonicalJson(form))) return undefined;
+    walk.echoed.found = true;
+    return { form: { read: node, repeats: form }, concrete: false };
+  } catch (error) {
+    if (error instanceof UnknownInput) return undefined;
+    throw error;
+  } finally {
+    walk.inProgress.delete(step);
+  }
+}
+
 async function nameInput(name: string, node: unknown, walk: Walk): Promise<InputForm> {
   if (name === 'AWS::NoValue') return { form: node, concrete: false, ...proof(walk, () => true) };
   if (name.startsWith('AWS::')) return resolvedInput(node, walk);
@@ -479,7 +514,10 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
           return { form: { [key]: [operand[0], attribute.form] }, concrete: false };
         }
       }
-      return nameInput(target, value, walk);
+      return (
+        (await repeatedPropertyInput(target, getAttAttribute(operand, target), value, walk)) ??
+        nameInput(target, value, walk)
+      );
     }
     case 'Fn::If': {
       if (!Array.isArray(operand) || typeof operand[0] !== 'string') {
@@ -520,11 +558,7 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
             : dot > 0 && !name.startsWith('AWS::')
               ? Object.hasOwn(walk.resources, name.slice(0, dot)) &&
                 !hasOpaqueAttributes(name.slice(0, dot), walk)
-                ? await nameInput(
-                    name.slice(0, dot),
-                    { 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] },
-                    walk
-                  )
+                ? await inputForm({ 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] }, walk)
                 : {
                     form: { 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] },
                     concrete: false,

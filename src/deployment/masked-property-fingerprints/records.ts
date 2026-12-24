@@ -29,6 +29,8 @@ export type InputFingerprinter = (key: string) => Promise<string | undefined>;
 
 export type BindingFingerprinter = InputFingerprinter & {
   binding(key: string): Promise<string | undefined>;
+  /** The fingerprint an older cdkd stamped, where today's takes in more. */
+  legacy(key: string): Promise<string | undefined>;
   form(key: string): Promise<unknown>;
   concrete(key: string): Promise<boolean>;
   passedSecretBinding(
@@ -59,7 +61,7 @@ export function inputFingerprinter(
   sources: MaskedInputSources,
   coveredFor?: (key: string) => ReadonlySet<string> | undefined
 ): BindingFingerprinter {
-  type Walked = Promise<{ fingerprint: string; form: unknown; proven: boolean } | undefined>;
+  type Walked = ReturnType<typeof maskedInputWalk>;
   const memo = new Map<string, Walked>();
   const walk = (key: string) => {
     let pending = memo.get(key);
@@ -102,6 +104,7 @@ export function inputFingerprinter(
   const fingerprinter = async (key: string) => (await walk(key))?.fingerprint;
   return Object.assign(fingerprinter, {
     form: async (key: string) => (await walk(key))?.form,
+    legacy: async (key: string) => (await walk(key))?.legacy,
     binding: async (key: string) => {
       const walked = await walk(key);
       return walked?.proven === true ? walked.fingerprint : undefined;
@@ -305,6 +308,14 @@ export async function movedMaskedProperties(
   if (properties === null || typeof properties !== 'object') return [];
   const inputs = maskedPropertyInputFingerprintsOf(record);
   const moved: string[] = [];
+  const inputsDiffer = async (key: string, now: string, bound: string): Promise<boolean> => {
+    const was = splitInputFingerprint(bound).input;
+    if (splitInputFingerprint(now).input === was) return false;
+    const legacy = await (fingerprinter as Partial<BindingFingerprinter>).legacy?.(key);
+    if (legacy === undefined || splitInputFingerprint(legacy).input !== was) return true;
+    onRebaseline?.(key, now);
+    return false;
+  };
   for (const [key, fingerprint] of recorded) {
     if (!Object.hasOwn(templateProps, key) || !Object.hasOwn(properties, key)) continue;
     if (!holdsMaskLeaf((properties as Record<string, unknown>)[key])) continue;
@@ -321,11 +332,7 @@ export async function movedMaskedProperties(
     const bound = inputs.get(key);
     if (passed === 'none') {
       const now = await fingerprinter(key);
-      if (
-        bound !== undefined &&
-        now !== undefined &&
-        splitInputFingerprint(now).input !== splitInputFingerprint(bound).input
-      ) {
+      if (bound !== undefined && now !== undefined && (await inputsDiffer(key, now, bound))) {
         moved.push(key);
       } else {
         onUnverified?.(key, 'none');
@@ -338,10 +345,7 @@ export async function movedMaskedProperties(
       if (now !== undefined && bound === undefined) {
         onRebaseline?.(key, now);
         onUnverified?.(key, passed);
-      } else if (
-        now === undefined ||
-        splitInputFingerprint(now).input !== splitInputFingerprint(bound!).input
-      ) {
+      } else if (now === undefined || (await inputsDiffer(key, now, bound!))) {
         moved.push(key);
       } else {
         onUnverified?.(key, passed);
@@ -352,7 +356,7 @@ export async function movedMaskedProperties(
     const now = await fingerprinter(key);
     if (now === undefined) continue;
     if (bound !== undefined) {
-      if (splitInputFingerprint(now).input !== splitInputFingerprint(bound).input) moved.push(key);
+      if (await inputsDiffer(key, now, bound)) moved.push(key);
     } else {
       onRebaseline!(key, now);
     }
