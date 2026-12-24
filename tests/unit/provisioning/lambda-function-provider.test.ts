@@ -1790,6 +1790,35 @@ describe('LambdaFunctionProvider', () => {
       expect(mockLambdaSend.mock.calls[2][0]).toBeInstanceOf(DeleteFunctionCommand);
     });
 
+    it('clears an EFS mount in the same pre-detach call, which Lambda otherwise refuses', async () => {
+      mockLambdaSend
+        .mockResolvedValueOnce({}) // UpdateFunctionConfiguration (pre-detach)
+        .mockResolvedValueOnce({ Configuration: { LastUpdateStatus: 'Successful' } }) // GetFunction (wait)
+        .mockResolvedValueOnce({}); // DeleteFunction
+      mockEc2Send.mockResolvedValueOnce({ NetworkInterfaces: [] });
+
+      const promise = provider.delete('Fn', 'fn-efs', 'AWS::Lambda::Function', {
+        VpcConfig: { SubnetIds: ['subnet-aaa'], SecurityGroupIds: ['sg-1'] },
+        FileSystemConfigs: [
+          {
+            Arn: 'arn:aws:elasticfilesystem:us-east-1:123456789012:access-point/fsap-1',
+            LocalMountPath: '/mnt/data',
+          },
+        ],
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await promise;
+
+      const updateCmd = mockLambdaSend.mock.calls[0][0];
+      expect(updateCmd).toBeInstanceOf(UpdateFunctionConfigurationCommand);
+      expect(updateCmd.input).toEqual({
+        FunctionName: 'fn-efs',
+        VpcConfig: { SubnetIds: [], SecurityGroupIds: [] },
+        FileSystemConfigs: [],
+      });
+      expect(mockLambdaSend.mock.calls[2][0]).toBeInstanceOf(DeleteFunctionCommand);
+    });
+
     it('returns early when pre-detach hits ResourceNotFoundException (function already gone)', async () => {
       mockLambdaSend.mockRejectedValueOnce(
         new ResourceNotFoundException({
