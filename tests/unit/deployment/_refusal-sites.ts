@@ -27,27 +27,49 @@ function each(node: ts.Node, visit: (node: ts.Node) => void): void {
   ts.forEachChild(node, (child) => each(child, visit));
 }
 
+interface Parsed {
+  readonly file: ts.SourceFile;
+  readonly refusals: readonly ts.Node[];
+  readonly calls: ReadonlyMap<string, readonly ts.Node[]>;
+}
+
+const parsed = new Map<string, Parsed>();
+
+function parse(name: string, text: string): Parsed {
+  const key = `${name}\n${text}`;
+  const known = parsed.get(key);
+  if (known !== undefined) return known;
+  const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+  const refusals: ts.Node[] = [];
+  const calls = new Map<string, ts.Node[]>();
+  each(file, (node) => {
+    if (ts.isNewExpression(node)) {
+      if (node.expression.getText() === 'ResourceUpdateNotSupportedError') refusals.push(node);
+    } else if (ts.isCallExpression(node)) {
+      const callee = ts.isPropertyAccessExpression(node.expression)
+        ? node.expression.name.text
+        : node.expression.getText();
+      calls.set(callee, [...(calls.get(callee) ?? []), node]);
+    }
+  });
+  const result = { file, refusals, calls };
+  parsed.set(key, result);
+  return result;
+}
+
+/** A file with neither word holds no refusal and calls no shared helper. */
+const RELEVANT = /ResourceUpdateNotSupportedError|refuse[A-Z]/;
+
 /**
  * Every place that refuses an update. A helper that only refuses (`refuse*`, one returning `never`,
  * one nested in the update) stands for its callers, so another caller is another site.
  */
 export function findRefusalSites(files: ReadonlyMap<string, string>): RefusalSite[] {
-  const sources = [...files].map(([name, text]) =>
-    ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)
-  );
-  const callsOf = (name: string, within: readonly ts.SourceFile[]): ts.Node[] => {
-    const calls: ts.Node[] = [];
-    for (const source of within) {
-      each(source, (node) => {
-        if (!ts.isCallExpression(node)) return;
-        const callee = ts.isPropertyAccessExpression(node.expression)
-          ? node.expression.name.text
-          : node.expression.getText();
-        if (callee === name) calls.push(node);
-      });
-    }
-    return calls;
-  };
+  const sources = [...files]
+    .filter(([, text]) => RELEVANT.test(text))
+    .map(([name, text]) => parse(name, text));
+  const callsOf = (name: string, within: readonly Parsed[]): ts.Node[] =>
+    within.flatMap(({ calls }) => calls.get(name) ?? []);
   const expand = (node: ts.Node): RefusalSite[] => {
     const file = node.getSourceFile();
     const fn = enclosing(node);
@@ -57,7 +79,7 @@ export function findRefusalSites(files: ReadonlyMap<string, string>): RefusalSit
       const local =
         fn.type?.kind === ts.SyntaxKind.NeverKeyword || enclosing(fn) !== undefined;
       if (shared || local) {
-        const callers = callsOf(name, shared ? sources : [file]);
+        const callers = callsOf(name, shared ? sources : sources.filter((one) => one.file === file));
         if (callers.length > 0) return callers.flatMap(expand);
       }
     }
@@ -65,18 +87,7 @@ export function findRefusalSites(files: ReadonlyMap<string, string>): RefusalSit
       { where: `${file.fileName}#${name ?? ''}`, text: node.getText().replace(/\s+/g, ' ').slice(0, 160) },
     ];
   };
-  const sites: RefusalSite[] = [];
-  for (const source of sources) {
-    each(source, (node) => {
-      if (
-        ts.isNewExpression(node) &&
-        node.expression.getText() === 'ResourceUpdateNotSupportedError'
-      ) {
-        sites.push(...expand(node));
-      }
-    });
-  }
-  return sites;
+  return sources.flatMap(({ refusals }) => refusals.flatMap(expand));
 }
 
 export function provisioningSources(): Map<string, string> {

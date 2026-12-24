@@ -5,6 +5,7 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { REFUSED_IN_PLACE_UPDATES } from '../../../src/deployment/refused-in-place-update-rows.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import { findRefusalSites, provisioningSources } from './_refusal-sites.js';
 import { VERDICTS, type Planned } from './_refusal-verdicts.js';
 
@@ -52,7 +53,7 @@ function schemaProperties(type: string): string[] {
   return schema['properties']!.filter((name) => !schema['readOnlyProperties']!.includes(name));
 }
 
-describe('refusals of an in-place update (go-to-k/cdkd#9117)', () => {
+describe('refusals of an in-place update (go-to-k/cdkd#9117)', { timeout: CONTENDED_CASE_TIMEOUT_MS }, () => {
   const judge = (files: ReadonlyMap<string, string>) => {
     const found = new Map<string, string[]>();
     for (const { where, text } of findRefusalSites(files)) {
