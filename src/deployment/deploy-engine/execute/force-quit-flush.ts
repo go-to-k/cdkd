@@ -61,6 +61,8 @@ export function inFlightOperationsAsFailed(
           run.engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
             oldDeletedBeforeCreate: true,
           }),
+        ...(change.changeType === 'UPDATE' &&
+          run.engine.replacementRun.replacementAttemptField(logicalId)),
       });
     }
   }
