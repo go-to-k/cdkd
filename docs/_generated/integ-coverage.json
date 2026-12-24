@@ -1149,6 +1149,7 @@
         "asg-rolling-signals",
         "asg-singular-notification",
         "asg-update-policy",
+        "cc-refused-update-shapes",
         "cc-scheduled-action-rhp-revert",
         "cc-update-read-back-defaults",
         "drift-nested-unset-members",
@@ -1178,6 +1179,9 @@
           "l1",
           "l2",
           "literal"
+        ],
+        "cc-refused-update-shapes": [
+          "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
           "l2"
@@ -9537,6 +9541,7 @@
         "cc-read-back-empty-lists",
         "cc-read-back-resends",
         "cc-read-only-block-removals",
+        "cc-refused-update-shapes",
         "cc-removal-cfn-completes",
         "cc-removal-lifted-refusals",
         "cc-removal-read-back-groups",
@@ -9789,6 +9794,9 @@
         ],
         "cc-read-only-block-removals": [
           "l2"
+        ],
+        "cc-refused-update-shapes": [
+          "l1"
         ],
         "cc-removal-cfn-completes": [
           "l2"
@@ -14145,6 +14153,7 @@
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
         "import-migrate-cfn-drift",
+        "import-migrate-cross-stack-protect",
         "import-migrate-custom-resource-stackid",
         "import-migrate-removed-resource",
         "import-pending-change",
@@ -14497,6 +14506,9 @@
         "import-migrate-cfn-drift": [
           "l2",
           "literal"
+        ],
+        "import-migrate-cross-stack-protect": [
+          "l2"
         ],
         "import-migrate-custom-resource-stackid": [
           "l2",
@@ -14947,6 +14959,7 @@
         "batch-jobdefinition-ref",
         "bench-sdk",
         "cc-api-lookup",
+        "cc-refused-update-shapes",
         "cc-to-sdk-reroute-common-types",
         "cdk-cross-account-lookup-role",
         "codecommit",
@@ -15002,6 +15015,7 @@
         "import-deployed-parameter-secret",
         "import-heal-prefix-record",
         "import-lambda-url-attributes",
+        "import-migrate-cross-stack-protect",
         "import-nested-stack",
         "import-noecho-parameter",
         "import-reimport-masked-attrs",
@@ -15124,6 +15138,9 @@
         "cc-api-lookup": [
           "l2",
           "literal"
+        ],
+        "cc-refused-update-shapes": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -15308,6 +15325,9 @@
           "l2"
         ],
         "import-lambda-url-attributes": [
+          "l2"
+        ],
+        "import-migrate-cross-stack-protect": [
           "l2"
         ],
         "import-nested-stack": [
@@ -16177,6 +16197,7 @@
     "AWS::ApplicationAutoScaling::ScalableTarget",
     "AWS::ApplicationAutoScaling::ScalingPolicy",
     "AWS::Assurance::Environment",
+    "AWS::Athena::DataCatalog",
     "AWS::Athena::WorkGroup",
     "AWS::AutoScaling::LifecycleHook",
     "AWS::AutoScaling::ScalingPolicy",
@@ -16339,6 +16360,7 @@
     "AWS::IoT::AccountAuditConfiguration",
     "AWS::IoT::MitigationAction",
     "AWS::IoT::ScheduledAudit",
+    "AWS::IoT::ThingGroup",
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",
     "AWS::IoTTwinMaker::ComponentType",
@@ -16401,6 +16423,8 @@
     "AWS::RedshiftServerless::Workgroup",
     "AWS::ResilienceHub::App",
     "AWS::ResilienceHub::ResiliencyPolicy",
+    "AWS::ResilienceHubV2::Service",
+    "AWS::ResilienceHubV2::System",
     "AWS::Route53::CidrCollection",
     "AWS::Route53::HealthCheck",
     "AWS::Route53::QueryLoggingConfig",

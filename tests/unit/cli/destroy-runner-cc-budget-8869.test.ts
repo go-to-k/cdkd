@@ -90,6 +90,7 @@ async function destroy(
       },
     },
     outputs: {},
+    exportNames: [],
     lastModified: 0,
   };
   const globalMs = limits.bare === undefined ? undefined : limits.bare * MIN;

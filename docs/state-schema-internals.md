@@ -148,6 +148,13 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   fresh ledger instead of resuming, so it does not take over resources that
   deployment kept. A first deploy interrupted before its first state save
   still resumes.
+- A create of a type whose create refuses a taken name, under a name cdkd
+  derives, writes a `create-by-name:<type>` entry with that name before it is
+  sent. The entry never replaces another for the logical id and licenses
+  nothing. It survives a re-run whose create did not return. A later collision
+  names it as the cause. A successful deploy or a destroy that no record of it
+  survives warns of it by name, then drops it. A ledger that cannot be written
+  only warns for these creates.
 - A ledger cdkd cannot read or write (including one written by a newer cdkd)
   refuses each EFS, FSx and origin access identity create in that deploy,
   naming the stack and the logical id, and is never overwritten: a create sent
@@ -927,15 +934,14 @@ integ test proves the round-trip against real AWS.
 ### `version: 8` adds `outputReads`
 
 Schema `version: 8` adds an optional stack-level `outputReads` array — one
-`StateOutputReadEntry` per `Fn::GetStackOutput` resolution that was served from
-a **cdkd state record** during the consumer stack's deploy. Two resolutions are
-deliberately NOT recorded, so the array is a subset of the references a
-template carries rather than an inventory of them: a **cross-account**
-(`RoleArn`) read (deferred to a future bump alongside a `sourceAccountId`
-field), and one served by the **CloudFormation fallback**
-(the producer is not
-cdkd-managed, so cdkd never recreates it and there is no warning to attach the
-consumer to). Same-account cross-REGION reads ARE recorded (`sourceRegion`
+`StateOutputReadEntry` per same-account `Fn::GetStackOutput` resolution during
+the consumer stack's deploy, whether a cdkd state record or the
+**CloudFormation fallback** served it (a fallback read names the CloudFormation
+stack, so it matches the producer once that stack moves to cdkd under the same
+name). A **cross-account** (`RoleArn`) read is deliberately NOT recorded
+(deferred to a future bump alongside a `sourceAccountId` field), so the array
+is a subset of the references a template carries rather than an inventory of
+them. Same-account cross-REGION reads ARE recorded (`sourceRegion`
 carries the producer's region). It is the sibling of v4's
 `imports`, with one deliberate difference: `outputReads` is **informational
 only**. There is no destroy-time refusal for `Fn::GetStackOutput`, because that
@@ -946,7 +952,7 @@ independently of its consumers. The entries are consumed by
 
 The field is omitted from the JSON when the recorded set is empty, so the
 on-the-wire shape is byte-identical to v7 for a stack whose references were all
-of the two unrecorded kinds above — and for one that uses no
+cross-account — and for one that uses no
 `Fn::GetStackOutput` at all.
 
 **v7 → v8 upgrade is fully transparent** — `outputReads === undefined` on a
@@ -1698,7 +1704,10 @@ with members AWS filled in beside the declared ones goes as one `add` per
 declared leaf, so those members stay: issue
 [#8716](https://github.com/go-to-k/cdkd/issues/8716), beside a `remove` of each
 nested member the record declared and the template dropped: issue
-[#8724](https://github.com/go-to-k/cdkd/issues/8724)), then confirms it: the
+[#8724](https://github.com/go-to-k/cdkd/issues/8724); when AWS refuses that as
+invalid and the block lacks a declared member while holding an undeclared one,
+the whole block is sent instead: issue
+[#9131](https://github.com/go-to-k/cdkd/issues/9131)), then confirms it: the
 handler's own read lags too and may write nothing, so the update reads until
 AWS has held the sent value for 60 s, re-sending after the earlier write
 lands; at its bound a rollback revert fails and a deploy warns and keeps the
@@ -1734,7 +1743,8 @@ replaces each such key's previous value with what AWS holds
 still changing; `Tags` keeps the record's side. After the update (the deploy,
 both rollback revert arms and `drift --revert`) the name is cleared only when
 AWS is no longer changing it and holds the requested value under drift's
-comparator; otherwise it stays on the new record. `drift --accept` clears it
+comparator (a block sent whole for #9131 instead when the confirmation above saw
+the value of each declared member AWS does not show held under another name); otherwise it stays on the new record. `drift --accept` clears it
 without that check: it records the live value, so record and AWS agree by
 construction. The record the update writes carries no field, which clears it.
 `recordAfterRollbackUpdate` drops it (a rollback revert, `--revert-failed`,
@@ -3777,8 +3787,8 @@ is gone — a phantom export the
 [exports index](cross-stack-references.md) or another producer's
 strong-reference consumer scan (`scanActiveConsumers`) could pick up.
 Clearing them removes that hazard. This does **not** affect the destroy's
-own strong-reference check: that reads the *in-memory* `state.outputs`
-*before* the delete loop, and the in-memory `state` object is never mutated
+own strong-reference check: that reads the *in-memory* `state.outputs` and
+`exportNames` *before* the delete loop, and the in-memory `state` object is never mutated
 — only the persisted snapshot copies are cleared. On a clean destroy the
 stack's entry is removed from the exports index outright
 (`exportIndexStore.removeStack`); on a partial destroy the index may briefly

@@ -1,6 +1,8 @@
 import type { JsonPatchOp } from './json-patch-generator.js';
 import { isContentRefusalCode } from './cc-named-member-retry.js';
 
+const INVALID_MODEL = 'Model validation failed (';
+
 /**
  * Only a definite refusal qualifies: re-sending while the first operation may still run would bury
  * its error.
@@ -13,6 +15,13 @@ export function refusalText(error: unknown): string | undefined {
   if (name !== 'CloudControlOperationFailedError' || ccOperation !== 'UPDATE') return undefined;
   const cut = /^UPDATE failed for [^:\s]+: /.exec(message);
   return cut === null ? undefined : message.slice(cut[0].length);
+}
+
+export function isRefusal(error: unknown): boolean {
+  const code = (error as { ccErrorCode?: unknown } | null)?.ccErrorCode;
+  return (
+    refusalText(error) !== undefined && (isContentRefusalCode(code) || code === 'NotUpdatable')
+  );
 }
 
 /**
@@ -31,22 +40,42 @@ export async function sendWithoutUpFrontRemovals<T>(
   }
 ): Promise<T> {
   if (thrown !== error || emptyMemberRefusal || upFrontRemovals.length === 0) throw thrown;
-  const first = refusalText(error);
-  const code = (error as { ccErrorCode?: unknown } | null)?.ccErrorCode;
-  if (first === undefined) throw error;
-  if (!isContentRefusalCode(code) && code !== 'NotUpdatable') throw error;
+  if (!isRefusal(error)) throw error;
   args.onUpFrontRemovalsDropped?.(upFrontRemovals.map((op) => op.path));
   try {
     return await args.send(base);
   } catch (retryError) {
     // The sender answers with the first refusal itself when it could not send again.
     if (retryError === error) throw error;
-    try {
-      (retryError as { message: string }).message +=
-        `\ncdkd: this was a re-send keeping the empty members the read model holds (go-to-k/cdkd#8708); the first attempt was refused: ${first}`;
-    } catch {
-      // A frozen error: propagate it as AWS sent it.
-    }
-    throw retryError;
+    throw withBothRefusals(error, retryError, upFrontRemovals);
   }
+}
+
+/** The error to throw when a re-send that put `removals` back failed too: it names both answers. */
+function withBothRefusals(
+  error: unknown,
+  retryError: unknown,
+  removals: readonly JsonPatchOp[]
+): unknown {
+  const first = refusalText(error);
+  const second = refusalText(retryError);
+  // A member the re-send put back made the model invalid: lead with the cause.
+  const leads =
+    second?.startsWith(INVALID_MODEL) === true &&
+    removals.some((op) => second.includes(`#${op.path}:`));
+  const [thrown, note] = leads
+    ? [
+        error,
+        `a re-send keeping the empty members the read model holds (go-to-k/cdkd#8708) was refused as well: ${second}`,
+      ]
+    : [
+        retryError,
+        `this was a re-send keeping the empty members the read model holds (go-to-k/cdkd#8708); the first attempt was refused: ${first}`,
+      ];
+  try {
+    (thrown as { message: string }).message += `\ncdkd: ${note}`;
+  } catch {
+    // A frozen error: propagate it as AWS sent it.
+  }
+  return thrown;
 }

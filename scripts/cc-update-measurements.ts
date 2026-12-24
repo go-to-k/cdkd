@@ -398,10 +398,12 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::AutoScaling::ScalingPolicy',
-    probe: 'TargetTrackingConfiguration.TargetValue (PutScalingPolicy)',
-    result: 'clean',
-    issue: 6676,
-    measured: '2026-11-20',
+    probe: 'PolicyType from StepScaling to SimpleScaling (PutScalingPolicy)',
+    result: 'refuses',
+    fix: 'cc-read-back-shape-keys',
+    issue: 9105,
+    measured: '2026-12-24',
+    note: 'a step policy reads back the MetricAggregationType Auto Scaling filled in, which it refuses on a simple policy; the same patch without it succeeds. The other direction and a TargetTrackingConfiguration.TargetValue change update clean (#6676)',
   },
   {
     type: 'AWS::AutoScaling::ScheduledAction',

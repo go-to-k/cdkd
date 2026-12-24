@@ -333,7 +333,8 @@ export async function provisionResource(
       change.changeType,
       logicalId,
       error,
-      change.desiredProperties
+      change.desiredProperties,
+      (await engine.generatedNameGuard?.earlierUnfinishedCreate(logicalId)) === true
     );
     if (orphanAdvice) {
       engine.logger.error(maskForResource(engine.secretsRun, logicalId, orphanAdvice));

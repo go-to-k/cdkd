@@ -173,7 +173,7 @@ const mixedEstates: Diagram = {
   id: 'guide-mixed-estates',
   title: 'Where a cross-stack reference is resolved',
   description:
-    'A cdkd deploy that meets Fn::ImportValue or Fn::GetStackOutput looks in cdkd state first. A value found there is used. On a miss, it asks CloudFormation: ListExports for Fn::ImportValue, DescribeStacks outputs for Fn::GetStackOutput. A value found there is used as a weak reference that nothing records. If CloudFormation has no such value either, the deploy fails with the not-found error.',
+    'A cdkd deploy that meets Fn::ImportValue or Fn::GetStackOutput looks in cdkd state first. A value found there is used. On a miss, it asks CloudFormation: ListExports for Fn::ImportValue, DescribeStacks outputs for Fn::GetStackOutput. A value found there is used as a weak reference, recorded under the name of the CloudFormation stack. If CloudFormation has no such value either, the deploy fails with the not-found error.',
   rows: [['ref'], ['cdkd'], ['cfn'], ['fail']],
   edges: [
     { from: 'ref', to: 'cdkd' },
@@ -198,7 +198,7 @@ const mixedEstates: Diagram = {
       title: 'CloudFormation',
       mono: true,
       detail: ['ListExports', 'DescribeStacks'],
-      note: 'Found: the value is used, as a weak reference that nothing records.',
+      note: "Found: the value is used, as a weak reference recorded under the CloudFormation stack's name.",
     },
     { id: 'fail', title: 'The deploy fails: not found' },
   ],

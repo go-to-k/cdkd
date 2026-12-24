@@ -130,7 +130,10 @@ export function isMarkedRefusedForGood(error: unknown): boolean {
   return false;
 }
 
-export function isThrottlingError(error: unknown): boolean {
+export function isThrottlingError(
+  error: unknown,
+  statuses: ReadonlySet<number> = RETRYABLE_HTTP_STATUS_CODES
+): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < MAX_CAUSE_CHAIN_DEPTH && current != null; depth++) {
     const name = (current as { name?: unknown }).name;
@@ -138,7 +141,7 @@ export function isThrottlingError(error: unknown): boolean {
 
     const status = (current as { $metadata?: { httpStatusCode?: number } }).$metadata
       ?.httpStatusCode;
-    if (status !== undefined && RETRYABLE_HTTP_STATUS_CODES.has(status)) return true;
+    if (status !== undefined && statuses.has(status)) return true;
 
     current = (current as { cause?: unknown }).cause;
   }

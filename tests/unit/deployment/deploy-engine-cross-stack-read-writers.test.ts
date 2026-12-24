@@ -53,7 +53,17 @@ function collectWriters(): Writer[] {
   return scanWriters(readEngineFamily());
 }
 
-const ENTITLED_WRITES: readonly string[] = [...REDACTION_WRITES, ...SUCCESS_PATH_WRITES];
+/**
+ * `cdkd import`'s outputs pass (#9138): the index publish takes the export set that pass resolved,
+ * after the record holding it is saved. It writes no imports / outputReads.
+ */
+const IMPORT_RECORD_WRITES: readonly string[] = ['{ ...saved, exportNames: [...indexNames] }'];
+
+const ENTITLED_WRITES: readonly string[] = [
+  ...REDACTION_WRITES,
+  ...SUCCESS_PATH_WRITES,
+  ...IMPORT_RECORD_WRITES,
+];
 
 describe('every cross-stack-read writer in the engine is accounted for (#2057)', () => {
   it('finds ONLY the entitled writes — every other save spreads the helper', () => {

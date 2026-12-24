@@ -129,6 +129,31 @@ describe('CloudControlProvider.update of an OpenSearch application, Tags removed
     expect(patches[0]!.filter((op) => op.path.startsWith('/IamIdentityCenterOptions'))).toEqual([]);
     expect(patches[0]).toContainEqual({ op: 'remove', path: '/Tags' });
   });
+
+  // go-to-k/cdkd#9103: removing the empty AppConfigs, or the description of the empty data source,
+  // is refused over 'appConfigs' while the application holds none (us-east-1, 2026-12-24).
+  it('sends a tag change alone to an application that declares no AppConfigs', async () => {
+    const live = { ...LIVE, AppConfigs: [] };
+    mockCloudControlSend.mockImplementation((cmd: unknown) => {
+      switch (commandName(cmd)) {
+        case 'UpdateResourceCommand':
+          return Promise.resolve({ ProgressEvent: { RequestToken: 'tok' } });
+        case 'GetResourceRequestStatusCommand':
+          return Promise.resolve({
+            ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'a', ResourceModel: JSON.stringify(live) },
+          });
+        case 'GetResourceCommand':
+          return Promise.resolve({ ResourceDescription: { Identifier: 'a', Properties: JSON.stringify(live) } });
+        default:
+          return Promise.resolve({});
+      }
+    });
+    const tags = (value: string) => ({ Name: 'a', Tags: [{ Key: 'k1', Value: value }] });
+    await new CloudControlProvider().update('App', 'a', TYPE, tags('v2'), tags('v1'));
+    const patches = sentPatches();
+    expect(patches).toHaveLength(1);
+    expect(patches[0]!.map((op) => op.path).filter((path) => !path.startsWith('/Tags'))).toEqual([]);
+  });
 });
 
 describe('an unnamed refusal re-sends once without the up-front removals (go-to-k/cdkd#8708)', () => {
