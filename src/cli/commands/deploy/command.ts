@@ -71,7 +71,6 @@ import {
   renderAllNoTopLevelStacks,
   renderNoStackMatch,
   refuseStackNameRegionCollisions,
-  stacksForDependency,
 } from '../../stack-matcher.js';
 import { deployStackRegion } from '../cross-prefix-gate.js';
 import { printNoEchoMacKeyNotices } from './noecho-mac-key-notice.js';
@@ -84,6 +83,7 @@ import { deployStackInScope, type DeployStackContext } from './stack-deploy.js';
 import { checkPinCcApiOptions } from './pin-cc-api-checks.js';
 import { checkReplaceResourceOptions } from './replace-resource-checks.js';
 import { selectDeployStacks } from './cfn-managed-dependencies.js';
+import { dependenciesInPool } from './dependency-closure.js';
 import { startReadAhead } from './read-ahead.js';
 import { confirmAutoAssetStorageCreate, createDeploySigintHandler } from './helpers.js';
 
@@ -268,23 +268,6 @@ export async function deployCommand(
       onRoleArnReference: (consumer, args) => roleArnReferences.push({ consumer, args }),
     });
     const producerLookup = producerLookupOver(allStacks);
-    type AppStack = (typeof allStacks)[number];
-    const dependencyStacks = (
-      stack: AppStack,
-      inferred: Map<AppStack, Set<AppStack>>,
-      pool: readonly AppStack[]
-    ): Set<AppStack> => {
-      const deps = new Set<AppStack>();
-      for (const depName of stack.dependencyNames) {
-        for (const dep of stacksForDependency(depName, stack, pool)) deps.add(dep);
-      }
-      const inPool = new Set(pool);
-      for (const producer of inferred.get(stack) ?? []) {
-        if (producer !== stack && inPool.has(producer)) deps.add(producer);
-      }
-      return deps;
-    };
-
     const regionForStack = stackRegionResolver({
       effective: effectiveRegion,
       probe: preflightStateBackend,
@@ -292,8 +275,9 @@ export async function deployCommand(
       siblings: allStacks.filter((s) => !s.region).map((s) => s.stackName),
     });
     const storageReads = new Map<string, AssetStorageRead>();
+    const leftOutStacks = new Set<(typeof allStacks)[number]>();
     if (!options.exclusively) {
-      const { stacks: deployStacks } = await selectDeployStacks({
+      const { stacks: deployStacks, leftToCloudFormation } = await selectDeployStacks({
         selected: targetStacks,
         allStacks,
         stateBackend: preflightStateBackend,
@@ -314,6 +298,7 @@ export async function deployCommand(
           }),
       });
       targetStacks.splice(0, targetStacks.length, ...deployStacks);
+      for (const stack of leftToCloudFormation) leftOutStacks.add(stack);
     }
     const selectedNames = new Set(targetStacks.map((s) => s.stackName));
     const selectedSet = new Set(targetStacks);
@@ -433,7 +418,8 @@ export async function deployCommand(
       options,
       assetPublisher,
       workGraph,
-      dependencyStacks,
+      dependencyStacks: (stack, inferred, pool) =>
+        dependenciesInPool(stack, inferred, pool, leftOutStacks),
       inferredCrossStackDeps,
       dryRunPredictsAutoCreatedStorage: dryRunPredictsAutoCreatedStorage({
         dryRun: options.dryRun,

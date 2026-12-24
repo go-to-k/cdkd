@@ -4,11 +4,12 @@ import {
   type ConsumerRecordsReader,
 } from '../../../deployment/deploy-engine/consumer-held-superseded.js';
 import { inRunStackKey } from '../../../deployment/export-change-guard.js';
-import { withDependencyStacks } from '../deploy/dependency-closure.js';
+import { selectDeployStacks } from '../deploy/cfn-managed-dependencies.js';
+import type { ClosureStack } from '../deploy/dependency-closure.js';
 import { supersededResourcesOf } from '../../../deployment/superseded-resources.js';
 import type { StackState } from '../../../types/state.js';
 
-export function keptOldCopiesReaders<T extends Parameters<typeof withDependencyStacks>[0][number]>(
+export function keptOldCopiesReaders<T extends ClosureStack>(
   stateBackend: ConsumerRecordsReader['stateBackend'],
   selected: readonly T[],
   allStacks: readonly T[],

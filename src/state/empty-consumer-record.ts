@@ -38,6 +38,37 @@ async function sidecarsSettled(
   return Object.keys(ledger?.sent ?? {}).length === 0;
 }
 
+/** What an earlier deploy of a stack left although its record holds nothing. */
+export type EmptyRecordLeftover =
+  /** `cdkd rollback --revert-failed` undoes it. */
+  | 'rollback'
+  /** Only the stack's own next deploy finds it again: by its create token, or in a nested stack. */
+  | 'deploy';
+
+export async function emptyRecordLeftover(
+  backend: EmptyConsumerReader,
+  stackName: string,
+  region: string,
+  hasRecord: boolean
+): Promise<EmptyRecordLeftover | undefined> {
+  const [journal, ledger, nested] = await Promise.all([
+    backend.loadRollbackJournal(stackName, region),
+    backend.loadCreateTokenLedger(stackName, region),
+    nestedStackHolding(backend, stackName, region),
+  ]);
+  const segments = journal?.segments ?? [];
+  if (!segments.every(segmentLeftNothing)) {
+    // Without a record, the rollback refuses a create whose id nothing recorded.
+    const refused =
+      !hasRecord &&
+      segments.some((segment) =>
+        (segment.failedOperations ?? []).some((op) => op.changeType === 'CREATE' && !op.physicalId)
+      );
+    return refused ? 'deploy' : 'rollback';
+  }
+  return Object.keys(ledger?.sent ?? {}).length > 0 || nested !== undefined ? 'deploy' : undefined;
+}
+
 /**
  * A success deletes the journal, so a first segment of an initial deploy proves none succeeded.
  * `cdkd refactor` can also empty a record, and the resources it moved still use the import.
