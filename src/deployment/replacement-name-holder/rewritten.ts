@@ -7,6 +7,8 @@ import {
   fallbackNamePathFor,
   lacksNestedName,
   fallbackNamePropertyFor,
+  generatedNameInScope,
+  hasLegacySdkLogicalIdName,
   generateResourceNameWithFallback,
   getCurrentSkipPrefix,
   getCurrentStackInstanceId,
@@ -163,6 +165,18 @@ function generatedNestedName(
   return name === undefined ? undefined : { property: path.join('.'), name };
 }
 
+// Glue allows one start trigger per workflow, so a new copy cannot be created beside the old one.
+function holdsWorkflowStartSlot(
+  resourceType: string,
+  desired: Record<string, unknown> | undefined
+): boolean {
+  return (
+    resourceType === 'AWS::Glue::Trigger' &&
+    desired?.['WorkflowName'] !== undefined &&
+    desired['Type'] !== 'CONDITIONAL'
+  );
+}
+
 function generatedReplacementName(
   resourceType: string,
   createdVia: ProvisionedBy | undefined,
@@ -176,7 +190,15 @@ function generatedReplacementName(
   if (alternateNamePropertiesFor(resourceType).some(declared)) return undefined;
   const nested = generatedNestedName(resourceType, createdVia, desired, logicalId);
   if (nested !== undefined) return nested;
+  if (holdsWorkflowStartSlot(resourceType, desired)) return undefined;
   const fallbackProperty = fallbackNamePropertyFor(resourceType);
+  // These SDK providers send `generatedNameFor`'s name verbatim; only its legacy-stack arm differs.
+  if (createdVia !== 'cc-api' && hasLegacySdkLogicalIdName(resourceType)) {
+    if (fallbackProperty === undefined || desired?.[fallbackProperty] !== undefined)
+      return undefined;
+    const name = generatedNameInScope(resourceType, logicalId);
+    return name === undefined ? undefined : { property: fallbackProperty, name };
+  }
   if (createdVia === 'cc-api' || GENERATED_NAME_VERBATIM.has(resourceType)) {
     if (fallbackProperty === undefined || declared(fallbackProperty)) return undefined;
     const name = applyDefaultNameForFallback(logicalId, resourceType, desired ?? {}, 'omit')[

@@ -29,6 +29,7 @@ export {
   generatedNameFor,
   derivedSdkCreateName,
   generatedNameInScope,
+  hasLegacySdkLogicalIdName,
   applyDefaultNameForFallback,
   fallbackNameRuleTypes,
   fallbackNamePropertyFor,
