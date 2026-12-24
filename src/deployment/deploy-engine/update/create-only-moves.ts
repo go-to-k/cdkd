@@ -1,5 +1,6 @@
 import { type DeployEngine } from '../../deploy-engine.js';
 import { getCreateOnlyPropertyPaths } from '../../../provisioning/create-only-properties.js';
+import { tryGetTopLevelWriteOnlyProperties } from '../../../provisioning/write-only-properties.js';
 import { generatedNameInScope } from '../../../provisioning/resource-name.js';
 import { makeCanonicalizePropertiesFn } from '../../../provisioning/canonicalize-properties.js';
 import { resolvedCreateOnlyMove } from '../../../analyzer/diff-calculator/resolved-create-only-move.js';
@@ -145,6 +146,20 @@ function warnUncomparable(inputs: ResolvedCreateOnlyInputs, paths: readonly stri
   engine.logger.warn(
     safeMsg`${logicalId}: the create-only ${paths.join(', ')} differs from its record only where a NoEcho or dynamic-reference value is recorded, so cdkd cannot tell whether it moved. It is not replaced, so a change there is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
   );
+}
+
+/**
+ * AWS never returns a write-only value, so a readback could only ever answer "replace" for a
+ * secret one: judge it by the resolved value alone.
+ */
+export async function isUnreadableInPlaceCeiling(
+  inputs: ResolvedCreateOnlyInputs,
+  pc: PropertyChange
+): Promise<boolean> {
+  if (pc.inPlacePropagated !== true) return false;
+  if (rulesOf(inputs.engine).isClassified(inputs.resourceType, pc.path)) return false;
+  const writeOnly = await tryGetTopLevelWriteOnlyProperties(inputs.resourceType);
+  return writeOnly?.has(pc.path) !== false;
 }
 
 /**

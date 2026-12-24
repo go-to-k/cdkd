@@ -1,11 +1,12 @@
 import { visitComputedGetAtts } from '../getatt-attribute-names.js';
 import { subTarget } from '../../utils/sub-target.js';
 import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.generated.js';
-import { takenFnIfArms } from '../../deployment/recreate-target-readers.js';
+import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
 import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
 import type { DiffCalculator } from '../diff-calculator.js';
+import { secretEchoOracle, usedParts, visibleMove } from './secret-echo.js';
 import {
   type SyntheticCreateOnly,
   HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
@@ -16,8 +17,17 @@ import {
   REF_READ,
   markNewValueKnownAfterDeploy,
   refMovedByInPlaceUpdate,
+  raiseSyntheticRow,
   siblingsOf,
 } from './shared.js';
+
+/** Rows only a `NoEcho` parameter's re-check drives: they appear on every deploy. */
+const recheckRows = new WeakSet<PropertyChange>();
+
+function onlyRechecks(change: ResourceChange | undefined): boolean {
+  const rows = change?.propertyChanges ?? [];
+  return rows.length > 0 && rows.every((pc) => pc.noEchoPromoted === true || recheckRows.has(pc));
+}
 
 /**
  * One pass is single-hop; the caller re-runs it to a fixpoint. Speculative promotion is safe: the
@@ -55,6 +65,16 @@ export function promoteInPlaceAttributeDependents(
     return false;
   }
   let added = false;
+  const echoesSecret = secretEchoOracle(desiredTemplate, getAttRefsForPromotion, conditions);
+
+  const moves = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
+    readsMovingAttribute(
+      inPlaceUpdateTypeByUpstream.get(upstreamId),
+      attrs,
+      changedPropsByUpstream.get(upstreamId),
+      (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces, conditions),
+      () => recordedAttributesOf?.(upstreamId)
+    );
 
   for (const [dependentId, perProp] of rawGetAttRefs) {
     const resource = desiredTemplate.Resources[dependentId];
@@ -73,19 +93,10 @@ export function promoteInPlaceAttributeDependents(
       let matchedNoEcho = false;
       for (const [upstreamId, attrs] of getAttRefs) {
         if (upstreamId === dependentId) continue;
-        if (
-          readsMovingAttribute(
-            inPlaceUpdateTypeByUpstream.get(upstreamId),
-            attrs,
-            changedPropsByUpstream.get(upstreamId),
-            (prop) =>
-              recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces, conditions),
-            () => recordedAttributesOf?.(upstreamId)
-          )
-        ) {
+        if (moves(upstreamId, attrs)) {
           matched = true;
           matchedUpstreams.push(upstreamId);
-          break;
+          continue;
         }
         // Only note the NoEcho match, so a later upstream matching another arm still marks an
         // ordinary propagation.
@@ -99,6 +110,35 @@ export function promoteInPlaceAttributeDependents(
         }
       }
       const noEchoPromoted = !matched && matchedNoEcho;
+      const recheck = matched && matchedUpstreams.every((id) => onlyRechecks(changes.get(id)));
+      const ceiling = (): Pick<PropertyChange, 'requiresReplacement' | 'nestedCreateOnlyCeiling'> =>
+        this.syntheticCeiling(
+          change.resourceType,
+          propKey,
+          syntheticCreateOnlyPaths,
+          {
+            value: usedParts(resource.Properties?.[propKey], conditions),
+            upstreams: matchedUpstreams,
+            typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
+            isPublicParameter: (id) => isPublicParameter(desiredTemplate, id),
+            movesVisibly: visibleMove(
+              getAttRefsForPromotion,
+              echoesSecret,
+              (id, attr) =>
+                id !== dependentId && !onlyRechecks(changes.get(id)) && moves(id, new Set([attr]))
+            ),
+            recorded: change.currentProperties?.[propKey],
+          },
+          siblingsOf(change)
+        );
+      if (ownChange && matched && !recheck) {
+        const own = change.propertyChanges?.find((pc) => pc.path === propKey);
+        const wasRecheck = own !== undefined && recheckRows.delete(own);
+        if (raiseSyntheticRow(change, propKey, ceiling) || wasRecheck) {
+          added = true;
+          continue;
+        }
+      }
       if (ownChange) {
         if (matched) markNewValueKnownAfterDeploy(change, propKey, this.replacementRules);
         continue;
@@ -106,25 +146,16 @@ export function promoteInPlaceAttributeDependents(
       if (noEchoPromoted) matched = true;
       if (!matched) continue;
 
-      syntheticChanges.push({
+      const row: PropertyChange = {
         path: propKey,
         oldValue: change.currentProperties?.[propKey],
         newValue: change.desiredProperties?.[propKey],
-        ...this.syntheticCeiling(
-          change.resourceType,
-          propKey,
-          syntheticCreateOnlyPaths,
-          {
-            value: resource.Properties?.[propKey],
-            upstreams: matchedUpstreams,
-            typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
-            writeOnlyThroughReferences: false,
-          },
-          siblingsOf(change)
-        ),
+        ...ceiling(),
         inPlacePropagated: true,
         ...(noEchoPromoted && { noEchoPromoted: true as const }),
-      });
+      };
+      if (recheck) recheckRows.add(row);
+      syntheticChanges.push(row);
     }
 
     if (syntheticChanges.length === 0) continue;

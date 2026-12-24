@@ -1,3 +1,4 @@
+import { isPublicParameter } from '../../deployment/recreate-target-readers.js';
 import { namesRecreatedParent } from '../../deployment/child-of-recreated-parent.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { StackState, ResourceChange, PropertyChange } from '../../types/state.js';
@@ -271,7 +272,7 @@ export function promoteReplacementDependents(
                   value: desiredTemplate.Resources[dependentId]?.Properties?.[propKey],
                   upstreams: [replacedId],
                   typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
-                  writeOnlyThroughReferences: true,
+                  isPublicParameter: (id) => isPublicParameter(desiredTemplate, id),
                 },
                 siblingsOf(change)
               )),

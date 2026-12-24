@@ -543,11 +543,11 @@ describe('findStatefulTemplateReplacementRefusals - what a pending row says', ()
   const COLLIDES = /cannot tell yet whether (\w+) changes: if it stays the same/;
 
   it('names only the proven row as changed', () => {
-    const text = messageOf('AWS::StepFunctions::StateMachineVersion', [
-      row('Description'),
-      pendingRow('StateMachineRevisionId'),
+    const text = messageOf('AWS::ECR::Repository', [
+      row('RepositoryName'),
+      pendingRow('EncryptionConfiguration'),
     ]);
-    expect(text).toContain('(immutable property changed: Description)');
+    expect(text).toContain('(immutable property changed: RepositoryName)');
     expect(text).not.toMatch(COLLIDES);
   });
 

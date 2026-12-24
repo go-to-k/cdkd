@@ -48,6 +48,7 @@ import { lateReplacementApproval } from './late-approval.js';
 import {
   emptiedKeys,
   filledInByDeploy,
+  isUnreadableInPlaceCeiling,
   nestedCeilingMoved,
   raiseResolvedCreateOnlyReplacements,
   readersReplacedWith,
@@ -280,8 +281,18 @@ export async function provisionUpdate(
     for (const row of change.propertyChanges) {
       const { provisionalReplacement: _provisional, ...asked } = row;
       const pc = forced ? asked : row;
-      if (!pc.requiresReplacement || parameterCreateOnlyPaths.has(pc.path)) {
+      if (!pc.requiresReplacement) {
         lowered.push(pc);
+        continue;
+      }
+      if (parameterCreateOnlyPaths.has(pc.path)) {
+        // The parameter block below compares the whole value, where a hidden part always differs.
+        const stays =
+          !forced &&
+          !typeChanged &&
+          (await isUnreadableInPlaceCeiling(createOnlyInputs, pc)) &&
+          !(await nestedCeilingMoved(createOnlyInputs, pc.path, false));
+        lowered.push(stays ? { ...pc, requiresReplacement: false } : pc);
         continue;
       }
       if (!typeChanged && !forced && filledInByDeploy(createOnlyInputs, pc, resolvedProps)) {
@@ -296,7 +307,9 @@ export async function provisionUpdate(
         lowered.push(pc);
         continue;
       }
-      const nested = pc.nestedCreateOnlyCeiling === true;
+      const nested =
+        pc.nestedCreateOnlyCeiling === true ||
+        (await isUnreadableInPlaceCeiling(createOnlyInputs, pc));
       const moved = nested
         ? await nestedCeilingMoved(createOnlyInputs, pc.path, freshLeaves.length > 0)
         : movedAsWritten(pc.path);

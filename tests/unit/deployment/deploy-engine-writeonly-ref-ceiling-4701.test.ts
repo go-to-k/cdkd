@@ -311,4 +311,153 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
       expect(callsFor(provider.update, 'Location')).toHaveLength(0);
     });
   });
+
+  /**
+   * go-to-k/cdkd#9079: the upstream is updated IN PLACE and its attribute moves
+   * (or not). `Label` repeats the upstream's own property.
+   */
+  describe('an attribute of an upstream that is updated in place (go-to-k/cdkd#9079)', () => {
+    const UP = 'AWS::Test::Up';
+    const recorded = (label: string): StackState => {
+      const location = { S3BucketArn: label, S3Config: { BucketAccessRoleArn: 'arn:role' } };
+      return {
+        ...priorState(),
+        resources: {
+          Up: {
+            physicalId: 'up-1',
+            resourceType: UP,
+            properties: { Label: label, Size: 1 },
+            attributes: { Label: label },
+            dependencies: [],
+          },
+          Location: {
+            physicalId: 'arn:aws:datasync:us-east-1:123456789012:location/loc-1',
+            resourceType: 'AWS::DataSync::LocationS3',
+            properties: location,
+            observedProperties: location,
+            attributes: {},
+            dependencies: ['Up'],
+          },
+        },
+      };
+    };
+    const desired = (label: unknown): CloudFormationTemplate => ({
+      Parameters: { Hidden: { Type: 'String', NoEcho: true, Default: 'made-up-hidden' } },
+      Resources: {
+        Up: { Type: UP, Properties: { Label: label, Size: 2 } },
+        Location: {
+          Type: 'AWS::DataSync::LocationS3',
+          Properties: {
+            S3BucketArn: { 'Fn::GetAtt': ['Up', 'Label'] },
+            S3Config: { BucketAccessRoleArn: 'arn:role' },
+          },
+        },
+      },
+    });
+    const upReports = (label: string): void => {
+      provider.update.mockImplementation((_id: string, physicalId: string) =>
+        Promise.resolve({ physicalId, wasReplaced: false, attributes: { Label: label } })
+      );
+      provider.create.mockResolvedValue({ physicalId: 'loc-2' });
+    };
+
+    it('REPLACES the reader when the attribute moved', async () => {
+      stateBackend.getState.mockResolvedValue({ state: recorded('label-1'), etag: 'e' });
+      upReports('label-2');
+
+      await makeEngine().deploy(STACK, desired('label-2'));
+
+      expect(callsFor(provider.create, 'Location')).toHaveLength(1);
+    });
+
+    it('keeps the reader when the update leaves the attribute as it was', async () => {
+      stateBackend.getState.mockResolvedValue({ state: recorded('label-1'), etag: 'e' });
+      upReports('label-1');
+
+      await makeEngine().deploy(STACK, desired('label-1'));
+
+      expect(callsFor(provider.create, 'Location')).toHaveLength(0);
+    });
+
+    it('never replaces the reader for a NoEcho value AWS cannot confirm', async () => {
+      stateBackend.getState.mockResolvedValue({ state: recorded('***'), etag: 'e' });
+      upReports('made-up-hidden');
+
+      await makeEngine().deploy(STACK, desired({ Ref: 'Hidden' }));
+
+      expect(callsFor(provider.create, 'Location')).toHaveLength(0);
+    });
+
+    it('nor for one that reaches it through an attribute of another name', async () => {
+      const NFS = 'AWS::DataSync::LocationNFS';
+      const state = recorded('nfs://h/***');
+      state.resources['Up'] = {
+        physicalId: 'up-1',
+        resourceType: NFS,
+        properties: { ServerHostname: 'h', Subdirectory: '***' },
+        attributes: { LocationUri: 'nfs://h/***' },
+        dependencies: [],
+      };
+      stateBackend.getState.mockResolvedValue({ state, etag: 'e' });
+      provider.update.mockImplementation((_id: string, physicalId: string) =>
+        Promise.resolve({
+          physicalId,
+          wasReplaced: false,
+          attributes: { LocationUri: 'nfs://h/made-up-hidden' },
+        })
+      );
+      const template = desired('unused');
+      template.Resources['Up'] = {
+        Type: NFS,
+        Properties: { ServerHostname: 'h', Subdirectory: { Ref: 'Hidden' } },
+      };
+      template.Resources['Location']!.Properties!['S3BucketArn'] = {
+        'Fn::GetAtt': ['Up', 'LocationUri'],
+      };
+
+      await makeEngine().deploy(STACK, template);
+
+      expect(callsFor(provider.create, 'Location')).toHaveLength(0);
+    });
+
+    describe('beside a NoEcho parameter in the same create-only property', () => {
+      const run = async (reported: string): Promise<void> => {
+        const state = recorded('1-a');
+        const before = { LaunchTemplate: { LaunchTemplateName: '***', Version: '1' } };
+        state.resources['Location'] = {
+          physicalId: 'i-1',
+          resourceType: 'AWS::EC2::Instance',
+          properties: before,
+          observedProperties: before,
+          attributes: {},
+          dependencies: ['Up'],
+        };
+        stateBackend.getState.mockResolvedValue({ state, etag: 'e' });
+        upReports(reported);
+        const template = desired(reported);
+        template.Resources['Location'] = {
+          Type: 'AWS::EC2::Instance',
+          Properties: {
+            LaunchTemplate: {
+              LaunchTemplateName: { Ref: 'Hidden' },
+              Version: {
+                'Fn::Select': [0, { 'Fn::Split': ['-', { 'Fn::GetAtt': ['Up', 'Label'] }] }],
+              },
+            },
+          },
+        };
+        await makeEngine().deploy(STACK, template);
+      };
+
+      it('keeps the reader when the part it reads stayed', async () => {
+        await run('1-b');
+        expect(callsFor(provider.create, 'Location')).toHaveLength(0);
+      });
+
+      it('REPLACES it when that part moved', async () => {
+        await run('2-b');
+        expect(callsFor(provider.create, 'Location')).toHaveLength(1);
+      });
+    });
+  });
 });

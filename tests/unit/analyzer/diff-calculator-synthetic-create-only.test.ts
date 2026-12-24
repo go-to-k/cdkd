@@ -258,13 +258,14 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
     expect(pc?.requiresReplacement).toBe(false);
   });
 
-  describe('a WRITE-ONLY create-only property raises no ceiling', () => {
-    // AWS never returns a write-only property, so the engine could not confirm
-    // a fresh NoEcho value there and would replace a resource CloudFormation
-    // leaves alone. The schema here is served by a successful DescribeType.
+  describe('a WRITE-ONLY create-only property recorded masked raises no ceiling', () => {
+    // AWS never returns a write-only property, so the deploy cannot compare a
+    // NoEcho value there and never replaces for one. A value recorded plain is
+    // compared once resolved, so it can replace (go-to-k/cdkd#9079). The schema
+    // here is served by a successful DescribeType.
     const SIMPLE_AD = 'AWS::DirectoryService::SimpleAD';
 
-    async function simpleAdDiff(): Promise<Map<string, { propertyChanges?: PropertyChange[] }>> {
+    async function simpleAdDiff(password: string): Promise<Map<string, { propertyChanges?: PropertyChange[] }>> {
       mockCloudFormationSend.mockImplementation((command: { input?: { TypeName?: string } }) =>
         command.input?.TypeName === SIMPLE_AD
           ? Promise.resolve({
@@ -277,10 +278,11 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
       );
       try {
         const state = crState();
+        state.resources['Cr']!.attributes = { Text: password };
         state.resources['Ad'] = {
           physicalId: 'd-1',
           resourceType: SIMPLE_AD,
-          properties: { Password: 'text-a', Name: 'text-a', Size: 'Small' },
+          properties: { Password: password, Name: password, Size: 'Small' },
         };
         const template: CloudFormationTemplate = {
           Resources: {
@@ -302,12 +304,17 @@ describe('DiffCalculator - a promoted reader outside the replacement registry (g
     }
 
     it('keeps the write-only Password in place, and still ceilings the readable Name (the control)', async () => {
-      const changes = await simpleAdDiff();
+      const changes = await simpleAdDiff('***');
 
       const password = changeOf(changes, 'Ad', 'Password');
       expect(password?.inPlacePropagated).toBe(true);
       expect(password?.requiresReplacement).toBe(false);
       expect(changeOf(changes, 'Ad', 'Name')?.requiresReplacement).toBe(true);
+    });
+
+    it('ceilings one recorded in plain text, which the deploy does compare', async () => {
+      const changes = await simpleAdDiff('text-a');
+      expect(changeOf(changes, 'Ad', 'Password')?.requiresReplacement).toBe(true);
     });
   });
 
