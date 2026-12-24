@@ -176,7 +176,11 @@ The rules:
   keeps the entry. Once a destroy or a rollback has deleted the FSx file system
   that the record named under the logical id of an entry with no type, neither an
   FSx candidate nor a failed FSx lookup keeps that entry; a candidate is named in
-  a warning. An entry goes too when AWS refused every create sent with its
+  a warning. After `cdkd import` of the very file system a killed create made,
+  cdkd cannot tell that it is that one: while another untracked FSx file system
+  is young enough, each deploy warns, and a destroy deletes the stack's resources
+  but keeps the record and exits 2. `cdkd state orphan` then drops the record.
+  An entry goes too when AWS refused every create sent with its
   token: a 4xx answer to a single attempt, other than throttling, a timeout or a
   token already in use. A successful deploy that finds a resource left warns with its
   id. So a deploy interrupted anywhere -- during the
