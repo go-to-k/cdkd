@@ -285,6 +285,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       keyTypeTo?: string;
       orphans?: StackState['orphans'];
       dryRun?: boolean;
+      parentStack?: string;
       journal?: unknown;
     } = {}
   ): Promise<Error | undefined> {
@@ -437,6 +438,9 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
           recreateTargets: { stackName: STACK, viaSdkProvider: new Set(['Key']), viaCcApi: new Set() },
         }),
         unsettledRevertWait: { timeoutMs: 20, pollMs: 5 },
+        ...(opts.parentStack !== undefined && {
+          parentStackInfo: { parentStack: opts.parentStack, parentLogicalId: 'Child', parentRegion: 'us-east-1' },
+        }),
       },
       'us-east-1'
     ));
@@ -1115,10 +1119,11 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
 
     it.each([
       ['a deploy', false, true, ['AKIALOSTEXAMPLE']],
+      ["a nested child's deploy, though only its Outputs read it", false, false, ['AKIALOSTEXAMPLE'], 'P'],
       ['a dry run', true, true, []],
       // A top-level stack's own rollback keeps no key for its published Outputs.
       ['a deploy, unless only its Outputs read it', false, false, []],
-    ])('a rotated key no state save recorded goes to retained.json at the start of %s (#9008)', async (_l, dryRun, readerStarted, kept) => {
+    ])('a rotated key no state save recorded goes to retained.json at the start of %s (#9008)', async (_l, dryRun, readerStarted, kept, parentStack?: string) => {
       const lost = {
         logicalId: 'Key',
         changeType: 'UPDATE',
@@ -1134,7 +1139,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       backend['saveRetainedResources'] = vi.fn(async (_s: string, _r: string, entries: typeof written) => {
         written.push(...entries);
       });
-      await deploy([], { dryRun, journal: { segments: [{ runId: 'r0', reason: 'no-rollback', operations: [lost] }] } });
+      await deploy([], { dryRun, ...(parentStack && { parentStack }), journal: { segments: [{ runId: 'r0', reason: 'no-rollback', operations: [lost] }] } });
       expect([...new Set(written.map((e) => e.physicalId))]).toEqual(kept);
       expect(written.every((e) => e.heldForCredentialReaders === true)).toBe(true);
     });

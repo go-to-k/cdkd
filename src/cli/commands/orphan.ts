@@ -335,6 +335,7 @@ async function orphanCommand(pathArgs: string[], options: OrphanOptions): Promis
 
       // Rotate create tokens BEFORE saving state, fail-closed, or the next create can get the
       // orphaned resources back.
+      await stateBackend.keepLostKeysOfState(stackInfo.stackName, targetRegion, state);
       await stateBackend.rotateCreateTokenNonce(
         stackInfo.stackName,
         targetRegion,

@@ -291,7 +291,8 @@ things are outside its reach:
   the journal's `Retain` failed creates) to `retained.json`, a key kept for
   readers staying marked so. When it cannot write the keys, or cannot read a
   file that names `AWS::IAM::AccessKey`, it removes nothing and fails, naming
-  `cdkd state show`; a file naming no access key is removed as before. A
+  `cdkd state show`; a file naming no access key is removed as before, except a
+  state it cannot parse beside a journal that names a rotated key. A
   whole-stack `cdkd state orphan` forgets the stack's kept keys along with
   its record and `retained.json`. A rollback orphan or a deploy
   that would drop an earlier kept key's orphan row writes the key there first,

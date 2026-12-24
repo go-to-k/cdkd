@@ -77,6 +77,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     listStacks: mockListStacks,
     verifyBucketExists: mockVerifyBucketExists,
     // go-to-k/cdkd#4438: an orphan rotates the stack's create-token nonce.
+    keepLostKeysOfState: vi.fn(async () => undefined),
     rotateCreateTokenNonce: vi.fn(async () => undefined),
   })),
 }));

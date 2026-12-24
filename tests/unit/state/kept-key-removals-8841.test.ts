@@ -657,6 +657,44 @@ describe('a rotated key only the journal names (#9008)', () => {
     expect(w.retained()).toEqual(kept);
   });
 
+  it("the stack's own rollback, which deletes a key only its Outputs read, records nothing when it pops", async () => {
+    const w = world();
+    const op = { ...rotated(false), newCredentialOutputReads: ['Secret'] };
+    w.seed(STATE, { ...old(), parentStack: 'P' });
+    w.seed(JOURNAL, { journalVersion: 1, segments: [{ ...rotationJournal().segments[0], operations: [op] }] });
+    await w.backend.popRollbackJournalSegment(STACK, REGION);
+    expect(w.s3.body(JOURNAL)).toBeUndefined();
+    expect(w.retained()).toBeUndefined();
+  });
+
+  it.each(Object.entries(remove))('goes to retained.json when %s is removed and the state is still a legacy one', async (_l, run) => {
+    const w = world();
+    w.seed(`cdkd/${STACK}/state.json`, { ...old(), version: 1 });
+    w.seed(JOURNAL, rotationJournal());
+    await run(w);
+    expect(w.retained()).toEqual(LOST);
+  });
+
+  it.each([
+    ['is kept before its row leaves the state', rotationJournal(), old(), LOST],
+    ['adds nothing when the state records it', rotationJournal(), state({ resources: { Key: keyState('AKIALOSTEXAMPLE') } }), undefined],
+    ['adds nothing for an unreadable journal naming no key', '{not json', old(), undefined],
+  ])('%s', async (_l, journal, body, kept) => {
+    const w = world();
+    w.seed(STATE, body);
+    w.seed(JOURNAL, journal);
+    await w.backend.keepLostKeysOfState(STACK, REGION, (await w.backend.getState(STACK, REGION))!.state);
+    expect(w.retained()).toEqual(kept);
+  });
+
+  it('an unreadable journal naming a key stops a row from leaving the state', async () => {
+    const w = world();
+    w.seed(STATE, old());
+    w.seed(JOURNAL, `{not json ${KEY}`);
+    const { state: read } = (await w.backend.getState(STACK, REGION))!;
+    await expect(w.backend.keepLostKeysOfState(STACK, REGION, read)).rejects.toThrow(/cannot read it/);
+  });
+
   it('refuses while the state cannot be parsed', async () => {
     const w = world();
     w.seed(STATE, '{not json');
@@ -671,6 +709,19 @@ describe('a rotated key only the journal names (#9008)', () => {
     w.seed(JOURNAL, rotationJournal());
     await w.backend.deleteState(STACK, REGION, { deletedKeys: new Set(['AKIALOSTEXAMPLE', 'AKIAHELDEXAMPLE']) });
     expect(w.retained()).toBeUndefined();
+  });
+
+  it.each([
+    ['drops the entry of a key the run deleted and keeps the others', undefined, ['AKIAOTHEREXAMPLE']],
+    ['still removes the state when the entry cannot be dropped', 'retained.json', ['AKIALOSTEXAMPLE', 'AKIAOTHEREXAMPLE']],
+  ])('%s', async (_l, failPut, left) => {
+    const w = world(failPut);
+    w.seed(STATE, old());
+    const entry = (physicalId: string) => ({ logicalId: 'Key', resourceType: KEY, physicalId, keptAt: 1, heldForCredentialReaders: true });
+    w.seed(RETAINED, { retainedVersion: 1, resources: [entry('AKIALOSTEXAMPLE'), entry('AKIAOTHEREXAMPLE')] });
+    await w.backend.deleteState(STACK, REGION, { deletedKeys: new Set(['AKIALOSTEXAMPLE']) });
+    expect(w.s3.body(STATE)).toBeUndefined();
+    expect(w.retained()!.map((e) => e['physicalId'])).toEqual(left);
   });
 
   it('an import that cannot record it stops before the journal mark', async () => {

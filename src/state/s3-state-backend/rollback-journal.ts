@@ -67,7 +67,8 @@ async function keepLeavingKeys(
   stackName: string,
   region: string,
   { retained, rotations }: KeysBefore,
-  after: RollbackJournal
+  after: RollbackJournal,
+  outputsPublished?: boolean
 ): Promise<void> {
   const now = journalRetainedKeys(after);
   const leaving = [...retained.values()].filter((e) => !now.has(e.physicalId));
@@ -76,7 +77,14 @@ async function keepLeavingKeys(
       new Set(journal.segments.flatMap((segment) => segment.operations.map(heldRotationKey)));
     const left = rotationIds(after);
     if ([...rotationIds(rotations)].some((id) => id !== undefined && !left.has(id))) {
-      const lost = await lostKeysOfJournal(backend, stackName, region, rotations);
+      const lost = await lostKeysOfJournal(
+        backend,
+        stackName,
+        region,
+        rotations,
+        undefined,
+        outputsPublished
+      );
       leaving.push(...lost.filter((e) => !left.has(e.physicalId)));
     }
   }
@@ -316,7 +324,8 @@ export async function popRollbackJournalSegment(
       );
     }
   }
-  await keepLeavingKeys(this, stackName, region, held, journal);
+  // Only the stack's own rollback pops, and it deletes a key only published Outputs read.
+  await keepLeavingKeys(this, stackName, region, held, journal, false);
   if (journal.segments.length === 0) {
     await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return 0;

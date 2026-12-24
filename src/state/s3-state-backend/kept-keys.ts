@@ -51,25 +51,43 @@ export async function lostKeysOfJournal(
   stackName: string,
   region: string,
   journal: Pick<RollbackJournal, 'segments'>,
-  loadedState?: string | null
+  loadedState?: string | null,
+  outputsPublished?: boolean
 ): Promise<KeptKeyEntry[]> {
   if (!namesStartedRotation(journal)) return [];
   // Not `keyBearingBody`: a key that replaced another type leaves a state naming no key.
   const body = loadedState ?? (await backend.readStackFile(backend.getStateKey(stackName, region)));
-  if (body === null) return [];
-  let state: StackState;
+  let state: StackState | undefined;
   try {
-    state = JSON.parse(body) as StackState;
+    state =
+      body === null
+        ? (await backend.tryGetLegacy(stackName, region))?.state
+        : (JSON.parse(body) as StackState);
   } catch {
     throw unreadable(stackName, region, 'state');
   }
-  return lostKeyEntries(journal, state);
+  return state === undefined ? [] : lostKeyEntries(journal, state, outputsPublished);
+}
+
+/** Before a save of `state` without some of its rows: they alone show which keys are lost. */
+export async function keepLostKeysOfState(
+  this: S3StateBackend,
+  stackName: string,
+  region: string,
+  state: StackState
+): Promise<void> {
+  const body = await this.keyBearingBody(this.rollbackJournalKey(stackName, region));
+  if (body === null || !body.includes(ACCESS_KEY)) return;
+  if (keptKeysInBody(body, 'journal') === undefined) throw unreadable(stackName, region, 'journal');
+  const entries = await lostKeyEntries(JSON.parse(body) as RollbackJournal, state);
+  await keepKeyEntries(this, stackName, region, entries);
 }
 
 /** The keys only `journal` names: every state save since their rotation failed. */
 export async function lostKeyEntries(
   journal: Pick<RollbackJournal, 'segments'> | null | undefined,
-  state: StackState
+  state: StackState,
+  outputsPublished: boolean = state.parentStack !== undefined
 ): Promise<KeptKeyEntry[]> {
   if (!journal || !namesStartedRotation(journal)) return [];
   const [{ lostRotationKeys }, { openJournalOps }] = await Promise.all([
@@ -77,7 +95,7 @@ export async function lostKeyEntries(
     import('../../deployment/unsettled-key-holds.js'),
   ]);
   const ops = openJournalOps(journal, state) as Parameters<typeof lostRotationKeys>[1];
-  return lostRotationKeys(state, ops, state.parentStack !== undefined)
+  return lostRotationKeys(state, ops, outputsPublished)
     .filter((op) => op.resourceType === ACCESS_KEY)
     .map((op) => ({
       logicalId: op.logicalId,

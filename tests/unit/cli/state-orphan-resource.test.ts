@@ -58,6 +58,7 @@ const mockListStacks = vi.hoisted(() => vi.fn());
 // Whole-stack `state orphan` forgets the stack's kept access keys with its record.
 const FORGET = { forgetKeptKeys: true };
 const mockDeleteState = vi.hoisted(() => vi.fn());
+const mockKeepLostKeys = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
 const mockRotateCreateTokenNonce = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
@@ -67,6 +68,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     listStacks: mockListStacks,
     deleteState: mockDeleteState,
     verifyBucketExists: vi.fn(async () => undefined),
+    keepLostKeysOfState: mockKeepLostKeys,
     rotateCreateTokenNonce: mockRotateCreateTokenNonce,
   })),
 }));
@@ -214,6 +216,9 @@ describe('cdkd state orphan --resource', () => {
     });
     expect(mockDeleteState).not.toHaveBeenCalled();
     expect(mockForceReleaseLock).not.toHaveBeenCalled();
+    const [, , before] = mockKeepLostKeys.mock.calls.at(-1)! as [string, string, { resources: object }];
+    expect(Object.keys(before.resources)).toContain('Gone');
+    expect(mockKeepLostKeys.mock.invocationCallOrder.at(-1)!).toBeLessThan(mockSaveState.mock.invocationCallOrder[0]!);
     expect(mockRotateCreateTokenNonce).toHaveBeenCalledWith('App', 'us-east-1', ['Gone']);
     expect(mockAcquireLock).toHaveBeenCalledWith(
       'App',

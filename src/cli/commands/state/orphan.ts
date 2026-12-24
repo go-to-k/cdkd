@@ -477,6 +477,7 @@ async function stateOrphanResources(
 
       // Rotate create tokens before the save (fail-closed): removed resources still hold the old
       // ones.
+      await setup.stateBackend.keepLostKeysOfState(stackName, region, state);
       await setup.stateBackend.rotateCreateTokenNonce(stackName, region, logicalIds);
       await setup.stateBackend.saveState(stackName, region, rewriteResult.state, {
         expectedEtag: etag,

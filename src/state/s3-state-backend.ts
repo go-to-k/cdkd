@@ -124,6 +124,7 @@ import {
   dropRollbackJournalSegments,
   deleteRollbackJournal,
 } from './s3-state-backend/rollback-journal.js';
+import { keepLostKeysOfState } from './s3-state-backend/kept-keys.js';
 import {
   adoptKeyRegion,
   probeLegacyState,
@@ -670,6 +671,10 @@ export class S3StateBackend {
     ledger: CreateTokenLedgerDoc
   ): Promise<void> {
     return saveCreateTokenLedger.call(this, stackName, region, ledger);
+  }
+
+  keepLostKeysOfState(stackName: string, region: string, state: StackState): Promise<void> {
+    return keepLostKeysOfState.call(this, stackName, region, state);
   }
 
   rotateCreateTokenNonce(

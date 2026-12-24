@@ -233,7 +233,7 @@ async function destroyStackInRegion(
     for (const entry of oldCopies) {
       const held = entry.heldForCredentialReaders !== undefined;
       logger.info(
-        safeMsg`  - ${entry.logicalId} (${entry.state.resourceType}), ${held ? 'kept for resources that may still read it' : 'superseded'}`
+        safeMsg`  - ${entry.logicalId} (${entry.state.resourceType}), ${held ? 'resources may still read it' : 'superseded'}`
       );
     }
   }

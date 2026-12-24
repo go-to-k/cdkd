@@ -22,6 +22,7 @@ import type { StateReadOptions } from './legacy.js';
 import { notifyStateSaved } from '../create-token-ledger.js';
 import { stateBodyText } from '../state-body-text.js';
 import {
+  displayAwsMessage,
   displayIdent,
   displaySafe,
   displayStackName,
@@ -32,6 +33,7 @@ import { describeAwsFailure, verboseAwareText } from '../../utils/aws-failure-te
 import { UNRENDERABLE } from '../lock-contention-message.js';
 import { keyMayHaveVersions, listVersionedSubdirectories } from '../earlier-state-versions.js';
 import { StateError, normalizeAwsError } from '../../utils/error-handler.js';
+import { ACCESS_KEY } from '../kept-access-keys.js';
 import { keepKeyEntries, keptKeysOfFiles } from './kept-keys.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
 import { missingStateBucketRemedy } from '../../utils/missing-state-bucket-remedy.js';
@@ -441,6 +443,25 @@ export async function saveState(
   }
 }
 
+async function forgetDeletedKeys(
+  backend: S3StateBackend,
+  stackName: string,
+  region: string,
+  deleted: ReadonlySet<string>
+): Promise<void> {
+  try {
+    const entries = (await backend.loadRetainedRecord(stackName, region)) ?? [];
+    const left = entries.filter((e) => e.resourceType !== ACCESS_KEY || !deleted.has(e.physicalId));
+    if (left.length === entries.length) return;
+    await backend.saveRetainedResources(stackName, region, left, { forgetKeptKeys: true });
+  } catch (error) {
+    // A leftover entry names a key that no longer exists; it must not stop the destroy.
+    backend.logger.debug(
+      `Could not drop deleted keys from retained.json: ${displayAwsMessage(describeAwsFailure(error).detail)}`
+    );
+  }
+}
+
 /** Keeps earlier record versions for recovery; only `cdkd state destroy` purges them. */
 export async function deleteState(
   this: S3StateBackend,
@@ -462,6 +483,9 @@ export async function deleteState(
     ]);
     const live = kept.filter((entry) => options.deletedKeys?.has(entry.physicalId) !== true);
     await keepKeyEntries(this, stackName, region, live);
+    if (options.deletedKeys?.size) {
+      await forgetDeletedKeys(this, stackName, region, options.deletedKeys);
+    }
   }
   // Ledger first, fail-closed: one outliving its record would hand kept resources' create tokens
   // to the next deploy.

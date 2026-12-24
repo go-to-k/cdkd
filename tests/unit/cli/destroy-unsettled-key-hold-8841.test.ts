@@ -196,7 +196,7 @@ describe('a destroy over a rollback that never saved its result stops before any
 
   const lostState = () =>
     stateWith({ resources: { Key: keyState('AKIAOLDEXAMPLE') } as unknown as StackState['resources'] });
-  const destroyLost = async (stackDestroy: boolean, loads: () => unknown = () => journal(true)) => {
+  const destroyLost = async (stackDestroy: boolean, loads: () => unknown = () => journal(true), done?: { outcome: 'gone' }) => {
     const h = makeCtx(async () => loads(), stackDestroy);
     (h.ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ state: lostState(), etag: 'e' }));
     const asked: Array<[string, boolean]> = [];
@@ -205,7 +205,7 @@ describe('a destroy over a rollback that never saved its result stops before any
         delete: vi.fn(async (_l: string, id: string) => {
           const refused = accessKeyDeleteRefusal(id, 'u') !== undefined;
           asked.push([id, refused]);
-          return refused ? { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON } : undefined;
+          return refused ? { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON } : done;
         }),
       },
       provisionedBy: 'sdk',
@@ -221,7 +221,12 @@ describe('a destroy over a rollback that never saved its result stops before any
     const lines = vi.mocked(getLogger().info).mock.calls.map((c) => String(c[0]));
     const listed = lines.findIndex((l) => l.includes('Old resources a replacement left to delete (1)'));
     expect(listed).toBeGreaterThanOrEqual(0);
-    expect(lines[listed + 1]).toBe(`  - Key (${KEY}), kept for resources that may still read it`);
+    expect(lines[listed + 1]).toBe(`  - Key (${KEY}), resources may still read it`);
+  });
+
+  it('a journal-only key AWS reports already gone leaves no record either (#9008)', async () => {
+    const { h } = await destroyLost(true, undefined, { outcome: 'gone' });
+    expect(h.deleteState).toHaveBeenCalledWith(STACK, REGION, { deletedKeys: new Set(['AKIANEWEXAMPLE']) });
   });
 
   it.each([
