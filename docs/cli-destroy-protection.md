@@ -199,8 +199,8 @@ It does so only when ECS confirms both of these for every such instance:
   group that has managed termination protection;
 - the instance runs no task and has none pending. cdkd waits for a task that is
   still stopping, within the same 15 minutes. If the ECS agent of the instance
-  is disconnected, ECS never learns that the task stopped, so cdkd waits about
-  a minute and goes on.
+  is disconnected, it cannot confirm the stop. cdkd then waits a little over a
+  minute, warns and goes on, which cuts a longer `stopTimeout` short.
 
 An instance that still runs a task keeps its protection, and the delete fails
 and names it. Stop the task, then re-run. In any other group, a protection is

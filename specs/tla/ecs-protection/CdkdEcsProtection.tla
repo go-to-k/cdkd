@@ -25,7 +25,9 @@
    manage it; inside a managed group AWS does not tell the two apart.
 
    Not modelled: ECS's own release, which needs the provider that is gone by
-   then, and a task placed between the last ECS read and the release.
+   then, a task placed between the last ECS read and the release, and a task
+   marked to stop whose agent is disconnected: cdkd gives up on it after a
+   bounded wait.
 
    AWS traits (measured on #9123, us-east-1): a deleted provider is still
    described, with its group and `ManagedTerminationProtection`, and a

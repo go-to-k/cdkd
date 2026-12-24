@@ -774,10 +774,15 @@ export async function scaleInThenDelete(
           held.instances.length === 0
             ? { kind: 'idle', instanceIds: [] }
             : await readEcsProtection(provider, live, held.instances);
-        // A disconnected agent (a stack delete removes its route first) never reports the task as
-        // stopped, though ECS already told it to stop.
+        // A disconnected agent (a stack delete removes its route first) can never confirm the stop of
+        // a task that ECS has marked to stop.
         agentGonePolls = answer.kind === 'stopping' && answer.agentGone ? agentGonePolls + 1 : 0;
         if (answer.kind === 'stopping' && agentGonePolls > AGENT_GONE_POLLS) {
+          provider.logger.warn(
+            mask(
+              `AutoScalingGroup ${logicalId}: ${answer.reason}. The ECS agent there is disconnected and cannot confirm the stop, so cdkd goes on without it`
+            )
+          );
           answer = { kind: 'idle', instanceIds: answer.instanceIds };
         }
         throwIfDeadlineExpired();
