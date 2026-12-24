@@ -135,7 +135,7 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
           );
           // Never name the attributes: a name can come from a NoEcho parameter.
           return immutableChanges.length > 0
-            ? { member: 'An existing Schema attribute' }
+            ? { member: 'Schema (other than adding a custom attribute)' }
             : undefined;
         },
       },
@@ -334,7 +334,7 @@ function remedy(
       `Either ${keep}, or replace the resource with ${command}. UpdateReplacePolicy: Retain keeps ` +
       `the old resource` +
       (row.nameHeld === true
-        ? ` and its name: if the template declares a physical name, change it as well.`
+        ? ` and its name: change the physical name the template declares, or declare one if the create reports the name as taken.`
         : '.')
     );
   }

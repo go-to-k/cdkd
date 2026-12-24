@@ -269,7 +269,7 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
     const c = CASES[0];
     const planned = await plan(c.type, c.before, c.after, { UpdateReplacePolicy: 'Retain' });
     const [hit] = await find(planned);
-    expect(hit!.message).toContain('declares a physical name');
+    expect(hit!.message).toContain('change the physical name the template declares, or declare one');
     expect(hit!.message).not.toContain('--force-stateful-recreation');
   });
 
