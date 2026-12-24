@@ -109,10 +109,14 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     aws,
     readContext
   );
-  // Cloud Control may leave the key out of a read of a group without rules.
-  const withEmptyIngress = (bag: Record<string, unknown>): Record<string, unknown> =>
-    useObserved && ingressKeys.some((key) => !hasOwnKey(bag, key))
-      ? { ...Object.fromEntries(ingressKeys.map((key) => [key, []])), ...bag }
+  const memberListKeys = [
+    ...ingressKeys,
+    ...undeclaredArchiveRulesComparedKeys(resource.resourceType, resource.properties, readContext),
+  ];
+  // Cloud Control may leave the key out of a read of a resource without members.
+  const withEmptyLists = (bag: Record<string, unknown>): Record<string, unknown> =>
+    useObserved && memberListKeys.some((key) => !hasOwnKey(bag, key))
+      ? { ...Object.fromEntries(memberListKeys.map((key) => [key, []])), ...bag }
       : bag;
   const comparedEmpty = [
     ...undeclaredEmptyComparedDriftKeys(resource.resourceType),
@@ -122,8 +126,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       resource.properties,
       readContext
     ),
-    ...ingressKeys,
-    ...undeclaredArchiveRulesComparedKeys(resource.resourceType, resource.properties, readContext),
+    ...memberListKeys,
   ];
   const observedIgnorePaths = useObserved
     ? [
@@ -132,12 +135,12 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       ].filter((key) => !grantKeys.includes(key))
     : [];
   const normalized = await canonicalizePrincipalUniqueIds(
-    withEmptyIngress(
+    withEmptyLists(
       useObserved
         ? withLateReadPathsHealed(resource, provider, comparisonBaseline, aws)
         : comparisonBaseline
     ),
-    withEmptyIngress(aws),
+    withEmptyLists(aws),
     resolvePrincipalUniqueId
   );
   // EC2 renames some `IpProtocol` numbers and lower-cases names. Canonicalize both sides, on
@@ -164,7 +167,11 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       resource.properties
     ),
   };
-  const busPolicy = useObserved ? comparedBusPolicy(resource, withoutLost, readContext) : undefined;
+  // A sibling with a redacted value takes the whole policy off above. Its id still tells its
+  // statement from the others.
+  const busPolicy = useObserved
+    ? comparedBusPolicy(resource, withoutLost, protocolNormalized, readContext)
+    : undefined;
   const siblingStripped = busPolicy ?? withoutLost;
   const scaledAway = scalingOwnedDifferences(
     protocolNormalized.baseline,

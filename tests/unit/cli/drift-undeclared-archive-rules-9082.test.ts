@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { customWriterRevertRefusal } from '../../../src/cli/commands/drift/revert-sibling.js';
 import { withoutOutsideMembers } from '../../../src/deployment/outside-members.js';
+import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { siblingOwnedRevertDesired } from '../../../src/provisioning/sibling-owned-members.js';
 import type { ReadCurrentStateContext, ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -88,10 +89,24 @@ describe('an archive rule added to an analyzer that lists none (#9082)', () => {
     ['the separate resource was removed', [], {}, [OWN]],
     ['an accepted rule', [OWN, HAND], OWNED, [HAND]],
     ['the other resources are unknown', [HAND], undefined, []],
+    ['a separate rule whose analyzer is unresolved', [HAND], writer({ AnalyzerName: { Ref: 'X' }, RuleName: 'own' }), []],
     ['a separate rule whose name is redacted', [HAND], writer({ AnalyzerName: 'an', RuleName: '***' }), []],
   ])('is not drift, and stays as read: %s', async (_label, live, siblings, recorded) => {
     expect(await drifted(live, siblings, recorded)).toEqual([]);
     expect(stored(live, siblings, recorded)).toEqual(live);
+  });
+
+  it('an accepted rule that was edited is drift, and a deploy does not adopt the edit', async () => {
+    expect(await drifted([named('hand', 'false')], {}, [HAND])).toEqual(['ArchiveRules']);
+    expect(stored([named('hand', 'false')], {}, [HAND])).toEqual([HAND]);
+  });
+
+  it.each(['orphans', 'supersededResources'])('a separate rule left in AWS under %s', async (key) => {
+    const kept = { logicalId: 'R', state: { ...OWNED.R, dependencies: [] } };
+    const state = { resources: { A: record({}) }, [key]: [kept] };
+    const { siblings } = buildReadCurrentStateContext(state as never, 'A');
+    expect(await drifted([OWN], siblings)).toEqual([]);
+    expect(await drifted([OWN, HAND], siblings)).toEqual(['ArchiveRules']);
   });
 
   it('is drift where an update recorded the list as another writer’s', async () => {

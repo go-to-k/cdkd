@@ -16,9 +16,8 @@ import {
 } from '../provisioning/sg-sibling-rules.js';
 import { undeclaredIngressIsAttributable } from '../provisioning/sg-undeclared-ingress.js';
 import {
-  ANALYZER_TYPE,
-  archiveRuleName,
   undeclaredArchiveRulesComparedKeys,
+  withoutAddedArchiveRules,
 } from '../provisioning/undeclared-archive-rules.js';
 import { withoutAddedBusStatements } from '../provisioning/event-bus-statements.js';
 import { stripSiblingOwnedParentMembers } from '../provisioning/sibling-owned-members.js';
@@ -58,17 +57,7 @@ const ruleList = (direction: SgDirection): MemberList => ({
       : sgRemovalRuleKey(rule as Bag, direction),
 });
 
-function memberListsOf(
-  resourceType: string,
-  declared: Bag,
-  context: ReadCurrentStateContext | undefined
-): MemberList[] {
-  if (resourceType === ANALYZER_TYPE) {
-    return undeclaredArchiveRulesComparedKeys(resourceType, declared, context).map((key) => ({
-      key,
-      identityOf: archiveRuleName,
-    }));
-  }
+function memberListsOf(resourceType: string, declared: Bag): MemberList[] {
   if (resourceType === 'AWS::EC2::SecurityGroup') return [ruleList('ingress'), ruleList('egress')];
   // Drift compares the principals of a managed policy only where the template lists them.
   if (resourceType === 'AWS::IAM::ManagedPolicy') {
@@ -118,8 +107,19 @@ export function withoutOutsideMembers(
 ): Bag {
   const { resourceType, physicalId } = record;
   const declared = record.properties ?? {};
+  if (undeclaredArchiveRulesComparedKeys(resourceType, declared, context).length > 0) {
+    const { aws } = stripSiblingOwnedParentMembers(
+      resourceType,
+      physicalId,
+      {},
+      baseline,
+      declared,
+      context
+    );
+    return withoutAddedArchiveRules(baseline, earlier, aws);
+  }
   let out = withoutAddedBusStatements(record, baseline, earlier, context);
-  for (const list of memberListsOf(resourceType, declared, context)) {
+  for (const list of memberListsOf(resourceType, declared)) {
     const { key, identityOf, direction } = list;
     const live = listAt(baseline, key);
     if (live.length === 0) continue;

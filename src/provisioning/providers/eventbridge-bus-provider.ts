@@ -9,7 +9,6 @@ import {
   TagResourceCommand,
   UntagResourceCommand,
   ResourceNotFoundException,
-  type RemovePermissionCommandInput,
   type Tag,
 } from '@aws-sdk/client-eventbridge';
 import { busReadbackKeys } from './eventbridge-bus/readback-keys.js';
@@ -63,7 +62,7 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { withRemovalDefaults } from '../update-removal.js';
-import { busStatementsOf, removedStatementIds } from '../event-bus-statements.js';
+import { removedStatementIds } from '../event-bus-statements.js';
 import { declaresNoDeadLetterQueue, sanitizeDeadLetterConfig } from './eventbridge-bus-dlq.js';
 import {
   declaredMemberDocument,
@@ -426,15 +425,8 @@ export class EventBridgeBusProvider implements ResourceProvider {
         : undefined;
     if (removed !== undefined) {
       for (const StatementId of removed) {
-        await this.removeStatement({ EventBusName: physicalId, StatementId });
+        await this.removeStatement(physicalId, StatementId);
       }
-    } else if (
-      changed &&
-      context?.desiredFromAwsReadback === true &&
-      busStatementsOf(properties['Policy'])?.length === 0
-    ) {
-      // AWS refuses a policy without a statement.
-      await this.removeStatement({ EventBusName: physicalId, RemoveAllPermissions: true });
     } else if (changed) {
       await this.eventBridgeClient.send(
         new PutPermissionCommand({ EventBusName: physicalId, Policy: policy })
@@ -485,9 +477,9 @@ export class EventBridgeBusProvider implements ResourceProvider {
     return { physicalId, wasReplaced: false };
   }
 
-  private async removeStatement(input: RemovePermissionCommandInput): Promise<void> {
+  private async removeStatement(EventBusName: string, StatementId: string): Promise<void> {
     try {
-      await this.eventBridgeClient.send(new RemovePermissionCommand(input));
+      await this.eventBridgeClient.send(new RemovePermissionCommand({ EventBusName, StatementId }));
     } catch (err) {
       // Gone already.
       if (!(err instanceof ResourceNotFoundException)) throw err;

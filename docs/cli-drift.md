@@ -367,7 +367,11 @@ compares the bus's policy by statement. A statement that an
 `AWS::Events::EventBusPolicy` resource (CDK's `bus.addToResourcePolicy(...)`) of
 any stack in the same state bucket and region writes is compared on that
 resource, not on the bus. Any other statement, such as one added with
-`aws events put-permission`, is drift on the bus, and `--revert` removes it.
+`aws events put-permission`, is drift on the bus, and `--revert` removes it by
+its `Sid`. `--revert` refuses a statement that has no `Sid`, or that differs from
+the one recorded under the same `Sid`: writing the whole policy could undo what
+another writer puts there. A statement that a removed resource left behind
+through `DeletionPolicy: Retain` counts as added; keep it with `--accept`.
 A statement in the bus's snapshot that AWS no longer holds is not reported.
 The policy is not compared while an `AWS::Events::EventBusPolicy` records its
 bus or its `StatementId` as a secret reference, or when the bus has no

@@ -10,9 +10,13 @@ import {
 } from '@aws-sdk/client-eventbridge';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { withoutOutsideMembers } from '../../../src/deployment/outside-members.js';
+import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { siblingOwnedRevertDesired } from '../../../src/provisioning/sibling-owned-members.js';
 import { EventBridgeBusProvider } from '../../../src/provisioning/providers/eventbridge-bus-provider.js';
-import { customWriterRevertRefusal } from '../../../src/cli/commands/drift/revert-sibling.js';
+import {
+  busStatementRevertRefusal,
+  customWriterRevertRefusal,
+} from '../../../src/cli/commands/drift/revert-sibling.js';
 import type { ReadCurrentStateContext } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -142,19 +146,58 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
     expect(await compare(policy(OWN), ownWriter, stored['Policy'])).toEqual([]);
   });
 
-  it.each(REPORTED)('a revert sends the policy without it: %s', async (_label, live, siblings, recorded) => {
+  /** Statements only a write of the whole document could put back or take off. */
+  const REFUSED = ['a statement without an id', 'a recorded statement was changed'];
+
+  it.each(REPORTED)('a revert takes it off, or says why not: %s', async (label, live, siblings, recorded) => {
     const changes = await compare(live, siblings, recorded);
+    const refused = REFUSED.includes(label);
+    const report = { state: { resources: { Bus: record(bag(recorded)) } } } as never;
+    const outcome = { resourceType: TYPE, logicalId: 'Bus', changes };
+    expect(busStatementRevertRefusal(outcome, report) !== undefined).toBe(refused);
     // As the revert builds it: AWS's read, with each reported key back at its recorded value.
-    const before = changes.some((change) => change.path === 'Policy')
-      ? changes.find((change) => change.path === 'Policy')!.stateValue
-      : { ...live, Statement: changes[0]!.stateValue };
+    const before = { ...live, Statement: changes[0]!.stateValue };
     const desired = siblingOwnedRevertDesired(
       TYPE, BUS, bag(before), bag(live), { Name: BUS }, { siblings }
     );
+    if (refused) {
+      expect(desired['Policy']).toEqual(live);
+      return;
+    }
     const statements = (desired['Policy'] as Bag)['Statement'] as Bag[];
-    const own = Object.keys(siblings).length > 0 && JSON.stringify(live).includes('role/own');
-    expect(statements.some((s) => s['Sid'] === 'own')).toBe(own);
+    expect(statements.some((s) => s['Sid'] === 'own')).toBe(JSON.stringify(live).includes('role/own'));
     expect(await compare(desired['Policy'], siblings, recorded)).toEqual([]);
+  });
+
+  it('never grants access again once a separate resource is gone', async () => {
+    const reused = policy({ ...OWN, Principal: { AWS: 'arn:aws:iam::123456789012:role/other' } });
+    // Recorded by an earlier cdkd, while the resource was there.
+    const desired = siblingOwnedRevertDesired(
+      TYPE, BUS, bag(policy(OWN)), bag(reused), { Name: BUS }, { siblings: {} }
+    );
+    expect(desired['Policy']).toEqual(reused);
+    // This one records no statement of a separate resource.
+    const stored = withoutOutsideMembers(record({}), bag(policy(OWN)), bag(policy(OWN)), { siblings: ownWriter });
+    expect(stored).not.toHaveProperty('Policy');
+    expect(await compare(policy(OWN), {}, stored['Policy'])).not.toEqual([]);
+  });
+
+  it.each(['orphans', 'supersededResources'])('a separate statement left in AWS under %s', async (key) => {
+    const kept = { logicalId: 'P', state: { ...ownWriter.P, dependencies: [] } };
+    const state = { resources: { Bus: record({}) }, [key]: [kept] };
+    const { siblings } = buildReadCurrentStateContext(state as never, 'Bus');
+    expect(await compare(policy(OWN), siblings)).toEqual([]);
+    expect(await compare(policy(OWN, HAND), siblings)).not.toEqual([]);
+  });
+
+  it('is drift beside a separate statement whose content is redacted', async () => {
+    const siblings = {
+      P: writer({ EventBusName: BUS, StatementId: 'own', Statement: { ...OWN, Principal: '***' } }),
+    };
+    expect(await compare(policy(OWN), siblings)).toEqual([]);
+    const changes = await compare(policy(OWN, HAND), siblings);
+    expect(changes).not.toEqual([]);
+    expect(JSON.stringify(changes)).not.toContain('role/own');
   });
 
   it('a revert of another setting leaves the policy as AWS holds it', () => {
@@ -186,13 +229,13 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
 });
 
 describe('the revert of an added statement (#9082)', () => {
-  const sent = async (previous: Bag[], desired: Bag[], revert = true): Promise<unknown[]> => {
+  const sent = async (previous: Bag[], desired: Bag[], revert = true, was = '2012-10-17'): Promise<unknown[]> => {
     const send = vi.spyOn(EventBridgeClient.prototype, 'send').mockResolvedValue({} as never);
     try {
       await new EventBridgeBusProvider().update(
         'Bus', BUS, TYPE,
         { Name: BUS, Policy: { Version: '2012-10-17', Statement: desired } },
-        { Name: BUS, Policy: { Version: '2012-10-17', Statement: previous } },
+        { Name: BUS, Policy: { Version: was, Statement: previous } },
         revert ? { desiredFromAwsReadback: true } : undefined
       );
       return send.mock.calls
@@ -209,16 +252,11 @@ describe('the revert of an added statement (#9082)', () => {
     expect(await sent([HAND], [])).toEqual([{ EventBusName: BUS, StatementId: 'hand' }]);
   });
 
-  it('sends the document where an id cannot say it', async () => {
-    expect(await sent([OWN, NAMELESS], [OWN])).toEqual([
-      expect.objectContaining({ Policy: expect.not.stringContaining('nameless') }),
-    ]);
-    expect(await sent([NAMELESS], [])).toEqual([
-      { EventBusName: BUS, RemoveAllPermissions: true },
-    ]);
-    expect(await sent([{ ...HAND, Action: 'events:*' }], [HAND])).toEqual([
-      expect.objectContaining({ Policy: expect.stringContaining('"hand"') }),
-    ]);
+  it('sends the document for what an id cannot say, which a declared policy may need', async () => {
+    const whole = [expect.objectContaining({ Policy: expect.any(String) })];
+    expect(await sent([OWN, NAMELESS], [OWN])).toEqual(whole);
+    expect(await sent([{ ...HAND, Action: 'events:*' }], [HAND])).toEqual(whole);
+    expect(await sent([OWN, HAND], [OWN], true, '2008-10-17')).toEqual(whole);
   });
 
   it('a deploy still sends the document', async () => {

@@ -78,11 +78,12 @@ const identityOf = (statement: unknown): string => sidOf(statement) ?? contentOf
 export function comparedBusPolicy(
   bus: Bus,
   sides: { baseline: Bag; aws: Bag },
+  read: { baseline: Bag; aws: Bag },
   context: ReadCurrentStateContext | undefined
 ): { baseline: Bag; aws: Bag } | undefined {
   const sids = siblingSids(bus, context);
-  const live = busStatementsOf(sides.aws[BUS_POLICY_KEY]);
-  const recorded = busStatementsOf(sides.baseline[BUS_POLICY_KEY]);
+  const live = busStatementsOf(read.aws[BUS_POLICY_KEY]);
+  const recorded = busStatementsOf(read.baseline[BUS_POLICY_KEY]);
   if (sids === undefined || live === undefined || recorded === undefined) return undefined;
   const added = live.filter((statement) => !isOwned(sids, statement));
   if (added.length === 0) {
@@ -95,14 +96,36 @@ export function comparedBusPolicy(
   const known = recorded.filter(
     (statement) => !isOwned(sids, statement) && held.has(identityOf(statement))
   );
-  const document = sides.aws[BUS_POLICY_KEY] as Bag;
+  const document = read.aws[BUS_POLICY_KEY] as Bag;
   return {
     baseline: { ...sides.baseline, [BUS_POLICY_KEY]: { ...document, Statement: known } },
     aws: { ...sides.aws, [BUS_POLICY_KEY]: { ...document, Statement: added } },
   };
 }
 
-/** What a revert sends: AWS's policy, less what was added outside cdkd. */
+const holds = (statements: readonly unknown[], statement: unknown): boolean =>
+  statements.some((other) => contentOf(other) === contentOf(statement));
+
+/**
+ * Whether every statement in `live` that `recorded` lacks can be taken off by its id. One without
+ * an id, or changed under a recorded id, needs a write of the whole document, which would undo
+ * what another writer puts there meanwhile or grant access again.
+ */
+export function onlyAddsRemovableStatements(recorded: unknown, live: unknown): boolean {
+  const before = busStatementsOf(recorded);
+  const after = busStatementsOf(live);
+  if (before === undefined || after === undefined) return false;
+  const sids = [...before, ...after.filter((statement) => !holds(before, statement))].map(sidOf);
+  return after.every((statement) => {
+    const sid = sidOf(statement);
+    return (
+      holds(before, statement) ||
+      (sid !== undefined && sids.filter((other) => other === sid).length === 1)
+    );
+  });
+}
+
+/** What a revert sends: AWS's policy, less the statements it can take off by id. */
 export function busPolicyRevertDesired(
   bus: Bus,
   desired: Bag,
@@ -112,26 +135,32 @@ export function busPolicyRevertDesired(
   if (bus.resourceType !== BUS_TYPE || hasOwnKey(bus.properties ?? {}, BUS_POLICY_KEY)) {
     return desired;
   }
+  if (!hasOwnKey(aws, BUS_POLICY_KEY)) return without(desired, BUS_POLICY_KEY);
   const live = busStatementsOf(aws[BUS_POLICY_KEY]);
   const recorded = busStatementsOf(desired[BUS_POLICY_KEY]);
-  if (!hasOwnKey(aws, BUS_POLICY_KEY)) return without(desired, BUS_POLICY_KEY);
   const sids = siblingSids(bus, context);
-  if (sids === undefined || live === undefined || recorded === undefined) {
-    return { ...desired, [BUS_POLICY_KEY]: aws[BUS_POLICY_KEY] };
-  }
-  const expected = new Map(recorded.map((statement) => [identityOf(statement), statement]));
-  const kept = live.flatMap((statement) => {
-    if (isOwned(sids, statement)) return [statement];
-    const was = expected.get(identityOf(statement));
-    return was === undefined ? [] : [was];
-  });
+  const kept =
+    sids === undefined || live === undefined || recorded === undefined
+      ? undefined
+      : live.filter(
+          (statement) =>
+            isOwned(sids, statement) ||
+            !onlyAddsRemovableStatements({ Statement: recorded }, { Statement: [statement] }) ||
+            holds(recorded, statement)
+        );
   return {
     ...desired,
-    [BUS_POLICY_KEY]: { ...(aws[BUS_POLICY_KEY] as Bag), Statement: kept },
+    [BUS_POLICY_KEY]:
+      kept === undefined || kept.length === live?.length
+        ? aws[BUS_POLICY_KEY]
+        : { ...(aws[BUS_POLICY_KEY] as Bag), Statement: kept },
   };
 }
 
-/** `baseline` without the statements neither the earlier baseline nor another resource explains. */
+/**
+ * `baseline` with only the statements the earlier one records. One another resource writes is
+ * left out too: it is compared on that resource, and must not count as expected once that is gone.
+ */
 export function withoutAddedBusStatements(
   bus: Bus,
   baseline: Bag,
@@ -144,8 +173,7 @@ export function withoutAddedBusStatements(
   if (sids === undefined || live === undefined || recorded === undefined) return baseline;
   const known = new Map(recorded.map((statement) => [identityOf(statement), statement]));
   const kept = live.flatMap((statement) => {
-    if (isOwned(sids, statement)) return [statement];
-    const was = known.get(identityOf(statement));
+    const was = isOwned(sids, statement) ? undefined : known.get(identityOf(statement));
     return was === undefined ? [] : [was];
   });
   if (contentOf(kept) === contentOf(live)) return baseline;
@@ -157,17 +185,18 @@ export function withoutAddedBusStatements(
       };
 }
 
-/**
- * The ids to take off when a write only removes statements. Taking them off one by one leaves
- * alone what another resource writes on the bus at the same time.
- */
+/** The ids to take off where a write does nothing but remove statements that have one. */
 export function removedStatementIds(previous: unknown, desired: unknown): string[] | undefined {
   const before = busStatementsOf(previous);
   const after = busStatementsOf(desired);
-  if (before === undefined || after === undefined) return undefined;
-  const kept = new Set(after.map(contentOf));
-  const removed = before.filter((statement) => !kept.has(contentOf(statement)));
-  if (before.length - removed.length !== after.length || removed.length === 0) return undefined;
-  const sids = removed.map(sidOf);
-  return sids.every((sid): sid is string => sid !== undefined) ? sids : undefined;
+  if (before === undefined || after === undefined || !isBag(previous) || !isBag(desired)) {
+    return undefined;
+  }
+  if (contentOf(without(previous, 'Statement')) !== contentOf(without(desired, 'Statement'))) {
+    return undefined;
+  }
+  if (!after.every((statement) => holds(before, statement))) return undefined;
+  if (!onlyAddsRemovableStatements(desired, previous)) return undefined;
+  const removed = before.filter((statement) => !holds(after, statement)).map(sidOf);
+  return removed.length === 0 ? undefined : (removed as string[]);
 }

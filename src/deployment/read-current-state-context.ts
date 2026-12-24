@@ -1,7 +1,7 @@
 import { isReadableResourceEntry } from '../state/malformed-resources-bag.js';
 import type { ReadCurrentStateContext } from '../types/resource.js';
 import type { StackState } from '../types/state.js';
-import { droppedIngressRules, droppedRedactedSiblings } from './sibling-redacted-baselines.js';
+import { droppedMembers, droppedRedactedSiblings } from './sibling-redacted-baselines.js';
 
 export function buildReadCurrentStateContext(
   state: Pick<StackState, 'resources'> &
@@ -13,7 +13,7 @@ export function buildReadCurrentStateContext(
     ...otherStackWriters,
   };
   for (const [key, res] of Object.entries({
-    ...droppedIngressRules(state),
+    ...droppedMembers(state),
     ...droppedRedactedSiblings(state),
   })) {
     siblings[key] = {

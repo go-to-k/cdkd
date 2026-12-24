@@ -1,4 +1,7 @@
-import { BUS_POLICY_KEY } from '../../../provisioning/event-bus-statements.js';
+import {
+  BUS_POLICY_KEY,
+  onlyAddsRemovableStatements,
+} from '../../../provisioning/event-bus-statements.js';
 import { isDeepStrictEqual } from 'node:util';
 import { UNREVIEWED_SIBLING_WRITERS } from '../../../provisioning/unreviewed-sibling-writers.generated.js';
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
@@ -6,7 +9,7 @@ import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
 import { SG_LIST_KEY } from '../../../provisioning/sg-sibling-rules.js';
 import { undeclaredIngressIsAttributable } from '../../../provisioning/sg-undeclared-ingress.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
-import { droppedIngressRules } from '../../../deployment/sibling-redacted-baselines.js';
+import { droppedMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import {
   ANALYZER_TYPE,
   ARCHIVE_RULES_KEY,
@@ -100,7 +103,7 @@ export function siblingRecordEntries(
 ): Array<[string, WriterRecordLike]> {
   return [
     ...Object.entries(report.state.resources ?? {}).filter(([lid]) => lid !== logicalId),
-    ...Object.entries(droppedIngressRules(report.state)),
+    ...Object.entries(droppedMembers(report.state)),
     ...Object.entries(report.crossStackWriters?.siblings ?? {}),
   ] as Array<[string, WriterRecordLike]>;
 }
@@ -299,6 +302,31 @@ export function unattributableIngressRevertRefusal(
     'a separate ingress rule or an EMR cluster in the state bucket may write ' +
     'SecurityGroupIngress, and cdkd cannot tell its rules from ones added outside cdkd. ' +
     'Check ownership and reconcile the live value manually, or use --accept to keep it.'
+  );
+}
+
+/** Only a statement that can be taken off by its id is reverted on a bus that sets no policy. */
+export function busStatementRevertRefusal(
+  outcome: Pick<DriftedOutcome, 'resourceType' | 'logicalId' | 'changes'>,
+  report: Pick<StackDriftReport, 'state'>
+): string | undefined {
+  const { resources } = report.state;
+  const record = hasOwnKey(resources, outcome.logicalId) ? resources[outcome.logicalId] : undefined;
+  if (outcome.resourceType !== 'AWS::Events::EventBus') return undefined;
+  if (hasOwnKey(record?.properties ?? {}, BUS_POLICY_KEY)) return undefined;
+  const policyOf = (path: string, value: unknown): unknown =>
+    path === BUS_POLICY_KEY ? value : { Statement: value };
+  const unsafe = outcome.changes.some(
+    ({ path, stateValue, awsValue }) =>
+      path.split('.', 1)[0] === BUS_POLICY_KEY &&
+      !onlyAddsRemovableStatements(policyOf(path, stateValue), policyOf(path, awsValue))
+  );
+  if (!unsafe) return undefined;
+  return (
+    'a statement of its policy has no Sid, or differs from the one cdkd recorded under the same ' +
+    'Sid. cdkd takes off only an added statement that has its own Sid, because writing the whole ' +
+    'policy could undo what another writer puts there. ' +
+    'Correct it with `aws events put-permission` or `remove-permission`, or use --accept to keep it.'
   );
 }
 
