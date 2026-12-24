@@ -919,7 +919,8 @@ The design points behind it:
   consumer's region. CloudFormation's own semantic for `Fn::ImportValue` is
   `ListExports`.
 - **`Fn::GetStackOutput`** (same-account only): when the producer has no
-  cdkd state record at `cdkd/{StackName}/{Region}/state.json`, the resolver
+  cdkd state record at `cdkd/{StackName}/{Region}/state.json`, or one that
+  holds nothing (what a rolled-back first deploy leaves), the resolver
   falls back to CloudFormation `DescribeStacks` and reads the stack's
   `Outputs` in the target region. The `RoleArn` path never takes the
   fallback.

@@ -64,7 +64,8 @@ What it cannot find:
 When you select some of the stacks, a validation plugin's error in another
 stack is shown as a warning: it stops the synthesis, so it also stops a deploy
 of the selected ones. `cdkd deploy` also deploys the stacks that a selected
-stack depends on; select them too to check them.
+stack depends on, except one [CloudFormation manages](mixed-estates.md#both-stacks-in-one-cdk-app);
+select them too to check them.
 
 ## Exit codes
 

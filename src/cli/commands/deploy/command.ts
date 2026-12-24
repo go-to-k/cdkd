@@ -419,7 +419,7 @@ export async function deployCommand(
       assetPublisher,
       workGraph,
       dependencyStacks: (stack, inferred, pool) =>
-        dependenciesInPool(stack, inferred, pool, leftOutStacks),
+        dependenciesInPool(stack, inferred, pool, allStacks, leftOutStacks),
       inferredCrossStackDeps,
       dryRunPredictsAutoCreatedStorage: dryRunPredictsAutoCreatedStorage({
         dryRun: options.dryRun,

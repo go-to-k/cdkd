@@ -44,26 +44,30 @@ export function dependencyWalker<T extends ClosureStack>(
 }
 
 /**
- * The stacks of `pool` that `stack` runs after. A stack in `leftOut` is not waited on, but the
- * stacks it depends on are: leaving it out must not lose the order it gave.
+ * The stacks of `pool` that `stack` runs after. A left-out stack is not waited on, but what it
+ * depends on is, through any number of stacks outside the pool.
  */
 export function dependenciesInPool<T extends ClosureStack>(
   stack: T,
   inferred: ReadonlyMap<T, ReadonlySet<T>>,
   pool: readonly T[],
+  allStacks: readonly T[],
   leftOut: ReadonlySet<T>
 ): Set<T> {
-  const known = [...pool, ...leftOut];
   const inPool = new Set(pool);
   const visited = new Set([stack]);
   const found = new Set<T>();
   const visit = (from: T): void => {
-    const direct = from.dependencyNames.flatMap((name) => stacksForDependency(name, from, known));
-    for (const dep of [...direct, ...(inferred.get(from) ?? [])]) {
+    const named = from.dependencyNames.flatMap((name) => [
+      ...stacksForDependency(name, from, pool),
+      ...(leftOut.size > 0 ? stacksForDependency(name, from, allStacks) : []),
+    ]);
+    for (const dep of [...named, ...(inferred.get(from) ?? [])]) {
       if (visited.has(dep)) continue;
+      if (!inPool.has(dep) && from === stack && !leftOut.has(dep)) continue;
       visited.add(dep);
       if (inPool.has(dep)) found.add(dep);
-      else if (leftOut.has(dep)) visit(dep);
+      else visit(dep);
     }
   };
   visit(stack);

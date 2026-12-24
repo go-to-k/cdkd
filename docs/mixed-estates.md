@@ -75,6 +75,47 @@ The stacks that only `SharedStack` depends on are left alone too. Deploy
 If cdkd cannot ask CloudFormation, it prints a warning and deploys the
 dependency. Pass `-e` to deploy only the stacks you name.
 
+An earlier `cdkd deploy` of the producer that failed can leave a resource
+although its record is empty. The line then also names the command that settles
+it.
+
+### If cdkd already made a second copy
+
+An older cdkd deployed the producer whenever a consumer needed it. You have a
+second copy when both of these answer for the same stack:
+
+```bash
+cdkd state resources SharedStack
+aws cloudformation describe-stacks --stack-name SharedStack
+```
+
+The consumers cdkd deployed read the copy's values, and go on doing so while
+cdkd has state for the producer. `cdkd destroy SharedStack` is refused as long
+as a consumer imports from it, so free the consumer first.
+
+If the consumer can be deleted and created again:
+
+```bash
+cdkd destroy AppStack SharedStack   # deletes the consumer, then cdkd's copy
+cdkd deploy AppStack                # reads CloudFormation's values
+```
+
+To keep the consumer's resources:
+
+1. In the CDK code of `AppStack`, replace each value it takes from
+   `SharedStack` with the literal value of CloudFormation's stack, from
+   `Outputs` in the `describe-stacks` answer.
+2. Run `cdkd deploy AppStack -e`. The consumer now uses CloudFormation's
+   resources, and its state no longer imports from the copy.
+3. Run `cdkd destroy SharedStack`. It deletes only the copy.
+4. Restore the CDK code and run `cdkd deploy AppStack`. It reads the same
+   values from CloudFormation.
+
+> [!WARNING]
+> Data written to the copy, such as messages in a queue or rows in a table, is
+> deleted with it. Move it before you destroy the copy. A change of value can
+> also replace a consumer's resource: check with `cdkd diff AppStack`.
+
 ## How cdkd finds the value
 
 cdkd looks for the value in its own state first, and asks CloudFormation only

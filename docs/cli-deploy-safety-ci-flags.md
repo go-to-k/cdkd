@@ -27,7 +27,7 @@ cdkd deploy --require-approval=destructive
 | --- | --- | --- |
 | [`--strict-getatt`](#strict-getatt-deploy) | A guessed attribute value warns | The deploy fails |
 | [`--allow-unaddressed`](#allow-unaddressed-deploy) | A resource left alive exits `2` | Exits `0` |
-| [`--no-cfn-fallback`](#no-cfn-fallback-deploy-diff) | A missing reference is looked up in CloudFormation | The reference is not found |
+| [`--no-cfn-fallback`](#no-cfn-fallback-deploy-diff) | A missing reference is looked up in CloudFormation, and a dependency stack it manages is left alone | The reference is not found, and the dependency stack is deployed |
 | [`--require-approval`](#require-approval-deploy) | cdkd deploys without asking | cdkd asks first |
 | [`--allow-change`](#allow-change) | The selected check covers all changes | Matching changes are pre-approved |
 
@@ -286,6 +286,11 @@ Pass the flag to keep IAM permissions minimal, or to make a typo in an export
 name fail instead of matching an unrelated CloudFormation export. Nested
 stacks inherit the flag. `cdkd diff` honours it, so the preview and the deploy
 resolve alike.
+
+Under the flag, `cdkd deploy MyStack` also deploys every stack `MyStack`
+depends on, including one CloudFormation manages, which creates a second copy
+of its resources. Add `-e` to deploy only the stacks you name. See
+[Both stacks in one CDK app](mixed-estates.md#both-stacks-in-one-cdk-app).
 
 ### How the fallback works
 

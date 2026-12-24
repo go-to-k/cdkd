@@ -13,20 +13,15 @@ const props: cdk.StackProps = {
   synthesizer: new cdk.DefaultStackSynthesizer({ generateBootstrapVersionRule: false }),
 };
 const rev = (app.node.tryGetContext('rev') as string | undefined) ?? '1';
+const literal = app.node.tryGetContext('literal') as string | undefined;
 
 new QueueProducer(app, 'CdkdCfnDepShared', { ...props, exportName: 'CdkdCfnDepSharedQueue', rev });
 new QueueConsumer(app, 'CdkdCfnDepApp', {
   ...props,
-  importName: 'CdkdCfnDepSharedQueue',
+  // `-c literal=<arn>` takes the value out of the import, to free the copy for its destroy.
+  value: literal ?? cdk.Fn.importValue('CdkdCfnDepSharedQueue'),
   parameterName: '/cdkd/cfn-managed-dependency/shared-queue',
 });
 
 new FixedNameProducer(app, 'CdkdCfnDepNamed', props);
 new FixedNameConsumer(app, 'CdkdCfnDepNamedApp', props);
-
-new QueueProducer(app, 'CdkdCfnDepHeld', { ...props, exportName: 'CdkdCfnDepHeldQueue', rev });
-new QueueConsumer(app, 'CdkdCfnDepHeldApp', {
-  ...props,
-  importName: 'CdkdCfnDepHeldQueue',
-  parameterName: '/cdkd/cfn-managed-dependency/held-queue',
-});

@@ -158,4 +158,36 @@ describe('startReadAhead', () => {
     expect((await resolveMode(getRawObject, storageReads)).mode).toBe('cdkd-assets');
     expect(getRawObject).toHaveBeenCalledTimes(1);
   });
+
+  it('fails a resolver that already waits for the read, as its own read would', async () => {
+    let fail = (_error: Error): void => undefined;
+    verify.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    const read = async (): Promise<string> => MARKER;
+    const mode = resolveMode(read, start(read));
+    const outcome = expect(mode).rejects.toThrow('no bucket');
+    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
+    fail(new Error('no bucket'));
+    await outcome;
+  });
+
+  it.each([
+    ['the account id', { accountId: async () => Promise.reject(new Error('ExpiredToken')) }],
+    ['the region', { regionFor: async () => Promise.reject(new Error('two regions')) }],
+  ])('leaves a failure to resolve %s to the read that needs it', async (_name, over) => {
+    const storageReads = new Map<string, AssetStorageRead>();
+    startReadAhead({
+      stacks: [stack(undefined, WITH_ASSET), stack('us-east-1', WITH_ASSET)],
+      regionFor: async () => 'us-east-1',
+      stateBackend: { getRawObject: async () => MARKER },
+      accountId: async () => '111122223333',
+      profile: undefined,
+      rawNamedRegion: undefined,
+      readAssetStorage: true,
+      storageReads,
+      ...over,
+    });
+    // An unhandled rejection here would fail the run.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(storageReads.size).toBe('accountId' in over ? 0 : 1);
+  });
 });

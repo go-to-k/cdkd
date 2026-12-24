@@ -218,7 +218,10 @@ export function createStackTreeReader(args: {
   const sharedNames = new Set(
     ordered.map((s) => s.stackName).filter((name, i, names) => names.indexOf(name) !== i)
   );
-  const keptFor = keptOldCopiesReaders(diffTreeBackend, ordered, allStacks, regionForStack);
+  const keptFor = keptOldCopiesReaders(diffTreeBackend, ordered, allStacks, regionForStack, {
+    cfnFallback: options.cfnFallback !== false,
+    profile: options.profile,
+  });
   const mayWriteSsmBefore = otherStacksMayWriteSsm(ordered, allStacks);
 
   const shownNameOf = (stack: StackInfo): string =>

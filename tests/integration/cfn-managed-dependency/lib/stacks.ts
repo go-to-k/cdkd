@@ -23,13 +23,13 @@ export class QueueConsumer extends cdk.Stack {
   constructor(
     scope: Construct,
     id: string,
-    props: cdk.StackProps & { importName: string; parameterName: string }
+    props: cdk.StackProps & { value: string; parameterName: string }
   ) {
     super(scope, id, props);
     new ssm.CfnParameter(this, 'Imported', {
       type: 'String',
       name: props.parameterName,
-      value: cdk.Fn.importValue(props.importName),
+      value: props.value,
     });
   }
 }

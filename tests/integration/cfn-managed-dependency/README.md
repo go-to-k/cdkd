@@ -13,6 +13,12 @@ read its values from there (issue #9178).
    fixed topic name is taken, so the deploy fails and leaves a state record that
    holds nothing. `cdkd deploy CdkdCfnDepNamedApp` then still reads both the
    export and the plain output from CloudFormation (issue #9181).
-3. A producer cdkd holds state for is still included, and updated, by
-   `cdkd deploy CdkdCfnDepHeldApp`.
-4. `cdkd deploy --dry-run` with both stacks named includes the producer.
+3. `cdkd deploy CdkdCfnDepShared` names the producer, so cdkd deploys a second
+   copy. `cdkd deploy CdkdCfnDepApp` then includes and updates that copy,
+   although CloudFormation has the stack too.
+4. The steps in `docs/mixed-estates.md` for a second copy work: destroying it is
+   refused while the consumer imports from it, a deploy with the literal value
+   frees it, and the next deploy reads CloudFormation's values again.
+5. cdkd destroys its stacks and leaves CloudFormation's untouched.
+
+A delete the cleanup could not make is printed and fails the run.

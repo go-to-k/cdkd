@@ -50,7 +50,7 @@ vi.mock('../../../src/cli/config-loader.js', () => ({
     source: 'default',
   })),
   stateBucketExistenceConfirmed: vi.fn(() => true),
-  resolveUseCdkBootstrapAssets: vi.fn(() => false),
+  resolveUseCdkBootstrapAssets: vi.fn((flag?: boolean) => flag === true),
   warnDeprecatedNoPrefixCliFlag: vi.fn(),
 }));
 
@@ -59,12 +59,28 @@ vi.mock('../../../src/utils/role-arn.js', () => ({
 }));
 
 const heldState = vi.hoisted(() => ({ value: new Map<string, unknown>() }));
+/** What the run asked of the bucket, in order; `state` waits for `gate`. */
+const bucket = vi.hoisted(() => ({
+  asked: [] as string[],
+  gate: undefined as Promise<void> | undefined,
+}));
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     destroyClient: vi.fn(),
     verifyBucketExists: vi.fn(async () => undefined),
     listStacks: vi.fn(async () => []),
-    getState: vi.fn(async (name: string) => heldState.value.get(name) ?? null),
+    getState: vi.fn(async (name: string) => {
+      bucket.asked.push(`state ${name}`);
+      await bucket.gate;
+      return heldState.value.get(name) ?? null;
+    }),
+    getRawObject: vi.fn(async () => {
+      bucket.asked.push('marker');
+      return null;
+    }),
+    loadRollbackJournal: vi.fn(async () => null),
+    loadCreateTokenLedger: vi.fn(async () => null),
+    listNestedStackNames: vi.fn(async () => []),
   })),
 }));
 
@@ -122,12 +138,21 @@ vi.mock('../../../src/assets/asset-publisher.js', () => ({
   })),
 }));
 
-vi.mock('../../../src/assets/asset-storage.js', () => ({
-  readBootstrapMarkerBody: vi.fn(async () => ({ body: null, resolvedKey: 'k' })),
-  AssetModeResolver: vi.fn(() => ({
-    resolve: vi.fn(async () => ({ mode: 'legacy' })),
-  })),
-}));
+/** The real selection, watched for what the command hands it. */
+const selections = vi.hoisted(() => [] as { profile?: string }[]);
+vi.mock('../../../src/cli/commands/deploy/cfn-managed-dependencies.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('../../../src/cli/commands/deploy/cfn-managed-dependencies.js')
+    >();
+  return {
+    ...actual,
+    selectDeployStacks: (input: Parameters<typeof actual.selectDeployStacks>[0]) => {
+      selections.push(input as { profile?: string });
+      return actual.selectDeployStacks(input);
+    },
+  };
+});
 
 vi.mock('../../../src/assets/asset-redirect.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -148,6 +173,7 @@ vi.mock('../../../src/cli/commands/deployment-events-run.js', () => ({
 
 /** Each engine deploy, in order, as `<stackName>@<region of its clients>`. */
 const deployed = vi.hoisted(() => [] as string[]);
+const failing = vi.hoisted(() => new Set<string>());
 const engineConstructed = vi.hoisted(() => ({ count: 0 }));
 vi.mock('../../../src/deployment/deploy-engine.js', () => ({
   DeployEngine: vi.fn(() => {
@@ -156,6 +182,7 @@ vi.mock('../../../src/deployment/deploy-engine.js', () => ({
       deploy: vi.fn(async (stackName: string) => {
         const { getAwsClients } = await import('../../../src/utils/aws-clients.js');
         deployed.push(`${stackName}@${getAwsClients().configuredRegion}`);
+        if (failing.has(stackName)) throw new Error(`${stackName} failed`);
         return {
           stackName,
           created: 0,
@@ -249,6 +276,9 @@ describe('cdkd deploy beside a dependency CloudFormation manages (#9178)', () =>
     assetGraphCalls.length = 0;
     engineConstructed.count = 0;
     infoSpy.mockClear();
+    bucket.asked.length = 0;
+    bucket.gate = undefined;
+    selections.length = 0;
     heldState.value.clear();
     cfnStatus.value = 'CREATE_COMPLETE';
     synthStacks.value = [
@@ -304,6 +334,45 @@ describe('cdkd deploy beside a dependency CloudFormation manages (#9178)', () =>
     expect(assetGraphCalls).toHaveLength(expected.length);
     const { processStackMessages } = await import('../../../src/synthesis/stack-messages.js');
     expect(vi.mocked(processStackMessages).mock.calls[0]![0]).toHaveLength(expected.length);
+  });
+
+  it('starts the asset-storage read while the state read is out, and makes it once', async () => {
+    let open = (): void => undefined;
+    bucket.gate = new Promise((resolve) => (open = resolve));
+    const run = runDeploy(['S/App', '--yes']);
+    await vi.waitFor(() => expect(bucket.asked).toContain('marker'));
+    expect(bucket.asked).toContain('state Shared');
+    expect(deployed).toEqual([]);
+    open();
+    await run;
+    expect(deployed).toEqual([APP]);
+    expect(bucket.asked.filter((ask) => ask === 'marker')).toHaveLength(1);
+  });
+
+  it('reads no asset storage under --use-cdk-bootstrap-assets', async () => {
+    await runDeploy(['S/App', '--yes', '--use-cdk-bootstrap-assets']);
+    expect(deployed).toEqual([APP]);
+    expect(bucket.asked).toEqual(['state Shared']);
+  });
+
+  it('asks CloudFormation with the profile of the run', async () => {
+    await runDeploy(['S/App', '--yes', '--profile', 'dev']);
+    expect(selections.map((s) => s.profile)).toEqual(['dev']);
+  });
+
+  it('keeps the order a left-out stack gave: a failed C skips A', async () => {
+    synthStacks.value = [
+      stageStack('S', 'A', 'A', 'us-east-1', ['Shared']),
+      stageStack('S', 'Shared', 'Shared', 'us-east-1', ['C']),
+      stageStack('S', 'C', 'C', 'us-east-1'),
+    ];
+    failing.add('C');
+    try {
+      await runDeploy(['S/A', 'S/C', '--yes']);
+      expect(deployed).toEqual(['C@us-east-1']);
+    } finally {
+      failing.clear();
+    }
   });
 
   it('--all deploys a top-level producer CloudFormation has', async () => {

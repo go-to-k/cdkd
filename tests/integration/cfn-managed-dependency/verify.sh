@@ -47,41 +47,64 @@ SHARED="CdkdCfnDepShared"
 APP="CdkdCfnDepApp"
 NAMED="CdkdCfnDepNamed"
 NAMED_APP="CdkdCfnDepNamedApp"
-HELD="CdkdCfnDepHeld"
-HELD_APP="CdkdCfnDepHeldApp"
 # Consumers first.
-ALL_STACKS=("${APP}" "${NAMED_APP}" "${HELD_APP}" "${SHARED}" "${NAMED}" "${HELD}")
+ALL_STACKS=("${APP}" "${NAMED_APP}" "${SHARED}" "${NAMED}")
 PARAM_PREFIX="/cdkd/cfn-managed-dependency"
-PARAMS=(shared-queue named-topic named-msg held-queue)
+PARAMS=(shared-queue named-topic named-msg)
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 state_key() { echo "cdkd/$1/${REGION}/state.json"; }
 
+# Every delete runs even when one before it failed; what is left is named, and fails the run.
 cleanup() {
+  local out stack param
+  local leftovers=()
   echo "==> Cleanup: cdkd stacks, parameters, CloudFormation stacks"
   set +e
   if [ -n "${STATE_BUCKET:-}" ] && [ -f "${LOCAL_DIST}" ]; then
     for stack in "${ALL_STACKS[@]}"; do
-      node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >/dev/null 2>&1
+      if out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "${stack}")" 2>&1)"; then
+        out="$(node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" ||
+          leftovers+=("cdkd stack ${stack}: $(tail -3 <<<"${out}")")
+      elif ! grep -q '(404' <<<"${out}"; then
+        leftovers+=("cdkd stack ${stack}, not checked: ${out}")
+      fi
     done
   fi
   for param in "${PARAMS[@]}"; do
-    aws ssm delete-parameter --name "${PARAM_PREFIX}/${param}" --region "${REGION}" >/dev/null 2>&1
+    out="$(aws ssm delete-parameter --name "${PARAM_PREFIX}/${param}" --region "${REGION}" 2>&1)" ||
+      grep -q ParameterNotFound <<<"${out}" ||
+      leftovers+=("parameter ${PARAM_PREFIX}/${param}: ${out}")
   done
   for stack in "${SHARED}" "${NAMED}"; do
-    if aws cloudformation describe-stacks --stack-name "${stack}" --region "${REGION}" >/dev/null 2>&1; then
-      aws cloudformation delete-stack --stack-name "${stack}" --region "${REGION}"
-      aws cloudformation wait stack-delete-complete --stack-name "${stack}" --region "${REGION}"
+    if out="$(aws cloudformation describe-stacks --stack-name "${stack}" --region "${REGION}" 2>&1)"; then
+      out="$(aws cloudformation delete-stack --stack-name "${stack}" --region "${REGION}" 2>&1 &&
+        aws cloudformation wait stack-delete-complete --stack-name "${stack}" --region "${REGION}" 2>&1)" ||
+        leftovers+=("CloudFormation stack ${stack}: ${out}")
+    elif ! grep -q 'does not exist' <<<"${out}"; then
+      leftovers+=("CloudFormation stack ${stack}, not checked: ${out}")
     fi
   done
   rm -rf cdk.out
   set -e
+  if [ "${#leftovers[@]}" -gt 0 ]; then
+    echo "FAIL: the cleanup left:" >&2
+    printf '  - %s\n' "${leftovers[@]}" >&2
+    return 1
+  fi
 }
 
-trap cleanup EXIT
-trap '(exit 130); cleanup; exit 130' INT
-trap '(exit 143); cleanup; exit 143' TERM
+on_exit() {
+  local rc=$?
+  trap - EXIT
+  cleanup || { [ "${rc}" -ne 0 ] || rc=1; }
+  exit "${rc}"
+}
+
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [ -z "${STATE_BUCKET:-}" ]; then
   echo "FAIL: STATE_BUCKET env var is required" >&2
@@ -182,26 +205,45 @@ assert_line "${OUT}" "${NAMED} (${REGION}) stays with CloudFormation"
 assert_eq "Fn::ImportValue" "$(param_value named-topic)" "${NAMED_ARN}"
 assert_eq "Fn::GetStackOutput" "$(param_value named-msg)" "from-cloudformation"
 
-echo "==> Phase 3: a producer cdkd holds is included and updated"
-OUT="$(cdkd_ok deploy "${HELD_APP}" --yes)"
-assert_line "${OUT}" "Deploying stack: ${HELD}"
-assert_no_line "${OUT}" "stays with CloudFormation"
-HELD_ARN="$(param_value held-queue)"
-HELD_URL="$(aws sqs get-queue-url --queue-name "${HELD_ARN##*:}" --region "${REGION}" --query QueueUrl --output text)"
-OUT="$(cdkd_ok deploy "${HELD_APP}" --yes -c rev=2)"
-assert_line "${OUT}" "Deploying stack: ${HELD}"
-assert_no_line "${OUT}" "stays with CloudFormation"
-assert_eq "the included producer was updated" \
-  "$(jq -r '[.resources[] | select(.resourceType == "AWS::SQS::Queue") | .properties.VisibilityTimeout] | first' \
-    <<<"$(aws s3 cp "s3://${STATE_BUCKET}/$(state_key "${HELD}")" -)")" "32"
-
-echo "==> Phase 4: naming the producer selects it"
-OUT="$(cdkd_ok deploy "${SHARED}" "${APP}" --dry-run)"
+echo "==> Phase 3: a named ${SHARED} is deployed as a second copy, and then included for its consumer"
+OUT="$(cdkd_ok deploy "${SHARED}" --yes)"
 assert_line "${OUT}" "Deploying stack: ${SHARED}"
 assert_no_line "${OUT}" "stays with CloudFormation"
+shared_record() { aws s3 cp "s3://${STATE_BUCKET}/$(state_key "${SHARED}")" -; }
+COPY_URL="$(jq -r '[.resources[] | select(.resourceType == "AWS::SQS::Queue") | .physicalId] | first' <<<"$(shared_record)")"
+COPY_ARN="$(aws sqs get-queue-attributes --queue-url "${COPY_URL}" --attribute-names QueueArn --region "${REGION}" --query Attributes.QueueArn --output text)"
+if [ "${COPY_ARN}" = "${SHARED_ARN}" ]; then
+  echo "FAIL: cdkd's queue is CloudFormation's own" >&2
+  exit 1
+fi
+OUT="$(cdkd_ok deploy "${APP}" --yes -c rev=2)"
+assert_line "${OUT}" "Deploying stack: ${SHARED}"
+assert_no_line "${OUT}" "stays with CloudFormation"
+assert_eq "the included producer was updated" \
+  "$(jq -r '[.resources[] | select(.resourceType == "AWS::SQS::Queue") | .properties.VisibilityTimeout] | first' <<<"$(shared_record)")" "32"
+assert_eq "the consumer reads the copy cdkd holds" "$(param_value shared-queue)" "${COPY_ARN}"
+
+echo "==> Phase 4: the documented way back to CloudFormation's values"
+set +e
+OUT="$(node "${LOCAL_DIST}" destroy "${SHARED}" --force --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+RC=$?
+set -e
+if [ "${RC}" -eq 0 ]; then
+  echo "FAIL: cdkd destroyed ${SHARED} while ${APP} imports from it" >&2
+  exit 1
+fi
+assert_line "${OUT}" "${APP}"
+cdkd_ok deploy "${APP}" -e --yes -c "literal=${SHARED_ARN}" >/dev/null
+assert_eq "the consumer holds the literal value" "$(param_value shared-queue)" "${SHARED_ARN}"
+cdkd_ok destroy "${SHARED}" --force >/dev/null
+assert_gone_eventually "the copy's queue is left" \
+  aws sqs get-queue-attributes --queue-url "${COPY_URL}" --region "${REGION}"
+OUT="$(cdkd_ok deploy "${APP}" --yes)"
+assert_line "${OUT}" "${SHARED} (${REGION}) stays with CloudFormation"
+assert_eq "the consumer reads CloudFormation's queue again" "$(param_value shared-queue)" "${SHARED_ARN}"
 
 echo "==> Phase 5: destroy"
-for stack in "${APP}" "${NAMED_APP}" "${HELD_APP}" "${NAMED}" "${HELD}"; do
+for stack in "${APP}" "${NAMED_APP}" "${NAMED}"; do
   cdkd_ok destroy "${stack}" --force >/dev/null
   assert_gone "the state record of ${stack} is left" \
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "${stack}")"
@@ -210,8 +252,6 @@ for param in "${PARAMS[@]}"; do
   assert_gone_eventually "parameter ${param} is left" \
     aws ssm get-parameter --name "${PARAM_PREFIX}/${param}" --region "${REGION}"
 done
-assert_gone_eventually "the queue of ${HELD} is left" \
-  aws sqs get-queue-attributes --queue-url "${HELD_URL}" --region "${REGION}"
 for stack in "${SHARED}" "${NAMED}"; do
   assert_eq "CloudFormation still has ${stack} untouched" \
     "$(aws cloudformation describe-stacks --stack-name "${stack}" --region "${REGION}" --query 'Stacks[0].StackStatus' --output text)" \

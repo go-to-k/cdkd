@@ -28,7 +28,11 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   })),
 }));
 
-import type { ClosureStack } from '../../../src/cli/commands/deploy/dependency-closure.js';
+import {
+  dependenciesInPool,
+  type ClosureStack,
+} from '../../../src/cli/commands/deploy/dependency-closure.js';
+import { inferCrossStackDepsByStack } from '../../../src/analyzer/cross-stack-deps.js';
 import {
   isLiveCfnStackStatus,
   selectDeployStacks,
@@ -42,6 +46,8 @@ const LIVE: Record<StackStatus, boolean> = {
   ROLLBACK_FAILED: false,
   ROLLBACK_COMPLETE: false,
   DELETE_IN_PROGRESS: false,
+  // It still has resources and maybe its exports, but its owner asked for its deletion: values read
+  // from it can name deleted resources, and a retried delete breaks the consumer.
   DELETE_FAILED: false,
   DELETE_COMPLETE: false,
   UPDATE_IN_PROGRESS: true,
@@ -103,14 +109,21 @@ const stack = (
 const EMPTY = { version: 19, resources: {}, outputs: {} };
 const HELD = { ...EMPTY, resources: { Q: { physicalId: 'q' } } };
 
+const sidecarReads: string[] = [];
 const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
 const reads: string[] = [];
+/** What the sidecars of `Shared` hold; an Error is what reading them throws. */
+const sidecars: { journal?: unknown; sent?: unknown; nested?: string[] } = {};
+const answer = async (value: unknown): Promise<unknown> => {
+  if (value instanceof Error) throw value;
+  return value ?? null;
+};
 
 async function select(
   selected: Stack[],
   allStacks: Stack[],
   state: Record<string, unknown> = {},
-  over: { cfnFallback?: boolean; profile?: string } = {}
+  over: Partial<Parameters<typeof selectDeployStacks<Stack>>[0]> = {}
 ): Promise<string[]> {
   const { stacks, leftToCloudFormation } = await selectDeployStacks({
     selected,
@@ -122,7 +135,15 @@ async function select(
         if (found instanceof Error) throw found;
         return found === undefined ? null : { state: found, etag: 'e' };
       }) as never,
-    },
+      loadRollbackJournal: vi.fn(async (name: string) => {
+        sidecarReads.push(name);
+        return answer(name === 'Shared' && sidecars.journal);
+      }) as never,
+      loadCreateTokenLedger: vi.fn(async (name: string) =>
+        answer(name === 'Shared' && sidecars.sent !== undefined && { sent: sidecars.sent })
+      ) as never,
+      listNestedStackNames: vi.fn(async () => sidecars.nested ?? []) as never,
+    } as never,
     regionFor: async (_name, pinned) => pinned ?? 'eu-west-1',
     cfnFallback: true,
     logger: log,
@@ -140,6 +161,8 @@ beforeEach(() => {
   cfn.asked.length = 0;
   cfn.profiles.length = 0;
   reads.length = 0;
+  sidecarReads.length = 0;
+  for (const key of ['journal', 'sent', 'nested'] as const) delete sidecars[key];
 });
 
 const APP = 'us-east-1/App';
@@ -175,6 +198,8 @@ describe('selectDeployStacks: who manages a dependency', () => {
           expect(got).toEqual(!held && answer === 'left' ? [APP] : [APP, SHARED]);
           expect(reads).toEqual([SHARED]);
           expect(cfn.asked).toEqual(held ? [] : [SHARED]);
+          // Read only once CloudFormation answered that it has the stack.
+          expect(sidecarReads).toEqual(got.includes(SHARED) ? [] : ['Shared']);
           expect(log.warn).not.toHaveBeenCalled();
         });
       }
@@ -263,12 +288,19 @@ describe('selectDeployStacks: selection', () => {
 
   it('deploys the dependency with a warning when CloudFormation cannot be asked', async () => {
     const app = [stack('App', { imports: 'x' }), stack('Shared', { exports: 'x' })];
-    cfn.stacks.set(SHARED, Object.assign(new Error('no'), { name: 'AccessDenied' }));
+    cfn.stacks.set(
+      SHARED,
+      Object.assign(new Error('User: arn:aws:iam::111122223333:user/dev is not authorized'), {
+        name: 'AccessDenied',
+        $metadata: { httpStatusCode: 403 },
+      })
+    );
     expect(await select([app[0]!], app)).toEqual([APP, SHARED]);
     const [text] = log.warn.mock.calls[0]!;
-    for (const part of ['Shared (us-east-1)', 'second copy', '-e', 'cloudformation:DescribeStacks']) {
+    for (const part of ['Shared (us-east-1)', 'second copy', '-e', 'cloudformation:DescribeStacks', 'AccessDenied']) {
       expect(text).toContain(part);
     }
+    expect(text).not.toContain('111122223333');
   });
 
   it('starts every state read before any answers', async () => {
@@ -290,7 +322,7 @@ describe('selectDeployStacks: selection', () => {
           await gate;
           return { state: HELD, etag: 'e' };
         }) as never,
-      },
+      } as never,
       regionFor: async () => 'us-east-1',
       cfnFallback: true,
       logger: log,
@@ -301,5 +333,107 @@ describe('selectDeployStacks: selection', () => {
     expect(whileAsking).toHaveBeenCalledWith(app);
     release();
     expect((await done).stacks).toEqual(app);
+  });
+});
+
+describe('selectDeployStacks: the line about a stack left to CloudFormation', () => {
+  const app = [stack('App', { dependencyNames: ['Shared'] }), stack('Shared')];
+  const line = async (state?: unknown): Promise<string> => {
+    cfn.stacks.set(SHARED, 'CREATE_COMPLETE');
+    expect(await select([app[0]!], app, state === undefined ? {} : { [SHARED]: state })).toEqual([APP]);
+    return String(log.info.mock.calls[0]![0]);
+  };
+  const segment = (over: Record<string, unknown> = {}) => ({
+    segments: [{ initialDeploy: true, reason: 'no-rollback-failure', operations: [], ...over }],
+  });
+  const create = (over: Record<string, unknown> = {}) => ({
+    logicalId: 'Q',
+    resourceType: 'AWS::SQS::Queue',
+    changeType: 'CREATE',
+    ...over,
+  });
+  const ROLLBACK = 'Undo them with: cdkd rollback Shared --revert-failed';
+  const DEPLOY = 'run cdkd deploy Shared,';
+  const UNREAD = 'could not read whether an earlier cdkd deploy';
+
+  it.each<[string, typeof sidecars, unknown, string | undefined]>([
+    ['nothing left', {}, undefined, undefined],
+    ['a journal of a finished rollback', { journal: segment() }, EMPTY, undefined],
+    ['completed operations', { journal: segment({ operations: [create()] }) }, EMPTY, ROLLBACK],
+    [
+      'a failed create with an id',
+      { journal: segment({ failedOperations: [create({ physicalId: 'q' })] }) },
+      EMPTY,
+      ROLLBACK,
+    ],
+    [
+      'no record and a create whose id nothing recorded, which cdkd rollback refuses',
+      { journal: segment({ operations: [create()], failedOperations: [create()] }) },
+      undefined,
+      DEPLOY,
+    ],
+    ['a sent create token', { sent: { Q: {} } }, EMPTY, DEPLOY],
+    ['a nested stack that holds something', { nested: ['Shared~N'] }, EMPTY, DEPLOY],
+    ['an unreadable journal', { journal: new Error('AccessDenied') }, EMPTY, UNREAD],
+  ])('%s', async (_name, held, state, note) => {
+    Object.assign(sidecars, held);
+    const states = held.nested ? { 'us-east-1/Shared~N': HELD } : {};
+    cfn.stacks.set(SHARED, 'CREATE_COMPLETE');
+    await select([app[0]!], app, { ...states, ...(state !== undefined && { [SHARED]: state }) });
+    const text = String(log.info.mock.calls[0]![0]);
+    for (const known of [ROLLBACK, DEPLOY, UNREAD]) {
+      expect(text.includes(known)).toBe(known === note);
+    }
+  });
+
+  it('claims no read for a dependency that is only declared', async () => {
+    const text = await line();
+    expect(text).toContain('Any value App reads from it comes from CloudFormation');
+    expect(text).not.toContain('reads its outputs');
+  });
+
+  it('prints one line for a stack two stacks depend on', async () => {
+    const diamond = [
+      stack('App', { dependencyNames: ['Shared', 'Mid'] }),
+      stack('Mid', { dependencyNames: ['Shared'] }),
+      stack('Shared'),
+    ];
+    cfn.stacks.set(SHARED, 'CREATE_COMPLETE');
+    expect(await select([diamond[0]!], diamond)).toEqual([APP, 'us-east-1/Mid']);
+    expect(log.info).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('deploys a dependency whose region cannot be resolved, whose deploy reports why', async () => {
+  const app = [stack('App', { dependencyNames: ['Shared'] }), stack('Shared')];
+  const got = await select([app[0]!], app, {}, {
+    regionFor: async () => Promise.reject(new Error('two regions hold it')),
+  });
+  expect(got).toEqual([APP, SHARED]);
+  expect([...reads, ...cfn.asked]).toEqual([]);
+});
+
+describe('dependenciesInPool', () => {
+  const a = stack('A', { dependencyNames: ['B'] });
+  const b = stack('B', { dependencyNames: ['X'] });
+  const x = stack('X', { imports: 'c' });
+  const c = stack('C', { exports: 'c' });
+  const all = [a, b, x, c];
+  const deps = (pool: Stack[], leftOut: Stack[]): string[] =>
+    [...dependenciesInPool(a, inferCrossStackDepsByStack(all), pool, all, new Set(leftOut))].map(
+      (s) => s.stackName
+    );
+  it.each<[string, Stack[], Stack[], string[]]>([
+    ['every stack deployed', all, [], ['B']],
+    ['B and what only it needs left out', [a, c], [b], ['C']],
+    ['-e: nothing was left to CloudFormation', [a, c], [], []],
+    ['a left-out stack is not waited on', [a], [b], []],
+  ])('%s', (_name, pool, leftOut, expected) => {
+    expect(deps(pool, leftOut)).toEqual(expected);
+  });
+  it('ends on a cycle through a left-out stack', () => {
+    const p = stack('P', { dependencyNames: ['Q'] });
+    const q = stack('Q', { dependencyNames: ['P'] });
+    expect([...dependenciesInPool(p, new Map(), [p], [p, q], new Set([q]))]).toEqual([]);
   });
 });

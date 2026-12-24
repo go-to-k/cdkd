@@ -12,7 +12,7 @@ import {
 import { AwsClients } from '../../../utils/aws-clients.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
-import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
+import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { isStackNotFoundError } from '../retire-cfn-stack/resource-tree.js';
 import { dependencyWalker, type ClosureStack } from './dependency-closure.js';
 
@@ -80,7 +80,7 @@ function leftoverNote(
   const command = (verb: string, flags: string[] = []): string =>
     pasteableCommand(verb, [{ value: stackName, hole: 'stack' }], flags).command;
   return leftover === 'rollback'
-    ? ` An earlier cdkd deploy of it left changes it did not undo. Undo them with: ${command('cdkd rollback', ['--revert-failed'])}`
+    ? ` An earlier cdkd deploy of it may have left changes in AWS. Undo them with: ${command('cdkd rollback', ['--revert-failed'])}`
     : ` An earlier cdkd deploy of it may have left a resource its state does not name. To find it, run ${command('cdkd deploy')}, which deploys the second copy and takes that resource back, then remove the copy: https://cdkd.dev/mixed-estates/#if-cdkd-already-made-a-second-copy`;
 }
 

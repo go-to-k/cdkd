@@ -217,6 +217,17 @@ describe('cdkd diff --replace-resource command wiring (go-to-k/cdkd#7089)', () =
     expect(reported).toContain('Fn: declared by TopStack, Dep');
   });
 
+  it('refuses it under --no-cfn-fallback, whose deploy asks CloudFormation nothing', async () => {
+    synthesized(appStack(STACK, topTemplate(), ['Dep']), appStack('Dep', topTemplate()));
+    inCloudFormation.value = true;
+    try {
+      const reported = await runDiff([STACK, '--replace-resource', 'Fn', '--no-cfn-fallback']);
+      expect(reported).toContain('Fn: declared by TopStack, Dep');
+    } finally {
+      inCloudFormation.value = false;
+    }
+  });
+
   it('accepts it when CloudFormation manages the dependency, which the deploy leaves alone', async () => {
     synthesized(appStack(STACK, topTemplate(), ['Dep']), appStack('Dep', topTemplate()));
     inCloudFormation.value = true;
