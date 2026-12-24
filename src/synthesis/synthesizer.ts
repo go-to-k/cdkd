@@ -167,6 +167,7 @@ export class Synthesizer {
         outputDir,
         context: mergedContext,
         ...(region && { region }),
+        ...(options.region && { namedRegion: options.region }),
         ...(accountId && { accountId }),
       });
 

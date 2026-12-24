@@ -108,6 +108,16 @@ describe('Synthesizer', () => {
     mockStatSync.mockReturnValue({ isDirectory: () => false });
   });
 
+  it.each([
+    ['--region', { region: 'us-east-1' }, 'us-east-1'],
+    ['no --region', {}, undefined],
+  ])('tells the app the named region under %s', async (_case, region, expected) => {
+    mockReadManifest.mockReturnValue({ version: '36.0.0', artifacts: {} });
+    mockAssemblyStacks.mockReturnValue([]);
+    await new Synthesizer().synthesize({ app: 'node app.js', ...region });
+    expect((mockExecute.mock.calls[0]![0] as { namedRegion?: string }).namedRegion).toBe(expected);
+  });
+
   describe('missing-context loop (go-to-k/cdkd#5805)', () => {
     const ssmKey = 'ssm:account=123456789012:parameterName=/ecr/repo/latest-image-tag:region=us-east-1';
     const manifestMissing = (keys: readonly string[]) => ({

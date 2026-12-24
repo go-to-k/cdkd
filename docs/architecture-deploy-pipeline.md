@@ -69,6 +69,7 @@ process. It passes the app what it needs through four environment variables:
 | `CDK_OUTDIR` | The output directory, `cdk.out` by default |
 | `CDK_CONTEXT_JSON` | The merged context, serialized |
 | `CDK_DEFAULT_REGION` | The AWS region |
+| `AWS_REGION`, `AWS_DEFAULT_REGION` | The `--region` value, when given |
 | `CDK_DEFAULT_ACCOUNT` | The AWS account id |
 
 The context in `CDK_CONTEXT_JSON` is merged from five sources. When two

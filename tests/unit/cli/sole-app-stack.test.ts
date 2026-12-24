@@ -15,7 +15,7 @@ vi.mock('../../../src/synthesis/synthesizer.js', () => ({
   synthesisStatusMessage: (_app: string, message: string) => message,
   Synthesizer: class {
     synthesize = async (options: Record<string, unknown>): Promise<unknown> => {
-      h.synth.push({ ...options, env: [process.env['AWS_REGION'], process.env['AWS_DEFAULT_REGION']] });
+      h.synth.push(options);
       return { stacks: h.stacks };
     };
   },
@@ -48,10 +48,7 @@ import { createDiagnoseCommand } from '../../../src/cli/commands/diagnose.js';
 import { createEventsCommand } from '../../../src/cli/commands/events.js';
 import { releaseStdoutForPayload } from '../../../src/utils/logger.js';
 
-describe.each([
-  ['diagnose', createDiagnoseCommand],
-  ['events', createEventsCommand],
-])('cdkd %s without a stack name', (_name, create) => {
+describe.each(['diagnose', 'events'] as const)('cdkd %s without a stack name', (command) => {
   let out = '';
   let log = '';
 
@@ -78,7 +75,15 @@ describe.each([
       ),
     ];
     try {
-      await create().parseAsync([...args, '--region', 'us-east-1'], { from: 'user' });
+      if (command === 'diagnose') {
+        await createDiagnoseCommand().parseAsync([...args, '--region', 'us-east-1'], {
+          from: 'user',
+        });
+      } else {
+        await createEventsCommand().parseAsync([...args, '--region', 'us-east-1'], {
+          from: 'user',
+        });
+      }
     } finally {
       spies.forEach((spy) => spy.mockRestore());
       releaseStdoutForPayload();
@@ -98,8 +103,6 @@ describe.each([
   afterEach(() => vi.unstubAllEnvs());
 
   it("reads the app's only stack", async () => {
-    vi.stubEnv('AWS_REGION', 'eu-west-1');
-    vi.stubEnv('AWS_DEFAULT_REGION', 'eu-west-1');
     await run('--app', 'other', '-c', 'a=b', '--no-lookups', '--profile', 'p');
     expect(h.read).toEqual(['Only@us-east-1']);
     expect(h.synth).toMatchObject([
@@ -109,7 +112,6 @@ describe.each([
         lookups: false,
         profile: 'p',
         region: 'us-east-1',
-        env: ['us-east-1', 'us-east-1'],
       },
     ]);
   });

@@ -340,6 +340,33 @@ describe('AppExecutor', () => {
       await expect(promise).rejects.toThrow(/Failed to execute CDK app/);
     });
 
+    it.each([
+      ['a named region beats the shell', 'us-east-1', 'us-east-1'],
+      ['without one the shell values stay', undefined, 'eu-west-1'],
+    ])('AWS_REGION: %s', async (_case, namedRegion, expected) => {
+      const mockProc = createMockProcess();
+      vi.mocked(spawn).mockReturnValue(mockProc as any);
+      vi.stubEnv('AWS_REGION', 'eu-west-1');
+      vi.stubEnv('AWS_DEFAULT_REGION', 'eu-west-1');
+      try {
+        const promise = executor.execute({
+          app: 'node bin/app.ts',
+          outputDir: '/tmp/cdk.out',
+          context: {},
+          region: 'us-east-1',
+          ...(namedRegion && { namedRegion }),
+        });
+        mockProc.emit('close', 0);
+        await promise;
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      const { env } = vi.mocked(spawn).mock.calls[0]![1] as unknown as {
+        env: Record<string, string>;
+      };
+      expect([env['AWS_REGION'], env['AWS_DEFAULT_REGION']]).toEqual([expected, expected]);
+    });
+
     it('should not set CDK_DEFAULT_REGION when region is not provided', async () => {
       const mockProc = createMockProcess();
       vi.mocked(spawn).mockReturnValue(mockProc);

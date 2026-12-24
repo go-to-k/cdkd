@@ -21,7 +21,7 @@ Index of every area: [code-layout.md](code-layout.md).
 - **`cdkd state ...`**, `cdkd drift`, `cdkd events` and `cdkd rollback` are
   STATE-driven: no synth, so they still work when the CDK app is missing.
   Only `events` / `diagnose` with no stack named synthesize, to find it
-  (`commands/sole-app-stack.ts`).
+  (`src/cli/commands/sole-app-stack.ts`).
   `drift` compares state-recorded properties against each provider's optional
   `readCurrentState` (Cloud Control covers the rest).
 - `cdkd orphan <constructPath>...` and `cdkd state orphan <stack> --resource

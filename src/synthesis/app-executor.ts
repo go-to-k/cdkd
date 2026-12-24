@@ -16,6 +16,9 @@ export interface AppExecutorOptions {
 
   region?: string;
 
+  /** The region the user named with --region, which beats the shell's AWS_REGION. */
+  namedRegion?: string;
+
   accountId?: string;
 }
 
@@ -35,7 +38,7 @@ export class AppExecutor {
   private logger = getLogger().child('AppExecutor');
 
   async execute(options: AppExecutorOptions): Promise<void> {
-    const { app, outputDir, context, region, accountId } = options;
+    const { app, outputDir, context, region, namedRegion, accountId } = options;
 
     this.logger.debug('Executing CDK app:', app);
     this.logger.debug('Output directory:', outputDir);
@@ -47,6 +50,10 @@ export class AppExecutor {
 
     if (region) {
       env['CDK_DEFAULT_REGION'] = region;
+    }
+    if (namedRegion) {
+      env['AWS_REGION'] = namedRegion;
+      env['AWS_DEFAULT_REGION'] = namedRegion;
     }
     if (accountId) {
       env['CDK_DEFAULT_ACCOUNT'] = accountId;
