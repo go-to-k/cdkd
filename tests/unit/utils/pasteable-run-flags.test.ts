@@ -539,6 +539,9 @@ describe('rendering', () => {
     expect(rerunRollback('MyStack')).toContain(
       'Re-run with: cdkd rollback MyStack --profile prod --state-bucket b'
     );
+    expect(rerunRollback('MyStack', { revertFailed: true, orphan: ['A', 'B'] })).toMatch(
+      /cdkd rollback MyStack --orphan A --orphan B .*--revert-failed/
+    );
   });
 });
 

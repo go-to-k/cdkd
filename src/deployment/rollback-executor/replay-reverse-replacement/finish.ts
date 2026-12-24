@@ -40,6 +40,7 @@ import { holdRetainedNewKey } from '../readopt-keep.js';
 import { heldCopyRemedy, mergeHolds } from '../credential-hold.js';
 import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
+import { withRegeneratedVersions } from '../replay-props.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
@@ -202,7 +203,12 @@ export async function finishReverseReplacement(
       prevRecord.properties,
       prevRecord.attributes
     );
-  stateResources[op.logicalId] = withoutVersionAttestation(stateResources[op.logicalId]!);
+  stateResources[op.logicalId] = withRegeneratedVersions(
+    withoutVersionAttestation(stateResources[op.logicalId]!),
+    s.resolver,
+    secrets,
+    ctx.region
+  );
   // No baseline read for an adopted live resource (it would hide unapplied properties) or when the
   // create declared NoEcho attributes.
   if (!adoptedLiveNewResource && createDeclaredNoEcho === undefined) {

@@ -22,6 +22,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  * covers: AWS::ApiGatewayV2::Stage
  * covers: AWS::AutoScaling::AutoScalingGroup
  * covers: AWS::CloudFront::CachePolicy
+ * covers: AWS::CloudFront::OriginRequestPolicy
  * covers: AWS::CloudFront::ResponseHeadersPolicy
  * covers: AWS::ECS::Service
  * covers: AWS::KinesisFirehose::DeliveryStream
@@ -173,6 +174,14 @@ export class DriftNestedUnsetMembersStack extends cdk.Stack {
         },
       },
     });
+    const requestPolicy = new cloudfront.CfnOriginRequestPolicy(this, 'RequestPolicy', {
+      originRequestPolicyConfig: {
+        name: 'cdkd-integ-nested-unset',
+        cookiesConfig: { cookieBehavior: 'none' },
+        headersConfig: { headerBehavior: 'none' },
+        queryStringsConfig: { queryStringBehavior: 'none' },
+      },
+    });
     const headersPolicy = new cloudfront.CfnResponseHeadersPolicy(this, 'HeadersPolicy', {
       responseHeadersPolicyConfig: {
         name: 'cdkd-integ-nested-unset',
@@ -200,6 +209,7 @@ export class DriftNestedUnsetMembersStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'ServiceName', { value: service.serviceName });
     new cdk.CfnOutput(this, 'AlarmName', { value: alarm.ref });
     new cdk.CfnOutput(this, 'CachePolicyId', { value: cachePolicy.ref });
+    new cdk.CfnOutput(this, 'RequestPolicyId', { value: requestPolicy.ref });
     new cdk.CfnOutput(this, 'HeadersPolicyId', { value: headersPolicy.ref });
     new cdk.CfnOutput(this, 'StreamRoleArn', { value: streamRole.roleArn });
     new cdk.CfnOutput(this, 'BucketArn', { value: bucket.bucketArn });

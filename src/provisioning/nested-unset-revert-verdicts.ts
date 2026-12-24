@@ -236,6 +236,16 @@ export const NESTED_UNSET_REVERT_VERDICTS: NestedUnsetVerdictTable = {
       },
     ],
     [
+      'AWS::CloudFront::OriginRequestPolicy',
+      {
+        'OriginRequestPolicyConfig.Comment': byValue(
+          '',
+          'a remove patch kept it; "" cleared it and reads back ""',
+          ''
+        ),
+      },
+    ],
+    [
       'AWS::CloudFront::ResponseHeadersPolicy',
       {
         ...omitted(

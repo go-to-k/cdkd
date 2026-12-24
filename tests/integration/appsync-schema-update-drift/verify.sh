@@ -39,7 +39,7 @@ cleanup() {
   (
     set +eu
     if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
-      env -u CDKD_TEST_SCHEMA node "${LOCAL_DIST}" state destroy "${STACK}" \
+      env -u CDKD_TEST_SCHEMA -u CDKD_TEST_FAIL_AFTER_SCHEMA node "${LOCAL_DIST}" state destroy "${STACK}" \
         --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
     fi
     [ -n "${WORK}" ] && rm -rf "${WORK}"
@@ -63,7 +63,7 @@ record_id() { # <resourceType>
   [ "$(jq 'length' <<<"${ids}")" = 1 ] || { echo "FAIL: expected one $1 record, got ${ids}" >&2; exit 1; }
   jq -r '.[0]' <<<"${ids}"
 }
-deploy_schema() { # <v1|v2|invalid> [extra deploy args...]
+deploy_schema() { # <v1|v2|v3|invalid> [extra deploy args...]
   local variant="$1"
   shift
   CDKD_TEST_SCHEMA="${variant}" node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -237,6 +237,48 @@ check_live_field has b "${S3_API_ID}"
 }
 echo "    OK: the S3-sourced schema still holds the seeded v1 baseline"
 
+fail_after_schema() { # <v1|v3> <log> [extra deploy args...]
+  local variant="$1" log="$2" rc=0
+  shift 2
+  CDKD_TEST_FAIL_AFTER_SCHEMA=1 deploy_schema "${variant}" "$@" >"${log}" 2>&1 || rc=$?
+  [ "${rc}" -ne 0 ] || { echo "FAIL: the deploy with the refused queue exited 0" >&2; tail -40 "${log}" >&2; exit 1; }
+  grep -q 'FailQueue' "${log}" || { echo "FAIL: the deploy failed for another reason" >&2; tail -40 "${log}" >&2; exit 1; }
+}
+check_b_restored() { # <log> <phase label>
+  grep -q 'which deletes a resolver when a schema change removes its field' "$1" || {
+    echo "FAIL: $2 did not say it put the resolver back" >&2
+    tail -40 "$1" >&2
+    exit 1
+  }
+  check_live_field has b
+  check_resolver present b
+  local code
+  code=$(aws appsync get-resolver --region "${REGION}" --api-id "${API_ID}" --type-name Query --field-name b --query 'resolver.code' --output text) || return 1
+  grep -qF 'return "b"' <<<"${code}" || { echo "FAIL: the resolver on Query.b has other code: ${code}" >&2; exit 1; }
+  check_drift "$2"
+}
+
+echo "==> A deploy that removes Query.b and then fails: the rollback puts its resolver back (#9068)"
+fail_after_schema v1 "${WORK}/auto.log"
+check_b_restored "${WORK}/auto.log" "the automatic rollback"
+
+echo "==> Two such failures under --no-rollback, then cdkd rollback of both (#9068)"
+fail_after_schema v1 "${WORK}/kept.log" --no-rollback
+fail_after_schema v3 "${WORK}/kept2.log" --no-rollback
+check_live_field has c
+check_resolver absent b
+ROLLBACK_RC=0
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --force >"${WORK}/rollback.log" 2>&1 || ROLLBACK_RC=$?
+[ "${ROLLBACK_RC}" -eq 0 ] || { echo "FAIL: cdkd rollback exited ${ROLLBACK_RC}" >&2; tail -40 "${WORK}/rollback.log" >&2; exit 1; }
+# The newer deploy is undone first, onto a schema that still lacks Query.b.
+grep -q 'stays deleted: the restored schema has no field for it' "${WORK}/rollback.log" || {
+  echo "FAIL: the first of the two rollbacks did not leave the resolver for the second" >&2
+  tail -40 "${WORK}/rollback.log" >&2
+  exit 1
+}
+check_b_restored "${WORK}/rollback.log" "cdkd rollback"
+
 echo "==> Destroy and verify resources and state are gone"
 env -u CDKD_TEST_SCHEMA node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
@@ -246,4 +288,4 @@ assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}
 CLEANED_UP=1
 rm -rf "${WORK}"
 trap - EXIT INT TERM
-echo "[verify] PASS: an AppSync schema create, change and refused change were waited for: baseline = deployed schema, drift clean, --revert changed nothing (an S3-sourced schema's seeded pre-#7127 baseline included, #7139), the refused schema failed the deploy and rolled back, clean destroy (#7127)"
+echo "[verify] PASS: an AppSync schema create, change and refused change were waited for: baseline = deployed schema, drift clean, --revert changed nothing (an S3-sourced schema's seeded pre-#7127 baseline included, #7139), the refused schema failed the deploy and rolled back, a rollback put back the resolver the schema change had deleted (#9068), clean destroy (#7127)"

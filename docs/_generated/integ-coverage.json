@@ -13901,6 +13901,7 @@
       "resourceType": "AWS::SQS::Queue",
       "integs": [
         "appsync",
+        "appsync-schema-update-drift",
         "asg-update-policy",
         "basic",
         "batch-jobdefinition-ref",
@@ -14075,6 +14076,9 @@
       ],
       "signals": {
         "appsync": [
+          "l1"
+        ],
+        "appsync-schema-update-drift": [
           "l1"
         ],
         "asg-update-policy": [

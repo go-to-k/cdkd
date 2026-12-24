@@ -148,7 +148,8 @@ export async function setRollbackJournalFailedOperations(
   stackName: string,
   region: string,
   remaining: FailedOperation[],
-  segmentMatch?: (segment: RollbackJournalSegment) => boolean
+  segmentMatch?: (segment: RollbackJournalSegment) => boolean,
+  regeneratedSecrets: Iterable<string> = []
 ): Promise<void> {
   const journal = await this.loadRollbackJournal(stackName, region);
   const newest = journal?.segments[journal.segments.length - 1];
@@ -159,6 +160,9 @@ export async function setRollbackJournalFailedOperations(
   const held = keysBefore(journal);
   if (remaining.length === 0) delete newest.failedOperations;
   else newest.failedOperations = remaining;
+  // A re-run no longer sees the failed secret update that was stripped.
+  const regenerated = new Set([...(newest.regeneratedSecrets ?? []), ...regeneratedSecrets]);
+  if (regenerated.size > 0) newest.regeneratedSecrets = [...regenerated];
   await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
@@ -294,7 +298,9 @@ export async function popRollbackJournalSegment(
   stackName: string,
   region: string,
   /** Moved ids are carried onto the next older segment in the same PUT as the pop. */
-  restoredMoves?: Record<string, Record<string, string>>
+  restoredMoves?: Record<string, Record<string, string>>,
+  /** Carried with them. */
+  regeneratedSecrets: Iterable<string> = []
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -306,6 +312,12 @@ export async function popRollbackJournalSegment(
   carrySupersededIds(popped, journal.segments[journal.segments.length - 1]);
   const older = journal.segments[journal.segments.length - 1];
   if (older !== undefined) {
+    const regenerated = new Set([
+      ...(older.regeneratedSecrets ?? []),
+      ...(popped.regeneratedSecrets ?? []),
+      ...regeneratedSecrets,
+    ]);
+    if (regenerated.size > 0) older.regeneratedSecrets = [...regenerated];
     const carried: Record<string, Record<string, string>> = Object.fromEntries([
       ...Object.entries(popped.restoredMoves ?? {}),
       ...Object.entries(restoredMoves ?? {}),

@@ -24,6 +24,7 @@ import {
   DELETE_INDEX_WAIT_PROCEED_NOTE,
   TABLE_INDEX_NOUN,
   VECTOR_INDEX_BUSY_REARM_MAX_ATTEMPTS,
+  acceptResentTableDelete,
   deleteTableWithIndexBusyRetry,
   maskedLogger,
 } from '../../dynamodb-index-busy-delete.js';
@@ -65,7 +66,9 @@ export async function rollBackCreatedTable(
     maxRetries: vector ? GLOBAL_TABLE_DELETE_INDEX_BUSY_MAX_RETRIES : 0,
     logger,
     deleteTable: async () => {
-      await this.dynamoDBClient.send(new DeleteTableCommand({ TableName: tableName }));
+      await acceptResentTableDelete(() =>
+        this.dynamoDBClient.send(new DeleteTableCommand({ TableName: tableName }))
+      );
     },
     reArm: () =>
       this.waitForIndexesActive(tableName, logicalId, {

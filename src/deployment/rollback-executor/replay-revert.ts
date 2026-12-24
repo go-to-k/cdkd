@@ -52,7 +52,11 @@ import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { journaledPreviousState } from './revision-readers.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
-import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.js';
+import {
+  resolveReplayProps,
+  refuseMaskedReplayBaseline,
+  withRegeneratedVersions,
+} from './replay-props.js';
 import {
   deleteWithRollbackRetry,
   updateWithRollbackRetry,
@@ -598,10 +602,11 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   const restoreBase = movedIdLeftForCleanup(op)
     ? { ...restored, physicalId: current.physicalId }
     : restored;
-  const revertedRecord = recordAfterRollbackUpdate(
-    restoreBase,
-    revertResult,
-    identityWarner(logger, mask, op)
+  const revertedRecord = withRegeneratedVersions(
+    recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op)),
+    resolver,
+    secrets,
+    ctx.region
   );
   stateResources[op.logicalId] = maskRestoredNoEchoRecord(
     redactRollbackRecord(

@@ -1,6 +1,6 @@
 import type { ResourceState } from '../../types/state.js';
 import type { Logger } from '../../types/config.js';
-import { type CompletedOperation, type RollbackPlanItem } from './types.js';
+import { type CompletedOperation, type FailedOperation, type RollbackPlanItem } from './types.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { deleteKeptKeyCommand } from '../stack-access-keys.js';
 import {
@@ -295,14 +295,63 @@ export function orphanedReaderRefs(
   return out;
 }
 
+/** Whether `leaves` name what `op` made: by physical id, ARN, URL or host, or by its bare name. */
+function namesResource(
+  leaves: readonly string[],
+  heldBefore: ReadonlySet<string>,
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>
+): boolean {
+  const { physicalId } = op;
+  if (typeof physicalId !== 'string' || physicalId === '') return false;
+  if (leaves.some((leaf) => leaf.includes(physicalId))) return true;
+  const record = Object.hasOwn(stateResources, op.logicalId)
+    ? stateResources[op.logicalId]
+    : undefined;
+  if (record?.physicalId !== physicalId) return false;
+  // A `VpcId` names another resource.
+  const others = new Set(
+    Object.entries(stateResources).flatMap(([id, r]) => (id === op.logicalId ? [] : [r.physicalId]))
+  );
+  return Object.entries(record.attributes ?? {}).some(([key, value]) => {
+    if (typeof value !== 'string' || value === '') return false;
+    if (/^arn:|:\/\/|\.amazonaws\./.test(value)) return leaves.some((l) => l.includes(value));
+    // One the reader held before the deploy, its own name for example, names nothing created since.
+    if (!leaves.includes(value) || heldBefore.has(value)) return false;
+    return /Name$/.test(key) || (/Id$/.test(key) && !others.has(value));
+  });
+}
+
+function stringLeaves(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.values(value).flatMap(stringLeaves);
+}
+
 export function orphanReaders(
-  segments: ReadonlyArray<{ readonly operations: readonly CompletedOperation[] }>,
+  segments: ReadonlyArray<{
+    readonly operations: readonly CompletedOperation[];
+    readonly failedOperations?: readonly FailedOperation[];
+  }>,
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: ReadonlySet<string>
 ): Map<string, ReadonlySet<string>> {
-  return orphanedReaderRefs(
-    segments.flatMap((s) => s.operations),
-    stateResources,
-    orphanLogicalIds
-  );
+  const operations = segments.flatMap((s) => s.operations);
+  const out = orphanedReaderRefs(operations, stateResources, orphanLogicalIds);
+  // A failed update's record is the pre-deploy one: only its attempt names what the deploy created.
+  for (const op of segments.flatMap((s) => s.failedOperations ?? [])) {
+    if (op.changeType !== 'UPDATE' || !orphanLogicalIds.has(op.logicalId)) continue;
+    const leaves = stringLeaves(op.attemptedProperties);
+    const heldBefore = new Set(stringLeaves(op.previousState?.properties));
+    const used = operations.filter(
+      (done) =>
+        (done.changeType === 'CREATE' || isReplacementOp(done)) &&
+        namesResource(leaves, heldBefore, done, stateResources)
+    );
+    out.set(
+      op.logicalId,
+      new Set([...(out.get(op.logicalId) ?? []), ...used.map((done) => done.logicalId)])
+    );
+  }
+  return out;
 }

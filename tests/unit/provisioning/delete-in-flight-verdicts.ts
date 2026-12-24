@@ -57,7 +57,7 @@ export const VERDICTS: Record<string, Verdict> = {
   },
   'AWS::DynamoDB::GlobalTable': {
     second: 'accepted',
-    why: 'API_DeleteTable: "If table is already in the DELETING state, no error is returned"',
+    why: 'measured: AWS can refuse it with ResourceInUseException "Table is being deleted"; acceptResentTableDelete takes that as accepted',
   },
   'AWS::EC2::Instance': {
     second: 'accepted',

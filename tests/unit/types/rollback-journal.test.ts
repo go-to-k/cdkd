@@ -906,6 +906,16 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     expect(parseRollbackJournal(body({ restoredMoves }), 'S').segments[0]).toMatchObject({ restoredMoves });
   });
 
+  it('round-trips regeneratedSecrets and refuses another shape', () => {
+    const regeneratedSecrets = ['s'];
+    expect(parseRollbackJournal(body({ regeneratedSecrets }), 'S').segments[0]).toMatchObject({
+      regeneratedSecrets,
+    });
+    expect(() => parseRollbackJournal(body({ regeneratedSecrets: 's' }), 'S')).toThrow(
+      /regeneratedSecrets must be an array/
+    );
+  });
+
   it('round-trips restoredMoves', () => {
     const restoredMoves = { R0: { 'r0-b': 'r0-bprime' } };
     expect(parseRollbackJournal(body({ restoredMoves }), 'S').segments[0]).toMatchObject({ restoredMoves });

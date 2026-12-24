@@ -232,7 +232,8 @@ export interface RollbackReplayResult {
   /** Callers must persist these onto StackState.orphans so the next deploy re-adopts them. */
   orphaned: StackOrphanRecord[];
   rolledBackCreates: RolledBackCreate[];
-  regeneratedSecrets?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Addresses of secrets whose regenerating restore failed. */
+  unrestoredSecrets?: ReadonlySet<string>;
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;
 }
 

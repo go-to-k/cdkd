@@ -278,9 +278,13 @@ export async function settleJournalAfterCleanRollback(
   failedOperations: FailedOperation[],
   initialDeploy: boolean,
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>,
-  removedByOwn?: (op: FailedOperation) => boolean
+  removedByOwn?: (op: FailedOperation) => boolean,
+  regeneratedSecrets?: ReadonlySet<string>
 ): Promise<boolean> {
-  const carried = revisionMoves === undefined ? [] : [movesRecord(revisionMoves)];
+  const carried: [ReturnType<typeof movesRecord>?, (ReadonlySet<string> | undefined)?] =
+    revisionMoves === undefined && regeneratedSecrets === undefined
+      ? []
+      : [movesRecord(revisionMoves ?? new Map()), regeneratedSecrets];
   const popAttempt = async (): Promise<void> => {
     await deps.stateBackend.popRollbackJournalSegment(stackName, deps.stackRegion, ...carried);
     noteChildProgress(stackName, 'popped');
@@ -320,7 +324,9 @@ export async function settleJournalAfterCleanRollback(
     [],
     revertable,
     'auto-rollback-clean',
-    initialDeploy
+    initialDeploy,
+    undefined,
+    regeneratedSecrets
   );
   if (!kept) return true;
   if (revertable.every(revertFailedHasNothingToDo)) {
