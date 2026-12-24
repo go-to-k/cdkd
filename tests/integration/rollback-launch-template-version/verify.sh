@@ -259,7 +259,7 @@ echo "    group ${NEW_GROUP} uses version 3; ${MACHINE##*:}:2 is published"
 
 echo "==> Phase 7: a real change moves every reader"
 # An export in use cannot change, so its importer goes first.
-cdkd_on "${CONSUMER}" destroy --force
+node "${LOCAL_DIST}" destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "parameter ${PARAMETER} still exists after destroy" \
   aws ssm get-parameter --name "${PARAMETER}" --region "${REGION}"
 P7_RC=0
