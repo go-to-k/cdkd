@@ -306,13 +306,11 @@ export async function readCurrentState(
       );
       recordDetectedCcInstanceVolumes(physicalId, parsed as Record<string, unknown>);
     }
-    const model = await withoutDrainingTargets(
-      resourceType,
+    const model = await withoutDrainingTargets(resourceType, parsed as Record<string, unknown>, {
       physicalId,
-      parsed as Record<string, unknown>,
-      () => this.cloudControlClient.config.region(),
-      (message) => this.logger.debug(message)
-    );
+      region: () => this.cloudControlClient.config.region(),
+      debug: (message) => this.logger.debug(message),
+    });
     return underDeclaredKeys(resourceType, properties, model);
   } catch (error) {
     const err = error as { name?: string };

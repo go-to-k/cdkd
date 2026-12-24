@@ -553,13 +553,11 @@ export async function confirmedUpdate(
     const read = await provider.readCcResourceModel(ids.resourceType, current, ids.log);
     const model =
       read &&
-      (await withoutDrainingTargets(
-        ids.resourceType,
-        current,
-        read,
-        async () => provider.cloudControlClient?.config.region(),
-        (message) => ids.log.debug(message)
-      ));
+      (await withoutDrainingTargets(ids.resourceType, read, {
+        physicalId: current,
+        region: async () => provider.cloudControlClient?.config.region(),
+        debug: (message) => ids.log.debug(message),
+      }));
     if (!listTags) return model;
     const names = ids.context?.unsettledProperties;
     const others = [...(names ?? [])].some((name) => name !== 'Tags');

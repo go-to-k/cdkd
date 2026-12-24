@@ -1,67 +1,181 @@
-import type { ListTargetsCommandOutput } from '@aws-sdk/client-vpc-lattice';
+import type {
+  ListTargetsCommandOutput,
+  RegisterTargetsCommandOutput,
+  VPCLatticeClient,
+} from '@aws-sdk/client-vpc-lattice';
+import { isDeepStrictEqual } from 'node:util';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { isPlainObject } from '../cc-patch-model.js';
+import type { UnappliedPath } from './unapplied-update.js';
 
 const TARGET_GROUP_TYPE = 'AWS::VpcLattice::TargetGroup';
-export const LATTICE_TARGETS_KEY = 'Targets';
+const LATTICE_TARGETS_KEY = 'Targets';
+const REGISTER_BATCH = 100;
 
-type Model = Record<string, unknown>;
+type Model = Readonly<Record<string, unknown>>;
+interface Target {
+  id: string;
+  port?: number;
+}
+interface Group {
+  physicalId: string;
+  region: () => Promise<string | undefined>;
+  debug: (message: string) => void;
+}
 
-const keyOf = (id: unknown, port: unknown): string => JSON.stringify([id ?? null, port ?? null]);
+const keyOf = ({ id, port }: { id?: string | undefined; port?: number | undefined }): string =>
+  JSON.stringify([id?.toLowerCase(), port ?? null]);
 
-export function listsLatticeTargets(resourceType: string, model: Readonly<Model>): boolean {
-  const targets = model[LATTICE_TARGETS_KEY];
-  return resourceType === TARGET_GROUP_TYPE && Array.isArray(targets) && targets.length > 0;
+/** A target without a port takes the port of its group. */
+function targetsOf(model: Model): Target[] {
+  const list = model[LATTICE_TARGETS_KEY];
+  const config = model['Config'];
+  const groupPort = isPlainObject(config) ? config['Port'] : undefined;
+  return (Array.isArray(list) ? list : []).filter(isPlainObject).flatMap((entry) => {
+    const port = entry['Port'] ?? groupPort;
+    if (typeof entry['Id'] !== 'string') return [];
+    return [{ id: entry['Id'], ...(port !== undefined && { port: Number(port) }) }];
+  });
 }
 
 /**
- * Cloud Control lists a deregistered target until its connections drained. For comparisons only:
- * a patch must be built against the list Cloud Control itself holds.
+ * The model without the targets AWS is still draining: Cloud Control lists a deregistered target
+ * until its connections are closed.
  */
 export async function withoutDrainingTargets(
   resourceType: string,
-  physicalId: string,
-  model: Model,
-  region: () => Promise<string | undefined>,
-  debug: (message: string) => void
-): Promise<Model> {
-  if (!listsLatticeTargets(resourceType, model)) return model;
-  let draining: Set<string>;
+  model: Record<string, unknown>,
+  group: Group
+): Promise<Record<string, unknown>> {
+  if (resourceType !== TARGET_GROUP_TYPE || targetsOf(model).length === 0) return model;
   try {
-    draining = await drainingTargets(physicalId, await region());
+    return await withClient(group, async (client) =>
+      withoutTargets(model, (await targetStates(client, group.physicalId)).draining)
+    );
   } catch (error) {
-    debug(
+    group.debug(
       `Could not read the target states of a target group: ${describeAwsFailure(error).detail}`
     );
     return model;
   }
-  if (draining.size === 0) return model;
-  const targets = (model[LATTICE_TARGETS_KEY] as unknown[]).filter(
-    (target) => !isPlainObject(target) || !draining.has(keyOf(target['Id'], target['Port']))
-  );
-  return { ...model, [LATTICE_TARGETS_KEY]: targets };
 }
 
-async function drainingTargets(
-  targetGroupIdentifier: string,
-  region: string | undefined
-): Promise<Set<string>> {
-  const { ListTargetsCommand, VPCLatticeClient } = await import('@aws-sdk/client-vpc-lattice');
-  const client = new VPCLatticeClient({ ...ambientClientDefaults(), ...(region && { region }) });
+function changesTargets(resourceType: string, previous: Model, desired: Model): boolean {
+  return (
+    resourceType === TARGET_GROUP_TYPE &&
+    Array.isArray(desired[LATTICE_TARGETS_KEY]) &&
+    !isDeepStrictEqual(previous[LATTICE_TARGETS_KEY], desired[LATTICE_TARGETS_KEY])
+  );
+}
+
+/**
+ * `live` and `unapplied` judged by the target states. Cloud Control takes a draining target for a
+ * registered one and does not register it again, so this does.
+ */
+export async function settleLatticeTargets(
+  resourceType: string,
+  sides: { previous: Model; desired: Model },
+  read: { live: Record<string, unknown>; unapplied: UnappliedPath[] },
+  group: Group
+): Promise<{ live: Record<string, unknown>; unapplied: UnappliedPath[] }> {
+  const { previous, desired } = sides;
+  if (!changesTargets(resourceType, previous, desired)) return read;
+  const wanted = targetsOf(desired);
+  const wantedKeys = new Set(wanted.map(keyOf));
   try {
-    const draining = new Set<string>();
-    let nextToken: string | undefined;
-    do {
-      const page: ListTargetsCommandOutput = await client.send(
-        new ListTargetsCommand({ targetGroupIdentifier, ...(nextToken && { nextToken }) })
+    return await withClient(group, async (client) => {
+      const { draining, registered } = await targetStates(client, group.physicalId);
+      const again = wanted.filter((target) => draining.has(keyOf(target)));
+      const refused = await registerTargets(client, group, again);
+      const kept = targetsOf(previous).some(
+        (target) => !wantedKeys.has(keyOf(target)) && registered.has(keyOf(target))
       );
-      for (const { id, port, status } of page.items ?? []) {
-        if (status === 'DRAINING') draining.add(keyOf(id, port));
-      }
-      nextToken = page.nextToken;
-    } while (nextToken);
-    return draining;
+      const gone = new Set([...draining].filter((key) => refused || !wantedKeys.has(key)));
+      const others = read.unapplied.filter((path) => path[0] !== LATTICE_TARGETS_KEY);
+      return {
+        live: withoutTargets(read.live, gone),
+        unapplied: refused || kept ? [...others, [LATTICE_TARGETS_KEY]] : others,
+      };
+    });
+  } catch (error) {
+    group.debug(
+      `Could not read the target states of a target group: ${describeAwsFailure(error).detail}`
+    );
+    return read;
+  }
+}
+
+async function registerTargets(
+  client: VPCLatticeClient,
+  { physicalId, debug }: Group,
+  targets: readonly Target[]
+): Promise<boolean> {
+  if (targets.length === 0) return false;
+  const { RegisterTargetsCommand } = await import('@aws-sdk/client-vpc-lattice');
+  debug(`Registering ${targets.length} draining target(s) of a target group again`);
+  try {
+    for (let from = 0; from < targets.length; from += REGISTER_BATCH) {
+      throwIfDeadlineExpired();
+      const answer: RegisterTargetsCommandOutput = await client.send(
+        new RegisterTargetsCommand({
+          targetGroupIdentifier: physicalId,
+          targets: targets.slice(from, from + REGISTER_BATCH),
+        })
+      );
+      if ((answer.unsuccessful ?? []).length > 0) return true;
+    }
+    return false;
+  } catch (error) {
+    debug(`Could not register the targets again: ${describeAwsFailure(error).detail}`);
+    return true;
+  }
+}
+
+function withoutTargets(
+  model: Record<string, unknown>,
+  keys: ReadonlySet<string>
+): Record<string, unknown> {
+  if (keys.size === 0) return model;
+  const targets = (model[LATTICE_TARGETS_KEY] as unknown[] | undefined)?.filter(
+    (entry) => !targetsOf({ ...model, Targets: [entry] }).some((target) => keys.has(keyOf(target)))
+  );
+  return targets === undefined ? model : { ...model, [LATTICE_TARGETS_KEY]: targets };
+}
+
+async function targetStates(
+  client: VPCLatticeClient,
+  targetGroupIdentifier: string
+): Promise<{ draining: Set<string>; registered: Set<string> }> {
+  const { ListTargetsCommand } = await import('@aws-sdk/client-vpc-lattice');
+  const draining = new Set<string>();
+  const registered = new Set<string>();
+  let nextToken: string | undefined;
+  do {
+    const page: ListTargetsCommandOutput = await client.send(
+      new ListTargetsCommand({ targetGroupIdentifier, ...(nextToken && { nextToken }) })
+    );
+    for (const target of page.items ?? []) {
+      (target.status === 'DRAINING' ? draining : registered).add(keyOf(target));
+    }
+    nextToken = page.nextToken;
+  } while (nextToken);
+  return { draining, registered };
+}
+
+async function withClient<T>(
+  { region }: Group,
+  use: (client: VPCLatticeClient) => Promise<T>
+): Promise<T> {
+  const sdk = await import('@aws-sdk/client-vpc-lattice');
+  const own = await region();
+  const client = new sdk.VPCLatticeClient({
+    ...ambientClientDefaults(),
+    ...(own !== undefined && { region: own }),
+  });
+  try {
+    return await use(client);
   } finally {
     client.destroy();
   }

@@ -86,11 +86,14 @@ cleanup() {
             tg-*) aws vpc-lattice delete-target-group --region "${REGION}" --target-group-identifier "${id}" >/dev/null 2>&1 ||
               echo "WARN: could not delete VPC Lattice target group ${id}" >&2 ;;
             svc-*)
-              for lid in $(aws vpc-lattice list-listeners --region "${REGION}" --service-identifier "${id}" \
-                --query 'items[].id' --output text 2>/dev/null); do
-                aws vpc-lattice delete-listener --region "${REGION}" --service-identifier "${id}" \
-                  --listener-identifier "${lid}" >/dev/null 2>&1
-              done
+              # Only this run's own service may lose its listener.
+              if [ "${SERVICE_ARN:-}" != "" ] && [ "${id}" = "${SERVICE_ARN##*/}" ]; then
+                for lid in $(aws vpc-lattice list-listeners --region "${REGION}" --service-identifier "${id}" \
+                  --query 'items[].id' --output text 2>/dev/null); do
+                  aws vpc-lattice delete-listener --region "${REGION}" --service-identifier "${id}" \
+                    --listener-identifier "${lid}" >/dev/null 2>&1
+                done
+              fi
               aws vpc-lattice delete-service --region "${REGION}" --service-identifier "${id}" >/dev/null 2>&1 ||
               echo "WARN: could not delete VPC Lattice service ${id}" >&2 ;;
           esac
@@ -146,14 +149,24 @@ target_states() { # prints `<id>=<status>` per target
 # Cloud Control must still list the draining target, or the phase proves nothing.
 assert_draining_premise() { # $1 = phase label
   local states listed
-  states="$(target_states)"
+  states="$(target_states)" || return 1
   listed="$(aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::VpcLattice::TargetGroup \
-    --identifier "${TG_ARN}" --query 'ResourceDescription.Properties' --output text)"
+    --identifier "${TG_ARN}" --query 'ResourceDescription.Properties' --output text)" || return 1
   if ! grep -qF '10.0.0.11=DRAINING' <<<"${states}" || ! grep -qF '10.0.0.11' <<<"${listed}"; then
     echo "FAIL: premise gone $1: 10.0.0.11 is not draining on AWS and listed by Cloud Control (${states}/ ${listed})" >&2
     exit 1
   fi
   echo "    premise $1: ${states}"
+}
+assert_target_registered() { # $1 = phase label
+  local states=""
+  for _ in $(seq 1 60); do
+    states="$(target_states)" || return 1
+    if grep -qE '10\.0\.0\.11=(INITIAL|HEALTHY|UNHEALTHY|UNAVAILABLE)' <<<"${states}"; then return 0; fi
+    sleep 5
+  done
+  echo "FAIL: 10.0.0.11 is not registered $1 (${states})" >&2
+  exit 1
 }
 run_drift() { # usage: run_drift <expected exit code> <phase label> [args...]
   local want="$1" label="$2" rc=0
@@ -260,17 +273,22 @@ echo "==> Phase 3b: register the target again by hand, then drift --revert"
 UNREGISTERED="$(aws vpc-lattice register-targets --region "${REGION}" --target-group-identifier "${TG_ARN}" \
   --targets id=10.0.0.11,port=80 --query 'length(unsuccessful || `[]`)' --output text)"
 [ "${UNREGISTERED}" = "0" ] || { echo "FAIL: 10.0.0.11 could not be registered by hand" >&2; exit 1; }
-for _ in $(seq 1 60); do
-  grep -qF '10.0.0.11=DRAINING' <<<"$(target_states)" || break
-  sleep 5
-done
+assert_target_registered "by hand"
 run_drift 1 "after the hand registration"
 grep -qF '10.0.0.11' "${WORK_DIR}/drift.log" || { echo "FAIL: drift does not name the added target" >&2; exit 1; }
 run_drift 0 "--revert" --revert --yes
 assert_draining_premise "after the revert"
 run_drift 0 "after the revert"
 
-echo "==> Phase 4: destroy"
+echo "==> Phase 3c: deploy the target again while it drains, then take it off again"
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+grep -qE '10\.0\.0\.11=(INITIAL|HEALTHY|UNHEALTHY|UNAVAILABLE)' <<<"$(target_states)" ||
+  { echo "FAIL: the deploy left 10.0.0.11 unregistered: $(target_states)" >&2; exit 1; }
+CDKD_TEST_UPDATE= run_drift 0 "after the target was declared again"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_draining_premise "before the destroy"
+
+echo "==> Phase 4: destroy (while the target drains)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 # Lattice deletes are asynchronous.

@@ -6,4 +6,5 @@ export const DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS: readonly RegExp[] = [
   /Trust store with ARN '[^']+' is currently associated/,
   /Certificate arn:\S+ (?:in account \d+ )?is in use/,
   /Certificate: \S+ is currently in use by arn:[\w-]+:elasticloadbalancing:/,
+  /TargetGroup has targets registered with it\./,
 ];

@@ -31,7 +31,10 @@ vi.mock('@aws-sdk/client-vpc-lattice', () => ({
     send = latticeSend;
     destroy = vi.fn();
   },
-  ListTargetsCommand: class {
+  ListTargetsCommand: class ListTargetsCommand {
+    constructor(readonly input: Record<string, unknown>) {}
+  },
+  RegisterTargetsCommand: class RegisterTargetsCommand {
     constructor(readonly input: Record<string, unknown>) {}
   },
 }));
@@ -43,6 +46,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
+import { confirmedUpdate } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import { CC_SILENT_NOOP_TAG } from '../../../src/provisioning/cloud-control/unapplied-update.js';
 
 const TYPE = 'AWS::VpcLattice::TargetGroup';
@@ -116,7 +120,15 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
 
   it.each([
     ['is still registered', { items: [status(KEPT, 'HEALTHY'), status(TAKEN_OFF, 'UNUSED')] }],
-    ['drains on another port', { items: [{ id: TAKEN_OFF.Id, port: 81, status: 'DRAINING' }] }],
+    [
+      'drains on another port only',
+      {
+        items: [
+          { id: TAKEN_OFF.Id, port: 81, status: 'DRAINING' },
+          status(TAKEN_OFF, 'HEALTHY'),
+        ],
+      },
+    ],
   ])('fails the revert where the target %s', async (_name, listed) => {
     latticeSend.mockResolvedValue(listed);
     await expect(takeOff({ desiredFromAwsReadback: true })).rejects.toThrow(CC_SILENT_NOOP_TAG);
@@ -127,10 +139,117 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
     await expect(takeOff({ desiredFromAwsReadback: true })).rejects.toThrow(CC_SILENT_NOOP_TAG);
   });
 
-  it('asks nothing where the read already shows the update', async () => {
-    serve({ Arn: ARN, Targets: [KEPT] });
-    await takeOff();
+  it('does not hide another target that is still registered', async () => {
+    const other = { Id: '10.0.0.3', Port: 80 };
+    serve({ Arn: ARN, Targets: [KEPT, TAKEN_OFF, other] });
+    latticeSend.mockResolvedValue({
+      items: [status(KEPT, 'HEALTHY'), status(TAKEN_OFF, 'DRAINING'), status(other, 'HEALTHY')],
+    });
+    const result = await new CloudControlProvider().update(
+      'Tg',
+      ARN,
+      TYPE,
+      { Targets: [KEPT] },
+      { Targets: [KEPT, TAKEN_OFF, other] }
+    );
+    expect(result.leftUnsettled).toEqual(['Targets']);
+    expect(warned()).toContain(CC_SILENT_NOOP_TAG);
+  });
+
+  it('asks nothing where the targets do not change', async () => {
+    await new CloudControlProvider().update(
+      'Tg',
+      ARN,
+      TYPE,
+      { Name: 'b', Targets: [KEPT] },
+      { Name: 'a', Targets: [KEPT] }
+    );
     expect(latticeSend).not.toHaveBeenCalled();
+  });
+
+  describe('that the update declares again', () => {
+    const again = (target: object = TAKEN_OFF, context?: Parameters<typeof takeOff>[0]) =>
+      new CloudControlProvider().update(
+        'Tg',
+        ARN,
+        TYPE,
+        { Config: { Port: 80 }, Targets: [KEPT, target] },
+        { Config: { Port: 80 }, Targets: [KEPT] },
+        context
+      );
+    const answer = (register: () => unknown) =>
+      latticeSend.mockImplementation(async (command: { constructor: { name: string } }) =>
+        command.constructor.name === 'RegisterTargetsCommand'
+          ? register()
+          : { items: [status(KEPT, 'HEALTHY'), status(TAKEN_OFF, 'DRAINING')] }
+      );
+    const registered = () =>
+      latticeSend.mock.calls
+        .filter(([command]) => command.constructor.name === 'RegisterTargetsCommand')
+        .map(([command]) => command.input);
+
+    it.each([
+      ['with its port', TAKEN_OFF],
+      ['with the port of its group', { Id: TAKEN_OFF.Id }],
+    ])('is registered again, %s', async (_name, target) => {
+      answer(() => ({ unsuccessful: [] }));
+      const result = await again(target);
+      expect(registered()).toEqual([
+        { targetGroupIdentifier: ARN, targets: [{ id: TAKEN_OFF.Id, port: 80 }] },
+      ]);
+      expect(result.leftUnsettled).toBeUndefined();
+    });
+
+    it.each([
+      ['refuses it', () => ({ unsuccessful: [{ id: TAKEN_OFF.Id }] })],
+      [
+        'fails',
+        () => {
+          throw new Error('AccessDeniedException');
+        },
+      ],
+    ])('is sent again by the next deploy where AWS %s', async (_name, register) => {
+      answer(register);
+      const result = await again();
+      expect(result.leftUnsettled).toEqual(['Targets']);
+      expect(result.effectiveProperties).toMatchObject({ Targets: [KEPT] });
+    });
+
+    it('fails a revert where AWS refuses it', async () => {
+      answer(() => ({ unsuccessful: [{ id: TAKEN_OFF.Id }] }));
+      await expect(again(TAKEN_OFF, { desiredFromAwsReadback: true })).rejects.toThrow(
+        CC_SILENT_NOOP_TAG
+      );
+    });
+  });
+
+  it('does not confirm a re-sent list', async () => {
+    const read = vi.fn().mockResolvedValue({ Targets: [KEPT, TAKEN_OFF] });
+    vi.useFakeTimers();
+    try {
+      const done = confirmedUpdate(
+        {
+          readCcResourceModel: read,
+          sleep: async (ms) => {
+            vi.advanceTimersByTime(ms);
+          },
+          cloudControlClient: { config: { region: () => Promise.resolve('us-west-2') } },
+        },
+        {
+          logicalId: 'Tg',
+          resourceType: TYPE,
+          physicalId: ARN,
+          desired: { Targets: [KEPT, TAKEN_OFF] },
+          previous: { Targets: [KEPT] },
+          context: { unsettledProperties: new Set(['Targets']) },
+          log: { debug: vi.fn(), warn: vi.fn() } as never,
+        },
+        async () => ({ physicalId: ARN, wasReplaced: false })
+      );
+      expect((await done).leftUnsettled).toEqual(['Targets']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is not in what drift compares or a snapshot stores', async () => {

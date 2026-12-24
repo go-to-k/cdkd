@@ -90,6 +90,9 @@ const MEASURED = {
     'Certificate: ASCAXXXJN2LNRPNQ2QDL6 is currently in use by ' +
     'arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/app/b7-fix-7874-alb2/6b99b8fdecb2189b. ' +
     'Please remove it first before deleti',
+  latticeTargetGroup:
+    'DELETE failed for TargetGroup: TargetGroup has targets registered with it. ' +
+    '(Service: VpcLattice, Status Code: 409, Request ID: 7bc61a95-c8ce-46c4-8533-17087d77cae9) (SDK Attempt Count: 1)',
 } as const;
 
 /**

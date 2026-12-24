@@ -91,7 +91,7 @@ import type { JsonPatchOp } from '../json-patch-generator.js';
 import { stringifyJsonProperties, stripNullValues } from './shared.js';
 import { withDeclaredSubscription, withoutWhatInlineChildHolds } from './inline-parent-hold.js';
 import { withSnsClientInCcRegion } from './sns-topic-subscriptions.js';
-import { LATTICE_TARGETS_KEY, withoutDrainingTargets } from './lattice-draining-targets.js';
+import { settleLatticeTargets } from './lattice-draining-targets.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './update-steps.js';
@@ -856,24 +856,16 @@ export async function applyUpdateInIdLogScope(
         live: withoutMaskedPlaceholders(resourceType, result.attributes),
         writeOnly: writeOnlyProperties,
       });
-      if (unapplied.some((path) => path[0] === LATTICE_TARGETS_KEY)) {
-        const settled = await withoutDrainingTargets(
-          resourceType,
+      ({ live: result.attributes, unapplied } = await settleLatticeTargets(
+        resourceType,
+        { previous: cleanPreviousProperties, desired: cleanProperties },
+        { live: result.attributes, unapplied },
+        {
           physicalId,
-          result.attributes,
-          () => this.cloudControlClient.config.region(),
-          (message) => idLog.debug(message)
-        );
-        if (settled !== result.attributes) {
-          result.attributes = settled;
-          unapplied = unappliedDeclaredPaths(resourceType, {
-            previous: cleanPreviousProperties,
-            desired: cleanProperties,
-            live: withoutMaskedPlaceholders(resourceType, settled),
-            writeOnly: writeOnlyProperties,
-          });
+          region: () => this.cloudControlClient.config.region(),
+          debug: (message) => idLog.debug(message),
         }
-      }
+      ));
       // The read model spells Classic ELB policies apart from the template; the settle confirms their ports with ELB.
       if (
         resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
