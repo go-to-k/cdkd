@@ -75,6 +75,7 @@ export interface FinishUpdateInput
   recreateFlagged: boolean;
   needsReplacement: boolean | undefined;
   policyReplacement?: boolean | undefined;
+  askBeforeUpdateReplaces: () => Promise<void>;
 }
 
 export async function finishUpdate(
@@ -330,6 +331,7 @@ export async function finishUpdate(
       updateReplacePolicy,
       updateSecrets,
       reattach: lostChild?.mode === 'reattach',
+      askBeforeUpdateReplaces: input.askBeforeUpdateReplaces,
     })
   );
 }

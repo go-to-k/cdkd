@@ -44,7 +44,7 @@ import { resolveUpdateInputs } from './resolve-inputs.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
-import { lateReplacementApproval } from './late-approval.js';
+import { askUnaskedReplacement, lateReplacementApproval } from './late-approval.js';
 import {
   emptiedKeys,
   filledInByDeploy,
@@ -699,6 +699,16 @@ export async function provisionUpdate(
   const needsReplacement =
     propertyDrivenReplacement || recreateFlagged || lostWithParent !== undefined;
 
+  const askUnasked = (notUpdatable: boolean): Promise<void> =>
+    askUnaskedReplacement({
+      engine,
+      change,
+      late,
+      readers: (rows) => readersReplacedWith(createOnlyInputs, change, rows),
+      notUpdatable,
+    });
+  if (needsReplacement && lostWithParent === undefined) await askUnasked(false);
+
   // Never replace only because a `--prefer-sdk-route` drop flag went away; `--replace` or
   // `--recreate-via-cc-api` opts in.
   if (
@@ -793,5 +803,6 @@ export async function provisionUpdate(
     recreateFlagged,
     needsReplacement,
     policyReplacement,
+    askBeforeUpdateReplaces: () => askUnasked(true),
   });
 }

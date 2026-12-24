@@ -13457,6 +13457,7 @@
         "codecommit",
         "composite-stack",
         "conditions-and-if",
+        "create-only-resolved-move",
         "created-before-failure-revert",
         "cross-region-concurrent-stacks",
         "deep-getatt-chains",
@@ -13583,6 +13584,9 @@
           "l2"
         ],
         "conditions-and-if": [
+          "l1"
+        ],
+        "create-only-resolved-move": [
           "l1"
         ],
         "created-before-failure-revert": [
