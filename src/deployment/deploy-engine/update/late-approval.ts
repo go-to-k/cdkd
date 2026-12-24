@@ -122,17 +122,18 @@ export async function askUnaskedReplacement(input: {
   notUpdatable?: boolean;
 }): Promise<void> {
   const { engine, change, late, readers, notUpdatable } = input;
-  const { unaskedReplacements: unasked, withheldFromQuestion, plan } = engine.replacementRun;
-  if (!unasked.has(change.logicalId)) return;
-  if (notUpdatable === true && !withheldFromQuestion.has(change.logicalId)) return;
+  const { unaskedReplacements: unasked, plan } = engine.replacementRun;
+  const own = unasked.get(change.logicalId);
+  if (own === undefined || (notUpdatable === true && !own.listed)) return;
   const covered = new Set([change.logicalId]);
   // A `Set` visits what is added while it is walked, so this follows readers of readers.
   for (const id of covered) {
-    for (const [reader, reads] of unasked) if (reads.has(id)) covered.add(reader);
+    for (const [reader, { reads }] of unasked) if (reads.has(id)) covered.add(reader);
   }
   const rows = (change.propertyChanges ?? []).filter(
     (pc) => notUpdatable === true || pc.requiresReplacement
   );
+  if (notUpdatable !== true && rows.every((pc) => own.allowedPaths.has(pc.path))) return;
   late.replacedAnyway = false;
   let named: Map<string, ResourceChange> | undefined;
   const approved = await late.approve(rows, async () => {

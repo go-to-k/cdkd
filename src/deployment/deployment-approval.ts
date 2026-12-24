@@ -49,6 +49,19 @@ function unlistedChanges(
   });
 }
 
+/** Possible replacements nobody was asked about before the deploy, by logical id. */
+export type UnaskedReplacements = Map<
+  string,
+  {
+    /** The other such resources it reads. */
+    reads: ReadonlySet<string>;
+    /** The question would have listed it as a possible replacement. */
+    listed: boolean;
+    /** Properties whose replacement `--allow-change` approves. */
+    allowedPaths: ReadonlySet<string>;
+  }
+>;
+
 export async function requireDeploymentApproval(args: {
   options: Pick<
     DeployEngineOptions,
@@ -65,14 +78,8 @@ export async function requireDeploymentApproval(args: {
   template: CloudFormationTemplate;
   recreateTargetIds?: Iterable<string> | undefined;
   secretMask?: (() => (text: string) => string) | undefined;
-  /**
-   * Called with the replacements nobody is asked about before the deploy: each must be asked about
-   * if it comes. `withheld` holds those the question would otherwise have listed.
-   */
-  leaveForLater?: (
-    unasked: Map<string, ReadonlySet<string>>,
-    withheld: ReadonlySet<string>
-  ) => void;
+  /** Called with the replacements left out of the question: each must be asked about if it comes. */
+  leaveForLater?: (unasked: UnaskedReplacements) => void;
   securityShown?:
     | ((
         compute: () => Promise<SecurityDiff>,
@@ -137,17 +144,25 @@ export async function requireDeploymentApproval(args: {
       level === 'destructive' &&
       asked.size > 0 &&
       destructiveChanges.every((c) => c.impact === 'MAY_REPLACE' && rechecks.has(c.logicalId));
-    const open = new Set(
-      (filterAllowed(moving)?.changes ?? moving)
-        .filter((c) => c.propertyChanges?.some((pc) => pc.requiresReplacement))
-        .map(({ logicalId }) => logicalId)
+    const ceilings = (c: ResourceChange | undefined): string[] =>
+      (c?.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path);
+    const open = new Map(
+      (filterAllowed(moving)?.changes ?? moving).map((c) => [c.logicalId, new Set(ceilings(c))])
     );
-    args.leaveForLater(
-      new Map(
-        [...rechecks].filter(([id]) => open.has(id) && (onlyRechecksListed || !asked.has(id)))
-      ),
-      onlyRechecksListed ? asked : new Set()
-    );
+    const unasked: UnaskedReplacements = new Map();
+    for (const change of moving) {
+      const id = change.logicalId;
+      const reads = rechecks.get(id);
+      const openPaths = open.get(id);
+      if (reads === undefined || !openPaths?.size) continue;
+      if (asked.has(id) && !onlyRechecksListed) continue;
+      unasked.set(id, {
+        reads,
+        listed: onlyRechecksListed && asked.has(id),
+        allowedPaths: new Set(ceilings(change).filter((path) => !openPaths.has(path))),
+      });
+    }
+    args.leaveForLater(unasked);
     if (onlyRechecksListed) {
       if (allowedChanges !== undefined) args.reportAllowed?.(allowedChanges);
       return false;

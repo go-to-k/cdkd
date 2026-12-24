@@ -700,7 +700,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
       live: string,
       requireApproval: 'destructive' | 'any-change' | 'never',
       approves: boolean,
-      shape: { returned?: string; recorded?: string; keyRenamed?: boolean; mixed?: boolean; recreate?: boolean; allow?: string; edited?: boolean; unsupported?: boolean; hiddenReader?: boolean; ownValue?: boolean } = {}
+      shape: { returned?: string; recorded?: string; keyRenamed?: boolean; mixed?: boolean; recreate?: boolean; allow?: string; edited?: boolean; unsupported?: boolean; hiddenReader?: boolean; ownValue?: boolean; hiddenKey?: boolean } = {}
     ): Promise<ReturnType<typeof vi.fn>> => {
       const recordOf = (
         resourceType: string,
@@ -721,6 +721,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
             Instance: recordOf('AWS::EC2::Instance', 'i-1', {
               SubnetId: shape.recorded ?? '***',
               ...(shape.edited && { Monitoring: false }),
+              ...(shape.hiddenKey && { KeyName: '***' }),
               ...(shape.keyRenamed && { KeyName: 'Key-old' }),
               ...(shape.mixed && {
                 CpuOptions: { CoreCount: shape.recorded, ThreadsPerCore: '***' },
@@ -732,7 +733,9 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
         },
       });
       provider.readCurrentState.mockImplementation((_id: string, logicalId: string) =>
-        Promise.resolve(logicalId === 'Instance' ? { SubnetId: live } : undefined)
+        Promise.resolve(logicalId === 'Instance'
+            ? { SubnetId: live, ...(shape.hiddenKey && { KeyName: 'made-up-hidden' }) }
+            : undefined)
       );
       provider.update.mockImplementation((id: string, physicalId: string) =>
         shape.unsupported && id === 'Instance'
@@ -777,6 +780,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
                 },
               }),
               ...(shape.edited && { Monitoring: true }),
+              ...(shape.hiddenKey && { KeyName: { Ref: 'Hidden' } }),
               ...(shape.keyRenamed && { KeyName: { Ref: 'Key' } }),
             },
           },
@@ -902,6 +906,18 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
         expect(callsFor(provider.create, 'Instance')).toHaveLength(1);
       }
     );
+
+    it.each([
+      ['the property that moved', 'SubnetId', 0],
+      ['only the property that stayed', 'KeyName', 1],
+    ])('with two hidden properties and --allow-change for %s', async (_name, path, questions) => {
+      const approve = await run('earlier', 'destructive', true, {
+        hiddenKey: true,
+        allow: `AWS::EC2::*#{${path},InstanceId}`,
+      });
+      expect(approve).toHaveBeenCalledTimes(questions);
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(1);
+    });
 
     it('asks before replacing a resource AWS cannot update in place, though its value stayed', async () => {
       const error = await run('made-up-hidden', 'destructive', false, {

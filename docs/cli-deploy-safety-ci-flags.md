@@ -354,7 +354,8 @@ Some replacements are known only once cdkd has resolved a value, such as the
 ARN of a renamed role inside a Batch compute environment's `ComputeResources`,
 or whether a hidden value differs from the one AWS holds. cdkd also asks when
 it cannot confirm the hidden value. Under `any-change` and `destructive`, cdkd
-asks about them when it reaches the resource. If you answer no, or there is no
+asks about them when it reaches the resource, unless the question before the
+deploy already listed them. If you answer no, or there is no
 terminal:
 
 | What moved | Result |
