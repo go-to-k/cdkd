@@ -469,6 +469,16 @@ export async function deleteState(
   // Fail-closed: a surviving write-ahead id would make a recreated stack ask for its predecessor's
   // names.
   await this.deleteStackInstanceSibling(stackName, region);
+  // Journal before the record, fail-closed: a kill between them leaves a record with no journal,
+  // which every command handles; a journal (it may hold secrets) with no record nothing sweeps.
+  // Its kept keys were kept (or forgotten) above.
+  if (!(await this.deleteRollbackJournal(stackName, region, { keysKept: true }))) {
+    throw new StateError(
+      `Failed to delete the rollback journal for stack ${this.stackRef(stackName, region)} (the ` +
+        'warning above names the cause). The state record was left in place; re-run once the ' +
+        'journal can be deleted.'
+    );
+  }
   try {
     this.logger.debug(`Deleting state: ${this.stackRef(stackName, region)}`);
 
@@ -517,15 +527,10 @@ export async function deleteState(
         )
     );
   } finally {
-    // finally: the journal (may hold secrets) is swept even if a state delete throws. Not earlier,
-    // or state could outlive its journal. Its kept keys were kept (or forgotten) above.
     this.noteBody(this.getStateKey(stackName, region), undefined);
-    await Promise.all([
-      this.deleteRollbackJournal(stackName, region, { keysKept: true }),
-      this.purgeNoncurrentVersions([this.getStackInstanceKey(stackName, region)], {
-        objectDescription: STACK_INSTANCE_OBJECT_DESCRIPTION,
-      }),
-    ]);
+    await this.purgeNoncurrentVersions([this.getStackInstanceKey(stackName, region)], {
+      objectDescription: STACK_INSTANCE_OBJECT_DESCRIPTION,
+    });
   }
 }
 

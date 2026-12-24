@@ -145,11 +145,12 @@ const SITES: Site[] = [
   },
   {
     site: 'deleteState',
-    // The create-token ledger and the write-ahead sibling go first.
+    // The create-token ledger, the write-ahead sibling and the journal go first.
     prefix: `Failed to delete state for stack ${STACK} (${REGION}): `,
     arm: (c, e) =>
       c.queue(
         'DeleteObjectCommand',
+        () => ({}),
         () => ({}),
         () => ({}),
         fail(e)

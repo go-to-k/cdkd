@@ -27,6 +27,7 @@
      src/cli/commands/rollback/deferred-readers.ts
      src/cli/commands/rollback/ledger-hold.ts
      src/cli/commands/destroy-runner/ledger-only-creates.ts
+     src/cli/commands/destroy-runner/under-lock.ts
      src/cli/commands/rollback/superseded-segments.ts
      src/types/state/superseded-journal-segments.ts
 
@@ -63,11 +64,13 @@
                    (ledger first, state-record.ts#deleteState), guarded by constant LedgerGuard (#7704)
      Crash         kill -9 / power loss: process memory lost, lock left (taken over later)
      Ds*           `cdkd destroy` (#7710), only under NextD (configs P5 / P5-prefix):
-                   DsDel deletes a resource the record or the journal names (with its
-                   incremental save); DsToken finds a create only the ledger names by its
-                   token and deletes it (ledger-only-creates.ts#settle), guarded by
-                   DestroyGuard; DsDeleteState is deleteState (ledger first,
-                   state-record.ts#deleteState) once ledger-only-creates.ts#ledgerOnlyCreatesKeepRecord settled every such
+                   DsDel deletes a resource the record or the journal names, and DsSave
+                   is a later incremental save dropping its row; DsToken finds a create
+                   only the ledger names by its token and deletes it
+                   (ledger-only-creates.ts#settle), guarded by DestroyGuard;
+                   DsDeleteLedger, DsDeleteJournal, DsDeleteRecord are
+                   state-record.ts#deleteState's deletes, in that order (JournalFirst),
+                   once ledger-only-creates.ts#ledgerOnlyCreatesKeepRecord settled every such
                    create; DsKeep ends a destroy that keeps the record.
 
    Abstractions: a token change -- a replacement re-created under a new create token
@@ -114,6 +117,10 @@ NoOp == [r |-> "none", kind |-> "none", pid |-> 0, prev |-> 0, n |-> 0]
 \* configs without destroys need no new assignment; P5-prefix replaces it.
 DestroyGuard == TRUE
 NoDestroyGuard == FALSE
+\* #9215 fix: deleteState deletes the journal before the record (P5j-prefix
+\* replaces it: the record first, the journal swept after it).
+JournalFirst == TRUE
+RecordFirst == FALSE
 
 VARIABLES aws, props, pidRes, st, jr, ledger,
           pc, ep, todo, mem, done, unsaved,
@@ -321,7 +328,8 @@ RbLetGo ==        \* replay.ts#letGoRolledBackCreates -> create-token-holders.ts
 
 \* ---------------- cdkd destroy (#7710) ----------------
 \* Only in NextD. The destroy's lock is held; its journaled orphans and record
-\* rows are deleted in any order, each with its incremental save.
+\* rows are deleted in any order. A delete and its incremental save are two
+\* steps, a kill between them keeping the row (#9215).
 InJournal(p) == \E i \in 1..Len(jr) : \E op \in jr[i].ops : op.pid = p
 RecOrJournal(p) == (\E r \in Res : st[r] = p) \/ InJournal(p)
 \* What a token lookup of a ledger entry finds and settles: a live resource of
@@ -339,11 +347,22 @@ DsStart ==
   /\ UNCHANGED <<rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-DsDel(p) ==
+DsDel(p) ==       \* the provider delete
   /\ pc = "ds" /\ p \in aws /\ RecOrJournal(p)
   /\ aws' = aws \ {p}
-  /\ st' = [r \in Res |-> IF st[r] = p THEN 0 ELSE st[r]]
-  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved,
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, props, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved,
+                 nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
+
+\* The incremental save: drops rows whose resource AWS no longer holds, some
+\* at a time. A row an earlier killed run left naming a gone resource is
+\* dropped too (the code's delete of it finds nothing).
+GoneRows == {r \in Res : st[r] /= 0 /\ st[r] \notin aws}
+DsSave ==
+  /\ pc = "ds"
+  /\ \E S \in SUBSET GoneRows :
+       /\ S /= {}
+       /\ st' = [r \in Res |-> IF r \in S THEN 0 ELSE st[r]]
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 DsToken(r) ==     \* ledger-only-creates.ts#settle find by token, delete
@@ -352,13 +371,36 @@ DsToken(r) ==     \* ledger-only-creates.ts#settle find by token, delete
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, props, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-DsDeleteState ==  \* state-record.ts#deleteState, the ledger first; one step with the record and journal
+\* state-record.ts#deleteState: the ledger, then (#9215) the journal, then the
+\* record, each one S3 DELETE and a kill allowed between. Each step's guard
+\* names the deletes before it (an absent object's delete writes nothing).
+DsReady ==
   /\ pc = "ds"
   /\ \A p \in aws : ~RecOrJournal(p)
+  /\ GoneRows = {}   \* its saves flushed first (under-lock.ts#destroyStackUnderLock `await saveChain`)
   /\ DestroyGuard => \A r \in Res : LedgerOnly(r) = {}   \* ledger-only-creates.ts#ledgerOnlyCreatesKeepRecord
-  /\ rec' = FALSE /\ ledger' = {} /\ jr' = <<>> /\ sup' = {} /\ st' = [r \in Res |-> 0]
-  /\ pc' = "idle"
-  /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, ep, todo, mem, done, unsaved,
+
+DsDeleteLedger ==
+  /\ DsReady /\ ledger /= {}
+  /\ ledger' = {}
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, pc, ep, todo, mem, done, unsaved,
+                 nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
+
+\* Before the record; pre-fix (JournalFirst off) the sweep after it.
+DsDeleteJournal ==
+  /\ DsReady /\ ledger = {} /\ jr /= <<>>
+  /\ JournalFirst \/ ~rec
+  /\ jr' = <<>>
+  /\ pc' = IF rec THEN "ds" ELSE "idle"
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ledger, ep, todo, mem, done, unsaved,
+                 nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
+
+DsDeleteRecord ==
+  /\ DsReady /\ ledger = {} /\ rec
+  /\ JournalFirst => jr = <<>>
+  /\ rec' = FALSE /\ sup' = {} /\ st' = [r \in Res |-> 0]
+  /\ pc' = IF jr = <<>> THEN "idle" ELSE "ds"
+  /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, atStart>>
 
 DsKeep ==         \* a failure, a skip or an unsettled create keeps the record
@@ -385,7 +427,7 @@ Spec == Init /\ [][Next]_vars
 
 \* #7710: Next with `cdkd destroy` (configs P5, P5-prefix).
 NextD ==
-  \/ Next \/ DsStart \/ DsDeleteState \/ DsKeep
+  \/ Next \/ DsStart \/ DsSave \/ DsDeleteLedger \/ DsDeleteJournal \/ DsDeleteRecord \/ DsKeep
   \/ \E p \in Pids : DsDel(p)
   \/ \E r \in Res : DsToken(r)
 

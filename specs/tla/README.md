@@ -98,8 +98,9 @@ the model changed so that an invariant that held on main no longer does.
 | `lock/C`, `lock/E` | as B / D with no retry at all | NoLostUpdate | holds (CI) |
 | `lock/B-prefix`, `lock/D-prefix` | as B / D with the blind retry (`RetryMode = "blind"`, main before #7526) | NoLostUpdate | **violated: #7523**, pre-fix witnesses |
 | `journal/P1w-prefix` | as P1w with `LedgerGuard = FALSE` (main before #7704: a rollback that empties a first deploy deletes the record and the ledger, which may alone name a later, killed create) | NoUntrackedOrphan | **violated: #7704**, pre-fix witness |
-| `journal/P5` | `NEXT NextD`: `cdkd destroy` beside deploys, rollbacks and kills; `DestroyGuard` (an operator, TRUE on main: a destroy settles each create only the ledger names before deleting the record and the ledger, #7710) | NoUntrackedOrphan, NoStaleReplay, PopOnce, NoStaleJournal | holds (CI) |
+| `journal/P5` | `NEXT NextD`: `cdkd destroy` beside deploys, rollbacks and kills, a kill allowed between a delete and its save and between deleteState's deletes; `DestroyGuard` (an operator, TRUE on main: a destroy settles each create only the ledger names before deleting the record and the ledger, #7710); `JournalFirst` (an operator, TRUE on main: deleteState deletes the journal before the record, #9215) | NoUntrackedOrphan, NoStaleReplay, PopOnce, NoStaleJournal | holds (CI) |
 | `journal/P5-prefix` | as P5 with `DestroyGuard <- NoDestroyGuard` (main before #7710: destroy deletes the ledger that alone names a killed create) | NoUntrackedOrphan | **violated: #7710**, pre-fix witness |
+| `journal/P5j-prefix` | as P5 with `JournalFirst <- RecordFirst` (main before #9215: deleteState deletes the record, then sweeps the journal) | NoStaleJournal | **violated: #9215**, pre-fix witness |
 | `journal/P1w`, `P3`, `P3b` | write-ahead ledger; crashes; failing journal delete (all journal configs carry `StampSuperseded` and `LedgerGuard`, TRUE on main) | NoUntrackedOrphan, PopOnce | holds (CI) |
 | `journal/P2`, `P2d`, `P24x` | a crash / a failing delete between the success save and the journal delete; `StampSuperseded = TRUE` (#7524's fix: the success save names the segments it superseded, and `cdkd rollback` sets them aside) | NoStaleReplay (`P24x` also NoStaleJournal, PopOnce, 3 deploys) | holds (CI) |
 | `journal/P4` | same, fix on | NoStaleJournal, weakened to "every segment older than the last success is named as superseded" — a stale segment can still survive a kill, but inert | holds (CI) |
@@ -589,6 +590,10 @@ are filtered out where the generator draws the coverage sample (`FILTERS` in
 
 - `destroy-tokens-last`: a destroy settles ledger-only creates after its
   record's rows.
+- `destroy-saves-first`: a destroy flushes its incremental saves before it
+  settles ledger-only creates or ends.
+- `destroy-save-whole`: a destroy's save drops every row whose delete
+  returned; a save dropping fewer reaches a state the sample keeps.
 
 Each target that only filtered behaviors reach is written to
 `targets.unrealizable` with its rule, and the rule's reason is in
@@ -597,8 +602,10 @@ Each target that only filtered behaviors reach is written to
 journal and ledger write, and each provider call, at the model's step. So a
 save can land after the next op, and an intent can be written ahead of
 another op's create, as the real code's trailing, non-awaited
-`saveStateAfterResource` and its concurrency allow. A `DsKeep` with nothing
-live refuses the record's own delete. A deploy that fails with several
+`saveStateAfterResource` and its concurrency allow. A destroy runs under the
+same hold, its provider deletes included, so a save can land between two
+deletes. A `DsKeep` with nothing live refuses deleteState's next delete. A
+deploy that fails with several
 intents written and none created fails every one of those ops (`alsoFail`):
 the executor drains each in-flight op before it rejects.
 
@@ -609,7 +616,8 @@ the executor drains each in-flight op before it rejects.
     never starts waits for the failing one). The hold above releases each
     write and call at its model step (`scheduler` in the test), and the op
     that `Fail` picks fails. A `DsKeep` destroy is refused
-    the deletes the model did not make.
+    the deletes the model did not make. A destroy's delete of a row AWS no
+    longer holds is part of the model's `DsSave`, not an AWS call.
   - Every effect label has an anchor: the S3 write or fake AWS call it is,
     checked against the state the write left. Anchors must land in the
     model's order. A `Crash` kills the process right after the last one, and
@@ -622,8 +630,9 @@ the executor drains each in-flight op before it rejects.
     destroy that makes exactly the model's AWS calls (as a multiset), only in
     another order. The model acts on its ops in any order, while the code's
     plan fixes one. That command is replayed with its effects matched in any
-    order, and its state is still compared; any other divergence fails the
-    trace. A witness never takes it.
+    order (a destroy without its hold), and its state is still compared; any
+    other divergence fails the trace. A witness never takes it; in a
+    witness's last destroy, the fixed code's own writes go through.
   - `RbAct:absent` and `RbAct:mismatch` are the two skips (the record holds
     no copy, or another one): neither sends anything.
 - `segments-mbt.test.ts`, on the traits harness.
