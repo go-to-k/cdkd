@@ -95,7 +95,7 @@ here too.
 | `-c`, `--context <key=value>` | | Context values. Repeatable. |
 | `--lookups`, `--no-lookups` | on | With `--no-lookups`, synthesis fails when the app needs a context lookup, instead of calling AWS. |
 | `--use-cdk-bootstrap-assets` | `false` | Check a deploy that uses the CDK bootstrap asset storage. |
-| `--no-cfn-fallback` | | Do not look up a cross-stack reference in CloudFormation when cdkd has no record of it. |
+| `--no-cfn-fallback` | | Do not look up a cross-stack reference in CloudFormation when cdkd has no record of it, and check a dependency stack CloudFormation manages. |
 | `--state-bucket <bucket>` | `CDKD_STATE_BUCKET`, then `cdk.json` | The state bucket. |
 | `--state-prefix <prefix>` | `cdkd` | Key prefix for state files. |
 | `--profile <profile>` | | AWS profile. |

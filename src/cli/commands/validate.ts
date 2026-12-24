@@ -187,8 +187,11 @@ async function stacksToValidate(
       awsClients,
       stateBucket,
     });
-  } catch {
+  } catch (error) {
     // No state bucket: the deploy checks report it, and the other sections still run.
+    getLogger().debug(
+      safeMsg`Dependencies CloudFormation manages could not be told apart: ${errorText(error)}`
+    );
     return withDependencyStacks(named, allStacks);
   } finally {
     awsClients.destroy();
