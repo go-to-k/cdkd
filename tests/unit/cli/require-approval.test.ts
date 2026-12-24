@@ -71,7 +71,9 @@ describe('createApprovalPrompter', () => {
 
   it('lists the changes, then asks, refusing a non-interactive stdin with the remedy', async () => {
     mockConfirm.mockResolvedValue(false);
-    await expect(createApprovalPrompter({ yes: false })(request('S'))).resolves.toBe(false);
+    await expect(
+      createApprovalPrompter({ yes: false })({ ...request('S'), allowChangeCanHelp: true })
+    ).resolves.toBe(false);
     expect(String(stdout.mock.calls[0]![0])).toContain('  S: AWS::DynamoDB::Table Table will be orphaned');
     const [, opts] = mockConfirm.mock.calls[0]!;
     expect(opts.refusal).toContain('requires approval (--require-approval=destructive)');
@@ -81,44 +83,13 @@ describe('createApprovalPrompter', () => {
     );
   });
 
-  const nested = {
-    stackName: 'S',
-    logicalId: 'Child',
-    resourceType: 'AWS::CloudFormation::Stack',
-    impact: 'WILL_DESTROY',
-  } as const;
-  const oldCopy = { ...nested, resourceType: 'AWS::SQS::Queue', oldCopy: true } as const;
-  const table = request('S').destructiveChanges[0]!;
-  const none = { create: 0, update: 0, delete: 0 };
-  it.each([
-    ['only an old copy', { destructiveChanges: [oldCopy] }, false],
-    ['only a nested stack', { destructiveChanges: [nested] }, false],
-    ['a resource beside both', { destructiveChanges: [oldCopy, nested, table] }, true],
-    [
-      'Outputs only',
-      { level: 'any-change', counts: none, destructiveChanges: [], outputsOnly: true },
-      false,
-    ],
-    [
-      'only an old copy under any-change',
-      { level: 'any-change', counts: none, destructiveChanges: [oldCopy] },
-      false,
-    ],
-    ['Outputs that may change', { level: 'any-change', outputsMayChange: true }, false],
-    ['any change', { level: 'any-change', destructiveChanges: [] }, true],
-    ['broader permissions', { level: 'broadening', destructiveChanges: [] }, true],
-  ] as [string, Partial<DeploymentApprovalRequest>, boolean][])(
-    'names allowChange only where a rule can help: %s',
-    async (_name, part, helps) => {
-      mockConfirm.mockResolvedValue(false);
-      const asked = { ...request('S'), ...part };
-      await createApprovalPrompter({ yes: false })(asked);
-      const { refusal } = mockConfirm.mock.calls[0]![1];
-      expect(refusal.includes('allowChange')).toBe(helps);
-      if (helps) expect(refusal).toContain(`"${asked.level}=<construct path>"`);
-      expect(refusal).toContain('Re-run with --yes');
-    }
-  );
+  it('names allowChange only when a rule can help', async () => {
+    mockConfirm.mockResolvedValue(false);
+    await createApprovalPrompter({ yes: false })(request('S'));
+    const { refusal } = mockConfirm.mock.calls[0]![1];
+    expect(refusal).not.toContain('allowChange');
+    expect(refusal).toContain('Re-run with --yes');
+  });
 
   it('serializes prompts from concurrent stacks, even after one throws', async () => {
     const order: string[] = [];

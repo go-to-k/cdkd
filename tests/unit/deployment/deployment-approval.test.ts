@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import {
   approveLateReplacement,
   requireDeploymentApproval,
+  requireOldCopiesApproval,
 } from '../../../src/deployment/deployment-approval.js';
 import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-engine/options.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
@@ -73,6 +74,42 @@ describe('requireDeploymentApproval', () => {
     await expect(run('any-change', [change('Q', 'CREATE')], yes)).resolves.toBe(false);
     expect(yes).toHaveBeenCalledTimes(1);
     await expect(run('any-change', [change('Q', 'CREATE')], approve)).resolves.toBe(true);
+  });
+
+  describe('says whether an allowChange rule can help (go-to-k/cdkd#9118)', () => {
+    const SERVERLESS = 'AWS::Serverless::Application';
+    it.each([
+      ['destructive', [change('Q', 'DELETE')], true],
+      ['destructive', [change('N', 'DELETE', NESTED)], false],
+      ['destructive', [change('N', 'DELETE', SERVERLESS)], false],
+      ['destructive', [change('N', 'DELETE', NESTED), change('Q', 'DELETE')], true],
+      ['destructive', [change('N', 'DELETE', NESTED), change('Q', 'CREATE')], false],
+      ['any-change', [change('Q', 'CREATE')], true],
+      ['any-change', [change('N', 'CREATE', NESTED)], false],
+      ['any-change', [change('N', 'DELETE', NESTED), change('Q', 'UPDATE')], true],
+    ] as const)('%s, case %#', async (level, changes, helps) => {
+      await run(level, changes, approve);
+      expect(approve.mock.calls[0]![0].allowChangeCanHelp === true).toBe(helps);
+      // The real filter agrees: a rule for every type leaves fewer changes exactly when it helps.
+      const { changes: left } = new ChangeAllowance(['**::**']).filter({
+        check: level,
+        changes: changes.filter((c) => level === 'any-change' || c.changeType !== 'CREATE'),
+        records: Object.fromEntries(changes.map((c) => [c.logicalId, rec(c.resourceType)])),
+      });
+      const before = changes.filter((c) => level === 'any-change' || c.changeType !== 'CREATE');
+      expect(left.length < before.length).toBe(helps);
+    });
+
+    it('does not when only an old copy is deleted', async () => {
+      const state = { supersededResources: [{ logicalId: 'Q', state: rec() }], resources: {} };
+      await requireOldCopiesApproval({
+        options: { requireApproval: 'destructive', approveDeployment: approve },
+        stackName: 'S',
+        state: state as unknown as StackState,
+      });
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(approve.mock.calls[0]![0].allowChangeCanHelp).toBeUndefined();
+    });
   });
 
   describe('broadening (go-to-k/cdkd#4601)', () => {

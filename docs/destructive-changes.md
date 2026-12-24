@@ -44,18 +44,30 @@ first, set this once in `cdk.json`:
   next replacement or deletion.
 
 > [!IMPORTANT]
-> `--yes` and `--require-approval never` switch this off. Remove them from the
-> deploy command of a pipeline that relies on it.
+> With `--yes` or `--require-approval never`, the deploy no longer stops. Remove
+> them from the deploy command of a pipeline that relies on this. If that
+> pipeline runs outside the directory that holds `cdk.json`, pass
+> `--require-approval=destructive` itself: cdkd reads the file from the current
+> directory only.
 
 Add [`cdkd diff --fail-on=destructive`](#fail-a-ci-check-cdkd-diff-fail-on-destructive)
 to the pull-request check as well. It reads the same `allowChange` list and
 shows the change before the merge.
 
-`requireApproval` is also read by the AWS CDK CLI. `allowChange` is cdkd's own.
+The AWS CDK CLI reads `requireApproval` from the same file, and its recent
+versions read `allowChange` too, so both settings also apply to `cdk deploy`.
+Only one level applies at a time: `destructive` replaces the AWS CDK CLI's
+default, `broadening`, which asks before IAM permissions or security-group
+rules widen. To keep that check, add `cdk diff --fail-on=broadening` or
+`cdkd diff --fail-on=broadening` to the pull-request check.
 
-An allowed change can still be refused: cdkd does not replace a
+One replacement is not asked about: the one cdkd falls back to when AWS rejects
+an update during the deploy. No plan can show it. To keep the old resource
+there too, set `RemovalPolicy.RETAIN`.
+
+An allowed change can still be refused: cdkd does not delete and re-create a
 [resource that holds data](cli-deploy-safety.md#stateful-resource-guard)
-without `--force-stateful-recreation`.
+without `--force-stateful-recreation`, unless its policy is `RETAIN`.
 
 ## What counts as destructive
 
