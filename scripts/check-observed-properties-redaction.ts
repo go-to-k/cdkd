@@ -302,13 +302,6 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
   },
   {
     file: 'src/deployment/deploy-engine/observed-capture.ts',
-    fn: 'pruneMembersSiblingsStoppedWriting',
-    count: 1,
-    kind: 'stored-rewrite',
-    reason: 'the stored baseline of an event bus loses the statement of a resource the deploy removed (#9082)',
-  },
-  {
-    file: 'src/deployment/deploy-engine/observed-capture.ts',
     fn: 'drainObservedCaptures',
     count: 1,
     kind: 'post-own-write',

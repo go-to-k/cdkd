@@ -10,6 +10,7 @@ import {
 } from '@aws-sdk/client-eventbridge';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { pruneMembersSiblingsStoppedWriting } from '../../../src/deployment/deploy-engine/observed-capture.js';
+import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
 import { withoutOutsideMembers } from '../../../src/deployment/outside-members.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import {
@@ -199,6 +200,10 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
         TYPE, BUS, { ...bag(live), Policy: recorded ?? { Statement: [] } }, bag(live), { Name: BUS }, { siblings: {} }
       );
       expect(JSON.stringify(desired).includes('Deny')).toBe(recorded === undefined);
+      const beside = siblingOwnedRevertDesired(
+        TYPE, BUS, bag(policy(OWN)), bag(policy(OWN, deny)), { Name: BUS }, { siblings: ownWriter }
+      );
+      expect(beside['Policy']).toEqual(policy(OWN, deny));
       return busStatementRevertRefusal(
         { resourceType: TYPE, logicalId: 'Bus', changes },
         { state: { resources: { Bus: record(bag(recorded)) } } } as never
@@ -279,6 +284,17 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
     expect(stops({ EventBusName: BUS, StatementId: '***' })).toBe(0);
   });
 
+  it('a first snapshot records no statement of another resource', async () => {
+    const { baseline } = await baselineHoldingExpected({
+      logicalId: 'Bus',
+      record: record(bag(undefined)),
+      read: bag(policy(OWN, HAND)),
+      provider: undefined,
+      readContext: { siblings: ownWriter },
+    });
+    expect(baseline['Policy']).toEqual(policy(HAND));
+  });
+
   it('a refresh or an import records no statement of another resource', () => {
     const bus = { resourceType: TYPE, physicalId: BUS, properties: { Name: BUS } };
     const stored = (live: unknown, siblings: Siblings, extra: Bag = {}): unknown =>
@@ -286,6 +302,13 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
     expect(stored(policy(OWN, HAND), ownWriter)).toEqual(policy(HAND));
     expect(stored(policy(OWN), ownWriter)).toBeUndefined();
     expect(stored(policy(OWN, HAND), {})).toEqual(policy(OWN, HAND));
+    // Another writer that cannot be read does not keep it.
+    for (const properties of [{ EventBusName: '***' }, { EventBusName: BUS, StatementId: '***' }]) {
+      const siblings = { ...ownWriter, Q: writer(properties) };
+      expect(stored(policy(OWN, HAND), siblings)).toEqual(policy(HAND));
+      const kept = withoutOutsideMembers(record({}), bag(policy(OWN, HAND)), bag(policy(OWN, HAND)), { siblings });
+      expect(kept['Policy']).toEqual(policy(HAND));
+    }
     const declares = { properties: { Name: BUS, Policy: policy(OWN) } };
     expect(stored(policy(OWN, HAND), ownWriter, declares)).toEqual(policy(OWN, HAND));
   });

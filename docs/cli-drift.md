@@ -371,13 +371,13 @@ resource, not on the bus. Any other statement, such as one added with
 its `Sid`. `--revert` refuses a statement that has no `Sid`, or that differs from
 the one recorded under the same `Sid`, any on a bus cdkd manages through
 Cloud Control, and a `Deny` on a bus with no recorded statement: writing the whole policy could undo what
-another writer puts there. A statement that a removed resource left behind
-through `DeletionPolicy: Retain` counts as added, and is shown as AWS holds it; keep it with `--accept`.
-A statement in the bus's snapshot that AWS no longer holds is not reported.
-The policy is not compared while an `AWS::Events::EventBusPolicy` of the bus
-holds a secret reference or a redacted value, or when the bus has no
-snapshot. Once such a resource is gone or holds a plain value, a statement you
-accepted before can be reported again.
+another writer puts there. A statement that a removed resource left behind through `DeletionPolicy:
+Retain` counts as added unless the snapshot of an earlier cdkd holds it, and is
+shown as AWS holds it; keep it with `--accept`. A statement in the bus's
+snapshot that AWS no longer holds is not reported. The policy is not compared
+while an `AWS::Events::EventBusPolicy` of the bus holds a secret reference or a
+redacted value, or when the bus has no snapshot. Once such a resource is gone
+or holds a plain value, a statement you accepted before can be reported again.
 
 An `AWS::AccessAnalyzer::Analyzer` whose template lists no `ArchiveRules` is
 compared by rule name in the same way: a rule no `AWS::AccessAnalyzer::ArchiveRule`

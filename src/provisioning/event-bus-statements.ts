@@ -43,28 +43,39 @@ export function busStatementsOf(policy: unknown): unknown[] | undefined {
 }
 
 /**
- * The statement ids other resources write on a bus whose template sets no policy. `undefined`
- * where the template sets one, or where a resource's statement cannot be told from another.
+ * The statement ids other resources write on a bus whose template sets no policy, `undefined`
+ * where it sets one. `complete` is false where a statement cannot be told from another resource's.
  */
-function siblingSids(
+function writtenSids(
   { resourceType, physicalId, properties }: Bus,
   context: ReadCurrentStateContext | undefined
-): ReadonlySet<string> | undefined {
+): { sids: ReadonlySet<string>; complete: boolean } | undefined {
   if (resourceType !== BUS_TYPE || hasOwnKey(properties ?? {}, BUS_POLICY_KEY)) return undefined;
   if (context?.siblings === undefined || !physicalId) return undefined;
   const sids = new Set<string>();
+  let complete = true;
   for (const sibling of Object.values(context.siblings)) {
     if (sibling.resourceType !== STATEMENT_TYPE) continue;
-    if (!isBag(sibling.properties)) return undefined;
-    const bus = sibling.properties['EventBusName'] ?? 'default';
-    if (typeof bus !== 'string' || isRedactedRecordedValue(bus)) return undefined;
-    if (busNameOf(bus) !== busNameOf(physicalId)) continue;
-    const sid = sibling.properties['StatementId'];
-    // Every state write drops the policy of a bus beside such a resource.
-    if (typeof sid !== 'string' || holdsRedaction(sibling.properties)) return undefined;
-    sids.add(sid);
+    const written = writtenSid(sibling);
+    if (written.bus !== undefined && written.bus !== busNameOf(physicalId)) continue;
+    // Every state write drops the policy of a bus beside a resource that holds a redaction.
+    if (
+      written.bus === undefined ||
+      written.sid === undefined ||
+      holdsRedaction(sibling.properties)
+    )
+      complete = false;
+    if (written.bus !== undefined && written.sid !== undefined) sids.add(written.sid);
   }
-  return sids;
+  return { sids, complete };
+}
+
+function siblingSids(
+  bus: Bus,
+  context: ReadCurrentStateContext | undefined
+): ReadonlySet<string> | undefined {
+  const written = writtenSids(bus, context);
+  return written?.complete === true ? written.sids : undefined;
 }
 
 const isOwned = (sids: ReadonlySet<string>, statement: unknown): boolean =>
@@ -113,14 +124,6 @@ export function comparedBusPolicy(
     baseline: { ...sides.baseline, [BUS_POLICY_KEY]: { ...document, Statement: known } },
     aws: { ...sides.aws, [BUS_POLICY_KEY]: { ...document, Statement: added } },
   };
-}
-
-function withoutStatements(bag: Bag, sids: ReadonlySet<string>): Bag {
-  const statements = busStatementsOf(bag[BUS_POLICY_KEY]);
-  const kept = statements?.filter((statement) => !isOwned(sids, statement));
-  if (kept === undefined || kept.length === statements!.length) return bag;
-  if (kept.length === 0) return without(bag, BUS_POLICY_KEY);
-  return { ...bag, [BUS_POLICY_KEY]: { ...(bag[BUS_POLICY_KEY] as Bag), Statement: kept } };
 }
 
 const holds = (statements: readonly unknown[], statement: unknown): boolean =>
@@ -172,6 +175,7 @@ export function busPolicyRevertDesired(
   const live = busStatementsOf(aws[BUS_POLICY_KEY]);
   const recorded = busStatementsOf(desired[BUS_POLICY_KEY]);
   const sids = siblingSids(bus, context);
+  const ofBus = recorded?.filter((statement) => !isOwned(sids ?? new Set(), statement));
   // Left out, it is left as AWS has it.
   if (sids === undefined && !hasOwnKey(desired, BUS_POLICY_KEY)) return desired;
   const kept =
@@ -180,7 +184,7 @@ export function busPolicyRevertDesired(
       : live.filter(
           (statement) =>
             isOwned(sids, statement) ||
-            addsUnrecordedDeny({ Statement: recorded }, { Statement: [statement] }) ||
+            addsUnrecordedDeny({ Statement: ofBus }, { Statement: [statement] }) ||
             !onlyAddsRemovableStatements({ Statement: recorded }, { Statement: [statement] }) ||
             holds(recorded, statement)
         );
@@ -202,8 +206,13 @@ export function withoutSiblingBusStatements(
   read: Bag,
   context: ReadCurrentStateContext | undefined
 ): Bag {
-  const sids = siblingSids(bus, context);
-  return sids === undefined ? read : withoutStatements(read, sids);
+  const sids = writtenSids(bus, context)?.sids;
+  const statements = busStatementsOf(read[BUS_POLICY_KEY]);
+  if (sids === undefined || statements === undefined) return read;
+  const kept = statements.filter((statement) => !isOwned(sids, statement));
+  if (kept.length === statements.length) return read;
+  if (kept.length === 0) return without(read, BUS_POLICY_KEY);
+  return { ...read, [BUS_POLICY_KEY]: { ...(read[BUS_POLICY_KEY] as Bag), Statement: kept } };
 }
 
 /**
@@ -219,7 +228,8 @@ export function withoutAddedBusStatements(
   const sids = siblingSids(bus, context);
   const live = busStatementsOf(baseline[BUS_POLICY_KEY]);
   const recorded = busStatementsOf(earlier[BUS_POLICY_KEY]);
-  if (sids === undefined || live === undefined || recorded === undefined) return baseline;
+  if (live === undefined || recorded === undefined) return baseline;
+  if (sids === undefined) return withoutSiblingBusStatements(bus, baseline, context);
   const known = new Map(recorded.map((statement) => [identityOf(statement), statement]));
   const kept = live.flatMap((statement) => {
     const was = isOwned(sids, statement) ? undefined : known.get(identityOf(statement));
@@ -253,7 +263,7 @@ export function removedStatementIds(previous: unknown, desired: unknown): string
 type Records = Readonly<Record<string, WriterRecord>>;
 
 /** The bus and the statement id a resource writes, each left out where it cannot be read. */
-function writtenSid(record: WriterRecord): { bus?: string; sid?: string } {
+function writtenSid(record: Pick<WriterRecord, 'properties'>): { bus?: string; sid?: string } {
   const bus = record.properties?.['EventBusName'] ?? 'default';
   const sid = record.properties?.['StatementId'];
   return {
@@ -300,7 +310,11 @@ export function withoutStoppedBusStatements(
   stopped: ReadonlySet<string>,
   properties: Bag | undefined
 ): Bag {
-  return hasOwnKey(properties ?? {}, BUS_POLICY_KEY)
-    ? observed
-    : withoutStatements(observed, stopped);
+  const recorded = busStatementsOf(observed[BUS_POLICY_KEY]);
+  if (recorded === undefined || hasOwnKey(properties ?? {}, BUS_POLICY_KEY)) return observed;
+  const kept = recorded.filter((statement) => !isOwned(stopped, statement));
+  if (kept.length === recorded.length) return observed;
+  if (kept.length === 0) return without(observed, BUS_POLICY_KEY);
+  const document = observed[BUS_POLICY_KEY] as Bag;
+  return { ...observed, [BUS_POLICY_KEY]: { ...document, Statement: kept } };
 }
