@@ -24,10 +24,12 @@ import {
   maskedInputFingerprintsFor,
   maskedPropertyFingerprintsOf,
   maskedReferenceFingerprintsFor,
+  maskedSpelledFingerprintsFor,
   movedMaskedProperties,
   possiblyMaskedKeys,
   publicReferencesMoved,
   publicReferencesOf,
+  spelledReferencesVerdict,
   recordPassedParameterClasses,
   staleNoEchoNonProofs,
 } from '../../masked-property-fingerprints.js';
@@ -255,6 +257,7 @@ export async function resolveUpdateInputs(
   // Never re-stamp an unprovable key's fingerprint: the same evidence must be weighed again next
   // deploy.
   const staleUnprovableKeys = staleNonProofs.unprovable;
+  const unprovenSpelled = new Set<string>();
   if (fingerprints !== undefined) {
     for (const key of recordedText.keys()) {
       if (movedMasked.has(key) || !Object.hasOwn(desiredProps, key)) continue;
@@ -271,6 +274,17 @@ export async function resolveUpdateInputs(
         )
       ) {
         movedMasked.add(key);
+        continue;
+      }
+      const spelled = await spelledReferencesVerdict(currentResource, key, fingerprints);
+      // The plan decides an unrecorded one: it leaves out a key that would replace the resource.
+      if (
+        spelled === 'moved' ||
+        (spelled === 'unrecorded' && change.propertyChanges?.some((pc) => pc.path === key))
+      ) {
+        movedMasked.add(key);
+      } else if (spelled === 'unrecorded') {
+        unprovenSpelled.add(key);
       }
     }
   }
@@ -279,6 +293,14 @@ export async function resolveUpdateInputs(
     engine.secretsRun.perResourceInputFingerprints.set(
       logicalId,
       await maskedInputFingerprintsFor(keys, fingerprints)
+    );
+    const replaces = change.propertyChanges?.some((pc) => pc.requiresReplacement) === true;
+    engine.secretsRun.perResourceSpelledFingerprints.set(
+      logicalId,
+      await maskedSpelledFingerprintsFor(
+        keys.filter((key) => replaces || !unprovenSpelled.has(key)),
+        fingerprints
+      )
     );
     engine.secretsRun.perResourceReferenceFingerprints.set(
       logicalId,

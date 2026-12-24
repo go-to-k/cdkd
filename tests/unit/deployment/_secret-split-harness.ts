@@ -41,6 +41,8 @@ export interface Harness {
   sent: string[];
   live: Map<string, Record<string, unknown>>;
   saves: number;
+  /** Logical ids whose update the provider refuses. */
+  refuse: Set<string>;
 }
 
 function templateFile(template: CloudFormationTemplate): { path: string; remove: () => void } {
@@ -61,6 +63,7 @@ export function secretSplitHarness(): Harness {
       return { physicalId: `p-${created}`, attributes: {} };
     },
     update: async (id: string, physicalId: string, _t: string, properties: Record<string, unknown>) => {
+      if (h.refuse.has(id)) throw new Error('refused');
       h.sent.push(`update ${id}`);
       live.set(id, structuredClone(properties));
       return { physicalId, wasReplaced: false, attributes: {} };
@@ -112,6 +115,7 @@ export function secretSplitHarness(): Harness {
     sent: [],
     live,
     saves: 0,
+    refuse: new Set(),
     deploy: async (template, extra = {}, child) => {
       clearRecordedSecretExpressions();
       h.sent.length = 0;

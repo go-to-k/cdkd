@@ -34,6 +34,7 @@ import {
   maskedPropertyFingerprintsOf,
   movedMaskedProperties,
   publicReferencesMoved,
+  spelledReferencesVerdict,
   type MaskedInputSources,
   type PublicReferenceOf,
   type UnverifiedPassedSecret,
@@ -301,6 +302,10 @@ export async function calculateDiff(
         current: currentPropsForCompare,
       });
       const currentCompared = noEchoCompared?.current ?? currentPropsForCompare;
+      const warnUnprovable = (key: string): void =>
+        this.logger.warn(
+          safeMsg`${logicalId}: ${key} is recorded masked and reads an input cdkd keeps as written or cannot resolve here, so it cannot be proven unchanged and is treated as unchanged. No replacement is planned over it.`
+        );
       const desiredCompared = await maskUnmovedRedactionMasks(
         currentResource,
         rawDesiredProps,
@@ -308,10 +313,7 @@ export async function calculateDiff(
         noEchoCompared?.desired ?? desiredPropsForCompare,
         maskedFingerprinter,
         maskedInputs?.publicReferences,
-        (key) =>
-          this.logger.warn(
-            safeMsg`${logicalId}: ${key} is recorded masked and reads an input cdkd keeps as written or cannot resolve here, so it cannot be proven unchanged and is treated as unchanged. No replacement is planned over it.`
-          )
+        warnUnprovable
       );
       // Called only by a rule that reads it: a malformed name generation must not fail every diff.
       const identity = {
@@ -375,6 +377,7 @@ export async function calculateDiff(
         rebaselined: new Map(rebaselined),
         warn: (message) => this.logger.warn(message),
       });
+      const unrecordedSpelled = new Set<string>();
       if (maskedInputs !== undefined) {
         const recordedProps = (currentResource.properties ?? {}) as Record<string, unknown>;
         for (const key of maskedPropertyFingerprintsOf(currentResource).keys()) {
@@ -390,7 +393,15 @@ export async function calculateDiff(
             )
           ) {
             moved.push(key);
+            continue;
           }
+          const spelled = await spelledReferencesVerdict(
+            currentResource,
+            key,
+            maskedFingerprinter || undefined
+          );
+          if (spelled !== 'same') moved.push(key);
+          if (spelled === 'unrecorded') unrecordedSpelled.add(key);
         }
       }
       for (const key of moved) {
@@ -399,21 +410,27 @@ export async function calculateDiff(
         if (!Object.hasOwn(desiredCompared, key)) continue;
         const oldValue = currentCompared[key];
         const newValue = desiredCompared[key];
+        const requiresReplacement = await this.maskedEditRequiresReplacement(
+          desiredResource.Type,
+          key,
+          oldValue,
+          newValue,
+          {
+            oldProperties: currentCompared,
+            newProperties: desiredCompared,
+            ...identity,
+          }
+        );
+        // Nothing proves a move where an older cdkd wrote the record, so it must replace nothing.
+        if (requiresReplacement && unrecordedSpelled.has(key)) {
+          warnUnprovable(key);
+          continue;
+        }
         propertyChanges.push({
           path: key,
           oldValue,
           newValue,
-          requiresReplacement: await this.maskedEditRequiresReplacement(
-            desiredResource.Type,
-            key,
-            oldValue,
-            newValue,
-            {
-              oldProperties: currentCompared,
-              newProperties: desiredCompared,
-              ...identity,
-            }
-          ),
+          requiresReplacement,
           maskedExpressionChanged: true,
         });
         this.logger.debug(

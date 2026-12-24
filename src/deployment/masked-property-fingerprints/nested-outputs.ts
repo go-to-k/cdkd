@@ -7,6 +7,8 @@ import {
   INPUT_FINGERPRINT_LAYOUT,
   INPUT_FINGERPRINT_PREFIX,
   maskedPropertyFingerprint,
+  SPELLED_FINGERPRINT_LAYOUT,
+  SPELLED_FINGERPRINT_PREFIX,
   TEXT_HALF_SEPARATOR,
 } from './core.js';
 import {
@@ -383,17 +385,28 @@ export async function maskedInputFingerprint(
   return (await maskedInputWalk(templateValue, sources))?.fingerprint;
 }
 
+function spelledDigest(spelled: ReadonlyArray<[unknown, unknown]>): string | undefined {
+  if (spelled.length === 0) return undefined;
+  const pairs = [...new Set(spelled.map((pair) => canonicalJson(pair)))].sort();
+  return `${SPELLED_FINGERPRINT_PREFIX}${createHash('sha256')
+    .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, pairs }))
+    .digest('hex')}`;
+}
+
 export async function maskedInputWalk(
   templateValue: unknown,
   sources: MaskedInputSources,
   covered?: ReadonlySet<string>
-): Promise<{ fingerprint: string; form: unknown; proven: boolean } | undefined> {
+): Promise<
+  { fingerprint: string; form: unknown; proven: boolean; spelled: string | undefined } | undefined
+> {
   let part: InputForm;
+  const spelled: Array<[unknown, unknown]> = [];
   try {
-    part = await inputForm(
-      templateValue,
-      covered === undefined ? newWalk(sources) : newWalk(sources, undefined, covered)
-    );
+    part = await inputForm(templateValue, {
+      ...(covered === undefined ? newWalk(sources) : newWalk(sources, undefined, covered)),
+      spelled,
+    });
   } catch (error) {
     if (error instanceof UnknownInput) return undefined;
     throw error;
@@ -402,6 +415,7 @@ export async function maskedInputWalk(
     fingerprint: inputFingerprintOf(part.form, templateValue),
     form: part.form,
     proven: covered !== undefined && isProven(part),
+    spelled: spelledDigest(spelled),
   };
 }
 
@@ -410,7 +424,13 @@ export async function everyOtherInputConcrete(
   sources: MaskedInputSources
 ): Promise<boolean> {
   try {
-    return (await inputForm(templateValue, { ...newWalk(sources), tokensConcrete: true })).concrete;
+    return (
+      await inputForm(templateValue, {
+        ...newWalk(sources),
+        tokensConcrete: true,
+        spelledConcrete: true,
+      })
+    ).concrete;
   } catch {
     return false;
   }

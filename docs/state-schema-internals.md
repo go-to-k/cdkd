@@ -2292,6 +2292,20 @@ CloudFormation does.
   record without the entry or with one bound to another input or text
   fingerprint, plans the property as changed; once stamped it settles on the
   text and input comparison.
+- `maskedPropertySpelledFingerprints` (`spelled-sha256:`, then after a `+` the
+  property's input fingerprint) covers the inputs that fingerprint keeps as
+  written because their value holds a `{{resolve:...}}` reference: a
+  parameter, a `Mappings` entry, or a cross-stack value recorded as a
+  reference. It hashes each such input's template node with that TEXT, so a
+  parameter pointed at another secret is sent. The text is hashed, never
+  stored. A resolved secret, a `NoEcho` parameter, a value a parent passed to
+  a nested stack and a condition's verdict never enter it, so a flip of a
+  condition over a reference is still not sent. A record without the entry (an
+  older cdkd wrote it, or rewrote the input fingerprint) does not say which
+  secret was sent: the property is sent once and the entry recorded. A
+  property whose change would replace the resource is then left as it is, with
+  a warning and no entry, until something else proves the change. An older cdkd
+  ignores the field.
 
 Secrets stay in their template form and never reach the hash, decided by
 where an input comes from, never by comparing its value with a secret it did
@@ -2885,6 +2899,7 @@ interface ResourceState {
   maskedPropertyFingerprints?: Record<string, string> // optional, no bump: per property `properties` holds as `***` or as a `{{resolve:...}}` reference, a hash of its template text (issue #4451)
   maskedPropertyInputFingerprints?: Record<string, string> // optional, no bump: per such property, a hash of its template value with its non-secret inputs resolved, bound to the text hash (issue #4543)
   maskedPropertyReferenceFingerprints?: Record<string, string> // optional, no bump: per such property spelling (or assembling) a plain `ssm` reference, a hash of each with its public value, bound to the input fingerprint or else the text hash (issue #7050)
+  maskedPropertySpelledFingerprints?: Record<string, string> // optional, no bump: per such property, a hash of the reference text each input kept as written stands for, bound to the input fingerprint (issue #9182)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string; macs?: Record<string, string> }>> // v17+, written only with a MAC: per property reading a NoEcho parameter, per parameter, a KMS HMAC of the value last sent (issue #6146); `cdkd:inputs` binds it to the input fingerprint it was sent with (no bump, issue #6209); `cdkd:passed` holds the MACs of passed-secret nested-child parameters a masked key reads (issue #7050; an entry holding only it still writes v17)
   secretNamedAttributes?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes holding a child resource's name taken from a secret; keys only, read only to mask log lines (issue #3869)
   nameGeneration?: number                      // v13+, id stacks only: the generation its generated name was derived at; absent = 0

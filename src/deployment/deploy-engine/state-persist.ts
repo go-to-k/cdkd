@@ -219,7 +219,8 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
             secrets,
             this.secretsRun.fingerprintNoEchoValues,
             this.secretsRun.perResourceInputFingerprints.get(logicalId),
-            this.secretsRun.perResourceReferenceFingerprints.get(logicalId)
+            this.secretsRun.perResourceReferenceFingerprints.get(logicalId),
+            this.secretsRun.perResourceSpelledFingerprints.get(logicalId)
           ),
           record.properties,
           templateProps,
@@ -299,7 +300,8 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       sameResource ? this.secretsRun.perResourceInputFingerprints.get(entry.logicalId) : undefined,
       sameResource
         ? this.secretsRun.perResourceReferenceFingerprints.get(entry.logicalId)
-        : undefined
+        : undefined,
+      sameResource ? this.secretsRun.perResourceSpelledFingerprints.get(entry.logicalId) : undefined
     );
   };
   const orphans = orphanEntries?.map((entry) => ({ ...entry, state: scrubDroppedRecord(entry) }));

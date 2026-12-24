@@ -38,6 +38,8 @@ SECRET_ID=""
 PARAM_NAME=""
 SPLIT_PARAM_NAME=""
 PIECE_PARAM_NAME=""
+POINTED_PARAM_NAME=""
+POINTED_SECRET="cdkd-secret-substring-literal-pointed"
 RULE_NAME=""
 MACHINE_ARN=""
 
@@ -58,7 +60,9 @@ cleanup() {
     aws secretsmanager delete-secret --secret-id "${SECRET_ID}" \
       --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
   fi
-  for name in "${PARAM_NAME}" "${SPLIT_PARAM_NAME}" "${PIECE_PARAM_NAME}"; do
+  aws secretsmanager delete-secret --secret-id "${POINTED_SECRET}" \
+    --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
+  for name in "${PARAM_NAME}" "${SPLIT_PARAM_NAME}" "${PIECE_PARAM_NAME}" "${POINTED_PARAM_NAME}"; do
     if [ -n "${name}" ]; then
       aws ssm delete-parameter --name "${name}" --region "${REGION}" >/dev/null 2>&1 || true
     fi
@@ -116,6 +120,11 @@ param_field() { # usage: param_field <jq path under the Param record>
   local state
   state="$(state_json)" || return 1
   printf '%s' "${state}" | jq -r ".resources.Param${1} // \"\""
+}
+param_field_of() { # usage: param_field_of <logical id> <jq path under it>
+  local state
+  state="$(state_json)" || return 1
+  jq -r ".resources.${1}${2} // \"\"" <<<"${state}"
 }
 seed_mangled() {
   local state token seeded
@@ -200,7 +209,7 @@ assert_password_absent() { # usage: assert_password_absent "<phase>"
 assert_pieces_masked() { # usage: assert_pieces_masked "<phase>"
   local id state obs
   state="$(state_json)" || { echo "FAIL: $1 could not read state.json" >&2; exit 1; }
-  for id in SplitParam PieceParam; do
+  for id in SplitParam PieceParam PointedParam; do
     assert_eq "$1 ${id} properties.Value" "***" "$(jq -r ".resources.${id}.properties.Value // \"\"" <<<"${state}")"
     obs="$(jq -r ".resources.${id}.observedProperties.Value // \"\"" <<<"${state}")"
     if [ -n "${obs}" ]; then
@@ -224,6 +233,19 @@ set_retries_of_two() { # usage: set_retries_of_two <n>; the target's input holds
   targets="$(jq -c --argjson n "$1" '[.Targets[] | select(.Id == "two") | .RetryPolicy.MaximumRetryAttempts = $n]' <<<"${targets}")" || return 1
   aws events put-targets --rule "${RULE_NAME}" --region "${REGION}" --targets "${targets}" >/dev/null
 }
+assert_pointed_live() { # usage: assert_pointed_live "<phase>" <key>; never prints a value
+  local first second live
+  first="$(aws secretsmanager get-secret-value --secret-id "${POINTED_SECRET}" --region "${REGION}" --query SecretString --output text | jq -r --arg k "$2" '.[$k] // ""')" || return 1
+  second="$(aws secretsmanager get-secret-value --secret-id "${SECRET_ID}" --region "${REGION}" --query SecretString --output text | jq -r '.password // ""')" || return 1
+  live="$(ssm_live "${POINTED_PARAM_NAME}" Value)" || return 1
+  if [ -z "${first}" ] || [ -z "${second}" ] || [ "${live}" != "${first}/${second}" ]; then
+    echo "FAIL: $1 the live PointedParam does not hold the secret its parameter points at (key $2)" >&2
+    exit 1
+  fi
+}
+deploy_quiet() {
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+}
 ssm_live() { # usage: ssm_live <name> <Value|Version>; the value is never printed by a caller
   aws ssm get-parameter --name "$1" --region "${REGION}" --query "Parameter.$2" --output text
 }
@@ -239,7 +261,7 @@ echo "==> Phase 1: deploy"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 # The L2 secret's logical id carries a CDK hash suffix, so select it by resource type.
-SECRET_ID="$(printf '%s' "$(state_json)" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::SecretsManager::Secret") | .value.physicalId] | if length == 1 then .[0] else "" end')"
+SECRET_ID="$(printf '%s' "$(state_json)" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::SecretsManager::Secret" and (.key | startswith("DbSecret"))) | .value.physicalId] | if length == 1 then .[0] else "" end')"
 PARAM_NAME="$(printf '%s' "$(state_json)" | jq -r '.resources.Param.physicalId // ""')"
 assert_nonempty "Phase 1 DbSecret physicalId" "${SECRET_ID}"
 assert_nonempty "Phase 1 Param physicalId" "${PARAM_NAME}"
@@ -268,6 +290,8 @@ SPLIT_PARAM_NAME="$(jq -r '.resources.SplitParam.physicalId // ""' <<<"$(state_j
 PIECE_PARAM_NAME="$(jq -r '.resources.PieceParam.physicalId // ""' <<<"$(state_json)")"
 assert_nonempty "Phase 1 SplitParam physicalId" "${SPLIT_PARAM_NAME}"
 assert_nonempty "Phase 1 PieceParam physicalId" "${PIECE_PARAM_NAME}"
+POINTED_PARAM_NAME="$(jq -r '.resources.PointedParam.physicalId // ""' <<<"$(state_json)")"
+assert_nonempty "Phase 1 PointedParam physicalId" "${POINTED_PARAM_NAME}"
 assert_pieces_masked "Phase 1 (issue #7844)"
 RULE_NAME="$(jq -r '.resources.PieceRule.physicalId // ""' <<<"$(state_json)")"
 RULE_NAME="${RULE_NAME##*/}"
@@ -394,6 +418,37 @@ assert_targets_partly_masked "Phase 4d"
 assert_password_absent "Phase 4d"
 echo "    the edited retry limit was reported, the piece was not, and --revert sent no mask"
 
+echo "==> Phase 4e: a parameter pointed at another secret, beside a second one, is sent (issue #9182)"
+assert_pointed_live "Phase 4e (before)" first
+POINTED_VERSION="$(ssm_live "${POINTED_PARAM_NAME}" Version)"
+export POINTED_KEY=second
+POINTED_DIFF="$(diff_out)" || { echo "FAIL: Phase 4e cdkd diff exited non-zero" >&2; exit 1; }
+if ! grep -q "PointedParam" <<<"${POINTED_DIFF}"; then
+  printf '%s\n' "${POINTED_DIFF}" >&2
+  echo "FAIL: Phase 4e cdkd diff does not show PointedParam" >&2
+  exit 1
+fi
+deploy_quiet
+assert_pointed_live "Phase 4e (after)" second
+assert_eq "Phase 4e PointedParam live Version (sent once)" "$((POINTED_VERSION + 1))" "$(ssm_live "${POINTED_PARAM_NAME}" Version)"
+assert_pieces_masked "Phase 4e"
+assert_password_absent "Phase 4e"
+assert_diff_clean "Phase 4e"
+deploy_quiet
+assert_eq "Phase 4e PointedParam live Version (unchanged deploy)" "$((POINTED_VERSION + 1))" "$(ssm_live "${POINTED_PARAM_NAME}" Version)"
+
+# A record an older cdkd wrote: sent once, never replaced, then settled.
+POINTED_STATE="$(state_json | jq 'del(.resources.PointedParam.maskedPropertySpelledFingerprints)')"
+assert_eq "Phase 4e the entry was there to remove" "1" \
+  "$(state_json | jq '.resources.PointedParam.maskedPropertySpelledFingerprints // {} | length')"
+printf '%s\n' "${POINTED_STATE}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
+deploy_quiet
+assert_eq "Phase 4e PointedParam live Version (older record, sent once)" "$((POINTED_VERSION + 2))" "$(ssm_live "${POINTED_PARAM_NAME}" Version)"
+assert_eq "Phase 4e PointedParam physicalId (older record)" "${POINTED_PARAM_NAME}" "$(param_field_of PointedParam .physicalId)"
+assert_diff_clean "Phase 4e (older record)"
+assert_pointed_live "Phase 4e (older record)" second
+echo "    the retargeted parameter was shown and sent once; an older record was sent once and settled"
+
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -415,6 +470,9 @@ if [ "${DELETED_DATE}" != "GONE" ]; then
   aws secretsmanager delete-secret --secret-id "${SECRET_ID}" --force-delete-without-recovery --region "${REGION}" >/dev/null
   assert_gone "secret ${SECRET_ID} still exists after force delete" aws secretsmanager describe-secret --secret-id "${SECRET_ID}" --region "${REGION}"
 fi
+aws secretsmanager delete-secret --secret-id "${POINTED_SECRET}" --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
+assert_gone "secret ${POINTED_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${POINTED_SECRET}" --region "${REGION}"
+assert_gone "SSM parameter ${POINTED_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${POINTED_PARAM_NAME}" --region "${REGION}"
 assert_gone "SSM parameter ${PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}"
 assert_gone "SSM parameter ${SPLIT_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${SPLIT_PARAM_NAME}" --region "${REGION}"
 assert_gone "SSM parameter ${PIECE_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PIECE_PARAM_NAME}" --region "${REGION}"

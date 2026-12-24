@@ -54,6 +54,10 @@ export {
 } from './masked-property-fingerprints/stale-noecho-cover.js';
 export type { StaleLeafInputsVerdict } from './masked-property-fingerprints/stale-noecho-cover.js';
 export {
+  maskedSpelledFingerprintsFor,
+  spelledReferencesVerdict,
+} from './masked-property-fingerprints/spelled-references.js';
+export {
   maskedPropertyReferenceFingerprintsOf,
   maskedReferenceFingerprintsFor,
   publicReferenceFingerprint,

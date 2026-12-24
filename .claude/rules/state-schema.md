@@ -75,6 +75,7 @@ interface ResourceState {
   constructPath?: string; // no bump: display only; `redactStateForPersist` stamps it (#4607)
   maskedPropertyFingerprints?: Record<string, string>; // no bump: per property held as `***` or a reference, sha256 of template text (#4451)
   maskedPropertyInputFingerprints?: Record<string, string>; // no bump: non-secret inputs resolved, bound to that hash (#4543)
+  maskedPropertySpelledFingerprints?: Record<string, string>; // no bump: reference TEXT of inputs kept as written, never a value, bound to the input hash (#9182)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string }>>; // v17+: key -> param -> KMS HMAC; `cdkd:inputs` (no bump, #6209)
   nameGeneration?: number; // v13+: absent = 0
   nameGenerationHigh?: number; // v13+: set by a rollback

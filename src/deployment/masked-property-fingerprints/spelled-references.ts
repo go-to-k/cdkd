@@ -1,0 +1,65 @@
+/**
+ * A kept input stands in the input fingerprint as its template node, so pointing it at another
+ * secret moves only the text hashed here.
+ */
+import { boundSpelledFingerprints, SPELLED_FINGERPRINT_PREFIX } from './core.js';
+import { isPlainObject } from './input-walk.js';
+import {
+  type BindingFingerprinter,
+  type InputFingerprinter,
+  maskedPropertyInputFingerprintsOf,
+} from './records.js';
+
+/** `'unrecorded'`: an older cdkd wrote the record, so nothing tells which secret it was sent with. */
+export type SpelledVerdict = 'same' | 'moved' | 'unrecorded';
+
+async function entryOf(
+  key: string,
+  fingerprinter: InputFingerprinter | undefined
+): Promise<string | undefined> {
+  const spelled = (fingerprinter as Partial<BindingFingerprinter> | undefined)?.spelled;
+  if (fingerprinter === undefined || spelled === undefined) return undefined;
+  try {
+    const digest = await spelled(key);
+    const input = digest === undefined ? undefined : await fingerprinter(key);
+    return input === undefined ? undefined : `${digest}+${input}`;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function maskedSpelledFingerprintsFor(
+  keys: readonly string[],
+  fingerprinter: InputFingerprinter
+): Promise<Record<string, string>> {
+  const entries: Array<[string, string]> = [];
+  for (const key of keys) {
+    const entry = await entryOf(key, fingerprinter);
+    if (entry !== undefined) entries.push([key, entry]);
+  }
+  return Object.fromEntries(entries) as Record<string, string>;
+}
+
+function maskedPropertySpelledFingerprintsOf(record: unknown): ReadonlyMap<string, string> {
+  const field = (record as { maskedPropertySpelledFingerprints?: unknown } | undefined)
+    ?.maskedPropertySpelledFingerprints;
+  if (!isPlainObject(field)) return new Map();
+  return new Map(
+    Object.entries(boundSpelledFingerprints(maskedPropertyInputFingerprintsOf(record), field) ?? {})
+  );
+}
+
+/** For a key whose text and input fingerprints are already known not to have moved. */
+export async function spelledReferencesVerdict(
+  record: unknown,
+  key: string,
+  fingerprinter: InputFingerprinter | undefined
+): Promise<SpelledVerdict> {
+  const now = await entryOf(key, fingerprinter);
+  if (now === undefined) return 'same';
+  const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
+  if (recorded === undefined) return 'unrecorded';
+  const digest = (entry: string): string =>
+    entry.slice(SPELLED_FINGERPRINT_PREFIX.length).split('+')[0]!;
+  return digest(recorded) === digest(now) ? 'same' : 'moved';
+}

@@ -14,7 +14,8 @@ import {
 
 export type ParameterInput =
   | { kind: 'value'; value: unknown }
-  | { kind: 'secret' }
+  /** `spelled`: the text of a public parameter that holds a reference; absent for any secret value. */
+  | { kind: 'secret'; spelled?: unknown }
   | { kind: 'unknown' };
 
 export interface MaskedInputSources {
@@ -71,7 +72,13 @@ export function carriesSecretValue(
   // cdkd writes the mask only as a whole leaf; `***` inside a cron or glob value is ordinary text.
   if (holdsMaskLeaf(value)) return true;
   const text = canonicalJson(value);
-  if (mentionsDynamicReference(text)) return true;
+  return mentionsDynamicReference(text) || holdsNeedle(text, corpora);
+}
+
+function holdsNeedle(
+  text: string,
+  corpora: ReadonlyArray<RecordedSecretValues | undefined>
+): boolean {
   for (const corpus of corpora) {
     if (corpus === undefined) continue;
     for (const needle of printingCorpusOf(corpus).keys()) {
@@ -80,6 +87,10 @@ export function carriesSecretValue(
     }
   }
   return false;
+}
+
+function spellsReference(value: unknown): boolean {
+  return !holdsMaskLeaf(value) && mentionsDynamicReference(canonicalJson(value));
 }
 
 /**
@@ -118,7 +129,15 @@ export function parameterInputsFor(args: {
       }
     }
     if (secret) {
-      inputs.set(name, { kind: 'secret' });
+      const passed =
+        args.nestedChild === true &&
+        (args.supplied === undefined || Object.hasOwn(args.supplied, name));
+      inputs.set(
+        name,
+        !noEcho && !passed && spellsReference(value)
+          ? { kind: 'secret', spelled: value }
+          : { kind: 'secret' }
+      );
     } else {
       inputs.set(name, { kind: 'value', value });
       bound[name] = value;
@@ -158,6 +177,10 @@ export type Taint = 'clean' | 'tainted' | 'unknown';
 export interface Walk {
   /** Never set for a fingerprint. */
   tokensConcrete?: true;
+  /** Collects each kept input whose text holds a reference: `[template node, that text]`. */
+  spelled?: Array<[unknown, unknown]>;
+  /** Counts such an input as concrete, for a caller that compares the collected texts. */
+  spelledConcrete?: true;
   sources: MaskedInputSources;
   resources: Record<string, unknown>;
   parameters: Record<string, unknown>;
@@ -382,7 +405,17 @@ export function mapReadClass(
   return carriesSecretValue(map, []) ? 'secret' : 'clean';
 }
 
-export async function resolvedInput(node: unknown, walk: Walk): Promise<InputForm> {
+function keptSpelled(node: unknown, text: unknown, walk: Walk): InputForm {
+  walk.spelled?.push([node, text]);
+  return { form: node, concrete: walk.spelledConcrete === true };
+}
+
+export async function resolvedInput(
+  node: unknown,
+  walk: Walk,
+  /** The value is recorded or template text, never an attribute the save may redact. */
+  isLookup = false
+): Promise<InputForm> {
   let resolved: { value: unknown; secrets?: RecordedSecretValues; keepAsWritten?: boolean };
   try {
     resolved = await walk.sources.resolve(node);
@@ -390,6 +423,14 @@ export async function resolvedInput(node: unknown, walk: Walk): Promise<InputFor
     throw new UnknownInput();
   }
   if (resolved.keepAsWritten === true || carriesSecretValue(resolved.value, [resolved.secrets])) {
+    if (
+      isLookup &&
+      resolved.keepAsWritten !== true &&
+      spellsReference(resolved.value) &&
+      !holdsNeedle(canonicalJson(resolved.value), [resolved.secrets])
+    ) {
+      return keptSpelled(node, resolved.value, walk);
+    }
     return { form: node, concrete: false };
   }
   return { form: resolved.value, concrete: true };
@@ -408,6 +449,7 @@ async function nameInput(name: string, node: unknown, walk: Walk): Promise<Input
     const input = walk.sources.parameterInput(name);
     if (input.kind === 'unknown') throw new UnknownInput();
     if (input.kind === 'secret') {
+      if (input.spelled !== undefined) return keptSpelled(node, input.spelled, walk);
       return walk.covered?.has(name) === true
         ? { form: node, concrete: false, proven: true }
         : { form: node, concrete: false };
@@ -546,7 +588,7 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
     case 'Fn::GetAZs': {
       const args = await inputForm(operand, walk);
       if (!args.concrete) return { form: { [key]: args.form }, concrete: false };
-      const resolved = await resolvedInput(value, walk);
+      const resolved = await resolvedInput(value, walk, true);
       return resolved.concrete ? resolved : { form: { [key]: args.form }, concrete: false };
     }
     default: {

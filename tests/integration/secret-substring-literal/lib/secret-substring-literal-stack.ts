@@ -42,6 +42,28 @@ export class SecretSubstringLiteralStack extends cdk.Stack {
       value: cdk.Fn.select(7, pieces),
     });
 
+    // A parameter's default cannot read a generated name, so this secret has a fixed one.
+    const pointedSecret = new secretsmanager.Secret(this, 'PointedSecret', {
+      secretName: 'cdkd-secret-substring-literal-pointed',
+      generateSecretString: {
+        secretStringTemplate: JSON.stringify({ first: 'pointed-at-first' }),
+        generateStringKey: 'second',
+        excludePunctuation: true,
+      },
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    const pointed = new cdk.CfnParameter(this, 'Pointed', {
+      default: `{{resolve:secretsmanager:cdkd-secret-substring-literal-pointed:SecretString:${process.env['POINTED_KEY'] ?? 'first'}}}`,
+    });
+    const pointedParam = new ssm.CfnParameter(this, 'PointedParam', {
+      type: 'String',
+      value: cdk.Fn.join('/', [
+        pointed.valueAsString,
+        secret.secretValueFromJson('password').unsafeUnwrap(),
+      ]),
+    });
+    pointedParam.node.addDependency(pointedSecret);
+
     const queue = new sqs.CfnQueue(this, 'TargetQueue');
     new events.CfnRule(this, 'PieceRule', {
       state: 'DISABLED',
