@@ -33,15 +33,18 @@ export async function commandExportIndex(input: {
     statePrefix: prefix,
     probe: stateBackend,
     createStore,
-    warnFailed: (stackName, region, error) =>
+    warnFailed: (stackName, region, error) => {
       logger.warn(
-        safeMsg`Could not list the exports index files (${describeAwsFailure(error).summary}). ` +
-          indexRemovalFailedWarning(stackName, region, {
-            profile,
-            stateBucket: bucket,
-            statePrefix: prefix,
-          })
-      ),
+        safeMsg`Could not list the exports index files (${describeAwsFailure(error).summary}).`
+      );
+      logger.warn(
+        indexRemovalFailedWarning(stackName, region, {
+          profile,
+          stateBucket: bucket,
+          statePrefix: prefix,
+        })
+      );
+    },
   });
 }
 

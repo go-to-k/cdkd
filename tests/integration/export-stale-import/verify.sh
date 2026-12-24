@@ -18,6 +18,14 @@ gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   fi
   return 0
 }
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
 assert_gone_eventually() { # usage: assert_gone_eventually "<leak description>" aws <service> <read-verb> [args...]
   local desc="$1"
   shift
@@ -67,7 +75,8 @@ cleanup() {
   echo "==> Cleanup: consumer, producers in both engines, topics, parameters, state"
   set +e
   for stack in "${CONSUMER}" "${OTHER}" "${EXPORTED}" "${ORPHANED}"; do
-    node "${LOCAL_DIST}" state destroy "${stack}" "${STATE_ARGS[@]}" --yes >/dev/null 2>&1
+    node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET}" \
+      --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes >/dev/null 2>&1
   done
   for stack in "${EXPORTED}" "${ORPHANED}"; do
     aws cloudformation delete-stack --stack-name "${stack}" --region "${REGION}" >/dev/null 2>&1
@@ -91,7 +100,7 @@ index_exports() { # the export names in the index, sorted, on one line
 }
 assert_index() { # usage: assert_index "<when>" "<sorted export names>"
   local got
-  got="$(index_exports)"
+  got="$(index_exports)" || return 1
   if [ "${got}" != "$2" ]; then
     echo "FAIL: exports index $1 holds '${got}' (want '$2')" >&2
     exit 1
@@ -101,7 +110,7 @@ assert_index() { # usage: assert_index "<when>" "<sorted export names>"
 assert_param() { # usage: assert_param <exported|orphaned|other> <v1|v2>
   local got want
   want="$(topic_arn "$1" "$2")"
-  got="$(aws ssm get-parameter --name "${PARAM_PREFIX}/$1" --region "${REGION}" --query Parameter.Value --output text)"
+  got="$(aws ssm get-parameter --name "${PARAM_PREFIX}/$1" --region "${REGION}" --query Parameter.Value --output text)" || return 1
   if [ "${got}" != "${want}" ]; then
     echo "FAIL: the consumer's '$1' parameter is '${got}' (want '${want}')" >&2
     exit 1
@@ -111,7 +120,7 @@ assert_param() { # usage: assert_param <exported|orphaned|other> <v1|v2>
 assert_cfn_export() { # usage: assert_cfn_export <export name> <exported|orphaned>
   local got want
   want="$(topic_arn "$2" v2)"
-  got="$(aws cloudformation list-exports --region "${REGION}" --query "Exports[?Name=='$1'].Value | [0]" --output text)"
+  got="$(aws cloudformation list-exports --region "${REGION}" --query "Exports[?Name=='$1'].Value | [0]" --output text)" || return 1
   if [ "${got}" != "${want}" ]; then
     echo "FAIL: CloudFormation export $1 is '${got}' (want '${want}')" >&2
     exit 1
