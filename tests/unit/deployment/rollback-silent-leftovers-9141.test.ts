@@ -324,3 +324,16 @@ describe('no warning where AWS holds the earlier value again (#9141)', () => {
     expect(providers.sdk.readCurrentState.mock.calls.length).toBeLessThanOrEqual(6);
   });
 });
+
+it("sends no second update through a route that spells the earlier value otherwise (#9141)", async () => {
+  const { update } = await rollBack({
+    arm: 'completed',
+    route: ROUTES[2],
+    before: { ...KEEP, Mode: 'old' },
+    forward: { Mode: 'new' },
+    after: { ...KEEP, Mode: 'new' },
+    putBack: { ...KEEP, Mode: 'old' },
+  });
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(warnings()).toContain('Mode');
+});

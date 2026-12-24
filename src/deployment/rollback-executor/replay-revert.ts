@@ -448,6 +448,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   const readbackKept: string[] = [];
   const viaCloudControl = revertVia !== 'sdk';
   const earlier = await earlierValuesOfRefusedRemovals({
+    provider,
+    logicalId: op.logicalId,
     resourceType: op.resourceType,
     restored: previousState,
     current,
@@ -611,7 +613,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       )
     );
   const reverted = await sendEarlierOrKeep({
-    ...{ logicalId: op.logicalId, earlier, desired: resolvedProps, record: restored },
+    ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },
+    ...{ desired: resolvedProps, record: restored },
     ...{ isInterrupted, mask, logger },
     send: sendRevert,
     keep: (record) =>

@@ -19,7 +19,9 @@ live, and some reset one instead.
 | SNS topic, Secrets Manager secret | an unset attribute that reads back as its default | put back, and not named |
 
 The same failure runs twice: with the automatic rollback, and with
-`--no-rollback` followed by `cdkd rollback --revert-failed`.
+`--no-rollback` followed by `cdkd rollback --revert-failed`. A third failure is
+the network interface's own update, which Cloud Control accepts and EC2 refuses:
+its rollback sends the earlier `SourceDestCheck` as well.
 
 ```bash
 STATE_BUCKET=<your state bucket> ./verify.sh

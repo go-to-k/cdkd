@@ -24,25 +24,37 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import type { RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
+import { markRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { getLogger } from '../../../src/utils/logger.js';
 
 const STACK = 'hint-test';
 const QUEUE = 'AWS::SQS::Queue';
 
-async function failingDeploy(): Promise<string> {
+/** `B` is the operation that fails. */
+async function failingDeploy(
+  failing: 'CREATE' | 'UPDATE' = 'CREATE',
+  refusal: Error = new Error('failed: B')
+): Promise<string> {
+  const propertiesOf = (logicalId: string) =>
+    logicalId === 'B' && failing === 'UPDATE' ? { DelaySeconds: 2 } : {};
   const change = (logicalId: string) => ({
     logicalId,
-    changeType: 'CREATE',
+    changeType: logicalId === 'B' ? failing : 'CREATE',
     resourceType: QUEUE,
-    desiredProperties: {},
-    propertyChanges: [],
+    desiredProperties: propertiesOf(logicalId),
+    propertyChanges:
+      logicalId === 'B' && failing === 'UPDATE'
+        ? [{ path: 'DelaySeconds', oldValue: 1, newValue: 2, requiresReplacement: false }]
+        : [],
   });
   const provider = {
     create: vi.fn(async (logicalId: string) => {
-      if (logicalId === 'B') throw new Error('create failed: B');
+      if (logicalId === 'B') throw refusal;
       return { physicalId: `phys-${logicalId}`, attributes: {} };
     }),
-    update: vi.fn(),
+    update: vi.fn(async () => {
+      throw refusal;
+    }),
     delete: vi.fn(),
   };
   const done = async (): Promise<undefined> => undefined;
@@ -50,7 +62,18 @@ async function failingDeploy(): Promise<string> {
     version: 8,
     stackName: STACK,
     region: 'us-east-1',
-    resources: {},
+    resources:
+      failing === 'CREATE'
+        ? {}
+        : {
+            B: {
+              physicalId: 'phys-B',
+              resourceType: QUEUE,
+              properties: { DelaySeconds: 1 },
+              attributes: {},
+              dependencies: [],
+            },
+          },
     outputs: {},
     lastModified: 0,
   };
@@ -99,7 +122,7 @@ async function failingDeploy(): Promise<string> {
   );
   await expect(
     engine.deploy(STACK, {
-      Resources: { A: { Type: QUEUE, Properties: {} }, B: { Type: QUEUE, Properties: {} } },
+      Resources: { A: { Type: QUEUE, Properties: {} }, B: { Type: QUEUE, Properties: propertiesOf('B') } },
     })
   ).rejects.toThrow();
   return vi.mocked(getLogger().warn).mock.calls.flat().join('\n');
@@ -126,6 +149,26 @@ describe.each([true, false])('interrupted: %s', (interrupted) => {
     expect(warned.includes('interrupted before it reverted every operation')).toBe(interrupted);
     expect(warned.includes(`finish the rollback with: cdkd rollback ${STACK}`)).toBe(interrupted);
   });
+});
+
+it.each([
+  ['a failed update', 'UPDATE', new Error('failed: B'), true],
+  ['an update refused before it applied', 'UPDATE', markRefusedBeforeApplying(new Error('no')), false],
+  ['a create that made nothing', 'CREATE', new Error('failed: B'), false],
+] as const)('the command reverts what is left: %s', async (_name, failing, refusal, flag) => {
+  replay.mockResolvedValue({
+    failures: 0,
+    skipped: 0,
+    warnings: 0,
+    interrupted: true,
+    orphaned: [],
+    rolledBackCreates: [],
+  });
+  const line = (await failingDeploy(failing, refusal))
+    .split('\n')
+    .find((said) => said.includes('finish the rollback with:'));
+  expect(line).toContain(`cdkd rollback ${STACK}`);
+  expect(line?.includes('--revert-failed')).toBe(flag);
 });
 
 it.each([true, false])('the summary line of a replay (interrupted: %s)', async (stopped) => {

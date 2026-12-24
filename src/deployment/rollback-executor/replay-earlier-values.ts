@@ -2,8 +2,10 @@
  * A removal AWS refuses can still be undone by sending the value AWS held before the failed deploy.
  * The restored record never declares it: the template did not.
  */
-import type { ResourceUpdateResult } from '../../types/resource.js';
+import type { ResourceProvider, ResourceUpdateResult } from '../../types/resource.js';
+import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
+import { movedIdentifierOf } from '../../provisioning/cloud-control/moved-identifier.js';
 import { getCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
 import { isCapturedEmpty } from '../../provisioning/cc-unset-at-capture.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../provisioning/read-only-snapshot.generated.js';
@@ -17,8 +19,16 @@ import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { ownValue } from '../../utils/own-keys.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
-import { sendableLeftovers } from './forward-leftovers.js';
+import { withGuardReadRetry } from '../guard-read-retry.js';
+import { MAX_CAUSE_CHAIN_DEPTH, isThrottlingError } from '../retryable-errors/marks.js';
+import {
+  isAmbiguousCcHandlerErrorCode,
+  isAmbiguousSocketError,
+  isTransientServerError,
+} from '../retryable-errors/transient.js';
+import { holdSame, sendableLeftovers } from './forward-leftovers.js';
 import { classifyCcRemovals } from './replay-cc-removal-keep.js';
+import { isUnsettledUpdateFailure } from './replay-retry.js';
 
 type Bag = Record<string, unknown>;
 
@@ -28,8 +38,13 @@ const heldBy = (bag: Bag | undefined, key: string): unknown =>
 const plain = (value: unknown): string =>
   typeof value === 'object' && value !== null ? keyOrderFreeJson(value) : String(value);
 
-/** What AWS held at each property whose removal it refuses, where the snapshot can prove it. */
+/**
+ * What AWS held at each property whose removal it refuses, where the snapshot can prove it and AWS
+ * still holds what the failed deploy sent: any other value is a later change.
+ */
 export async function earlierValuesOfRefusedRemovals(input: {
+  provider: Pick<ResourceProvider, 'readCurrentState'>;
+  logicalId: string;
   resourceType: string;
   restored: ResourceState;
   current: ResourceState;
@@ -47,7 +62,7 @@ export async function earlierValuesOfRefusedRemovals(input: {
   ) {
     return new Map();
   }
-  const { keep, secret, readbackOmitted } = classifyCcRemovals(
+  const { keep, secret } = classifyCcRemovals(
     resourceType,
     restored.properties,
     removedFrom,
@@ -60,17 +75,16 @@ export async function earlierValuesOfRefusedRemovals(input: {
     ...(READ_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []),
     ...getSettledWriteOnlyPropertyPaths(resourceType),
   ];
-  const marked = [
-    restored.noEchoLeaves,
-    restored.derivedSecretLeaves,
-    restored.observedMaskedLeaves,
-  ];
+  const marked = [restored, current].flatMap((record) => [
+    record.noEchoLeaves,
+    record.derivedSecretLeaves,
+    record.observedMaskedLeaves,
+  ]);
   // The snapshot does not show what an unfinished update was still changing.
   const unsettled = unsettledPropertiesOf(restored);
   const usable = [...keep, ...secret].filter((property) => {
     const earlier = heldBy(snapshot, property);
     return (
-      !readbackOmitted.includes(property) &&
       !unsettled.has(property) &&
       !isCapturedEmpty(earlier) &&
       earlier !== '' &&
@@ -92,12 +106,45 @@ export async function earlierValuesOfRefusedRemovals(input: {
     sendable: true,
     secret: false,
   }));
+  const sendable = sendableLeftovers(resourceType, found, createOnly);
+  if (sendable.length === 0) return new Map();
+  const live = await readLive(input);
   return new Map(
-    sendableLeftovers(resourceType, found, createOnly).map(({ path, earlier }) => [
-      path[0] as string,
-      structuredClone(earlier),
-    ])
+    sendable
+      .map(({ path, earlier }) => [path[0] as string, earlier] as const)
+      .filter(([property, earlier]) =>
+        [heldBy(removedFrom, property), earlier].some((value) =>
+          holdSame(heldBy(live, property), value)
+        )
+      )
+      .map(([property, earlier]) => [property, structuredClone(earlier)])
   );
+}
+
+/** Undefined where AWS did not answer, which proves nothing. */
+async function readLive({
+  provider,
+  logicalId,
+  resourceType,
+  restored,
+  current,
+}: Parameters<typeof earlierValuesOfRefusedRemovals>[0]): Promise<Bag | undefined> {
+  try {
+    const read = await withGuardReadRetry(
+      async () =>
+        provider.readCurrentState?.(
+          current.physicalId,
+          logicalId,
+          resourceType,
+          restored.properties ?? {}
+        ),
+      'earlier-value readback',
+      { silent: true }
+    );
+    return read === RESOURCE_NOT_FOUND ? undefined : read;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether the current snapshot holds a third value: a change accepted since the failed deploy. */
@@ -152,8 +199,40 @@ export function sentByFailedUpdate(
   return { ...current.properties, ...Object.fromEntries(sent) };
 }
 
+/** Failures that end an update without a verdict on its values, so another one would fail alike. */
+const NO_VERDICT_ERROR_NAMES: ReadonlySet<string> = new Set([
+  'CloudControlWaitAbandonedError',
+  'ResourceTimeoutError',
+  'ResourceDeadlineStoppedError',
+]);
+
+/** Whether AWS may have refused the values sent, rather than been busy, unreachable or half done. */
+function mayRefuseValues(error: unknown, logicalId: string, resourceType: string): boolean {
+  if (
+    isUnsettledUpdateFailure(error) ||
+    movedIdentifierOf(error, logicalId, resourceType) !== undefined ||
+    isThrottlingError(error) ||
+    isTransientServerError(error) ||
+    isAmbiguousSocketError(error)
+  ) {
+    return false;
+  }
+  let link = error as { name?: unknown; ccErrorCode?: unknown; cause?: unknown } | undefined;
+  for (let depth = 0; depth < MAX_CAUSE_CHAIN_DEPTH && link != null; depth++) {
+    if (typeof link.name === 'string' && NO_VERDICT_ERROR_NAMES.has(link.name)) return false;
+    const code = link.ccErrorCode;
+    // A handler reports a refused value under this code too.
+    if (code !== 'GeneralServiceException' && typeof code === 'string') {
+      if (isAmbiguousCcHandlerErrorCode(code)) return false;
+    }
+    link = link.cause as typeof link;
+  }
+  return true;
+}
+
 interface RevertSend {
   readonly logicalId: string;
+  readonly resourceType: string;
   readonly earlier: ReadonlyMap<string, unknown>;
   /** The record to restore, without `earlier`. */
   readonly record: ResourceState;
@@ -164,7 +243,7 @@ interface RevertSend {
   readonly refuseSecrets?: ((desired: Bag) => void) | undefined;
   readonly isInterrupted: (() => boolean) | undefined;
   readonly mask: (text: string) => string;
-  readonly logger: { debug(message: string): void };
+  readonly logger: { debug(message: string): void; info(message: string): void };
 }
 
 /** Sends the revert with `earlier`, or, where that fails, with what the record keeps instead. */
@@ -183,6 +262,11 @@ export async function sendEarlierOrKeep(revert: RevertSend): Promise<{
   const desired = revert.desired ?? {};
   try {
     const result = await send(desired);
+    if (earlier.size > 0) {
+      revert.logger.info(
+        safeMsg`  Rollback: ${mask(revert.logicalId)}: AWS refuses to remove ${mask([...earlier.keys()].join(', '))}, so the rollback sent what AWS held there before the failed deploy.`
+      );
+    }
     const effective = result?.effectiveProperties;
     return {
       result:
@@ -196,7 +280,13 @@ export async function sendEarlierOrKeep(revert: RevertSend): Promise<{
       unproven: new Set(),
     };
   } catch (error) {
-    if (earlier.size === 0 || revert.isInterrupted?.() === true) throw error;
+    if (
+      earlier.size === 0 ||
+      revert.isInterrupted?.() === true ||
+      !mayRefuseValues(error, revert.logicalId, revert.resourceType)
+    ) {
+      throw error;
+    }
     revert.logger.debug(
       safeMsg`Rollback: ${mask(revert.logicalId)}: the update sending the earlier ${mask([...earlier.keys()].join(', '))} failed: ${asIsMessage(mask(describeAwsFailure(error).detail))}.`
     );

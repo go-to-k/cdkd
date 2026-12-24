@@ -142,7 +142,7 @@ function holdsSent(
 }
 
 /** The same setting, in any order: neither holds a member the other lacks. */
-const holdSame = (a: unknown, b: unknown): boolean =>
+export const holdSame = (a: unknown, b: unknown): boolean =>
   holdsSent(a, b, false, true) && holdsSent(b, a, false, true);
 
 function parsedDocument(text: unknown): unknown {

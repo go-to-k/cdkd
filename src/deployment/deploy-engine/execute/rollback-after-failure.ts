@@ -254,6 +254,10 @@ export async function rollbackFailedDeploy(
       await journalOwnUpdateMarks(engine, stackName, ownMarksChanged);
     }
     if (rollbackResult.interrupted) {
+      // Without the flag that command drops the record of the failed operation unreverted.
+      const needsFlag = rollbackResult.remainingFailedOps.some(
+        (op) => !revertFailedHasNothingToDo(op)
+      );
       const remedy = autoRollbackJournaled
         ? recoveryHint(
             engine.rollbackDeps(),
@@ -265,6 +269,7 @@ export async function rollbackFailedDeploy(
                   ).split('~')[0]!,
                   hole: 'stack',
                 },
+                ...(needsFlag ? [{ literal: '--revert-failed' }] : []),
               ]).command
           )
         : '';

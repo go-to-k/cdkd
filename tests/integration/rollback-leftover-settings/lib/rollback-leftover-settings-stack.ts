@@ -14,12 +14,13 @@ export class RollbackLeftoverSettingsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // Both fail. The first changes a declared property of the older resources; the second also adds
+    // All fail. `own` fails only the interface's own update. The first changes a declared property of the older resources; the second also adds
     // settings v1 leaves to AWS, and fails on the bucket's own update.
     const step = process.env.ROLLBACK_LEFTOVER_FAIL;
     const suffix = process.env.NAME_SUFFIX ?? 'local';
     const fail = step === 'second';
-    const changed = step !== undefined;
+    const own = step === 'own';
+    const changed = step === 'first' || fail;
 
     // Cloud Control: nested members.
     const check = new route53.CfnHealthCheck(this, 'Check', {
@@ -71,7 +72,9 @@ export class RollbackLeftoverSettingsStack extends cdk.Stack {
     const subnet = new ec2.CfnSubnet(this, 'Subnet', { vpcId: vpc.ref, cidrBlock: '10.67.0.0/28' });
     const networkInterface = new ec2.CfnNetworkInterface(this, 'Interface', {
       subnetId: subnet.ref,
-      ...(fail && { sourceDestCheck: false }),
+      ...((fail || own) && { sourceDestCheck: false }),
+      // EC2 refuses the group, so whether it applied the other setting first is up to the handler.
+      ...(own && { groupSet: ['sg-invalid'] }),
     });
 
     // The revert puts both back, so the rollback names neither.

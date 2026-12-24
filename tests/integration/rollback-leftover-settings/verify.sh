@@ -23,6 +23,16 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 
+assert_gone_eventually() { # usage: as assert_gone; a read can answer for a while after the delete
+  local desc="$1"
+  shift
+  for _ in $(seq 1 24); do
+    if gone_probe "$@"; then return 0; fi
+    sleep 5
+  done
+  assert_gone "${desc}" "$@"
+}
+
 cd "$(dirname "$0")"
 . ../s3-versions.sh
 
@@ -32,8 +42,19 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR="$(mktemp -d)"
+# Cleanup reads these: an inherited value would name a resource this fixture does not own.
 CHECK_ID=""
 POOL_ID=""
+CLIENT_ID=""
+GROUP_ARN=""
+VPC_ID=""
+WORK_GROUP=""
+INTERFACE_ID=""
+TOPIC_ARN=""
+SECRET_ARN=""
+BUCKET_NAME=""
+NAME_SUFFIX=""
+CHECK_DOMAIN=""
 
 expect_eq() { # expect_eq <description> <actual> <expected>
   if [ "$2" != "$3" ]; then echo "FAIL: $1: expected '$3', got '$2'" >&2; exit 1; fi
@@ -91,6 +112,10 @@ live_metrics() {
 live_source_dest_check() {
   aws ec2 describe-network-interfaces --network-interface-ids "${INTERFACE_ID}" --region "${REGION}" \
     --query 'NetworkInterfaces[0].SourceDestCheck' --output text
+}
+live_groups() {
+  aws ec2 describe-network-interfaces --network-interface-ids "${INTERFACE_ID}" --region "${REGION}" \
+    --query "join(' ', sort(NetworkInterfaces[0].Groups[].GroupId))" --output text
 }
 live_tracing() { # unset reads back as nothing or as the default
   local out
@@ -156,10 +181,14 @@ assert_rolled_back() { # assert_rolled_back <phase label> <log of the run that r
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  local kept=0
+  local kept="" head
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   # Anything but a clear "not there" keeps the state: it names what is left.
-  aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY:-}" 2>&1 | grep -q '(404)' || kept=1
+  if head="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY:-}" 2>&1)"; then
+    kept="the state destroy left the state record"
+  elif ! grep -q '(404)' <<<"${head}"; then
+    kept="the state record could not be checked (${head})"
+  fi
   local id
   # Found by its domain name, which only this fixture uses: a create cut short leaves no id here.
   for id in $(aws route53 list-health-checks --query "HealthChecks[?HealthCheckConfig.FullyQualifiedDomainName=='${CHECK_DOMAIN}'].Id" --output text 2>/dev/null); do
@@ -188,8 +217,8 @@ cleanup() {
     done
     aws ec2 delete-vpc --vpc-id "${id}" --region "${REGION}" >/dev/null 2>&1
   done
-  if [ "${kept}" = 1 ]; then
-    echo "WARN: the state destroy failed; ${STATE_KEY} is kept, as it names what is left" >&2
+  if [ -n "${kept}" ]; then
+    echo "WARN: ${kept}; ${STATE_KEY} is not swept, as it names what is left" >&2
   elif [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/" --recursive >/dev/null 2>&1 || true
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
@@ -231,7 +260,7 @@ deploy_v1() {
   expect_eq "v1 secret description" "$(live_description)" ""
   expect_eq "v1 bucket ownership" "$(live_ownership)" "BucketOwnerEnforced"
 }
-failing_deploy() { # failing_deploy <first|second> <log> [flags...]
+failing_deploy() { # failing_deploy <own|first|second> <log> [flags...]
   local step="$1" log="$2" rc=0
   shift 2
   ROLLBACK_LEFTOVER_FAIL="${step}" node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -242,15 +271,15 @@ failing_deploy() { # failing_deploy <first|second> <log> [flags...]
 }
 remove_stack() {
   node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-  assert_gone "health check ${CHECK_ID} remains" aws route53 get-health-check --health-check-id "${CHECK_ID}"
-  assert_gone "user pool ${POOL_ID} remains" aws cognito-idp describe-user-pool --user-pool-id "${POOL_ID}" --region "${REGION}"
-  assert_gone "target group remains" aws elbv2 describe-target-groups --target-group-arns "${GROUP_ARN}" --region "${REGION}"
-  assert_gone "network interface ${INTERFACE_ID} remains" aws ec2 describe-network-interfaces --network-interface-ids "${INTERFACE_ID}" --region "${REGION}"
-  assert_gone "topic remains" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
-  assert_gone "secret remains" aws secretsmanager describe-secret --secret-id "${SECRET_ARN}" --region "${REGION}"
-  assert_gone "bucket ${BUCKET_NAME} remains" aws s3api head-bucket --bucket "${BUCKET_NAME}" --region "${REGION}"
+  assert_gone_eventually "health check ${CHECK_ID} remains" aws route53 get-health-check --health-check-id "${CHECK_ID}"
+  assert_gone_eventually "user pool ${POOL_ID} remains" aws cognito-idp describe-user-pool --user-pool-id "${POOL_ID}" --region "${REGION}"
+  assert_gone_eventually "target group remains" aws elbv2 describe-target-groups --target-group-arns "${GROUP_ARN}" --region "${REGION}"
+  assert_gone_eventually "network interface ${INTERFACE_ID} remains" aws ec2 describe-network-interfaces --network-interface-ids "${INTERFACE_ID}" --region "${REGION}"
+  assert_gone_eventually "topic remains" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
+  assert_gone_eventually "secret remains" aws secretsmanager describe-secret --secret-id "${SECRET_ARN}" --region "${REGION}"
+  assert_gone_eventually "bucket ${BUCKET_NAME} remains" aws s3api head-bucket --bucket "${BUCKET_NAME}" --region "${REGION}"
   expect_eq "workgroups left" "$(aws athena list-work-groups --region "${REGION}" --query "WorkGroups[?Name=='${WORK_GROUP}'].Name" --output text)" ""
-  assert_gone "vpc ${VPC_ID} remains" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
+  assert_gone_eventually "vpc ${VPC_ID} remains" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
   assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 }
 
@@ -264,6 +293,26 @@ assert_rolled_back "automatic rollback" "${LOG_DIR}/auto.log"
 echo "==> Phase 3: destroy, then deploy v1 again"
 remove_stack
 deploy_v1
+
+echo "==> Phase 3b: the interface's own update fails, then cdkd rollback --revert-failed"
+GROUPS_BEFORE="$(live_groups)"
+failing_deploy own "${LOG_DIR}/own.log" --no-rollback
+expect_eq "own failure: Cloud Control accepted the update, so its settings are unsettled" \
+  "$(state_js '(st.resources.Interface.unsettledProperties??[]).filter((p)=>p==="GroupSet"||p==="SourceDestCheck").sort().join(" ")')" \
+  "GroupSet SourceDestCheck"
+echo "    SourceDestCheck after the failed update: $(live_source_dest_check)"
+RC=0
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert-failed --force >"${LOG_DIR}/own-rollback.log" 2>&1 || RC=$?
+sed 's/^/  /' "${LOG_DIR}/own-rollback.log"
+expect_eq "own failure: cdkd rollback exit code" "${RC}" "0"
+if ! grep 'sent what AWS held there before the failed deploy' "${LOG_DIR}/own-rollback.log" | grep -c 'SourceDestCheck' >/dev/null; then
+  echo "FAIL: own failure: the rollback did not send the earlier SourceDestCheck" >&2; exit 1
+fi
+expect_eq "own failure: network interface" "$(live_source_dest_check)" "True"
+expect_eq "own failure: its groups" "$(live_groups)" "${GROUPS_BEFORE}"
+expect_eq "own failure: no added property is recorded" \
+  "$(state_js 'JSON.stringify(["SourceDestCheck","GroupSet"].map((p)=>Object.hasOwn(st.resources.Interface.properties,p)))')" "[false,false]"
+expect_eq "own failure: drift reports nothing" "$(drifted_settings)" ""
 
 echo "==> Phase 4: two failures under --no-rollback, the second adding the settings, then cdkd rollback --revert-failed"
 failing_deploy first "${LOG_DIR}/first.log" --no-rollback

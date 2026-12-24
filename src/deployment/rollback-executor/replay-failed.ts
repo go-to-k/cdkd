@@ -641,7 +641,8 @@ export async function replayFailedOperationsUnbound(
           const keepLive = (state: ResourceState, warn: (message: string) => void) =>
             keepLiveCcRemovals(provider, keepOp, current.physicalId, state, { removedFrom: attemptedBag ?? current.properties, current, mask, held: kept, warn }); // prettier-ignore
           const earlier = await earlierValuesOfRefusedRemovals({
-            ...{ resourceType: op.resourceType, restored: prev, current, revertVia },
+            ...{ provider, logicalId: op.logicalId, resourceType: op.resourceType },
+            ...{ restored: prev, current, revertVia },
             removedFrom: sentByFailedUpdate(current, op, own),
           });
           const sending = await keepLive(withValues(prev, earlier), (message) => {
@@ -777,7 +778,8 @@ export async function replayFailedOperationsUnbound(
               )
             );
           const reverted = await sendEarlierOrKeep({
-            ...{ logicalId: op.logicalId, earlier, desired: resolvedProps, record: prev },
+            ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },
+            ...{ desired: resolvedProps, record: prev },
             ...{ isInterrupted: options.isInterrupted, mask, logger, send: sendRevert },
             keep: (record) =>
               keepLive(record, (message) => {

@@ -194,8 +194,9 @@ things are outside its reach:
 
   Some settings cannot be removed at all, such as a network interface's
   `SourceDestCheck`. For those the rollback sends the value AWS held before the
-  failed deploy, and the previous template still deploys unchanged. Where cdkd
-  recorded no usable value, or AWS refuses it, the rollback names the setting:
+  failed deploy and names the setting, and the previous template still deploys
+  unchanged. Where cdkd recorded no usable value, the setting was changed outside
+  cdkd since, or AWS refuses the value, the rollback names the setting instead:
   either it keeps the failed deploy's value and records it, and says what to
   declare, or `cdkd drift` reports it.
 
