@@ -156,6 +156,7 @@ describe('runDestroyForStack: a journaled abandoned Cloud Control CREATE (#3252)
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
     };
   }

@@ -122,6 +122,7 @@ describe('runDestroyForStack skipped-delete accounting (issue #1752)', () => {
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       eventRecorder: {
         record: (event: DeploymentEvent) => {

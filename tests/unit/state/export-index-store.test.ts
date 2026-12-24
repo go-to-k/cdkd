@@ -367,6 +367,14 @@ describe('ExportIndexStore', () => {
       expect(bare).not.toContain('--state-prefix');
     });
 
+    it('commandExportIndex hands every store it builds the profile', async () => {
+      const { readFileSync } = await import('node:fs');
+      const source = readFileSync(new URL('../../../src/cli/export-index.ts', import.meta.url), 'utf8');
+      const calls = source.split('new ExportIndexStore(').slice(1);
+      expect(calls).toHaveLength(2);
+      for (const call of calls) expect(call.slice(0, call.indexOf(')'))).toMatch(/\bprofile\b/);
+    });
+
     it('every command constructing a store hands it the run\'s --profile (go-to-k/cdkd#4159)', async () => {
       const { readFileSync } = await import('node:fs');
       const { readStateSource } = await import('../cli/_state-source.js');
@@ -1063,11 +1071,12 @@ describe('ExportIndexStore', () => {
       });
       const store = new ExportIndexStore(s3, 'b', 'cdkd', 'us-east-1', mockBackend([]));
 
+      await store.prefetch();
       await store.patchEntry('Drift', {
         value: 'd',
         producerStack: 'Y',
         producerRegion: 'us-east-1',
-      });
+      }, { scannedAt: store.loadCount });
 
       expect(put!.exports['Existing']).toBeDefined();
       expect(put!.exports['Drift']).toEqual({
@@ -1315,7 +1324,7 @@ describe('ExportIndexStore.ensureClientForBucket — region rebuild (issue #819)
     vi.clearAllMocks();
   });
 
-  it('writes the index through a region-corrected client when the bucket region differs (pre-fix: 301 PermanentRedirect on removeStack)', async () => {
+  it('reads the index through a region-corrected client when the bucket region differs (pre-fix: 301 PermanentRedirect on removeStack)', async () => {
     const { resolveBucketRegion } = await import('../../../src/utils/aws-region-resolver.js');
     // Bucket lives in us-west-2; the supplied client was created for us-east-1.
     vi.mocked(resolveBucketRegion).mockResolvedValue('us-west-2');

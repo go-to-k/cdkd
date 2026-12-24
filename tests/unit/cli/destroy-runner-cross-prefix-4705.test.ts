@@ -127,6 +127,7 @@ function makeCtx(opts: {
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'cdkd-state-123456789012',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: opts.skipConfirmation ?? true,
       ...(opts.crossPrefixCheck === true && {
         crossPrefixCheck: { cache: new CrossPrefixScanCache(stateBackend) },
@@ -163,6 +164,7 @@ describe('runDestroyForStack — another state prefix records the stack (go-to-k
   it('refuses a NON-empty record before the prompt and the lock (no --yes)', async () => {
     const h = makeCtx({
       crossPrefixCheck: true,
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: false,
       prefixes: ['cdkd', 'team-b'],
       holders: { 'team-b': true },
@@ -305,7 +307,7 @@ describe('runDestroyForStack -- what a destroy keeps, and the registry marker (g
     h.ensureRetainedTombstone.mockImplementation(async () => {
       await gate;
     });
-    const removeStack = vi.fn(async (..._args: unknown[]) => ({ ok: true }));
+    const removeStack = vi.fn(async (..._args: unknown[]) => ({ ok: true, heldIn: [] }));
     const deferred: Array<Promise<void>> = [];
     const provider = { delete: vi.fn(async () => undefined) };
     const ctx = {
@@ -331,7 +333,7 @@ describe('runDestroyForStack -- what a destroy keeps, and the registry marker (g
     expect(h.deleteState).toHaveBeenCalledTimes(1);
     expect(removeStack.mock.calls).toEqual([
       ['App', REGION],
-      ['App', REGION, { recordDeleted: true, rewrite: true }],
+      ['App', REGION, { recordIs: 'deleted', rewriteIn: [REGION] }],
     ]);
     expect(deferred).toHaveLength(1);
     expect(releaseLock).not.toHaveBeenCalled();
@@ -535,12 +537,12 @@ describe('runDestroyForStack -- what a destroy keeps, and the registry marker (g
       await gate;
       return 'released' as const;
     });
-    const removeStack = vi.fn(async (_stack: string, _region?: string, opts?: { recordDeleted?: boolean }) => {
-      if (opts?.recordDeleted === true) {
+    const removeStack = vi.fn(async (_stack: string, _region?: string, opts?: { recordIs?: string }) => {
+      if (opts?.recordIs === 'deleted') {
         started++;
         await gate;
       }
-      return { ok: true };
+      return { ok: true, heldIn: [] };
     });
     (h.ctx as unknown as { exportIndexStore: unknown }).exportIndexStore = { removeStack };
     const deleted: StackState = {

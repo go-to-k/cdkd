@@ -15,12 +15,17 @@
    lets the removal be killed between two steps.
    An import that finds no entry reads the record (Scan) and writes the entry
    back (Patch). Guard refuses that write when the file changed since the
-   import loaded it (the ETag, and the store's own load count). Rewrite makes
+   import loaded it (the ETag, and the store's load count each import takes
+   before its scan, so two imports of one process are two consumers here). Rewrite makes
    Again write the file even with nothing to drop, so the ETag changes.
    Known limit, witness K-overlap: a removal killed after it deleted the
    record, while an import holds what it read. No order of writes closes it;
    `state orphan` of the stack does.
-   Not modeled: a missing index file, which the import rebuilds from records. *)
+   rec = FALSE also stands for a record a failed destroy keeps with its
+   outputs emptied. One index file: Rewrite applies to the files that held an
+   entry and to the stack's own region's.
+   Not modeled: an import through another region's file, and a missing index
+   file, which the import rebuilds from records. *)
 EXTENDS Naturals
 
 CONSTANTS Consumers, First, Again, Rewrite, Guard, Crash, Fail

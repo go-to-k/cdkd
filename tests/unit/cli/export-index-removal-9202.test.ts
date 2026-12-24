@@ -131,6 +131,41 @@ describe('cdkd state orphan and the exports index', () => {
     expect(s3.body('cdkd/Prod/eu-west-1/state.json')).toBeDefined();
   });
 
+  it('drops the entries of nested children with no record of their own, and only those', async () => {
+    seedRecord('Prod~Live', 'us-east-1');
+    const all = {
+      a: entry('Prod~Gone', 'us-east-1'),
+      b: entry('Prod~Gone~Deep', 'us-east-1'),
+      c: entry('Prod~Live', 'us-east-1'),
+      d: entry('Prod~Live', 'eu-west-1'),
+      e: entry('Prod2~Gone', 'us-east-1'),
+    };
+    seedIndex('us-east-1', all);
+    await orphan('Prod');
+    expect(names('us-east-1')).toEqual(['c', 'e']);
+
+    seedIndex('us-east-1', all);
+    seedRecord('Prod', 'us-east-1');
+    await orphan('Prod');
+    expect(names('us-east-1')).toEqual(['c', 'd', 'e']);
+  });
+
+  it('when the listing fails once, the pass after the record drops the entries without a warning', async () => {
+    seedRecord('Prod', 'us-east-1');
+    seedIndex('us-east-1', { a: entry('Prod', 'us-east-1') });
+    seedIndex('eu-west-1', { a: entry('Prod', 'us-east-1') });
+    let failed = false;
+    denied = (c) => {
+      if (failed || c.constructor.name !== 'ListObjectsV2Command' || !String(c.input.Prefix).includes('/_index/')) return false;
+      return (failed = true);
+    };
+    await orphan('Prod');
+    expect(failed).toBe(true);
+    expect(names('us-east-1')).toEqual([]);
+    expect(names('eu-west-1')).toEqual([]);
+    expect(lines.warn.filter((m) => m.toLowerCase().includes('exports'))).toEqual([]);
+  });
+
   it('says there is nothing when there is nothing, and creates no index file', async () => {
     await orphan('Prod');
     expect(lines.info.join('\n')).toContain('No state found');
@@ -148,7 +183,9 @@ describe('cdkd state orphan and the exports index', () => {
       denied = refuse;
       await orphan('Prod');
       expect(s3.body('cdkd/Prod/us-east-1/state.json')).toBeUndefined();
-      expect(lines.warn.join('\n')).toContain(
+      const said = lines.warn.filter((m) => m.toLowerCase().includes('exports'));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(
         "Remove them with: cdkd state orphan Prod --stack-region us-east-1 --state-bucket b"
       );
       denied = () => false;

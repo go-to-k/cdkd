@@ -39,7 +39,7 @@ const sent = (ids: string[]) => ({
   sent: Object.fromEntries(ids.map((id) => [id, { base: id, token: id, firstSentAt: 1 }])),
 });
 
-const exportIndex = { removeStack: async () => ({ ok: true }) };
+const exportIndex = { removeStack: async () => ({ ok: true, heldIn: [] }) };
 
 describe('ledgerHoldsRecord (go-to-k/cdkd#7704)', () => {
   it('lets the record go with no ledger or an empty one, silently', async () => {

@@ -124,6 +124,7 @@ describe('runDestroyForStack keeps the dependencies of a resource whose delete f
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       eventRecorder: {
         record: (event: DeploymentEvent) => {

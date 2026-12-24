@@ -122,6 +122,7 @@ describe('runDestroyForStack deletes superseded rows in dependency order (#7073)
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
     } as never);
   }

@@ -207,6 +207,7 @@ describe('destroy runner after an exhausted detach (go-to-k/cdkd#6592)', () => {
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
     };
 

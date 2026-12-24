@@ -3793,9 +3793,9 @@ own strong-reference check: that reads the *in-memory* `state.outputs` and
 stack's entry is removed from the exports index outright
 (`removeStackRecord`, see
 [cross-stack internals](cross-stack-internals.md#an-entry-leaves-with-its-producers-record)).
-A partial destroy keeps its record and leaves the entries until the destroy is
-re-run or the stack is deployed again, while the canonical `state.json` no
-longer carries the phantom outputs.
+A destroy that keeps its record drops the entries too, once a snapshot with the
+cleared outputs is saved. The next deploy resolves the outputs, sees that they
+changed, and publishes them again.
 
 ## Noncurrent-version purges
 

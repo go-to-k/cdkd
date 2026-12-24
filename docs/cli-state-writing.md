@@ -54,7 +54,8 @@ Orphaning a stack that has no record exits `0`, so you can run the command
 again safely. It only clears what the stack left elsewhere, as described next.
 
 Orphaning a whole stack also removes its values from the exports index, the
-file `Fn::ImportValue` reads first. A stack that imports one of them reads
+file `Fn::ImportValue` reads first, and those of its nested stacks that have no
+record of their own. A stack that imports one of them reads
 the CloudFormation export of that name on its next deploy, or fails when no
 stack exports it. An older cdkd left those values behind, which made such an
 import keep the old one: run `cdkd state orphan <stack>` once more to remove

@@ -144,10 +144,12 @@ async function clearExportsWithoutRecord(
   exportIndex: Pick<StateSetup['exportIndexStore'], 'removeStack'>,
   stackName: string,
   stackRegion: string | undefined,
+  childWithoutRecord: (producerStack: string, producerRegion: string) => boolean,
   logger: { info(message: string): void }
 ): Promise<boolean> {
   const { removed } = await exportIndex.removeStack(stackName, stackRegion, {
-    recordDeleted: true,
+    recordIs: 'deleted',
+    childWithoutRecord,
   });
   if (removed.length === 0) return false;
   logger.info(
@@ -181,6 +183,11 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
   const setup = await setupStateBackend(options);
   try {
     const refs = await setup.stateBackend.listStacks();
+    const childWithoutRecord = (producerStack: string, producerRegion: string): boolean =>
+      !refs.some(
+        (r) =>
+          r.stackName === producerStack && (r.region === undefined || r.region === producerRegion)
+      );
 
     for (const stackName of stackArgs) {
       const stackRefs = refs.filter((r) => r.stackName === stackName);
@@ -189,6 +196,7 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
           setup.exportIndexStore,
           stackName,
           options.stackRegion,
+          childWithoutRecord,
           logger
         );
         const { cleared, attempted } = await clearRetainedWithoutRecord(
@@ -227,6 +235,7 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
             setup.exportIndexStore,
             stackName,
             options.stackRegion,
+            childWithoutRecord,
             logger
           )
         ) {
@@ -306,7 +315,7 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
           const { indexSettled } = await removeStackRecord(
             setup.stateBackend,
             setup.exportIndexStore,
-            { stackName, region: target.region, mayPublish: true },
+            { stackName, region: target.region, mayPublish: true, childWithoutRecord },
             { forgetKeptKeys: true }
           );
           await indexSettled;
@@ -319,7 +328,7 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
           const { indexSettled } = await removeStackRecord(
             setup.stateBackend,
             setup.exportIndexStore,
-            { stackName, region: undefined, mayPublish: true }
+            { stackName, region: undefined, mayPublish: true, childWithoutRecord }
           );
           await indexSettled;
           await setup.lockManager.forceReleaseLock(stackName, undefined);

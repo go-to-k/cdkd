@@ -192,7 +192,7 @@ function install(resources: Record<string, unknown>): void {
     region: REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: { removeStack: async () => ({ ok: true }) },
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: vi.fn(),
   });
 }

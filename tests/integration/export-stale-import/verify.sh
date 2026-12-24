@@ -50,11 +50,14 @@ ORPHANED="CdkdStaleImportOrphaned"
 OTHER="CdkdStaleImportOther"
 CONSUMER="CdkdStaleImportConsumer"
 GHOST="CdkdStaleImportGhost"
+STUCK="CdkdStaleImportStuck"
+LATE="CdkdStaleImportLate"
 # A prefix of its own: this run edits the exports index by hand, which every stack of a prefix shares.
 STATE_PREFIX="cdkd-integ-stale-import"
 INDEX_KEY="${STATE_PREFIX}/_index/${REGION}/exports.json"
 TOPIC_PREFIX="cdkd-stale-import"
 PARAM_PREFIX="/cdkd/stale-import-integ"
+PROTECTED_LOG_GROUP="/cdkd/stale-import-integ/protected"
 
 if [ -z "${STATE_BUCKET:-}" ]; then
   echo "FAIL: STATE_BUCKET env var is required" >&2
@@ -67,14 +70,16 @@ fi
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_ARGS=(--state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}")
 
-topic_arn() { # usage: topic_arn <exported|orphaned|other> <v1|v2>
+topic_arn() { # usage: topic_arn <exported|orphaned|other|stuck> <v1|v2>
   echo "arn:aws:sns:${REGION}:${ACCOUNT_ID}:${TOPIC_PREFIX}-$1-$2"
 }
 
 cleanup() {
   echo "==> Cleanup: consumer, producers in both engines, topics, parameters, state"
   set +e
-  for stack in "${CONSUMER}" "${OTHER}" "${EXPORTED}" "${ORPHANED}"; do
+  aws logs put-log-group-deletion-protection --log-group-identifier "${PROTECTED_LOG_GROUP}" \
+    --no-deletion-protection-enabled --region "${REGION}" >/dev/null 2>&1
+  for stack in "${CONSUMER}" "${LATE}" "${STUCK}" "${OTHER}" "${EXPORTED}" "${ORPHANED}"; do
     node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET:-}" \
       --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes >/dev/null 2>&1
   done
@@ -82,7 +87,8 @@ cleanup() {
     aws cloudformation delete-stack --stack-name "${stack}" --region "${REGION}" >/dev/null 2>&1
     aws cloudformation wait stack-delete-complete --stack-name "${stack}" --region "${REGION}" >/dev/null 2>&1
   done
-  for name in exported orphaned other; do
+  aws logs delete-log-group --log-group-name "${PROTECTED_LOG_GROUP}" --region "${REGION}" >/dev/null 2>&1
+  for name in exported orphaned other stuck late; do
     aws sns delete-topic --topic-arn "$(topic_arn "${name}" v1)" --region "${REGION}" >/dev/null 2>&1
     aws sns delete-topic --topic-arn "$(topic_arn "${name}" v2)" --region "${REGION}" >/dev/null 2>&1
     aws ssm delete-parameter --name "${PARAM_PREFIX}/${name}" --region "${REGION}" >/dev/null 2>&1
@@ -120,7 +126,7 @@ assert_param() { # usage: assert_param <exported|orphaned|other> <v1|v2>
 assert_cfn_export() { # usage: assert_cfn_export <export name> <exported|orphaned>
   local got want
   want="$(topic_arn "$2" v2)"
-  got="$(aws cloudformation list-exports --region "${REGION}" --query "Exports[?Name=='$1'].Value | [0]" --output text)" || return 1
+  got="$(aws cloudformation list-exports --region "${REGION}" --query "Exports[?Name=='$1'].[Value]" --output text)" || return 1
   if [ "${got}" != "${want}" ]; then
     echo "FAIL: CloudFormation export $1 is '${got}' (want '${want}')" >&2
     exit 1
@@ -178,8 +184,8 @@ set +e
 OUT="$(node "${LOCAL_DIST}" diff "${CONSUMER}" "${STATE_ARGS[@]}" -e --fail 2>&1)"
 RC=$?
 set -e
-if [ "${RC}" -ne 1 ] || ! grep -q "ExportedParam" <<<"${OUT}" || ! grep -q "OrphanedParam" <<<"${OUT}"; then
-  echo "FAIL: diff --fail exited ${RC}; wanted 1 with both moved parameters:" >&2
+if [ "${RC}" -ne 1 ] || ! grep -q "${TOPIC_PREFIX}-exported-v2" <<<"${OUT}" || ! grep -q "${TOPIC_PREFIX}-orphaned-v2" <<<"${OUT}"; then
+  echo "FAIL: diff --fail exited ${RC}; wanted 1 with both new values:" >&2
   printf '%s\n' "${OUT}" | tail -30 >&2
   exit 1
 fi
@@ -202,7 +208,41 @@ if ! grep -q "Removed 1 leftover export" <<<"${OUT}"; then
 fi
 assert_index "after the second orphan" "CdkdStaleImportOtherTopic"
 
-echo "==> Phase 8: destroy, and the last producer's entry goes too"
+echo "==> Phase 8: a destroy that fails part-way leaves no export of a deleted resource"
+node "${LOCAL_DIST}" deploy "${STUCK}" "${STATE_ARGS[@]}" --yes
+assert_index "after deploying ${STUCK}" "CdkdStaleImportOtherTopic CdkdStaleImportStuckTopic"
+set +e
+OUT="$(node "${LOCAL_DIST}" destroy "${STUCK}" "${STATE_ARGS[@]}" --force 2>&1)"
+RC=$?
+set -e
+if [ "${RC}" -eq 0 ]; then
+  echo "FAIL: the destroy of ${STUCK} succeeded although its log group is protected:" >&2
+  printf '%s\n' "${OUT}" | tail -30 >&2
+  exit 1
+fi
+aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/${STUCK}/${REGION}/state.json" >/dev/null
+assert_gone_eventually "SNS topic of ${STUCK}" \
+  aws sns get-topic-attributes --topic-arn "$(topic_arn stuck v1)" --region "${REGION}"
+assert_index "after the failed destroy" "CdkdStaleImportOtherTopic"
+set +e
+OUT="$(node "${LOCAL_DIST}" deploy "${LATE}" "${STATE_ARGS[@]}" -e --yes 2>&1)"
+RC=$?
+set -e
+if [ "${RC}" -eq 0 ] || ! grep -q "not found in any stack" <<<"${OUT}"; then
+  echo "FAIL: a new consumer of a deleted topic exited ${RC}; wanted a refusal naming the missing export:" >&2
+  printf '%s\n' "${OUT}" | tail -30 >&2
+  exit 1
+fi
+if ! gone_probe aws ssm get-parameter --name "${PARAM_PREFIX}/late" --region "${REGION}"; then
+  echo "FAIL: the new consumer was deployed with the ARN of a deleted topic" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" destroy "${STUCK}" "${STATE_ARGS[@]}" --remove-protection --force
+assert_gone_eventually "log group ${PROTECTED_LOG_GROUP} leaked" \
+  aws logs list-tags-for-resource --region "${REGION}" \
+  --resource-arn "arn:aws:logs:${REGION}:${ACCOUNT_ID}:log-group:${PROTECTED_LOG_GROUP}"
+
+echo "==> Phase 9: destroy, and the last producer's entry goes too"
 node "${LOCAL_DIST}" destroy "${CONSUMER}" "${STATE_ARGS[@]}" --force
 node "${LOCAL_DIST}" destroy "${OTHER}" "${STATE_ARGS[@]}" --force
 assert_index "after the destroys" ""

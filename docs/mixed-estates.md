@@ -122,6 +122,9 @@ If an older cdkd exported or orphaned the stack, a consumer's
 `Fn::ImportValue` can still get the value cdkd recorded before. Run
 `cdkd state orphan <producer>` once to clear it.
 
+An `Fn::ImportValue` from another region fails after the export, because
+CloudFormation exports are regional.
+
 ## Turn the CloudFormation lookup off: `--no-cfn-fallback`
 
 ```bash

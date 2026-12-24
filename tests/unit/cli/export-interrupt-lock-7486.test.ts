@@ -1143,7 +1143,7 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
         } as unknown as S3StateBackend,
         lockManager: locks as unknown as LockManager,
         uploadOpts: { stateBucket: 'b' },
-        exportIndexStore: { removeStack: async () => ({ ok: true }) },
+        exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
         lockOwner: 'test',
         publishAssets: async () => 0,
         ssmClient: {

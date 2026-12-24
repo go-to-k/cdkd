@@ -109,6 +109,9 @@ const importOnce = async (
   vi.spyOn(resolver.cfnFallbackCache, 'lookupCfnExport').mockResolvedValue(
     cfn === undefined ? undefined : ({ value: cfn } as never)
   );
+  const patches = vi.isMockFunction(index.patchEntry)
+    ? vi.mocked(index.patchEntry)
+    : vi.spyOn(index, 'patchEntry');
   const value = await resolver.resolve({ 'Fn::ImportValue': 'shared' }, {
     template: { Resources: {} },
     resources: {},
@@ -116,8 +119,8 @@ const importOnce = async (
     stateBackend: backend,
     exportIndex: index,
   } as never);
-  // The scan's write-back is not awaited by the resolver.
-  for (let i = 0; i < 50; i++) await Promise.resolve();
+  // The resolver does not await the scan's write-back, nor its retries.
+  await Promise.all(patches.mock.results.map((r) => r.value as Promise<boolean>));
   return value;
 };
 
@@ -133,22 +136,28 @@ describe('removing a record leaves no exports-index entry an import would trust 
         fc.scheduler(),
         fc.boolean(),
         fc.integer({ min: 1, max: 2 }),
+        fc.boolean(),
         fc.array(fc.boolean(), { maxLength: 3 }),
-        async (s, indexed, consumers, failures) => {
+        async (s, indexed, consumers, oneProcess, failures) => {
           warnings.length = 0;
           const w = world(indexed);
           const failing = [...failures];
+          let injected = false;
           const step: Gate = async () => void (await s.schedule(Promise.resolve()));
+          const shared = w.open('c', step);
           const runs = [
             remove(
               w.open('remover', async (command) => {
                 await step(command);
                 if (command instanceof PutObjectCommand && command.input.Key === INDEX && failing.shift()) {
+                  injected = true;
                   throw Object.assign(new Error('Access Denied'), { name: 'AccessDenied' });
                 }
               })
             ),
-            ...Array.from({ length: consumers }, (_, i) => importOnce(w.open(`c${i}`, step)).catch(() => undefined)),
+            ...Array.from({ length: consumers }, (_, i) => (oneProcess ? shared : w.open(`c${i}`, step))).map((c) =>
+              importOnce(c).catch(() => undefined)
+            ),
           ];
           await s.waitFor(Promise.all(runs));
           await s.waitIdle();
@@ -156,6 +165,7 @@ describe('removing a record leaves no exports-index entry an import would trust 
           expect(w.s3.body(RECORD)).toBeUndefined();
           const left = w.entries();
           if (left['shared'] !== undefined) {
+            expect(injected).toBe(true);
             expect(warnings.some((m) => m.includes('Remove them with: cdkd state orphan'))).toBe(true);
           }
           if (!indexed) scannedDuringRemoval++;
@@ -168,7 +178,7 @@ describe('removing a record leaves no exports-index entry an import would trust 
     expect(scannedDuringRemoval).toBeGreaterThan(50);
   }, 60_000);
 
-  it('an import that read the record before its delete does not write the entry back after it', async () => {
+  it('imports that read the record before its delete, in one process, do not write the entry back after it', async () => {
     const w = world(false);
     let removed!: () => void;
     const removal = new Promise<void>((resolve) => (removed = resolve));
@@ -180,13 +190,11 @@ describe('removing a record leaves no exports-index entry an import would trust 
         await removal;
       }
     });
-    const settled = vi.spyOn(consumer.index, 'patchEntry');
-    const value = importOnce(consumer);
+    const value = Promise.all([importOnce(consumer), importOnce(consumer)]);
     await holding;
     await remove(w.open('remover'));
     removed();
-    expect(await value).toBe('old');
-    await settled.mock.results[0]!.value;
+    expect(await value).toEqual(['old', 'old']);
     expect(w.entries()).toEqual(KEPT);
   });
 
@@ -205,6 +213,40 @@ describe('removing a record leaves no exports-index entry an import would trust 
       expect(w.entries(), `killed after write ${n}`).toEqual(KEPT);
     }
     expect(recordGoneAtKill).toBeGreaterThan(0);
+  });
+
+  it('after a failed first pass, a stack that exports nothing still gets the second one', async () => {
+    const w = world(true);
+    let refuse = true;
+    const { backend, index } = w.open('remover', async (command) => {
+      if (refuse && command instanceof PutObjectCommand && command.input.Key === INDEX) {
+        refuse = false;
+        throw Object.assign(new Error('Access Denied'), { name: 'AccessDenied' });
+      }
+    });
+    const { indexSettled } = await removeStackRecord(backend, index, {
+      stackName: 'Prod',
+      region: REGION,
+      mayPublish: false,
+    });
+    await indexSettled;
+    expect(w.entries()).toEqual(KEPT);
+    expect(warnings).toEqual([]);
+  });
+
+  it('a rewrite that loses to another writer and has nothing to drop neither writes again nor warns', async () => {
+    const w = world(false);
+    let puts = 0;
+    const { backend, index } = w.open('remover', async (command) => {
+      if (!(command instanceof PutObjectCommand) || command.input.Key !== INDEX) return;
+      puts++;
+      const at = w.s3.objects.get(INDEX)!;
+      w.s3.objects.set(INDEX, { ...at, etag: at.etag + 5000 });
+    });
+    await remove({ backend, index });
+    expect(puts).toBe(1);
+    expect(warnings).toEqual([]);
+    expect(w.entries()).toEqual(KEPT);
   });
 
   it('the next import reads the CloudFormation export, or fails without the fallback', async () => {

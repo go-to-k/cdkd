@@ -111,7 +111,7 @@ function install(segments: unknown[] = [segment(1, orphanOp('orphan-stream', 'or
     region: 'us-east-1',
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: { removeStack: async () => ({ ok: true }) },
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: vi.fn(),
   });
 }

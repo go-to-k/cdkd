@@ -194,7 +194,7 @@ async function run(
     region: REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: { removeStack: async () => ({ ok: true }) },
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: () => {},
   });
   await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never);

@@ -177,6 +177,7 @@ describe('cdkd destroy masks a secret-derived name on journaled-orphan deletes a
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       eventRecorder: { record: (e) => void events.push(e) } as DeploymentEventRecorder,
     };

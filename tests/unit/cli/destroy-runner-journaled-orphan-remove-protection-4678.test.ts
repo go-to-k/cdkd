@@ -163,6 +163,7 @@ describe('runDestroyForStack: --remove-protection reaches a journaled orphan (go
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: extra.skipConfirmation ?? true,
       ...(extra.removeProtection !== undefined && { removeProtection: extra.removeProtection }),
     };

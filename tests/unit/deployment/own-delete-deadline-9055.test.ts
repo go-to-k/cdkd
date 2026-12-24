@@ -217,6 +217,7 @@ describe('a delete outside any resource row has its own --resource-timeout (#905
       baseAwsClients: {},
       baseRegion: REGION,
       stateBucket: 'b',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
       ...(extra['noEchoReresolver'] !== undefined && {
         noEchoReresolver: extra['noEchoReresolver'],

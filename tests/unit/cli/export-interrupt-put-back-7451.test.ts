@@ -778,7 +778,7 @@ function nested(
         releaseLock,
       } as unknown as LockManager,
       uploadOpts: { stateBucket: 'b' },
-      exportIndexStore: { removeStack: async () => ({ ok: true }) },
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       lockOwner: 'test',
       publishAssets: async () => 0,
       ssmClient: {

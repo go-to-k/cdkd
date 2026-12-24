@@ -144,6 +144,7 @@ describe('runDestroyForStack: a custom resource reading a NoEcho parameter (go-t
       baseAwsClients: {} as unknown as AwsClients,
       baseRegion: REGION,
       stateBucket: 'state-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
       stackDestroy: true,
       eventRecorder: { record: (e: unknown) => void events.push(e) },

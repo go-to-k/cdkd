@@ -38,9 +38,9 @@ describe('releaseRegistryMarkerQuietly', () => {
 });
 
 const exportIndex = (order: string[]) => ({
-  removeStack: vi.fn(async (_stack: string, _region?: string, opts?: { recordDeleted?: boolean }) => {
-    order.push(opts?.recordDeleted ? 'exports again' : 'exports');
-    return { ok: true };
+  removeStack: vi.fn(async (_stack: string, _region?: string, opts?: { recordIs?: string }) => {
+    order.push(opts?.recordIs === 'deleted' ? 'exports again' : 'exports');
+    return { ok: true, heldIn: [] };
   }),
 });
 

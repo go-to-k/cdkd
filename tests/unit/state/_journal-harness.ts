@@ -570,7 +570,7 @@ async function rollback(world: World, proc: RunProc) {
     region: REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: { removeStack: async () => ({ ok: true }) },
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: vi.fn(),
   };
   await rollbackCommand(STACK, {
@@ -611,6 +611,7 @@ async function destroy(world: World, proc: RunProc, failDeleteOf: readonly strin
     baseRegion: REGION,
     stateBucket: 'b',
     statePrefix: 'cdkd',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     skipConfirmation: true,
     stackDestroy: true,
     noEchoReresolver: new TemplateNoEchoReresolver({ template, stackName: STACK, region: REGION }),

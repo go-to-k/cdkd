@@ -123,6 +123,7 @@ function makeCtx(records: Record<string, StackState>, elsewhere: string[] = []) 
     baseAwsClients: {} as AwsClients,
     baseRegion: REGION,
     stateBucket: 'test-bucket',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     skipConfirmation: true,
   } as unknown as Parameters<typeof runDestroyForStack>[2];
   return { ctx, deleted, listStacks };
