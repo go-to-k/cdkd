@@ -20,6 +20,8 @@ import {
   recordSecretResolution,
   type RecordedSecretValues,
 } from '../../../src/deployment/secret-redaction.js';
+import { clearRecoverableMaskedOutputs, recoverMaskedOutput } from '../../../src/deployment/secret-redaction.js';
+import { ambientCredentialConfig, credentialFingerprint } from '../../../src/utils/ambient-client-defaults.js';
 import {
   evaluateRecordedSecretEcho,
   noteFreshSecretEcho,
@@ -203,6 +205,7 @@ interface Engine {
 interface EngineOptions {
   options?: Record<string, unknown>;
   exports?: Record<string, unknown>;
+  noEchoOf?: (id: string) => string[];
   attributesOf?: (id: string, props: Record<string, unknown>) => Record<string, unknown>;
   idOf?: (id: string, props: Record<string, unknown>) => string;
   onCreate?: (type: string, props: Record<string, unknown>) => Promise<void>;
@@ -226,7 +229,7 @@ function engine(levels: string[][], given: EngineOptions = {}): Engine {
       const attributes = { ...structuredClone(props), ...given.attributesOf?.(id, props) };
       const physicalId = given.idOf?.(id, props) ?? `param-${id}`;
       live.set(physicalId, { ...attributes, ...structuredClone(props) });
-      return { physicalId, attributes: JSON.parse(JSON.stringify(attributes)) as typeof attributes };
+      return { physicalId, attributes: JSON.parse(JSON.stringify(attributes)) as typeof attributes, ...(given.noEchoOf && { noEchoAttributeNames: given.noEchoOf(id) }) };
     },
     update: async (id: string, physicalId: string, type: string, props: Record<string, unknown>) => {
       await given.onUpdate?.(type, props);
@@ -235,7 +238,7 @@ function engine(levels: string[][], given: EngineOptions = {}): Engine {
       sent.set(id, structuredClone(props));
       const attributes = { ...structuredClone(props), ...given.attributesOf?.(id, props) };
       live.set(physicalId, { ...attributes, ...structuredClone(props) });
-      return { physicalId, wasReplaced: false, attributes: JSON.parse(JSON.stringify(attributes)) as typeof attributes };
+      return { physicalId, wasReplaced: false, attributes: JSON.parse(JSON.stringify(attributes)) as typeof attributes, ...(given.noEchoOf && { noEchoAttributeNames: given.noEchoOf(id) }) };
     },
     delete: async (id: string) => {
       ops.push(`delete ${id}`);
@@ -1941,6 +1944,95 @@ describe('the guards of an evaluated or fresh read', () => {
     expect(read(`/app/${A}`)).toEqual({ settled: false, carried: 0 });
     expect(read('p')).toEqual({ settled: false, carried: 1 });
   });
+});
+
+describe('a parent resource that reads a piece back as a nested output', () => {
+  const In = { Ref: 'In' };
+  const Out = { 'Fn::GetAtt': ['Child', 'Outputs.Out'] };
+  const CHILDREN: Record<string, [passed: unknown, output: unknown, value: string]> = {
+    'the parent cuts': [split(TOKEN), In, 'QZXWVUTSRP'],
+    'the child cuts': [TOKEN, split(In), 'QZXWVUTSRP'],
+    'the child composes': [split(TOKEN), { 'Fn::Join': ['/', ['u', In]] }, 'u/QZXWVUTSRP'],
+  };
+  const READS: Record<string, [unknown, string]> = {
+    bare: [Out, ''],
+    sub: [{ 'Fn::Sub': 'x/${Child.Outputs.Out}' }, 'x/'],
+  };
+  for (const [name, [passed, output, value]] of Object.entries(CHILDREN)) {
+    for (const [shape, [read, prefix]] of Object.entries(READS)) {
+      const start = (): { parent: Engine; child: Engine; deploy: (description: string, tag: string) => Promise<unknown> } => {
+        const child = engine([['K']]);
+        let attributes: Record<string, unknown> = {};
+        const run = async (type: string, props: Record<string, unknown>): Promise<void> => {
+          if (type !== 'AWS::CloudFormation::Stack') return;
+          const bag = getCurrentResourceSecrets();
+          const classes = passedParameterClassesOf(bag);
+          child.configure({
+            parameters: props['Parameters'],
+            ...(bag && carriesInheritedRedaction(bag) && { inheritedSecrets: bag }),
+            inheritedReferenceProvenance: snapshotPassProvenance(bag),
+            ...(classes && { passedParameterClasses: classes }),
+            passedNoEchoParameters: passedNoEchoParametersOf(bag),
+            parentStackInfo: { parentStack: 'stack', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
+          });
+          await child.deploy({
+            Parameters: { In: { Type: 'String' } },
+            Resources: { K: parameter('k', { Description: JSON.stringify(props['Tags']) }) },
+            Outputs: { Out: { Value: output } },
+          } as never);
+          expect((child.state().outputs as Record<string, unknown>)['Out']).toBe('***');
+          const identity = credentialFingerprint(ambientCredentialConfig());
+          attributes = { 'Outputs.Out': recoverMaskedOutput(identity, 'stack', 'us-east-1', 'Out') };
+        };
+        const parent = engine([['Child'], ['R']], {
+          onCreate: run,
+          onUpdate: run,
+          attributesOf: (id) => (id === 'Child' ? attributes : {}),
+          noEchoOf: (id) => (id === 'Child' ? ['Outputs.Out'] : []),
+        });
+        const deploy = async (description: string, tag: string): Promise<unknown> => {
+          // Each `cdkd deploy` is its own process.
+          clearRecoverableMaskedOutputs();
+          parent.ops.length = 0;
+          return parent.deploy(
+            stack({
+              Child: {
+                Type: 'AWS::CloudFormation::Stack',
+                Properties: { TemplateURL: 'https://example.com/t.json', Parameters: { In: passed }, Tags: [{ Key: 'n', Value: tag }] },
+              },
+              R: parameter(read, { Description: description }),
+            })
+          );
+        };
+        return { parent, child, deploy };
+      };
+
+      it(`${name} / ${shape}: masked, and an unchanged redeploy sends nothing, after a rotation too`, async () => {
+        const { parent, child, deploy } = start();
+        await deploy('a', '1');
+        expect(parent.sent.get('R')!['Value']).toBe(prefix + value);
+        expect(parent.state().resources['R']!.properties['Value']).toBe('***');
+        for (const rotated of [false, false, true]) {
+          if (rotated) H.secrets.set('s-a', 'NEWHEADXXX-NEWTAILYYY');
+          await deploy('a', '1');
+          expect(parent.ops).toEqual([]);
+        }
+        expect(leaks(parent, ['QZXWVUTSRP'], undefined)).toEqual([]);
+        expect(leaks(child, ['QZXWVUTSRP'], undefined)).toEqual([]);
+      });
+
+      it(`${name} / ${shape}: an edited reader is refused until the child runs in the same deploy`, async () => {
+        const { parent, deploy } = start();
+        await deploy('a', '1');
+        const refused = await deploy('b', '1').then(() => undefined, (error: unknown) => error);
+        expect(String((refused as Error).cause)).toContain('Cannot resolve Child.Outputs.Out for R');
+        expect(parent.ops).toEqual([]);
+        await deploy('b', '2');
+        expect(parent.ops).toEqual(['update Child', 'update R']);
+        expect(parent.sent.get('R')).toMatchObject({ Value: prefix + value, Description: 'b' });
+      });
+    }
+  }
 });
 
 describe('a child stack that cuts a piece itself', () => {

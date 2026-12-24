@@ -19,6 +19,7 @@ export const SCANNED_FILES: readonly string[] = [
   'src/deployment/intrinsic-resolver/getatt/flat-object-attributes.ts',
   'src/deployment/intrinsic-resolver/getatt/secrecy.ts',
   'src/deployment/intrinsic-resolver/getatt/secret-echo.ts',
+  'src/deployment/intrinsic-resolver/getatt/unresolved-reads.ts',
   'src/deployment/intrinsic-resolver/getatt/writable-live.ts',
   'src/deployment/intrinsic-resolver/getatt/anomaly-detector-fallback.ts',
   'src/deployment/intrinsic-resolver/getatt-heal.ts',

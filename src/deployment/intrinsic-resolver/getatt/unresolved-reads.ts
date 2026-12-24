@@ -86,7 +86,9 @@ export function openPartReads(
       }
     },
     settleItem: (list, position) => {
+      // allow-template-keyed-bag-read: a bounds-checked array index
       const pieces = referencesOfPieces.get(list)?.[position];
+      // allow-template-keyed-bag-read: a bounds-checked array index
       const held = pieces?.whole ?? referenceTokensIn(list[position]);
       for (const read of reads) {
         const cut = read.cutReference === true || pieces?.cut === true;
