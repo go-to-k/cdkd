@@ -176,13 +176,10 @@ assert_drift_shows_no_secret() { # usage: assert_drift_shows_no_secret "<phase>"
 assert_no_version_holds_a_secret() { # usage: assert_no_version_holds_a_secret "<phase>"; state, journal and all else of the stack
   local key version body count=0 listed
   listed="$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "${STATE_PREFIX}" --output json |
-    jq -r '.Versions[]? | [.Key, .VersionId] | @tsv')"
+    jq -r '.Versions[]? | [.Key, .VersionId] | @tsv')" || return 1
   while IFS=$'\t' read -r key version; do
     [ -n "${key}" ] || continue
-    body="$(aws s3api get-object --bucket "${STATE_BUCKET}" --key "${key}" --version-id "${version}" /dev/stdout 2>/dev/null | tr -d '\0')" || {
-      echo "FAIL: $1 could not read a version of ${key##*/}" >&2
-      exit 1
-    }
+    body="$(aws s3api get-object --bucket "${STATE_BUCKET}" --key "${key}" --version-id "${version}" /dev/stdout | tr -d '\0')" || return 1
     assert_no_secret "$1 a version of ${key##*/}" "${body}"
     case "${key}" in "${STATE_KEY}") count=$((count + 1)) ;; esac
   done <<<"${listed}"

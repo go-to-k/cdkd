@@ -436,6 +436,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a leaf that holds the mask already stays as it is (go-to-k/cdkd#9221)',
   },
+  'src/deployment/secret-redaction/rendered-definition.ts#placedLeaf#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a leaf that holds only the mask already stays as it is (go-to-k/cdkd#9221)',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#placedLeaf#mentionsDynamicReference(held)': {
+    count: 1,
+    why: 'a readback that holds a reference of its own is masked, not spelled (go-to-k/cdkd#9221); a wider check hides MORE, never less',
+  },
   'src/deployment/secret-redaction/rendered-definition.ts#maskRenderedDefinition#isMaskLeaf(bag[key])': {
     count: 1,
     why: 'a definition masked whole already stays as it is (go-to-k/cdkd#9221)',

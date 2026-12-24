@@ -32,6 +32,7 @@ import {
   maskReadbackAtCoordinates,
   redactForState,
 } from '../../../src/deployment/secret-redaction.js';
+import { placedLeaf } from '../../../src/deployment/secret-redaction/rendered-definition.js';
 import { redactAtProvenance } from '../../../src/deployment/secret-redaction/context.js';
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
 
@@ -708,6 +709,13 @@ export async function f(rec: any, provider: any, ok: boolean) {
       keepTemplateLiteralLeaves: () =>
         // The template spells the reference: the readback's plaintext stays out.
         keepTemplateLiteralLeaves({ Auth: EXPR }, { Auth: PLAIN }, { Auth: EXPR }, secrets()),
+      placedLeaf: () =>
+        placedLeaf(
+          'x-\u{E002}0\u{E002}-y',
+          `x-${PLAIN}-y`,
+          [{ text: EXPR, placeholder: undefined, inString: true }],
+          [PLAIN]
+        ),
       // The record holds the reference: the stored plaintext is put back on it.
       storedReferenceLeavesPutBack: () => storedReferenceLeavesPutBack({ Auth: PLAIN }, { Auth: EXPR }),
       // The readback's plaintext stays out where `properties` spells the

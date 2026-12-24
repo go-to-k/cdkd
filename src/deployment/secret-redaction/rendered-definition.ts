@@ -454,8 +454,12 @@ interface Placed {
 
 const MASKED: Placed = { value: SECRET_MASK, sure: false };
 
-/** The record's own spelling, where that resolves to what the service holds; else the mask. */
-function placedLeaf(
+/**
+ * The record's own spelling, where that resolves to what the service holds; else the mask.
+ *
+ * @internal Exported for its unit tests.
+ */
+export function placedLeaf(
   marked: string,
   held: unknown,
   secrets: readonly MarkedSecret[],
@@ -515,7 +519,8 @@ function hasOnlyPlacesOf(marked: unknown, held: unknown): boolean {
 }
 
 interface Placing {
-  readonly leaf: (marked: string, held: unknown) => Placed;
+  readonly secrets: readonly MarkedSecret[];
+  readonly secretTexts: readonly string[] | undefined;
   /** Whether every value was seen to end where its text does. */
   readonly isProven: boolean;
   isMemberGone: boolean;
@@ -524,7 +529,9 @@ interface Placing {
 /** Returns `held` itself where it holds nothing to hide. */
 function placed(marked: unknown, held: unknown, placing: Placing): Placed {
   if (!isMarked(marked) || isMaskLeaf(held)) return { value: held, sure: true };
-  if (typeof marked === 'string') return placing.leaf(marked, held);
+  if (typeof marked === 'string') {
+    return placedLeaf(marked, held, placing.secrets, placing.secretTexts);
+  }
   if (Array.isArray(marked)) {
     if (!Array.isArray(held) || held.length !== marked.length) return MASKED;
     const items = marked.map((item, i) => placed(item, held[i], placing));
@@ -649,7 +656,8 @@ export function maskRenderedDefinition(
       isProven &&= isWithin;
       if (body !== undefined && (isWithin || !isSent)) {
         const placing: Placing = {
-          leaf: (text, value) => placedLeaf(text, value, marked.secrets, secretTexts),
+          secrets: marked.secrets,
+          secretTexts,
           isProven: isWithin,
           isMemberGone: false,
         };
