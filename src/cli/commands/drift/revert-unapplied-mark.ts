@@ -2,42 +2,16 @@
  * Refuse keys AWS was never seen taking: reverting them from the observed baseline would settle
  * the mark while record and AWS disagree.
  */
-import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import {
   unsettledPropertiesOf,
   withUnsettledProperties,
 } from '../../../state/unsettled-properties.js';
-import { comparableRecordedValue } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
-import {
-  sentDesiredOf,
-  sentValueComparator,
-  sentValueUnheld,
-} from '../../../deployment/unsettled-convergence.js';
+import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
-
-export async function unappliedMarkKeys(
-  record: ResourceState,
-  provider: ResourceProvider
-): Promise<string[]> {
-  const properties = record.properties;
-  const baseline = record.observedProperties;
-  if (properties === undefined || baseline === undefined) return [];
-  const keys = [...unsettledPropertiesOf(record)]
-    .filter((key) => comparableRecordedValue(properties[key]))
-    .sort();
-  if (keys.length === 0) return [];
-  try {
-    const cmp = await sentValueComparator(provider, record.resourceType);
-    const sent = sentDesiredOf(cmp, properties);
-    return keys.filter((key) => sentValueUnheld(cmp, key, properties, sent, baseline));
-  } catch {
-    return keys;
-  }
-}
 
 function under(path: string, key: string): boolean {
   return path === key || path.startsWith(`${key}.`) || path.startsWith(`${key}[`);

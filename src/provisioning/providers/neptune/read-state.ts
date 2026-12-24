@@ -2,7 +2,7 @@ import type { NeptuneProvider } from '../neptune-provider.js';
 import { DescribeDBSubnetGroupsCommand, ListTagsForResourceCommand } from '@aws-sdk/client-neptune';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
-import type { ResourceNotFound } from '../../../types/resource.js';
+import type { ReadCurrentStateContext, ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { isUsableAttemptedName } from '../../../state/unsettled-properties.js';
 import {
@@ -17,6 +17,7 @@ import {
   readClusterRestore,
   stringList,
 } from './shared.js';
+import { overlayOwnPendingValues } from '../db-transition.js';
 import { liveZonesNamed } from '../docdb/cluster-drift.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
@@ -181,13 +182,15 @@ export async function readCurrentState(
   this: NeptuneProvider,
   physicalId: string,
   _logicalId: string,
-  resourceType: string
+  resourceType: string,
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   switch (resourceType) {
     case 'AWS::Neptune::DBInstance':
-      return this.readCurrentStateDBInstance(physicalId);
+      return this.readCurrentStateDBInstance(physicalId, properties, context);
     case 'AWS::Neptune::DBCluster':
-      return this.readCurrentStateDBCluster(physicalId);
+      return this.readCurrentStateDBCluster(physicalId, properties, context);
     case 'AWS::Neptune::DBSubnetGroup':
       return this.readCurrentStateDBSubnetGroup(physicalId);
     default:
@@ -197,7 +200,9 @@ export async function readCurrentState(
 
 export async function readCurrentStateDBInstance(
   this: NeptuneProvider,
-  physicalId: string
+  physicalId: string,
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let inst;
   try {
@@ -240,12 +245,15 @@ export async function readCurrentStateDBInstance(
   if (pg !== undefined) result['DBParameterGroupName'] = pg;
 
   if (inst.DBInstanceArn) await this.attachTags(result, inst.DBInstanceArn);
+  overlayOwnPendingValues(result, inst.PendingModifiedValues, properties, context);
   return result;
 }
 
 export async function readCurrentStateDBCluster(
   this: NeptuneProvider,
-  physicalId: string
+  physicalId: string,
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let cluster;
   try {
@@ -312,6 +320,7 @@ export async function readCurrentStateDBCluster(
     result['AvailabilityZones'] = [...cluster.AvailabilityZones];
   }
   if (cluster.DBClusterArn) await this.attachTags(result, cluster.DBClusterArn);
+  overlayOwnPendingValues(result, cluster.PendingModifiedValues, properties, context);
   return result;
 }
 

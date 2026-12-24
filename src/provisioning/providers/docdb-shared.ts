@@ -73,11 +73,7 @@ export function docdbServerlessScaling(
   return { MinCapacity: min, MaxCapacity: max };
 }
 
-export function holdsDocDBPendingValue(value: unknown): boolean {
-  if (value === undefined || value === null) return false;
-  if (typeof value === 'object') return Object.values(value).some(holdsDocDBPendingValue);
-  return true;
-}
+export { holdsPendingValue as holdsDocDBPendingValue } from './db-transition.js';
 
 export function isDocDBNotFoundError(error: unknown, faultName: string): boolean {
   if (!(error instanceof Error)) return false;

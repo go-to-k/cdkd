@@ -193,6 +193,15 @@ export const EXEMPTIONS: readonly Exemption[] = [
       '(bound (5))',
   },
   {
+    file: 'src/deployment/deploy-engine/observed-capture-unapplied.ts',
+    fn: 'holdSentValues',
+    count: 1,
+    reason:
+      'the drained readback with the sent value at keys AWS has yet to apply (go-to-k/cdkd#9094), seeded by ' +
+      '`baselineHoldingExpected`, which leaves out a secret-bearing key, through the same persist choke point as ' +
+      '`drainObservedCaptures` (bound (5))',
+  },
+  {
     file: 'src/deployment/unsent-baseline.ts',
     fn: 'keepUnsent',
     count: 1,
@@ -276,6 +285,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     reason:
       'the deploy-start refresh of a record with no baseline (a missed capture), and an in-place update\'s ' +
       'keys it left unchanged (proven by the earlier baseline)',
+  },
+  {
+    file: 'src/deployment/deploy-engine/observed-capture-unapplied.ts',
+    fn: 'holdSentValues',
+    count: 1,
+    kind: 'expected-seeded',
+    reason: 'an in-place update\'s sent keys the read still shows replaced (go-to-k/cdkd#9094)',
   },
   {
     file: 'src/deployment/rollback-executor/prior-baseline.ts',

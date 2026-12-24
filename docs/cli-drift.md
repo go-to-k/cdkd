@@ -110,12 +110,22 @@ access: the policies, permissions boundary and groups of an IAM role, user or
 group, a security group's rules, a resource policy, and the public access
 settings of a bucket, subnet or database. For any other property your app does
 not declare, it takes what AWS holds then, because AWS moves some of them itself
-(an Auto Scaling group's `DesiredCapacity`). So does a rollback under
-`--no-wait` for a property it sent. A setting only the failed deploy declared is
+(an Auto Scaling group's `DesiredCapacity`). A setting only the failed deploy declared is
 the exception: where a rollback could not put it back, the snapshot keeps what it
 had before that deploy, so drift reports the setting. A rollback also keeps
 reporting a difference drift reported before it, at a property that neither the
 failed deploy nor the restored template declares.
+
+AWS can apply an update after the deploy returns: a database's instance class,
+or any update under `--no-wait`. The snapshot holds the value the deploy or
+rollback sent, not the old one AWS still shows. Drift reports the difference
+until AWS has applied the value, and nothing after that. In these cases the
+snapshot can keep the old value: a string or block your app declares for the
+first time (AWS often spells it another way), a property your app no longer
+declares, and, for most types, a list declared for the first time or a value sent
+over one you took with `--accept`. For a resource deployed through Cloud Control,
+the deploy warns that AWS has not applied the value yet. If drift reports your own
+deploy, use `--accept`, not `--revert`.
 
 A deploy or a rollback that changes a list of managed policies, inline policies,
 groups or security group rules sends only its own changes, so a member added
@@ -230,9 +240,8 @@ instead of clean, until `cdkd state refresh-observed` or the next deploy takes
 one.
 
 An update can report success without AWS taking a value: Cloud Map keeps a
-service's `DnsConfig.RoutingPolicy`, as CloudFormation does. The snapshot the
-deploy took right after is then what AWS still holds, while state holds the
-new value. When that read still matches the previous snapshot at a property
+service's `DnsConfig.RoutingPolicy`, as CloudFormation does. When the read right
+after the update still matches the previous snapshot at a property
 the update changed, the previous value matched it there (or the update added
 a number or boolean property and the snapshot held AWS's value for it), and the
 new value does not, the deploy warns and records the property as unsettled. An
@@ -241,12 +250,15 @@ it in another spelling (an RDS `EngineVersion` of `8.0` read back as
 `8.0.35`). Drift compares an
 unsettled property against the value in state instead, and reports it drifted
 until AWS holds that value, `--accept` records what AWS holds, or a later
-deploy applies it (each deploy sends it again). `--revert` refuses such a
-property and exits 2: it would send AWS the value AWS already holds. cdkd
-still tries its other drifted properties. A removed property, a value
+deploy applies it (each deploy sends it again). `--revert` sends the value once
+more, and exits 2 and keeps the property unsettled if AWS still does not hold it.
+With a snapshot that holds AWS's value (an older cdkd took it, or the resource is
+deployed through Cloud Control), `--revert` refuses the property and exits 2, but
+still tries the other drifted properties. A removed property, a value
 holding a dynamic reference or a mask, and a property the read cannot return
-are never recorded this way, and neither is one the provider reports AWS is
-still applying, nor any under `--no-wait`. If the template spells a value that AWS stores in
+are never recorded this way. Neither is one the provider reports AWS is
+still applying, nor any under `--no-wait`: the snapshot holds the sent value
+instead. If the template spells a value that AWS stores in
 another form, use AWS's form.
 
 CloudWatch Logs returns a resource policy's lists in a different order from

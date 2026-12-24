@@ -40,18 +40,6 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9001: a hit only makes the deploy take LESS of an earlier drift baseline (the key is compared with the template instead); it never unmasks, stores or prints a value",
   },
-  "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#valueMentionsDynamicReference(value)": {
-    count: 1,
-    why: "go-to-k/cdkd#8610: a hit EXCLUDES the key from the unapplied-write comparison (the capture names nothing, drift adds no change), so the key keeps its pre-#8610 treatment; it never unmasks or prints a value",
-  },
-  "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#mentionsMask(value)": {
-    count: 1,
-    why: "go-to-k/cdkd#8610: a hit EXCLUDES the key from the unapplied-write comparison (the capture names nothing, drift adds no change), so the key keeps its pre-#8610 treatment; it never unmasks or prints a value",
-  },
-  "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#mentionsMaskedIdSegment(value)": {
-    count: 1,
-    why: "go-to-k/cdkd#8610: a hit EXCLUDES the key from the unapplied-write comparison (the capture names nothing, drift adds no change), so the key keeps its pre-#8610 treatment; it never unmasks or prints a value",
-  },
   "src/deployment/rollback-executor/replay-cc-removal-keep.ts#secretShaped#mentionsMask(value)": {
     count: 1,
     why: "go-to-k/cdkd#8039: a hit REFUSES to copy a kept Cloud Control value between records (or read it back), leaving the pre-#8039 revert with a warning naming no value; it never unmasks or prints anything",

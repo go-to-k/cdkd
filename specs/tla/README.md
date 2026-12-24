@@ -175,6 +175,7 @@ the model changed so that an invariant that held on main no longer does.
 | `capture-baseline/B-9060-prefix` | as B with `MovesFollowed = FALSE` (main before #9060: a value the write moved under a property it did not send kept its earlier baseline, so drift reported cdkd's own write) | NoOwnMoveReported | **violated: #9060**, pre-fix witness |
 | `capture-baseline/B-9067-prefix` | as B with `LeftoversKept = "none"` (main before #9067: a rollback recorded a setting the undone deploy added, which AWS keeps, as the baseline) | NoSilentClean | **violated: #9067**, pre-fix witness |
 | `capture-baseline/B-9067-newest-prefix` | as B with `LeftoversKept = "newest"` (#9067's first fix: the revert of an older segment took the newer one's leftover as the baseline) | NoSilentClean | **violated: #9067**, pre-fix witness |
+| `capture-baseline/B-9094-prefix` | as B with `InFlightSeeded = FALSE` (main before #9094: AWS applied an accepted update after the read, whose old value became the baseline, so drift reported the deploy itself and `--revert` undid it) | NoOwnMoveReported | **violated: #9094**, pre-fix witness |
 | `global-table-capacity/R` | Wait for each regional read override before capture | ReplicaBaseline | holds |
 | `global-table-capacity/R-prefix` | Capture when ACTIVE while reads still show the source | ReplicaBaseline | **violated** ([#8348](https://github.com/go-to-k/cdkd/issues/8348)) |
 | `global-table-capacity/C` | Wait for active, in-range capacity and use the observed write | CapacityOrder | holds |
