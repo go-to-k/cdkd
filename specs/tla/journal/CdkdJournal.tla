@@ -34,7 +34,7 @@
                    and record the segments read (journalSegmentsAtStart)
      LedgerPut     state/create-token-ledger.ts              `sent` recorded BEFORE the create
                    (only LEDGER_TOKEN_RESOURCE_TYPES / name-adopting intents; a
-                    create-by-name intent, which no destroy deletes, is
+                    create-by-name intent, which never lets a destroy delete its resource, is
                     create-intent/CdkdCreateIntent.tla's,
                     providers/create-token-ledger.ts#LEDGER_TOKEN_RESOURCE_TYPES,
                     generated-name-guard.ts#recordPlannedIntents) -> constant WriteAhead
