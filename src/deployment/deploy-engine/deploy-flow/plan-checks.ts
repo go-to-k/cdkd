@@ -151,6 +151,7 @@ export async function refuseUnsafePlan(
     changes,
     template: effectiveTemplate,
     conditions,
+    heldNoEcho: engine.noEchoRun.heldReferences.own,
     resolve: (value) => engine.resolver.resolve(value, diffResolverContext),
   });
   const recreateTargets = recreateTargetIdsFor(engine.options.recreateTargets, stackName);

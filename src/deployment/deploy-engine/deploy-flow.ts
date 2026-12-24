@@ -54,7 +54,8 @@ import { settleHeldCredentialCopies } from './credential-held-superseded.js';
 import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { settleJournalAtStart } from './deploy-flow/journal-at-start.js';
 import { refuseInvalidAttributeNames } from './deploy-flow/attribute-names.js';
-import { resolveDeployParameters } from './deploy-flow/parameters.js';
+import { warnUnprovenHeldKeys } from './held-noecho.js';
+import { parametersForConditions, resolveDeployParameters } from './deploy-flow/parameters.js';
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-references.js';
@@ -326,7 +327,7 @@ export async function doDeployWithPrefetch(
       stackName,
       template,
       currentState,
-      parameterValues,
+      parameterValues: parametersForConditions(engine, parameterValues),
     });
 
     const effectiveTemplate = engine.templateParser.filterResourcesByCondition(
@@ -576,6 +577,7 @@ export async function doDeployWithPrefetch(
         )
     );
     clock.lap('resource DAG');
+    warnUnprovenHeldKeys(engine, stackName);
 
     try {
       void engine.stateBackend.warmConnections(

@@ -1,3 +1,4 @@
+import { heldNoEchoValue } from './held-references.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand, logRender, maskValueLeaves } from './masking-display.js';
@@ -186,7 +187,7 @@ export async function resolveRef(
 
   // Test membership, not value: a declared parameter holding `undefined` must still take this arm.
   if (context.parameters && Object.hasOwn(context.parameters, logicalId)) {
-    const value = context.parameters[logicalId];
+    const value = heldNoEchoValue(resolver, logicalId, context.parameters[logicalId], context);
     const declared = context.template.Parameters;
     // `!= null`, not `!== undefined`: an empty YAML `Parameters:` parses to null.
     const paramDef = (

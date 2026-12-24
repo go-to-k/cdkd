@@ -8,6 +8,11 @@ import type { IntrinsicFunctionResolver } from './intrinsic-function-resolver.js
 import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
 import { childTemplateLoader } from './nested-output-templates.js';
 import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-check.js';
+import { heldNoEchoReadBy, heldNoEchoTexts } from './held-noecho-references.js';
+import { createNoEchoValueMacs, heldTextWasSent, noEchoValueMacsOf } from './noecho-value-macs.js';
+import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
+import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
+import { getCreateOnlyPropertyPaths } from '../provisioning/create-only-properties.js';
 import { healUnsentReferences } from './unsent-reference-heal.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
@@ -70,7 +75,10 @@ async function checkLevel(
       }
       if (!state || !isReadableBag(state.resources)) return;
       const level = { ...args, template: child.template, resources: state.resources, stackName };
-      const below = holds && (await holdsSentText(level, state, own));
+      const below =
+        holds &&
+        ((await holdsSentText(level, state, own)) ||
+          (await holdsSentNoEchoText(level, state, own)));
       if (
         (below ||
           (await checkLevel(level, child.childTemplate, new Set(chain).add(child.identity))).size >
@@ -157,6 +165,52 @@ async function holdsSentText(
     warn: () => undefined,
   });
   return Object.entries(resources).some(([id, record]) => record !== state.resources[id]);
+}
+
+/** Compares MACs, as the record of a property that reads a NoEcho parameter holds only a mask. */
+async function holdsSentNoEchoText(
+  { template, stackName, region }: NestedReferenceCheck,
+  state: StackState,
+  parameters: Record<string, unknown>
+): Promise<boolean> {
+  const texts = heldNoEchoTexts(template, parameters);
+  if (texts.size === 0) return false;
+  const candidates: Array<{ recorded: Map<string, string> | undefined; reads: string[] }> = [];
+  for (const [logicalId, resource] of Object.entries(template.Resources ?? {})) {
+    const record = Object.hasOwn(state.resources, logicalId)
+      ? state.resources[logicalId]
+      : undefined;
+    if (record?.resourceType !== resource?.Type || isCustomResourceType(resource?.Type)) continue;
+    const properties = (record?.properties ?? {}) as Record<string, unknown>;
+    const read = Object.entries(resource?.Properties ?? {})
+      .map(([key, node]) => ({ key, reads: heldNoEchoReadBy(node, texts, undefined) }))
+      .filter(({ key, reads }) => reads.length > 0 && holdsMaskLeaf(properties[key]));
+    if (read.length === 0) continue;
+    const createOnly = await getCreateOnlyPropertyPaths(resource.Type).catch(
+      () => [] as ReadonlyArray<readonly string[]>
+    );
+    const recorded = noEchoValueMacsOf(record);
+    for (const { key, reads } of read) {
+      if (createOnly.some((path) => path[0] === key)) continue;
+      candidates.push({ recorded: recorded.get(key), reads });
+    }
+  }
+  if (candidates.length === 0) return false;
+  const current = await createNoEchoValueMacs({
+    template,
+    parameterValues: parameters,
+    heldTexts: texts,
+    stackName,
+    region,
+    stackInstanceId: () => state.stackInstanceId,
+    logger: { debug: () => undefined, info: () => undefined },
+    purpose: 'diff',
+  })?.macs();
+  // Without a MAC to compare, the child's own run could not tell either.
+  if (current === undefined) return false;
+  return candidates.some(
+    ({ recorded, reads }) => recorded === undefined || heldTextWasSent(recorded, reads, current)
+  );
 }
 
 /** The conditions that depend on nothing the parent hands down, and on no value read from AWS. */

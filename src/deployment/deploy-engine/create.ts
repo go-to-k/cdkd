@@ -1,4 +1,5 @@
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
+import { passHeldTexts } from './held-noecho.js';
 import { createOverOwnLeftover } from './create-over-leftover.js';
 import { coerceResolvedProperties } from './coerce-resolved.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -203,6 +204,7 @@ export async function provisionCreate(
       desiredProps['Parameters'],
       noEchoPositionSources(engine.noEchoRun, stateResources)
     );
+    await passHeldTexts(engine, createSecrets, desiredProps['Parameters'], context);
   }
   if (fingerprintSources !== undefined && resourceType === 'AWS::CloudFormation::Stack') {
     recordPassedParameterClasses(

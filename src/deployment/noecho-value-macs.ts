@@ -40,14 +40,16 @@ export interface NoEchoMac {
   mac: Buffer;
 }
 
+/** `resolvedFrom`: `value` is a reference's text, and what was sent is its value. */
 export function noEchoMacMessage(
   binding: string,
   parameter: string,
-  value: unknown
+  value: unknown,
+  resolvedFrom = false
 ): Buffer | undefined {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   if (typeof text !== 'string') return undefined;
-  const kind = typeof value === 'string' ? 's' : 'j';
+  const kind = `${resolvedFrom ? 'r' : ''}${typeof value === 'string' ? 's' : 'j'}`;
   const message = Buffer.from(`${MAC_DOMAIN}\0${binding}\0${parameter}\0${kind}\0${text}`, 'utf8');
   return message.length > MAX_MESSAGE_BYTES ? undefined : message;
 }
@@ -258,6 +260,27 @@ export function noEchoValueMacsOf(record: unknown): Map<string, Map<string, stri
   return read;
 }
 
+const SENT_TEXT = 'cdkd:text:';
+
+/** Whether a MAC shows that the text of a held reference was sent, not its value. */
+export function heldTextWasSent(
+  recorded: ReadonlyMap<string, string> | undefined,
+  parameters: readonly string[],
+  current: ReadonlyMap<string, NoEchoMac> | undefined
+): boolean {
+  return parameters.some((name) => {
+    const text = current?.get(`${SENT_TEXT}${name}`);
+    const before = parseNoEchoMac(recorded?.get(name));
+    return (
+      text !== undefined &&
+      before !== undefined &&
+      before.keyArn === text.keyArn &&
+      before.mac.length === text.mac.length &&
+      timingSafeEqual(before.mac, text.mac)
+    );
+  });
+}
+
 export type NoEchoMacVerdict = 'confirmed' | 'changed' | 'none';
 
 export function noEchoMacVerdict(
@@ -309,6 +332,8 @@ export interface NoEchoValueMacsOptions {
   binding: () => string;
   values: Readonly<Record<string, unknown>>;
   parameters: ReadonlySet<string>;
+  /** Texts of parameters that hold a reference: their MAC names the reference, not its value. */
+  heldTexts?: ReadonlyMap<string, unknown>;
   logger: { debug(message: string): void; info(message: string): void };
   client?: () => NoEchoMacClient;
   ensureKey?: () => Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }>;
@@ -373,8 +398,12 @@ export class NoEchoValueMacs {
     const binding = this.options.binding();
     const messages: Array<[string, Buffer]> = [];
     for (const name of names) {
-      const message = noEchoMacMessage(binding, name, values[name]);
+      const held = this.options.heldTexts?.has(name) === true;
+      const value = held ? this.options.heldTexts?.get(name) : values[name];
+      const message = noEchoMacMessage(binding, name, value, held);
       if (message !== undefined) messages.push([name, message]);
+      const text = held ? noEchoMacMessage(binding, name, value) : undefined;
+      if (text !== undefined) messages.push([`${SENT_TEXT}${name}`, text]);
     }
     if (messages.length === 0) return undefined;
     let failure = await this.attempt(NOECHO_MAC_KEY_ALIAS, messages);
@@ -510,6 +539,7 @@ export function createNoEchoValueMacs(args: {
   template: { Parameters?: unknown };
   parameterValues: Readonly<Record<string, unknown>>;
   inherited?: ReadonlySet<string>;
+  heldTexts?: ReadonlyMap<string, unknown>;
   passedSecret?: ReadonlySet<string>;
   stackName: string;
   region: string;
@@ -531,6 +561,7 @@ export function createNoEchoValueMacs(args: {
     binding: () => noEchoMacBinding(args.stackInstanceId(), args.stackName, args.region),
     values: args.parameterValues,
     parameters,
+    ...(args.heldTexts !== undefined && { heldTexts: args.heldTexts }),
     logger: args.logger,
     ...(args.client !== undefined && { client: args.client }),
     ...(args.purpose !== undefined && { purpose: args.purpose }),

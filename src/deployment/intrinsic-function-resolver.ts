@@ -345,9 +345,11 @@ export class IntrinsicFunctionResolver {
         fromParameter = true;
       });
       if (!fromParameter) return value;
-      const resolved = parameterKeepsReferenceText(context.template, logicalId)
-        ? value
-        : await resolveHeldReferences(this, value, context, obj);
+      const resolved =
+        parameterKeepsReferenceText(context.template, logicalId) ||
+        context.heldNoEcho?.own.has(logicalId)
+          ? value
+          : await resolveHeldReferences(this, value, context, obj);
       if (typeof value === 'string' && resolved === value) {
         recordLeafResolution(this, context, obj, {
           input: value,

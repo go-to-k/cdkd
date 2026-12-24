@@ -30,6 +30,7 @@ import { isWrittenFromDeployedTemplate } from '../masked-property-fingerprints.j
 import { readRecordAttributes } from '../read-only-attribute-healer.js';
 import { type FreshNoEchoReadback, keyOrderFreeJson } from '../deploy-value-equality.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { NO_HELD_NOECHO, type HeldNoEchoReferences } from '../held-noecho-references.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import type { NoEchoValueMacs, PassedSecretMacsMember } from '../noecho-value-macs.js';
 import { noEchoExactEchoLeavesOf } from './noecho/echo-fidelity.js';
@@ -50,6 +51,9 @@ export class NoEchoRunState {
   persistedNoEchoAttributes = new Map<string, ReadonlySet<string>>();
   noEchoConditions: Record<string, boolean> | undefined = undefined;
   inheritedNoEchoParameters: ReadonlySet<string> = new Set();
+  heldReferences: HeldNoEchoReferences = NO_HELD_NOECHO;
+  /** Keys left as they are because nothing tells whether AWS holds the reference's value. */
+  unprovenHeldKeys = new Set<string>();
   noEchoPhysicalIdWarned = new Set<string>();
   /** Canonical JSON of leaves a NoEcho parameter served per resource; never persisted. */
   noEchoPositionedValues = new Map<string, Set<string>>();

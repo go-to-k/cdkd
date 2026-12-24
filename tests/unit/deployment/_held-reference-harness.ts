@@ -33,6 +33,8 @@ export async function deployOnce(input: {
   /** The records of the nested stacks, by name, and their template files. */
   children?: Record<string, StackState>;
   nestedTemplates?: Record<string, string>;
+  /** What AWS reports for a resource, given the last properties it was sent. */
+  readBack?: (id: string, sent: Bag | undefined) => Bag | undefined;
 }) {
   const state = {
     version: input.stateVersion ?? 19,
@@ -57,9 +59,14 @@ export async function deployOnce(input: {
     }),
     getAttribute: vi.fn(),
     // AWS holds what was recorded: for a record of an earlier cdkd, the reference text.
-    readCurrentState: vi.fn(async (_physicalId: string, id: string) =>
-      structuredClone(sent.findLast((c) => c.id === id)?.props ?? input.resources?.[id]?.properties)
-    ),
+    readCurrentState: vi.fn(async (_physicalId: string, id: string) => {
+      const last = sent.findLast((c) => c.id === id)?.props;
+      return structuredClone(
+        input.readBack === undefined
+          ? (last ?? input.resources?.[id]?.properties)
+          : input.readBack(id, last)
+      );
+    }),
   };
   const saveState = vi.fn().mockResolvedValue('etag');
   const ids = Object.keys((input.template['Resources'] ?? {}) as Bag);

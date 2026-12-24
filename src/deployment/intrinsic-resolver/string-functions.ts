@@ -1,4 +1,4 @@
-import { readsHeldText, resolveHeldReferences, resolveKeepingHeldText } from './held-references.js';
+import { readsHeldText, resolveKeepingHeldText, resolvePickedText } from './held-references.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import {
   displayMasked,
@@ -91,7 +91,11 @@ export async function resolveJoin(
 
   let values: unknown = rawValues;
   if (!Array.isArray(values)) {
-    ({ value: values } = await resolveKeepingHeldText(resolver, values, context));
+    const { value: items, noEcho } = await resolveKeepingHeldText(resolver, values, context);
+    values =
+      noEcho === undefined
+        ? items
+        : await resolvePickedText(resolver, items, { held: true, noEcho }, context, source);
   }
 
   if (!Array.isArray(values)) {
@@ -224,7 +228,7 @@ export async function resolveSelect(
     );
   }
 
-  const { value: resolvedList, held } = await resolveKeepingHeldText(resolver, list, context);
+  const { value: resolvedList, ...from } = await resolveKeepingHeldText(resolver, list, context);
 
   if (!Array.isArray(resolvedList)) {
     // Deliberately a plain Error: `cdkd scrub` abandons only this key for it, but the whole
@@ -259,9 +263,13 @@ export async function resolveSelect(
     );
   }
 
-  const result: unknown = held
-    ? await resolveHeldReferences(resolver, resolvedList[position], context, selectSource)
-    : resolvedList[position];
+  const result: unknown = await resolvePickedText(
+    resolver,
+    resolvedList[position],
+    from,
+    context,
+    selectSource
+  );
   // allow-template-keyed-bag-read: a checked non-negative integer index into an array
   const chosen: unknown = Array.isArray(list) ? list[position] : undefined;
   if (context.recordedSecretValues !== undefined && readsHeldText(chosen, context.template)) {
@@ -356,7 +364,7 @@ export async function resolveSplit(
 ): Promise<unknown> {
   const [delimiter, value] = splitArgs;
 
-  const { value: resolvedValue, held } = await resolveKeepingHeldText(resolver, value, context);
+  const { value: resolvedValue, ...from } = await resolveKeepingHeldText(resolver, value, context);
 
   if (typeof resolvedValue !== 'string') {
     const source = describeSplitValueSource(resolver, value);
@@ -475,7 +483,7 @@ export async function resolveSplit(
   resolver.logger.debug(
     `Resolved Fn::Split: split by ${logOperand(resolver, String(delimiter), lineContext, { render: (text) => splitDelimiterRender(resolver, text, lineContext) })} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, pieceTwins, lineContext)), lineContext, { structured: true })}`
   );
-  return held ? await resolveHeldReferences(resolver, result, context, splitSource) : result;
+  return (await resolvePickedText(resolver, result, from, context, splitSource)) as unknown[];
 }
 
 function readsStackId(node: unknown): boolean {

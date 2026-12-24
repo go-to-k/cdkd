@@ -51,6 +51,7 @@ export function buildResolverContext(
      * skip).
      */
     redactedAttributeReads?: RedactedAttributeRead[];
+    serveUnreadNoEcho?: true;
   },
   stackName: string
 ): import('../intrinsic-function-resolver.js').ResolverContext {
@@ -115,6 +116,10 @@ export function buildResolverContext(
       Object.hasOwn(deps.healBaseline(), logicalId)
         ? deps.healBaseline()[logicalId]?.physicalId
         : undefined,
+    ...(deps.noEchoRun().heldReferences.own.size > 0 && {
+      heldNoEcho: deps.noEchoRun().heldReferences,
+    }),
+    ...(base.serveUnreadNoEcho && { serveUnreadNoEcho: true as const }),
     ...(base.redactedAttributeReads && {
       redactedAttributeReads: base.redactedAttributeReads,
     }),

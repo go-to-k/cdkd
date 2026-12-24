@@ -1,3 +1,11 @@
+import {
+  heldKeyVerdicts,
+  heldRotationNote,
+  heldTextCreateOnlyWarning,
+  withHeldMacs,
+  leavesCustomResource,
+  unreadHeldNoEcho,
+} from '../held-noecho.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
@@ -198,6 +206,56 @@ export async function provisionUpdate(
     );
     if (counts) counts.skipped++;
     return;
+  }
+
+  const heldKeys = heldKeyVerdicts(engine, {
+    logicalId,
+    record: currentResource,
+    templateProperties: desiredProps,
+    sources: noEchoSources,
+    pendingParameterLeaves,
+    parameterCoordinates,
+    staleCoordinates,
+    movedAsWritten,
+    unsettledNames,
+  });
+  if (
+    leavesCustomResource(engine, {
+      logicalId,
+      record: currentResource,
+      properties: desiredProps,
+      conditions,
+      unchanged:
+        mayTakeNoChangeSkip &&
+        Object.keys(resolvedProps).every((key) => otherFreshAt(key).length === 0),
+      verdicts: heldKeys,
+      changedKeys: noEchoMacVerdicts({
+        candidates: new Set(pendingParameterLeaves.keys()),
+        record: currentResource,
+        templateProperties: desiredProps,
+        sources: noEchoSources,
+        pendingParameterLeaves,
+        parameterCoordinates,
+        staleCoordinates,
+        movedAsWritten,
+        unsettledNames,
+        current: engine.noEchoRun.noEchoMacs?.settled(),
+      }).changed,
+    })
+  ) {
+    stateResources[logicalId] = withHeldMacs(
+      engine,
+      stateResources[logicalId] ?? currentResource,
+      desiredProps,
+      noEchoSources,
+      heldKeys.keys()
+    );
+    if (counts) counts.skipped++;
+    return;
+  }
+  const unread = unreadHeldNoEcho(engine, desiredProps, conditions);
+  if (unread !== undefined && [...unread.keys].some((key) => heldKeys.get(key) !== 'sent')) {
+    throw unread.error;
   }
 
   // Never send the mask; must stay AFTER the no-change skip.
@@ -403,6 +461,7 @@ export async function provisionUpdate(
   const parameterSettledPaths = new Set<string>();
   const parameterHeldKeys = new Set<string>();
   const parameterUnreadablePaths: string[] = [];
+  const unprovenKeys: string[] = [];
   // Only unreported keys may be settled by MACs: replays never send unreadable ones, so AWS cannot
   // diverge from a MAC.
   const parameterUnreportedPaths = new Set<string>();
@@ -424,6 +483,7 @@ export async function provisionUpdate(
         ? 'held'
         : 'differs';
     };
+    const rotatedKeys: string[] = [];
     const lowered: PropertyChange[] = [];
     late.replacedAnyway =
       recreateDirectionFor(engine.options, stackName, logicalId) !== undefined ||
@@ -445,6 +505,19 @@ export async function provisionUpdate(
         continue;
       }
       const verdict = verdictAt(pc.path);
+      const held = heldKeys.get(pc.path);
+      if (held !== undefined && held !== 'changed' && verdict !== 'held') {
+        if (held === 'sent') {
+          if (verdict === 'differs') rotatedKeys.push(pc.path);
+        } else if (held === 'text' || verdict === 'differs') {
+          engine.logger.warn(heldTextCreateOnlyWarning(logicalId, pc.path, held === 'text'));
+        }
+        if (held === 'sent' || held === 'text' || verdict === 'differs') {
+          parameterSettledPaths.add(pc.path);
+          lowered.push({ ...pc, requiresReplacement: false });
+          continue;
+        }
+      }
       if (verdict === 'read-failed') {
         const denied = read !== undefined && 'failure' in read ? read.denied : undefined;
         throw markNonRetryable(
@@ -495,13 +568,23 @@ export async function provisionUpdate(
         if (parameterCreateOnlyPaths.has(key)) continue;
         if (otherFreshAt(key).length > 0) continue;
         const verdict = verdictAt(key);
+        const held = heldKeys.get(key);
         if (verdict === 'held') {
           parameterSettledPaths.add(key);
           parameterHeldKeys.add(key);
+        } else if (held === 'sent') {
+          if (verdict === 'differs') rotatedKeys.push(key);
+          parameterSettledPaths.add(key);
+        } else if (held === 'no-mac' && verdict !== 'differs' && !unsettledNames.has(key)) {
+          unprovenKeys.push(key);
+          parameterSettledPaths.add(key);
         } else if (verdict === 'not-readable') {
           parameterUnreadablePaths.push(key);
           parameterUnreportedPaths.add(key);
         }
+      }
+      if (rotatedKeys.length > 0 && unread === undefined) {
+        engine.logger.info(heldRotationNote(logicalId, rotatedKeys.sort()));
       }
     } else if (
       engine.noEchoRun.noEchoMacs?.settled() !== undefined &&
@@ -570,6 +653,9 @@ export async function provisionUpdate(
     engine.logger.debug(
       safeMsg`Skipping ${logicalId}: AWS already holds every NoEcho value it carries, and nothing else changed`
     );
+    for (const key of unprovenKeys) {
+      engine.noEchoRun.unprovenHeldKeys.add(`${logicalId}.${key}`);
+    }
     // Keys in `staleUnprovableKeys` keep stale leaves, or every later deploy reads them as moved
     // and refuses.
     const staleHeld = staleCoordinates.filter(
@@ -613,6 +699,16 @@ export async function provisionUpdate(
         provenanceUnchanged
       );
     }
+    const confirmedNow = [...heldKeys.keys()].filter((key) => parameterHeldKeys.has(key));
+    if (confirmedNow.length > 0) {
+      stateResources[logicalId] = withHeldMacs(
+        engine,
+        stateResources[logicalId] ?? currentResource,
+        desiredProps,
+        noEchoSources,
+        confirmedNow
+      );
+    }
     engine.attemptedResolvedProps.delete(logicalId);
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);
@@ -621,6 +717,8 @@ export async function provisionUpdate(
     if (counts) counts.skipped++;
     return;
   }
+
+  if (unread !== undefined) throw unread.error;
 
   if (recordMatchesDesired && parameterUnreadablePaths.length > 0) {
     engine.logger.info(

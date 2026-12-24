@@ -13,6 +13,7 @@ import {
 } from '../../../deployment/masked-property-fingerprints.js';
 import {
   createNoEchoValueMacs,
+  heldTextWasSent,
   noEchoMacBinding,
   noEchoMacParametersOf,
   noEchoMacVerdict,
@@ -20,6 +21,8 @@ import {
   type NoEchoMac,
   type NoEchoMacClient,
 } from '../../../deployment/noecho-value-macs.js';
+import { heldNoEchoReadBy, heldNoEchoTexts } from '../../../deployment/held-noecho-references.js';
+import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import type { NoEchoPositionSources } from '../../../deployment/secret-redaction.js';
 import { getCreateOnlyPropertyPaths } from '../../../provisioning/create-only-properties.js';
 
@@ -31,6 +34,7 @@ function macsFor(args: Parameters<typeof previewNoEchoMacChanges>[0]) {
     createNoEchoValueMacs({
       template: args.template,
       parameterValues: args.parameterValues!,
+      heldTexts: heldNoEchoTexts(args.template, args.parameterValues),
       stackName: args.stackName,
       region: args.region,
       stackInstanceId: () => args.stackInstanceId,
@@ -98,6 +102,8 @@ export async function previewNoEchoMacChanges(args: {
   cache?: NoEchoMacCache;
   writeOnlyLookups?: MacWriteOnlyLookups;
   inputSources?: MaskedInputSources;
+  /** Collects the properties an earlier cdkd sent the text of a reference. */
+  heldText?: string[];
 }): Promise<string[]> {
   if (args.nestedChild || args.parameterValues === undefined) return [];
   if (args.sources.parameters.size === 0) return [];
@@ -115,6 +121,7 @@ export async function previewNoEchoMacChanges(args: {
   const current = await (cached ?? macsFor(args));
   if (cached === undefined) args.cache?.set(cacheKey, Promise.resolve(current));
   if (current === undefined) return [];
+  const held = heldNoEchoTexts(args.template, args.parameterValues);
   const moved: string[] = [];
   const writeOnlyLookups: MacWriteOnlyLookups = args.writeOnlyLookups ?? new Map();
   for (const [logicalId, change, record] of candidates) {
@@ -127,7 +134,10 @@ export async function previewNoEchoMacChanges(args: {
     const keys: string[] = [];
     for (const [key, entry] of recorded) {
       if (!Object.hasOwn(templateProps, key)) continue;
-      if (writeOnly?.has(key) !== true || unsettled.has(key)) continue;
+      const readsHeld =
+        !isCustomResourceType(change.resourceType) &&
+        heldNoEchoReadBy(templateProps[key], held, args.sources.conditions).length > 0;
+      if ((writeOnly?.has(key) !== true && !readsHeld) || unsettled.has(key)) continue;
       if (fingerprints.get(key) !== maskedPropertyFingerprint(templateProps[key])) continue;
       if ((change.propertyChanges ?? []).some((pc) => pc.path === key)) continue;
       const parameters = noEchoMacParametersOf(templateProps[key], args.sources);
@@ -155,7 +165,9 @@ export async function previewNoEchoMacChanges(args: {
         },
       ];
       if (change.changeType === 'NO_CHANGE') change.changeType = 'UPDATE';
-      moved.push(`${logicalId}.${key}`);
+      const read = noEchoMacParametersOf(templateProps[key], args.sources);
+      const sentText = heldTextWasSent(recorded.get(key), read, current);
+      (sentText ? (args.heldText ?? moved) : moved).push(`${logicalId}.${key}`);
     }
   }
   return moved;

@@ -18,6 +18,7 @@ import {
   passedNoEchoParametersOf,
   physicalNameCopiesOf,
 } from '../../../deployment/secret-redaction.js';
+import { passedHeldTextsOf } from '../../../deployment/held-noecho-references.js';
 import {
   markStackBoundary,
   withChildJournalProbe,
@@ -71,6 +72,7 @@ export async function runChildDeploy(
       inheritedReferenceProvenance: snapshotPassProvenance(inheritedSecrets),
       ...(passedClasses && { passedParameterClasses: passedClasses }),
       passedNoEchoParameters: passedNoEchoParametersOf(inheritedSecrets),
+      passedHeldTexts: passedHeldTextsOf(inheritedSecrets),
       inheritedProducerRegions: getCurrentProducerRegions(),
       stackTags,
       onApprovalSettled: getNestedApprovalRelease(),

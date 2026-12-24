@@ -1,3 +1,4 @@
+import { passHeldTexts } from '../held-noecho.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { coerceResolvedProperties } from '../coerce-resolved.js';
 import { childLostWithRecreatedParent } from '../../child-of-recreated-parent.js';
@@ -82,6 +83,7 @@ export async function resolveUpdateInputs(
       ...(parameterValues && { parameters: parameterValues }),
       ...(conditions && { conditions }),
       redactedAttributeReads: [],
+      serveUnreadNoEcho: true,
     },
     stackName
   );
@@ -320,6 +322,7 @@ export async function resolveUpdateInputs(
       desiredProps['Parameters'],
       noEchoPositionSources(engine.noEchoRun, stateResources)
     );
+    await passHeldTexts(engine, updateSecrets, desiredProps['Parameters'], context);
   }
   if (fingerprintSources !== undefined && resourceType === 'AWS::CloudFormation::Stack') {
     recordPassedParameterClasses(

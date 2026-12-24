@@ -72,6 +72,9 @@ export interface DeployEngineOptions {
   /** Must always be overwritten for a child, so a grandchild never inherits it. */
   passedNoEchoParameters?: ReadonlySet<string> | undefined;
 
+  /** The reference text behind parameters the parent resolved. Always overwritten for a child. */
+  passedHeldTexts?: ReadonlyMap<string, unknown> | undefined;
+
   inheritedProducerRegions?: (() => ProducerRegionEvidence) | undefined;
 
   onCurrentStateLoaded?: (stackName: string, state: StackState | undefined) => Promise<void>;

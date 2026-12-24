@@ -126,6 +126,10 @@ export interface ResolverContext {
   provenanceSuppressed?: true;
   /** The text being resolved came out of a parameter or a mapping. */
   provenanceThroughParameter?: true;
+  /** NoEcho parameters whose text holds a reference; `parameters` holds their values. */
+  heldNoEcho?: import('../held-noecho-references.js').HeldNoEchoReferences;
+  /** The caller refuses a text it is served for a value that could not be read. */
+  serveUnreadNoEcho?: true;
   /** The caller resolves the references itself, member by member. */
   keepHeldText?: true;
   /** Print-only, log-only needles: read by the render mask, never used to detect or decide. */

@@ -14,6 +14,7 @@ import {
   type ResourceState,
 } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { changesMoreThanNoEcho, secureHeldKeys } from './held-noecho-references.js';
 import {
   declaresParameter,
   parameterKeepsReferenceText,
@@ -137,15 +138,19 @@ export async function refuseSecretsHeldForCustomResources(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   template: CloudFormationTemplate;
   conditions: Record<string, boolean> | undefined;
+  /** The texts of NoEcho parameters that hold a reference. */
+  heldNoEcho: ReadonlyMap<string, unknown>;
   resolve: Resolve;
 }): Promise<void> {
   const lines: string[] = [];
-  for (const [logicalId, { changeType, resourceType }] of input.changes) {
+  for (const [logicalId, change] of input.changes) {
+    const { changeType, resourceType } = change;
     if (changeType !== 'CREATE' && changeType !== 'UPDATE') continue;
-    if (!isCustomResourceType(resourceType)) continue;
+    if (!isCustomResourceType(resourceType) || !changesMoreThanNoEcho(change)) continue;
     const properties = input.template.Resources?.[logicalId]?.Properties ?? {};
-    const paths: string[] = [];
+    const paths = secureHeldKeys(properties, input.heldNoEcho, input.conditions);
     for (const [key, node] of Object.entries(properties)) {
+      if (paths.includes(key)) continue;
       for (const read of referenceReads(node, undefined, input.template, input.conditions)) {
         let text: unknown;
         try {

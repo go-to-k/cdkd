@@ -579,7 +579,9 @@ export async function computeStackDiff(
       : Object.fromEntries(
           Object.entries(conditions).filter(([name]) => !stillUnknown.includes(name))
         );
+  const heldText: string[] = [];
   const macMoved = await previewNoEchoMacChanges({
+    heldText,
     changes,
     template: effectiveTemplate,
     resources: stateForDiff.resources,
@@ -597,6 +599,11 @@ export async function computeStackDiff(
     ...(macWriteOnlyLookups !== undefined && { writeOnlyLookups: macWriteOnlyLookups }),
     ...(maskedInputs.sources !== undefined && { inputSources: maskedInputs.sources }),
   });
+  if (heldText.length > 0) {
+    logger.info(
+      safeMsg`Stack ${displayStackName(stackName)}: ${heldText.sort().join(', ')} hold the text of a {{resolve:...}} reference that a NoEcho parameter holds, because an earlier cdkd sent the text: the deploy sends its value.`
+    );
+  }
   if (macMoved.length > 0) {
     logger.info(
       safeMsg`Stack ${displayStackName(stackName)}: ${macMoved.sort().join(', ')} read a NoEcho parameter whose value changed since the last deploy (its recorded MAC differs): the deploy sends it.`
