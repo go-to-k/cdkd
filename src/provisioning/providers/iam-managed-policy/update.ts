@@ -160,7 +160,7 @@ export async function update(
   }
 
   if (needsReplacement) {
-    await context?.beforeReplace?.();
+    await context?.beforeReplace?.('create-first');
     const reason =
       newPolicyName !== oldPolicyName ? 'ManagedPolicyName' : pathChanged ? 'Path' : 'Description';
     log.debug(`${reason} changed, replacing managed policy: ${v(physicalId)} (${reason} mutation)`);
@@ -172,6 +172,7 @@ export async function update(
     });
     let orphanReason: string | undefined;
     try {
+      context?.beforeOldDelete?.();
       const deleteResult = await this.delete(
         logicalId,
         physicalId,

@@ -63,8 +63,10 @@ What it cannot find:
 
 When you select some of the stacks, a validation plugin's error in another
 stack is shown as a warning: it stops the synthesis, so it also stops a deploy
-of the selected ones. `cdkd deploy` also deploys the stacks that a selected
-stack depends on; select them too to check them.
+of the selected ones.
+
+Like `cdkd deploy`, `cdkd validate MyStack` also checks the stacks `MyStack`
+depends on. Pass `--exclusively` (`-e`) to check only the stacks you name.
 
 ## Exit codes
 
@@ -85,6 +87,7 @@ here too.
 | --- | --- | --- |
 | `[stacks...]` | every stack | Which stacks to check. Takes the patterns under [Selecting stacks](cli-list.md#selecting-stacks). |
 | `--strict` | `false` | Exit `1` on warnings too. |
+| `-e`, `--exclusively` | `false` | Check only the stacks you name, not the stacks they depend on. |
 | `-a`, `--app <command>` | `CDKD_APP`, then `cdk.json` | The CDK app command, or a path to a synthesized assembly directory. |
 | `--output <path>` | `cdk.out` | Directory to synthesize into. |
 | `-c`, `--context <key=value>` | | Context values. Repeatable. |

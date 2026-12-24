@@ -127,7 +127,7 @@ export async function updateResource(
   previousProperties: Record<string, unknown>,
   log: MaskedLogSinks,
   driftRevert = false,
-  beforeReplace?: UpdateContext['beforeReplace']
+  replaceHooks?: Pick<UpdateContext, 'beforeReplace' | 'beforeOldDelete'>
 ): Promise<ResourceUpdateResult> {
   log.debug(`Updating API Gateway Resource ${logicalId}: ${physicalId}`);
 
@@ -142,7 +142,7 @@ export async function updateResource(
         "its PathPart differs from the live resource's, and cdkd would re-create the resource to revert it"
       );
     }
-    await beforeReplace?.();
+    await replaceHooks?.beforeReplace?.('create-first');
     log.debug(
       `PathPart changed from "${log.value(oldPathPart)}" to "${log.value(newPathPart)}", replacing resource`
     );
@@ -163,6 +163,7 @@ export async function updateResource(
             `may be orphaned and require manual cleanup.`
         );
       } else {
+        replaceHooks?.beforeOldDelete?.();
         await this.deleteResource(logicalId, physicalId, resourceType, previousProperties, {
           maskSecrets: log.mask,
         });

@@ -247,8 +247,8 @@ set +e
 OUT_DEPLOY="$(cdkd deploy "${SRC}" "${STATE_FLAGS[@]}" --yes 2>&1)"; rc_deploy=$?
 OUT_DESTROY="$(cdkd destroy "${SRC}" "${STATE_FLAGS[@]}" --force 2>&1)"; rc_destroy=$?
 OUT_DEPLOY_DST="$(cdkd deploy "${DST}" "${STATE_FLAGS[@]}" --yes 2>&1)"; rc_deploy_dst=$?
-cdkd diff "${SRC}" "${STATE_FLAGS[@]}" >/dev/null 2>&1; rc_diff=$?
-cdkd diff "${DST}" "${STATE_FLAGS[@]}" >/dev/null 2>&1; rc_diff_dst=$?
+cdkd diff "${SRC}" -e "${STATE_FLAGS[@]}" >/dev/null 2>&1; rc_diff=$?
+cdkd diff "${DST}" -e "${STATE_FLAGS[@]}" >/dev/null 2>&1; rc_diff_dst=$?
 set -e
 [ "${rc_deploy}" -ne 0 ] || { echo "FAIL: deploy of the source ran over an unfinished move" >&2; exit 1; }
 [ "${rc_destroy}" -ne 0 ] || { echo "FAIL: destroy of the source ran over an unfinished move" >&2; exit 1; }

@@ -1863,34 +1863,62 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       s3Client.send.mockResolvedValueOnce({});
       // 2nd: DeleteObject (the stack-instance sibling, #5064 -- fail-closed)
       s3Client.send.mockResolvedValueOnce({});
-      // 3rd: DeleteObject (new key)
+      // 3rd: DeleteObject (the rollback journal, #1183; before the record, fail-closed, #9215)
       s3Client.send.mockResolvedValueOnce({});
-      // 4th: GetObject for legacy region match
+      // 4th, 5th: ListObjectVersions (the journal's and, beside it, the sibling's noncurrent
+      // versions: none)
+      s3Client.send.mockResolvedValueOnce({});
+      s3Client.send.mockResolvedValueOnce({});
+      // 6th: DeleteObject (new key)
+      s3Client.send.mockResolvedValueOnce({});
+      // 7th: GetObject for legacy region match
       s3Client.send.mockResolvedValueOnce({ Body: bodyOf(v1State('S', 'us-east-1')) });
-      // 5th: DeleteObject (legacy key)
+      // 8th: DeleteObject (legacy key)
       s3Client.send.mockResolvedValueOnce({});
 
       await backend.deleteState('S', 'us-east-1');
 
       const cmds = s3Client.send.mock.calls.map((c: unknown[]) => c[0]);
-      expect((cmds[0] as DeleteObjectCommand).input.Key).toBe('cdkd/S/us-east-1/create-tokens.json');
-      expect((cmds[1] as DeleteObjectCommand).input.Key).toBe(
-        'cdkd/S/us-east-1/stack-instance.json'
-      );
-      expect(cmds[2]).toBeInstanceOf(DeleteObjectCommand);
-      expect((cmds[2] as DeleteObjectCommand).input.Key).toBe('cdkd/S/us-east-1/state.json');
-      expect(cmds[4]).toBeInstanceOf(DeleteObjectCommand);
-      expect((cmds[4] as DeleteObjectCommand).input.Key).toBe('cdkd/S/state.json');
-      // deleteState also sweeps the rollback journal (issue #1183).
-      const deletedKeys = cmds
+      const deletes = cmds
         .filter((c: unknown) => c instanceof DeleteObjectCommand)
         .map((c: DeleteObjectCommand) => c.input.Key);
+      // The record last, after every sibling; the journal swept once.
+      expect(deletes).toEqual([
+        'cdkd/S/us-east-1/create-tokens.json',
+        'cdkd/S/us-east-1/stack-instance.json',
+        'cdkd/S/us-east-1/rollback-journal.json',
+        'cdkd/S/us-east-1/state.json',
+        'cdkd/S/state.json',
+      ]);
+    });
+
+    it('a journal delete that fails stops before the record is deleted (#9215)', async () => {
+      s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
+      s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+      s3Client.send.mockRejectedValueOnce(
+        Object.assign(new Error('denied'), { name: 'AccessDenied' })
+      ); // rollback journal delete
+      s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+      s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
+
+      await expect(backend.deleteState('S', 'us-east-1')).rejects.toThrow(
+        /Failed to delete the rollback journal for stack S .*The state record was left in place/
+      );
+
+      const deletedKeys = s3Client.send.mock.calls
+        .map((c: unknown[]) => c[0])
+        .filter((cmd: unknown) => cmd instanceof DeleteObjectCommand)
+        .map((cmd: DeleteObjectCommand) => cmd.input.Key);
       expect(deletedKeys).toContain('cdkd/S/us-east-1/rollback-journal.json');
+      expect(deletedKeys).not.toContain('cdkd/S/us-east-1/state.json');
     });
 
     it('leaves a legacy key alone when its region does not match', async () => {
       s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
       s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+      s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+      s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+      s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
       s3Client.send.mockResolvedValueOnce({}); // delete new key
       s3Client.send.mockResolvedValueOnce({ Body: bodyOf(v1State('S', 'us-west-2')) });
 
@@ -1916,6 +1944,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
     it('sweeps a legacy key whose body names NO region', async () => {
       s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
       s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+      s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+      s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+      s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
       s3Client.send.mockResolvedValueOnce({}); // delete new key
       s3Client.send.mockResolvedValueOnce({ Body: bodyOf(v1State('S')) }); // probe: no region
       s3Client.send.mockResolvedValueOnce({}); // delete legacy key
@@ -1935,6 +1966,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       // and a read that failed must never authorise a delete.
       s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
       s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+      s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+      s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+      s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
       s3Client.send.mockResolvedValueOnce({}); // delete new key
       s3Client.send.mockRejectedValueOnce(
         Object.assign(new Error('AccessDenied'), { name: 'AccessDenied' })
@@ -1957,6 +1991,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       // #2550's asymmetry pointing the other way.
       s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
       s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+      s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+      s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+      s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
       s3Client.send.mockResolvedValueOnce({}); // delete new key
       s3Client.send.mockResolvedValueOnce({
         Body: {
@@ -1983,6 +2020,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       // which is #2550 verbatim.
       s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
       s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+      s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+      s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+      s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
       s3Client.send.mockResolvedValueOnce({}); // delete new key
       s3Client.send.mockResolvedValueOnce({
         Body: {
@@ -2006,6 +2046,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
     it('does not sweep when the probe response carries no body', async () => {
       s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
       s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+      s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+      s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+      s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
       s3Client.send.mockResolvedValueOnce({}); // delete new key
       s3Client.send.mockResolvedValueOnce({}); // probe: no Body
 
@@ -2029,8 +2072,8 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       // destroy of every stack.
       // No local reset: the enclosing suite's beforeEach already runs
       // vi.clearAllMocks(), which clears this hoisted mock.
-      // Only the warning under test: `deleteState`'s journal sweep emits its
-      // own unrelated warning under these mocks, and asserting over the joined
+      // Only the warning under test: `deleteState`'s journal sweep can emit its
+      // own unrelated warning, and asserting over the joined
       // text would let that one satisfy — or falsify — assertions about this
       // one.
       /** Every warning, unfiltered — for asserting that NONE was emitted. */
@@ -2057,6 +2100,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       it('warns with the error CLASS when the probe cannot be read', async () => {
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({}); // delete new key
         s3Client.send.mockRejectedValueOnce(
           Object.assign(
@@ -2081,6 +2127,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       try {
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({}); // delete new key
         s3Client.send.mockRejectedValueOnce(
           Object.assign(
@@ -2110,6 +2159,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
         // into terminal and CI output on every destroy.
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({});
         s3Client.send.mockRejectedValueOnce(
           Object.assign(
@@ -2136,6 +2188,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
         // absence produces the commonest instance of this warning.
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({});
         s3Client.send.mockRejectedValueOnce(
           Object.assign(new Error('denied'), { name: 'AccessDenied' })
@@ -2158,6 +2213,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
         // an error CLASS and never a message.
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({});
         s3Client.send.mockResolvedValueOnce({
           Body: {
@@ -2190,6 +2248,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
         // (a) no body
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({});
         s3Client.send.mockResolvedValueOnce({});
         await backend.deleteState('S', 'us-east-1');
@@ -2200,6 +2261,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
         // (b) region field of the wrong type
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({});
         s3Client.send.mockResolvedValueOnce({
           Body: {
@@ -2217,6 +2281,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
         // (c) the throwing branch
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({});
         s3Client.send.mockRejectedValueOnce(
           Object.assign(new Error('denied'), { name: 'AccessDenied' })
@@ -2231,6 +2298,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
         // one.
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({});
         s3Client.send.mockResolvedValueOnce({
           Body: {
@@ -2251,6 +2321,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       it('stays silent when the legacy key is simply absent', async () => {
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({});
         s3Client.send.mockRejectedValueOnce(
           Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey' })
@@ -2264,6 +2337,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       it('stays silent when the legacy body names a region', async () => {
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({});
         s3Client.send.mockResolvedValueOnce({ Body: bodyOf(v1State('S', 'us-east-1')) });
         s3Client.send.mockResolvedValueOnce({}); // legacy delete
@@ -2276,6 +2352,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       it('stays silent when the legacy body names no region', async () => {
         s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
         s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+        s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+        s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+        s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
         s3Client.send.mockResolvedValueOnce({});
         s3Client.send.mockResolvedValueOnce({ Body: bodyOf(v1State('S')) });
         s3Client.send.mockResolvedValueOnce({}); // legacy delete
@@ -2292,6 +2371,9 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       // DeleteObject on every ordinary destroy.
       s3Client.send.mockResolvedValueOnce({}); // create-token ledger delete (#4438), first
       s3Client.send.mockResolvedValueOnce({}); // stack-instance sibling delete (#5064), second
+      s3Client.send.mockResolvedValueOnce({}); // rollback journal delete (#9215), third
+      s3Client.send.mockResolvedValueOnce({}); // its noncurrent-version listing: none
+      s3Client.send.mockResolvedValueOnce({}); // the sibling's noncurrent-version listing: none
       s3Client.send.mockResolvedValueOnce({}); // delete new key
       s3Client.send.mockRejectedValueOnce(
         Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey' })

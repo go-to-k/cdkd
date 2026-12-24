@@ -40,7 +40,7 @@ failure would decide whether the other arm's create ever ran.
   id-less failed CREATE with a warning and so exits 2 — and removes the journal
   and `state.json`.
 - **Phase K — `CdkdCreatedBeforeFailureRevertDeadlineExample`** (the deadline
-  drops the provider's marked error, go-to-k/cdkd#5511): an
+  stops a create in its wait): an
   `AWS::CertificateManager::Certificate`, DNS-validated for
   `cdkd-cbfr-deadline.example.test`, deployed with `--verbose` under
   `--resource-timeout AWS::CertificateManager::Certificate=30s` and
@@ -49,13 +49,13 @@ failure would decide whether the other arm's create ever ran.
   minutes, so the deadline always fires in that sleep. ACM fails this `.test`
   domain about 11s in (measured), and at the default 10s interval the second
   poll could read that first. Asserts (premises first) the
-  timeout, the provider's `Requested ACM certificate: <arn>` line, and the
-  certificate existing (PENDING_VALIDATION or FAILED); then that state has no record of it
+  timeout, the provider's `Requested ACM certificate: <arn>` line, and that the
+  failed create deleted that certificate; then that state has no record of it
   and the journal's failed op carries that ARN with
   `physicalIdRecoveredFromError: true`, from the id the provider reported to
   the engine's created-resource sink. `cdkd rollback --force --revert-failed`
-  then exits 0 and deletes it, `describe-certificate` answers not found, and
-  the journal and `state.json` are gone.
+  then exits 0 over the certificate that is already gone, and the journal and
+  `state.json` are gone.
 
 ## Cleanup
 
