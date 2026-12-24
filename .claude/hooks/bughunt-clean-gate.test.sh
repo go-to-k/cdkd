@@ -277,10 +277,10 @@ parallel_test
 #
 # The gate records the STACK NAMES each session's `bughunt-track.sh add` arms
 # (`.markgate-bughunt-sessions.d/<session key>`). On `gh pr merge` another
-# owner's file holds when it lists a stack THIS session armed, a stack NO
-# session recorded, or when the payload has no session id / the session is
-# `+unreadable`; it also holds once stale (CDKD_BUGHUNT_STALE_MINUTES, default
-# 720). A fresh file whose stacks other sessions armed passes with a notice.
+# owner's file holds when it lists a stack THIS session armed, or when the
+# payload has no session id / the session is `+unreadable` and not `+recorded`.
+# Every other file passes with a notice, naming one stale past
+# CDKD_BUGHUNT_STALE_MINUTES (default 720) as possibly forgotten.
 # ---------------------------------------------------------------------------
 session_repo() { # session_repo -> a fresh repo with one foreign owner file "peer"
   local tmp

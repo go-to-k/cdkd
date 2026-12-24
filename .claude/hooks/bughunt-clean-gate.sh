@@ -364,7 +364,7 @@ if [ "$is_merge" -eq 1 ]; then
     ${session_sources[@]+"${session_sources[@]}"}
     ${held_sources[@]+"${held_sources[@]}"}
   )
-  # What stays informational on this path is the peers' live hunts only.
+  # What stays informational on this path is every other session's stacks.
   other_sources=(${live_sources[@]+"${live_sources[@]}"})
 elif [ "${#own_sources[@]}" -gt 0 ]; then
   block_sources=("${own_sources[@]}")
