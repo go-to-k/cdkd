@@ -474,7 +474,12 @@ describe('wiring', () => {
     const calls = sources.filter(({ f, text }) => /await withRefreshedObservedBaseline\(/.test(text) && !f.endsWith('refresh.ts'));
     expect(calls).toHaveLength(4);
     for (const { f, text } of calls) expect(text, f).toContain('otherStacks: ctx.otherStacks');
-    const contexts = sources.filter(({ text }) => /(: RollbackExecutorContext = \{|\): RollbackExecutorContext \{)/.test(text));
+    const contexts = sources.filter(
+      ({ f, text }) =>
+        /(: RollbackExecutorContext = \{|\): RollbackExecutorContext \{)/.test(text) &&
+        // Captures no baseline, so it has nothing to compare with other stacks.
+        !(f.endsWith('replay-lost-resolvers.ts') && text.includes('captureObservedState: false'))
+    );
     expect(contexts).toHaveLength(3);
     for (const { f, text } of contexts) {
       expect(text, f).toContain("otherStacks: new OtherStackMembers(");

@@ -69,6 +69,10 @@ export function leafReadsSecret(leaf: string, addresses: ReadonlySet<string>): b
   });
 }
 
+export function leafReadsSomeSecret(leaf: string): boolean {
+  return dynamicReferenceTokens(leaf).some((t) => secretsManagerTokenSecretId(t) !== undefined);
+}
+
 export function readsRegeneratingSecret(
   logicalId: string,
   stateResources: Record<string, ResourceState>,

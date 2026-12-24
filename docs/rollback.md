@@ -144,8 +144,15 @@ things are outside its reach:
   names the resolver and keeps the journal, so running it again retries;
   `--orphan <logicalId>` leaves the resolver out. A
   resolver of that API that someone deleted outside cdkd is re-created too.
-  Only resolvers in the schema's own stack come back: one in another stack,
-  nested stacks included, stays deleted, as with CloudFormation.
+  A resolver in a nested stack below the schema's stack comes back too. There,
+  `--orphan` takes the logical id of the nested stack and leaves all of it as
+  it is. `--orphan` does not reach below a schema that is itself in a nested
+  stack: fix the cause and roll the top-level stack back again. If such a
+  resolver reads a Secrets Manager secret, cdkd warns: when rolling back also
+  generates a new value for that secret, the resolver may hold the value from
+  before, and changing the resolver in the app (its code, for example) and
+  deploying sends it the new one. A resolver in any other stack stays deleted,
+  as with CloudFormation.
 - **A change made outside cdkd.** An updated resource is set back to the
   properties cdkd recorded at the last deploy. cdkd does not read the live
   resource first. If someone edited the resource in the console before the

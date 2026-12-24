@@ -1,4 +1,5 @@
 type Query {
   a: String
   b: String
+  n: String
 }

@@ -684,6 +684,7 @@ export async function replayRollbackUnbound(
       ...orphanLogicalIds,
       ...[...failedOps].map((op) => op.logicalId).filter((id) => !failedResolvers.has(id)),
     ]),
+    leaveNestedStacks: orphanLogicalIds,
     previousRecords: failedResolvers,
     unrestoredSecrets,
     stateResources,

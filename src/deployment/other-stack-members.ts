@@ -171,6 +171,11 @@ export class OtherStackMembers {
     });
   }
 
+  /** Undefined when the stack has no record. */
+  async stateOf(stackName: string): Promise<StackState | undefined> {
+    return (await this.deps.stateBackend.getState(stackName, this.deps.region))?.state;
+  }
+
   private async load(
     logicalId: string,
     record: Reading['record']
