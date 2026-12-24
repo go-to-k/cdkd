@@ -37,7 +37,11 @@ import { coerceCfnBoolean } from '../../config-shape.js';
 import { waitForMappingSettled } from './settle-wait.js';
 import { removedKmsKeyArn, type MappingReplay } from './kms-restore.js';
 import { removedSourceAccessConfigurations } from './source-access-restore.js';
-import { consumptionModeCheck, liveConsumptionModeDiffers } from './consumption-mode.js';
+import {
+  consumptionModeCheck,
+  liveConsumptionModeDiffers,
+  removesKafkaConsumerGroup,
+} from './consumption-mode.js';
 
 export async function update(
   this: LambdaEventSourceMappingProvider,
@@ -97,14 +101,7 @@ export async function update(
     'SelfManagedKafkaEventSourceConfig',
     'AmazonManagedKafkaEventSourceConfig',
   ] as const) {
-    const had = previousProperties[key];
-    if (
-      properties[key] === undefined &&
-      typeof had === 'object' &&
-      had !== null &&
-      !Array.isArray(had) &&
-      (had as Record<string, unknown>)['ConsumerGroupId'] !== undefined
-    ) {
+    if (removesKafkaConsumerGroup(properties[key], previousProperties[key])) {
       refuseChange(
         `${key} (with its ConsumerGroupId) cannot be removed from an existing event source ` +
           `mapping (CloudFormation re-creates the mapping for it, and the re-create is refused ` +

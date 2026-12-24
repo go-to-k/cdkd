@@ -173,7 +173,7 @@ export async function applyUpdate(
   // Refuse destination-type switches, as CloudFormation does for those measured, except between
   // the two S3 shapes, which update in place.
   // cfn-verdict: firehose-destination-type-switch (dated in scripts/cfn-verdicts.ts, #8006)
-  if (destKey && prevDestKey && destKey !== prevDestKey && !isS3ShapeSwitch(destKey, prevDestKey)) {
+  if (destKey && prevDestKey && refusesDestinationSwitch(destKey, prevDestKey)) {
     throw new ResourceUpdateNotSupportedError(
       resourceType,
       logicalId,
@@ -393,6 +393,10 @@ const S3_SHAPES: ReadonlySet<string> = new Set([
  */
 export function isS3ShapeSwitch(destKey: string, prevDestKey: string): boolean {
   return destKey !== prevDestKey && S3_SHAPES.has(destKey) && S3_SHAPES.has(prevDestKey);
+}
+
+export function refusesDestinationSwitch(destKey: string, prevDestKey: string): boolean {
+  return destKey !== prevDestKey && !isS3ShapeSwitch(destKey, prevDestKey);
 }
 
 /**

@@ -30,6 +30,7 @@ import {
   creationDateBestEffort,
   type ScheduleIdentity,
 } from './scheduler-schedule/shared.js';
+import { scheduleGroupNameOf } from './scheduler-schedule/group-name.js';
 import { create } from './scheduler-schedule/create.js';
 import {
   wrapUnconfirmedGroupError,
@@ -95,8 +96,7 @@ export class SchedulerScheduleProvider implements ResourceProvider {
   }
 
   groupNameOf(properties: Record<string, unknown> | undefined): string | undefined {
-    const group = properties?.['GroupName'];
-    return typeof group === 'string' && group.length > 0 ? group : undefined;
+    return scheduleGroupNameOf(properties);
   }
 
   toSdkFields(

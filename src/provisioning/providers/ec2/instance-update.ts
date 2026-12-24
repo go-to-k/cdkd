@@ -324,8 +324,7 @@ export function planInstanceMemberUpdates(
     } else if (
       typeof before === 'string' &&
       typeof after === 'string' &&
-      before !== 'default' &&
-      after !== 'default'
+      refusesTenancyMove(before, after)
     ) {
       if (context?.replayingState === true) {
         this.logger.warn(
@@ -567,6 +566,11 @@ export function planInstanceMemberUpdates(
   return plan;
 }
 
+/** Both tenancies are declared and different: only a move between two non-default ones is refused. */
+export function refusesTenancyMove(before: string, after: string): boolean {
+  return before !== after && before !== 'default' && after !== 'default';
+}
+
 export function planInstanceStoppedMembers(
   this: EC2Provider,
   logicalId: string,
@@ -590,7 +594,7 @@ export function planInstanceStoppedMembers(
       }
       throw refusedBeforeApplying(
         new ProvisioningError(
-          safeMsg`${logicalId} (${resourceType}): ${key} was removed from the template. EC2 has no call that clears it on an existing instance, and CloudFormation does not document what a removal does, so cdkd does not guess a value. Keep it declared (its current value leaves the instance unchanged), or replace the instance with ${deployReplaceCommand()}. The instance was not updated.`,
+          safeMsg`${logicalId} (${resourceType}): ${key} was removed from the template. EC2 has no call that clears it on an existing instance, and CloudFormation does not document what a removal does, so cdkd does not guess a value. Keep it declared (its current value leaves the instance unchanged), or give the instance a new logical ID to replace it. The instance was not updated.`,
           resourceType,
           logicalId,
           physicalId
