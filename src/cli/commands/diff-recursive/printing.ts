@@ -177,7 +177,8 @@ function maskedOldSide(oldValue: unknown, newCarriesNeedle: boolean, mask: Maske
 }
 
 export function holdsSecret(value: unknown): boolean {
-  if (typeof value === 'string') return mentionsMask(value) || isSecretBearingReferenceString(value);
+  if (typeof value === 'string')
+    return mentionsMask(value) || isSecretBearingReferenceString(value);
   return value !== null && typeof value === 'object' && Object.values(value).some(holdsSecret);
 }
 

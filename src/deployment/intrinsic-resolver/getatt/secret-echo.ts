@@ -215,11 +215,7 @@ export function noteFreshSecretEcho(
  * Under another name the producer's secrets are found by value: text every ARN of a service holds
  * is no evidence.
  */
-function mayCarryPairs(
-  value: unknown,
-  stored: unknown,
-  from: RecordedSecretValues
-): boolean {
+function mayCarryPairs(value: unknown, stored: unknown, from: RecordedSecretValues): boolean {
   if (derivedTextIn(value, stored) !== undefined) return true;
   const text = scalarLeaves(value).map((leaf) => leaf.replace(ARN_FRAME, ''));
   let found = false;

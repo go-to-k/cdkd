@@ -440,10 +440,21 @@ export async function resolveGetAtt(
 async function servedFromRecord(
   resource: ResourceState,
   attributeName: string,
-  ...args: Parameters<typeof reresolveRecordedReferences>
+  resolver: IntrinsicFunctionResolver,
+  value: unknown,
+  logicalId: string,
+  context: ResolverContext,
+  display: string,
+  sourceKey: string | undefined
 ): Promise<unknown> {
-  const served = await reresolveRecordedReferences(...args);
-  const [resolver, , logicalId, context, display] = args;
+  const served = await reresolveRecordedReferences(
+    resolver,
+    value,
+    logicalId,
+    context,
+    display,
+    sourceKey
+  );
   if (leavesRepeatedReference(served, logicalId, attributeName, resource, context)) {
     pushRedactedAttributeRead(resolver, context, {
       kind: 'attribute',
