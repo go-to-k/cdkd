@@ -89,14 +89,14 @@ export async function declineRefusedRewrite(
     const reason = divergedDuringRollbackMessage(fresh.divergentBodyRegion);
     logger.warn(
       safeMsg`Did not persist state after a rollback operation: ${asIsMessage(reason)}. ` +
-        `${reverted} Repair the record's region field to match ` +
+        safeMsg`${asIsMessage(reverted)} Repair the record's region field to match ` +
         `the key it is stored under, then run the rollback again to reconcile state.`
     );
     return { reason, remedy: "re-run the rollback once the record's region field matches its key" };
   }
   logger.warn(
     safeMsg`Did not persist state after a rollback operation: ${asIsMessage(backendErrorText(refusal, stackName, region))}. ` +
-      reverted
+      safeMsg`${asIsMessage(reverted)}`
   );
   return {
     reason:

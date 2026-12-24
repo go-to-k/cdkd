@@ -29,17 +29,24 @@ const holdsAnyKey = (state: StateLike): boolean => {
   return Array.isArray(rows) && rows.some(isHeldRow);
 };
 
-/** The rotated access keys of a rollback that began and never saved its result. */
-export function unsettledKeyHolds(journal: unknown, state: StateLike): UnsettledKeyHold[] {
-  if (!holdsAnyKey(state)) return [];
+/** The operations of the journal's segments no later success superseded, read leniently. */
+export function openJournalOps(journal: unknown, state: StateLike): unknown[] {
   const segments = (journal as { segments?: unknown } | null | undefined)?.segments;
   if (!Array.isArray(segments)) return [];
   const stamp = supersededJournalSegmentsOf(state as Pick<StackState, 'supersededJournalSegments'>);
-  const ops = (segments as Array<{ operations?: unknown } | null>).flatMap((segment) => {
+  return (segments as Array<{ operations?: unknown } | null>).flatMap((segment) => {
     if (segment === null || typeof segment !== 'object') return [];
     if (isSegmentSupersededBySuccess(stamp, segment as never)) return [];
-    return Array.isArray(segment.operations) ? (segment.operations as unknown[]) : [];
+    return Array.isArray(segment.operations)
+      ? (segment.operations as unknown[]).filter((op) => op !== null && typeof op === 'object')
+      : [];
   });
+}
+
+/** The rotated access keys of a rollback that began and never saved its result. */
+export function unsettledKeyHolds(journal: unknown, state: StateLike): UnsettledKeyHold[] {
+  if (!holdsAnyKey(state)) return [];
+  const ops = openJournalOps(journal, state);
   return [...unsavedHoldKeyIds(state, ops)].map((keyId) => ({
     keyId,
     logicalId:

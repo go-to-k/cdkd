@@ -1,3 +1,4 @@
+import type { CompletedOperation } from '../../rollback-executor/types.js';
 import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { NESTED_PENDING_PARENT_REASON } from '../../nested-child-journal.js';
@@ -14,7 +15,11 @@ import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
 } from '../../../types/state/superseded-journal-segments.js';
-import { refuseUnreadableKeyJournal, refuseUnsettledKeyHolds } from '../../unsettled-key-holds.js';
+import {
+  openJournalOps,
+  refuseUnreadableKeyJournal,
+  refuseUnsettledKeyHolds,
+} from '../../unsettled-key-holds.js';
 import { noteJournalKeptAccessKeys, noteKeptAccessKeys } from '../../stack-access-keys.js';
 import { lostRotationKeys } from '../../pending-key-holds.js';
 import { keptAccessKeyWriter } from '../../retained-readoption.js';
@@ -197,10 +202,7 @@ async function keepLostRotationKeys(
   currentState: StackState,
   gate: Promise<void> | undefined
 ): Promise<void> {
-  const stamp = supersededJournalSegmentsOf(currentState);
-  const ops = (journal?.segments ?? [])
-    .filter((segment) => !isSegmentSupersededBySuccess(stamp, segment))
-    .flatMap((segment) => segment.operations ?? []);
+  const ops = openJournalOps(journal, currentState) as CompletedOperation[];
   const lost = lostRotationKeys(currentState, ops, true);
   if (lost.length === 0) return;
   await gate;

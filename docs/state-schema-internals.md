@@ -1902,7 +1902,7 @@ only ever such an old copy once a rollback has finished: `cdkd rollback
 --orphan` refuses a rotation a reader may hold. While a rollback runs, and
 after one whose result was never saved, the entry stands beside the current
 record of the same key; the rollback's last save settles which one stays
-([Rollback journal](#rollback-journal-rollback-journaljson)). A rollback keeps
+([Rollback journal](#rollback-journal-rollback-journal-json)). A rollback keeps
 a rotated access key's new copy when any reader's operation in the failed
 deploy started ([What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
 The entry names those readers (`holders`: logical id, type, physical id) and,
