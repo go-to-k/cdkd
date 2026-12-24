@@ -57,6 +57,10 @@ interface Case {
   route: (typeof ROUTES)[number];
   before: Bag;
   forward: Bag;
+  /** How AWS holds what that deploy sent, where it answers another form. */
+  stored?: Bag;
+  /** Settings Cloud Control answers in another form. */
+  cloudControl?: Bag;
   /** What the revert's own update leaves in AWS. */
   after: Bag;
   /** What an update sending the earlier values leaves; refused when absent. */
@@ -69,7 +73,7 @@ interface Case {
 }
 
 async function rollBack(c: Case) {
-  let live: Bag = structuredClone({ ...c.before, ...c.forward });
+  let live: Bag = structuredClone({ ...c.before, ...c.forward, ...c.stored });
   let previous = live;
   let updates = 0;
   let stale = 0;
@@ -85,7 +89,7 @@ async function rollBack(c: Case) {
     const held = stale > 0 ? previous : live;
     if (stale > 0) stale -= 1;
     // The two routes spell one resource differently.
-    return structuredClone(route === 'sdk' ? held : { ...held, OnlyCloudControl: 'x' });
+    return structuredClone(route === 'sdk' ? held : { ...held, OnlyCloudControl: 'x', ...c.cloudControl });
   };
   const providers = Object.fromEntries(
     (['sdk', 'cc-api'] as const).map((route) => [
@@ -111,7 +115,7 @@ async function rollBack(c: Case) {
     recordEvent: () => {},
   } as unknown as RollbackExecutorContext;
   const seenBy = (route: Route, bag: Bag): Bag =>
-    structuredClone(route === 'sdk' ? bag : { ...bag, OnlyCloudControl: 'x' });
+    structuredClone(route === 'sdk' ? bag : { ...bag, OnlyCloudControl: 'x', ...c.cloudControl });
   const base = { physicalId: 'r-1', resourceType: TYPE, attributes: {}, dependencies: [] };
   const previousState: ResourceState = {
     ...base,
@@ -217,6 +221,31 @@ describe('nothing a rollback leaves behind is silent (#9141)', () => {
     expect(record.provisionedBy).toBe(run.route.before);
     expect(drift.filter((at) => !at.startsWith(path))).toEqual([]);
   });
+});
+
+it.each(ROUTES)('names a value AWS answers in its own form and had none of before ($name, #9141)', async (route) => {
+  await rollBack({
+    arm: 'completed',
+    route,
+    before: KEEP,
+    forward: { Mode: 'new' },
+    stored: { Mode: 'NEW' },
+    after: { ...KEEP, Mode: 'NEW' },
+  });
+  expect(warnings()).toContain('AWS still holds what the failed deploy left at Mode,');
+});
+
+it("keeps the other route's form of a setting changed outside cdkd out of the baseline (#9141)", async () => {
+  const { drift, record } = await rollBack({
+    arm: 'completed',
+    route: ROUTES[2],
+    before: { ...KEEP, Mode: 'old' },
+    forward: { Mode: 'new' },
+    after: { Name: 'changed', Mode: 'old' },
+    cloudControl: { Name: 'N' },
+  });
+  expect(record.observedProperties).toEqual({ ...KEEP, Mode: 'old' });
+  expect(drift).toEqual(['Name']);
 });
 
 describe('the wording tells a kept value from one the revert reset (#9141)', () => {

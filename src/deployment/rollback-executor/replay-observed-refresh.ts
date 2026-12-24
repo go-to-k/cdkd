@@ -559,7 +559,9 @@ function leftoverBagsOf(
     resourceType,
     desired: refresh.desiredProps,
     forward,
-    forwardRead: isReadAlike(current, record, refresh) ? current?.observedProperties : undefined,
+    // A match proves what is left on any route, so another route's spelling only misses one.
+    forwardRead:
+      (current?.physicalId === record.physicalId || undefined) && current?.observedProperties,
     earlier: record.observedProperties,
     live,
     otherRoute: isOtherRoute(record, refresh, prior),

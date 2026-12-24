@@ -15,6 +15,10 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/deployment/retry.js')>()),
   withRetry: vi.fn((fn: () => Promise<unknown>) => fn()),
 }));
+vi.mock('../../../src/provisioning/settle-after-own-write.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/provisioning/settle-after-own-write.js')>()),
+  OWN_WRITE_REREAD_DELAYS_MS: [0, 0, 0],
+}));
 vi.mock('../../../src/provisioning/create-only-properties.js', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../src/provisioning/create-only-properties.js')>();
@@ -61,6 +65,8 @@ interface Options {
   refuses?: boolean;
   /** So is every later one. */
   refusesAll?: boolean;
+  /** AWS answers success and applies nothing. */
+  ignores?: boolean;
   /** An interrupt arrives while that update runs. */
   interrupted?: boolean;
   restored?: Partial<ResourceState>;
@@ -79,7 +85,7 @@ async function rollBack(arm: Arm, options: Options = {}) {
   const update = vi.fn(async (...args: unknown[]) => {
     updates += 1;
     if (options.refusesAll || (updates === 1 && options.refuses)) throw new Error('InvalidRequest');
-    live = { ...live, ...structuredClone(args[3] as Bag) };
+    if (options.ignores !== true) live = { ...live, ...structuredClone(args[3] as Bag) };
     return { physicalId: PHYSICAL_ID, wasReplaced: false };
   });
   const warn = vi.fn();
@@ -298,6 +304,14 @@ describe.each(ARMS)('the value to send is proven (%s, #9143)', (arm) => {
         : 'AWS still holds what the failed deploy left at SourceDestCheck'
     );
     if (!recorded) expect(run.record.observedProperties?.['SourceDestCheck']).toBe(true);
+  });
+
+  it('names an earlier value AWS accepted and never applied', async () => {
+    const run = await rollBack(arm, { ignores: true });
+    expect(run.sent[0]?.['SourceDestCheck']).toBe(true);
+    expect(run.record.properties).toEqual({ SubnetId: 'subnet-1' });
+    expect(run.record.observedProperties?.['SourceDestCheck']).toBe(true);
+    expect(run.warnings).toContain('failed deploy left at SourceDestCheck');
   });
 
   it('fails once, and keeps the record, when AWS refuses both', async () => {
