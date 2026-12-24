@@ -121,12 +121,12 @@ const OPS = [
 let calls: string[];
 let saves: StackState[];
 
-function install(): void {
+function install(ops: unknown[] = OPS, resources?: StackState['resources']): void {
   const record: StackState = {
     version: 9,
     stackName: STACK,
     region: REGION,
-    resources: {
+    resources: resources ?? {
       Jd: rec('hunt-jd', JD, { Command: 'v2' }, [], { JobDefinitionArn: `${BASE}:4` }),
       Param: rec('/p', PARAM, { Value: `${BASE}:4` }, ['Jd']),
     },
@@ -148,7 +148,7 @@ function install(): void {
       journalVersion: 1,
       stackName: STACK,
       region: REGION,
-      segments: [{ operations: structuredClone(OPS), failedOperations: [] }],
+      segments: [{ operations: structuredClone(ops), failedOperations: [] }],
     }),
     saveState: vi.fn(async (_s: string, _r: string, state: StackState) => {
       saves.push(structuredClone(state));
@@ -216,5 +216,44 @@ describe('cdkd rollback of a job definition revision (#7292)', () => {
     expect(exportLines).toEqual([
       'S: the rollback moved export ExportJd to the current physical id, revision or address; stacks importing it keep the previous one until they are redeployed.',
     ]);
+  });
+
+  it.each<[string, boolean, string[]]>([
+    ['only the earlier launch template versions a reader holds', false, ['1']],
+    ['them all while a reader is not reverted', true, ['1', '2', '5']],
+  ])('keeps %s (#9140)', async (_name, refused, expected) => {
+    const LT = 'AWS::EC2::LaunchTemplate';
+    const GROUP = 'AWS::AutoScaling::AutoScalingGroup';
+    const version = (n: string) => ({ LatestVersionNumber: n });
+    const previousState = {
+      ...rec('lt-1', LT, { Name: 'v1' }, [], version('5')),
+      sameContentVersions: { LatestVersionNumber: { current: '5', earlier: ['1', '2'] } },
+    };
+    const op = { changeType: 'UPDATE', provisionedBy: 'sdk', wasReplaced: false };
+    provider.update.mockImplementation(async (logicalId: string, physicalId: string) => {
+      if (logicalId === 'Asg' && refused) throw new Error('refused');
+      return { physicalId, wasReplaced: false, ...(logicalId === 'Lt' && { attributes: version('7') }) };
+    });
+    install(
+      [
+        { ...op, logicalId: 'Lt', resourceType: LT, physicalId: 'lt-1', previousState },
+        { ...op, logicalId: 'Asg', resourceType: GROUP, physicalId: 'g', previousState: rec('g', GROUP, { Version: '1' }, ['Lt']) },
+      ],
+      {
+        Lt: rec('lt-1', LT, { Name: 'v2' }, [], version('6')),
+        Asg: rec('g', GROUP, { Version: '6' }, ['Lt']),
+      }
+    );
+    await rollbackCommand(STACK, {
+      yes: true,
+      stateBucket: 'b',
+      region: REGION,
+    } as unknown as Parameters<typeof rollbackCommand>[1]).catch(() => undefined);
+    const saved = saves.at(-1)!.resources;
+    expect(saved['Asg']!.properties['Version']).toBe(refused ? '6' : '1');
+    expect(saved['Lt']!.attributes).toEqual(version('7'));
+    expect(saved['Lt']!.sameContentVersions).toEqual({
+      LatestVersionNumber: { current: '7', earlier: expected },
+    });
   });
 });

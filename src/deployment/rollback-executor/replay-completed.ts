@@ -57,6 +57,7 @@ import {
   readersLeftOnOldRevision,
   replayMovesOf,
   revertMayMoveRevision,
+  noteHeldRecord,
   withRevisionReaderProperties,
   type RevisionMoves,
 } from './revision-readers.js';
@@ -511,6 +512,7 @@ export async function replayRollbackUnbound(
         physicalId: record.physicalId,
         previousState: record,
       };
+      noteHeldRecord(readerOp, stateResources[logicalId]);
       await replaySingle(
         readerOp,
         stateResources,

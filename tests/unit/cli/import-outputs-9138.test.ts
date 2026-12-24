@@ -120,6 +120,43 @@ describe('recordImportedOutputs (#9138)', () => {
     ]);
   });
 
+  it.each([
+    ['keeps', '1', '1'],
+    ['moves', '2', '3'],
+  ])('%s an exported version that a rollback left at %s', async (_name, stored, expected) => {
+    const outputs = { V: stored, 'Prod:V': stored };
+    const state = record({
+      outputs,
+      exportNames: ['Prod:V'],
+      resources: {
+        Lt: {
+          physicalId: 'lt-1',
+          resourceType: 'AWS::EC2::LaunchTemplate',
+          properties: {},
+          attributes: { LatestVersionNumber: '3' },
+          sameContentVersions: { LatestVersionNumber: { current: '3', earlier: ['1'] } },
+          dependencies: [],
+        },
+      },
+    });
+    const pass = await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      {
+        Resources: { Lt: { Type: 'AWS::EC2::LaunchTemplate', Properties: {} } },
+        Outputs: {
+          V: { Value: { 'Fn::GetAtt': ['Lt', 'LatestVersionNumber'] }, Export: { Name: 'Prod:V' } },
+        },
+      } as CloudFormationTemplate,
+      state,
+      structuredClone(state)
+    );
+    expect(state.outputs).toEqual({ V: expected, 'Prod:V': expected });
+    await pass.publish(state);
+    expect(updateForStack.mock.calls[0]![2]).toEqual({ 'Prod:V': expected });
+  });
+
   it('never writes a secret output value in plaintext, to state or the index', async () => {
     const state = record();
     const pass = await recordImportedOutputs(

@@ -128,7 +128,8 @@ export async function recordOutputsOfImportedRecord(
           stackName,
           digestSource,
           parameterValues,
-          conditions
+          conditions,
+          persisted
         )
       )
     );
