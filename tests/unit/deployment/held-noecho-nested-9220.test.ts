@@ -871,3 +871,37 @@ describe.each([1, 2])("a child's own default without a usable KMS key (depth %s)
     expect(logged.warn.filter((l) => l.includes('kms:GenerateMac'))).toHaveLength(reported ? 0 : 1);
   });
 });
+
+describe.each([true, false])('a reference that cannot be read, in a nested stack (NoEcho %s)', (noEcho) => {
+  const P = { Type: 'String', ...(noEcho && { NoEcho: true }), Default: SECRET };
+  const readBy = (node: unknown) => ({
+    F: { Type: FUNCTION, Properties: { Description: node } },
+  });
+  const forms: Array<[string, unknown]> = [
+    ['Ref', { Ref: 'P' }],
+    ['Sub', { 'Fn::Sub': 'x-${P}' }],
+    ['Sub map', { 'Fn::Sub': ['x-${A}', { A: { Ref: 'P' } }] }],
+    ['Join', { 'Fn::Join': ['-', ['x', { Ref: 'P' }]] }],
+  ];
+
+  it.each(forms)("stops the child that reads its own default with %s", async (_label, node) => {
+    const w = new World();
+    aws.missing = true;
+    const template = {
+      Resources: { C: w.nested({ Parameters: { P }, Resources: readBy(node) }) },
+    };
+    expect(await w.deploy(template)).toBeDefined();
+    expect(w.live.has('F')).toBe(false);
+    expect(JSON.stringify(w.written)).not.toContain('${P}');
+  });
+
+  it.each(forms)('stops the parent that passes it on with %s', async (_label, node) => {
+    const w = new World();
+    aws.missing = true;
+    const child = { Parameters: { Q: { Type: 'String' } }, Resources: readBy({ Ref: 'Q' }) };
+    const template = { Parameters: { P }, Resources: { C: w.nested(child, { Q: node }) } };
+    expect(await w.deploy(template)).toBeDefined();
+    expect(w.live.has('F')).toBe(false);
+    expect(JSON.stringify(w.written)).not.toContain('${P}');
+  });
+});

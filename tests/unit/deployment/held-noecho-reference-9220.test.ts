@@ -593,6 +593,61 @@ describe('a reference that cannot be read', () => {
     expect(logged.all.join('\n') + String(run.thrown)).toContain('The NoEcho parameter P');
   });
 
+  const reads: Record<string, unknown> = {
+    Ref: { Ref: 'P' },
+    Sub: { 'Fn::Sub': 'x-${P}' },
+    'Sub with a map beside it': { 'Fn::Sub': ['${A}-${P}', { A: 'a' }] },
+    'Sub map': { 'Fn::Sub': ['x-${A}', { A: { Ref: 'P' } }] },
+    'Sub in a Sub': { 'Fn::Sub': ['x-${A}', { A: { 'Fn::Sub': 'y-${P}' } }] },
+    'Sub in an If': { 'Fn::If': ['Always', { 'Fn::Sub': 'x-${P}' }, 'no'] },
+    'Sub in a Join': { 'Fn::Join': ['-', ['a', { 'Fn::Sub': 'x-${P}' }]] },
+    'Sub in Base64': { 'Fn::Base64': { 'Fn::Sub': 'x-${P}' } },
+    Join: { 'Fn::Join': ['-', ['x', { Ref: 'P' }]] },
+  };
+  const readsP = (Description: unknown, noEcho: boolean, Outputs?: Bag): Bag => ({
+    ...resource({ Description }),
+    Parameters: { P: { Type: 'String', ...(noEcho && { NoEcho: true }), Default: SECRET } },
+    ...(Outputs !== undefined && { Outputs }),
+  });
+  const forms = Object.entries(reads).flatMap(([form, node]) =>
+    [true, false].map((noEcho) => ({ form, node, noEcho }))
+  );
+
+  it.each(forms)('stops a create that reads it with $form (NoEcho $noEcho)', async ({ node, noEcho }) => {
+    aws.missing = true;
+    const world = new World();
+    const run = await world.deploy(readsP(node, noEcho));
+    expect(run.sent).toEqual([]);
+    expect(run.thrown).toBeDefined();
+    aws.missing = false;
+    const fixed = await world.deploy(readsP(node, noEcho));
+    expect(fixed.thrown).toBeUndefined();
+    expect(fixed.sent).toHaveLength(1);
+    expect(JSON.stringify(fixed.sent)).not.toContain('${P}');
+  });
+
+  it.each(forms)('stops an update that comes to read it with $form (NoEcho $noEcho)', async ({ node, noEcho }) => {
+    const world = new World();
+    await world.deploy(readsP('plain', noEcho));
+    aws.missing = true;
+    const run = await world.deploy(readsP(node, noEcho));
+    expect(run.sent).toEqual([]);
+    expect(run.thrown).toBeDefined();
+  });
+
+  it.each(forms)('never becomes a placeholder in an output that reads it with $form (NoEcho $noEcho)', async ({ node, noEcho }) => {
+    aws.missing = true;
+    const run = await new World().deploy(
+      readsP('plain', noEcho, { O: { Value: node, Export: { Name: 'exported' } } })
+    );
+    const asRef = await new World().deploy(
+      readsP('plain', noEcho, { O: { Value: { Ref: 'P' }, Export: { Name: 'exported' } } })
+    );
+    expect(JSON.stringify(run.saved)).not.toContain('${P}');
+    expect(Object.keys(run.after.outputs ?? {})).toEqual(Object.keys(asRef.after.outputs ?? {}));
+    expect(run.thrown === undefined).toBe(asRef.thrown === undefined);
+  });
+
   it('does not stop a deploy whose resource already has the value', async () => {
     const { template } = caseOf({ writer: 'default', shape: 'member', service: 'secret' });
     const world = new World();
