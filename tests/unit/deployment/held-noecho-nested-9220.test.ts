@@ -828,11 +828,17 @@ describe.each([1, 2])("a child's own default without a usable KMS key (depth %s)
       Parameters: {
         Given: { Type: 'String' },
         Q: { Type: 'String', NoEcho: true, Default: SECRET },
+        Open: { Type: 'String', Default: SECRET },
       },
       Resources: {
         F: {
           Type: FUNCTION,
           Properties: { Role: { Ref: 'Given' }, Environment: { Variables: { X: { Ref: 'Q' } } } },
+        },
+        // Reads its own text beside what only the parent knows.
+        G: {
+          Type: FUNCTION,
+          Properties: { Environment: { Variables: { X: { Ref: 'Open' }, Y: { Ref: 'Given' } } } },
         },
       },
     };

@@ -109,6 +109,7 @@ import {
   noEchoMacBinding,
   noEchoMacMessage,
 } from '../../../src/deployment/noecho-value-macs.js';
+import { unreadableNoEchoError } from '../../../src/deployment/held-noecho-references.js';
 import { TemplateNoEchoReresolver } from '../../../src/deployment/noecho-delete-reresolution.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -479,6 +480,29 @@ describe('a create-only property', () => {
     expect(run.sent).toEqual([]);
     expect(warnings()).toEqual([]);
   });
+
+  it.each([true, false])('is replaced, or warned about, when another parameter it reads changes (reported %s)', async (reported) => {
+    const joined = (q: string): Bag => ({
+      ...resource({ FunctionName: { 'Fn::Join': ['-', [{ Ref: 'P' }, { Ref: 'Q' }]] } }),
+      Parameters: {
+        P: { Type: 'String', NoEcho: true, Default: PUBLIC },
+        Q: { Type: 'String', NoEcho: true, Default: q },
+      },
+    });
+    const world = new World(reported ? [] : ['FunctionName']);
+    await world.deploy(joined('first-value'));
+    const macs = (): Bag => (world.state!.resources['R'] as unknown as { noEchoValueMacs: Bag }).noEchoValueMacs;
+    const q = (macs()['FunctionName'] as Bag)['Q'];
+    world.sentTheText(PUBLIC, { Role: 'r', FunctionName: 'public-text-first-value' }, true);
+    (macs()['FunctionName'] as Bag)['Q'] = q;
+    const run = await world.deploy(joined('second-value'));
+    expect(run.thrown).toBeUndefined();
+    if (reported) {
+      expect(run.sent.find(({ op }) => op === 'create')?.props['FunctionName']).toBe('public-text-second-value');
+    } else {
+      expect(warnings().filter((l) => l.includes('is not applied'))).toHaveLength(1);
+    }
+  });
 });
 
 describe('a custom resource', () => {
@@ -546,6 +570,15 @@ describe('a custom resource', () => {
 });
 
 describe('a reference that cannot be read', () => {
+  it('is hidden in any message about it', () => {
+    const token = '{{resolve:secretsmanager:app/db:SecretString:long::}}';
+    for (const detail of [`cannot read ${token}`, `x|${token}`, 'no secret named app/db']) {
+      const { message } = unreadableNoEchoError('P', `x|${token}`, new Error(detail));
+      expect(message).toContain('The NoEcho parameter P');
+      expect(message).not.toMatch(/app\/db|:long:/);
+    }
+  });
+
   it.each([
     ['the secret does not exist', () => (aws.missing = true)],
     ['the secret has no such key', () => (aws.secret = {} as never)],
