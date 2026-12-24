@@ -46,6 +46,7 @@ import {
   splitUnhandledRemovals,
 } from '../unsettled-convergence.js';
 import { type RollbackExecutorContext } from './types.js';
+import { keepVersionsReadersHold } from './reverted-versions.js';
 import { keepRecordedIdentity } from '../recorded-identity-attributes.js';
 import { safe } from './messages.js';
 import { withoutVersionAttestation } from '../reference-provenance-record.js';
@@ -354,14 +355,15 @@ export async function deleteWithRollbackRetry<T>(
 export function recordAfterRollbackUpdate(
   restored: ResourceState,
   result: ResourceUpdateResult | undefined,
-  onDiffering?: (attribute: string) => void
+  onDiffering?: (attribute: string) => void,
+  sameCopy = true
 ): ResourceState {
   const record = withoutVersionAttestation(
     withoutNoEchoValueMacs(
       withUnsettledItems(
         withUnsettledProperties(
           withoutUnsettledProperties(
-            recordAfterRollbackUpdateUnsettled(restored, result, onDiffering)
+            recordAfterRollbackUpdateUnsettled(restored, result, onDiffering, sameCopy)
           ),
           withLeftUnsettled([], result)
         ),
@@ -387,7 +389,8 @@ function withoutNoEchoValueMacs(record: ResourceState): ResourceState {
 function recordAfterRollbackUpdateUnsettled(
   restored: ResourceState,
   result: ResourceUpdateResult | undefined,
-  onDiffering?: (attribute: string) => void
+  onDiffering: ((attribute: string) => void) | undefined,
+  sameCopy: boolean
 ): ResourceState {
   if (result === undefined) return restored;
   const returned = result.attributes;
@@ -428,10 +431,12 @@ function recordAfterRollbackUpdateUnsettled(
         : keepRecordedIdentity(
             restored.resourceType,
             restored.attributes,
-            {
-              ...restored.attributes,
-              ...returned,
-            },
+            sameCopy && movedId === undefined
+              ? keepVersionsReadersHold(restored.resourceType, restored.attributes, {
+                  ...restored.attributes,
+                  ...returned,
+                })
+              : { ...restored.attributes, ...returned },
             onDiffering
           ),
     }),

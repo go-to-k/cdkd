@@ -473,6 +473,8 @@ gates:
       - "src/deployment/replacement-name-holder/holder.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
+      # reverted-version/CdkdRevertedVersion.tla (#9140).
+      - "src/deployment/rollback-executor/reverted-versions.ts"
       # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
       - "src/provisioning/cloud-control/lattice-draining-targets.ts"
       # unread-removal/CdkdUnreadRemoval.tla (#9041).

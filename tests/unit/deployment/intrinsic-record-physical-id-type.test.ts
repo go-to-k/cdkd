@@ -258,11 +258,11 @@ describe('one case per arm that reads the id: refused before the arm, with no AW
       },
     ],
     [
-      'Fn::GetAtt LaunchTemplate LatestVersionNumber (falls back after a failed read)',
+      'Fn::GetAtt LaunchTemplate LatestVersionNumber (refuses after a failed read)',
       { 'Fn::GetAtt': ['Thing', 'LatestVersionNumber'] },
       'AWS::EC2::LaunchTemplate',
       'lt-0abc',
-      (o) => expect(o).toEqual({ value: '$Latest' }),
+      (o) => expect(errorMessage(o)).toContain('DescribeLaunchTemplates failed'),
     ],
     [
       'Fn::Sub ${Thing} (the Ref form, not laundered into a kept literal)',

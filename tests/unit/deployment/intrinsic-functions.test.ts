@@ -1314,10 +1314,7 @@ describe('IntrinsicFunctionResolver - Fn::GetAtt LaunchTemplate.LatestVersionNum
     expect(result).toBe('1');
   });
 
-  it('falls back to "$Latest" when DescribeLaunchTemplates fails', async () => {
-    // Defense-in-depth — `$Latest` is AWS-accepted as a special string
-    // for "use the latest version at API call time", and is far
-    // safer than the previous resource-id fallback which AWS rejects.
+  it('refuses when DescribeLaunchTemplates fails, never `$Latest`', async () => {
     mockEc2Send.mockRejectedValue(new Error('AccessDenied'));
 
     const template: CloudFormationTemplate = {
@@ -1338,11 +1335,29 @@ describe('IntrinsicFunctionResolver - Fn::GetAtt LaunchTemplate.LatestVersionNum
       },
     };
 
-    const result = await resolver.resolve(
-      { 'Fn::GetAtt': ['MyLt', 'LatestVersionNumber'] },
-      context
-    );
-    expect(result).toBe('$Latest');
+    await expect(
+      resolver.resolve({ 'Fn::GetAtt': ['MyLt', 'LatestVersionNumber'] }, context)
+    ).rejects.toThrow(/DescribeLaunchTemplates failed.*ec2:DescribeLaunchTemplates permission/s);
+  });
+
+  it.each([
+    ['LatestVersionNumber', '$Latest'],
+    ['DefaultVersionNumber', '$Default'],
+  ])('serves %s as %s when the read answers without the template (an emulator)', async (attribute, expected) => {
+    mockEc2Send.mockResolvedValue({ LaunchTemplates: [] });
+    const context: ResolverContext = {
+      template: { Resources: { MyLt: { Type: 'AWS::EC2::LaunchTemplate', Properties: {} } } },
+      resources: {
+        MyLt: {
+          physicalId: 'lt-0322d9ae11506ebfe',
+          resourceType: 'AWS::EC2::LaunchTemplate',
+          properties: {},
+          attributes: {},
+          dependencies: [],
+        },
+      },
+    };
+    await expect(resolver.resolve({ 'Fn::GetAtt': ['MyLt', attribute] }, context)).resolves.toBe(expected);
   });
 
   it('resolves DefaultVersionNumber separately', async () => {

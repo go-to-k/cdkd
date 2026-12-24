@@ -492,9 +492,17 @@ export async function constructAttributeForComputeTypes(
           return String(value);
         }
       } catch (err) {
-        resolver.logger.warn(
-          `DescribeLaunchTemplates(${logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' })}) failed for ${displayMasked(resolver, attributeName, context)}: ${logOperand(resolver, describeAwsFailure(err).detail, context, { render: 'plain' })}`
-        );
+        // Never `$Latest` here: a reader recorded with a number would be replaced over a failed read.
+        refuseUnservedAttribute(resolver, {
+          logicalId,
+          attributeName,
+          resourceType,
+          physicalId,
+          context,
+          observed: describeFailureObserved(resolver, 'DescribeLaunchTemplates', err, context),
+          remedy:
+            'Fix the read (the ec2:DescribeLaunchTemplates permission, or the region) and deploy again.',
+        });
       }
       return attributeName === 'LatestVersionNumber' ? '$Latest' : '$Default';
     }

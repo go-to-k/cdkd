@@ -63,6 +63,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `unread-removal/CdkdUnreadRemoval.tla` | Removing a readable switch together with its write-only settings on Cloud Control (a Cloud WAN attachment's NAT gateway, a Cognito pool's MFA) across failed updates and their retries or reverts | #9041 (fixed: the removal turns off what this stack recorded, or sent while AWS showed it off, and nothing else) |
 | `lattice-target-drain/CdkdLatticeDrain.tla` | A VPC Lattice target taken off and declared again by Cloud Control updates while AWS drains it | #9083 (fixed: cdkd judges the targets by their states and registers a wanted one AWS does not hold) |
 | `create-interval/CdkdCreateInterval.tla` | Creates of a type AWS accepts once per minute per account and Region (`AWS::HealthLake::FHIRDatastore`), sent by one process, with a handler that reaches the service late, and beside another process | #9027 (fixed: the sends of one process are spaced; a create that failed is still never re-sent) |
+| `reverted-version/CdkdRevertedVersion.tla` | A versioned resource (an EC2 launch template) and a reader of its version number, over deploys, failed deploys with their rollback, and `cdkd drift --revert` | #9140 (fixed: a revert keeps the recorded version its readers hold, modelled as `Keep = "revert"`) |
 
 ## Running
 
@@ -383,6 +384,9 @@ the model changed so that an invariant that held on main no longer does.
 | `create-interval/I-split-prefix` | `Atomic = FALSE` (the send is recorded in a later step than the check) | NoRefusedCreate | **violated**, witness — two waiters take the same minute |
 | `create-interval/I-late-prefix` | `Gap = Minute` (no room for a handler that reaches the service late) | NoRefusedCreate | **violated**, witness |
 | `create-interval/I-foreign` | `Foreign = TRUE` (the assumption off: another process creates one) | NoRefusedCreate | **violated**, by design: cdkd does not look for it |
+| `reverted-version/RV` | `Keep = "revert"` (main), 3 contents, 7 versions | TypeOK, UnmovedReaderKept, MovedReaderFollows | holds (CI) — #9140 fixed |
+| `reverted-version/RV-prefix` | `Keep = "never"`: the record takes the version the revert made (main before #9140) | UnmovedReaderKept | **violated: #9140**, pre-fix witness |
+| `reverted-version/RV-always` | `Keep = "always"`: a successful update keeps the earlier version too | MovedReaderFollows | **violated**: why the keep is for reverts alone |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to

@@ -207,6 +207,9 @@ BUG_CONFIGS="$BUG_CONFIGS lattice-target-drain/D-prefix:AppliedIsTrue lattice-ta
 # create-interval/CdkdCreateInterval.tla (#9027; I-foreign: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-interval/I"
 BUG_CONFIGS="$BUG_CONFIGS create-interval/I-prefix:NoRefusedCreate create-interval/I-split-prefix:NoRefusedCreate create-interval/I-late-prefix:NoRefusedCreate create-interval/I-foreign:NoRefusedCreate"
+# reverted-version/CdkdRevertedVersion.tla (#9140; RV-always: the keep widened to every update).
+CI_CONFIGS="$CI_CONFIGS reverted-version/RV"
+BUG_CONFIGS="$BUG_CONFIGS reverted-version/RV-prefix:UnmovedReaderKept reverted-version/RV-always:MovedReaderFollows"
 
 module_for() {
   case "$1" in
@@ -266,6 +269,7 @@ module_for() {
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
+    reverted-version) echo CdkdRevertedVersion.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

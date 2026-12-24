@@ -60,6 +60,7 @@ import {
   type LeftoverBags,
 } from './forward-leftovers.js';
 import { type PriorBaseline, withPriorSnapshot } from './prior-baseline.js';
+import { keepVersionsReadersHold } from './reverted-versions.js';
 import { baselineAfterRevert } from './replay-revert-unapplied.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import {
@@ -384,10 +385,14 @@ function afterPutBack(record: ResourceState, { unsettled, result }: PutBack): Re
     ? settled
     : {
         ...settled,
-        attributes: keepRecordedIdentity(record.resourceType, record.attributes, {
-          ...record.attributes,
-          ...result.attributes,
-        }),
+        attributes: keepRecordedIdentity(
+          record.resourceType,
+          record.attributes,
+          keepVersionsReadersHold(record.resourceType, record.attributes, {
+            ...record.attributes,
+            ...result.attributes,
+          })
+        ),
       };
 }
 

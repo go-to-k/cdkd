@@ -243,6 +243,14 @@ every attribute of which is its handler's response `Data` (issue #3662) and
 whose `Ref` its handler may move by answering an Update with a new
 `PhysicalResourceId` (issue #3722).
 
+A revert does not count as such an update for a version number. AWS has no way
+back to an earlier version, so a rollback or `cdkd drift --revert` of a launch
+template makes one more version with the earlier content. State keeps the version
+the readers already use, so the original template changes nothing; the next
+update of the launch template moves them to the version it makes (issue #9140).
+The attributes this covers are `OWNER_VERSION_ATTRS` in
+`src/analyzer/diff-calculator/moved-attr-lifetime.ts`.
+
 Which read-only attributes an in-place update moves is classified, not
 guessed. Every attribute of a type with an SDK provider has a hand verdict, and
 the attributes of a Cloud-Control-only type are settled by rule or held in a
