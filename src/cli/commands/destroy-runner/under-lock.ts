@@ -439,10 +439,8 @@ export async function destroyStackUnderLock({
         } catch (error) {
           outcome = { kind: 'failed', error };
         }
-        if (outcome.kind === 'deleted' || outcome.kind === 'gone') {
-          if (resourceType === ACCESS_KEY) deletedKeys.add(physicalId);
-        }
         if (outcome.kind === 'deleted') {
+          if (resourceType === ACCESS_KEY) deletedKeys.add(physicalId);
           result.deletedCount++;
           drop();
           logger.info(safeMsg`  ✓ Deleted ${logicalId}'s superseded ${resourceType}`);
