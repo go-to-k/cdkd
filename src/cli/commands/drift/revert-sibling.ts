@@ -48,6 +48,26 @@ function namesValue(value: unknown, needle: string, foldCase = false): boolean {
   return false;
 }
 
+/** Whether a value, or JSON text in it, holds `word` and not only as a part of a longer name. */
+function namesWord(value: unknown, word: string): boolean {
+  if (word === '') return false;
+  if (typeof value === 'string') {
+    return value
+      .split(word)
+      .slice(1)
+      .some((after, i) => {
+        const before = value.split(word)[i]!;
+        return !/[\w-]$/.test(before) && !/^[\w-]/.test(after);
+      });
+  }
+  if (Array.isArray(value)) return value.some((v) => namesWord(v, word));
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Object.values(value).some((v) => namesWord(v, word))
+  );
+}
+
 /**
  * Only the physical id and ARN attributes: other attributes (VPC id, port) name other resources
  * too.
@@ -204,7 +224,7 @@ export function customWriterRevertRefusal(
   const mayNameGroup = (properties: unknown): boolean =>
     holdsRedaction(properties) ||
     namesRecord(properties, ids, record.resourceType) ||
-    (typeof groupName === 'string' && groupName !== '' && namesValue(properties, groupName));
+    (typeof groupName === 'string' && namesWord(properties, groupName));
   const isWriterType = (type: string): boolean =>
     (type.startsWith('Custom::') || type === 'AWS::CloudFormation::CustomResource') &&
     !NON_WRITING_CUSTOM_RESOURCES.has(type);

@@ -223,6 +223,8 @@ describe('--revert never removes a rule something else may own (#9076)', () => {
     const writer = { resourceType: 'Custom::AWS', physicalId: 'c', ...extra };
     expect(customWriterRevertRefusal(outcome, report({ C: writer }))).toContain('Custom::AWS');
     expect(customWriterRevertRefusal(outcome, report({}))).toBeUndefined();
+    const other = { ...writer, dependencies: [], properties: { G: `my-${NAME}-2` } };
+    expect(customWriterRevertRefusal(outcome, report({ C: other }))).toBeUndefined();
   });
 
   it('a writer cdkd cannot tell apart that appeared after a rule was recorded', () => {
