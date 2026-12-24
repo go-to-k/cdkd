@@ -211,7 +211,12 @@
      RevertKeepsRemoval the same for a deploy that removed P.
    LV.cfg ("gate") holds RevertKeepsDeploy; LV-prefix.cfg ("nogate", main
    before #9108) violates it: a deploy's read lags, the record keeps A, B
-   lands, drift reports B and the revert sends A back.  LV-removal.cfg
+   lands, drift reports B and the revert sends A back.
+   PartialRevert: a revert of the resource's OTHER keys refuses P and
+   rebuilds the record's marks by name, keeping P's mark and, in "gate"
+   (main), its `late` note.  LV-partial-prefix.cfg ("dropstamp", main before
+   the fix) violates RevertKeepsDeploy: the rebuild drops `late`, and the
+   next revert sends A back.  LV-removal.cfg
    violates RevertKeepsRemoval on main (#9108 case 2, open): a removal whose
    read lags is recorded applied (A6) over a snapshot that still holds P. *)
 EXTENDS Naturals
@@ -373,7 +378,7 @@ Land ==
 \* `cdkd drift --revert` of P (#9108): AWS differs from the snapshot.
 RevertRefused ==
   \/ rec.uns /\ rec.val # rec.obs
-  \/ DriftRevertMode = "gate" /\ rec.uns /\ rec.late
+  \/ DriftRevertMode \in {"gate", "dropstamp"} /\ rec.uns /\ rec.late
 
 DriftRevert ==
   /\ DriftRevertMode # "none"
@@ -388,6 +393,14 @@ DriftRevert ==
   /\ fresh' = FALSE
   /\ UNCHANGED <<pending, phase, seg, n, rbGoal, goal>>
 
+\* A revert of another key (not modelled, A1) while P is refused.
+PartialRevert ==
+  /\ DriftRevertMode # "none"
+  /\ RevertRefused
+  /\ rec' = [rec EXCEPT !.late = @ /\ DriftRevertMode # "dropstamp"]
+  /\ fresh' = FALSE
+  /\ UNCHANGED <<visible, pending, phase, seg, n, rbGoal, goal, undone, undoneRemoval>>
+
 LagSet == IF Lags THEN BOOLEAN ELSE {FALSE}
 
 Next ==
@@ -398,6 +411,7 @@ Next ==
   \/ \E l \in LagSet, ok \in BOOLEAN : ManualRollback(l, ok)
   \/ Land
   \/ DriftRevert
+  \/ PartialRevert
 
 Spec == Init /\ [][Next]_vars
 

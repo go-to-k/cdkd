@@ -66,6 +66,19 @@ export function unsettledReplacedKeysOf(record: unknown): ReadonlySet<string> {
   );
 }
 
+/** A rebuild that re-adds names by hand drops the field: carry `from`'s entries it still marks. */
+export function withUnsettledReplacedKeysOf<R extends ResourceState>(
+  record: R,
+  from: ResourceState
+): R {
+  const unsettled = unsettledPropertiesOf(record);
+  const keys = [...new Set([...unsettledReplacedKeysOf(record), ...unsettledReplacedKeysOf(from)])]
+    .filter((name) => unsettled.has(name))
+    .sort();
+  if (keys.length === 0) return record;
+  return { ...record, unsettledReplacedKeys: keys };
+}
+
 /**
  * The names of `left` whose recorded value is not the one the update sent: AWS may still apply the
  * sent value, which no field of the record holds.

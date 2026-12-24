@@ -328,7 +328,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           (isHeldBeforePath(path) && stillUnsettled.has(unsettledItemsTopKey(path)))
       );
       const settled = withUnsettledItems(
-        withUnsettledProperties(withUnappliedMarksKept(converged, keptMarks), owedNames),
+        withUnsettledProperties(
+          withUnappliedMarksKept(converged, keptMarks, stateResource),
+          owedNames
+        ),
         new Map([...keptItems, ...owed])
       );
       const unproven = new Set([...unsettledPropertiesOf(converged), ...owedNames]);
