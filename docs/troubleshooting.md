@@ -377,8 +377,8 @@ name that two state prefixes record.
 
 [Templates cdkd refuses](troubleshooting-templates.md): an unsupported
 resource type, and the checks that stop a deploy before any AWS call.
-[`cdkd validate`](cli-validate.md) (experimental) reports these refusals for every
-stack in one run.
+[`cdkd validate`](cli-validate.md) (experimental) reports most of these refusals for
+every stack in one run.
 
 ### A deploy that fails on one resource
 

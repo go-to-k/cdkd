@@ -494,7 +494,7 @@ last completed deployment. Either way the deploy fails with a message naming
 the circuit breaker. Without a breaker, a service that never stabilizes, or
 whose tasks keep failing their health checks, fails at the wait limit.
 
-To see why the tasks failed, run [`cdkd diagnose`](cli-diagnose.md)
+To see why the tasks failed, run [`cdkd diagnose MyStack`](cli-diagnose.md)
 (experimental). It shows the stopped task's reason, exit codes and last log
 lines.
 

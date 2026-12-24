@@ -215,9 +215,9 @@ one run. Pass the same context as the deploy:
 npx cdkd validate -c prNumber=123
 ```
 
-It only warns about a stack that uses a CloudFormation macro, such as a SAM
-transform, because it cannot run the deploy checks on one. With `--strict` it
-fails on that warning and on any other.
+For a stack that uses a CloudFormation macro, such as a SAM transform, it skips
+the deploy checks and prints a warning. With `--strict` it fails on that
+warning and on any other.
 
 `cdkd diff --fail` exits `1` when the deploy would change anything.
 `cdkd diff --fail-on=destructive` exits `1` only when it would replace,

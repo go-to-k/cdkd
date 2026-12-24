@@ -8,7 +8,7 @@ description: "Fix a cdkd deploy that fails on a replacement, a Lambda function, 
 These entries are for a deploy that starts provisioning and then fails on one resource. A name that is already taken is covered by ["Resource already exists" Error](troubleshooting.md#resource-already-exists-error) on the main Troubleshooting page.
 
 If the error does not say why the resource failed, run
-[`cdkd diagnose`](cli-diagnose.md) (experimental). It looks up the ECS and custom
+[`cdkd diagnose MyStack`](cli-diagnose.md) (experimental). It looks up the ECS and custom
 resource logs and the failed AWS calls behind the error.
 
 On this page:
