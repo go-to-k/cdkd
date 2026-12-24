@@ -1,9 +1,8 @@
 import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import { isLogRedactedAttribute } from '../../utils/stringify.js';
 import { selectIndexPosition } from '../../deployment/intrinsic-resolver/context/refusals.js';
+import { isSecretBearingReferenceString } from '../../deployment/no-change-outputs-merge.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
-
-const SECRET_REFERENCE = /\{\{resolve:(?:secretsmanager|ssm-secure):/;
 
 type ReadsOf = (value: unknown) => ReadonlyMap<string, ReadonlySet<string>>;
 type Echoes = (ownerId: string, attribute: string) => boolean;
@@ -60,7 +59,7 @@ function withoutUnusedParts(value: unknown): unknown {
 
 /** A list item only a parameter selects is hidden only if every item it may be is. */
 function hides(value: unknown, readsOf: ReadsOf, echoes: Echoes): boolean {
-  if (typeof value === 'string') return SECRET_REFERENCE.test(value);
+  if (typeof value === 'string') return isSecretBearingReferenceString(value);
   if (value === null || typeof value !== 'object') return false;
   if (Array.isArray(value)) return value.some((item) => hides(item, readsOf, echoes));
   const obj = value as Record<string, unknown>;
@@ -71,7 +70,7 @@ function hides(value: unknown, readsOf: ReadsOf, echoes: Echoes): boolean {
   }
   if ('Ref' in obj || 'Fn::GetAtt' in obj || 'Fn::Sub' in obj) {
     return (
-      SECRET_REFERENCE.test(JSON.stringify(obj)) ||
+      isSecretBearingReferenceString(JSON.stringify(obj)) ||
       [...readsOf(obj)].some(([id, attrs]) => [...attrs].some((attr) => echoes(id, attr)))
     );
   }

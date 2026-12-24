@@ -5,16 +5,14 @@ import {
   ReplacementRulesRegistry,
   type ReplacementSiblings,
 } from '../analyzer/replacement-rules.js';
+import { hidesValue } from '../analyzer/diff-calculator/resolved-create-only-move.js';
 import { TemplateParser } from '../analyzer/template-parser.js';
 import {
   getCreateOnlyPropertyPaths,
   isIntrinsicShaped,
   valueAtPath,
 } from '../provisioning/create-only-properties.js';
-import {
-  mentionsMask,
-  valueMentionsDynamicReference,
-} from './secret-redaction/recorded-secrecy.js';
+import { declaresNoEcho } from './noecho-declared.js';
 import { tryGetTopLevelWriteOnlyProperties } from '../provisioning/write-only-properties.js';
 import { plainIdentOr, safeMsg } from '../utils/display-safe.js';
 import { isSecretCapableGetAtt } from '../utils/stringify.js';
@@ -296,16 +294,14 @@ function leafMovesVisibly(
       )
     );
   }
-  return !mentionsMask(recorded) && !valueMentionsDynamicReference(recorded) && movesVisibly(value);
+  return !hidesValue(recorded) && movesVisibly(value);
 }
 
 /** A parameter whose value the diff and the deploy may compare and print. */
 export function isPublicParameter(template: CloudFormationTemplate, id: string): boolean {
-  const parameters = template.Parameters as Record<string, { NoEcho?: unknown }> | undefined;
+  const parameters = template.Parameters;
   return (
-    parameters !== undefined &&
-    Object.hasOwn(parameters, id) &&
-    String(parameters[id]?.NoEcho) !== 'true'
+    parameters !== undefined && Object.hasOwn(parameters, id) && !declaresNoEcho(parameters[id])
   );
 }
 
