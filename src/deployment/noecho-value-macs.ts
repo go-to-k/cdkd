@@ -277,7 +277,6 @@ export function macsOfSentTexts(
     const before = parseNoEchoMac(recorded?.get(name));
     return text !== undefined &&
       before !== undefined &&
-      before.keyArn === text.keyArn &&
       before.mac.length === text.mac.length &&
       timingSafeEqual(before.mac, text.mac)
       ? [[name, text] as const]

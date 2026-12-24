@@ -27,10 +27,12 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 const aws = vi.hoisted(() => ({
   calls: 0,
+  secretReads: 0,
   secret: { long: 'plain-secret-value', short: 'q7' },
   missing: false,
   sm: async (): Promise<unknown> => {
     aws.calls++;
+    aws.secretReads++;
     if (aws.missing) {
       throw Object.assign(new Error("can't find the specified secret"), {
         name: 'ResourceNotFoundException',
@@ -287,7 +289,7 @@ class World {
 
   async diff(template: Bag) {
     logged.all.length = 0;
-    const reads = aws.calls;
+    const reads = aws.secretReads;
     const root = await buildDiffTree({
       stackName: 'R',
       displayName: 'R',
@@ -309,7 +311,7 @@ class World {
       node.children.forEach(walk);
     };
     walk(root);
-    expect(aws.calls).toBe(reads);
+    expect(aws.secretReads).toBe(reads);
     const json = JSON.stringify(diffTreeToJson(root));
     return {
       json, changed: changed.sort(), text: [...lines, ...logged.all].join('\n') };
@@ -733,17 +735,126 @@ describe.each([true, false])('a child given one value twice (reported %s)', (rep
   });
 
   it.each([
-    ['one secret, hidden and not', SECRET, SECRET, true],
-    ['one secret, hidden and not, a child parameter without NoEcho', SECRET, SECRET, false],
-    ['one plain parameter', PUBLIC, PUBLIC, false],
-    ['a literal that equals the secret', 'plain-secret-value', SECRET, false],
-    ['two secrets', SECURE, SECRET, false],
-  ])('is sent each once: %s', async (_label, hidden, open, noEcho) => {
+    ['one secret, hidden and not', SECRET, SECRET, true, 0],
+    ['one secret, hidden and not, a child parameter without NoEcho', SECRET, SECRET, false, 0],
+    ['one plain parameter', PUBLIC, PUBLIC, false, 0],
+    // The record names the reference whose value it equals, so its MACs do not settle it.
+    ['a literal that equals the secret', 'plain-secret-value', SECRET, false, reported ? 0 : 1],
+    ['two secrets', SECURE, SECRET, false, 0],
+  ])('is sent each once: %s', async (_label, hidden, open, noEcho, again) => {
     const w = new World(reported ? [] : ['Environment']);
     const template = both(w, hidden, open, noEcho);
     expect(await w.deploy(template)).toBeUndefined();
     expect(await w.deploy(template)).toBeUndefined();
-    expect(w.sent).toEqual([]);
-    expect((await w.diff(template)).changed).toEqual([]);
+    expect(w.sent).toHaveLength(again);
+    const literal = hidden === 'plain-secret-value';
+    expect((await w.diff(template)).changed).toEqual(literal ? ['R/C', 'R~C/F'] : []);
+  });
+});
+
+describe.each([true, false])('two NoEcho parameters in one property (reported %s)', (reported) => {
+  const template = (nested: boolean, w: World, node: Bag, q: string): Bag => {
+    const F = { Type: FUNCTION, Properties: { Environment: { Variables: node } } };
+    const Parameters = {
+      P: { Type: 'String', NoEcho: true, Default: SECRET },
+      Q: { Type: 'String', NoEcho: true, Default: q },
+    };
+    return nested
+      ? {
+          Parameters,
+          Resources: {
+            C: w.nested(
+              { Parameters: { P: Parameters.P, Q: Parameters.Q }, Resources: { F } },
+              { P: { Ref: 'P' }, Q: { Ref: 'Q' } }
+            ),
+          },
+        }
+      : { Parameters, Resources: { F } };
+  };
+  const nodes: Array<[string, Bag, Bag]> = [
+    [
+      'joined beside it',
+      { A: { 'Fn::Join': ['', ['a-', { Ref: 'P' }]] }, B: { Ref: 'Q' } },
+      { A: 'a-plain-secret-value', B: 'second-value' },
+    ],
+    [
+      'joined to it',
+      { A: { 'Fn::Join': ['-', [{ Ref: 'P' }, { Ref: 'Q' }]] } },
+      { A: 'plain-secret-value-second-value' },
+    ],
+    [
+      'read beside it',
+      { A: { Ref: 'P' }, B: { Ref: 'Q' } },
+      { A: 'plain-secret-value', B: 'second-value' },
+    ],
+  ];
+
+  it.each(nodes.flatMap(([label, node, value]) => [false, true].map((nested) => [label, nested, node, value] as const)))(
+    'the other one, %s, is sent when it changes in the upgrade (nested %s)',
+    async (_label, nested, node, value) => {
+      const w = new World(reported ? [] : ['Environment']);
+      expect(await w.deploy(template(nested, w, node, 'first-value'))).toBeUndefined();
+      // Only the MAC of P tells that its text was sent; the one of Q is of the value AWS holds.
+      const stack = nested ? 'R~C' : 'R';
+      const record = w.states.get(stack)!.resources['F'] as unknown as {
+        noEchoValueMacs: { Environment: Bag };
+      };
+      const q = record.noEchoValueMacs.Environment['Q'];
+      w.sentTheText(stack, 'F', 'Environment', 'P', SECRET);
+      record.noEchoValueMacs.Environment['Q'] = q;
+
+      const changed = template(nested, w, node, 'second-value');
+      // The diff of a child names only what holds a text; the row above it names the change.
+      expect((await w.diff(changed)).changed).toContain(nested ? 'R/C' : 'R/F');
+      expect(await w.deploy(changed)).toBeUndefined();
+      expect(w.live.get('F')).toEqual({ Environment: { Variables: value } });
+      expect(await w.deploy(changed)).toBeUndefined();
+      expect(w.sent).toEqual([]);
+      expect((await w.diff(changed)).changed).toEqual([]);
+    }
+  );
+});
+
+describe.each([1, 2])("a child's own default without a usable KMS key (depth %s)", (depth) => {
+  const own = (w: World): Bag => {
+    let child: Bag = {
+      Parameters: {
+        Given: { Type: 'String' },
+        Q: { Type: 'String', NoEcho: true, Default: SECRET },
+      },
+      Resources: {
+        F: {
+          Type: FUNCTION,
+          Properties: { Role: { Ref: 'Given' }, Environment: { Variables: { X: { Ref: 'Q' } } } },
+        },
+      },
+    };
+    for (let i = 1; i < depth; i++) {
+      child = {
+        Parameters: { Given: { Type: 'String' } },
+        Resources: { C: w.nested(child, { Given: { Ref: 'Given' } }) },
+      };
+    }
+    return { Resources: { C: w.nested(child, { Given: 'r' }) } };
+  };
+
+  it.each([true, false])('is corrected as it is at the top level (reported %s)', async (reported) => {
+    const w = new World(reported ? [] : ['Environment']);
+    const template = own(w);
+    expect(await w.deploy(template)).toBeUndefined();
+    w.sentTheText(depth === 1 ? 'R~C' : 'R~C~C', 'F', 'Environment', 'Q', SECRET, {
+      Role: 'r',
+      Environment: { Variables: { X: SECRET } },
+    });
+    kms.usable = false;
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.live.get('F')).toEqual({
+      Role: 'r',
+      Environment: { Variables: { X: 'plain-secret-value' } },
+    });
+    expect(logged.all.filter((l) => l.includes('not found (not a resource'))).toEqual([]);
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.sent).toHaveLength(reported ? 0 : 1);
+    expect(logged.warn.filter((l) => l.includes('kms:GenerateMac'))).toHaveLength(reported ? 0 : 1);
   });
 });

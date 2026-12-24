@@ -29,7 +29,7 @@ const aws = vi.hoisted(() => ({
   sm: async (): Promise<unknown> => {
     aws.calls++;
     if (aws.missing) {
-      throw Object.assign(new Error("can't find the specified secret"), {
+      throw Object.assign(new Error("can't find the specified secret: app"), {
         name: 'ResourceNotFoundException',
       });
     }
@@ -499,6 +499,19 @@ describe('a custom resource', () => {
     expect(run.sent).toEqual([]);
   });
 
+  it.each([
+    ['true', 0],
+    ['false', 1],
+  ])('that reads the secret only where a condition is %s', async (secretIf, sends) => {
+    const template = custom(SECRET);
+    const { R } = template['Resources'] as { R: { Properties: Bag } };
+    R.Properties['Secret'] = { 'Fn::If': ['Never', { Ref: 'P' }, 'open'] };
+    template['Conditions'] = { Never: { 'Fn::Equals': [secretIf, 'true'] } };
+    const run = await new World().deploy(template);
+    expect(run.sent).toHaveLength(sends);
+    expect(run.thrown === undefined).toBe(sends === 1);
+  });
+
   it('is given the value of a plain reference', async () => {
     const run = await new World().deploy(custom(PUBLIC));
     expect(run.thrown).toBeUndefined();
@@ -533,8 +546,11 @@ describe('a custom resource', () => {
 });
 
 describe('a reference that cannot be read', () => {
-  it('fails the resource that needs it without printing the reference', async () => {
-    aws.missing = true;
+  it.each([
+    ['the secret does not exist', () => (aws.missing = true)],
+    ['the secret has no such key', () => (aws.secret = {} as never)],
+  ])('fails the resource that needs it without printing the reference: %s', async (_label, make) => {
+    make();
     const { template, options } = caseOf({ writer: 'given', shape: 'member', service: 'secret' });
     const run = await new World().deploy(template, options);
     expect(run.sent).toEqual([]);
@@ -642,6 +658,11 @@ describe('the Delete event of a custom resource', () => {
     // Only the answer tells a SecureString from a plain parameter.
     expect(aws.calls).toBe(token === SECURE ? 1 : 0);
     expect(JSON.stringify(logged.all)).not.toMatch(/plain-secret-value|plain-secure-value/);
+  });
+
+  it.each([SECRET, SHORT, SECURE])('carries the text of %s inside another one', async (token) => {
+    const values = await valuesFor(token, { 'Fn::Sub': 'a-${P}' });
+    expect(values?.leaves).toEqual([{ coordinate: ['Secret'], value: `a-${token}` }]);
   });
 
   it.each([

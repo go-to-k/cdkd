@@ -286,6 +286,36 @@ describe('an encoded reference sent as text', () => {
   });
 });
 
+describe('an encoded text the template itself spells', () => {
+  it.each(Object.values(TOKENS))('does not keep the reference beside it from being sent (%s)', async (token) => {
+    const encoded = Buffer.from(token).toString('base64');
+    const run = await deployOnce({
+      template: {
+        Parameters: { P: { Type: 'String', Default: token } },
+        Resources: {
+          F: {
+            Type: 'AWS::Lambda::Function',
+            Properties: { Environment: { Variables: { A: encoded, B: { Ref: 'P' } } } },
+          },
+        },
+      },
+      resources: {
+        F: {
+          physicalId: 'F-1',
+          resourceType: 'AWS::Lambda::Function',
+          properties: { Environment: { Variables: { A: encoded, B: token } } },
+          attributes: {},
+          dependencies: [],
+        },
+      } as unknown as StackState['resources'],
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.sent.map((call) => call.props)).toEqual([
+      { Environment: { Variables: { A: encoded, B: VALUE_OF[token] } } },
+    ]);
+  });
+});
+
 describe('a resource whose update can stop it', () => {
   it.each([
     ['ref', {}, ['update']],

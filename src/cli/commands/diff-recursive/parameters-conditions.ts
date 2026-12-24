@@ -176,6 +176,7 @@ export async function bindParametersAndConditions({
   intrinsicResolver,
   inheritedForResolver,
   inheritedSecrets,
+  hiddenParameters,
   parentUnresolvedParameters,
   attributeHealer,
   deployBinds,
@@ -189,6 +190,7 @@ export async function bindParametersAndConditions({
   intrinsicResolver: IntrinsicFunctionResolver;
   inheritedForResolver: RecordedSecretValues | undefined;
   inheritedSecrets: RecordedSecretValues | undefined;
+  hiddenParameters: ReadonlySet<string> | undefined;
   parentUnresolvedParameters: ReadonlySet<string> | undefined;
   attributeHealer: StaleAttributeHealer | undefined;
   /** False where the deploy runs no engine for this stack, so its refusals never surface. */
@@ -255,7 +257,10 @@ export async function bindParametersAndConditions({
       const bound = await intrinsicResolver.resolveParameters(
         { ...template, Parameters: { [name]: definition } },
         userParameters,
-        inheritedForResolver ? { inheritedSecrets: inheritedForResolver } : undefined
+        {
+          ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
+          ...(hiddenParameters && { hidden: hiddenParameters }),
+        }
       );
       if (Object.hasOwn(bound, name)) templateParameters[name] = bound[name];
     } catch (error) {

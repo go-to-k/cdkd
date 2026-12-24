@@ -424,18 +424,16 @@ async function healProperty(
   }
 
   const encoded = await encodedAsText(stored, texts, input.resolve);
-  if (encoded.size > 0) {
-    const desired = await input.resolve(structuredClone(node));
-    const same = isDeepStrictEqual(desired, stored);
-    if (same && !(await replacing('changed'))) return resent(record, key);
-    const moved = same ? stored : withEncodedMoved(stored, desired, encoded);
-    if (!isDeepStrictEqual(moved, desired)) return unchanged;
-    if (!same && !(await replacing(desired))) return unchanged;
+  const encodedDesired = encoded.size > 0 ? await input.resolve(structuredClone(node)) : undefined;
+  // Equal where the template itself spells the encoded text: that is no reference sent as text.
+  if (encoded.size > 0 && !isDeepStrictEqual(encodedDesired, stored)) {
+    const moved = withEncodedMoved(stored, encodedDesired, encoded);
+    if (!isDeepStrictEqual(moved, encodedDesired)) return unchanged;
+    if (!(await replacing(encodedDesired))) return unchanged;
     const seen =
       observed !== undefined && Object.hasOwn(observed, key)
         ? withEncodedMoved(observed[key], observed[key], encoded)
         : undefined;
-    if (same && seen !== undefined && isDeepStrictEqual(seen, observed?.[key])) return unchanged;
     report();
     return {
       ...unchanged,

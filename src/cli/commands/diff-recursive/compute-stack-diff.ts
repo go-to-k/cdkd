@@ -197,6 +197,7 @@ export async function computeStackDiff(
     intrinsicResolver,
     inheritedForResolver,
     inheritedSecrets,
+    hiddenParameters: inheritedNoEchoParameters,
     parentUnresolvedParameters,
     attributeHealer,
     deployBinds: deployRunsPreflight({ ...options, ssmNameHeal }),

@@ -38,6 +38,8 @@ export async function resolveParameters(
   options?: {
     inheritedSecrets?: RecordedSecretValues;
     recordPseudoParameters?: boolean;
+    /** Parameters a parent gave a hidden value: logged as if they declared `NoEcho`. */
+    hidden?: ReadonlySet<string>;
   }
 ): Promise<Record<string, unknown>> {
   const inheritedSecrets = options?.inheritedSecrets;
@@ -87,7 +89,7 @@ export async function resolveParameters(
           `Parameter ${maskInherited(name)}: using user-provided value ${logOperand(
             resolver,
             stringifyParameterForLog(
-              paramDef,
+              options?.hidden?.has(name) === true ? { ...paramDef, NoEcho: true } : paramDef,
               maskValueLeaves(resolver, userValue, inheritedLogContext)
             ),
             inheritedLogContext,
