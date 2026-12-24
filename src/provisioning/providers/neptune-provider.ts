@@ -12,6 +12,7 @@ import type {
   ResourceImportInput,
   ResourceImportResult,
   ResourceIdentityVerdict,
+  ReadCurrentStateContext,
   ResourceNotFound,
 } from '../../types/resource.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
@@ -821,9 +822,11 @@ export class NeptuneProvider implements ResourceProvider {
   readCurrentState(
     physicalId: string,
     _logicalId: string,
-    resourceType: string
+    resourceType: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, resourceType);
+    return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties, context);
   }
 
   getDriftReadbackKeys(resourceType: string): readonly string[] {
@@ -840,15 +843,19 @@ export class NeptuneProvider implements ResourceProvider {
   }
 
   readCurrentStateDBInstance(
-    physicalId: string
+    physicalId: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentStateDBInstance.call(this, physicalId);
+    return readCurrentStateDBInstance.call(this, physicalId, properties, context);
   }
 
   readCurrentStateDBCluster(
-    physicalId: string
+    physicalId: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentStateDBCluster.call(this, physicalId);
+    return readCurrentStateDBCluster.call(this, physicalId, properties, context);
   }
 
   readCurrentStateDBSubnetGroup(

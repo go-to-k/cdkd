@@ -609,6 +609,7 @@
         "rds-fix-forward-orphan",
         "rds-full-stack",
         "rds-instance-managed-ad",
+        "rds-late-applied-update",
         "rds-multiaz-cluster",
         "rds-option-group-revert",
         "recreate-mixed-direction",
@@ -1072,7 +1073,8 @@
         "no-wait-agentcore-runtime-v2",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
-        "rds-dbinstance-getatt-attributes"
+        "rds-dbinstance-getatt-attributes",
+        "rds-late-applied-update"
       ]
     },
     {
@@ -1576,6 +1578,7 @@
         "rds-fix-forward-orphan",
         "rds-full-stack",
         "rds-instance-managed-ad",
+        "rds-late-applied-update",
         "rds-multiaz-cluster",
         "rds-option-group-revert",
         "recreate-mixed-direction",
@@ -2437,6 +2440,7 @@
         "rds-fix-forward-orphan",
         "rds-full-stack",
         "rds-instance-managed-ad",
+        "rds-late-applied-update",
         "rds-multiaz-cluster",
         "rds-option-group-revert",
         "recreate-mixed-direction",
@@ -2804,6 +2808,7 @@
         "rds-fix-forward-orphan",
         "rds-full-stack",
         "rds-instance-managed-ad",
+        "rds-late-applied-update",
         "rds-multiaz-cluster",
         "replace-snapshot-failed-rollback",
         "rollback-deletion-policy-snapshot"
@@ -3327,6 +3332,7 @@
         "rds-fix-forward-orphan",
         "rds-full-stack",
         "rds-instance-managed-ad",
+        "rds-late-applied-update",
         "rds-multiaz-cluster",
         "rds-option-group-revert",
         "recreate-mixed-direction",
@@ -3732,6 +3738,7 @@
         "rds-dbinstance-getatt-attributes",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
+        "rds-late-applied-update",
         "recreate-via-cc-api",
         "redshift-cluster-getatt",
         "remove-protection",
@@ -4223,6 +4230,7 @@
         "rds-fix-forward-orphan",
         "rds-full-stack",
         "rds-instance-managed-ad",
+        "rds-late-applied-update",
         "rds-multiaz-cluster",
         "rds-option-group-revert",
         "recreate-mixed-direction",

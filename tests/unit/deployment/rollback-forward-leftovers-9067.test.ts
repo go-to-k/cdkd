@@ -210,6 +210,18 @@ const attributes = (idle: string, more: Bag[] = []) => [{ Key: 'idle', Value: id
 
 describe.each(['completed', 'failed'] as const)('the rollback of a %s update', (arm) => {
   const applied = arm === 'completed';
+  it('keeps a tag only the failed deploy declared out of the baseline (#9094)', async () => {
+    const tag = (Key: string) => ({ Key, Value: '1' });
+    const before = { Tags: [tag('A')] };
+    const forward = { Tags: [tag('A'), tag('B')] };
+    const { record, drift, provider } = await rollBack(arm, { declared: before, before, forward });
+    expect(record.observedProperties).toEqual(before);
+    expect(drift).toEqual(['Tags']);
+    const [, , , , context] = provider.readCurrentState.mock.calls.at(-1) as unknown as [string, string, string, Bag, Bag];
+    // A failed update has only its attempted properties.
+    expect(context['previousProperties']).toEqual(forward);
+  });
+
   it.each<[string, World]>([
     ['a top-level setting', { declared: { A: 'a' }, before: { A: 'a', Days: 30 }, forward: { A: 'a', Days: 2 } }],
     [

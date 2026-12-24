@@ -1716,6 +1716,10 @@ top-level key the update changed (whose previous value the previous baseline
 held) or added as a number or boolean (whose AWS value the previous baseline held), whose read still
 equals that baseline, and whose new value the read does
 not hold is added to the record's names; `properties` keeps the new value.
+Not so for a key the provider reports AWS is still applying
+(`ownUpdateInTransition`, else `unsettledInTransition`) or under `--no-wait`.
+Either way `observedProperties` takes the sent value, so drift ends when AWS
+applies it ([#9094](https://github.com/go-to-k/cdkd/issues/9094)).
 `cdkd drift` compares such a key against `properties`
 (`cli/commands/drift/unsettled-changes.ts`).
 

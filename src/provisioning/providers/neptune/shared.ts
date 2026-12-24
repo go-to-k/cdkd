@@ -6,7 +6,6 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import { definedAttributes, stringifyIfAssigned } from '../../attribute-map.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { isProceedDbStatus } from '../deletion-protection-compensation.js';
 
 /** The dotted keys stay for existing records and readers; `Fn::GetAtt` uses the plain names. */
 export function clusterAttributes(
@@ -123,16 +122,7 @@ export function isMajorEngineChange(previous: unknown, desired: unknown): boolea
 }
 
 /** AWS answers an idle resource with `{}` or with an empty `PendingCloudwatchLogsExports` inside. */
-export function holdsPendingValue(value: unknown): boolean {
-  if (value === undefined || value === null) return false;
-  if (typeof value === 'object') return Object.values(value).some(holdsPendingValue);
-  return true;
-}
-
-/** `backing-up` counts as unmoving, so a nightly backup does not refuse a deploy. */
-export function isUnmovingDbStatus(status: string | undefined): boolean {
-  return isProceedDbStatus(status) || status === 'backing-up';
-}
+export { holdsPendingValue, isUnmovingDbStatus } from '../db-transition.js';
 
 export const SETTLE_MAX_WAIT_MS = 300_000;
 

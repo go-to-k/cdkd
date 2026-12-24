@@ -629,14 +629,17 @@ describe('B: a rollback in-place revert AWS reported applied but did not take', 
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('no evidence is no claim: a key AWS is still changing, a --no-wait replay, a re-created record', async () => {
+  it('a key AWS is still changing and a --no-wait replay hold the restored value without a warning; a re-created record takes the read', async () => {
+    const warn = vi.fn();
+    const held = { ...notTaken, VisibilityTimeout: 60 };
     const moving = provider(() => notTaken, {
       unsettledInTransition: async () => new Set(['VisibilityTimeout']),
     } as Partial<ResourceProvider>);
-    expect((await refresh(moving)).observedProperties).toEqual(notTaken);
+    expect((await refresh(moving, warn)).observedProperties).toEqual(held);
     process.env['CDKD_NO_WAIT'] = 'true';
-    expect((await refresh(provider(() => notTaken))).observedProperties).toEqual(notTaken);
+    expect((await refresh(provider(() => notTaken), warn)).observedProperties).toEqual(held);
     delete process.env['CDKD_NO_WAIT'];
+    expect(warn).not.toHaveBeenCalled();
     expect((await refresh(provider(() => notTaken), vi.fn(), { recreated: true })).observedProperties).toEqual(
       notTaken
     );
@@ -689,11 +692,12 @@ describe('B: a rollback in-place revert AWS reported applied but did not take', 
     expect(out.observedProperties).toEqual({ ...notTaken, VisibilityTimeout: 60 });
   });
 
-  it('a key AWS is still changing is left while a settled one is kept', async () => {
+  it('a key AWS is still changing and a settled one both hold the restored value; only the settled one is warned about', async () => {
     const both = record(
       { VisibilityTimeout: 60, DelaySeconds: 5 },
       { observedProperties: { VisibilityTimeout: 60, DelaySeconds: 5, QueueArn: 'arn' } }
     );
+    const warn = vi.fn();
     const read = { VisibilityTimeout: 90, DelaySeconds: 9, QueueArn: 'arn' };
     const out = await withRefreshedObservedBaseline(structuredClone(both), {
       provider: provider(() => read, {
@@ -707,19 +711,22 @@ describe('B: a rollback in-place revert AWS reported applied but did not take', 
       secrets: new Map(),
       noEcho: { substituted: [] },
       mask: (t) => t,
-      logger: { debug: () => {} },
+      logger: { debug: () => {}, warn },
       inScope: (fn) => fn(),
       capture: true,
       publicTokens: new Set(),
     });
-    expect(out.observedProperties).toEqual({ VisibilityTimeout: 60, DelaySeconds: 9, QueueArn: 'arn' });
+    expect(out.observedProperties).toEqual({ VisibilityTimeout: 60, DelaySeconds: 5, QueueArn: 'arn' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toContain('VisibilityTimeout');
+    expect(String(warn.mock.calls[0]![0])).not.toContain('DelaySeconds');
   });
 
   it('a key the earlier baseline never held as recorded is unproven, and a key the revert did not send is left', async () => {
     const unprovable = record({ VisibilityTimeout: 60 }, { observedProperties: { VisibilityTimeout: 45 } });
-    const out = await withRefreshedObservedBaseline(structuredClone(unprovable), {
+    const after = (sent: number) => withRefreshedObservedBaseline(structuredClone(unprovable), {
       provider: provider(() => notTaken),
-      op: { logicalId: ID, resourceType: TYPE, properties: { VisibilityTimeout: 90 } },
+      op: { logicalId: ID, resourceType: TYPE, properties: { VisibilityTimeout: sent } },
       desiredProps: { VisibilityTimeout: 60 },
       restored: unprovable,
       stateResources: {},
@@ -731,7 +738,9 @@ describe('B: a rollback in-place revert AWS reported applied but did not take', 
       capture: true,
       publicTokens: new Set(),
     });
-    expect(out.observedProperties).toEqual(notTaken);
+    expect((await after(75)).observedProperties).toEqual(notTaken);
+    // The read holds exactly what the failed deploy sent, so it is stale (go-to-k/cdkd#9094).
+    expect((await after(90)).observedProperties).toEqual({ ...notTaken, VisibilityTimeout: 60 });
     expect([...revertSentKeys({ A: 1, B: 2 }, [{ A: 1, B: 3 }, undefined])]).toEqual(['B']);
     expect([...revertSentKeys({ A: 1 }, [undefined])]).toEqual([]);
   });

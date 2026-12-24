@@ -21,8 +21,8 @@ unsettled and drift compares it against the record.
    `DnsConfig`.
 3b. **Redeploy (`CDKD_TEST_UPDATE=true`)**: the mark persists and drift still
    exits 1.
-3c. **drift --revert**: refuses `DnsConfig` (exit 2), sends nothing for it and
-   keeps the mark.
+3c. **drift --revert**: sends `DnsConfig` again, says that AWS did not apply it
+   (exit 2) and keeps the mark.
 4. **Phase 4 (drift --accept)**: the mark is cleared and drift is clean.
 5. **Phase 5 (destroy)**: the service, namespace, VPC and state file are gone.
 

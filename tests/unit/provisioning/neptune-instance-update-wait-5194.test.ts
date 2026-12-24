@@ -62,6 +62,13 @@ const awsError = (name: string, message: string): Error =>
 const refusal = (): Error =>
   awsError('InvalidDBInstanceStateFault', 'Database instance is not in available state.');
 
+/** Measured on a DB instance and an Aurora cluster (#9093). */
+const passwordRefusal = (name = 'InvalidDBInstanceStateFault'): Error =>
+  awsError(
+    name,
+    "You can't specify ManageMasterUserPassword because the master user password is being modified. Wait for the master user password modification to complete and try again."
+  );
+
 const logger = {
   debug: vi.fn(),
   info: vi.fn(),
@@ -77,6 +84,12 @@ describe('isModifyNotAvailableRefusal (#5194)', () => {
         awsError('InvalidDBClusterStateFault', "DB cluster isn't currently in the available state")
       )
     ).toBe(true);
+  });
+
+  it('matches a master password change in progress, of both faults (#9093)', () => {
+    expect(isModifyNotAvailableRefusal(passwordRefusal())).toBe(true);
+    expect(isModifyNotAvailableRefusal(passwordRefusal('InvalidDBClusterStateFault'))).toBe(true);
+    expect(isModifyNotAvailableRefusal(passwordRefusal('InvalidParameterValue'))).toBe(false);
   });
 
   it('does not match another message of the same class, another class, or a non-Error', () => {
@@ -159,6 +172,25 @@ describe('modifyDbInstanceWhenAvailable (#5194)', () => {
     await promise;
     expect(send).toHaveBeenCalledTimes(2);
     expect(readStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('paces resends while RDS reads available and still refuses for the password (#9093)', async () => {
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(passwordRefusal())
+      .mockRejectedValueOnce(passwordRefusal())
+      .mockResolvedValueOnce({});
+    const { promise, sleep } = run(send, ['available', 'available']);
+    await promise;
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(sleep.mock.calls.map((c) => c[0])).toEqual([5_000, 10_000]);
+  });
+
+  it('names the password change when it never ends (#9093)', async () => {
+    const send = vi.fn().mockRejectedValue(passwordRefusal());
+    const { promise } = run(send, ['available', 'available', 'available'], { maxWaitMs: 20_000 });
+    await expect(promise).rejects.toThrow(/still applying an earlier change of the master user password/);
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it('fails at once on a terminal status, without resending', async () => {
@@ -310,6 +342,12 @@ describe.each(PROVIDERS)('$label DBInstance update (#5194)', ({ type, make }) =>
     await make().update('Instance', 'inst-1', type, { DBInstanceClass: 'db.r5.large' }, {});
     expect(names().filter((n) => n === 'ModifyDBInstanceCommand')).toHaveLength(1);
     expect(names()[0]).toBe('ModifyDBInstanceCommand');
+  });
+
+  it('resends after a master password change in progress (#9093)', async () => {
+    route([passwordRefusal(), 'ok'], ['available']);
+    await make().update('Instance', 'inst-1', type, { DBInstanceClass: 'db.r5.large' }, {});
+    expect(names().filter((n) => n === 'ModifyDBInstanceCommand')).toHaveLength(2);
   });
 
   it('resends the modify once the member reads available after a not-available refusal', async () => {

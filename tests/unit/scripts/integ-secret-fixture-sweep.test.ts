@@ -232,6 +232,7 @@ describe('a secret-seeding integ fixture must sweep S3 object versions', () => {
       'rds-dbcluster-pitr-restore',
       'rds-dbinstance-backfill',
       'rds-fix-forward-orphan',
+      'rds-late-applied-update',
       'schema-v18-to-v19-migration',
       'secrets-array-nested',
       'secrets-dynamic-ref',
