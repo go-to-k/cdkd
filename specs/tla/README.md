@@ -372,7 +372,8 @@ the model changed so that an invariant that held on main no longer does.
 | `unread-removal/U` | `Evidence = "owned"` (main), 6 steps, each an update that applies, is reported but not applied, or fails before or after it lands, or a change by hand | TypeOK, RecordedIsApplied, RecordedTurnsOff, AttemptTurnsOff, LeavesUnowned | holds (CI) — #9041 fixed |
 | `unread-removal/U-prefix` | `Evidence = "previous"`: the step asks the previous side alone, which after a failed update is AWS's read-back | RecordedTurnsOff | **violated: #9041**, pre-fix witness |
 | `unread-removal/U-prefix-marks` | `Evidence = "marks"`: any key a failed update left unsettled counts as this stack's | LeavesUnowned | **violated**: turns off a feature that was on before the update |
-| `lattice-target-drain/D` | `SettleBy = "states"` (main), 4 updates that take one target off or declare it again; a drain ends at any moment | TypeOK, AppliedIsTrue, NoFalseNoop | holds (CI) — #9083 fixed |
+| `lattice-target-drain/D-prefix-delete` | as D with `WaitDrain = FALSE`: the delete is sent while a target drains (main before #9083) | NoStuckDelete | **violated: #9083**, pre-fix witness |
+| `lattice-target-drain/D` | `SettleBy = "states"`, `WaitDrain = TRUE` (main), 4 updates that take one target off or declare it again, then a delete; a drain ends at any moment | TypeOK, AppliedIsTrue, NoFalseNoop, NoStuckDelete | holds (CI) — #9083 fixed |
 | `lattice-target-drain/D-prefix` | `SettleBy = "list"`: the Cloud Control list alone decides (main before #9083) | AppliedIsTrue | **violated: #9083**, a target declared again is reported applied and never registered |
 | `lattice-target-drain/D-prefix-noop` | as D-prefix | NoFalseNoop | **violated: #9083**, a target taken off is reported not applied |
 | `lattice-target-drain/D-prefix-draining` | `SettleBy = "draining"`: only a target read DRAINING is registered again | AppliedIsTrue | **violated**: the drain ends between the update and the read |

@@ -296,6 +296,54 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
     expect(held || !wanted).toBe(true);
   });
 
+  describe('while its group is deleted', () => {
+    const deleted = () =>
+      ccSend.mock.calls.filter(([command]) => command.constructor.name === 'DeleteResourceCommand');
+    const remove = (type = TYPE) => {
+      const provider = new CloudControlProvider();
+      const sleep = vi
+        .spyOn(provider as unknown as { sleep: (ms: number) => Promise<void> }, 'sleep')
+        .mockResolvedValue(undefined);
+      ccSend.mockImplementation(async (command: { constructor: { name: string } }) =>
+        command.constructor.name === 'GetResourceCommand'
+          ? { ResourceDescription: { Properties: '{}' } }
+          : { ProgressEvent: { RequestToken: 'tok', OperationStatus: 'SUCCESS' } }
+      );
+      return { sleep, done: provider.delete('Tg', ARN, type, {}) };
+    };
+
+    it('is waited for before the delete is sent', async () => {
+      latticeSend.mockReset();
+      latticeSend
+        .mockImplementationOnce(async () => {
+          expect(deleted()).toHaveLength(0);
+          return { items: [status(TAKEN_OFF, 'DRAINING')] };
+        })
+        .mockImplementationOnce(async () => {
+          expect(deleted()).toHaveLength(0);
+          return { items: [status(KEPT, 'HEALTHY')] };
+        });
+      const { sleep, done } = remove();
+      await done;
+      expect(latticeSend).toHaveBeenCalledTimes(2);
+      expect(sleep).toHaveBeenCalledWith(3_000);
+      expect(deleted()).toHaveLength(1);
+    });
+
+    it('does not hold the delete forever, nor where the states cannot be read', async () => {
+      await remove().done;
+      expect(latticeSend).toHaveBeenCalledTimes(100);
+      latticeSend.mockRejectedValue(new Error('AccessDeniedException'));
+      await remove().done;
+      expect(deleted()).toHaveLength(2);
+    });
+
+    it('costs another type nothing', async () => {
+      await remove('AWS::Demo::Group').done;
+      expect(latticeSend).not.toHaveBeenCalled();
+    });
+  });
+
   it('does not confirm a re-sent list', async () => {
     const read = vi.fn().mockResolvedValue({ Targets: [KEPT, TAKEN_OFF] });
     vi.useFakeTimers();

@@ -203,7 +203,7 @@ CI_CONFIGS="$CI_CONFIGS unread-removal/U"
 BUG_CONFIGS="$BUG_CONFIGS unread-removal/U-prefix:RecordedTurnsOff unread-removal/U-prefix-marks:LeavesUnowned"
 # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
 CI_CONFIGS="$CI_CONFIGS lattice-target-drain/D"
-BUG_CONFIGS="$BUG_CONFIGS lattice-target-drain/D-prefix:AppliedIsTrue lattice-target-drain/D-prefix-noop:NoFalseNoop lattice-target-drain/D-prefix-draining:AppliedIsTrue"
+BUG_CONFIGS="$BUG_CONFIGS lattice-target-drain/D-prefix:AppliedIsTrue lattice-target-drain/D-prefix-noop:NoFalseNoop lattice-target-drain/D-prefix-draining:AppliedIsTrue lattice-target-drain/D-prefix-delete:NoStuckDelete"
 # create-interval/CdkdCreateInterval.tla (#9027; I-foreign: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-interval/I"
 BUG_CONFIGS="$BUG_CONFIGS create-interval/I-prefix:NoRefusedCreate create-interval/I-split-prefix:NoRefusedCreate create-interval/I-late-prefix:NoRefusedCreate create-interval/I-foreign:NoRefusedCreate"

@@ -11,23 +11,28 @@
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/cloud-control/lattice-draining-targets.ts
      src/provisioning/cloud-control/update.ts
+     src/provisioning/cloud-control/delete.ts
 
    Code map:
      Send      the UpdateResource of a deploy or a revert that changes the list
      Settle    lattice-draining-targets.ts#settleLatticeTargets: ListTargets,
                then #registerTargets for a wanted target AWS does not hold
+     Delete    delete.ts#deleteThroughCloudControl, after
+               lattice-draining-targets.ts#awaitTargetsDrained if WaitDrain
      Report    update.ts#applyUpdateInIdLogScope, the unapplied paths
    SettleBy: "list"     the Cloud Control list alone (main before #9083)
              "draining" registers again only a target it reads DRAINING
              "states"   registers again any wanted target not registered (main)
-   Not modelled: a refused RegisterTargets and a failed ListTargets, both
+   Measured: Cloud Control's delete of a group with a draining target ended in
+   a 409, or stayed in progress for over 30 min after the drain had ended.
+   Not modelled: the 5 min bound of the wait; a refused RegisterTargets and a failed ListTargets, both
    reported as not applied for an added target
    (unit-pinned: lattice-draining-targets-9083.test.ts).
 
    AWS trait: a drain ends at any moment, or not within the run. *)
 EXTENDS Naturals
 
-CONSTANTS SettleBy, MaxUpdates
+CONSTANTS SettleBy, WaitDrain, MaxUpdates
 
 VARIABLES target, want, phase, seen, result, updates
 
@@ -72,20 +77,29 @@ Settle ==
                  ELSE (IF want \/ seen # "registered" THEN "applied" ELSE "unapplied")
   /\ UNCHANGED <<want, seen, updates>>
 
-Done == phase = "idle" /\ updates = MaxUpdates /\ UNCHANGED vars
+Delete ==
+  /\ phase = "idle"
+  /\ WaitDrain => target # "draining"
+  /\ phase' = "deleted"
+  /\ result' = IF target = "draining" THEN "stuck" ELSE "none"
+  /\ UNCHANGED <<target, want, seen, updates>>
 
-Next == Send \/ DrainEnds \/ Read \/ Settle \/ Done
+Done == phase \in {"idle", "deleted"} /\ (phase = "deleted" \/ updates = MaxUpdates) /\ UNCHANGED vars
+
+Next == Delete \/ Send \/ DrainEnds \/ Read \/ Settle \/ Done
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
   /\ target \in {"registered", "draining", "gone"} /\ want \in BOOLEAN
-  /\ phase \in {"idle", "read", "settle"}
+  /\ phase \in {"idle", "read", "settle", "deleted"}
   /\ seen \in {"none", "registered", "draining", "gone"}
-  /\ result \in {"none", "applied", "unapplied"} /\ updates \in 0..MaxUpdates
+  /\ result \in {"none", "applied", "unapplied", "stuck"} /\ updates \in 0..MaxUpdates
 
 \* An update reported applied left the target where the template wants it.
 AppliedIsTrue == result = "applied" => (want <=> target = "registered")
 \* An update AWS applied is never reported as not applied.
 NoFalseNoop == result = "unapplied" => (want /\ target # "registered") \/ (~want /\ target = "registered")
+\* No delete is sent that Cloud Control refuses or never ends.
+NoStuckDelete == result # "stuck"
 =============================================================================

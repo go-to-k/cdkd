@@ -34,6 +34,7 @@ import { isMarkedNotGone, markNotGone } from '../not-gone.js';
 import { deleteAutomatedBackupsInput } from '../providers/rds/shared.js';
 import { liveGlobalClusterOf } from './write-only-delete-parameters/rds-global-member.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
+import { awaitTargetsDrained } from './lattice-draining-targets.js';
 import { isReplaceMode } from '../providers/lakeformation-data-lake-settings/settings-merge.js';
 import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
@@ -576,6 +577,15 @@ export async function deleteThroughCloudControl(
     deleteSentThisAttempt = false;
     // Kept outside the try so no catch arm re-handles the deadline error.
     throwIfDeadlineExpired(lastAttemptError);
+    await awaitTargetsDrained(
+      resourceType,
+      {
+        physicalId,
+        region: () => this.cloudControlClient.config.region(),
+        debug: (message) => this.logger.debug(message),
+      },
+      (ms) => this.sleep(ms)
+    );
     // The wait before a re-send leaves time for another one to take the name.
     if (unsettledResends + falseNotFoundResends > 0) {
       await assertRecordedIdentityBeforeCcDelete.call(

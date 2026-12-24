@@ -14,6 +14,8 @@ import type { UnappliedPath } from './unapplied-update.js';
 const TARGET_GROUP_TYPE = 'AWS::VpcLattice::TargetGroup';
 const LATTICE_TARGETS_KEY = 'Targets';
 const REGISTER_BATCH = 100;
+const DRAIN_WAIT_MS = 5 * 60_000;
+const DRAIN_POLL_MS = 3_000;
 
 type Model = Readonly<Record<string, unknown>>;
 interface Target {
@@ -120,6 +122,34 @@ export async function settleLatticeTargets(
     group.warn?.(`Could not confirm that VPC Lattice registered the added targets: ${reason}`);
     return { ...read, unapplied: [...read.unapplied, [LATTICE_TARGETS_KEY]] };
   }
+}
+
+/**
+ * Waits until no target drains. Cloud Control's delete of a group with a draining target is
+ * refused, or stays in progress although the group could be deleted.
+ */
+export async function awaitTargetsDrained(
+  resourceType: string,
+  group: Group,
+  sleep: (ms: number) => Promise<void>
+): Promise<void> {
+  if (resourceType !== TARGET_GROUP_TYPE) return;
+  await withClient(group, async (client) => {
+    for (let waited = 0; waited < DRAIN_WAIT_MS; waited += DRAIN_POLL_MS) {
+      throwIfDeadlineExpired();
+      try {
+        const { draining } = await targetStates(client, group.physicalId);
+        if (draining.size === 0) return;
+        if (waited === 0) group.debug(`Waiting for ${draining.size} target(s) to drain`);
+      } catch (error) {
+        group.debug(
+          `Could not read the target states of a target group: ${describeAwsFailure(error).detail}`
+        );
+        return;
+      }
+      await sleep(DRAIN_POLL_MS);
+    }
+  });
 }
 
 async function registerTargets(
