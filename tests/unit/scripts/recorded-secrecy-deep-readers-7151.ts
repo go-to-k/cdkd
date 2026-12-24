@@ -577,4 +577,16 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: a hit masks the attribute that repeats the property; it never unmasks",
   },
+  "src/deployment/secret-redaction/repeated-property.ts#namesSecretService#mentionsDynamicReferenceTo(text, service)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit hides an attribute an older cdkd recorded in the clear from the diff phase's lines",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#builtFromSecretReference#mentionsMask(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit hides an attribute an older cdkd recorded in the clear from the diff phase's lines",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#builtFromSecretReference#valueMentionsDynamicReference(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit hides an attribute an older cdkd recorded in the clear from the diff phase's lines",
+  },
 };

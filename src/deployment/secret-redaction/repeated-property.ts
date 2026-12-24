@@ -1,6 +1,11 @@
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 import { canonicalJson } from './noecho-leaves.js';
-import { holdsMaskLeaf, valueMentionsDynamicReference } from './recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  mentionsDynamicReferenceTo,
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from './recorded-secrecy.js';
 
 /** The property an attribute repeats, by name: `Value`, or `Endpoint.Port` inside `Endpoint`. */
 export function propertyNamedBy(
@@ -44,19 +49,30 @@ function attributeReadsOf(node: unknown): Array<[string, string]> {
   return [...reads, ...Object.values(record).flatMap(attributeReadsOf)];
 }
 
-/** Whether `source` is built from a dynamic reference, also through attributes that repeat one. */
-export function builtFromDynamicReference(
+/** A plain `ssm` reference may be public: only the record of a property it filled tells. */
+function namesSecretService(source: unknown): boolean {
+  const text = JSON.stringify(source) ?? '';
+  return ['secretsmanager', 'ssm-secure'].some((service) =>
+    mentionsDynamicReferenceTo(text, service)
+  );
+}
+
+/** Whether `source` is built from a secret reference, also through attributes that repeat one. */
+export function builtFromSecretReference(
   source: unknown,
-  propertiesOf: (logicalId: string) => unknown,
+  propertiesOf: (logicalId: string) => { template: unknown; recorded: unknown },
   seen: Set<string> = new Set()
 ): boolean {
-  if (valueMentionsDynamicReference(source)) return true;
+  if (namesSecretService(source)) return true;
   return attributeReadsOf(source).some(([logicalId, attribute]) => {
     const step = `${logicalId}.${attribute}`;
     if (seen.has(step)) return false;
     seen.add(step);
-    const inner = propertyNamedBy(propertiesOf(logicalId), attribute);
-    return inner !== undefined && builtFromDynamicReference(inner.value, propertiesOf, seen);
+    const { template, recorded } = propertiesOf(logicalId);
+    const held = propertyNamedBy(recorded, attribute)?.value;
+    if (mentionsMask(held) || valueMentionsDynamicReference(held)) return true;
+    const inner = propertyNamedBy(template, attribute);
+    return inner !== undefined && builtFromSecretReference(inner.value, propertiesOf, seen);
   });
 }
 

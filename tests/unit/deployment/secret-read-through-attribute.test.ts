@@ -76,7 +76,12 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
         };
       },
     },
-    ssm: { send: async () => ({}) },
+    ssm: {
+      config: { region: async () => 'us-east-1' },
+      send: async (command: { input?: { Name?: string } }) => ({
+        Parameter: { Name: command.input?.Name, Type: 'String', Value: 'public-image-id', Version: 1 },
+      }),
+    },
   };
   return { getAwsClients: () => clients };
 });
@@ -689,6 +694,23 @@ describe('what is not a repeated secret', () => {
     } as never);
     expect(e.state().resources['P']!.properties['Value']).toBe('QZXWVUTSRP');
     expect(e.state().resources['R']!.properties['Value']).toBe('QZXWVUTSRP');
+  });
+
+  it('a public ssm reference read through an attribute stays readable in state and in the lines', async () => {
+    const e = engine([['P'], ['R']]);
+    const template = {
+      Resources: {
+        P: parameter('{{resolve:ssm:/image}}'),
+        R: parameter({ 'Fn::GetAtt': ['P', 'Value'] }),
+      },
+    } as never;
+    await e.deploy(template);
+    expect(e.state().resources['R']!.properties['Value']).toBe('public-image-id');
+    H.lines.length = 0;
+    await e.deploy(template);
+    const read = H.lines.filter((line) => line.includes('Resolved Fn::GetAtt'));
+    expect(read.length).toBeGreaterThan(0);
+    expect(read.every((line) => line.includes('public-image-id'))).toBe(true);
   });
 
   it('a masked attribute of a custom resource is still refused, not evaluated', async () => {

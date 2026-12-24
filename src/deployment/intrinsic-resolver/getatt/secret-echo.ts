@@ -39,7 +39,7 @@ import {
   recordReferenceProvenanceEntry,
 } from '../../secret-redaction/reference-provenance.js';
 import {
-  builtFromDynamicReference,
+  builtFromSecretReference,
   propertyNamedBy,
 } from '../../secret-redaction/repeated-property.js';
 import { valueMentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
@@ -250,9 +250,12 @@ export async function evaluateRecordedSecretEcho(
   // An older cdkd recorded this in the clear: keep it out of the lines until a deploy repairs it.
   if (
     !hidden &&
-    builtFromDynamicReference(source.value, (id) =>
-      Object.hasOwn(template!, id) ? template![id]?.Properties : undefined
-    )
+    builtFromSecretReference({ 'Fn::GetAtt': [logicalId, attributeName] }, (id) => ({
+      template: Object.hasOwn(template!, id) ? template![id]?.Properties : undefined,
+      recorded: Object.hasOwn(context.resources, id)
+        ? context.resources[id]?.properties
+        : undefined,
+    }))
   ) {
     hideFromLines(resolver, scalarLeaves(recorded), bag, context);
   }
