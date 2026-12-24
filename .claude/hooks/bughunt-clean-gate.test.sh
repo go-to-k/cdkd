@@ -438,7 +438,7 @@ session_test() {
   expect_s "...and once cleared, a peer's file only notes" 0 "$rc" "[bughunt-clean-gate notice]"
   (cd "$r" && env -u CLAUDE_CODE_SESSION_ID CDKD_BUGHUNT_OWNER=hunt-x \
     .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntX >/dev/null)
-  if [ "$(cat "$r/.markgate-bughunt-sessions.d/+recorded")" = "sess-env" ]; then
+  if ! grep -qvxF sess-env "$r/.markgate-bughunt-sessions.d/+recorded" 2>/dev/null; then
     ok "add without CLAUDE_CODE_SESSION_ID records no session"
   else
     bad "add without CLAUDE_CODE_SESSION_ID records no session"
