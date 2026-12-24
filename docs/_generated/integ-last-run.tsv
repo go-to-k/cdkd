@@ -217,7 +217,7 @@ drift-revert	2026-12-24T07:39:22Z	PASS	938	verify.sh	PR 9100: rc ok, orph clean
 drift-revert-arrays	2026-12-23T20:59:44Z	PASS	311	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-revert-cc-sg-rule-direction	2026-12-24T11:01:12Z	PASS	170	verify.sh	rc ok, orph clean
+drift-revert-cc-sg-rule-direction	2026-12-24T11:26:41Z	PASS	256	verify.sh	rc ok, orph clean
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-create-only	2026-12-15T13:42:43Z	PASS	223	verify.sh	862a2ecf9 rc ok, orph clean
 drift-revert-events-connection-basic	2026-12-11T01:01:50Z	PASS	153	verify.sh	rc ok, orph clean; #8019 07f4601d5
