@@ -170,11 +170,12 @@ cross-stack-references	2026-12-24T18:25:39Z	PASS	45	standard	PR 9192 at 95a34dfc
 cross-stack-replace-consumer-rollback	2026-12-23T15:54:20Z	PASS	281	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 cross-stack-secret-import	2026-12-04T19:47:19Z	PASS	741	verify.sh	rc ok, orph clean (PR #7696)
 custom-resource-getatt-data	2026-12-07T17:49:27Z	PASS	335	verify.sh	rc ok, orph clean (#7847 NoEcho attribute echo)
+custom-resource-inline-response-module	2026-12-24T18:07:28Z	PASS	245	verify.sh	PR 9188 at 2fb900165b: rc ok, orph clean; without the fix the create fails (module not found)
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
 custom-resource-noecho-nested	2026-12-23T15:46:59Z	PASS	1543	verify.sh	rc ok, orph clean, #9031
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-physid-replace	2026-12-23T19:27:17Z	PASS	180	verify.sh	rc ok, orph clean, own bucket (#9055)
-custom-resource-provider	2026-12-22T10:25:37Z	PASS	280	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
+custom-resource-provider	2026-12-24T18:03:22Z	PASS	305	verify.sh	PR 9188 at 2fb900165b: rc ok, orph clean
 custom-resource-resolved-secret	2026-11-29T10:29:03Z	PASS	343	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-service-token-change	2026-11-29T12:29:11Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
 data-analytics	2026-11-28T19:52:02Z	PASS	132	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
@@ -332,7 +333,7 @@ full-stack-demo	2026-11-29T13:00:44Z	PASS	41	standard	rc ok, orph clean; #7208 f
 gamelift-game-server-group	2026-12-23T01:18:31Z	PASS	205	verify.sh	PR 8958 at 897b0ca49: rc ok, orph clean
 gamelift-realtime-fleet-ports	2026-12-23T17:03:40Z	PASS	1310	verify.sh	PR 9012
 gc-custom-asset-names	2026-12-24T02:17:12Z	PASS	316	verify.sh	#9072 eu-west-2; own state bucket; first try stopped on a registry rate limit; rc 0, orph clean
-generated-name-lifecycle	2026-12-24T16:12:32Z	PASS	1038	verify.sh	us-east-1, PR #9158 7316cc2d1, D3 reached; rc ok, orph clean
+generated-name-lifecycle	2026-12-24T17:38:37Z	PASS	1227	verify.sh	us-east-1, PR #9156; rc ok, orph clean
 generated-name-security-group	2026-12-23T14:18:14Z	PASS	125	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 getatt-appsync-s3express-s3tables	2026-11-29T12:57:27Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-asg-arn-rule-name	2026-11-29T12:31:40Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -718,7 +719,7 @@ ssm-document-replace	2026-12-23T07:26:49Z	PASS	186	verify.sh	#8987 e0562e542 us-
 ssm-generated-name-grant	2026-12-04T19:47:19Z	PASS	150	verify.sh	rc ok, orph clean (PR #7696)
 ssm-secure-dynamic-ref	2026-11-29T20:15:47Z	PASS	185	verify.sh	#7330 2e217ae71 rc ok, orph clean
 ssm-typed-parameter-not-found	2026-12-22T17:01:48Z	PASS	351	verify.sh	rc ok, orph clean, #8912
-stack-copy-create-tokens	2026-12-23T18:33:15Z	PASS	1616	verify.sh	rc ok, orph clean, own bucket (#9055)
+stack-copy-create-tokens	2026-12-24T17:49:11Z	PASS	1863	verify.sh	us-east-1, own bucket, PR #9156, Phase 5c red with the fix reverted; rc ok, orph clean
 stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 stack-lock-renewal	2026-12-23T14:25:31Z	PASS	271	verify.sh	#9026 us-east-1; rc 0, orph clean
 stage-assets	2026-12-24T02:05:15Z	PASS	160	verify.sh	#9072 us-east-1; rc 0, orph clean

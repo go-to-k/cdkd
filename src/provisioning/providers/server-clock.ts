@@ -15,6 +15,12 @@ export interface ServerClockReading {
  */
 export const SERVER_CLOCK_MARGIN_MS = 5_000;
 
+/**
+ * For proving that a create made nothing: the send was stamped by an earlier run, whose clock today's
+ * reading says nothing about.
+ */
+export const EARLIER_RUN_CLOCK_MARGIN_MS = 24 * 60 * 60_000;
+
 export const CLOCK_FALLBACK_MARGIN_MS = 5 * 60_000;
 
 const readings = new WeakMap<object, ServerClockReading>();

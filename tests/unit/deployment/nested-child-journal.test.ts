@@ -43,7 +43,7 @@ const replay = vi.hoisted(() => ({
   recordFor: new Map<string, unknown>(),
   /** Runs inside the replay, with the scope the replay was bound in. */
   duringReplay: undefined as
-    | ((inner: NestedRevertRun, ctx: Record<string, unknown>) => void)
+    | ((inner: NestedRevertRun, ctx: Record<string, unknown>) => void | Promise<void>)
     | undefined,
   readNested: (() => undefined) as () =>
     | { parentStackName: string; nestedTemplates?: unknown }
@@ -70,7 +70,7 @@ vi.mock('../../../src/deployment/rollback-executor.js', () => ({
         onRolledBackCreate?: (create: unknown) => void;
       }
     ) => {
-      replay.duringReplay?.(replay.readRun() as NestedRevertRun, ctx);
+      await replay.duringReplay?.(replay.readRun() as NestedRevertRun, ctx);
       const nested = replay.readNested();
       replay.calls.push({
         ops: ops.map((o) => o.logicalId),
@@ -148,7 +148,7 @@ import {
   regeneratedSecretsSoFar,
   withRegeneratedSecrets,
 } from '../../../src/deployment/rollback-executor/regenerated-scope.js';
-import { noteRetainedResource } from '../../../src/provisioning/providers/create-token-ledger.js';
+import { noteRetainedResource, noteTokenCreated } from '../../../src/provisioning/providers/create-token-ledger.js';
 
 replay.readNested = getCurrentNestedStackContext;
 replay.readRun = getNestedRevertRun;
@@ -401,6 +401,106 @@ describe('revertNestedChildFromJournal (#3754)', () => {
       REGION,
       expect.objectContaining({ sent: expect.objectContaining({ Q: expect.any(Object) }) })
     );
+  });
+
+  it.each([
+    ['gone', { holders: [] }, []],
+    ['held by a resource a killed deploy made', { holders: ['fs-2'] }, ['Q']],
+    ['held by a resource the child records', { holders: ['fs-2'], tracked: true }, []],
+    ['gone, but the child state was not saved', { holders: [], unsaved: true }, ['Q']],
+  ])(
+    'a create the revert took back and its ledger entry: its token is %s (go-to-k/cdkd#9145)',
+    async (_name, opts: { holders: string[]; tracked?: boolean; unsaved?: boolean }, left) => {
+      replay.deletedCreateFor.set('Q', 1);
+      const type = 'AWS::EFS::FileSystem';
+      const findByCreateToken = vi.fn(async () => opts.holders);
+      const h = harness({
+        segments: [seg('run-1', ['Q'])],
+        ...(opts.tracked === true && {
+          state: childState({
+            Q: { resourceType: type },
+            Kept: { physicalId: 'fs-2', resourceType: type },
+          }),
+        }),
+        ctxExtra: {
+          providerRegistry: { getProviderFor: () => ({ provider: { findByCreateToken } }) },
+        },
+      });
+      let doc: { sent: Record<string, unknown> } = {
+        sent: { Q: { base: 'b', token: 'tok', firstSentAt: 1, resourceType: type } },
+      };
+      h.stateBackend.loadCreateTokenLedger.mockImplementation(async () => structuredClone(doc));
+      h.stateBackend.saveCreateTokenLedger.mockImplementation(async (_s, _r, next) => {
+        doc = structuredClone(next);
+      });
+      if (opts.unsaved === true) h.stateBackend.saveState.mockRejectedValue(new Error('S3 down'));
+      await h.run('run-1').catch(() => undefined);
+      if (opts.unsaved !== true) expect(findByCreateToken).toHaveBeenCalledWith(type, 'tok');
+      expect(Object.keys(doc.sent)).toEqual(left);
+    }
+  );
+
+  it('asks which create made a file system before the revert deletes it (go-to-k/cdkd#9145)', async () => {
+    const type = 'AWS::FSx::FileSystem';
+    const live = new Set(['fs-q', 'fs-stranger']);
+    replay.deletedCreateFor.set('Q', 1);
+    replay.duringReplay = () => void live.delete('fs-q');
+    const provider = {
+      findCreatedSince: async () => [...live].map((id) => ({ id, afterSend: true })),
+      createdResourceExists: async (_t: string, id: string) => live.has(id),
+    };
+    const h = harness({
+      segments: [seg('run-1', ['Q'])],
+      state: childState({ Q: { physicalId: 'fs-q', resourceType: type } }),
+      ctxExtra: { providerRegistry: { getProviderFor: () => ({ provider }) } },
+    });
+    let doc: { sent: Record<string, unknown> } = {
+      sent: { Q: { base: 'b', token: 'tok', firstSentAt: 1, resourceType: type } },
+    };
+    h.stateBackend.loadCreateTokenLedger.mockImplementation(async () => structuredClone(doc));
+    h.stateBackend.saveCreateTokenLedger.mockImplementation(async (_s, _r, next) => {
+      doc = structuredClone(next);
+    });
+    await h.run('run-1').catch(() => undefined);
+    expect(live.has('fs-q')).toBe(false);
+    expect(doc.sent).toEqual({});
+  });
+
+  it('writes what a create sent again by the revert returned (go-to-k/cdkd#9145)', async () => {
+    replay.duringReplay = () => noteTokenCreated('tok', 'AWS::EFS::FileSystem', 'fs-9');
+    const h = harness({ segments: [seg('run-1', ['Q'])] });
+    h.stateBackend.loadCreateTokenLedger.mockResolvedValue({
+      sent: { Q: { base: 'b', token: 'tok', firstSentAt: 1 } },
+    });
+    await h.run('run-1').catch(() => undefined);
+    expect(h.stateBackend.saveCreateTokenLedger.mock.calls.at(-1)?.[2]).toMatchObject({
+      sent: { Q: { createdId: 'fs-9' } },
+    });
+  });
+
+  it('retries a let-go the replay could not write, though its resource is live (go-to-k/cdkd#9145)', async () => {
+    replay.deletedCreateFor.set('Q', 1);
+    const type = 'AWS::EFS::FileSystem';
+    replay.duringReplay = () => noteRetainedResource(type, 'Q', 'kept');
+    const h = harness({
+      segments: [seg('run-1', ['Q'])],
+      ctxExtra: {
+        providerRegistry: {
+          getProviderFor: () => ({ provider: { findByCreateToken: async () => ['kept'] } }),
+        },
+      },
+    });
+    let doc: { sent: Record<string, unknown> } = {
+      sent: { Q: { base: 'b', token: 'tok', firstSentAt: 1, resourceType: type } },
+    };
+    h.stateBackend.loadCreateTokenLedger.mockImplementation(async () => structuredClone(doc));
+    h.stateBackend.saveCreateTokenLedger
+      .mockRejectedValueOnce(new Error('SlowDown'))
+      .mockImplementation(async (_s: string, _r: string, next: typeof doc) => {
+        doc = structuredClone(next);
+      });
+    await h.run('run-1').catch(() => undefined);
+    expect(doc.sent).toEqual({});
   });
 
   it("replays in a scope owning the child's access keys, never the enclosing one's", async () => {
@@ -1380,7 +1480,7 @@ describe('revertNestedChildFromJournal — review round (#3754)', () => {
   it('a COMPLETED replay registers the row as settled, with the grandchildren its replay completed', async () => {
     const h = harness({ segments: [seg('r', ['Q'])] });
     // What a grandchild revert inside the child's replay does.
-    replay.duringReplay = (inner) => inner.settled.set('Grand', new Map());
+    replay.duringReplay = (inner) => void inner.settled.set('Grand', new Map());
 
     await expect(h.run('r')).resolves.toEqual({ warnings: 0 });
 
