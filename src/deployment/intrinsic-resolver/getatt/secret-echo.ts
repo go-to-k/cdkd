@@ -9,7 +9,7 @@ import type { ResourceState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { rememberLogTwin } from '../masking.js';
-import { displayMasked } from '../masking-display.js';
+import { displayMasked, logOperand } from '../masking-display.js';
 import { NESTED_STACK_RESOURCE_TYPE, type ResolverContext } from '../support.js';
 import {
   MIN_NEEDLE_LENGTH,
@@ -436,7 +436,7 @@ async function evaluateSource(
     value = await withDetachedConsumption(() => resolver.resolveValue(source, ownContext));
   } catch (error) {
     // A deploy goes on to refuse the mask, and this is the cause it cannot name.
-    const line = safeMsg`Could not evaluate the property ${displayMasked(resolver, logicalId, context)}.${displayMasked(resolver, attributeName, context)} repeats: ${displayMasked(resolver, describeAwsFailure(error).detail, ownContext)}`;
+    const line = safeMsg`Could not evaluate the property ${displayMasked(resolver, logicalId, context)}.${displayMasked(resolver, attributeName, context)} repeats: ${logOperand(resolver, describeAwsFailure(error).detail, ownContext, { render: 'plain' })}`;
     if (options.warn) resolver.logger.warn(line);
     else resolver.logger.debug(line);
     return undefined;
