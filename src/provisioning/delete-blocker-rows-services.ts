@@ -24,6 +24,13 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
         `${T}providers/asg-delete-scale-in-6466.test.ts`,
         'scales the group to 0, waits for its instances to terminate, then deletes it without ForceDelete'
       ),
+      handled(
+        'scale-in protection ECS left on idle instances (turned off after the scale to 0)',
+        `${P}asg/ecs-managed-protection.ts`,
+        'SetInstanceProtectionCommand',
+        `${T}providers/asg-delete-ecs-protection-9123.test.ts`,
+        'scales the group to 0, turns the protection of its idle instances off, then deletes it'
+      ),
     ],
   },
   {

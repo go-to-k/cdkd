@@ -8,6 +8,7 @@ import * as cc from '../provisioning/cc-top-level-removals.js';
 import { anomalyBandDeleteEdges } from './anomaly-band-delete-edges.js';
 import { apiGatewayTargetId, retainedApiGatewayChild } from './api-gateway-retained-references.js';
 import { connectCampaignDeleteEdges } from './connect-campaign-delete-edges.js';
+import { ecsServiceRuntimeEdges } from './ecs-service-runtime-edges.js';
 import { lambdaVpcNames, namesVpcTarget } from './lambda-vpc-deps.js';
 import { literalUsersOfAccessKeyRecord } from './access-key-user-edge.js';
 
@@ -124,7 +125,7 @@ export function computeImplicitDeleteEdges(
 ): ImplicitDeleteEdge[] {
   const edges = [...existing];
   for (const kind of IMPLICIT_DELETE_EDGE_KINDS) {
-    edges.push(...kind.compute(resources, context, edges));
+    for (const edge of kind.compute(resources, context, edges)) edges.push(edge);
   }
   return existing.length === 0 ? edges : edges.slice(existing.length);
 }
@@ -144,6 +145,15 @@ export const IMPLICIT_DELETE_EDGE_KINDS: readonly ImplicitDeleteEdgeKind[] = [
   {
     name: 'custom-resource-runtime',
     compute: (r, c, e) => computeCustomResourceRuntimeEdges(r, c, e),
+  },
+  {
+    name: 'ecs-service-runtime',
+    compute: (r, c, e) =>
+      ecsServiceRuntimeEdges(r, c, cycleSafeEdgeAdder(c, e), {
+        networkPath: HANDLER_NETWORK_PATH_TYPES,
+        rolePolicies: IAM_ROLE_POLICY_TYPES,
+        dependenciesOf: recordedDependencies,
+      }),
   },
   { name: 'nat-held-address', compute: (r, c, e) => computeNatHeldAddressEdges(r, c, e) },
   { name: 'stage-canary', compute: (r, c, e) => computeStageCanaryEdges(r, c, e) },
