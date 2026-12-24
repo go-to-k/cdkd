@@ -166,6 +166,8 @@ export interface DeploymentApprovalRequest {
   securityChanges?: string;
   allowedChanges?: string;
   outputsMayChange?: true;
+  /** An `allowChange` rule can let at least one of these changes through. */
+  allowChangeCanHelp?: true;
 }
 
 export interface DeployResult {

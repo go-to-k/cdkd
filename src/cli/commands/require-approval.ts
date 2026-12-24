@@ -56,7 +56,11 @@ export function createApprovalPrompter(options: { yes: boolean }): DeploymentApp
           refusal:
             `Deployment of stack ${displayIdent(request.stackName)} requires approval ` +
             `(--require-approval=${request.level}), but stdin is not interactive. ` +
-            `Re-run with --yes to deploy without asking, or review the changes with ${proseQuoted(cdkdRemedy('cdkd diff'))}.`,
+            `Review the changes with ${proseQuoted(cdkdRemedy('cdkd diff'))}. ` +
+            (request.allowChangeCanHelp
+              ? `To let expected changes through, add them to "allowChange" in cdk.json, such as "${request.level}=<construct path>", or pass --allow-change. `
+              : '') +
+            `Re-run with --yes to deploy everything without asking.`,
           suffix: ' (y/n) ',
         });
       })
