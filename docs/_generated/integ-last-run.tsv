@@ -163,10 +163,10 @@ cross-region-concurrent-stacks	2026-11-29T11:22:37Z	PASS	174	verify.sh	rc ok, or
 cross-region-state-bucket	2026-12-23T14:25:31Z	PASS	35	verify.sh	#9026 us-east-1; rc 0, orph clean
 cross-stack-cfn-fallback	2026-12-24T14:58:49Z	PASS	156	verify.sh	rc ok, orph clean; #9138 branch run
 cross-stack-early-delete-consumer	2026-11-29T11:42:12Z	PASS	177	verify.sh	rc ok, orph clean; #7208 full sweep
-cross-stack-export-in-use	2026-12-23T15:25:47Z	PASS	271	verify.sh	rc ok, orph clean, #9031
+cross-stack-export-in-use	2026-12-24T17:38:17Z	PASS	346	verify.sh	#9172; rc ok, orph clean
 cross-stack-references	2026-12-24T14:36:59Z	PASS	50	standard	us-east-1, PR #9158 3b4745e93; rc ok, orph clean
 cross-stack-replace-consumer-rollback	2026-12-23T15:54:20Z	PASS	281	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-cross-stack-secret-import	2026-12-04T19:47:19Z	PASS	741	verify.sh	rc ok, orph clean (PR #7696)
+cross-stack-secret-import	2026-12-24T17:53:48Z	PASS	928	verify.sh	#9172; rc ok, orph clean
 custom-resource-getatt-data	2026-12-07T17:49:27Z	PASS	335	verify.sh	rc ok, orph clean (#7847 NoEcho attribute echo)
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
 custom-resource-noecho-nested	2026-12-23T15:46:59Z	PASS	1543	verify.sh	rc ok, orph clean, #9031
@@ -355,7 +355,7 @@ guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph cl
 healthimaging-stateful-update-fallback	2026-12-11T01:01:50Z	PASS	312	verify.sh	rc ok, orph clean; #8019 07f4601d5
 healthlake-datastore-create-rate	2026-12-23T20:37:00Z	PASS	477	verify.sh	PR 9054
 held-key-rename	2026-12-23T16:03:16Z	PASS	165	verify.sh	PR 8892 at 871122c1ef: rc ok, orph clean
-iam-access-key	2026-12-24T03:10:05Z	PASS	636	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
+iam-access-key	2026-12-24T18:04:23Z	PASS	933	verify.sh	#9172; rc ok, orph clean
 iam-managed-policy	2026-12-23T16:17:00Z	PASS	256	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 iam-managed-policy-outside-principal	2026-12-23T16:19:48Z	PASS	125	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 iam-oidc-provider	2026-12-23T16:22:17Z	PASS	106	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
@@ -586,7 +586,7 @@ ref-shape-compound-cc-ids	2026-11-29T14:31:21Z	PASS	102	verify.sh	rc ok, orph cl
 ref-shape-vector-namespace-attachment	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 refactor-command	2026-12-23T15:22:57Z	PASS	110	verify.sh	rc ok, orph clean, #9031
 refactor-lambda-version	2026-11-30T12:59:00Z	PASS	301	verify.sh	rc ok, orph clean; #7389 permission arm
-refactor-move	2026-12-22T04:04:54Z	PASS	158	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
+refactor-move	2026-12-24T17:41:12Z	PASS	196	verify.sh	#9172; rc ok, orph clean
 remote-nested-stack-refusal	2026-11-29T13:02:41Z	PASS	23	verify.sh	rc ok, orph clean; #7208 full sweep
 removal-delete-failure-kept	2026-12-01T18:59:05Z	PASS	90	verify.sh	rc ok, orph clean; #7540
 remove-protection	2026-12-24T14:36:59Z	PASS	817	verify.sh	us-east-1, PR #9158 3b4745e93; rc ok, orph clean
