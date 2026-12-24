@@ -97,6 +97,9 @@ const { unsetKeyRevertSplit } = await import(
   '../../../src/cli/commands/drift/revert-unset-keys.js'
 );
 const { printRevertPlan } = await import('../../../src/cli/commands/drift/plan.js');
+const { CC_TOP_LEVEL_REMOVALS } = await import(
+  '../../../src/provisioning/cc-top-level-removals.js'
+);
 const { resender } = await import('../../../src/provisioning/cloud-control/unapplied-update.js');
 const { serviceStepWholeKeys } = await import(
   '../../../src/provisioning/cloud-control/omics-workflow-update.js'
@@ -434,6 +437,20 @@ describe('drift --revert of a map-shaped tag property', () => {
       refused: [],
     });
     expect(split({ x: '1' })).toEqual({ reset: ['Tags'], refused: [] });
+  });
+
+  it('resets a map that holds no tags whole, whatever its keys', () => {
+    const [type, key] = [...CC_TOP_LEVEL_REMOVALS]
+      .flatMap(([t, rows]) => Object.entries(rows).map(([k, row]) => [t, k, row] as const))
+      .find(([, k, row]) => row.verdict === 'reset' && !row.onlyWhileValue && !/tags/i.test(k))!;
+    expect(
+      unsetKeyRevertSplit(
+        type,
+        { properties: {}, observedProperties: {}, ccUnsetKeysAtCapture: [key] },
+        [{ path: key }] as never,
+        { [key]: { 'aws:SourceArn': 'a' } }
+      )
+    ).toEqual({ reset: [key], refused: [] });
   });
 
   it('names the reserved tag of a map it keeps in the plan', () => {
