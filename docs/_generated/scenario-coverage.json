@@ -142,7 +142,7 @@
     },
     {
       "tag": "exports-index-entries-leave-with-record",
-      "description": "A producer whose state record goes away (issue #9202) takes its exports-index entries with it: `cdkd export` and `cdkd state orphan` both drop them, so after CloudFormation moves the export the consumer's `cdkd diff` and `cdkd deploy` follow the new value, and `--no-cfn-fallback` refuses instead of using the old one. Also covers a leftover entry of a stack with no record, dropped by `cdkd state orphan`, while another producer's entry stays."
+      "description": "A producer whose state record goes away (issue #9202) takes its exports-index entries with it: `cdkd export` and `cdkd state orphan` both drop them, so after CloudFormation moves the export the consumer's `cdkd diff` and `cdkd deploy` follow the new value, and `--no-cfn-fallback` refuses instead of using the old one. Also covers a leftover entry of a stack with no record, dropped by `cdkd state orphan`, while another producer's entry stays, and a destroy that fails part-way, after which a new consumer of the deleted resource's export is refused."
     },
     {
       "tag": "exports-index-region-resolve",
@@ -4839,7 +4839,7 @@
     },
     {
       "scenario": "exports-index-entries-leave-with-record",
-      "description": "A producer whose state record goes away (issue #9202) takes its exports-index entries with it: `cdkd export` and `cdkd state orphan` both drop them, so after CloudFormation moves the export the consumer's `cdkd diff` and `cdkd deploy` follow the new value, and `--no-cfn-fallback` refuses instead of using the old one. Also covers a leftover entry of a stack with no record, dropped by `cdkd state orphan`, while another producer's entry stays.",
+      "description": "A producer whose state record goes away (issue #9202) takes its exports-index entries with it: `cdkd export` and `cdkd state orphan` both drop them, so after CloudFormation moves the export the consumer's `cdkd diff` and `cdkd deploy` follow the new value, and `--no-cfn-fallback` refuses instead of using the old one. Also covers a leftover entry of a stack with no record, dropped by `cdkd state orphan`, while another producer's entry stays, and a destroy that fails part-way, after which a new consumer of the deleted resource's export is refused.",
       "fixtures": [
         "export-stale-import"
       ]

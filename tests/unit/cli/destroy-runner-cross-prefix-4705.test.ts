@@ -164,7 +164,6 @@ describe('runDestroyForStack — another state prefix records the stack (go-to-k
   it('refuses a NON-empty record before the prompt and the lock (no --yes)', async () => {
     const h = makeCtx({
       crossPrefixCheck: true,
-      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: false,
       prefixes: ['cdkd', 'team-b'],
       holders: { 'team-b': true },

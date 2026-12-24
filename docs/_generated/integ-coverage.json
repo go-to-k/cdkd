@@ -12135,6 +12135,7 @@
         "ecs-service-update-props",
         "elasticache-snapshot-arns",
         "export",
+        "export-stale-import",
         "fallback-recreate-children",
         "fsx-lustre",
         "full-stack-demo",
@@ -12283,6 +12284,9 @@
         ],
         "export": [
           "l2"
+        ],
+        "export-stale-import": [
+          "l1"
         ],
         "fallback-recreate-children": [
           "l1",
