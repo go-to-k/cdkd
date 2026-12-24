@@ -119,9 +119,14 @@ export async function refuseRevertRevokingSiblingRules(
   }
 }
 
+const CC_RULE_LIST_SIBLING_TYPE = {
+  SecurityGroupIngress: 'AWS::EC2::SecurityGroupIngress',
+  SecurityGroupEgress: 'AWS::EC2::SecurityGroupEgress',
+} as const;
+
 /**
- * Cloud Control replaces the whole rule list, which would drop live rules owned by standalone rule
- * records.
+ * Cloud Control replaces a changed rule list whole, which would drop live rules owned by standalone
+ * rule records of the same direction; the other direction's list is left as it is.
  */
 export function refuseCcGroupRevertChangingRules(
   logicalId: string,
@@ -135,12 +140,12 @@ export function refuseCcGroupRevertChangingRules(
   // A rule whose target cannot be identified counts as naming this group (fail safe).
   const named = (value: unknown): value is string =>
     typeof value === 'string' && value !== '' && !isRedactedRecordedValue(value);
-  let hasSibling = false;
+  const siblingTypes = new Set<unknown>();
   for (const [, record] of records) {
     if (typeof record !== 'object' || record === null) continue;
     if (
-      record.resourceType !== 'AWS::EC2::SecurityGroupIngress' &&
-      record.resourceType !== 'AWS::EC2::SecurityGroupEgress'
+      record.resourceType !== CC_RULE_LIST_SIBLING_TYPE.SecurityGroupIngress &&
+      record.resourceType !== CC_RULE_LIST_SIBLING_TYPE.SecurityGroupEgress
     ) {
       continue;
     }
@@ -152,15 +157,16 @@ export function refuseCcGroupRevertChangingRules(
       (named(groupName) && name === groupName) ||
       (!named(id) && !named(name))
     ) {
-      hasSibling = true;
-      break;
+      siblingTypes.add(record.resourceType);
     }
   }
-  if (!hasSibling) return;
+  if (siblingTypes.size === 0) return;
   const list = (bag: Record<string, unknown>, key: string): string =>
     JSON.stringify(Array.isArray(bag[key]) ? bag[key] : []);
-  const changed = ['SecurityGroupIngress', 'SecurityGroupEgress'].filter(
-    (key) => list(properties, key) !== list(previousProperties, key)
+  const changed = (['SecurityGroupIngress', 'SecurityGroupEgress'] as const).filter(
+    (key) =>
+      siblingTypes.has(CC_RULE_LIST_SIBLING_TYPE[key]) &&
+      list(properties, key) !== list(previousProperties, key)
   );
   if (changed.length === 0) return;
   throw markRevertOwnedRefusal(

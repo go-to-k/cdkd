@@ -344,8 +344,9 @@ Where such a resource appears after cdkd recorded a rule in its snapshot, the
 list can still be compared, and then `--revert` leaves the whole group as it
 is. It does the same when a custom resource depends on the group, names it or
 holds a secret reference, when the state of another stack cannot be read, and
-when a separate rule names a group that cdkd manages through Cloud Control,
-which can only replace the whole list.
+when a separate rule names a group that cdkd manages through Cloud Control
+and the revert changes the list of that rule's direction (ingress or egress),
+which Cloud Control can only replace whole.
 
 A key your template did not declare is still compared when cdkd recorded a
 real value for it, such as a default AWS applied. An IAM role's, user's or
