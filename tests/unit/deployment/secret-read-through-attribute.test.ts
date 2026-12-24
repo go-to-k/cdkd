@@ -11,6 +11,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { getCurrentResourceSecrets } from '../../../src/deployment/resource-secrets-scope.js';
+import { passedParameterClassesOf } from '../../../src/deployment/masked-property-fingerprints.js';
+import { snapshotPassProvenance } from '../../../src/deployment/secret-redaction/reference-provenance.js';
+import {
+  carriesInheritedRedaction,
+  passedNoEchoParametersOf,
+} from '../../../src/deployment/secret-redaction.js';
 import { scrubStack } from '../../../src/cli/commands/scrub.js';
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { getLogger } from '../../../src/utils/logger.js';
@@ -151,7 +158,12 @@ interface Engine {
   mutate: (edit: (state: StackState) => void) => void;
 }
 
-function engine(levels: string[][]): Engine {
+interface EngineOptions {
+  options?: Record<string, unknown>;
+  onCreate?: (type: string, props: Record<string, unknown>) => Promise<void>;
+}
+
+function engine(levels: string[][], given: EngineOptions = {}): Engine {
   const live = new Map<string, Record<string, unknown>>();
   const sent = new Map<string, Record<string, unknown>>();
   const ops: string[] = [];
@@ -159,7 +171,8 @@ function engine(levels: string[][]): Engine {
   let failing: readonly string[] = [];
   let state: StackState | null = null;
   const provider = {
-    create: async (id: string, _type: string, props: Record<string, unknown>) => {
+    create: async (id: string, type: string, props: Record<string, unknown>) => {
+      await given.onCreate?.(type, props);
       if (failing.includes(id)) throw new Error('create failed');
       ops.push(`create ${id}`);
       sent.set(id, structuredClone(props));
@@ -179,10 +192,10 @@ function engine(levels: string[][]): Engine {
     getAttribute: async (physicalId: string, _type: string, attribute: string) =>
       live.get(physicalId)?.[attribute],
     readCurrentState: async (physicalId: string) => structuredClone(live.get(physicalId)),
-    import: async (input: { knownPhysicalId?: string }) => ({
-      physicalId: input.knownPhysicalId ?? 'p',
-      attributes: structuredClone(live.get(input.knownPhysicalId ?? '') ?? {}),
-    }),
+    import: async ({ knownPhysicalId: id }: { knownPhysicalId?: string }) =>
+      id !== undefined && live.has(id)
+        ? { physicalId: id, attributes: structuredClone(live.get(id)) }
+        : null,
   };
   const backend = {
     getState: async () => ({ state, etag: state === null ? undefined : 'e' }),
@@ -234,7 +247,7 @@ function engine(levels: string[][]): Engine {
           validateResourceTypes: () => undefined,
           validateResourceProperties: () => undefined,
         } as never,
-        { dryRun: false, noRollback: false, parameters: { Np: NOECHO } } as never,
+        { dryRun: false, noRollback: false, parameters: { Np: NOECHO }, ...given.options } as never,
         'us-east-1',
         exportIndex as never
       );
@@ -531,3 +544,108 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
     });
   });
 }
+
+describe('a nested stack parameter', () => {
+  for (const [name, producer] of Object.entries(PRODUCERS)) {
+    if (name.startsWith('noEcho')) continue;
+    it(`a child stores what it would with the property inlined: ${name}`, async () => {
+      const childStates: Record<string, StackState> = {};
+      const childLeaks: string[] = [];
+      const childOps: string[] = [];
+      for (const [variant, passed] of [
+        ['read', { 'Fn::GetAtt': ['P', 'Value'] }],
+        ['inlined', producer.value],
+      ] as const) {
+        const parent = engine([['P'], ['Child']], {
+          onCreate: async (type, props) => {
+            if (type !== 'AWS::CloudFormation::Stack') return;
+            const bag = getCurrentResourceSecrets();
+            const classes = passedParameterClassesOf(bag);
+            const child = engine([['C']], {
+              options: {
+                parameters: props['Parameters'],
+                ...(bag && carriesInheritedRedaction(bag) && { inheritedSecrets: bag }),
+                inheritedReferenceProvenance: snapshotPassProvenance(bag),
+                ...(classes && { passedParameterClasses: classes }),
+                passedNoEchoParameters: passedNoEchoParametersOf(bag),
+                parentStackInfo: { parentStack: 'stack', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
+              },
+            });
+            const childTemplate = {
+              Parameters: { In: { Type: 'String' } },
+              Resources: { C: parameter({ Ref: 'In' }) },
+            } as never;
+            await child.deploy(childTemplate);
+            childStates[variant] = child.state();
+            child.ops.length = 0;
+            await child.deploy(childTemplate);
+            childOps.push(...child.ops);
+            if (variant === 'read') childLeaks.push(...leaks(child, producer.never, undefined));
+          },
+        });
+        H.lines.length = 0;
+        await parent.deploy({
+          Resources: {
+            P: parameter(producer.value),
+            Child: {
+              Type: 'AWS::CloudFormation::Stack',
+              Properties: { TemplateURL: 'https://example.com/t.json', Parameters: { In: passed } },
+            },
+          },
+        } as never);
+      }
+      expect(childStates['read']!.resources['C']!.properties).toEqual(
+        childStates['inlined']!.resources['C']!.properties
+      );
+      // Two characters: under the length a value needs to be masked wherever it appears.
+      if (name !== 'shortPiece') expect(childLeaks).toEqual([]);
+      expect(childOps).toEqual([]);
+    });
+  }
+});
+
+describe('what is not a repeated secret', () => {
+  it('a public attribute that equals a secret piece stays readable', async () => {
+    const e = engine([['P'], ['R']]);
+    await e.deploy({
+      Resources: {
+        P: parameter('QZXWVUTSRP', { Description: split(TOKEN) as never }),
+        R: parameter({ 'Fn::GetAtt': ['P', 'Value'] }),
+      },
+    } as never);
+    expect(e.state().resources['P']!.properties['Value']).toBe('QZXWVUTSRP');
+    expect(e.state().resources['R']!.properties['Value']).toBe('QZXWVUTSRP');
+  });
+
+  it('a masked attribute of a custom resource is still refused, not evaluated', async () => {
+    const e = engine([['P'], ['R']]);
+    const template = (description: string): CloudFormationTemplate =>
+      ({
+        Resources: {
+          P: { Type: 'Custom::Thing', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f', Value: split(TOKEN) } },
+          R: parameter({ 'Fn::GetAtt': ['P', 'Value'] }, { Description: description }),
+        },
+      }) as never;
+    await e.deploy(template('a'));
+    expect(e.state().resources['P']!.attributes!['Value']).toBe('***');
+    e.ops.length = 0;
+    await expect(e.deploy(template('b'))).rejects.toThrow();
+    expect(e.ops).not.toContain('update R');
+  });
+
+  it('a create-only property is not answered with the value of today', async () => {
+    const e = engine([['P'], ['R']]);
+    const template = (description: string): CloudFormationTemplate =>
+      ({
+        Resources: {
+          P: { Type: 'AWS::SQS::Queue', Properties: { QueueName: split(TOKEN) } },
+          R: parameter({ 'Fn::GetAtt': ['P', 'QueueName'] }, { Description: description }),
+        },
+      }) as never;
+    await e.deploy(template('a'));
+    e.ops.length = 0;
+    H.secrets.set('s-a', 'ROTATEDXYZ-LKJHGFDSAM');
+    await e.deploy(template('b')).catch(() => undefined);
+    expect(JSON.stringify(e.sent.get('R'))).not.toContain('ROTATEDXYZ');
+  });
+});

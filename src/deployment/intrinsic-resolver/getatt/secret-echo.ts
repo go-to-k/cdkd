@@ -20,6 +20,7 @@ import {
   hasMaskableValues,
   inheritNestedStackParameterAssociations,
   recordCrossStackExpression,
+  recordDerivedMaskOnlyValue,
   recordLogOnlyValue,
   recordSecretResolution,
   redactForState,
@@ -115,6 +116,9 @@ function carryStoredForm(
         recordCrossStackExpression(to, sourceKey, token, plaintext);
       }
     }
+  }
+  for (const leaf of derived) {
+    if (from.get(leaf) === SECRET_MASK) recordDerivedMaskOnlyValue(to, leaf);
   }
   if (!masked && !whole) return;
   const text = derived.filter((leaf) => leaf !== '');

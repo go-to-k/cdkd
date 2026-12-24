@@ -7,7 +7,8 @@ import {
 } from '../pairs.js';
 import { storeAssociation } from '../cross-stack.js';
 import { dynamicReferenceTokens } from '../redact-path/reference-tokens.js';
-import { referencesConsumedBy } from '../consumed-references.js';
+import { hasSecretStamps, referencesConsumedBy } from '../consumed-references.js';
+import { derivesTransformedSecret } from '../derived-secret-leaves.js';
 import { attributionRefusedReadsOf } from './refused-parameter-reads.js';
 import {
   isPlainObject,
@@ -58,7 +59,7 @@ export function recordNestedStackParameterExpressions(
   if (provenance === 'template-derived') {
     recordNestedStackRowTagSpellings(secrets, resourceType, resolvedProperties, sourceProperties);
   }
-  if (secrets.size === 0 && !carriesSubFloorEvidence(secrets)) return;
+  if (secrets.size === 0 && !carriesSubFloorEvidence(secrets) && !hasSecretStamps(secrets)) return;
   if (!isPlainObject(resolvedProperties) || !isPlainObject(sourceProperties)) return;
   if (!Object.hasOwn(resolvedProperties, 'Parameters')) return;
   if (!Object.hasOwn(sourceProperties, 'Parameters')) return;
@@ -82,6 +83,10 @@ export function recordNestedStackParameterExpressions(
         : provenance === 'template-derived'
           ? substitutionSpelling(resolvedValue, sourceLeaf, secrets, name)
           : undefined;
+    // A transformed secret has no reference to pass down: the child masks it by value.
+    if (isMaskLeaf(positioned[name]) && derivesTransformedSecret(sourceLeaf, secrets)) {
+      recordDerivedMaskOnlyValue(secrets, resolvedValue);
+    }
     // Containment on purpose (fail closed): a public value equal to a secret's text cannot be told
     // from one carrying it.
     if (
