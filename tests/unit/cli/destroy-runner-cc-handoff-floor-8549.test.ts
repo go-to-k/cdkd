@@ -62,6 +62,7 @@ function run(removeProtection: boolean, registry?: ProviderRegistry) {
       },
     },
     outputs: {},
+    exportNames: [],
     lastModified: 0,
   };
   const ctx = {

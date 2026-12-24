@@ -378,6 +378,30 @@ reference to an unimported resource is still recorded; an `Fn::If` branch whose
 condition is known false is not read. A record an older binary imported without them is repaired by the
 consumer's next deploy, as in step 2 above.
 
+The import also records the stack's own Outputs, as a deploy does. It resolves
+the template's Outputs against the imported resources through the deploy's
+outputs pass, so its export-name refusals (a name built from a secret or a
+`NoEcho` parameter, an alias colliding with an output name) apply unchanged.
+The record gets `outputs` and `exportNames`, and the exports index gets the
+stack's exports after the state is saved. An import into an existing record
+keeps a stored output the pass did not resolve, and one the template no longer
+produces: the next deploy removes it, refusing first while a consumer imports
+it. When the record ends with an empty `outputs` bag and the import cannot be
+sure the stack exports nothing, the record leaves `exportNames` out (the export
+set is unknown) and a destroy of the stack scans for consumers. That happens
+when:
+
+- the outputs pass could not run;
+- a declared export did not resolve and the record does not carry it;
+- an export is suppressed by a condition that reads a parameter, which an
+  import binds only from its `Default`;
+- the deployed CloudFormation template still declares an export.
+
+A non-empty `outputs` bag makes the destroy scan anyway. The exports index gets
+the stack's entries as the record holds them, so an empty bag retires them. A
+nested child's record leaves `exportNames` out too: its parameters come from
+the parent's row, which only a deploy resolves.
+
 ### A FAILED consumer deploy used to leave the same hole
 
 Until 2026-08-20 the gap above had a second, permanent instance. Only the
@@ -450,7 +474,8 @@ resolveImportValue(exportName):
   if cfnFallback:                                      ← CFn fallback (default on)
     export = await cloudformation.ListExports().find(exportName)
     if export:
-      return export.value        ← WEAK reference: recordImport NOT called
+      recordImport(exportName, stackNameOf(export.ExportingStackId), region)
+      return export.value        ← WEAK reference: recorded, but
                                    NOT re-resolved (see below)
 
   throw "export not found"
@@ -901,9 +926,18 @@ The design points behind it:
 - **cdkd-first precedence is inherent.** The fallback only runs after a
   cdkd-state miss, so a name collision between a cdkd export and a
   CloudFormation export resolves to the cdkd one.
-- **CloudFormation-sourced resolutions are weak references.** They are not
-  recorded into `state.imports` / `state.outputReads`, and no state schema
-  change is involved.
+- **CloudFormation-sourced resolutions are weak references, and they are
+  recorded.** cdkd cannot stop CloudFormation deleting the producer, but the
+  read is written to `state.imports` (`Fn::ImportValue`) or
+  `state.outputReads` (`Fn::GetStackOutput`) like a cdkd-sourced one. The
+  entry names the CloudFormation stack: the stack name in the export's
+  `ExportingStackId`, or the `StackName` the template passed (its stack name
+  when it is an ARN), in the region of
+  the lookup. An export whose `ExportingStackId` is missing or is not a stack
+  ARN records nothing. Once that stack moves to cdkd under the same name, the
+  destroy-time scan below finds an `Fn::ImportValue` consumer
+  (`state.outputReads` stays informational: it never blocks a destroy). No
+  state schema change is involved.
 - **Graceful degradation.** A fallback lookup failure (most commonly a
   caller lacking `cloudformation:ListExports` /
   `cloudformation:DescribeStacks`) logs a warning and surfaces the original
@@ -923,8 +957,10 @@ The design points behind it:
 consumer still imports from the producer. The check is `scanActiveConsumers`
 in [`src/state/active-import-consumers.ts`](https://github.com/go-to-k/cdkd/blob/main/src/state/active-import-consumers.ts):
 
-1. It only runs when the producing stack's `state.outputs` is non-empty. A
-   stack with no outputs skips the scan.
+1. It runs unless the producing stack's record is known to export nothing:
+   an empty `state.outputs` AND an `exportNames` list that is present and
+   empty. A record whose export set is unknown (no `exportNames`) or
+   unreadable is scanned.
 2. `stateBackend.listStacks()` enumerates every stack in the bucket.
 3. `getState` runs in parallel for each, excluding the producer itself.
 4. Each consumer's `imports[]` is filtered for entries matching

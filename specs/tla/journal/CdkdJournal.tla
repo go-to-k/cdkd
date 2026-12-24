@@ -33,7 +33,9 @@
      DeployStart   deploy-flow/journal-at-start.ts#settleJournalAtStart  read the journal (see J1)
                    and record the segments read (journalSegmentsAtStart)
      LedgerPut     state/create-token-ledger.ts              `sent` recorded BEFORE the create
-                   (only LEDGER_TOKEN_RESOURCE_TYPES / generated-name intents,
+                   (only LEDGER_TOKEN_RESOURCE_TYPES / name-adopting intents; a
+                    create-by-name intent, which never lets a destroy delete its resource, is
+                    create-intent/CdkdCreateIntent.tla's,
                     providers/create-token-ledger.ts#LEDGER_TOKEN_RESOURCE_TYPES,
                     generated-name-guard.ts#recordPlannedIntents) -> constant WriteAhead
      Create/Update execute/provision-node.ts (provider call; record into newResources)

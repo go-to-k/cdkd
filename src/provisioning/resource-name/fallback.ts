@@ -80,6 +80,24 @@ export function generatedNameFor(
   return name;
 }
 
+/** The name an SDK create derives for a template that names nothing; undefined otherwise. */
+export function derivedSdkCreateName(
+  resourceType: string,
+  logicalId: string,
+  properties: Record<string, unknown>
+): string | undefined {
+  const rule = FALLBACK_NAME_RULES[resourceType];
+  if (rule === undefined || rule.zoneSuffix === true) return undefined;
+  const container = nameContainer(rule, properties);
+  if (container === undefined || container[rule.nameProperty]) return undefined;
+  if (rule.topLevelName !== undefined && properties[rule.topLevelName]) return undefined;
+  try {
+    return generatedNameFor(resourceType, logicalId, { properties });
+  } catch {
+    return undefined;
+  }
+}
+
 /** The name `generatedNameFor` gives in the current stack scope; undefined outside one. */
 export function generatedNameInScope(resourceType: string, logicalId: string): string | undefined {
   const scope = stackScopeStore.getStore();

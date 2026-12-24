@@ -26,6 +26,8 @@ export interface Candidate {
    */
   deferred: boolean;
   generation?: number;
+  /** Its create refuses a taken name: only its intent is recorded, nothing is looked up. */
+  refusesTakenName?: true;
 }
 
 export interface KeptInHistory {

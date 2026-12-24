@@ -86,6 +86,7 @@ function run(
       },
     },
     outputs: {},
+    exportNames: [],
     lastModified: 0,
   };
   const ctx = {

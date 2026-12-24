@@ -329,6 +329,23 @@ to roll back otherwise. Deploy the previous version of the app to put the stack
 back. When it was the stack's first deploy, deploy again to finish it, or run
 `cdkd destroy` to delete what it created.
 
+A create in progress at the kill is not in the state record, so neither of
+those removes what it made. Before cdkd sends the create of a type whose
+create refuses a taken name, under a name it derives from the logical id, it
+records that name in the stack's create-token ledger. IAM and Elastic Load
+Balancing resources are not recorded, since cdkd rewrites their names when it
+sends them. Later commands read the record:
+
+| What runs next | What happens |
+| --- | --- |
+| The same template, for a type whose create refuses a taken name (a Kinesis stream, a DynamoDB table) | The create fails on the name, and the error names the unfinished deploy and prints the `cdkd import` that adopts the resource. |
+| A template without the resource | The deploy succeeds and warns of the resource by name. If it exists and is yours, delete it by hand. |
+| `cdkd destroy` | The destroy warns of the resource by name and leaves it. If it exists and is yours, delete it by hand. |
+
+cdkd does not take such a resource back on its own. The record is written
+before the create is sent, so the killed deploy may never have made the
+resource, and then the name can belong to another one.
+
 A successful deploy deletes the journal its earlier failed deploys left. When
 it is killed after it saved its state, or the delete fails, the journal stays
 behind, but the deploy's state record names what it superseded: `cdkd rollback`

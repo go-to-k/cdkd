@@ -2425,6 +2425,14 @@
       ]
     },
     {
+      "name": "import-migrate-cross-stack-protect",
+      "annotated": true,
+      "scenarios": [
+        "migrate-from-cfn-handover",
+        "multi-stack-importvalue-strong-ref"
+      ]
+    },
+    {
       "name": "import-migrate-custom-resource-stackid",
       "annotated": true,
       "scenarios": [
@@ -5035,6 +5043,7 @@
         "import-lambda-url-attributes",
         "import-migrate-appsync",
         "import-migrate-cfn-drift",
+        "import-migrate-cross-stack-protect",
         "import-migrate-custom-resource-stackid",
         "import-migrate-pending-change",
         "import-migrate-removed-resource",
@@ -5071,6 +5080,7 @@
       "scenario": "multi-stack-importvalue-strong-ref",
       "description": "Cross-stack `Fn::ImportValue` strong-reference + persistent exports index (schema v4 imports[]).",
       "fixtures": [
+        "import-migrate-cross-stack-protect",
         "import-value-strong-ref",
         "importvalue-chain"
       ]

@@ -573,7 +573,8 @@ export function buildStackState(
     region,
     resources,
     outputs: existingState?.outputs ?? {},
-    ...(existingState ? exportNamesCarriedFrom(existingState) : { exportNames: [] }),
+    // A fresh record's export set is unknown until the outputs pass writes it.
+    ...(existingState ? exportNamesCarriedFrom(existingState) : {}),
     ...(existingState?.outputReferenceProvenance !== undefined && {
       outputReferenceProvenance: existingState.outputReferenceProvenance,
     }),
