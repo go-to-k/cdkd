@@ -62,7 +62,7 @@ wrote, and answers the app's questions about the AWS account.
 ### Running the app
 
 `AppExecutor` (`src/synthesis/app-executor.ts`) starts the app as a child
-process. It passes the app what it needs through four environment variables:
+process. It passes the app what it needs through environment variables:
 
 | Variable | Value |
 | --- | --- |

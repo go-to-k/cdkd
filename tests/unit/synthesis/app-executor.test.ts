@@ -120,18 +120,20 @@ describe('AppExecutor', () => {
       setChildProcessAwsEnv((e) => {
         delete e['AWS_ACCESS_KEY_ID'];
         e['AWS_ENDPOINT_URL'] = 'https://127.0.0.1:9381';
+        e['AWS_REGION'] = 'eu-west-1';
         return e;
       });
       try {
         const mockProc = createMockProcess();
         vi.mocked(spawn).mockReturnValue(mockProc);
-        const promise = executor.execute({ app: 'node bin/app.ts', outputDir: '/tmp/cdk.out', context: {} });
+        const promise = executor.execute({ app: 'node bin/app.ts', outputDir: '/tmp/cdk.out', context: {}, namedRegion: 'us-east-1' });
         mockProc.emit('close', 0);
         await promise;
         const env = (vi.mocked(spawn).mock.calls.at(-1)![1] as unknown as { env: Record<string, string> }).env;
         expect(env['AWS_ACCESS_KEY_ID']).toBeUndefined();
         expect(env['AWS_ENDPOINT_URL']).toBe('https://127.0.0.1:9381');
         expect(env['CDK_OUTDIR']).toBe('/tmp/cdk.out');
+        expect(env['AWS_REGION']).toBe('us-east-1');
         // cdkd's own process keeps the real identity for the excepted calls.
         expect(process.env['AWS_ACCESS_KEY_ID']).toBe('REALHOSTKEY');
       } finally {

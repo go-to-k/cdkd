@@ -44,7 +44,7 @@ is recorded and how to read a run.
 | --- | --- | --- |
 | `[stack]` | the app's only stack | Stack name (the physical CloudFormation name). |
 | `--run <runId>` | | Print one run's events instead of the run listing. |
-| `--stack-region <region>` | discovered | Region whose history to read. Needed when the stack has history in more than one, with [one exception](#--stack-region). |
+| `--stack-region <region>` | discovered | Region whose history to read. Needed when the stack has history in more than one, with [one exception](#stack-region). |
 | `--json` | `false` | Print JSON. |
 | `--format <format>` | | `--format json` is the same as `--json`. |
 | `-a`, `--app <command>` | `CDKD_APP`, then `cdk.json` | CDK app command or cloud assembly directory. Read only when no stack is named. |
