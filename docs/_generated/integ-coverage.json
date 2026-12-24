@@ -1146,6 +1146,7 @@
       "integs": [
         "asg-destroy-running-instances",
         "asg-rolling-signals",
+        "asg-singular-notification",
         "asg-update-policy",
         "cc-scheduled-action-rhp-revert",
         "cc-update-read-back-defaults",
@@ -1163,6 +1164,10 @@
         ],
         "asg-rolling-signals": [
           "l2"
+        ],
+        "asg-singular-notification": [
+          "l1",
+          "literal"
         ],
         "asg-update-policy": [
           "l1",
@@ -5016,6 +5021,7 @@
         "apigw-vpclink-integration-target",
         "asg-destroy-running-instances",
         "asg-rolling-signals",
+        "asg-singular-notification",
         "asg-update-policy",
         "batch",
         "bedrock-agentcore",
@@ -5190,6 +5196,9 @@
         ],
         "asg-rolling-signals": [
           "l2"
+        ],
+        "asg-singular-notification": [
+          "l1"
         ],
         "asg-update-policy": [
           "l2"
@@ -6239,6 +6248,7 @@
         "apigw-vpclink-integration-target",
         "asg-destroy-running-instances",
         "asg-rolling-signals",
+        "asg-singular-notification",
         "asg-update-policy",
         "batch",
         "bedrock-agentcore",
@@ -6430,6 +6440,9 @@
         ],
         "asg-rolling-signals": [
           "l2"
+        ],
+        "asg-singular-notification": [
+          "l1"
         ],
         "asg-update-policy": [
           "l2"
@@ -13399,6 +13412,7 @@
     {
       "resourceType": "AWS::SNS::Topic",
       "integs": [
+        "asg-singular-notification",
         "bench-sdk",
         "cache-streaming",
         "cc-cleared-sibling-resend",
@@ -13491,6 +13505,10 @@
         "wide-independent"
       ],
       "signals": {
+        "asg-singular-notification": [
+          "l1",
+          "literal"
+        ],
         "bench-sdk": [
           "l2"
         ],

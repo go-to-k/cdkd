@@ -3,6 +3,7 @@ import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
 import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
 import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-properties.js';
 import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
+import { withAliasesPrevious, withAliasesRead } from '../provisioning/cc-read-model-aliases.js';
 import { dropDeclaredReadOnlyPaths } from '../provisioning/cc-declared-read-only-paths.js';
 import { ignoredReadOnlyPaths } from '../provisioning/cloud-control/declared-read-only.js';
 import {
@@ -149,6 +150,17 @@ export async function settleUnsettledPrevious(
   for (const name of substituted) {
     if (Object.hasOwn(live, name) && live[name] !== undefined) out[name] = live[name];
     else delete out[name];
+  }
+  if (provider instanceof CloudControlProvider) {
+    out = withAliasesPrevious(
+      out,
+      withAliasesRead(args.resourceType, live, {
+        desired: args.desired,
+        owners: [args.recordedProperties, previous, args.desired],
+        attempted: args.attemptedItems,
+        unsettled: names,
+      })
+    );
   }
   // A policy the record or the template defines is cdkd's, whatever an older read held.
   out = withoutKeptHeldBefore(
@@ -356,7 +368,15 @@ export function sentValueUnheld(
   shown: Record<string, unknown>,
   physicalId?: string
 ): boolean {
-  const live = withoutServiceAddedEntries(cmp.resourceType, shown, desired);
+  let live = withoutServiceAddedEntries(cmp.resourceType, shown, desired);
+  if (cmp.provider instanceof CloudControlProvider) {
+    live = withAliasesRead(cmp.resourceType, live, {
+      desired,
+      owners: [],
+      attempted: undefined,
+      unsettled: new Set([name]),
+    }).live;
+  }
   if (MERGE_SEMANTICS_KEYS.has(name)) return !tagsHeld(desired[name], live[name]);
   if (heldWhereFoldDropped(desired[name], sentDesired[name], live[name])) return true;
   if (sentDesired[name] === undefined) return false;

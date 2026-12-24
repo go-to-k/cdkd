@@ -34,7 +34,12 @@ const EXPECTED: readonly Expected[] = [
     types: { pull_request: ['opened', 'synchronize', 'reopened', 'edited'] },
     jobs: ['pr-content', 'class-closure'],
     scripts: ['scripts/check-pr-non-english-text.ts', 'scripts/check-pr-class-closure.ts'],
-    jobIfs: { 'pr-content': null, 'class-closure': null },
+    jobIfs: {
+      'pr-content': null,
+      'class-closure':
+        "${{ !(github.head_ref == 'release-please--branches--main--components--cli' " +
+        '&& github.event.pull_request.head.repo.full_name == github.repository) }}',
+    },
   },
   {
     file: 'pr-title-check.yml',
