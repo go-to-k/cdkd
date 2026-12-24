@@ -1,6 +1,7 @@
 import { driftOnlyReadKeysOf } from '../../provisioning/drift-only-read-keys.js';
 import { isCapturedEmpty, relistTakenKeys } from '../../provisioning/cc-unset-at-capture.js';
 import { stampUndeclaredWrittenKeys } from '../../provisioning/undeclared-unset-recapture.js';
+import { unlistReadKeys } from '../../provisioning/unread-keys.js';
 import type { ReadCurrentStateContext, ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import { hasOwnKey } from '../../utils/own-keys.js';
@@ -48,8 +49,8 @@ export async function withRevertedPlainKeys(args: {
   record: ResourceState;
   read: Bag;
   reverted: readonly Bag[];
-  /** Keys with a value the failed deploy left behind. */
-  leftBehind: ReadonlySet<string>;
+  /** Keys the failed deploy left a value at, or the read could not answer. */
+  keptAsIs: ReadonlySet<string>;
   secrets: RecordedSecretValues;
   provider: ResourceProvider;
   readContext: ReadCurrentStateContext;
@@ -61,7 +62,7 @@ export async function withRevertedPlainKeys(args: {
   const skipped = new Set([
     ...keysNeverSeeded(record, read),
     ...driftOnlyReadKeysOf(provider, record.resourceType, declared),
-    ...args.leftBehind,
+    ...args.keptAsIs,
   ]);
   const at = (bag: Bag, key: string): unknown => (hasOwnKey(bag, key) ? bag[key] : undefined);
   const moved = [...new Set([...Object.keys(earlier), ...Object.keys(declared)])].filter(
@@ -114,6 +115,7 @@ export async function withRevertedPlainKeys(args: {
   const baseline = { ...pick(earlier, untouched), ...pick(scrubbed, taken) };
   const settled = { ...record, observedProperties: baseline };
   relistTakenKeys(settled, earlier, taken, provider);
+  unlistReadKeys(settled, taken);
   // No mark is added: drift skips a marked key, and here nobody else wrote one.
   const written = record.undeclaredWrittenKeys;
   if (Array.isArray(written)) {

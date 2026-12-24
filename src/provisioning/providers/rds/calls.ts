@@ -1,3 +1,5 @@
+import { noteUnreadKeys } from '../../unread-keys.js';
+import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import {
   DescribeDBClustersCommand,
@@ -533,7 +535,8 @@ const RETENTION_READ_SOFT_FAULTS: ReadonlySet<string> = new Set([
 
 export async function replicatedBackup(
   this: RDSProvider,
-  automatedBackupsArn: string
+  automatedBackupsArn: string,
+  context?: ReadCurrentStateContext
 ): Promise<{ retention?: number; kmsKeyId?: string }> {
   const region = automatedBackupsArn.split(':')[3];
   if (region === undefined || region === '') return {};
@@ -557,8 +560,12 @@ export async function replicatedBackup(
     const name = awsErrorName(error);
     if (!RETENTION_READ_SOFT_FAULTS.has(name)) throw error;
     if (name.startsWith('AccessDenied')) {
+      noteUnreadKeys(context, [
+        'AutomaticBackupReplicationRetentionPeriod',
+        'AutomaticBackupReplicationKmsKeyId',
+      ]);
       this.logger.warn(
-        safeMsg`Could not read the replicated automated backup in ${region} (${name}): AutomaticBackupReplicationRetentionPeriod and AutomaticBackupReplicationKmsKeyId read as unset`
+        safeMsg`Could not read the replicated automated backup in ${region} (${name}): AutomaticBackupReplicationRetentionPeriod and AutomaticBackupReplicationKmsKeyId are not compared`
       );
     }
     return {};

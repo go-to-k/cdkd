@@ -509,6 +509,46 @@ describe('requireDeploymentApproval', () => {
   });
 });
 
+describe('the replacements that need no question later (go-to-k/cdkd#9171)', () => {
+  const row = (certain: boolean) => ({
+    path: 'QueueName',
+    oldValue: 'a',
+    newValue: 'b',
+    requiresReplacement: true,
+    ...(!certain && { inPlacePropagated: true as const }),
+  });
+
+  it.each([
+    { certain: true, rule: undefined, oldCopy: false, listed: ['Q'] },
+    { certain: false, rule: undefined, oldCopy: false, listed: ['Q'] },
+    { certain: true, rule: 'AWS::SQS::Queue#QueueName', oldCopy: false, listed: ['Q'] },
+    { certain: false, rule: 'AWS::SQS::Queue#QueueName', oldCopy: false, listed: [] },
+    { certain: true, rule: 'AWS::SQS::Queue', oldCopy: false, listed: ['Q'] },
+    { certain: false, rule: 'AWS::SQS::Queue', oldCopy: false, listed: ['Q'] },
+    { certain: true, rule: 'AWS::SQS::Queue', oldCopy: true, listed: ['Q'] },
+  ])('certain $certain, rule $rule, old copy $oldCopy: $listed', async (c) => {
+    const leaveForLater = vi.fn();
+    await requireDeploymentApproval({
+      options: {
+        requireApproval: 'destructive',
+        approveDeployment: async () => true,
+        allowChange: c.rule === undefined ? undefined : new ChangeAllowance([c.rule]),
+      },
+      stackName: 'S',
+      changes: [{ ...change('Q', 'UPDATE'), propertyChanges: [row(c.certain)] }],
+      records: { Q: rec() },
+      ...(c.oldCopy && {
+        supersededResources: [
+          { logicalId: 'Q', supersededAt: 1, state: { ...rec(), physicalId: 'old' } },
+        ],
+      }),
+      template: { Resources: {} },
+      leaveForLater,
+    });
+    expect([...(leaveForLater.mock.calls[0]![1] as Set<string>)]).toEqual(c.listed);
+  });
+});
+
 describe('approveLateReplacement (go-to-k/cdkd#4656)', () => {
   const replacement: ResourceChange = {
     logicalId: 'Q',

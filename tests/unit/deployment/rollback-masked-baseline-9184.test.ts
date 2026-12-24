@@ -291,6 +291,38 @@ describe.each(['completed', 'failed'] as const)('the revert of a %s update', (ar
     expect(resource.undeclaredWrittenKeys).toBeUndefined();
   });
 
+  it.each(['Note', 'Memory[Id=x]'])('keeps the baseline where the read could not answer %s', async (name) => {
+    const live = { ...declared, ...clear };
+    const { stored } = await rollBack(arm, {
+      declared,
+      forward,
+      snapshot: { ...snapshot, Note: 'outside' },
+      live,
+      provider: {
+        readCurrentState: vi.fn(async (...args: unknown[]) => {
+          (args[4] as { unreadKeys?: Set<string> }).unreadKeys?.add(name);
+          return structuredClone(live);
+        }),
+      },
+    });
+    expect(stored?.['Note']).toBe(name === 'Note' ? 'outside' : undefined);
+    expect(stored?.['Memory']).toBe(name === 'Note' ? 128 : 192);
+  });
+
+  it('settles the marks of an unread and a newly read member at a key it takes', async () => {
+    const { resource } = await rollBack(arm, {
+      declared,
+      forward,
+      snapshot: { ...declared, Net: { Late: 'outside' }, ...masked },
+      extra: { unreadKeysAtCapture: ['Net[Id=x]', 'Other'] },
+      live: { ...declared, ...clear },
+      provider: { getDriftLateReadPaths: () => ['Net.Late'] },
+    });
+    expect(resource.observedProperties).not.toHaveProperty('Net');
+    expect(resource.unreadKeysAtCapture).toEqual(['Other']);
+    expect(resource.lateReadPathsUnsetAtCapture).toEqual(['Net.Late']);
+  });
+
   it('keeps the baseline of a property with an undeclared member not back', async () => {
     const world = {
       declared: { ...declared, Net: { Id: 'a' } },
@@ -390,7 +422,7 @@ it('does not take a value the redaction changes', async () => {
       record,
       read: { Memory: 'plain-9184', Timeout: 3 },
       reverted: [{ Memory: 'plain-9184', Timeout: 3 }],
-      leftBehind: new Set(),
+      keptAsIs: new Set(),
       secrets,
       provider: {} as never,
       readContext: buildReadCurrentStateContext({ resources: { [ID]: record } } as never, ID),

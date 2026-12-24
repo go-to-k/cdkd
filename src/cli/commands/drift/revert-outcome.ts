@@ -1,3 +1,4 @@
+import { withFailedTagCaptureUnread } from '../../../provisioning/unread-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
@@ -175,7 +176,9 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   for (const id of otherPhysicalIds(report.state.resources, outcome.logicalId)) {
     recordPhysicalNameCopy(secrets, id);
   }
-  const revertBaseline = driftBaselineOf(stateResource);
+  const revertBaseline = driftBaselineOf(
+    withFailedTagCaptureUnread(stateResource, outcome.awsProperties)
+  );
   const unresolvedTokens = new Set<string>();
   const noteUnresolved = (tokens: string[]): void => {
     for (const token of tokens) unresolvedTokens.add(token);
@@ -212,13 +215,13 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
         }
       );
     }
+    desiredProperties = withLateReadPathsHealed(
+      stateResource,
+      provider,
+      desiredProperties,
+      outcome.awsProperties
+    );
     if (stateResource.observedProperties !== undefined) {
-      desiredProperties = withLateReadPathsHealed(
-        stateResource,
-        provider,
-        desiredProperties,
-        outcome.awsProperties
-      );
       const sendOnly = new Set(provider.getDriftSendOnlyPaths?.(outcome.resourceType) ?? []);
       const stale = (
         provider.getDriftUnknownPaths?.(outcome.resourceType, stateResource.properties ?? {}) ?? []

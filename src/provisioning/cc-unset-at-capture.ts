@@ -8,7 +8,7 @@ import { hasOwnKey, ownValue } from '../utils/own-keys.js';
 import { TOP_LEVEL_DEFAULTS, TOP_LEVEL_PROPERTIES } from './top-level-required.generated.js';
 import { SIBLING_WRITE_PAIRS } from './sibling-owned-members/pairs.js';
 import { READ_ONLY_ELEMENT_PATHS } from './read-only-element-paths.generated.js';
-import { stampLateReadPaths } from './late-read-paths.js';
+import { stampAcceptedLateReadPaths, stampLateReadPaths } from './late-read-paths.js';
 
 export function ccUnsetKeysAtCapture(
   resourceType: string,
@@ -107,13 +107,14 @@ export function listAcceptedRemovals(
   record.ccUnsetKeysAtCapture = [...new Set([...listed, ...removed])].sort();
 }
 
-/** After `taken` keys of the baseline took AWS's value. A list is started where the route has one. */
+/** After `taken` keys of the baseline took AWS's value. An unset-key list is started where the route has one. */
 export function relistTakenKeys(
   record: Parameters<typeof stampCcUnsetKeysAtCapture>[0],
   previousBaseline: Readonly<Record<string, unknown>>,
   taken: readonly string[],
   provider: Parameters<typeof stampCcUnsetKeysAtCapture>[1]
 ): void {
+  stampAcceptedLateReadPaths(record, provider, false, taken);
   const stamped = { ...record };
   stampCcUnsetKeysAtCapture(stamped, provider);
   const listed = record.ccUnsetKeysAtCapture ?? (stamped.ccUnsetKeysAtCapture && []);

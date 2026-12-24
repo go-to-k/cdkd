@@ -328,7 +328,7 @@ export function writeHumanReport(reports: StackDriftReport[]): void {
       );
       for (const { outcome, cause } of notCompared) {
         process.stdout.write(
-          `    ! ${reportResource(outcome)} — ${notComparedReason(cause, report.state.resources?.[outcome.logicalId])}\n`
+          `    ! ${reportResource(outcome)} — ${notComparedReason(cause, report.state.resources?.[outcome.logicalId], outcome.unreadKeys)}\n`
         );
       }
     }

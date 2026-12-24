@@ -21,6 +21,7 @@ import type {
   RefuseCreateAfterReadsContext,
   UpdateContext,
   SecretMasker,
+  ReadCurrentStateContext,
   ResourceNotFound,
   ResourceIdentityVerdict,
 } from '../../types/resource.js';
@@ -691,16 +692,18 @@ export class ELBv2Provider implements ResourceProvider {
     physicalId: string,
     _logicalId: string,
     resourceType: string,
-    properties?: Record<string, unknown>
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
+    return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties, context);
   }
 
   readLoadBalancer(
     physicalId: string,
-    properties?: Record<string, unknown>
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readLoadBalancer.call(this, physicalId, properties);
+    return readLoadBalancer.call(this, physicalId, properties, context);
   }
 
   readTargetGroup(
