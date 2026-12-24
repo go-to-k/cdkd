@@ -457,7 +457,7 @@ async function forgetDeletedKeys(
   } catch (error) {
     // A leftover entry names a key that no longer exists; it must not stop the destroy.
     backend.logger.debug(
-      `Could not drop deleted keys from retained.json: ${displayAwsMessage(describeAwsFailure(error).detail)}`
+      safeMsg`Could not drop deleted keys from retained.json: ${displayAwsMessage(describeAwsFailure(error).detail)}`
     );
   }
 }
