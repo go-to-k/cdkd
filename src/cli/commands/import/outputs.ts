@@ -28,6 +28,7 @@ import type { ProviderRegistry } from '../../../provisioning/provider-registry.j
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { importableOutputKeys, type StackState } from '../../../types/state.js';
 import type { Logger } from '../../../types/config.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 
 export interface ImportedOutputsDeps {
   stateBackend: S3StateBackend;
@@ -148,7 +149,7 @@ export async function recordImportedOutputs(
   } catch (err) {
     // The error can quote a resolved value: log its class only.
     deps.logger.warn(
-      `Could not resolve the stack's Outputs for the imported record (${err instanceof Error ? err.name : typeof err}); ` +
+      safeMsg`Could not resolve the stack's Outputs for the imported record (${err instanceof Error ? err.name : typeof err}); ` +
         `its exports are recorded as unknown until the next cdkd deploy, and a destroy of this stack checks for consumers first.`
     );
     delete stackState.exportNames;
@@ -170,7 +171,7 @@ export async function recordImportedOutputs(
         );
       } catch (err) {
         deps.logger.warn(
-          `Could not update the exports index for the imported stack (${err instanceof Error ? err.name : typeof err}); ` +
+          safeMsg`Could not update the exports index for the imported stack (${err instanceof Error ? err.name : typeof err}); ` +
             'a consumer reads its exports from state until the next cdkd deploy.'
         );
       }

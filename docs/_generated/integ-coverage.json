@@ -13997,6 +13997,7 @@
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
         "import-migrate-cfn-drift",
+        "import-migrate-cross-stack-protect",
         "import-migrate-custom-resource-stackid",
         "import-migrate-removed-resource",
         "import-pending-change",
@@ -14348,6 +14349,9 @@
         "import-migrate-cfn-drift": [
           "l2",
           "literal"
+        ],
+        "import-migrate-cross-stack-protect": [
+          "l2"
         ],
         "import-migrate-custom-resource-stackid": [
           "l2",
@@ -14850,6 +14854,7 @@
         "import-deployed-parameter-secret",
         "import-heal-prefix-record",
         "import-lambda-url-attributes",
+        "import-migrate-cross-stack-protect",
         "import-nested-stack",
         "import-noecho-parameter",
         "import-reimport-masked-attrs",
@@ -15156,6 +15161,9 @@
           "l2"
         ],
         "import-lambda-url-attributes": [
+          "l2"
+        ],
+        "import-migrate-cross-stack-protect": [
           "l2"
         ],
         "import-nested-stack": [

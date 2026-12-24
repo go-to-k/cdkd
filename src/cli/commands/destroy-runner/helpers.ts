@@ -137,7 +137,9 @@ export function holdsSameResourcesAs(snapshot: StackState, current: StackState):
 export { scanActiveConsumers } from '../../../state/active-import-consumers.js';
 
 /** Fail closed: an unknown or malformed export set may still be imported by a consumer. */
-export function mayPublishImportedExports(state: Pick<StackState, 'outputs' | 'exportNames'>): boolean {
+export function mayPublishImportedExports(
+  state: Pick<StackState, 'outputs' | 'exportNames'>
+): boolean {
   if (state.outputs && Object.keys(state.outputs).length > 0) return true;
   return !Array.isArray(state.exportNames) || state.exportNames.length > 0;
 }

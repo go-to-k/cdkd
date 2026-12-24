@@ -5540,6 +5540,68 @@ describe('cdkd import', () => {
       expect('exportNames' in state).toBe(false);
     });
 
+    it('records the Outputs a selective import resolves beside the stored ones (#9138)', async () => {
+      const tmpl = templateWithBucket();
+      tmpl.Outputs = {
+        BucketName: { Value: { Ref: 'MyBucket' }, Export: { Name: 'S:BucketName' } },
+      };
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+      mockGetState.mockResolvedValueOnce({
+        state: { ...existingState(), exportNames: ['ExistingOutput'] },
+        etag: '"existing-etag"',
+      });
+      mockHasProvider.mockReturnValue(true);
+      mockGetProvider.mockImplementation((t: string) => {
+        if (t === 'AWS::S3::Bucket')
+          return { import: vi.fn(async () => ({ physicalId: 'b', attributes: {} })) };
+        return { import: vi.fn(async () => null) };
+      });
+
+      await runImport(['import', '--app', 'x', '--resource', 'MyBucket=b', '--yes']);
+
+      const [, , state] = mockSaveState.mock.calls[0] as unknown as [
+        string,
+        string,
+        { outputs: Record<string, string>; exportNames?: string[] },
+      ];
+      expect(state.outputs).toEqual({
+        ExistingOutput: 'preserved',
+        BucketName: 'b',
+        'S:BucketName': 'b',
+      });
+      expect([...(state.exportNames ?? [])].sort()).toEqual(['ExistingOutput', 'S:BucketName']);
+    });
+
+    it('records the Outputs of a fresh import and their export set (#9138)', async () => {
+      const tmpl = templateWithBucket();
+      tmpl.Outputs = {
+        BucketName: { Value: { Ref: 'MyBucket' }, Export: { Name: 'S:BucketName' } },
+        Plain: { Value: { Ref: 'MyBucket' } },
+      };
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+      mockGetState.mockResolvedValue(null);
+      mockHasProvider.mockReturnValue(true);
+      mockGetProvider.mockImplementation((t: string) => {
+        if (t === 'AWS::S3::Bucket')
+          return { import: vi.fn(async () => ({ physicalId: 'b', attributes: {} })) };
+        if (t === 'AWS::SQS::Queue')
+          return { import: vi.fn(async () => ({ physicalId: 'q', attributes: {} })) };
+        if (t === 'AWS::SNS::Topic')
+          return { import: vi.fn(async () => ({ physicalId: 't', attributes: {} })) };
+        return { import: vi.fn(async () => null) };
+      });
+
+      await runImport(['import', '--app', 'x', '--yes']);
+
+      const [, , state] = mockSaveState.mock.calls[0] as unknown as [
+        string,
+        string,
+        { outputs: Record<string, string>; exportNames?: string[] },
+      ];
+      expect(state.outputs).toEqual({ BucketName: 'b', 'S:BucketName': 'b', Plain: 'b' });
+      expect(state.exportNames).toEqual(['S:BucketName']);
+    });
+
     it('DROPS the existing skipped-outputs record while carrying the outputs bag (#2740)', async () => {
       const record = { Broken: 'digest-recorded-by-the-last-deploy' };
       mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', templateWithBucket())] });

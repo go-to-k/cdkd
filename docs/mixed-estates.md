@@ -57,8 +57,8 @@ when it is not there:
         │ not found
         ▼
   CloudFormation              found: the value is used, as a weak
-    ListExports               reference that nothing records
-    DescribeStacks
+    ListExports               reference recorded under the
+    DescribeStacks            CloudFormation stack's name
         │ not found
         ▼
   The deploy fails: not found
@@ -83,11 +83,16 @@ from the cdkd stack.
 > resolves the value. Check for cdkd consumers before you delete a producer.
 
 Between two CloudFormation stacks, CloudFormation refuses to delete a stack
-whose export is in use. That protection does not reach a cdkd consumer, for
-two reasons. CloudFormation cannot see stacks that cdkd deployed. And cdkd
-does not record a value it got from CloudFormation, so cdkd has no list of
-consumers to check either. A reference that nothing protects like this is
-called a weak reference.
+whose export is in use. That protection does not reach a cdkd consumer:
+CloudFormation cannot see stacks that cdkd deployed. cdkd records the read in
+the consumer's state, under the CloudFormation stack's name, but it has no say
+over a delete that CloudFormation runs. A reference that nothing protects like
+this is called a weak reference.
+
+The record matters once the producer moves to cdkd. After
+`cdkd import <producer> --migrate-from-cloudformation`, which keeps the stack's
+name, `cdkd destroy <producer>` and `cdkd state destroy <producer>` refuse
+while the consumer still reads the export, as for a producer cdkd deployed.
 
 ## Edge cases
 
