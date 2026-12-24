@@ -9,6 +9,7 @@ import {
   recordLogOnlyValue,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
+import { noteFreshAttributeRead } from '../../secret-redaction/consumed-references.js';
 import { noteFreshSecretEcho } from './secret-echo.js';
 import { credentialAttributeLeavesOf } from '../../../provisioning/secret-physical-id.js';
 import {
@@ -99,6 +100,7 @@ export function noteAttributeSecrecy(
   const attributeIsDeclared =
     served || declared === true || (declared !== undefined && declared.has(attributeName));
   if (attributeIsDeclared && context.recordedSecretValues) {
+    noteFreshAttributeRead(context.recordedSecretValues);
     recordFreshNoEchoValuesIn(
       value,
       context.recordedSecretValues,

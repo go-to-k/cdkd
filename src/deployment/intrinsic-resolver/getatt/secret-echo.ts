@@ -88,10 +88,12 @@ function carryStoredForm(
   from: RecordedSecretValues,
   to: RecordedSecretValues,
   context: ResolverContext,
-  sourceKey: string | undefined
+  sourceKey: string | undefined,
+  origin: 'recorded' | 'fresh'
 ): void {
-  const derived = derivedTextIn(value, stored) ?? [];
-  let masked = derivedTextIn(value, stored) !== undefined;
+  const hiddenText = derivedTextIn(value, stored);
+  const derived = hiddenText ?? [];
+  let masked = hiddenText !== undefined;
   let whole = false;
   for (const leaf of wholeStringLeavesOf(stored)) {
     for (const token of dynamicReferenceTokens(leaf)) {
@@ -123,7 +125,7 @@ function carryStoredForm(
     // The needle scan has a length floor; the twin of a whole value has none.
     rememberLogTwin(resolver, context, leaf, SECRET_MASK);
   }
-  noteSecretEcho(to, masked ? text : undefined);
+  noteSecretEcho(to, masked ? text : undefined, origin);
 }
 
 /**
@@ -158,7 +160,7 @@ export function noteFreshSecretEcho(
     ? storedForm(value, source.value, producer)
     : redactForState(value, { provenance: 'value-scan', secrets: producer });
   if (holdsProducerName(value, stored, producer, record)) return;
-  carryStoredForm(resolver, value, stored, producer, bag, context, sourceKey);
+  carryStoredForm(resolver, value, stored, producer, bag, context, sourceKey, 'fresh');
 }
 
 function storedForm(value: unknown, source: unknown, secrets: RecordedSecretValues): unknown {
@@ -188,6 +190,11 @@ function holdsProducerName(
       return plaintext !== undefined && physicalId.includes(plaintext.toLowerCase());
     })
   );
+}
+
+function declaresNoEchoAttribute(resource: ResourceState, attributeName: string): boolean {
+  const names = resource.noEchoAttributeNames as unknown;
+  return Array.isArray(names) && names.includes(attributeName);
 }
 
 function noEchoNamesOf(context: ResolverContext): ReadonlySet<string> {
@@ -233,10 +240,18 @@ export async function evaluateRecordedSecretEcho(
   if (producer?.Type !== resource.resourceType) return undefined;
   const source = propertyNamedBy(producer.Properties, attributeName);
   if (source === undefined) return undefined;
-  const declared = resource.noEchoAttributeNames as unknown;
-  const noEcho = Array.isArray(declared) && declared.includes(attributeName);
-  const parameters = noEchoNamesOf(context);
-  if (noEcho && !readsNoEchoSource(source.value, { parameters })) return undefined;
+  const noEcho = declaresNoEchoAttribute(resource, attributeName);
+  if (
+    noEcho &&
+    !readsNoEchoSource(source.value, {
+      parameters: noEchoNamesOf(context),
+      attributeIsNoEcho: (id, attribute) =>
+        Object.hasOwn(context.resources, id) &&
+        declaresNoEchoAttribute(context.resources[id]!, attribute),
+    })
+  ) {
+    return undefined;
+  }
   if (!hidden && canonicalJson(recorded) === canonicalJson(source.value)) return undefined;
 
   const reads: NonNullable<ResolverContext['redactedAttributeReads']> = [];
@@ -265,7 +280,7 @@ export async function evaluateRecordedSecretEcho(
   if (hidden && !(await stillHeldByProducer(value, stored, attributeName, resource))) {
     return undefined;
   }
-  carryStoredForm(resolver, value, stored, own, bag, context, sourceKey);
+  carryStoredForm(resolver, value, stored, own, bag, context, sourceKey, 'recorded');
   return { value: hidden ? value : recorded };
 }
 

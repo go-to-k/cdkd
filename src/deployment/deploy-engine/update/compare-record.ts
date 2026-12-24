@@ -1,5 +1,6 @@
 import { isPlainTemplateDiffRow } from '../../../analyzer/replacement-certainty.js';
 import { isMaskLeaf, holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { secretEchoOf } from '../../secret-redaction/consumed-references.js';
 import { convertScalars } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import { type DeployEngine } from '../../deploy-engine.js';
@@ -352,7 +353,13 @@ export async function compareWithRecord(
   };
   const otherFreshAt = (key: string): FreshNoEchoLeaf[] => {
     const leaves = freshNoEchoLeafPositions(resolvedProps[key], updateSecrets, 'other');
-    for (const leaf of positionalLeavesAt(attributeCoordinates, key)) {
+    const readThisRun = attributeCoordinates.filter((coordinate) => {
+      const node = valueAtCoordinate(desiredProps, coordinate);
+      const echo =
+        node !== null && typeof node === 'object' ? secretEchoOf(updateSecrets, node) : undefined;
+      return echo === undefined || echo.fresh || !echo.recorded;
+    });
+    for (const leaf of positionalLeavesAt(readThisRun, key)) {
       if (!leaves.some((known) => keyOrderFreeJson(known.path) === keyOrderFreeJson(leaf.path))) {
         leaves.push(leaf);
       }

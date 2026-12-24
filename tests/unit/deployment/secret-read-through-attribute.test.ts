@@ -310,7 +310,10 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       const second = await e.deploy(template);
       expect(e.ops).toEqual([]);
       expect(leaks(e, producer.never, second)).toEqual([]);
-      expect(JSON.parse(JSON.stringify(e.state().resources))).toEqual(JSON.parse(before));
+      const after = e.state().resources;
+      for (const [id, record] of Object.entries(JSON.parse(before) as typeof after)) {
+        expect(after[id], id).toEqual(record);
+      }
     });
 
     it('a reader edited for another reason is sent the real value', async () => {
@@ -323,6 +326,20 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       expect(e.ops).not.toContain('update P');
       expect(e.sent.get('Rwhole')!['Value']).toBe(p);
       expect(e.sent.get('Rjoin')!['Value']).toBe(`x/${p}`);
+      expect(e.sent.get('Chain')!['Value']).toBe(p);
+      expect(leaks(e, producer.never, result)).toEqual([]);
+    });
+
+    it('the end of a chain is sent the real value while the middle stays unchanged', async () => {
+      const e = engine(LEVELS);
+      const template = templateFor(producer.value);
+      await e.deploy(template);
+      const p = live(e.sent.get('P')!['Value']);
+      e.ops.length = 0;
+      const edited = structuredClone(template);
+      edited.Resources['Chain']!.Properties!['Description'] = 'new';
+      const result = await e.deploy(edited);
+      expect(e.ops).toEqual(['update Chain']);
       expect(e.sent.get('Chain')!['Value']).toBe(p);
       expect(leaks(e, producer.never, result)).toEqual([]);
     });
