@@ -1,6 +1,9 @@
 import { probeFoundSameId, replacementCreateAdoptsName } from './replacement-name-holder.js';
+import { SENT_NAME_REWRITTEN } from './replacement-name-holder/name-keys.js';
 import {
+  derivedSdkCreateName,
   explicitNamePropertyFor,
+  fallbackNameRuleTypes,
   withNameGeneration,
   withSkipPrefix,
 } from '../provisioning/resource-name.js';
@@ -10,6 +13,9 @@ import {
   noteAbandonedRun,
   recordAdoptingCreates,
   recordedAdoptingCreates,
+  recordedCreatesByName,
+  ADOPTING_CREATE_BASE,
+  CREATE_BY_NAME_BASE,
   settleAdoptingCreates,
   type RecordedAdoptingCreate,
 } from '../provisioning/providers/create-token-ledger.js';
@@ -22,6 +28,7 @@ import { isThrottlingError } from './retryable-errors/marks.js';
 import { isNameCollisionErrorFrom } from './retryable-errors/name-collision.js';
 import type { ProvisionedBy } from '../provisioning/provider-registry.js';
 import type { ResourceProvider } from '../types/resource.js';
+import type { ResourceChange } from '../types/state.js';
 import {
   DEFAULT_TIMING,
   GROUP_WINDOW_MS,
@@ -102,6 +109,10 @@ export class GeneratedNameGuard {
   private readonly writes = new Set<Promise<void>>();
   private evidenceRead: Promise<Evidence> | undefined;
   private abandonedRead: Promise<number | undefined> | undefined;
+  /** `null`: the read failed, so any id may hold an earlier run's intent. */
+  private earlierCreatesByName: Promise<
+    ReadonlyMap<string, RecordedAdoptingCreate> | undefined | null
+  > = Promise.resolve(undefined);
   private historyRead: Promise<readonly KeptInHistory[]> | undefined;
   private recordedRead:
     | Promise<
@@ -129,7 +140,12 @@ export class GeneratedNameGuard {
       let deferred = false;
       try {
         decision = input.providerFor({ resourceType: change.resourceType, properties });
-        if (!replacementCreateAdoptsName(change.resourceType, decision.provisionedBy)) continue;
+        if (!replacementCreateAdoptsName(change.resourceType, decision.provisionedBy)) {
+          const refusing =
+            generation === undefined ? refusingCreateCandidate(change, decision) : undefined;
+          if (refusing !== undefined) candidates.push(refusing);
+          continue;
+        }
         // A malformed name property is the create's to report; never crash the whole deploy here.
         const derive = (): string | undefined =>
           decision.provider.generatedCreateName?.(
@@ -162,12 +178,22 @@ export class GeneratedNameGuard {
     if (candidates.length === 0) return undefined;
     const guard = new GeneratedNameGuard(input);
     for (const c of candidates) guard.candidates.set(c.logicalId, c);
+    // Read before this deploy records its own intents: only an earlier run's count.
+    if (candidates.some((c) => c.refusesTakenName === true)) {
+      guard.earlierCreatesByName = recordedCreatesByName().catch(() => null);
+    }
     guard.ask(candidates.filter((c) => !c.deferred));
     return guard;
   }
 
   private ask(candidates: readonly Candidate[]): void {
-    const { verdicts, first } = this.resolve(candidates);
+    const free = Promise.resolve<GeneratedNameVerdict>({ kind: 'free' });
+    for (const c of candidates) {
+      if (c.refusesTakenName !== true) continue;
+      this.verdicts.set(c.logicalId, free);
+      this.firstVerdicts.set(c.logicalId, free);
+    }
+    const { verdicts, first } = this.resolve(candidates.filter((c) => c.refusesTakenName !== true));
     for (const [logicalId, verdict] of verdicts) this.verdicts.set(logicalId, verdict);
     for (const [logicalId, verdict] of first) this.firstVerdicts.set(logicalId, verdict);
   }
@@ -306,6 +332,8 @@ export class GeneratedNameGuard {
     } catch (error) {
       return { kind: 'failed', error };
     }
+    // A create-time name differs only behind an intrinsic; the plan's intent stays as written.
+    if (c.refusesTakenName === true && sent !== c.name) return undefined;
     if (c.deferred && !this.verdicts.has(logicalId)) {
       if (sent === undefined) return undefined;
       c = { ...c, name: sent, properties: resolvedProperties, deferred: false };
@@ -327,12 +355,29 @@ export class GeneratedNameGuard {
       }
       await this.recordIntent(c);
     } catch (error) {
-      return { kind: 'failed', error };
+      if (c.refusesTakenName !== true) return { kind: 'failed', error };
+      this.input.warn?.(
+        safeMsg`${logicalId}: could not record its create in the stack's create-token ledger (${
+          describeAwsFailure(error).summary
+        }); creating it anyway. If this deploy is killed before the create returns, the next ` +
+          `deploy cannot tell that this stack made the resource.`
+      );
     }
     return verdict;
   }
 
+  /** Whether an earlier deploy of this stack sent this create under this name and never recorded it. */
+  async earlierUnfinishedCreate(logicalId: string): Promise<boolean> {
+    const c = this.candidates.get(logicalId);
+    if (c?.refusesTakenName !== true) return false;
+    const earlier = (await this.earlierCreatesByName)?.get(logicalId);
+    return earlier?.resourceType === c.resourceType && earlier.name === c.name;
+  }
+
   private deriveName(c: Candidate, properties: Record<string, unknown>): string | undefined {
+    if (c.refusesTakenName === true) {
+      return derivedSdkCreateName(c.resourceType, c.logicalId, properties);
+    }
     const derive = (): string | undefined =>
       c.provider.generatedCreateName?.(c.resourceType, c.logicalId, properties);
     const name =
@@ -366,8 +411,15 @@ export class GeneratedNameGuard {
    */
   async settle(): Promise<void> {
     await Promise.all([...this.writes].map((w) => w.catch(() => undefined)));
+    const earlier = await this.earlierCreatesByName;
+    // An earlier run's intent outlives this run unless this create returned: its resource may exist.
+    const earlierHolds = (id: string): boolean =>
+      this.candidates.get(id)?.refusesTakenName === true &&
+      (earlier === null || earlier?.has(id) === true);
     const drop = [...this.recorded].filter(
-      (id) => !this.sent.has(id) || this.returned.has(id) || this.rejected.has(id)
+      (id) =>
+        (!this.sent.has(id) || this.returned.has(id) || this.rejected.has(id)) &&
+        (this.returned.has(id) || !earlierHolds(id))
     );
     const failedAt = new Map(
       [...this.failedAt].filter(([id]) => this.recorded.has(id) && !drop.includes(id))
@@ -376,11 +428,23 @@ export class GeneratedNameGuard {
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        await settleAdoptingCreates(drop, failedAt);
+        await settleAdoptingCreates(drop, failedAt, this.wroteEntries());
         return;
       } catch (error) {
         lastError = error;
       }
+    }
+    // An adopting id's lost failedAt stamp leaves its license unbounded: bound it by the run's end.
+    const adopting = [...drop, ...failedAt.keys()].some(
+      (id) => this.candidates.get(id)?.refusesTakenName !== true
+    );
+    if (!adopting) {
+      this.input.warn?.(
+        safeMsg`Could not clear this deploy's settled creates from the stack's create-token ledger (${
+          describeAwsFailure(lastError).summary
+        }). A later deploy may warn of those resources by name; the next successful deploy clears them.`
+      );
+      return;
     }
     const bounded = await noteAbandonedRun(this.timing.now());
     this.input.warn?.(
@@ -391,6 +455,17 @@ export class GeneratedNameGuard {
           ? 'They license only what existed by now; a later deploy may refuse a resource of those names, which `cdkd import` adopts.'
           : 'Nor could the ledger record when this deploy ended: a later deploy may take back a resource of those names that another deployment creates. They are cleared by the next successful deploy.')
     );
+  }
+
+  private wroteEntries(): Map<string, { base: string; token: string }> {
+    const out = new Map<string, { base: string; token: string }>();
+    for (const id of this.recorded) {
+      const c = this.candidates.get(id);
+      if (c === undefined) continue;
+      const base = c.refusesTakenName === true ? CREATE_BY_NAME_BASE : ADOPTING_CREATE_BASE;
+      out.set(id, { base: `${base}${c.resourceType}`, token: c.name });
+    }
+    return out;
   }
 
   async readoptedFromRetained(): Promise<string[]> {
@@ -444,7 +519,12 @@ export class GeneratedNameGuard {
 
   private async writeIntents(batch: readonly Candidate[]): Promise<void> {
     await recordAdoptingCreates(
-      batch.map((b) => ({ logicalId: b.logicalId, resourceType: b.resourceType, name: b.name }))
+      batch.map((b) => ({
+        logicalId: b.logicalId,
+        resourceType: b.resourceType,
+        name: b.name,
+        ...(b.refusesTakenName === true && { refusesTakenName: true }),
+      }))
     );
     for (const b of batch) this.recorded.add(b.logicalId);
   }
@@ -693,4 +773,41 @@ export class GeneratedNameGuard {
     });
     return Promise.race([this.timing.sleep(ms), interrupted]).finally(() => clearInterval(timer));
   }
+}
+
+// Their create mints a new version or overwrites by name, so it never refuses a taken name.
+const NEVER_REFUSES_TAKEN_NAME: ReadonlySet<string> = new Set([
+  'AWS::ECS::TaskDefinition',
+  'AWS::IAM::Policy',
+  'AWS::Lambda::LayerVersion',
+]);
+
+/** Whether an SDK create of this type, naming nothing, records a create-by-name intent. */
+export function recordsCreateByName(resourceType: string): boolean {
+  if (replacementCreateAdoptsName(resourceType, 'sdk')) return false;
+  if (NEVER_REFUSES_TAKEN_NAME.has(resourceType)) return false;
+  // These providers rewrite the derived name (a prefix flag), so the intent would name another.
+  if (Object.hasOwn(SENT_NAME_REWRITTEN, resourceType)) return false;
+  return fallbackNameRuleTypes().includes(resourceType);
+}
+
+function refusingCreateCandidate(
+  change: ResourceChange,
+  decision: { provider: ResourceProvider; provisionedBy: ProvisionedBy }
+): Candidate | undefined {
+  if (change.changeType !== 'CREATE' || decision.provisionedBy === 'cc-api') return undefined;
+  if (!recordsCreateByName(change.resourceType)) return undefined;
+  const properties = (change.desiredProperties ?? {}) as Record<string, unknown>;
+  const name = derivedSdkCreateName(change.resourceType, change.logicalId, properties);
+  if (name === undefined || name === '') return undefined;
+  return {
+    logicalId: change.logicalId,
+    resourceType: change.resourceType,
+    name,
+    property: explicitNamePropertyFor(change.resourceType),
+    provider: decision.provider,
+    properties,
+    deferred: false,
+    refusesTakenName: true,
+  };
 }

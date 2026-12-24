@@ -65,7 +65,7 @@ describe('runDestroyForStack - #808 deployment events', () => {
       // Under-lock re-read (#5220): the same record this run was handed, so
       // it must not pre-empt the delete/event behavior each case is about.
       getState: vi.fn(async () => ({ state: opts.state, etag: 'e' })),
-      // No outputs -> needsStrongRefCheck is false, scanActiveConsumers skipped.
+      // A known-empty export set -> needsStrongRefCheck is false, scanActiveConsumers skipped.
     } as unknown as S3StateBackend;
     const lockManager = {
       acquireLock: vi.fn().mockResolvedValue(true),
@@ -97,6 +97,7 @@ describe('runDestroyForStack - #808 deployment events', () => {
       region: 'us-east-1',
       resources,
       outputs: {},
+      exportNames: [],
       lastModified: 0,
     };
   }

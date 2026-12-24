@@ -27,6 +27,7 @@ export {
 export type { ResourceNameOptions } from './resource-name/generate.js';
 export {
   generatedNameFor,
+  derivedSdkCreateName,
   generatedNameInScope,
   applyDefaultNameForFallback,
   fallbackNameRuleTypes,
