@@ -15,6 +15,7 @@ import {
   noCfnFallbackOption,
   diffUpdatePolicyOptions,
   diffReplaceResourceOption,
+  exclusivelyOption,
   diffPrefixUserSuppliedNamesOption,
 } from '../options.js';
 import { resolveStackTagsOverride, stackTagsOption } from '../options/stack-tags.js';
@@ -171,6 +172,7 @@ async function runDiff(
     cfnFallback?: boolean;
     updatePolicy?: boolean;
     replaceResource?: string[];
+    exclusively?: boolean;
   }
 ): Promise<void> {
   const failOn = resolveFailOn(options);
@@ -258,6 +260,7 @@ async function runDiff(
 
     const stackPatterns = stacks.length > 0 ? stacks : options.stack ? [options.stack] : [];
     let targetStacks: typeof allStacks;
+    let leftOutStageStacks: typeof allStacks = [];
 
     if (allStacks.length === 0) {
       throw new Error(renderNoStackMatch(stackPatterns, allStacks));
@@ -266,7 +269,7 @@ async function runDiff(
     if (options.all) {
       const { topLevel, inStages } = partitionTopLevel(allStacks);
       if (topLevel.length === 0) throw new Error(renderAllNoTopLevelStacks(inStages));
-      if (inStages.length > 0) logger.info(renderAllLeftOutStageStacks(inStages));
+      leftOutStageStacks = inStages;
       targetStacks = topLevel;
     } else if (stackPatterns.length > 0) {
       targetStacks = matchStacks(allStacks, stackPatterns, { dedupe: 'identity' });
@@ -282,31 +285,21 @@ async function runDiff(
     if (targetStacks.length === 0) {
       throw new Error(renderNoStackMatch(stackPatterns, allStacks));
     }
+    if (options.exclusively !== true) {
+      targetStacks = withDependencyStacks(targetStacks, allStacks, (dep, by) =>
+        logger.info(
+          safeMsg`Including dependency stack ${dep.stackName} (required by ${by.stackName})`
+        )
+      );
+    }
+    const included = new Set(targetStacks);
+    const leftOut = leftOutStageStacks.filter((stack) => !included.has(stack));
+    if (leftOut.length > 0) logger.info(renderAllLeftOutStageStacks(leftOut));
     refuseFailedLookups(targetStacks, allStacks, result.failedLookups);
 
     const replaceTargetIds = [...new Set(options.replaceResource ?? [])];
-    const deployStacks =
-      replaceTargetIds.length > 0 ? withDependencyStacks(targetStacks, allStacks) : targetStacks;
     await synthesizer.expandMacrosForStacks(targetStacks, synthOptions);
-    if (replaceTargetIds.length > 0) {
-      const dependencies = deployStacks.filter((stack) => !targetStacks.includes(stack));
-      if (dependencies.length > 0) {
-        await synthesizer.expandMacrosForStacks(dependencies, synthOptions);
-      }
-      checkReplaceResourceOptions(options, deployStacks);
-      for (const id of replaceTargetIds) {
-        if (targetStacks.some((stack) => Object.hasOwn(stack.template.Resources ?? {}, id)))
-          continue;
-        const owner = deployStacks.find((stack) =>
-          Object.hasOwn(stack.template.Resources ?? {}, id)
-        );
-        if (owner !== undefined) {
-          logger.warn(
-            safeMsg`--replace-resource ${id}: declared by ${owner.stackName}, a dependency stack the deploy includes unless -e is passed; diff that stack to preview its replacement.`
-          );
-        }
-      }
-    }
+    if (replaceTargetIds.length > 0) checkReplaceResourceOptions(options, targetStacks);
 
     treeReader = createStackTreeReader({
       targetStacks,
@@ -508,6 +501,7 @@ export function createDiffCommand(): Command {
     .addOption(diffUpdatePolicyOptions[0]!)
     .addOption(diffUpdatePolicyOptions[1]!)
     .addOption(diffReplaceResourceOption)
+    .addOption(exclusivelyOption('diff'))
     .addOption(diffPrefixUserSuppliedNamesOption)
     .action(withErrorHandling(diffCommand));
 
