@@ -202,21 +202,44 @@ describe('file assets are looked up while the asset storage is verified (issue #
     expect(missing).toEqual([]);
   });
 
-  it('starts it for a legacy-synthesizer stack that shares an asset too', async () => {
+  it.each(['before', 'after'])('covers a legacy-synthesizer stack sharing an asset, %s it', async (order) => {
     app({ A: ['a1'] });
     const legacy = {
       stackName: 'L',
-      template: { Resources: {} },
-      legacyAssets: { assemblyDir: dir, entries: [] },
+      template: {
+        Parameters: { B: { Type: 'String' }, K: { Type: 'String' }, H: { Type: 'String' } },
+        Resources: {},
+      },
+      legacyAssets: {
+        assemblyDir: dir,
+        entries: [
+          {
+            packaging: 'zip',
+            id: 'a1',
+            path: 'asset.a1',
+            sourceHash: 'a1',
+            s3BucketParameter: 'B',
+            s3KeyParameter: 'K',
+            artifactHashParameter: 'H',
+          },
+        ],
+      },
     };
-    stacks.push(legacy as never);
-    let known: boolean | undefined;
+    if (order === 'before') stacks.unshift(legacy as never);
+    else stacks.push(legacy as never);
+    const bucket = deferred();
+    let covered: boolean | undefined;
     aws.answer = async (c) => {
-      if (c.op === 'HeadObject') known ??= usedAssetLedgerOf(legacy) !== undefined;
-      return {};
+      if (c.op === 'HeadObject') covered ??= usedAssetLedgerOf(legacy) !== undefined;
+      return c.op === 'HeadBucket' ? bucket.promise : {};
     };
-    await build().done;
-    expect(known).toBe(true);
+    const { done, publish } = build();
+    await vi.waitFor(() => expect(ops('HeadObject')).toEqual(['a1.zip']));
+    expect(covered).toBe(true);
+    bucket.resolve();
+    await done;
+    await publish();
+    expect(ops('HeadObject')).toEqual(['a1.zip']);
   });
 
   it('leaves a bucket cdkd does not manage to the publisher', async () => {
@@ -301,6 +324,28 @@ describe('file assets are looked up while the asset storage is verified (issue #
       data: { kind: 'file', hash: 'a1', asset, cdkOutputDir: dir, assetOutdir: dir, accountId: ACCOUNT, region: 'us-west-2' },
     } as never);
     expect(ops('HeadObject')).toEqual(['a1.zip', 'a1.zip']);
+  });
+
+  it('drops an early "absent" once another region\'s stack uploaded the object', async () => {
+    app({ A: ['a1'] });
+    let uploaded = false;
+    aws.answer = async (c) => {
+      if (c.op === 'PutObject') uploaded = true;
+      if (c.op === 'HeadObject' && !uploaded) throw notFound();
+      return {};
+    };
+    const { done, publish } = build();
+    await done;
+    const asset = {
+      displayName: 'a1',
+      source: { path: 'asset.a1', packaging: 'zip' },
+      destinations: { d: { bucketName: BUCKET, objectKey: 'a1.zip', region: REGION } },
+    };
+    await publishers.at(-1)!.executeNode({
+      data: { kind: 'file', hash: 'a1', asset, cdkOutputDir: dir, assetOutdir: dir, accountId: ACCOUNT, region: 'us-west-2' },
+    } as never);
+    await publish();
+    expect(ops('PutObject')).toEqual(['a1.zip']);
   });
 
   it('reports a later malformed manifest at its own turn', async () => {

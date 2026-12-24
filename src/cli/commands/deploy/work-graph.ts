@@ -102,6 +102,25 @@ export async function addStacksToWorkGraph(args: {
     }
   };
 
+  const resolveAssetMode = async (stack: StackInfo, assetRegion: string): Promise<AssetMode> => {
+    let lookupsStarted = false;
+    try {
+      // Pass the raw region spelling: the marker read's second probe finds keys written by an
+      // unfolded `cdkd bootstrap`.
+      return await assetModeResolver.resolve(
+        stack.region || rawNamedRegion || assetRegion,
+        (marker) => {
+          if (options.skipAssets) return;
+          lookupsStarted = true;
+          lookUpFileAssets(marker, assetRegion);
+        }
+      );
+    } catch (error) {
+      if (lookupsStarted) assetPublisher.cancelFileAssetLookups();
+      throw error;
+    }
+  };
+
   for (const stack of targetStacks) {
     const stackNodeId = `stack:${graphKey(stack)}`;
     const stackDeps = new Set<string>();
@@ -112,19 +131,7 @@ export async function addStacksToWorkGraph(args: {
       const assetRegion = assetRegionOf(stack);
       const manifest = loadPublishableAssetManifest(stack.assetManifestPath);
       if (manifest) {
-        // Pass the raw region spelling: the marker read's second probe finds keys written by an
-        // unfolded `cdkd bootstrap`.
-        let lookupsStarted = false;
-        const assetMode = await assetModeResolver
-          .resolve(stack.region || rawNamedRegion || assetRegion, (marker) => {
-            if (options.skipAssets) return;
-            lookupsStarted = true;
-            lookUpFileAssets(marker, assetRegion);
-          })
-          .catch((error: unknown) => {
-            if (lookupsStarted) assetPublisher.cancelFileAssetLookups();
-            throw error;
-          });
+        const assetMode = await resolveAssetMode(stack, assetRegion);
         logger.debug(
           `Asset mode for region ${assetRegion}: ${assetMode.mode} (stack ${stack.stackName})`
         );
@@ -174,9 +181,7 @@ export async function addStacksToWorkGraph(args: {
       let legacyMode: AssetMode | undefined;
       const plan = await prepareLegacyStackAssets(stack, {
         assetMode: async () => {
-          const mode = await assetModeResolver.resolve(
-            stack.region || rawNamedRegion || assetRegion
-          );
+          const mode = await resolveAssetMode(stack, assetRegion);
           legacyMode = mode;
           return mode.mode === 'legacy' && dryRunPredictsAutoCreatedStorage
             ? predictedAutoCreatedAssetMode(accountId, assetRegion)

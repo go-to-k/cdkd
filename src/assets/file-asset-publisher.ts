@@ -102,6 +102,7 @@ export class FileAssetPublisher {
           await this.uploadFile(client, sourcePath, bucketName, objectKey);
         }
 
+        lookup?.forget(at);
         this.logger.debug(`✅ Published: s3://${bucketName}/${objectKey}`);
       } finally {
         client.destroy();

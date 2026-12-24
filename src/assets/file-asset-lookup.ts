@@ -62,6 +62,13 @@ export class FileAssetLookup {
     return this.answers.delete(id) ? exists : undefined;
   }
 
+  /** Uploaded on an answer of the publisher's own: an earlier "absent" is stale. */
+  forget(at: FileAssetLocation): void {
+    const id = idOf(at);
+    this.unsent.delete(id);
+    this.answers.delete(id);
+  }
+
   cancel(): void {
     this.abort.abort();
   }
