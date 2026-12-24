@@ -605,6 +605,9 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
           expect(after.resources[id]![field], `${id}.${field}`).toEqual(repairedForm.resources[id]![field]);
         }
       }
+      for (const id of Object.keys(after.resources)) {
+        expect(after.resources[id]!.derivedSecretLeaves, id).toEqual(repairedForm.resources[id]!.derivedSecretLeaves);
+      }
       expect(after.outputs).toEqual(repairedForm.outputs);
       e.ops.length = 0;
       await e.deploy(template);
