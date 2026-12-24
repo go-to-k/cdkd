@@ -1,7 +1,12 @@
 import type { Logger } from '../../types/config.js';
-import type { ResourceProvider } from '../../types/resource.js';
+import type { ReadCurrentStateContext, ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
-import { withUnsettledItems, withUnsettledProperties } from '../../state/unsettled-properties.js';
+import {
+  unsettledPropertiesOf,
+  withUnsettledItems,
+  withUnsettledProperties,
+  withoutUnsettledProperties,
+} from '../../state/unsettled-properties.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { ownAliasItems } from '../../provisioning/cc-read-model-aliases.js';
@@ -14,6 +19,9 @@ import {
   mentionsMaskedIdSegment,
   valueMentionsDynamicReference,
 } from '../secret-redaction/recorded-secrecy.js';
+import { baselineHoldingExpected } from '../expected-baseline.js';
+import { withoutDroppedTags } from '../dropped-tags.js';
+import { markSameGenerationBag } from '../secret-redaction.js';
 import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
 
 export function comparableRecordedValue(value: unknown): boolean {
@@ -62,31 +70,47 @@ export function unappliedSentCandidates(
     .sort();
 }
 
-export async function unappliedSentKeys(args: {
+interface StillShownKeys {
+  /** AWS still shows the replaced value. */
+  readonly proven: string[];
+  /** AWS may instead spell the sent value its own way: only a resource it is changing shows more. */
+  readonly possible: string[];
+}
+
+interface SentReadback {
   provider: ResourceProvider;
   prior: ResourceState | undefined;
   record: ResourceState;
   readback: Record<string, unknown>;
-}): Promise<string[]> {
+}
+
+export async function unappliedSentKeys(args: SentReadback): Promise<string[]> {
+  return (await stillShownKeys(args)).proven;
+}
+
+async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
   const { provider, prior, record, readback } = args;
   const candidates = unappliedSentCandidates(prior, record, readback);
-  if (candidates.length === 0) return [];
+  const out: StillShownKeys = { proven: [], possible: [] };
+  if (candidates.length === 0) return out;
   try {
-    const cmp = await sentValueComparator(provider, record.resourceType);
+    const cmp = await sentValueComparator(provider, record.resourceType, record.properties);
     const previous = prior!.properties!;
     const before = prior!.observedProperties!;
     const current = record.properties!;
+    // AWS may have removed the dropped tags already, and not have applied the rest.
+    const [was, now] = [before, readback].map((bag) =>
+      withoutDroppedTags(bag, [previous], current)
+    );
     const sentPrevious = sentDesiredOf(cmp, previous);
     const sentCurrent = sentDesiredOf(cmp, current);
-    return candidates.filter((key) => {
-      // Name an added key only when AWS cannot respell its value; otherwise AWS may already hold
-      // it in another spelling.
-      if (isAdded(previous, key) && !unrespellable(current[key], cmp.sentScalarTypes?.[key]))
-        return false;
-      if (sentValueUnheld(cmp, key, previous, sentPrevious, before)) return false;
+    for (const key of candidates) {
+      const proven = isAdded(previous, key)
+        ? unrespellable(current[key], cmp.sentScalarTypes?.[key])
+        : !sentValueUnheld(cmp, key, previous, sentPrevious, before);
       const moved = calculateResourceDrift(
-        cmp.canonical({ [key]: before[key] }),
-        cmp.canonical({ [key]: readback[key] }),
+        cmp.canonical({ [key]: was![key] }),
+        cmp.canonical({ [key]: now![key] }),
         {
           ignorePaths: cmp.ignorePaths,
           unorderedPaths: cmp.unorderedPaths,
@@ -96,11 +120,35 @@ export async function unappliedSentKeys(args: {
           unionWalkObjects: true,
         }
       );
-      if (moved.length > 0) return false;
-      return sentValueUnheld(cmp, key, current, sentCurrent, readback);
-    });
+      if (moved.length > 0 || !sentValueUnheld(cmp, key, current, sentCurrent, readback)) continue;
+      if (proven) out.proven.push(key);
+      // An added string is often AWS's own value under another name (a KMS alias).
+      else if (!isAdded(previous, key) || Array.isArray(current[key])) out.possible.push(key);
+    }
+    return out;
   } catch {
-    return [];
+    return { proven: [], possible: [] };
+  }
+}
+
+/** Unsettled keys whose sent value the baseline does not hold. */
+export async function unappliedMarkKeys(
+  record: ResourceState,
+  provider: ResourceProvider
+): Promise<string[]> {
+  const properties = record.properties;
+  const baseline = record.observedProperties;
+  if (properties === undefined || baseline === undefined) return [];
+  const keys = [...unsettledPropertiesOf(record)]
+    .filter((key) => comparableRecordedValue(properties[key]))
+    .sort();
+  if (keys.length === 0) return [];
+  try {
+    const cmp = await sentValueComparator(provider, record.resourceType, properties);
+    const sent = sentDesiredOf(cmp, properties);
+    return keys.filter((key) => sentValueUnheld(cmp, key, properties, sent, baseline));
+  } catch {
+    return keys;
   }
 }
 
@@ -110,14 +158,35 @@ export async function markUnappliedSentKeys(
   logicalId: string,
   record: ResourceState,
   prior: ResourceState | undefined,
-  readback: Record<string, unknown>
+  readback: Record<string, unknown>,
+  readContext?: () => ReadCurrentStateContext
 ): Promise<void> {
   const provider = route?.provider;
   if (provider === undefined || prior === undefined) return;
-  if (process.env['CDKD_NO_WAIT'] === 'true') return;
-  const named = await unappliedSentKeys({ provider, prior, record, readback });
-  if (named.length === 0) return;
-  const keys = await notInTransition(provider, logicalId, record, named);
+  // The recorded mask positions are the read's.
+  if (record.observedProperties !== undefined && record.observedMaskedLeaves === undefined) {
+    const read = record.observedProperties;
+    const left = withoutDroppedTags(read, [prior.properties], record.properties);
+    if (left !== read) record.observedProperties = markSameGenerationBag(left);
+  }
+  const { proven, possible } = await stillShownKeys({ provider, prior, record, readback });
+  const waits = process.env['CDKD_NO_WAIT'] !== 'true';
+  const asked = waits ? [...proven, ...possible] : possible;
+  const moving =
+    asked.length === 0 ? new Set<string>() : await movingKeys(provider, logicalId, record, asked);
+  await holdSentValues(
+    provider,
+    logicalId,
+    record,
+    [
+      ...proven,
+      ...possible.filter((key) => moving?.has(key) === true),
+      // A Cloud Control record keeps the replaced value in `properties` instead.
+      ...(record.provisionedBy === 'cc-api' ? [] : await unappliedMarkKeys(record, provider)),
+    ],
+    readContext
+  );
+  const keys = waits && moving !== undefined ? proven.filter((key) => !moving.has(key)) : [];
   if (keys.length === 0) return;
   const marked = withUnsettledItems(
     withUnsettledProperties(record, keys),
@@ -132,31 +201,74 @@ export async function markUnappliedSentKeys(
   );
 }
 
+/**
+ * The read holds the values the update replaced. Kept as the baseline they would be drift once AWS
+ * applies the update, and `drift --revert` would undo it.
+ */
+async function holdSentValues(
+  provider: ResourceProvider,
+  logicalId: string,
+  record: ResourceState,
+  keys: readonly string[],
+  readContext: (() => ReadCurrentStateContext) | undefined
+): Promise<void> {
+  if (keys.length === 0 || record.observedProperties === undefined) return;
+  const { baseline, seeded } = await baselineHoldingExpected({
+    logicalId,
+    // A marked key is never seeded otherwise.
+    record: withoutUnsettledProperties(record),
+    read: record.observedProperties,
+    provider,
+    ...(readContext && { readContext: readContext() }),
+    against: 'template',
+    keys: new Set(keys),
+  });
+  if (seeded.length > 0) record.observedProperties = markSameGenerationBag({ ...baseline });
+}
+
 export async function notInTransition(
   provider: ResourceProvider,
   logicalId: string,
   record: ResourceState,
   names: readonly string[]
 ): Promise<string[]> {
-  if (provider.unsettledInTransition === undefined) return [...names];
-  const inTransition = provider.unsettledInTransition.bind(provider);
+  const moving = await movingKeys(provider, logicalId, record, names);
+  return moving === undefined ? [] : names.filter((name) => !moving.has(name));
+}
+
+/** The keys the provider says AWS is still changing; undefined when it could not tell. */
+async function movingKeys(
+  provider: ResourceProvider,
+  logicalId: string,
+  record: ResourceState,
+  names: readonly string[]
+): Promise<ReadonlySet<string> | undefined> {
+  if (
+    provider.ownUpdateInTransition === undefined &&
+    provider.unsettledInTransition === undefined
+  ) {
+    return new Set();
+  }
+  const { physicalId, resourceType, properties } = record;
+  const asked = new Set(names);
   try {
-    const moving = await withGuardReadRetry(
+    return await withGuardReadRetry(
       () =>
-        inTransition(
-          record.physicalId,
-          logicalId,
-          record.resourceType,
-          new Set(names),
-          record.properties,
-          // No `desiredProperties`: with it DocDB / Neptune answer none instead of reading AWS's
-          // pending values.
-          undefined
-        ),
+        provider.ownUpdateInTransition !== undefined
+          ? provider.ownUpdateInTransition(physicalId, resourceType, asked)
+          : provider.unsettledInTransition!(
+              physicalId,
+              logicalId,
+              resourceType,
+              asked,
+              properties,
+              // No `desiredProperties`: with it DocDB / Neptune answer none instead of reading
+              // AWS's pending values.
+              undefined
+            ),
       logicalId
     );
-    return names.filter((name) => !moving.has(name));
   } catch {
-    return [];
+    return undefined;
   }
 }

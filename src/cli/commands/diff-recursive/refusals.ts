@@ -45,7 +45,11 @@ import {
 } from '../../../provisioning/cc-update-refused-members.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import type { CcRouteUnavailableReason } from './types.js';
-import { findStatefulTemplateReplacementRefusals } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
+import {
+  findStatefulTemplateReplacementRefusals,
+  planCannotSettle,
+} from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
+import { findRefusedInPlaceUpdates } from '../../../deployment/refused-in-place-updates.js';
 import {
   findCreateOnlyCredentialReads,
   findMaskedCrossStackReads,
@@ -493,6 +497,7 @@ export async function deployRefusalWarnings(
   stateResources: Record<string, ResourceState>,
   options: {
     template: CloudFormationTemplate;
+    createRouteOf?: CreateRouteOf | undefined;
     ccRouteUnavailableReason: CcRouteUnavailableReason | undefined;
     conditionSettled: (name: string) => boolean;
     scalarConversion?: DiffScalarConversion;
@@ -545,6 +550,23 @@ export async function deployRefusalWarnings(
     }).map((refusal) => `${STATEFUL_REFUSAL_LEAD_IN}\n${refusal}`);
   reasons.push(...statefulRefusals(changes));
   for (const reason of statefulRefusals(undecidedChanges)) options.uncertain?.add(reason);
+  for (const { logicalId, property, message } of await findRefusedInPlaceUpdates({
+    changes,
+    stateResources,
+    template: options.template,
+    stackRegion: options.stackRegion,
+    routesToCloudControl:
+      options.createRouteOf === undefined
+        ? (_logicalId, _change, record): boolean => record.provisionedBy === 'cc-api'
+        : recordedRoute(options.createRouteOf),
+    cannotSettle: planCannotSettle,
+    replace: false,
+    forceStatefulRecreation: false,
+    ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
+  })) {
+    reasons.push(message);
+    if (undecided.property(logicalId, property)) options.uncertain?.add(message);
+  }
   const credentialFindings = await findCreateOnlyCredentialReads({
     changes,
     resources: stateResources,

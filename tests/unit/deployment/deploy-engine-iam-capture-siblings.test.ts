@@ -170,12 +170,14 @@ describe('DeployEngine - IAM principal observed-capture sibling context', () => 
    * `afterOwnWrite` (issue #4112): asserted and split off here, leaving the
    * SIBLING context this file is about (`undefined` when there is none).
    */
-  function captureContextFor(logicalId: string): unknown {
+  function captureContextFor(logicalId: string, replaced?: Record<string, unknown>): unknown {
     const calls = mockProvider.readCurrentState.mock.calls;
     for (let i = calls.length - 1; i >= 0; i--) {
       if (calls[i]![1] !== logicalId) continue;
-      const { afterOwnWrite, ...rest } = (calls[i]![4] ?? {}) as Record<string, unknown>;
+      const { afterOwnWrite, previousProperties, ...rest } = (calls[i]![4] ?? {}) as Record<string, unknown>;
       expect(afterOwnWrite).toBe(true);
+      // What an in-place update replaced (go-to-k/cdkd#9094).
+      expect(previousProperties).toEqual(replaced);
       return Object.keys(rest).length === 0 ? undefined : rest;
     }
     return undefined;
@@ -645,7 +647,7 @@ describe('DeployEngine - IAM principal observed-capture sibling context', () => 
 
     await makeEngine().deploy(stackName, template);
 
-    expect(captureContextFor('Role')).toEqual({
+    expect(captureContextFor('Role', { AssumeRolePolicyDocument: doc })).toEqual({
       siblings: {
         Mp: {
           resourceType: 'AWS::IAM::ManagedPolicy',
@@ -704,7 +706,7 @@ describe('DeployEngine - IAM principal observed-capture sibling context', () => 
 
     await makeEngine().deploy(stackName, template);
 
-    expect(captureContextFor('Role')).toEqual({
+    expect(captureContextFor('Role', { AssumeRolePolicyDocument: doc })).toEqual({
       siblings: {
         Mp: { resourceType: 'AWS::IAM::ManagedPolicy', physicalId: mpArn, properties: { Roles: ['phys-Role'] } },
       },

@@ -5206,6 +5206,7 @@
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
         "rds-full-stack",
+        "rds-late-applied-update",
         "rds-multiaz-cluster",
         "redshift-cluster-getatt",
         "remove-protection",
@@ -5663,6 +5664,9 @@
         ],
         "rds-full-stack": [
           "l2"
+        ],
+        "rds-late-applied-update": [
+          "l1"
         ],
         "rds-multiaz-cluster": [
           "l2"
@@ -6462,6 +6466,7 @@
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
         "rds-full-stack",
+        "rds-late-applied-update",
         "rds-multiaz-cluster",
         "redshift-cluster-getatt",
         "ref-shape-vector-namespace-attachment",
@@ -6976,6 +6981,9 @@
         ],
         "rds-full-stack": [
           "l2"
+        ],
+        "rds-late-applied-update": [
+          "l1"
         ],
         "rds-multiaz-cluster": [
           "l2"
@@ -12545,6 +12553,7 @@
         "rds-fix-forward-orphan",
         "rds-full-stack",
         "rds-instance-managed-ad",
+        "rds-late-applied-update",
         "replace-snapshot-failed-rollback"
       ],
       "signals": {
@@ -12620,6 +12629,10 @@
           "l1",
           "literal"
         ],
+        "rds-late-applied-update": [
+          "l1",
+          "literal"
+        ],
         "replace-snapshot-failed-rollback": [
           "l1",
           "literal"
@@ -12679,6 +12692,7 @@
         "rds-fix-forward-orphan",
         "rds-full-stack",
         "rds-instance-managed-ad",
+        "rds-late-applied-update",
         "rds-multiaz-cluster",
         "replace-snapshot-failed-rollback"
       ],
@@ -12748,6 +12762,9 @@
           "l2"
         ],
         "rds-instance-managed-ad": [
+          "l1"
+        ],
+        "rds-late-applied-update": [
           "l1"
         ],
         "rds-multiaz-cluster": [
@@ -14116,6 +14133,7 @@
         "pipes-input-template-removal",
         "rds-dbinstance-snapshot-restore",
         "rds-express-cluster",
+        "rds-late-applied-update",
         "recreate-sns-topic-subscriptions",
         "refactor-command",
         "refactor-lambda-version",
@@ -14539,6 +14557,9 @@
           "l1",
           "literal"
         ],
+        "rds-late-applied-update": [
+          "l1"
+        ],
         "recreate-sns-topic-subscriptions": [
           "l1",
           "literal"
@@ -14925,6 +14946,7 @@
         "fallback-recreate-children",
         "getatt-fallback-guard",
         "getstackoutput-crossregion",
+        "globaltable-keyschema-replace",
         "iam-access-key",
         "import-attribute-readback",
         "import-attribute-readback-final",
@@ -15211,6 +15233,9 @@
         ],
         "getstackoutput-crossregion": [
           "l1",
+          "l2"
+        ],
+        "globaltable-keyschema-replace": [
           "l2"
         ],
         "iam-access-key": [

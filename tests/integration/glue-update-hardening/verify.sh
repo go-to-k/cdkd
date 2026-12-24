@@ -881,10 +881,9 @@ if [ "${CATALOG_RC}" -eq 0 ]; then
   printf '%s\n' "${CATALOG_OUT}" >&2
   exit 1
 fi
-if ! printf '%s' "${CATALOG_OUT}" | grep -F "CatalogId moves the database '${PERM_DB_NAME}' from " >/dev/null \
-  || ! printf '%s' "${CATALOG_OUT}" | grep -F " to Data Catalog 000000000000, and an in-place update" >/dev/null \
+if ! printf '%s' "${CATALOG_OUT}" | grep -F "CatalogId cannot be changed this way on an existing resource" >/dev/null \
   || ! printf '%s' "${CATALOG_OUT}" | grep -F -- "--replace --force-stateful-recreation" >/dev/null; then
-  echo "FAIL: the CatalogId deploy failed, but not with the #3756 refusal" >&2
+  echo "FAIL: the CatalogId deploy failed, but not with the plan refusal (#9113)" >&2
   printf '%s\n' "${CATALOG_OUT}" >&2
   exit 1
 fi

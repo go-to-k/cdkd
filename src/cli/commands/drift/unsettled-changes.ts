@@ -40,7 +40,7 @@ export async function withUnsettledRecordChanges(args: {
     .sort();
   if (keys.length === 0) return [...changes];
   try {
-    const cmp = await sentValueComparator(provider, resource.resourceType);
+    const cmp = await sentValueComparator(provider, resource.resourceType, properties);
     const sent = sentDesiredOf(cmp, properties);
     const added = keys
       .filter((key) => sentValueUnheld(cmp, key, properties, sent, aws))

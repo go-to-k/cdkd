@@ -36,6 +36,7 @@ import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { listedAsKept, withKeptSiblings } from '../outside-members.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { baselineHoldingExpected } from '../expected-baseline.js';
+import { withoutDroppedTags } from '../dropped-tags.js';
 import { keepRecordedIdentity } from '../recorded-identity-attributes.js';
 import { keptUndeclaredKeys, unsentKeys } from '../unsent-baseline.js';
 import { getCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
@@ -169,6 +170,7 @@ export async function withRefreshedObservedBaseline(
     },
     refresh.op.logicalId
   );
+  const undone = refresh.op.attemptedProperties ?? refresh.op.properties;
   const readLive = (): Promise<Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined> =>
     withCurrentResourceSecrets(refresh.secrets, () =>
       refresh.inScope(() =>
@@ -177,7 +179,11 @@ export async function withRefreshedObservedBaseline(
           refresh.op.logicalId,
           refresh.op.resourceType,
           refresh.desiredProps ?? {},
-          { ...readContext, afterOwnWrite: true }
+          {
+            ...readContext,
+            afterOwnWrite: true,
+            ...(undone !== undefined && { previousProperties: undone }),
+          }
         )
       )
     );
@@ -287,7 +293,9 @@ export async function withRefreshedObservedBaseline(
     }
   }
   warnLeftovers(leftovers, record, refresh, true);
-  let held = observed;
+  let held = inPlace
+    ? withoutDroppedTags(observed, revertedBags(refresh), record.properties)
+    : observed;
   const { otherStacks } = refresh;
   const reading = {
     record: { ...record, properties: refresh.desiredProps ?? record.properties },

@@ -121,7 +121,7 @@ const decideAdded = (c: Case, before: unknown, next: unknown, read: unknown) =>
 
 const unreadableOrSettled = (c: Case): boolean => {
   const [v0, v1] = c.values;
-  const unknown = c.provider.getDriftUnknownPaths?.(c.type) ?? [];
+  const unknown = c.provider.getDriftUnknownPaths?.(c.type, { [c.key]: v1 }) ?? [];
   const verdict = c.provider.unsettledValueSettled?.(c.type, c.key, { [c.key]: v1 }, v0, { [c.key]: v0 });
   return unknown.some((u) => c.path === u || c.path.startsWith(`${u}.`)) || verdict === true;
 };
@@ -186,7 +186,7 @@ describe('every SDK read-back scalar key: an unapplied write is named, an applie
       const [v0, v1] = c.values;
       const named = await decide(c, [v0, v0], v1, v0);
       const id = `${c.type}.${c.key}`;
-      const unknown = c.provider.getDriftUnknownPaths?.(c.type) ?? [];
+      const unknown = c.provider.getDriftUnknownPaths?.(c.type, { [c.key]: v1 }) ?? [];
       const verdict = c.provider.unsettledValueSettled?.(c.type, c.key, { [c.key]: v1 }, v0, {
         [c.key]: v0,
       });

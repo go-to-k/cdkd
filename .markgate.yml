@@ -476,6 +476,8 @@ gates:
       - "src/deployment/replacement-name-holder/holder.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
+      # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
+      - "src/provisioning/cloud-control/lattice-draining-targets.ts"
       # unread-removal/CdkdUnreadRemoval.tla (#9041).
       - "src/provisioning/cc-unread-previous.ts"
       - "src/provisioning/cc-switch-removals.ts"

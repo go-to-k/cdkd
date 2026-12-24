@@ -11,7 +11,7 @@ import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-
 import { unappliedSentKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { withUnsettledRecordChanges } from '../../../src/cli/commands/drift/unsettled-changes.js';
-import { unappliedMarkKeys } from '../../../src/cli/commands/drift/revert-unapplied-mark.js';
+import { unappliedMarkKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { PropertyDrift } from '../../../src/analyzer/drift-calculator.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -119,30 +119,15 @@ describe('an update AWS never applied is unsettled, and drift reports it (#8610)
   it('the #8603 shape: a Firehose source stream recorded as B while AWS holds A', async () => {
     const { record, warns } = await deploy(DROPPED_SOURCE);
     expect(record.unsettledProperties).toEqual(['KinesisStreamSourceConfiguration']);
-    // The baseline stays the truth about AWS.
-    expect(record.observedProperties).toEqual(firehose(STREAM_A));
+    // Not what AWS shows: accepting another property would keep it after the mark is gone (#9094).
+    expect(record.observedProperties).toEqual(firehose(STREAM_B));
     expect(warns.join('\n')).toContain(
       'the update reported success, but the read right after it still shows the previous KinesisStreamSourceConfiguration'
     );
-    const changes = await driftOf(record, firehose(STREAM_A));
-    expect(changes).toEqual([
-      {
-        path: 'KinesisStreamSourceConfiguration',
-        stateValue: source(STREAM_B),
-        awsValue: source(STREAM_A),
-      },
+    const path = 'KinesisStreamSourceConfiguration.KinesisStreamARN';
+    expect(await driftOf(record, firehose(STREAM_A))).toEqual([
+      expect.objectContaining({ path, stateValue: STREAM_B, awsValue: STREAM_A }),
     ]);
-    // Without the drift arm, the observed comparison alone saw nothing: the defect.
-    expect(
-      await computeDriftChanges({
-        resource: record,
-        logicalId: 'R',
-        provider: providerOf(FIREHOSE),
-        comparisonBaseline: record.observedProperties!,
-        aws: firehose(STREAM_A),
-        resolvePrincipalUniqueId: async () => undefined,
-      })
-    ).toEqual([]);
   });
 
   it('a Cloud Map DnsConfig.RoutingPolicy change Cloud Map keeps (CloudFormation parity)', async () => {
@@ -154,12 +139,17 @@ describe('an update AWS never applied is unsettled, and drift reports it (#8610)
       afterRead: service('MULTIVALUE'),
     });
     expect(record.unsettledProperties).toEqual(['DnsConfig']);
-    expect((await driftOf(record, service('MULTIVALUE'))).map((c) => c.path)).toEqual(['DnsConfig']);
-    // Once AWS takes the record's value, drift reports the move from the
-    // baseline, as for any key (--accept or the next deploy refreshes it).
-    expect((await driftOf(record, service('WEIGHTED'))).map((c) => c.path)).toEqual([
-      'DnsConfig.RoutingPolicy',
-    ]);
+    expect((await driftOf(record, service('MULTIVALUE'))).map((c) => c.path)).toEqual(['DnsConfig.RoutingPolicy']);
+    // Once AWS takes the record's value, the update has applied: no drift.
+    expect(await driftOf(record, service('WEIGHTED'))).toEqual([]);
+    // Another value, or a member the record does not hold, stays reported.
+    const { DnsConfig } = service('WEIGHTED');
+    expect(
+      (await driftOf(record, { ...service('WEIGHTED'), DnsConfig: { ...DnsConfig, Extra: 'x' } })).map(
+        (c) => c.path
+      )
+    ).toEqual(['DnsConfig.Extra']);
+    expect((await driftOf(record, service('OTHER'))).map((c) => c.path)).toEqual(['DnsConfig.RoutingPolicy']);
   });
 
   it('names no tag of a type whose read never shows one (#8876)', async () => {
@@ -379,6 +369,7 @@ describe('fix round: transition, --no-wait, Cloud Control, guards (#8610)', () =
     const { record, warns } = await deploy({ ...DROPPED_SOURCE, wrap: withHook((names) => names) });
     expect(record.unsettledProperties).toBeUndefined();
     expect(warns).toEqual([]);
+    expect(await driftOf(record, firehose(STREAM_B))).toEqual([]);
   });
 
   it('a key the provider reports settled is marked; a throwing hook marks nothing', async () => {
@@ -392,13 +383,16 @@ describe('fix round: transition, --no-wait, Cloud Control, guards (#8610)', () =
     expect(thrown.record.unsettledProperties).toBeUndefined();
   });
 
-  it('a --no-wait deploy (CDKD_NO_WAIT) marks nothing', async () => {
+  it('a --no-wait deploy (CDKD_NO_WAIT) marks nothing, and its baseline holds the sent value', async () => {
     const before = process.env['CDKD_NO_WAIT'];
     process.env['CDKD_NO_WAIT'] = 'true';
     try {
       const { record, warns } = await deploy(DROPPED_SOURCE);
       expect(record.unsettledProperties).toBeUndefined();
       expect(warns).toEqual([]);
+      expect(record.observedProperties).toEqual(firehose(STREAM_B));
+      expect(await driftOf(record, firehose(STREAM_B))).toEqual([]);
+      expect(await driftOf(record, firehose(STREAM_A))).not.toEqual([]);
     } finally {
       if (before === undefined) delete process.env['CDKD_NO_WAIT'];
       else process.env['CDKD_NO_WAIT'] = before;

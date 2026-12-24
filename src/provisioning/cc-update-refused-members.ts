@@ -243,7 +243,7 @@ function holdsValueAt(node: unknown, path: readonly string[]): boolean {
   return holdsValueAt((node as Record<string, unknown>)[segment!], rest);
 }
 
-function desiredBag(change: ResourceChange, record: ResourceState): Record<string, unknown> {
+export function desiredBag(change: ResourceChange, record: ResourceState): Record<string, unknown> {
   if (change.desiredProperties !== undefined) return change.desiredProperties;
   const bag: Record<string, unknown> = { ...(record.properties ?? {}) };
   for (const pc of change.propertyChanges ?? []) {

@@ -430,7 +430,7 @@ if [ "${PHASE2D_RC}" -eq 0 ]; then
   echo "FAIL [phase 2d]: the ApiId move deployed (exit 0); issue #5359 refuses it rather than leaving the schema on the old API" >&2
   exit 1
 fi
-if ! grep -qF 'GraphQLSchema.ApiId cannot move a schema to another API in place' <<<"${PHASE2D_PLAIN}"; then
+if ! grep -qF 'ApiId cannot be changed this way on an existing resource' <<<"${PHASE2D_PLAIN}"; then
   echo "FAIL [phase 2d]: the deploy failed, but not with the #5359 refusal" >&2
   exit 1
 fi
