@@ -720,5 +720,7 @@ the stack's region: the same stack name in another region is another record.
   `DeletionPolicy` table and the known limitations
 - [cdkd destroy](cli-destroy.md): tearing a stack down instead of
   rolling it back
+- [`cdkd diagnose`](cli-diagnose.md) (experimental): finding out why the deploy
+  failed
 - [Review Past Deploys](deployment-events.md): reading back what a failed run
   did

@@ -633,6 +633,7 @@ by it.
 
 ## Related
 
+- [`cdkd validate`](cli-validate.md): which of these refusals a deploy would hit, before you run it
 - [cdkd deploy](cli-deploy.md): concurrency flags and the wait-semantics table
 - [cdkd deploy: tuning](cli-deploy-tuning.md): timeouts, name prefixing, observed-state capture
 - [cdkd destroy](cli-destroy.md): the destroy-side data guards and `--remove-protection`
