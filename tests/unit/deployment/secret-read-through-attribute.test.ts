@@ -368,6 +368,22 @@ describe('a producer that moves', () => {
       expect(e.ops).toEqual([]);
     });
 
+    for (const repairedFirst of [true, false]) {
+      it(`sends it when an older cdkd wrote the record, repaired first ${repairedFirst}: ${title}`, async () => {
+        const e = engine(LEVELS);
+        await e.deploy(templateFor(from));
+        const sent = Object.fromEntries([...e.sent].map(([id, props]) => [id, structuredClone(props)]));
+        writeInTheClear(e, sent);
+        if (repairedFirst) await e.deploy(templateFor(from));
+        await e.deploy(templateFor(to), Object.keys(READERS).map((n) => `R${n}`)).catch(() => undefined);
+        await e.deploy(templateFor(to));
+        const p = live(e.sent.get('P')!['Value']);
+        expect(e.sent.get('Rwhole')!['Value']).toBe(p);
+        expect(e.sent.get('Rjoin')!['Value']).toBe(`x/${p}`);
+        expect(leaks({ ...e, written: [e.written.at(-1)!] }, ['QZXWVUTSRP', 'LKJHGFDSAM'], undefined)).toEqual([]);
+      });
+    }
+
     it(`sends it on the next deploy after the readers failed: ${title}`, async () => {
       const e = engine(LEVELS);
       await e.deploy(templateFor(from));
@@ -380,6 +396,47 @@ describe('a producer that moves', () => {
       expect(leaks(e, ['QZXWVUTSRP', 'LKJHGFDSAM'], undefined)).toEqual([]);
     });
   }
+});
+
+it('a reader whose old record was repaired in a failed update is sent a later move of its producer', async () => {
+  const e = engine([['P'], ['R']]);
+  const template = (piece: number, description: string) =>
+    ({
+      Resources: {
+        P: parameter(split(TOKEN, piece)),
+        R: parameter({ 'Fn::GetAtt': ['P', 'Value'] }, { Description: description as never }),
+      },
+    }) as never;
+  await e.deploy(template(0, 'a'));
+  const sent = Object.fromEntries([...e.sent].map(([id, props]) => [id, structuredClone(props)]));
+  writeInTheClear(e, sent);
+  await e.deploy(template(0, 'b'), ['R']).catch(() => undefined);
+  await e.deploy(template(1, 'a'));
+  expect(e.sent.get('R')!['Value']).toBe('LKJHGFDSAM');
+  expect(leaks({ ...e, written: [e.written.at(-1)!] }, ['QZXWVUTSRP', 'LKJHGFDSAM'], undefined)).toEqual([]);
+});
+
+it('an inlined piece an older cdkd recorded in the clear is sent again after its update failed', async () => {
+  const e = engine([['R']]);
+  const template = (piece: number) => ({ Resources: { R: parameter(split(TOKEN, piece)) } }) as never;
+  await e.deploy(template(0));
+  const sent = Object.fromEntries([...e.sent].map(([id, props]) => [id, structuredClone(props)]));
+  writeInTheClear(e, sent);
+  await e.deploy(template(1), ['R']).catch(() => undefined);
+  await e.deploy(template(1));
+  expect(e.sent.get('R')!['Value']).toBe('LKJHGFDSAM');
+});
+
+it('an old record whose failed update did not touch the piece is not marked for sending', async () => {
+  const e = engine([['R']]);
+  const template = (description: string) =>
+    ({ Resources: { R: parameter(split(TOKEN), { Description: description as never }) } }) as never;
+  await e.deploy(template('a'));
+  const sent = Object.fromEntries([...e.sent].map(([id, props]) => [id, structuredClone(props)]));
+  writeInTheClear(e, sent);
+  await e.deploy(template('b'), ['R']).catch(() => undefined);
+  expect(e.state().resources['R']!.properties['Value']).toBe('***');
+  expect(JSON.stringify(e.state().resources['R'])).not.toContain('unproven');
 });
 
 for (const [name, producer] of Object.entries(PRODUCERS)) {

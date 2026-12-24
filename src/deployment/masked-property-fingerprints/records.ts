@@ -480,6 +480,40 @@ export function withMaskedPropertyFingerprints(
   };
 }
 
+/** Matches no template text, so the next deploy sends the property. */
+const UNPROVEN_FINGERPRINT = `${FINGERPRINT_PREFIX}unproven`;
+
+/**
+ * A failed update keeps the bag AWS still holds. Masking a value it held in the clear would make
+ * the retry compare equal and leave the old value in place.
+ */
+export function withUnprovenMasks(
+  stored: ResourceState,
+  held: unknown,
+  attempted: Readonly<Record<string, unknown>> | undefined
+): ResourceState {
+  if (!isPlainObject(held) || !isPlainObject(stored.properties)) return stored;
+  const known = isPlainObject(stored.maskedPropertyFingerprints)
+    ? stored.maskedPropertyFingerprints
+    : {};
+  const unproven = Object.entries(stored.properties).filter(
+    ([key, value]) =>
+      holdsMaskLeaf(value) &&
+      !Object.hasOwn(known, key) &&
+      Object.hasOwn(held, key) &&
+      !holdsMaskLeaf(held[key]) &&
+      canonicalJson(held[key]) !== canonicalJson(attempted?.[key])
+  );
+  if (unproven.length === 0) return stored;
+  return {
+    ...stored,
+    maskedPropertyFingerprints: {
+      ...known,
+      ...Object.fromEntries(unproven.map(([key]) => [key, UNPROVEN_FINGERPRINT])),
+    },
+  };
+}
+
 export function backfillMaskedPropertyFingerprints(
   resources: Record<string, ResourceState>,
   template: CloudFormationTemplate | undefined,

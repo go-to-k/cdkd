@@ -1,8 +1,12 @@
 import type { ResourceState } from '../../../types/state.js';
 import { keyOrderFreeJson } from '../../deploy-value-equality.js';
-import { markWrittenFromDeployedTemplate } from '../../masked-property-fingerprints.js';
+import {
+  markWrittenFromDeployedTemplate,
+  maskedPropertyFingerprint,
+  withRebaselinedFingerprints,
+} from '../../masked-property-fingerprints.js';
 import { repairPhysicalNameCopyLeaves, type RecordedSecretValues } from '../../secret-redaction.js';
-import { isMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { holdsMaskLeaf, isMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { secretEchoOf } from '../../secret-redaction/consumed-references.js';
 
 function readsRepeatedSecret(source: unknown, secrets: RecordedSecretValues): boolean {
@@ -31,6 +35,7 @@ export function repairRepeatedSecretReads(args: {
   resolvedProps: Record<string, unknown>;
   desired: Record<string, unknown>;
   secrets: RecordedSecretValues;
+  inputFingerprints: Readonly<Record<string, string>> | undefined;
   repairKey: (bag: Record<string, unknown>, key: string, value: unknown) => void;
 }): ReadonlySet<string> {
   const { record, resolvedProps, desired } = args;
@@ -54,7 +59,32 @@ export function repairRepeatedSecretReads(args: {
       target[key] = storedFormOf(target[key], resolvedProps[key], desired[key]);
     }
   }
+  stampRepairedKeys(record, repaired, args.templateProps, args.inputFingerprints ?? {});
   return repaired;
+}
+
+/** The save stamps no record whose other properties are still to be sent, so stamp these here. */
+function stampRepairedKeys(
+  record: ResourceState,
+  keys: ReadonlySet<string>,
+  templateProps: Record<string, unknown>,
+  inputs: Readonly<Record<string, string>>
+): void {
+  const masked = [...keys].filter((key) => holdsMaskLeaf(record.properties[key]));
+  if (masked.length === 0) return;
+  const stamped = withRebaselinedFingerprints(
+    {
+      ...record,
+      maskedPropertyFingerprints: {
+        ...record.maskedPropertyFingerprints,
+        ...Object.fromEntries(
+          masked.map((key) => [key, maskedPropertyFingerprint(templateProps[key])])
+        ),
+      },
+    },
+    Object.fromEntries(Object.entries(inputs).filter(([key]) => masked.includes(key)))
+  );
+  Object.assign(record, stamped);
 }
 
 /** After such a repair the record equals the template, so the save may stamp its masked keys. */

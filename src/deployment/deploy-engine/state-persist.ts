@@ -25,6 +25,7 @@ import {
 import { writeOnlyKeysKeptWhenOmittedCandidates } from '../../provisioning/write-only-properties.js';
 import {
   isWrittenFromDeployedTemplate,
+  withUnprovenMasks,
   withMaskedPropertyFingerprints,
 } from '../masked-property-fingerprints.js';
 import {
@@ -213,7 +214,13 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       withConstructPath(
         withNoEchoValueMacs(
           withMaskedPropertyFingerprints(
-            noEchoScrubbed,
+            previousGeneration
+              ? withUnprovenMasks(
+                  noEchoScrubbed,
+                  record.properties,
+                  this.attemptedResolvedProps.get(logicalId)
+                )
+              : noEchoScrubbed,
             record.properties,
             templateProps,
             secrets,

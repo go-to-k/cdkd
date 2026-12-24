@@ -243,6 +243,7 @@ export async function compareWithRecord(
     resolvedProps,
     desired: desiredForSkipCheck,
     secrets: updateSecrets,
+    inputFingerprints: engine.secretsRun.perResourceInputFingerprints.get(logicalId),
     repairKey,
   });
   const literalRewrites = secretRerenderPairs(updateSecrets);

@@ -41,6 +41,7 @@ export {
   isWrittenFromDeployedTemplate,
   markWrittenFromDeployedTemplate,
   withMaskedPropertyFingerprints,
+  withUnprovenMasks,
   backfillMaskedPropertyFingerprints,
 } from './masked-property-fingerprints/records.js';
 export type {
