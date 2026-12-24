@@ -755,6 +755,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-exclusive-filled-member",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-failed-update-revert",
       "annotated": false,
       "scenarios": []
@@ -5404,6 +5409,7 @@
     "cc-ec2-dedicated-host-destroy",
     "cc-ec2-volume-iops",
     "cc-elbv2-attributes",
+    "cc-exclusive-filled-member",
     "cc-failed-update-revert",
     "cc-final-snapshot-handlers",
     "cc-glue-catalog-encryption",
