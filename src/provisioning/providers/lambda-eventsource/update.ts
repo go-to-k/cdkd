@@ -37,7 +37,11 @@ import { coerceCfnBoolean } from '../../config-shape.js';
 import { waitForMappingSettled } from './settle-wait.js';
 import { removedKmsKeyArn, type MappingReplay } from './kms-restore.js';
 import { removedSourceAccessConfigurations } from './source-access-restore.js';
-import { consumptionModeCheck, liveConsumptionModeDiffers } from './consumption-mode.js';
+import {
+  consumptionModeCheck,
+  liveConsumptionModeDiffers,
+  removesKafkaConsumerGroup,
+} from './consumption-mode.js';
 
 export async function update(
   this: LambdaEventSourceMappingProvider,
@@ -58,8 +62,8 @@ export async function update(
     DBPROXY_TAGS_WHAT,
     DBPROXY_TAG_OPTIONS
   );
-  // UpdateEventSourceMapping takes no Queues / Topics, and CloudFormation refuses a change rather
-  // than replacing the mapping.
+  // UpdateEventSourceMapping takes no Queues / Topics, and CloudFormation refuses a changed Topics
+  // value rather than replacing the mapping.
   // cfn-verdict: lambda-esm-queues-topics-change (dated in scripts/cfn-verdicts.ts, #8006)
   const restoring = context?.replayingState === true || context?.desiredFromAwsReadback === true;
   const refuseChange = (reason: string): void => {
@@ -67,7 +71,7 @@ export async function update(
       throw new ResourceUpdateNotSupportedError(
         resourceType,
         logicalId,
-        `${reason}; deploy with --replace to delete and recreate the mapping`
+        `${reason}; deploy with --replace to delete and recreate the mapping. A mapping that UpdateReplacePolicy: Retain keeps can block the new one`
       );
     }
     log.warn(
@@ -76,9 +80,12 @@ export async function update(
   };
   for (const key of ['Queues', 'Topics'] as const) {
     if (JSON.stringify(properties[key]) === JSON.stringify(previousProperties[key])) continue;
+    const cloudFormationRefuses =
+      key === 'Topics' && properties[key] != null && previousProperties[key] != null;
     refuseChange(
       `${key} cannot be changed on an existing event source mapping ` +
-        `(UpdateEventSourceMapping does not take it, and CloudFormation refuses the change too)`
+        `(UpdateEventSourceMapping does not take it` +
+        `${cloudFormationRefuses ? ', and CloudFormation refuses the change too' : ''})`
     );
   }
   const consumptionModeRefusal =
@@ -88,7 +95,7 @@ export async function update(
   if (modeCheck.kind === 'refuse') refuseChange(consumptionModeRefusal);
   if (modeCheck.kind === 'kept')
     log.warn(
-      safeMsg`${logicalId} (${resourceType}): SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} ${restoring ? 'is absent from the configuration being restored' : 'was removed from the template'}; the mapping keeps ${String(modeCheck.mode)}, as CloudFormation keeps it. Declare the mode, or deploy with --replace to recreate the mapping in the default mode.`
+      safeMsg`${logicalId} (${resourceType}): SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} ${restoring ? 'is absent from the configuration being restored' : 'was removed from the template'}; the mapping keeps ${String(modeCheck.mode)}, as CloudFormation keeps it. Declare the mode to keep it. To move to the default mode, remove the mapping from the template, deploy, then add it back; if its DeletionPolicy is Retain, first deploy without that policy, or the old mapping stays and can block the new one.`
     );
   // CloudFormation fails the removal of a block naming ConsumerGroupId (its re-create gets 409),
   // so refuse it too.
@@ -97,14 +104,7 @@ export async function update(
     'SelfManagedKafkaEventSourceConfig',
     'AmazonManagedKafkaEventSourceConfig',
   ] as const) {
-    const had = previousProperties[key];
-    if (
-      properties[key] === undefined &&
-      typeof had === 'object' &&
-      had !== null &&
-      !Array.isArray(had) &&
-      (had as Record<string, unknown>)['ConsumerGroupId'] !== undefined
-    ) {
+    if (removesKafkaConsumerGroup(properties[key], previousProperties[key])) {
       refuseChange(
         `${key} (with its ConsumerGroupId) cannot be removed from an existing event source ` +
           `mapping (CloudFormation re-creates the mapping for it, and the re-create is refused ` +

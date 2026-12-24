@@ -545,6 +545,24 @@ export function privateDnsNameOptionsRefusal(
   );
 }
 
+/** The block stays, and the HostnameType it loses is not the `ip-name` AWS resets to. */
+export function dropsResourceNameHostname(
+  after: unknown,
+  before: unknown,
+  resourceType: string
+): boolean {
+  if (after == null || before == null) return false;
+  if ([after, before].some((v) => privateDnsNameOptionsRefusal(v, resourceType) !== undefined)) {
+    return false;
+  }
+  const had = privateDnsNameOptionsRequest(before)?.HostnameType;
+  return (
+    privateDnsNameOptionsRequest(after)?.HostnameType === undefined &&
+    had !== undefined &&
+    had !== 'ip-name'
+  );
+}
+
 export function privateDnsNameOptionsRequest(
   value: unknown
 ): PrivateDnsNameOptionsRequest | undefined {

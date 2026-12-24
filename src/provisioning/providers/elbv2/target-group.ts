@@ -274,6 +274,28 @@ export async function createTargetGroup(
   }
 }
 
+/**
+ * TargetControlPort has no modify API (schema omits createOnly), so replace. An absent QuicCid flag
+ * means false, except on a readback.
+ */
+export function immutableTargetGroupChange(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  fromReadback: boolean
+): string | undefined {
+  const differs = (key: string, read: (value: unknown) => unknown): boolean =>
+    JSON.stringify(read(properties[key])) !== JSON.stringify(read(previousProperties[key]));
+  if (differs('IpAddressType', (v) => v)) return 'IpAddressType';
+  const port = (v: unknown): number | undefined => (v === undefined ? undefined : Number(v));
+  if (port(properties['TargetControlPort']) !== port(previousProperties['TargetControlPort'])) {
+    return 'TargetControlPort';
+  }
+  const quic = 'QuicCidEncryptionEnabled';
+  const flag = (v: unknown): unknown => (v === undefined ? false : (coerceCfnBoolean(v) ?? v));
+  if (!(fromReadback && properties[quic] === undefined) && differs(quic, flag)) return quic;
+  return undefined;
+}
+
 export async function updateTargetGroup(
   this: ELBv2Provider,
   logicalId: string,
@@ -292,35 +314,13 @@ export async function updateTargetGroup(
   this.logger.debug(`Updating TargetGroup ${logicalId}: ${maskSecrets(physicalId)}`);
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
-  // TargetControlPort has no modify API (schema omits createOnly), so replace. An absent QuicCid
-  // flag means false, except on a readback.
-  const immutableChanged = (key: string, coerce: boolean | 'boolean'): boolean => {
-    const next = properties[key];
-    const prev = previousProperties[key];
-    if (coerce === 'boolean') {
-      if (fromReadback && next === undefined) return false;
-      const read = (v: unknown): unknown => (v === undefined ? false : (coerceCfnBoolean(v) ?? v));
-      return JSON.stringify(read(next)) !== JSON.stringify(read(prev));
-    }
-    if (coerce) {
-      const nextNum = next !== undefined ? Number(next) : undefined;
-      const prevNum = prev !== undefined ? Number(prev) : undefined;
-      return nextNum !== prevNum;
-    }
-    return JSON.stringify(next) !== JSON.stringify(prev);
-  };
-  for (const [immutableKey, coerce] of [
-    ['IpAddressType', false],
-    ['TargetControlPort', true],
-    ['QuicCidEncryptionEnabled', 'boolean'],
-  ] as Array<[string, boolean | 'boolean']>) {
-    if (immutableChanged(immutableKey, coerce)) {
-      throw new ResourceUpdateNotSupportedError(
-        resourceType,
-        logicalId,
-        `ELBv2 TargetGroup ${immutableKey} is immutable on AWS — no Modify* API accepts it; it is fixed at creation. Re-deploy with ${deployReplaceCommand()}, or destroy + redeploy the stack.`
-      );
-    }
+  const immutableKey = immutableTargetGroupChange(properties, previousProperties, fromReadback);
+  if (immutableKey !== undefined) {
+    throw new ResourceUpdateNotSupportedError(
+      resourceType,
+      logicalId,
+      `ELBv2 TargetGroup ${immutableKey} is immutable on AWS — no Modify* API accepts it; it is fixed at creation. Re-deploy with ${deployReplaceCommand()}, or destroy + redeploy the stack.`
+    );
   }
 
   const { newTargets, oldTargets } = await this.readUpdateTargets(

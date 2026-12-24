@@ -52,7 +52,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/deploy-engine/update-replace/recreate.ts': 3,
   'src/deployment/kept-in-history.ts': 1,
   'src/deployment/recreate-target-readers.ts': 1,
-  'src/deployment/refused-in-place-updates.ts': 1,
+  'src/deployment/refused-in-place-updates.ts': 2,
   'src/deployment/replace-resource-targets.ts': 1,
   'src/deployment/rollback-executor/journaled-orphans/success-rule.ts': 1,
   'src/deployment/rollback-executor/messages.ts': 2,

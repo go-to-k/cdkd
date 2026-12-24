@@ -39,6 +39,7 @@ import {
   type InstanceMemberPlan,
   STOPPABLE_INSTANCE_STATES,
   STOPPED_AFTER_START_READS,
+  dropsResourceNameHostname,
   instanceStopMembers,
   instanceStoppedAfterStart,
   instancesLeftStoppedByCdkd,
@@ -137,7 +138,10 @@ export function planPrivateDnsNameOptions(
   ] as const) {
     if (removedMembers.includes(member) && had[member] !== false) request[member] = false;
   }
-  if (removedMembers.includes('HostnameType') && had.HostnameType !== 'ip-name') {
+  if (
+    removedMembers.includes('HostnameType') &&
+    dropsResourceNameHostname(after, previousProperties[KEY], resourceType)
+  ) {
     // cfn-verdict: ec2-instance-private-dns-removal (dated in scripts/cfn-verdicts.ts, #8006)
     if (!replaying) {
       throw refusedBeforeApplying(

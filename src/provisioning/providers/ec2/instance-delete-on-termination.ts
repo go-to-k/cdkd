@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { coerceCfnBoolean } from '../../config-shape.js';
-import { scalarsAsStrings } from '../../../analyzer/replacement-rules/predicates.js';
+import {
+  blockDeviceMappingsDifferOnlyInDeleteOnTermination,
+  scalarsAsStrings,
+} from '../../../analyzer/replacement-rules/predicates.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -203,6 +206,24 @@ export function armingUnprovenBecause(
   return undefined;
 }
 
+const dropsFlag = (mapping: unknown, recorded: unknown): boolean => {
+  const ebs = ebsOf(mapping);
+  return (
+    isBag(mapping) &&
+    typeof mapping['DeviceName'] === 'string' &&
+    ebs !== undefined &&
+    !declares(ebs) &&
+    declares(ebsOf(recorded))
+  );
+};
+
+/** Judge only lists the instance update plans in place, or a replaced device reads as a removal. */
+export function dropsDeleteOnTermination(after: unknown, before: unknown): boolean {
+  if (!blockDeviceMappingsDifferOnlyInDeleteOnTermination(before, after)) return false;
+  const recorded = pairBlockDeviceMappings(after as unknown[], before as unknown[]);
+  return (after as unknown[]).some((mapping, i) => dropsFlag(mapping, recorded[i]));
+}
+
 // cfn-verdict: ec2-instance-delete-on-termination-removal (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * Never send an absent DeleteOnTermination as a default. CloudFormation fails removal of a
@@ -241,7 +262,7 @@ export function planDeleteOnTerminationFlips(
         return;
       }
     } else {
-      if (!declares(recordedEbs) || context?.desiredFromAwsReadback === true) return;
+      if (!dropsFlag(mapping, recorded[i]) || context?.desiredFromAwsReadback === true) return;
       if (context?.replayingState !== true) {
         removed.push(deviceName);
         return;
