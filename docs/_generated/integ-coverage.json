@@ -5243,6 +5243,7 @@
         "replacement-rename-onto-holder",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
         "sagemaker-domain-vpc",
@@ -5722,6 +5723,9 @@
         ],
         "rollback-failure-injection": [
           "l2"
+        ],
+        "rollback-leftover-settings": [
+          "l1"
         ],
         "rollback-minted-id-survivor": [
           "l2"
@@ -13013,6 +13017,7 @@
         "redshift-cluster-getatt",
         "removal-delete-failure-kept",
         "rollback-command",
+        "rollback-leftover-settings",
         "rollback-observed-baseline-refresh",
         "rollback-replay-effective-props",
         "s3-analytics-inventory",
@@ -13286,6 +13291,9 @@
         ],
         "rollback-command": [
           "l2"
+        ],
+        "rollback-leftover-settings": [
+          "l1"
         ],
         "rollback-observed-baseline-refresh": [
           "l2"
@@ -13695,6 +13703,7 @@
         "retain-orphan-redeploy",
         "role-arn-default-region",
         "rollback-inplace-revert-order",
+        "rollback-leftover-settings",
         "rollback-stacked-renames",
         "s3-lifecycle",
         "scheduled-task",
@@ -13938,6 +13947,9 @@
         ],
         "rollback-inplace-revert-order": [
           "l2"
+        ],
+        "rollback-leftover-settings": [
+          "l1"
         ],
         "rollback-stacked-renames": [
           "l1"
@@ -15795,6 +15807,7 @@
         "remote-nested-stack-refusal",
         "replacement-immutable-name",
         "resource-policy-fresh-principal",
+        "rollback-leftover-settings",
         "rollback-recreated-connection-readers",
         "rollback-regenerated-secret",
         "schema-v17-to-v18-migration",
@@ -15936,6 +15949,9 @@
         ],
         "resource-policy-fresh-principal": [
           "l2"
+        ],
+        "rollback-leftover-settings": [
+          "l1"
         ],
         "rollback-recreated-connection-readers": [
           "l2"

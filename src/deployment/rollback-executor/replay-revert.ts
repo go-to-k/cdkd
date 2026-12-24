@@ -71,6 +71,12 @@ import {
   readOnlyProofReadback,
   refuseKeptPlaintextSecrets,
 } from './replay-cc-removal-keep.js';
+import {
+  earlierValuesOfRefusedRemovals,
+  sendEarlierOrKeep,
+  withoutValues,
+  withValues,
+} from './replay-earlier-values.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from './replaced-survivor.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
@@ -441,18 +447,28 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   const kept: string[] = [];
   const readbackKept: string[] = [];
   const viaCloudControl = revertVia !== 'sdk';
-  const classified = classifyRevert({
+  const earlier = await earlierValuesOfRefusedRemovals({
+    provider,
+    logicalId: op.logicalId,
     resourceType: op.resourceType,
     restored: previousState,
     current,
+    removedFrom: current.properties,
+    revertVia,
+  });
+  const target = withValues(previousState, earlier);
+  const classified = classifyRevert({
+    resourceType: op.resourceType,
+    restored: target,
+    current,
     viaCloudControl,
   });
-  const restored = keepRecordedCcRemovals({
+  const sending = keepRecordedCcRemovals({
     held: kept,
     readbackHeld: readbackKept,
     logicalId: op.logicalId,
     resourceType: op.resourceType,
-    restored: previousState,
+    restored: target,
     current,
     warn: (message) => keptWarnings.push(message),
     viaCloudControl,
@@ -461,11 +477,12 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       provider,
       op,
       current.physicalId,
-      previousState,
+      target,
       classified.readOnlyCandidates,
       mask
     ),
   });
+  let restored = withoutValues(sending, earlier);
   const converge = withForwardRemovals(
     unsettledContextOf(current, restored),
     restored,
@@ -474,14 +491,14 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   );
   const noEcho = await substituteMarkedNoEchoLeaves({
     desired: await resolveReplayProps(
-      restored.properties,
+      sending.properties,
       resolver,
       secrets,
       ctx,
       op.logicalId,
-      restored
+      sending
     ),
-    baseline: restored,
+    baseline: sending,
     live: current,
     logicalId: op.logicalId,
     ctx,
@@ -490,8 +507,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     stateResources,
     stackName,
   });
-  const desiredProps = noEcho.desired;
-  refuseMaskedReplayBaseline(desiredProps, op.logicalId, noEcho.inert);
+  const resolvedProps = noEcho.desired;
+  refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert);
   const currentProps = noEcho.onPreviousSide(
     await resolveReplayProps(current.properties, resolver, secrets, ctx, op.logicalId, current)
   );
@@ -500,13 +517,13 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   recordNestedStackParameterExpressions(
     secrets,
     op.resourceType,
-    desiredProps,
+    resolvedProps,
     restored.properties,
     'state-derived'
   );
   opMasker.addNamed({
     resourceType: op.resourceType,
-    properties: desiredProps,
+    properties: resolvedProps,
     logicalId: op.logicalId,
     physicalIds: [restored.physicalId],
   });
@@ -516,11 +533,14 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     logicalId: op.logicalId,
     physicalIds: [current.physicalId],
   });
-  refuseKeptPlaintextSecrets(desiredProps, readbackKept, mask, op.logicalId);
+  refuseKeptPlaintextSecrets(resolvedProps, readbackKept, mask, op.logicalId);
   logger.info(
     `  Rollback: Restoring ${safe(op.logicalId)} (${safe(op.resourceType)}) to previous state`
   );
   for (const message of keptWarnings) logger.warn(mask(message));
+  const warnKept = (message: string): void => {
+    if (!keptWarnings.includes(message)) logger.warn(mask(message));
+  };
   const revertClaimed = inlinePolicyWriters.claimedFor(
     op.resourceType,
     op.logicalId,
@@ -531,7 +551,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   const inOriginalPrefix = replayPrefixScope(
     {
       resourceType: op.resourceType,
-      properties: desiredProps,
+      properties: resolvedProps,
       logicalId: op.logicalId,
       physicalId: current.physicalId,
       via: revertVia,
@@ -548,52 +568,66 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       ? await ccIdentifierFromSdkRecord(current)
       : current.physicalId;
   const owed = owedMarks();
-  const revertResult = await inOriginalPrefix(() =>
-    updateWithRollbackRetry(
-      provider,
-      [
+  const sendRevert = (desired: Record<string, unknown>) =>
+    inOriginalPrefix(() =>
+      updateWithRollbackRetry(
+        provider,
+        [
+          op.logicalId,
+          revertAddressedId,
+          op.resourceType,
+          desired,
+          // Previous side is deliberately unguarded: a malformed one only under-supplies keys, and
+          // guarding would refuse viable rollbacks.
+          currentProps ?? {},
+          // Never set `desiredFromAwsReadback`: this bag is a recorded template, and the flag would
+          // delete live configuration.
+          {
+            maskSecrets: createSecretMasker(secrets),
+            maskStackSecretNames: replayStackMask(s),
+            expectedRegion: ctx.region,
+            replayingState: true,
+            markAttempted: owed.markAttempted,
+            restoredObservedProperties: restored.observedProperties,
+            ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
+            recordedAttributes: current.attributes,
+            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+            ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
+            // What either record names unsettled is converged against AWS, since the record built
+            // below clears it.
+            ...converge,
+            unsettledRecordedValues: recordedUnsettledValues(current.properties, converge.unsettledProperties, current.awsReadRecordedKeys), // prettier-ignore
+            unsettledForwardValues: op.forwardUnsettledValues,
+            typedPayloadLeaves: restored.typedPayloadLeaves,
+            previousTypedPayloadLeaves: current.typedPayloadLeaves,
+            recordedCustomResourceStackId: current.customResourceStackId,
+            ...revertUpdatePolicyContext(op.updatePolicy),
+          },
+        ],
         op.logicalId,
-        revertAddressedId,
-        op.resourceType,
-        desiredProps ?? {},
-        // Previous side is deliberately unguarded: a malformed one only under-supplies keys, and
-        // guarding would refuse viable rollbacks.
-        currentProps ?? {},
-        // Never set `desiredFromAwsReadback`: this bag is a recorded template, and the flag would
-        // delete live configuration.
-        {
-          maskSecrets: createSecretMasker(secrets),
-          maskStackSecretNames: replayStackMask(s),
-          expectedRegion: ctx.region,
-          replayingState: true,
-          markAttempted: owed.markAttempted,
-          restoredObservedProperties: restored.observedProperties,
-          ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
-          recordedAttributes: current.attributes,
-          recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-          ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
-          // What either record names unsettled is converged against AWS, since the record built
-          // below clears it.
-          ...converge,
-          unsettledRecordedValues: recordedUnsettledValues(current.properties, converge.unsettledProperties, current.awsReadRecordedKeys), // prettier-ignore
-          unsettledForwardValues: op.forwardUnsettledValues,
-          typedPayloadLeaves: restored.typedPayloadLeaves,
-          previousTypedPayloadLeaves: current.typedPayloadLeaves,
-          recordedCustomResourceStackId: current.customResourceStackId,
-          ...revertUpdatePolicyContext(op.updatePolicy),
-        },
-      ],
-      op.logicalId,
-      logger,
-      isInterrupted,
-      secrets,
-      mask,
-      ctx.logOnlyNeedlesFor?.(op.logicalId)
-    )
-  ).catch((error: unknown) => {
+        logger,
+        isInterrupted,
+        secrets,
+        mask,
+        ctx.logOnlyNeedlesFor?.(op.logicalId)
+      )
+    );
+  const reverted = await sendEarlierOrKeep({
+    ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },
+    ...{ desired: resolvedProps, record: restored },
+    ...{ isInterrupted, mask, logger },
+    send: sendRevert,
+    keep: (record) =>
+      keepRecordedCcRemovals({
+        ...{ logicalId: op.logicalId, resourceType: op.resourceType, restored: record, current },
+        ...{ held: kept, viaCloudControl, warn: warnKept },
+      }),
+  }).catch((error: unknown) => {
     stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);
     throw error;
   });
+  const { result: revertResult, desired: desiredProps } = reverted;
+  restored = reverted.record;
   // `NoEcho` returned attributes must become needles BEFORE the redaction below, or they persist
   // in the clear.
   if (revertResult) recordNoEchoAttributeValues(revertResult, secrets, desiredProps);
@@ -613,8 +647,10 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       await withRefreshedObservedBaseline(revertedRecord, {
         provider,
         routedTo: revertVia,
+        providerRegistry: ctx.providerRegistry,
         op,
-        desiredProps,
+        desiredProps: reverted.template,
+        sentBeside: reverted.beside,
         restored: restoreBase,
         stateResources,
         secrets,
@@ -661,8 +697,11 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       physicalId: stateResources[op.logicalId]!.physicalId,
       resourceType: op.resourceType,
       recordedProperties: current.properties ?? {},
-      names: namesToConfirm(converge.unsettledProperties, revertResult),
-      desired: desiredProps ?? {},
+      names: namesToConfirm(
+        new Set([...(converge.unsettledProperties ?? []), ...reverted.unproven]),
+        revertResult
+      ),
+      desired: desiredProps,
       ...(converge.unsettledItems !== undefined && {
         attemptedItems: itemsNotReported(converge.unsettledItems, revertResult),
       }),
