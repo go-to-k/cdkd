@@ -52,9 +52,8 @@ function declaredBodyKey(properties: Bag): 'DefinitionString' | 'Definition' | u
 
 function isRenderedElsewhere(properties: Bag): boolean {
   return (
-    declaredBodyKey(properties) !== undefined &&
-    (properties['DefinitionString'] !== undefined ||
-      properties['DefinitionSubstitutions'] !== undefined)
+    properties['DefinitionString'] !== undefined ||
+    properties['DefinitionSubstitutions'] !== undefined
   );
 }
 
@@ -233,7 +232,10 @@ function markedDefinitionOf(
   evidence: DefinitionEvidence
 ): MarkedDefinition | 'unplaced' | undefined {
   const key = declaredBodyKey(properties);
-  if (key === undefined) return undefined;
+  if (key === undefined) {
+    const filled = JSON.stringify(properties['DefinitionSubstitutions']) ?? '';
+    return holdsSecret(filled, evidence.isSecretReference) ? 'unplaced' : undefined;
+  }
   const { isSecretReference, sent, source, secretTexts = [] } = evidence;
   const declared = properties[key];
   let body: string;
@@ -356,6 +358,31 @@ function placed(
   return { value: out, sure };
 }
 
+/** What was sent for each substitution the record does not spell as sent. */
+function sentSecretsOf(properties: Bag, sent: Bag | undefined): string[] {
+  const recorded = properties['DefinitionSubstitutions'];
+  const raw = sent?.['DefinitionSubstitutions'];
+  if (!isPlainObject(raw)) return [];
+  return Object.entries(raw)
+    .filter(([name, value]) => !isPlainObject(recorded) || recorded[name] !== value)
+    .map(([, value]) => String(value))
+    .filter((value) => value !== '');
+}
+
+function maskLeavesHolding(value: unknown, texts: readonly string[]): unknown {
+  const holds = (text: string): boolean => texts.some((secret) => text.includes(secret));
+  if (typeof value === 'string') return holds(value) ? SECRET_MASK : value;
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return texts.includes(String(value)) ? SECRET_MASK : value;
+  }
+  if (Array.isArray(value)) return value.map((item) => maskLeavesHolding(item, texts));
+  if (!isPlainObject(value) || !hasPlainPrototype(value)) return value;
+  if (Object.keys(value).some(holds)) return SECRET_MASK;
+  const out = Object.create(null) as Bag;
+  for (const [key, child] of Object.entries(value)) out[key] = maskLeavesHolding(child, texts);
+  return out;
+}
+
 /** Masks, or spells as the record does, each secret of a definition the service rendered. */
 export function maskRenderedDefinition(
   bag: Bag,
@@ -374,9 +401,13 @@ export function maskRenderedDefinition(
     const held = bag[key];
     let next: unknown = SECRET_MASK;
     if (marked === 'unplaced') {
-      // A mask or a reference in it shows that an earlier pass knew the places.
-      const text = JSON.stringify(held);
-      if (mentionsMask(text) || mentionsDynamicReference(text)) next = held;
+      const searched =
+        declaredBodyKey(properties) === undefined
+          ? maskLeavesHolding(held, sentSecretsOf(properties, evidence.sent))
+          : held;
+      // A mask or a reference in it shows that this pass or an earlier one knew the places.
+      const text = JSON.stringify(searched);
+      if (mentionsMask(text) || mentionsDynamicReference(text)) next = searched;
     } else {
       const body = typeof held === 'string' ? marked.text : marked.parsed;
       const leaf = (text: string, value: unknown): Placed =>
@@ -396,8 +427,8 @@ export function renderedDefinitionSecretPaths(
   properties: Bag,
   secretPaths: ReadonlySet<string>
 ): string[] {
+  if (!isRenderedElsewhere(properties)) return [];
   const key = declaredBodyKey(properties);
-  if (key === undefined || !isRenderedElsewhere(properties)) return [];
   const substitutions = properties['DefinitionSubstitutions'];
   const holdsPath = (path: string): boolean =>
     [...secretPaths].some((secret) => secret === path || secret.startsWith(`${path}.`));
@@ -408,6 +439,7 @@ export function renderedDefinitionSecretPaths(
       )
     : [];
   const allNames = isMaskLeaf(substitutions);
+  if (key === undefined) return allNames || secretNames.length > 0 ? ['Definition'] : [];
   const bodyIsSecret = holdsPath(key);
   if (secretNames.length === 0 && !allNames) {
     // Of a body masked whole, the baseline holds the mask at each place already.

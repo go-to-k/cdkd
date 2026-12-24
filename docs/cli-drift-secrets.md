@@ -48,6 +48,12 @@ version and the deployed resource still carries the previous one. An edit
 someone made by hand looks the same, and cdkd cannot tell the two apart, so it
 prints neither value.
 
+A state machine or Bedrock flow declared by `DefinitionString` is read back as
+`Definition`, with its placeholders filled. cdkd finds each secret at its place
+there: the report hides the text that holds one and still shows an edit of the
+rest. A definition that `Fn::Join` builds over a value cdkd holds only as the
+mask can be hidden whole.
+
 ### What each result means
 
 | AWS holds at the property | Reported as |

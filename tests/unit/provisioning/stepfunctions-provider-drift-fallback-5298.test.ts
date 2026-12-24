@@ -166,13 +166,19 @@ describe('StepFunctionsProvider.getDriftSecretPathAliases (issue #5332)', () => 
   });
 
   it('falls back to the whole Definition when the body cannot be walked', () => {
-    // Not JSON until substituted (a bare numeric placeholder), and the S3 form.
+    expect(
+      aliases(
+        { DefinitionString: '{"TimeoutSeconds":${Tok}', DefinitionSubstitutions: { Tok: 'E' } },
+        ['DefinitionSubstitutions.Tok']
+      )
+    ).toEqual(['Definition']);
+    // A placeholder outside quotes still has a place of its own.
     expect(
       aliases(
         { DefinitionString: '{"TimeoutSeconds":${Tok}}', DefinitionSubstitutions: { Tok: 'E' } },
         ['DefinitionSubstitutions.Tok']
       )
-    ).toEqual(['Definition']);
+    ).toEqual(['Definition.TimeoutSeconds']);
     expect(
       aliases(
         { DefinitionS3Location: { Bucket: 'b', Key: 'k' }, DefinitionSubstitutions: { Tok: 'E' } },

@@ -5,7 +5,7 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 const log = vi.hoisted(() => ({ lines: [] as string[] }));
 const VALUES = vi.hoisted(
   () =>
-    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531' }) as Record<string, string>
+    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531', shortpiece: 'someuser-w6V' }) as Record<string, string>
 );
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -167,12 +167,15 @@ const KINDS: Record<string, Kind> = {
   },
   'NoEcho parameter': { value: { Ref: 'Pw' }, secret: 'noechopw-4242' },
   'short NoEcho parameter': { value: { Ref: 'Pin' }, secret: 'k9X' },
+  'short piece': { value: piece(ref('shortpiece')), secret: 'w6V', rotates: 'shortpiece' },
+  'short piece of a NoEcho parameter': { value: piece({ Ref: 'Pp' }), secret: 'j5U' },
   'piece of a NoEcho parameter': { value: piece({ Ref: 'Pw' }), secret: '4242' },
 };
 const EXTRA = {
   Parameters: {
     Pw: { Type: 'String', NoEcho: true, Default: 'noechopw-4242' },
     Pin: { Type: 'String', NoEcho: true, Default: 'k9X' },
+    Pp: { Type: 'String', NoEcho: true, Default: 'someuser-j5U' },
   },
 };
 
@@ -332,12 +335,14 @@ describe('a secret in a definition the service reads back rendered', () => {
 
   it.each(ROWS)('%s, %s: a deploy saves no secret and drift prints none', async (...row) => {
     const [, , shape, kind] = row;
+    log.lines.length = 0;
     const h = await movedReadbackHarness(shape.route);
     await h.deploy(shape.declare(kind.value), { extra: EXTRA });
     expect(shows(h.live, kind.secret)).toBe(shape !== SHAPES['flow, object and substitutions']);
     // The second deploy journals the record of the first.
     await h.deploy(shape.declare(kind.value), { extra: { ...EXTRA, Description: 'd' }, other: 'two' });
 
+    expect(log.lines.filter((line) => shows(line, kind.secret))).toEqual([]);
     expect(shows(h.states.get(STACK), kind.secret)).toBe(false);
     expect(shows(h.journal, kind.secret)).toBe(false);
     expect(h.states.get(STACK)!.resources['R']!.observedProperties).toBeDefined();

@@ -74,6 +74,34 @@ describe('maskRenderedDefinition', () => {
     expect(mask({ DefinitionX: 1 }, { Definition: `{"a":"${REF}"}` })).toEqual({ DefinitionX: 1 });
   });
 
+  it('searches a body kept elsewhere for each value that filled it', () => {
+    const recorded = {
+      DefinitionS3Location: { Bucket: 'b', Key: 'k' },
+      DefinitionSubstitutions: { T: '***', U: 'public' },
+    };
+    const sent = { ...recorded, DefinitionSubstitutions: { T: 'q7Z', U: 'public' } };
+    const held = { a: 'x-q7Z-y', b: 'public', c: ['q7Z'] };
+    expect(mask(held, recorded, { sent })).toEqual({ a: '***', b: 'public', c: ['***'] });
+    expect(mask({ q7Z: 1 }, recorded, { sent })).toBe('***');
+    expect(mask(held, recorded)).toBe('***');
+    expect(mask({ a: '***', b: 'c' }, recorded)).toEqual({ a: '***', b: 'c' });
+    expect(mask(held, { ...recorded, DefinitionSubstitutions: { U: 'public' } })).toEqual(held);
+  });
+
+  it('places a secret beside the empty lists a flow adds', () => {
+    const node = { Name: 'In', Type: 'Input' };
+    const prompt = { Name: 'Pr', Text: 'x ${T}' };
+    expect(
+      mask(
+        { Nodes: [{ ...node, Inputs: [] }, { Name: 'Pr', Text: 'x q7Z' }] },
+        {
+          DefinitionString: JSON.stringify({ Nodes: [node, prompt] }),
+          DefinitionSubstitutions: { T: '***' },
+        }
+      )
+    ).toEqual({ Nodes: [{ ...node, Inputs: [] }, { Name: 'Pr', Text: '***' }] });
+  });
+
   describe('of a body recorded as the mask', () => {
     const recorded = { DefinitionString: '***' };
     const sent = { DefinitionString: '{"Step1":"1","pin":"1"}' };
