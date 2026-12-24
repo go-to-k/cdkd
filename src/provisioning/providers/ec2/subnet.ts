@@ -81,6 +81,20 @@ const subnetPreparedRefusal = (
       ? subnetPrivateDnsOptionsRefusal(bag[key])
       : configBooleanRefusal(bag, key, 'Subnet');
 
+/**
+ * The schema does not mark Ipv6CidrBlock create-only, but EC2 cannot swap it on an IPv6-native
+ * subnet.
+ */
+export function swapsIpv6NativeBlock(
+  desired: Record<string, unknown>,
+  previous: Record<string, unknown>
+): boolean {
+  const native = [desired, previous].some((bag) => coerceCfnBoolean(bag['Ipv6Native']) === true);
+  const block = ({ Ipv6CidrBlock: v }: Record<string, unknown>): unknown =>
+    typeof v === 'string' ? (canonicalizeIpv6Cidr(v) ?? v) : v;
+  return native && block(desired) !== block(previous);
+}
+
 export function refuseSubnetProperties(
   this: EC2Provider,
   logicalId: string,
@@ -496,15 +510,9 @@ async function updateSubnetInPlace(
         'destroy + redeploy the Subnet (and the resources that depend on it). Ipv6Native is immutable in AWS'
       );
     }
-    // The schema does not mark Ipv6CidrBlock create-only, but EC2 cannot swap it on an IPv6-native
-    // subnet.
-    const canonicalBlock = (v: unknown): unknown =>
-      typeof v === 'string' ? (canonicalizeIpv6Cidr(v) ?? v) : v;
     if (
-      (nextNative === true || prevNative === true) &&
       prepared['Ipv6CidrBlock'] === properties['Ipv6CidrBlock'] &&
-      canonicalBlock(prepared['Ipv6CidrBlock']) !==
-        canonicalBlock(previousProperties['Ipv6CidrBlock'])
+      swapsIpv6NativeBlock(prepared, previousProperties)
     ) {
       if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
         throw new ResourceUpdateNotSupportedError(

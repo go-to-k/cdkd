@@ -27,10 +27,48 @@ export function detectVariantConfigKey(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>
 ): string | undefined {
-  for (const key of Object.values(VARIANT_CONFIG_KEY)) {
-    if (properties[key] !== undefined || previousProperties[key] !== undefined) return key;
-  }
-  return undefined;
+  return variantConfigKeyOf(properties, previousProperties);
+}
+
+export function variantConfigKeyOf(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>
+): string | undefined {
+  return Object.values(VARIANT_CONFIG_KEY).find(
+    (key) => properties[key] !== undefined || previousProperties[key] !== undefined
+  );
+}
+
+function sameVariantMember(configKey: string, key: string, next: unknown, prev: unknown): boolean {
+  return (
+    JSON.stringify(next) === JSON.stringify(prev) ||
+    (configKey === 'OpenZFSConfiguration' &&
+      key === 'RootVolumeConfiguration' &&
+      sameRootVolumeConfiguration(next, prev))
+  );
+}
+
+/** OpenZFS `Options` is a DeleteFileSystem option: there is nothing on AWS to update. */
+const isDeleteOption = (configKey: string, key: string): boolean =>
+  configKey === 'OpenZFSConfiguration' && key === 'Options';
+
+const isWindowsAliases = (configKey: string, key: string): boolean =>
+  configKey === 'WindowsConfiguration' && key === 'Aliases';
+
+const updatesInPlace = (configKey: string, key: string): boolean =>
+  isDeleteOption(configKey, key) ||
+  isWindowsAliases(configKey, key) ||
+  VARIANT_MUTABLE_SUBPROPS[configKey]?.has(key) === true;
+
+export function immutableVariantChange(
+  configKey: string,
+  next: Record<string, unknown>,
+  prev: Record<string, unknown>
+): string | undefined {
+  return [...new Set([...Object.keys(next), ...Object.keys(prev)])].find(
+    (key) =>
+      !updatesInPlace(configKey, key) && !sameVariantMember(configKey, key, next[key], prev[key])
+  );
 }
 
 export function computeVariantConfigDiff(
@@ -46,7 +84,6 @@ export function computeVariantConfigDiff(
   leftInPlace: string[];
   aliases: { add: string[]; remove: string[] };
 } {
-  const mutable = VARIANT_MUTABLE_SUBPROPS[configKey] ?? new Set<string>();
   const keys = new Set([...Object.keys(next), ...Object.keys(prev)]);
   const diff: Record<string, unknown> = {};
   const leftInPlace: string[] = [];
@@ -55,21 +92,13 @@ export function computeVariantConfigDiff(
   for (const key of keys) {
     const nextVal = next[key];
     const prevVal = prev[key];
-    if (JSON.stringify(nextVal) === JSON.stringify(prevVal)) continue;
-    if (
-      configKey === 'OpenZFSConfiguration' &&
-      key === 'RootVolumeConfiguration' &&
-      sameRootVolumeConfiguration(nextVal, prevVal)
-    ) {
-      continue;
-    }
-    // OpenZFS `Options` is a DeleteFileSystem option: there is nothing on AWS to update.
-    if (configKey === 'OpenZFSConfiguration' && key === 'Options') continue;
-    if (configKey === 'WindowsConfiguration' && key === 'Aliases') {
+    if (sameVariantMember(configKey, key, nextVal, prevVal)) continue;
+    if (isDeleteOption(configKey, key)) continue;
+    if (isWindowsAliases(configKey, key)) {
       aliases = aliasDelta(nextVal, prevVal);
       continue;
     }
-    if (!mutable.has(key)) {
+    if (!updatesInPlace(configKey, key)) {
       throw new ResourceUpdateNotSupportedError(
         resourceType,
         logicalId,

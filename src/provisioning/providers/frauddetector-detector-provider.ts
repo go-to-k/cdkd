@@ -43,6 +43,7 @@ import {
 import { createDetector, newProgress, undoCreate } from './frauddetector-detector/create.js';
 import {
   entityKey,
+  eventTypeChangeRefusal,
   inlineKeys,
   readDetectorModel,
   recordedMemberKeys,
@@ -393,28 +394,8 @@ export class FraudDetectorDetectorProvider implements ResourceProvider {
   ): void {
     const cannot = (what: string): never => this.needsReplacement(logicalId, what);
     if (model.detectorId !== nameOfArn(physicalId)) cannot('DetectorId cannot change in place');
-    if (
-      (model.eventType.name !== previous.eventType.name &&
-        !isRedactedRecordedValue(previous.eventType.name)) ||
-      model.eventType.inline !== previous.eventType.inline
-    ) {
-      cannot('the Name and the Inline of EventType cannot change in place');
-    }
-    for (const entity of model.eventType.members.filter((e) => e.kind === 'variable' && e.inline)) {
-      const before = previous.eventType.members.find((e) => entityKey(e) === entityKey(entity));
-      for (const member of ['DataSource', 'DataType', 'VariableType']) {
-        const [was, is] = [before?.declared[member], entity.declared[member]];
-        if (
-          before?.inline === true &&
-          was != null &&
-          is != null &&
-          was !== is &&
-          !isRedactedRecordedValue(was)
-        ) {
-          cannot(`the ${member} of a variable cannot change in place`);
-        }
-      }
-    }
+    const refused = eventTypeChangeRefusal(model.eventType, previous.eventType);
+    if (refused !== undefined) cannot(`${refused} cannot change in place`);
   }
 
   async update(

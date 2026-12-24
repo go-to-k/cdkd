@@ -88,11 +88,20 @@ describe('Cloud Control handlers that rename an un-named resource per invocation
     }
   });
 
+  // A Cloud Control failure alone also fits a handler that names the resource from the logical id
+  // only CloudFormation passes; such a type needs a name rule (go-to-k/cdkd#9115).
+  it('blames the service for a missing name only where CloudFormation fails too', () => {
+    const oneSided = entries
+      .filter(([, row]) => row.verdict === 'serviceRequiresName' && row.cfnFailsTheSame !== true)
+      .map(([key]) => key);
+    expect(oneSided).toEqual([]);
+  });
+
   it('keeps the unmeasured rows under a ceiling that only falls', () => {
     // An exact ceiling that only falls: lower it when a row is measured.
     const unmeasured = entries.filter(([, row]) => row.verdict === 'unmeasured');
     const excluded = 'AWS::ODB::AutonomousDatabaseBackup.DisplayName';
     expect(ledger.rows[excluded]?.verdict).toBe('unmeasured');
-    expect(unmeasured.filter(([key]) => key !== excluded)).toHaveLength(148);
+    expect(unmeasured.filter(([key]) => key !== excluded)).toHaveLength(142);
   });
 });

@@ -37,8 +37,10 @@ Some resource types cannot be updated, because AWS has no update call for
 them. A property change on such a type means a new physical resource. Examples
 are `AWS::EFS::AccessPoint`, `AWS::ECS::TaskDefinition`,
 `AWS::Glue::SecurityConfiguration` and several `AWS::ApiGatewayV2::*` identity
-fields. Without the flag the provider rejects the update with
-`ResourceUpdateNotSupportedError` and the deploy fails.
+fields. Without the flag the deploy fails. Where the plan can already tell, as
+for `AWS::Glue::SecurityConfiguration`, it stops before any change with
+`IN_PLACE_UPDATE_REFUSED`; otherwise the provider rejects the update with
+`ResourceUpdateNotSupportedError`.
 
 `--replace` turns that failure into a delete and a create, which is what
 CloudFormation does for the same change. One exception: a change to an

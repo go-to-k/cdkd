@@ -249,6 +249,27 @@ export function planInstancesInPlace(
   };
 }
 
+export const removesCapacity = (resize: InstancesResize, key: string): boolean =>
+  resize.next[key] === undefined && resize.prev[key] !== undefined;
+
+/** Call only when no member replaces, as {@link planInstancesInPlace}. */
+export function removedCapacity(
+  prev: Record<string, unknown>,
+  next: Record<string, unknown>
+): { path: string; key: string } | undefined {
+  const { groups, fleets } = planInstancesInPlace(prev, next);
+  for (const [resizes, keys] of [
+    [groups, ['InstanceCount']],
+    [fleets, FLEET_IN_PLACE_MEMBERS],
+  ] as const) {
+    for (const resize of resizes) {
+      const key = keys.find((member) => removesCapacity(resize, member));
+      if (key !== undefined) return { path: resize.path, key };
+    }
+  }
+  return undefined;
+}
+
 export const LIVE_CLUSTER_STATES: ClusterState[] = [
   'STARTING',
   'BOOTSTRAPPING',
