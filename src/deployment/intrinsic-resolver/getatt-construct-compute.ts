@@ -478,6 +478,8 @@ export async function constructAttributeForComputeTypes(
 
   if (resourceType === 'AWS::EC2::LaunchTemplate') {
     if (attributeName === 'LatestVersionNumber' || attributeName === 'DefaultVersionNumber') {
+      // The heal records what it reads, so a later revert knows the number a reader holds.
+      if (context.staleAttributeHeal?.phase === 'probe') throw new StaleAttributeMissSignal();
       try {
         const clients = resolver.clients.clientsForRegion(resolver.explicitRegion);
         const response = await clients.ec2.send(

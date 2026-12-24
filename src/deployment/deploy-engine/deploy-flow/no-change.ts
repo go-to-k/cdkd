@@ -106,7 +106,8 @@ export async function deployWithoutChanges(
           stackName,
           outputsDigestSource,
           parameterValues,
-          conditions
+          conditions,
+          currentState.outputs
         )
       )
     );

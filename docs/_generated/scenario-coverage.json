@@ -3783,6 +3783,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-launch-template-version",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-leftover-settings",
       "annotated": true,
       "scenarios": [
@@ -5803,6 +5808,7 @@
     "rollback-deferred-old-gone",
     "rollback-inplace-revert-order",
     "rollback-invalid-refusal",
+    "rollback-launch-template-version",
     "rollback-lost-copy-settle",
     "rollback-minted-id-survivor",
     "rollback-orphan-reader-keep",
