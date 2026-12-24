@@ -370,7 +370,15 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
       expect(deleted()).toHaveLength(1);
     });
 
-    it('sends no delete after Ctrl-C during the read that finds it gone', async () => {
+    it.each([
+      ['finds it gone', () => ({ items: [] })],
+      [
+        'is refused',
+        () => {
+          throw new Error('ExpiredTokenException');
+        },
+      ],
+    ])('sends no delete after Ctrl-C during the read that %s', async (_name, read) => {
       interruptWatchTestSeam.commandOwnsInterrupts = () => true;
       resetInterruptWatchLatch();
       const keep = vi.fn();
@@ -380,7 +388,7 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
         .mockResolvedValueOnce({ items: [status(TAKEN_OFF, 'DRAINING')] })
         .mockImplementationOnce(async () => {
           process.emit('SIGINT');
-          return { items: [] };
+          return read();
         });
       try {
         await expect(remove().done).rejects.toThrow(/interrupted by user \(SIGINT\)/);

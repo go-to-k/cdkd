@@ -158,6 +158,7 @@ export async function awaitTargetsDrained(
           seen = true;
         } catch (error) {
           if (isMarkedNotGone(error)) throw error;
+          if (seen && watch.isInterrupted()) throw markNotGone(watch.onInterrupted());
           if (!readsStatusAgain(error, group, what)) {
             group.debug(
               `Could not read the target states of a target group: ${describeAwsFailure(error).detail}`
@@ -172,7 +173,7 @@ export async function awaitTargetsDrained(
       throw markNonRetryable(
         markNotGone(
           new ProvisioningError(
-            safeMsg`${logicalId} was not deleted: VPC Lattice is still draining its targets after ${DRAIN_WAIT_MS / 60_000} minutes. Run the command again once they are gone.`,
+            safeMsg`${logicalId} was not deleted: ${seen ? 'VPC Lattice is still draining its targets' : 'cdkd could not read whether its targets are draining'} after ${DRAIN_WAIT_MS / 60_000} minutes. Run the command again later.`,
             resourceType,
             logicalId,
             group.physicalId
