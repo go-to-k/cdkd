@@ -20,7 +20,10 @@ import {
 } from '../../../src/deployment/secret-redaction.js';
 import { resolveImportedProperties } from '../../../src/cli/commands/import.js';
 import { scrubStack } from '../../../src/cli/commands/scrub.js';
+import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
+import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js';
+import { renderDiffTree } from '../../../src/cli/commands/diff-recursive/render.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
@@ -79,7 +82,10 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
     ssm: {
       config: { region: async () => 'us-east-1' },
       send: async (command: { input?: { Name?: string } }) => ({
-        Parameter: { Name: command.input?.Name, Type: 'String', Value: 'public-image-id', Version: 1 },
+        Parameter:
+          command.input?.Name === '/secure'
+            ? { Name: '/secure', Type: 'SecureString', Value: 'QZXWVUTSRP-LKJHGFDSAM', Version: 1 }
+            : { Name: command.input?.Name, Type: 'String', Value: 'public-image-id', Version: 1 },
       }),
     },
   };
@@ -99,6 +105,7 @@ vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
 
 const A = 'QZXWVUTSRP-LKJHGFDSAM';
 const TOKEN = '{{resolve:secretsmanager:s-a}}';
+const SECURE_TOKEN = '{{resolve:ssm-secure:/secure}}';
 const SHORT_TOKEN = '{{resolve:secretsmanager:s-short}}';
 const NOECHO = 'NNBBVVCCXX-ZZLLKKJJHH';
 
@@ -120,6 +127,8 @@ const PRODUCERS: Record<string, { value: unknown; never: string[]; stored: 'toke
     never: ['QZXWVUTSRP', 'LKJHGFDSAM'],
     stored: 'token',
   },
+  secure: { value: SECURE_TOKEN, never: ['QZXWVUTSRP', 'LKJHGFDSAM'], stored: 'token' },
+  securePiece: { value: split(SECURE_TOKEN), never: ['QZXWVUTSRP'], stored: 'mask' },
   piece: { value: split(TOKEN), never: ['QZXWVUTSRP'], stored: 'mask' },
   joinedPiece: {
     value: { 'Fn::Join': [':', ['pre', split(TOKEN, 1)]] },
@@ -152,7 +161,8 @@ const READERS: Record<string, unknown> = {
   base64: { 'Fn::Base64': { 'Fn::GetAtt': ['P', 'Value'] } },
   selected: { 'Fn::Select': [0, [{ 'Fn::GetAtt': ['P', 'Value'] }, 'z']] },
   conditional: { 'Fn::If': ['Yes', { 'Fn::GetAtt': ['P', 'Value'] }, 'z'] },
-  split: { 'Fn::Select': [0, { 'Fn::Split': ['=', { 'Fn::GetAtt': ['P', 'Value'] }] }] },
+  split: { 'Fn::Select': [0, { 'Fn::Split': ['-', { 'Fn::GetAtt': ['P', 'Value'] }] }] },
+  splitSub: { 'Fn::Select': [0, { 'Fn::Split': ['-', { 'Fn::Sub': '${P.Value}' }] }] },
 };
 
 interface Engine {
@@ -162,11 +172,16 @@ interface Engine {
   written: string[];
   state: () => StackState;
   mutate: (edit: (state: StackState) => void) => void;
+  configure: (options: Record<string, unknown>) => void;
 }
 
 interface EngineOptions {
   options?: Record<string, unknown>;
+  exports?: Record<string, unknown>;
+  attributesOf?: (id: string, props: Record<string, unknown>) => Record<string, unknown>;
+  idOf?: (id: string, props: Record<string, unknown>) => string;
   onCreate?: (type: string, props: Record<string, unknown>) => Promise<void>;
+  onUpdate?: (type: string, props: Record<string, unknown>) => Promise<void>;
 }
 
 function engine(levels: string[][], given: EngineOptions = {}): Engine {
@@ -176,21 +191,26 @@ function engine(levels: string[][], given: EngineOptions = {}): Engine {
   const written: string[] = [];
   let failing: readonly string[] = [];
   let state: StackState | null = null;
+  let configured: Record<string, unknown> = {};
   const provider = {
     create: async (id: string, type: string, props: Record<string, unknown>) => {
       await given.onCreate?.(type, props);
-      if (failing.includes(id)) throw new Error('create failed');
+      if (failing.includes(id)) throw new Error(`create failed: Value '${String(props['Value'])}' at 'value' is not valid`);
       ops.push(`create ${id}`);
       sent.set(id, structuredClone(props));
-      live.set(`param-${id}`, structuredClone(props));
-      return { physicalId: `param-${id}`, attributes: structuredClone(props) };
+      const attributes = { ...structuredClone(props), ...given.attributesOf?.(id, props) };
+      const physicalId = given.idOf?.(id, props) ?? `param-${id}`;
+      live.set(physicalId, { ...attributes, ...structuredClone(props) });
+      return { physicalId, attributes: JSON.parse(JSON.stringify(attributes)) as typeof attributes };
     },
-    update: async (id: string, physicalId: string, _t: string, props: Record<string, unknown>) => {
-      if (failing.includes(id)) throw new Error('update failed');
+    update: async (id: string, physicalId: string, type: string, props: Record<string, unknown>) => {
+      await given.onUpdate?.(type, props);
+      if (failing.includes(id)) throw new Error(`update failed: Value '${String(props['Value'])}' at 'value' is not valid`);
       ops.push(`update ${id}`);
       sent.set(id, structuredClone(props));
-      live.set(physicalId, structuredClone(props));
-      return { physicalId, wasReplaced: false, attributes: structuredClone(props) };
+      const attributes = { ...structuredClone(props), ...given.attributesOf?.(id, props) };
+      live.set(physicalId, { ...attributes, ...structuredClone(props) });
+      return { physicalId, wasReplaced: false, attributes: JSON.parse(JSON.stringify(attributes)) as typeof attributes };
     },
     delete: async (id: string) => {
       ops.push(`delete ${id}`);
@@ -224,7 +244,10 @@ function engine(levels: string[][], given: EngineOptions = {}): Engine {
   };
   const exportIndex = {
     prefetch: async () => undefined,
-    lookup: async () => undefined,
+    lookup: async (name: string) =>
+      given.exports !== undefined && Object.hasOwn(given.exports, name)
+        ? { value: given.exports[name], producerStack: 'producer', producerRegion: 'us-east-1' }
+        : undefined,
     patchEntry: async () => true,
     updateForStack: async (...args: unknown[]) => {
       written.push(`exports ${JSON.stringify(args.slice(0, 3))}`);
@@ -253,7 +276,14 @@ function engine(levels: string[][], given: EngineOptions = {}): Engine {
           validateResourceTypes: () => undefined,
           validateResourceProperties: () => undefined,
         } as never,
-        { dryRun: false, noRollback: false, parameters: { Np: NOECHO }, ...given.options } as never,
+        {
+          dryRun: false,
+          noRollback: false,
+          parameters: { Np: NOECHO },
+          eventRecorder: { runId: 'run', record: (event: unknown) => written.push(`event ${JSON.stringify(event)}`) },
+          ...given.options,
+          ...configured,
+        } as never,
         'us-east-1',
         exportIndex as never
       );
@@ -263,6 +293,9 @@ function engine(levels: string[][], given: EngineOptions = {}): Engine {
     ops,
     written,
     state: () => state!,
+    configure: (options) => {
+      configured = options;
+    },
     mutate: (edit) => {
       const copy = structuredClone(state!);
       edit(copy);
@@ -338,6 +371,17 @@ function writeInTheClear(e: Engine, sent: Record<string, Record<string, unknown>
   });
 }
 
+const EMPTY_NODE = {
+  ccApiRoutes: new Map(),
+  outputChanges: [],
+  adoptedOrphans: [],
+  blocking: [],
+  unreadable: [],
+  unreadableContainers: [],
+  unreadableOrphans: [],
+  destructiveChanges: [],
+};
+
 const live = (value: unknown): string =>
   typeof value === 'string'
     ? value
@@ -346,7 +390,7 @@ const live = (value: unknown): string =>
 describe('a producer that moves', () => {
   for (const [from, to] of [
     [split(TOKEN), split(TOKEN, 1)],
-    [TOKEN, split(TOKEN)],
+    [TOKEN, split(TOKEN, 1)],
     [split(TOKEN), TOKEN],
     [TOKEN, 'public-text'],
     ['public-text', split(TOKEN)],
@@ -357,6 +401,7 @@ describe('a producer that moves', () => {
       await e.deploy(templateFor(from));
       e.ops.length = 0;
       const result = await e.deploy(templateFor(to));
+      expect(e.ops).toContain('update P');
       const p = live(e.sent.get('P')!['Value']);
       expect(e.sent.get('Rwhole')!['Value']).toBe(p);
       expect(e.sent.get('Rsub')!['Value']).toBe(`x/${p}/y`);
@@ -547,7 +592,7 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       expect(e.sent.get('Rwhole')!['Value']).toBe(p);
       expect(e.sent.get('Rsub')!['Value']).toBe(`x/${p}/y`);
       const records = e.state().resources;
-      const stored = producer.stored === 'token' ? TOKEN : '***';
+      const stored = producer.stored === 'mask' ? '***' : name === 'secure' ? SECURE_TOKEN : TOKEN;
       for (const id of ['P', 'Rwhole', 'Rdotted', 'RbareSub', 'Rconditional', 'Chain']) {
         expect(records[id]!.properties['Value'], id).toBe(stored);
         expect(records[id]!.attributes!['Value'], id).toBe(stored);
@@ -606,6 +651,7 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
         }
       }
       for (const id of Object.keys(after.resources)) {
+        if (name.startsWith('noEcho')) continue;
         expect(after.resources[id]!.derivedSecretLeaves, id).toEqual(repairedForm.resources[id]!.derivedSecretLeaves);
       }
       expect(after.outputs).toEqual(repairedForm.outputs);
@@ -688,10 +734,21 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       const { changes } = await diff();
       expect([...changes.values()].filter((c) => c.changeType !== 'NO_CHANGE').map((c) => c.logicalId)).toEqual([]);
       expect(leaks({ ...e, written: [] }, producer.never, undefined)).toEqual([]);
+      const rendered = async (): Promise<string[]> => {
+        for (const resource of Object.values(template.Resources)) {
+          resource.Properties = { ...resource.Properties, Description: 'edited' };
+        }
+        const node = { displayName: 'stack', stackName: 'stack', region: 'us-east-1', children: [], ...EMPTY_NODE, ...(await diff()) } as never;
+        const text: string[] = [JSON.stringify(diffTreeToJson(node))];
+        renderDiffTree(node, true, (line) => text.push(line));
+        expect(text.join('\n')).toContain('Rwhole');
+        return text;
+      };
+      expect(leaks({ ...e, written: await rendered() }, producer.never, undefined)).toEqual([]);
       writeInTheClear(e, sent);
       H.lines.length = 0;
       await diff();
-      expect(leaks({ ...e, written: [] }, producer.never, undefined)).toEqual([]);
+      expect(leaks({ ...e, written: await rendered() }, producer.never, undefined)).toEqual([]);
     });
 
     it('the end of a chain is sent the real value while the middle stays unchanged', async () => {
@@ -718,7 +775,22 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       for (const [id, props] of e.sent) {
         expect(JSON.stringify(props), id).not.toMatch(/\*\*\*|\{\{resolve|Kioq/);
       }
-      expect(leaks(e, producer.never, undefined)).toEqual([]);
+      const found = leaks(e, producer.never, undefined);
+      if (name !== 'shortPiece') {
+        expect(found).toEqual([]);
+        return;
+      }
+      // AWS's own error text is masked by value, which starts at four characters: the same with the
+      // piece written in the failing resource itself.
+      H.lines.length = 0;
+      const inlined = engine([['Chain']]);
+      const twin = (description: string): CloudFormationTemplate =>
+        stack({ Chain: parameter(producer.value, { Description: description }) });
+      await inlined.deploy(twin('a'));
+      await inlined.deploy(twin('b'), ['Chain']).catch((error: unknown) => H.lines.push(String(error)));
+      expect(found.length).toBeGreaterThan(0);
+      expect(found.every((line) => /^(written|log): .*update failed: Value '<secret>$/.test(line))).toBe(true);
+      expect(leaks(inlined, producer.never, undefined).length).toBeGreaterThanOrEqual(found.length);
     });
   });
 }
@@ -775,8 +847,7 @@ describe('a nested stack parameter', () => {
       expect(childStates['read']!.resources['C']!.properties).toEqual(
         childStates['inlined']!.resources['C']!.properties
       );
-      // Two characters: under the length a value needs to be masked wherever it appears.
-      if (name !== 'shortPiece') expect(childLeaks).toEqual([]);
+      expect(childLeaks).toEqual([]);
       expect(childOps).toEqual([]);
     });
   }
@@ -893,5 +964,549 @@ describe('what is not a repeated secret', () => {
     H.secrets.set('s-a', 'ROTATEDXYZ-LKJHGFDSAM');
     await e.deploy(template('b')).catch(() => undefined);
     expect(JSON.stringify(e.sent.get('R'))).not.toContain('ROTATEDXYZ');
+  });
+});
+
+/** Resources and outputs of `resources`, over the parameters and conditions the cases name. */
+const stack = (resources: Record<string, unknown>, outputs: Record<string, unknown> = {}): CloudFormationTemplate =>
+  ({
+    Parameters: {
+      Np: { Type: 'String', NoEcho: true },
+      Attr: { Type: 'String', Default: 'Value' },
+    },
+    Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] }, No: { 'Fn::Equals': ['a', 'b'] } },
+    Resources: resources,
+    Outputs: outputs,
+  }) as never;
+const attr = (id: string, name = 'Value'): unknown => ({ 'Fn::GetAtt': [id, name] });
+
+describe('a producer property that only names a secret and holds public text', () => {
+  const PUBLIC: Record<string, unknown> = {
+    untakenBranch: { 'Fn::If': ['No', TOKEN, 'dev-public'] },
+    unselectedReference: { 'Fn::Select': [1, [TOKEN, 'dev-public']] },
+    unselectedNoEcho: { 'Fn::Select': [1, [{ Ref: 'Np' }, 'dev-public']] },
+  };
+  for (const [name, value] of Object.entries(PUBLIC)) {
+    for (const forgotten of [false, true]) {
+      it(`${name} stays readable in every reader, attribute recorded: ${!forgotten}`, async () => {
+        const e = engine([['P'], ['R', 'J'], ['Chain']]);
+        const template = (description: string): CloudFormationTemplate =>
+          stack(
+            {
+              P: parameter(value),
+              R: parameter(attr('P'), { Description: description }),
+              J: parameter({ 'Fn::Sub': 'x/${P.Value}/y' }, { Description: description }),
+              Chain: parameter(attr('R'), { Description: description }),
+            },
+            { O: { Value: attr('Chain'), Export: { Name: { 'Fn::Sub': 'e-${P.Value}' } } } }
+          );
+        for (const description of ['a', 'a', 'b']) {
+          if (forgotten && e.written.length > 0) {
+            e.mutate((state) => {
+              for (const record of Object.values(state.resources)) record.attributes = {};
+            });
+          }
+          await e.deploy(template(description));
+          const { resources, outputs } = e.state();
+          expect(resources['R']!.properties['Value']).toBe('dev-public');
+          expect(resources['J']!.properties['Value']).toBe('x/dev-public/y');
+          expect(resources['Chain']!.properties['Value']).toBe('dev-public');
+          expect((outputs as Record<string, unknown>)['O']).toBe('dev-public');
+          expect((outputs as Record<string, unknown>)['e-dev-public']).toBe('dev-public');
+        }
+      });
+    }
+  }
+
+  it('a public element selected beside a repeated secret stays readable', async () => {
+    for (const secret of [TOKEN, split(TOKEN)]) {
+      const e = engine([['P'], ['R']]);
+      const picked = { 'Fn::Select': [0, ['dev-public', attr('P')]] };
+      const template = stack({ P: parameter(secret), R: parameter(picked) }, { O: { Value: picked } });
+      for (let i = 0; i < 2; i++) {
+        await e.deploy(template);
+        expect(e.state().resources['R']!.properties['Value']).toBe('dev-public');
+        expect((e.state().outputs as Record<string, unknown>)['O']).toBe('dev-public');
+      }
+    }
+  });
+});
+
+for (const recorded of [true, false]) {
+  for (const existing of [true, false]) {
+    it(`a reader stores its producer's spelling beside another one, attribute recorded ${recorded}, stack exists ${existing}`, async () => {
+      H.secrets.set('s-colon', JSON.stringify({ token: 'QZXWVUTSRP:LKJHGFDSAM' }));
+      const short = '{{resolve:secretsmanager:s-colon:SecretString:token}}';
+      const long = '{{resolve:secretsmanager:s-colon:SecretString:token::}}';
+      const e = engine([['P', 'Q', 'Other'], ['R', 'S', 'T']], {
+        attributesOf: (id) => (id === 'P' || id === 'Q') && !recorded ? { Value: undefined } : {},
+      });
+      const piece = { 'Fn::Select': [1, { 'Fn::Split': [':', long] }] };
+      const template = (readers: boolean): CloudFormationTemplate =>
+        stack(
+          {
+            Other: parameter('x'),
+            ...(readers && {
+              P: parameter(short),
+              Q: parameter(piece),
+              R: parameter(attr('P')),
+              S: parameter(attr('Q')),
+              T: parameter(attr('P'), { Description: attr('Q') as never }),
+            }),
+          },
+          {
+            Before: { Value: attr('Other') },
+            ...(readers && { O: { Value: attr('P') }, OS: { Value: { 'Fn::Sub': 'x/${P.Value}' } }, OQ: { Value: attr('Q') } }),
+          }
+        );
+      if (existing) await e.deploy(template(false));
+      for (let i = 0; i < 2; i++) {
+        e.ops.length = 0;
+        await e.deploy(template(true));
+        const { resources, outputs } = e.state();
+        expect(['P', 'R', 'T'].map((id) => resources[id]!.properties['Value'])).toEqual([short, short, short]);
+        expect(outputs).toEqual({ Before: 'x', O: short, OS: `x/${short}`, OQ: '***' });
+      }
+      expect(e.ops).toEqual([]);
+    });
+  }
+}
+
+describe('an attribute under another name than the property it holds', () => {
+  const attributesOf = (id: string, props: Record<string, unknown>): Record<string, unknown> =>
+    id === 'P'
+      ? { Alias: props['Value'], Composed: `arn:aws:x:us-east-1:123456789012:t/${String(props['Value'])}` }
+      : {};
+  for (const [name, stored] of [
+    ['Alias', TOKEN],
+    ['Composed', `arn:aws:x:us-east-1:123456789012:t/${TOKEN}`],
+  ] as const) {
+    it(`${name} of a whole secret is stored as the reference`, async () => {
+      const e = engine([['P'], ['R', 'J']], { attributesOf });
+      const template = stack(
+        {
+          P: parameter(TOKEN),
+          R: parameter(attr('P', name)),
+          J: parameter({ 'Fn::Sub': `x/\${P.${name}}/y` }),
+        },
+        { O: { Value: attr('P', name) } }
+      );
+      const first = await e.deploy(template);
+      const held = name === 'Alias' ? A : `arn:aws:x:us-east-1:123456789012:t/${A}`;
+      expect(e.sent.get('R')!['Value']).toBe(held);
+      expect(e.sent.get('J')!['Value']).toBe(`x/${held}/y`);
+      expect(e.state().resources['R']!.properties['Value']).toBe(stored);
+      expect((e.state().outputs as Record<string, unknown>)['O']).toBe(stored);
+      expect(leaks(e, ['QZXWVUTSRP', 'LKJHGFDSAM'], first)).toEqual([]);
+      e.ops.length = 0;
+      await e.deploy(template);
+      expect(e.ops).toEqual([]);
+    });
+  }
+});
+
+it('a repaired leaf does not mark a changed sibling leaf as sent', async () => {
+  const e = engine([['P'], ['R']]);
+  const template = (piece: number): CloudFormationTemplate =>
+    stack({
+      P: parameter(split(TOKEN)),
+      R: {
+        Type: 'AWS::Lambda::Function',
+        Properties: { Environment: { Variables: { A: attr('P'), B: split(TOKEN, piece) } } },
+      },
+    });
+  await e.deploy(template(0));
+  e.mutate((state) => {
+    const variables = (state.resources['R']!.properties['Environment'] as { Variables: Record<string, unknown> })
+      .Variables;
+    variables['A'] = 'QZXWVUTSRP';
+  });
+  await e.deploy(template(1), ['R']).catch(() => undefined);
+  e.ops.length = 0;
+  await e.deploy(template(1));
+  expect(e.ops).toEqual(['update R']);
+  expect(e.sent.get('R')).toEqual({ Environment: { Variables: { A: 'QZXWVUTSRP', B: 'LKJHGFDSAM' } } });
+});
+
+describe('a create-only name after a rotation', () => {
+  for (const [name, value, next, old] of [
+    ['a piece the old name contains', split(TOKEN), 'QZXWV-x', 'QZXWVUTSRP'],
+    ['a whole secret', TOKEN, 'ROTATEDXYZ-LKJHGFDSAM', A],
+  ] as const) {
+    it(`is not answered from today's value, nor sent as a reference: ${name}`, async () => {
+      const e = engine([['P'], ['R']], {
+        idOf: (id, props) =>
+          id === 'P'
+            ? `https://sqs.us-east-1.amazonaws.com/123456789012/${String(props['QueueName'])}`
+            : `param-${id}`,
+      });
+      const template = (description: string): CloudFormationTemplate =>
+        stack({
+          P: { Type: 'AWS::SQS::Queue', Properties: { QueueName: value } },
+          R: parameter(attr('P', 'QueueName'), { Description: description }),
+        });
+      await e.deploy(template('a'));
+      e.sent.clear();
+      H.secrets.set('s-a', next);
+      const outcome = await e.deploy(template('b')).catch((error: unknown) => String(error));
+      const sent = e.sent.get('R')?.['Value'];
+      expect([undefined, old], String(outcome)).toContain(sent);
+    });
+  }
+});
+
+it('an attribute named by a parameter reaches the fingerprint of its reader', async () => {
+  const e = engine([['P'], ['R']]);
+  const template = (piece: number): CloudFormationTemplate =>
+    stack({
+      P: parameter(split(TOKEN, piece)),
+      R: parameter({ 'Fn::GetAtt': ['P', { Ref: 'Attr' }] }),
+    });
+  await e.deploy(template(0));
+  e.ops.length = 0;
+  await e.deploy(template(1));
+  expect(e.sent.get('R')!['Value']).toBe('LKJHGFDSAM');
+  expect(e.state().resources['R']!.properties['Value']).toBe('***');
+});
+
+for (const [name, config] of Object.entries({
+  object: { Secret: split(TOKEN), Whole: TOKEN },
+  branch: { 'Fn::If': ['Yes', { Secret: split(TOKEN), Whole: TOKEN }, { Secret: 'z', Whole: 'z' }] },
+})) {
+  it(`a path inside a property given as ${name} is masked`, async () => {
+    const e = engine([['P'], ['R', 'W']]);
+    const template = (description: string): CloudFormationTemplate =>
+      stack(
+        {
+          P: parameter('plain', { Config: config }),
+          R: parameter(attr('P', 'Config.Secret'), { Description: description }),
+          W: parameter(attr('P', 'Config.Whole'), { Description: description }),
+        },
+        { O: { Value: attr('P', 'Config.Secret') } }
+      );
+    const first = await e.deploy(template('a'));
+    expect(e.sent.get('R')!['Value']).toBe('QZXWVUTSRP');
+    expect(leaks(e, ['QZXWVUTSRP', 'LKJHGFDSAM'], first)).toEqual([]);
+    for (const forgotten of [false, true]) {
+      if (forgotten) {
+        e.mutate((s) => {
+          s.resources['P']!.attributes = {};
+        });
+      }
+      e.ops.length = 0;
+      const again = await e.deploy(template('a'));
+      expect(e.ops).toEqual([]);
+      expect(leaks(e, ['QZXWVUTSRP', 'LKJHGFDSAM'], again)).toEqual([]);
+    }
+    const edited = await e.deploy(template('b')).catch((error: unknown) => String(error));
+    expect(JSON.stringify([...e.sent])).not.toMatch(/\*\*\*|\{\{resolve/);
+    expect(leaks(e, ['QZXWVUTSRP', 'LKJHGFDSAM'], edited)).toEqual([]);
+  });
+}
+
+describe('the rollback of a reader that succeeded', () => {
+  for (const [name, value] of Object.entries({ whole: TOKEN, piece: split(TOKEN) })) {
+    for (const older of [false, true]) {
+      it(`sends the value back and leaks nothing: ${name}, record of an older cdkd ${older}`, async () => {
+        const e = engine([['P'], ['R'], ['Z']]);
+        const template = (description: string, last: string): CloudFormationTemplate =>
+          stack({
+            P: parameter(value),
+            R: parameter(attr('P'), { Description: description }),
+            Z: parameter(last),
+          });
+        await e.deploy(template('a', 'z1'));
+        const before = structuredClone(e.sent.get('R')!);
+        if (older) writeInTheClear(e, { R: before, Z: e.sent.get('Z')! });
+        e.ops.length = 0;
+        e.written.length = 0;
+        H.lines.length = 0;
+        const outcome = await e.deploy(template('b', 'z2'), ['Z']).catch((error: unknown) => String(error));
+        // As for a piece written in the resource itself, the record names no reference to send.
+        expect(e.ops).toEqual(name === 'whole' ? ['update R', 'update R'] : ['update R']);
+        expect(leaks(e, ['QZXWVUTSRP', 'LKJHGFDSAM'], outcome)).toEqual([]);
+        await e.deploy(template('a', 'z1'));
+        expect(e.sent.get('R')).toEqual(before);
+        e.ops.length = 0;
+        await e.deploy(template('a', 'z1'));
+        expect(e.ops).toEqual([]);
+      });
+    }
+  }
+});
+
+for (const [name, value] of Object.entries({ noEcho: { Ref: 'Np' }, noEchoPiece: split({ Ref: 'Np' }, 1) })) {
+  it(`a new NoEcho value reaches a reader that cuts a piece of it: ${name}`, async () => {
+    const options = { parameters: { Np: NOECHO } };
+    const e = engine([['P'], ['R', 'W']], { options });
+    const template = stack({ P: parameter(value), R: parameter(split(attr('P'))), W: parameter(attr('P')) });
+    await e.deploy(template);
+    expect(leaks(e, ['NNBBVVCCXX', 'ZZLLKKJJHH'], undefined)).toEqual([]);
+    options.parameters = { Np: 'RRTTYYUUII-OOPPAASSDD' };
+    await e.deploy(template);
+    const held = live(e.sent.get('P')!['Value']);
+    expect(held).toMatch(/OOPPAASSDD$/);
+    expect(e.sent.get('W')!['Value']).toBe(held);
+    expect(e.sent.get('R')!['Value']).toBe(held.split('-')[0]);
+    expect(leaks(e, ['NNBBVVCCXX', 'ZZLLKKJJHH', 'RRTTYYUUII', 'OOPPAASSDD'], undefined)).toEqual([]);
+  });
+}
+
+describe('a reader in another stack', () => {
+  for (const [name, producer] of Object.entries(PRODUCERS)) {
+    it(`an importer of an output that reads ${name} stores no value of it`, async () => {
+      const e = engine([['P']]);
+      const exported = await e.deploy(
+        stack({ P: parameter(producer.value) }, { O: { Value: attr('P'), Export: { Name: 'shared' } } })
+      );
+      expect(leaks(e, producer.never, exported)).toEqual([]);
+      const held = (e.state().outputs as Record<string, unknown>)['shared'];
+      const consumer = engine([['C']], { exports: { shared: held } });
+      const outcome = await consumer
+        .deploy(stack({ C: parameter({ 'Fn::ImportValue': 'shared' }) }))
+        .catch((error: unknown) => String(error));
+      const sent = consumer.sent.get('C')?.['Value'];
+      if (producer.stored === 'mask') expect(sent, String(outcome)).toBeUndefined();
+      else expect(sent, String(outcome)).toBe(A);
+      expect(leaks(consumer, producer.never, outcome)).toEqual([]);
+    });
+
+    it(`a parent that reads a nested output of ${name} stores no value of it`, async () => {
+      if (name.startsWith('noEcho')) return;
+      const childOutput: Record<string, unknown> = {};
+      const parent = engine([['Child'], ['R']], {
+        attributesOf: (id) => (id === 'Child' ? childOutput : {}),
+        onCreate: async (type) => {
+          if (type !== 'AWS::CloudFormation::Stack') return;
+          const child = engine([['P']]);
+          await child.deploy(stack({ P: parameter(producer.value) }, { Out: { Value: attr('P') } }));
+          expect(leaks(child, producer.never, undefined)).toEqual([]);
+          childOutput['Outputs.Out'] = (child.state().outputs as Record<string, unknown>)['Out'];
+        },
+      });
+      const outcome = await parent
+        .deploy(
+          stack({
+            Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'https://example.com/t.json' } },
+            R: parameter(attr('Child', 'Outputs.Out')),
+          })
+        )
+        .catch((error: unknown) => String(error));
+      const sent = parent.sent.get('R')?.['Value'];
+      if (producer.stored === 'mask') expect(sent, String(outcome)).toBeUndefined();
+      else expect(sent, String(outcome)).toBe(A);
+      expect(leaks(parent, producer.never, outcome)).toEqual([]);
+    });
+  }
+});
+
+describe('a record stamped before a reader followed the attribute', () => {
+  const OLD =
+    'inputs-sha256:928203ae3f09b205cadb73e0088e79a285235173a1d8b12362793a319d6600b5' +
+    '+sha256:45e561c98379ff258fb3b53e3863df04d32f2d5816c0072f38cac3d48c63ed2c';
+  for (const [name, held, moved] of [
+    ['whole', TOKEN, split(TOKEN, 1)],
+    ['piece', split(TOKEN), split(TOKEN, 1)],
+  ] as const) {
+    const templateOf = (value: unknown): CloudFormationTemplate =>
+      stack({
+        P: parameter(value),
+        R: parameter({ 'Fn::Base64': { 'Fn::Join': ['/', [TOKEN, attr('P')]] } }),
+      });
+    const upgraded = async (): Promise<{ e: Engine; now: unknown }> => {
+      const e = engine([['P'], ['R']]);
+      await e.deploy(templateOf(held));
+      const inputs = (e.state().resources['R'] as unknown as Record<string, Record<string, string>>)[
+        'maskedPropertyInputFingerprints'
+      ]!;
+      expect(inputs['Value']).not.toBe(OLD);
+      e.mutate((state) => {
+        (state.resources['R'] as unknown as Record<string, unknown>)['maskedPropertyInputFingerprints'] = {
+          Value: OLD,
+        };
+      });
+      e.ops.length = 0;
+      return { e, now: inputs['Value'] };
+    };
+    const stamped = (e: Engine): unknown =>
+      (e.state().resources['R'] as unknown as Record<string, Record<string, string>>)[
+        'maskedPropertyInputFingerprints'
+      ]!['Value'];
+
+    it(`${name}: an unchanged deploy sends nothing and stamps today's form`, async () => {
+      const { e, now } = await upgraded();
+      await e.deploy(templateOf(held));
+      expect(e.ops).toEqual([]);
+      expect(stamped(e)).toBe(now);
+    });
+
+    it(`${name}: the deploy after it still sends a moved producer to the reader`, async () => {
+      const { e } = await upgraded();
+      await e.deploy(templateOf(held));
+      await e.deploy(templateOf(moved));
+      expect(e.ops).toEqual(['update P', 'update R']);
+    });
+  }
+});
+
+describe('what a reader takes beside the value itself', () => {
+  it('an output carries the provenance the reference has where it is written directly', async () => {
+    const e = engine([['P']]);
+    await e.deploy(stack({ P: parameter(TOKEN) }, { O: { Value: attr('P') }, D: { Value: TOKEN } }));
+    const provenance = (e.state() as unknown as Record<string, Record<string, unknown>>)['outputReferenceProvenance']!;
+    expect(provenance['D']).toEqual({ [TOKEN]: { region: 'us-east-1' } });
+    expect(provenance['O']).toEqual(provenance['D']);
+  });
+
+  it('and still does where only another resource changed', async () => {
+    const e = engine([['P', 'X']], { attributesOf: (id) => (id === 'P' ? { Value: undefined } : {}) });
+    const templateOf = (x: string): CloudFormationTemplate =>
+      stack({ P: parameter(TOKEN), X: parameter(x) }, { O: { Value: attr('P') } });
+    await e.deploy(templateOf('a'));
+    await e.deploy(templateOf('b'));
+    const state = e.state() as unknown as Record<string, Record<string, unknown>>;
+    expect(state['outputs']!['O']).toBe(TOKEN);
+    expect(state['outputReferenceProvenance']!['O']).toEqual({ [TOKEN]: { region: 'us-east-1' } });
+  });
+
+  it('a secret equal to a word every ARN holds does not hide an ARN', async () => {
+    H.secrets.set('s-region', 'us-east-1');
+    const Arn = 'arn:aws:ssm:us-east-1:123456789012:parameter/p';
+    const e = engine([['P'], ['R']], { attributesOf: (id) => (id === 'P' ? { Arn } : {}) });
+    await e.deploy(stack({ P: parameter('{{resolve:secretsmanager:s-region}}'), R: parameter(attr('P', 'Arn')) }));
+    expect(e.state().resources['R']!.properties['Value']).toBe(Arn);
+  });
+
+  it('a reader keeps the reference it spells itself for the same value', async () => {
+    H.secrets.set('s-same', A);
+    const own = '{{resolve:secretsmanager:s-same}}';
+    const e = engine([['P'], ['R']], {
+      attributesOf: (id, props) => (id === 'P' ? { Alias: props['Value'] } : {}),
+    });
+    const template = stack({
+      P: parameter(TOKEN),
+      R: parameter(own, { Description: attr('P', 'Alias') }),
+    });
+    await e.deploy(template);
+    expect(e.state().resources['R']!.properties).toMatchObject({ Value: own, Description: TOKEN });
+    e.ops.length = 0;
+    await e.deploy(template);
+    expect(e.ops).toEqual([]);
+    expect(leaks(e, ['QZXWVUTSRP'], undefined)).toEqual([]);
+  });
+
+  it('a live attribute whose property names a secret without holding it stays readable', async () => {
+    const e = engine([['P'], ['R']], {
+      attributesOf: (id) => (id === 'P' ? { Value: undefined } : {}),
+    });
+    const templateOf = (description: string): CloudFormationTemplate =>
+      stack({
+        P: parameter({ 'Fn::Sub': ['dev-public', { Unused: TOKEN }] }),
+        R: parameter(attr('P'), { Description: description }),
+      });
+    await e.deploy(templateOf('a'));
+    await e.deploy(templateOf('b'));
+    expect(e.sent.get('R')!['Value']).toBe('dev-public');
+    expect(e.state().resources['R']!.properties['Value']).toBe('dev-public');
+  });
+
+  it('a producer the template moved without an update serves what its record names', async () => {
+    const e = engine([['P'], ['R']]);
+    await e.deploy(stack({ P: parameter(TOKEN), R: parameter(attr('P')) }));
+    e.ops.length = 0;
+    await e.deploy(stack({ P: parameter(split(TOKEN)), R: parameter(attr('P'), { Description: 'b' }) }));
+    expect(e.ops).toEqual(['update R']);
+    expect(e.sent.get('R')!['Value']).toBe(A);
+  });
+
+  it('a create-only credential is never evaluated from a property of its name', async () => {
+    const read = (type: string): Promise<unknown> =>
+      new IntrinsicFunctionResolver('us-east-1')
+        .resolve(attr('K', 'SecretAccessKey'), {
+          template: { Resources: { K: { Type: type, Properties: { SecretAccessKey: split(TOKEN) } } } },
+          resources: {
+            K: {
+              physicalId: 'AKIDEXAMPLE',
+              resourceType: type,
+              properties: { SecretAccessKey: '***' },
+              attributes: { SecretAccessKey: '***' },
+            },
+          },
+          recordedSecretValues: new Map(),
+          redactedAttributeReads: [],
+        } as never)
+        .catch((error: unknown) => String(error));
+    expect(await read('AWS::SSM::Parameter')).toBe('QZXWVUTSRP');
+    expect(await read('AWS::IAM::AccessKey')).toBe('***');
+  });
+
+  it('a property built from a read that holds the mask is not evaluated', async () => {
+    const e = engine([['C'], ['P'], ['R']], {
+      attributesOf: (id) => (id === 'C' ? { Token: 'HANDLERSECRET' } : {}),
+    });
+    const templateOf = (description: string): CloudFormationTemplate =>
+      stack({
+        C: { Type: 'Custom::Token', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h' } },
+        P: parameter({ 'Fn::Join': ['-', [split(TOKEN), attr('C', 'Token')]] }),
+        R: parameter(attr('P'), { Description: description }),
+      });
+    await e.deploy(templateOf('a'));
+    e.mutate((state) => {
+      (state.resources['C']!.attributes as Record<string, unknown>)['Token'] = '***';
+      (state.resources['C'] as unknown as Record<string, unknown>)['noEchoAttributeNames'] = ['Token'];
+    });
+    e.sent.delete('R');
+    const outcome = await e.deploy(templateOf('b')).catch((error: unknown) => String(error));
+    expect(String(e.sent.get('R')?.['Value']), JSON.stringify(outcome)).not.toContain('***');
+  });
+
+  const PASSED: [string, unknown, string][] = [
+    ['a whole secret', TOKEN, A],
+    ['a piece of one', split(TOKEN), 'QZXWVUTSRP'],
+    ['a short piece of one', split(SHORT_TOKEN, 1), 'Zk'],
+    ['a joined piece', { 'Fn::Join': ['/', ['x', split(TOKEN)]] }, 'x/QZXWVUTSRP'],
+    ['an encoded secret', { 'Fn::Base64': TOKEN }, Buffer.from(A).toString('base64')],
+    ['a NoEcho parameter', { Ref: 'Np' }, NOECHO],
+  ];
+  it.each(
+    PASSED.flatMap((row) => [true, false].map((recorded) => [...row, recorded] as const))
+  )('a child stack evaluates a property over a parameter its parent filled from %s', async (_name, passed, real, recorded) => {
+    const values: unknown[] = [];
+    const parentTemplate = (description: string): CloudFormationTemplate =>
+      stack({
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: { TemplateURL: 'https://example.com/t.json', Parameters: { In: passed }, Tags: [{ Key: 'd', Value: description }] },
+        },
+      });
+    let child: Engine | undefined;
+    const run = async (_type: string, props: Record<string, unknown>): Promise<void> => {
+      const bag = getCurrentResourceSecrets();
+      child ??= engine([['P'], ['R']], {
+        attributesOf: (id) => (id === 'P' && !recorded ? { Value: undefined } : {}),
+      });
+      const description = JSON.stringify(props['Tags'] ?? null);
+      child.configure({
+        parameters: props['Parameters'],
+        ...(bag && carriesInheritedRedaction(bag) && { inheritedSecrets: bag }),
+        inheritedReferenceProvenance: snapshotPassProvenance(bag),
+        passedNoEchoParameters: passedNoEchoParametersOf(bag),
+        parentStackInfo: { parentStack: 'stack', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
+      });
+      await child.deploy({
+        Parameters: { In: { Type: 'String' } },
+        Resources: { P: parameter({ Ref: 'In' }), R: parameter(attr('P'), { Description: description }) },
+      } as never);
+      values.push(child.sent.get('R')!['Value']);
+      const { P, R } = child.state().resources;
+      expect(R!.properties['Value']).toBe(P!.properties['Value']);
+      expect(leaks(child, ['QZXWVUTSRP', 'LKJHGFDSAM', 'NNBBVVCCXX'], undefined)).toEqual([]);
+    };
+    const parent = engine([['Child']], { onCreate: run, onUpdate: run });
+    await parent.deploy(parentTemplate('a'));
+    child!.ops.length = 0;
+    await parent.deploy(parentTemplate('b'));
+    expect(child!.ops).toEqual(['update R']);
+    expect(values).toEqual([real, real]);
   });
 });

@@ -19,6 +19,7 @@ import {
 } from './secret-redaction.js';
 import { canonicalJson } from './secret-redaction/noecho-leaves.js';
 import {
+  type BindingFingerprinter,
   type InputFingerprinter,
   type MaskedInputSources,
   type PassedParameterClass,
@@ -111,8 +112,9 @@ async function fingerprintsUnchanged(
   if (recorded !== maskedPropertyFingerprint(props[key])) return false;
   const bound = maskedPropertyInputFingerprintsOf(record).get(key);
   if (bound === undefined) return true;
-  const now = fingerprinter === undefined ? undefined : await fingerprinter(key);
-  return now !== undefined && now === bound;
+  if (fingerprinter === undefined) return false;
+  if ((await fingerprinter(key)) === bound) return true;
+  return (await (fingerprinter as Partial<BindingFingerprinter>).legacy?.(key)) === bound;
 }
 
 export async function noEchoDeleteValuesFromResolved(options: {

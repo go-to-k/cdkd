@@ -122,7 +122,7 @@ OVERLAP_NAME="cdkd-test-dynref-overlap-${ACCOUNT_ID}"
 # Issue #9160: the out-of-band secret Phase 1b8's producers read, and the name
 # prefix of its gated parameters. Must match the stack's own spelling.
 ECHO_SECRET_NAME="cdkd-test-dynref-echo-${ACCOUNT_ID}"
-ECHO_SUFFIXES="source piece-source whole piece joined"
+ECHO_SUFFIXES="source piece-source whole piece joined split"
 # SecureString counterpart (issue #1901). Created by THIS script, not by the
 # stack: CloudFormation cannot create a SecureString parameter, so the fixture
 # only references it.
@@ -2332,19 +2332,21 @@ aws s3 cp "${FW_DROPPED}" "s3://${STATE_BUCKET}/${STATE_KEY}" --quiet
 
 # --- Phase 1b8: a secret read back through another resource's Fn::GetAtt (issue #9160)
 # `EchoSource` holds a whole secret and `EchoPieceSource` an `Fn::Split` piece of
-# it. `EchoWhole`, `EchoPiece`, `EchoJoined` and two outputs read them through
-# `Fn::GetAtt` only. The secret is created here and named by reference alone, so
+# it. `EchoWhole`, `EchoPiece`, `EchoJoined`, `EchoSplit` (which cuts the piece
+# itself) and two outputs, one exported, read them through `Fn::GetAtt` only. The secret is created here and named by reference alone, so
 # NO object of this stack may hold any of it: the checks need no exemption.
 echo "==> Phase 1b8: a secret read back through Fn::GetAtt (issue #9160)"
 ECHO_HEAD="echohead7q"
 ECHO_TAIL="echotail9z"
 ECHO_REF="{{resolve:secretsmanager:${ECHO_SECRET_NAME}:SecretString:token}}"
+ECHO_EXPORT="${STACK}-echo-whole"
+ECHO_INDEX=$(mktemp)
 ECHO_STATE=$(mktemp)
 ECHO_HEALTHY=$(mktemp)
 ECHO_SEEDED=$(mktemp)
 ECHO_VERSIONS_BEFORE=$(mktemp)
 ECHO_OBJECT=$(mktemp)
-SCRATCH_FILES+=("${ECHO_STATE}" "${ECHO_HEALTHY}" "${ECHO_SEEDED}" "${ECHO_VERSIONS_BEFORE}" "${ECHO_OBJECT}")
+SCRATCH_FILES+=("${ECHO_INDEX}" "${ECHO_STATE}" "${ECHO_HEALTHY}" "${ECHO_SEEDED}" "${ECHO_VERSIONS_BEFORE}" "${ECHO_OBJECT}")
 
 # echo_diag <text>: the text with this phase's secret withheld, for a failure message.
 echo_diag() {
@@ -2367,8 +2369,12 @@ echo_live() {
     --query "Parameter.$2" --output text
 }
 echo_live_versions() {
-  local suffix
-  for suffix in ${ECHO_SUFFIXES}; do printf '%s=%s ' "${suffix}" "$(echo_live "${suffix}" Version)"; done
+  local suffix version
+  for suffix in ${ECHO_SUFFIXES}; do
+    # `return`, because a failure inside the caller's `$( )` does not stop the script by itself.
+    version=$(echo_live "${suffix}" Version) || return 1
+    printf '%s=%s ' "${suffix}" "${version}"
+  done
 }
 # echo_deploy <what> <CDKD_TEST_ATTR_ECHO value> -> ECHO_OUT
 echo_deploy() {
@@ -2397,16 +2403,17 @@ echo_assert_state() {
   fi
   local forms
   forms=$(jq -c '[.resources.EchoWhole.properties.Value, .resources.EchoPiece.properties.Value,
-    .resources.EchoJoined.properties.Value, .outputs.EchoWholeOut, .outputs.EchoPieceOut]' "${ECHO_STATE}")
-  if [ "${forms}" != "$(jq -nc --arg ref "${ECHO_REF}" '[$ref, "***", "***", $ref, "***"]')" ]; then
-    echo "FAIL: $1 does not hold [reference, ***, ***, reference, ***] for the readers and outputs (issue #9160)" >&2
+    .resources.EchoJoined.properties.Value, .resources.EchoSplit.properties.Value,
+    .outputs.EchoWholeOut, .outputs.EchoPieceOut]' "${ECHO_STATE}")
+  if [ "${forms}" != "$(jq -nc --arg ref "${ECHO_REF}" '[$ref, "***", "***", "***", $ref, "***"]')" ]; then
+    echo "FAIL: $1 does not hold [reference, ***, ***, ***, reference, ***] for the readers and outputs (issue #9160)" >&2
     echo_diag "${forms}"
     exit 1
   fi
 }
 # echo_seed: write the readers and outputs the way an older cdkd recorded them.
 echo_seed() {
-  jq --arg whole "${ECHO_HEAD}:${ECHO_TAIL}" --arg piece "${ECHO_TAIL}" '
+  jq --arg whole "${ECHO_HEAD}:${ECHO_TAIL}" --arg piece "${ECHO_TAIL}" --arg export "${ECHO_EXPORT}" '
     def old($v): .properties.Value = $v
       | if (.attributes | type) == "object" then .attributes.Value = $v else . end
       | if (.observedProperties | type) == "object" then .observedProperties.Value = $v else . end
@@ -2414,7 +2421,9 @@ echo_seed() {
     .resources.EchoWhole |= old($whole)
     | .resources.EchoPiece |= old($piece)
     | .resources.EchoJoined |= old("app-" + $piece)
+    | .resources.EchoSplit |= old($piece)
     | .outputs.EchoWholeOut = $whole
+    | (if .outputs | has($export) then .outputs[$export] = $whole else . end)
     | .outputs.EchoPieceOut = $piece' "${ECHO_HEALTHY}" > "${ECHO_SEEDED}"
   if [ "$(jq -r '.resources.EchoPiece.properties.Value' "${ECHO_SEEDED}")" != "${ECHO_TAIL}" ]; then
     echo "FAIL: premise: the seeded record does not hold the piece in plaintext (issue #9160)" >&2
@@ -2432,17 +2441,27 @@ ECHO_SHAPE=$(jq -r '.Resources as $r
   | [($r.EchoPieceSource.Properties.Value | .["Fn::Select"][1] | has("Fn::Split")),
      ($r.EchoWhole.Properties.Value == {"Fn::GetAtt": ["EchoSource", "Value"]}),
      ($r.EchoPiece.Properties.Value == {"Fn::GetAtt": ["EchoPieceSource", "Value"]}),
+     ($r.EchoSplit.Properties.Value == {"Fn::Select": [1, {"Fn::Split": [":", {"Fn::GetAtt": ["EchoSource", "Value"]}]}]}),
      ($r.EchoJoined.Properties.Value | has("Fn::Join"))] | all' "${SYNTH_TEMPLATE}")
 if [ "${ECHO_SHAPE}" != "true" ]; then
   echo "FAIL: premise: the readers did not synthesize as Fn::GetAtt over a whole secret and an Fn::Split piece (issue #9160)" >&2
   exit 1
 fi
 if [ "$(echo_live whole Value)" != "${ECHO_HEAD}:${ECHO_TAIL}" ] || [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] \
-  || [ "$(echo_live joined Value)" != "app-${ECHO_TAIL}" ]; then
+  || [ "$(echo_live joined Value)" != "app-${ECHO_TAIL}" ] || [ "$(echo_live split Value)" != "${ECHO_TAIL}" ]; then
   echo "FAIL: a live reader does not hold the real value (issue #9160)" >&2
   exit 1
 fi
 echo_assert_state "state.json after the deploy that creates the readers"
+aws s3 cp "s3://${STATE_BUCKET}/cdkd/_index/${REGION}/exports.json" "${ECHO_INDEX}" --quiet
+if ! jq -e --arg name "${ECHO_EXPORT}" '.exports | has($name)' "${ECHO_INDEX}" >/dev/null; then
+  echo "FAIL: premise: the exports index lacks ${ECHO_EXPORT} (issue #9160)" >&2
+  exit 1
+fi
+if grep -qF -e "${ECHO_HEAD}" -e "${ECHO_TAIL}" "${ECHO_INDEX}"; then
+  echo "FAIL: the exports index holds a secret read through Fn::GetAtt (issue #9160)" >&2
+  exit 1
+fi
 echo "    OK: AWS holds the real values; state and the --verbose log hold none of them (#9160)"
 
 ECHO_LIVE_VERSIONS=$(echo_live_versions)
@@ -2482,8 +2501,31 @@ echo_assert_state "state.json after the edit"
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ECHO_HEALTHY}" --quiet
 echo "    OK: a reader edited for another reason was sent the real value (#9160)"
 
+# A deploy that fails after it updated a reader: the journal and the rollback.
+set +e
+ECHO_OUT=$(CDKD_TEST_ATTR_ECHO=fail node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes 2>&1)
+ECHO_FAIL_RC=$?
+set -e
+echo_no_leak "the --verbose log of the failing deploy" "${ECHO_OUT}"
+if [ "${ECHO_FAIL_RC}" -eq 0 ]; then
+  echo "FAIL: premise: the deploy with an invalid SQS queue exited 0 (issue #9160)" >&2
+  exit 1
+fi
+if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] \
+  || [ "$(aws ssm describe-parameters --region "${REGION}" \
+    --parameter-filters "Key=Name,Values=cdkd-test-dynref-echo-piece-${ACCOUNT_ID}" \
+    --query 'Parameters[0].Description' --output text)" != "edited" ]; then
+  echo "FAIL: the rollback did not put the reader back with its real value (issue #9160)" >&2
+  echo_diag "${ECHO_OUT}"
+  exit 1
+fi
+echo_assert_state "state.json after the rolled-back deploy"
+echo "    OK: a failed deploy rolled a reader back to the real value and printed none of it (#9160)"
+
 # Every object version this phase wrote: state.json, the journal, the events.
 ECHO_SCANNED=0
+ECHO_SCANNED_KEYS=""
 while read -r echo_key echo_version; do
   [ -n "${echo_key}" ] || continue
   aws s3api get-object --bucket "${STATE_BUCKET}" --key "${echo_key}" --version-id "${echo_version}" "${ECHO_OBJECT}" >/dev/null
@@ -2492,11 +2534,14 @@ while read -r echo_key echo_version; do
     exit 1
   fi
   ECHO_SCANNED=$((ECHO_SCANNED + 1))
+  ECHO_SCANNED_KEYS+="${echo_key#"${STATE_PREFIX}"}"$'\n'
 done < <(echo_versions | comm -13 "${ECHO_VERSIONS_BEFORE}" -)
-if [ "${ECHO_SCANNED}" -lt 2 ]; then
-  echo "FAIL: premise: only ${ECHO_SCANNED} new object version(s) were scanned (issue #9160)" >&2
-  exit 1
-fi
+for echo_wanted in state.json rollback-journal.json deployments/; do
+  if [[ $'\n'"${ECHO_SCANNED_KEYS}" != *$'\n'"${echo_wanted}"* ]]; then
+    echo "FAIL: premise: no version of ${echo_wanted} was among the ${ECHO_SCANNED} scanned (issue #9160)" >&2
+    exit 1
+  fi
+done
 echo "    OK: none of the ${ECHO_SCANNED} object versions this phase wrote holds the secret (#9160)"
 
 # A record an older cdkd wrote: scrub finds and repairs it.
@@ -2528,8 +2573,14 @@ ECHO_LIVE_VERSIONS=$(echo_live_versions)
 set +e
 ECHO_DIFF_OUT=$(CDKD_TEST_ATTR_ECHO=edit node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --verbose 2>&1)
+ECHO_DIFF_RC=$?
 set -e
 echo_no_leak "the 'diff' output over the seeded record" "${ECHO_DIFF_OUT}"
+if [ "${ECHO_DIFF_RC}" -ne 0 ]; then
+  echo "FAIL: 'cdkd diff' exited ${ECHO_DIFF_RC} over the seeded record (issue #9160)" >&2
+  echo_diag "${ECHO_DIFF_OUT}"
+  exit 1
+fi
 echo_deploy "the deploy over the seeded record" edit
 if [ "$(echo_live_versions)" != "${ECHO_LIVE_VERSIONS}" ]; then
   echo "FAIL: the deploy over the seeded record re-sent a parameter (issue #9160)" >&2

@@ -51,6 +51,12 @@ An attribute the record does not hold is read from AWS. When it repeats a
 property built from a secret, cdkd does not add it to the record, and reads it
 again on each deploy that needs it.
 
+cdkd also follows a whole secret into an attribute with another name, and into
+longer text such as an ARN. It cannot follow a piece cut from a secret as far:
+a piece inside longer text, or one shorter than 4 characters under another
+name, is stored in plain text. Do not build a resource name from a piece of a
+secret.
+
 > [!WARNING]
 > Versions of cdkd without this rule stored these values in plain text. The
 > next `cdkd deploy` replaces them in the record without updating any
@@ -145,7 +151,7 @@ stores `***` in every part of the record that would hold the value:
 | Part of the record | What is stored |
 | --- | --- |
 | `properties`, `observedProperties` | `***` at every position the parameter fills, whatever the type or length |
-| `attributes` | `***` for an attribute declared `NoEcho`, and for one that echoes the value back, such as an SSM parameter's `Value` |
+| `attributes` | `***` for an attribute declared `NoEcho`, and for one that echoes the value back, such as an SSM parameter's `Value`. An attribute cdkd read back from AWS is left out instead |
 | `outputs`, the exports index | `***` for an output whose value reads the parameter |
 | `rollback-journal.json` | The same masks |
 
@@ -300,9 +306,7 @@ select is not refused.
   an attribute;
 - the record of a resource the template no longer names, such as a resource
   being deleted or an `orphans` entry;
-- outputs saved after the deploy failed while resolving outputs;
-- a piece of a `{{resolve:...}}` value shorter than 4 characters that is
-  passed to a nested stack's parameter, in the nested stack's record.
+- outputs saved after the deploy failed while resolving outputs.
 
 The contributor page
 [State schema internals](state-schema-internals.md#version-11-stores-noecho-values-as)
@@ -502,7 +506,9 @@ where another secret's value is `us-east-1` followed by the start of `B`'s),
 no single reference renders the shared characters, and storing one reference
 beside the rest would keep part of the other secret in the clear. cdkd stores
 the whole value as `***` instead, and the same commands refuse it in the same
-places. A deploy that changes the resource sends the value again; to end the
+places. Another resource can still read it through
+[an attribute that repeats the property](#a-secret-read-through-another-resource-s-attribute).
+A deploy that changes the resource sends the value again; to end the
 refusals, change the property, or rotate one of the secrets, so that the two
 values no longer overlap.
 

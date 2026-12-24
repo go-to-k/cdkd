@@ -86,6 +86,10 @@ export function recordNestedStackParameterExpressions(
     // A transformed secret has no reference to pass down: the child masks it by value.
     if (isMaskLeaf(positioned[name]) && derivesTransformedSecret(sourceLeaf, secrets)) {
       recordDerivedMaskOnlyValue(secrets, resolvedValue);
+      // Too short to be found by value: the child masks what reads the parameter.
+      if (resolvedValue.length < MIN_NEEDLE_LENGTH) {
+        markAttributionRefusedParameter(secrets, name, 'masked');
+      }
     }
     // Containment on purpose (fail closed): a public value equal to a secret's text cannot be told
     // from one carrying it.

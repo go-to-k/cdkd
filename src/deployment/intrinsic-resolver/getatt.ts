@@ -62,12 +62,14 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { lookupResourceRecord } from './refs.js';
 import {
   noteAttributeSecrecy,
+  pushRedactedAttributeRead,
   recordCredentialAttributeRead,
   recordSecretNamedRead,
   sourceKeyOf,
 } from './getatt/secrecy.js';
 import {
   evaluateRecordedSecretEcho,
+  leavesRepeatedReference,
   noteFreshSecretEcho,
   settleLiveSecretEcho,
 } from './getatt/secret-echo.js';
@@ -326,7 +328,9 @@ export async function resolveGetAtt(
           nestedSourceKey
         );
       }
-      return await reresolveRecordedReferences(
+      return await servedFromRecord(
+        resource,
+        attributeName,
         resolver,
         notedFlatValue,
         logicalId,
@@ -371,7 +375,9 @@ export async function resolveGetAtt(
         resolver.logger.debug(
           `Resolved Fn::GetAtt from nested attributes: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, cursor, context), resource.resourceType), context, { structured: isStructured(cursor), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
         );
-        return await reresolveRecordedReferences(
+        return await servedFromRecord(
+          resource,
+          attributeName,
           resolver,
           notedCursor,
           logicalId,
@@ -428,6 +434,26 @@ export async function resolveGetAtt(
     `Resolved Fn::GetAtt: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resource.resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
   );
   return value;
+}
+
+/** AWS takes a `{{resolve:...}}` text as the value itself, so a resource must not be sent one. */
+async function servedFromRecord(
+  resource: ResourceState,
+  attributeName: string,
+  ...args: Parameters<typeof reresolveRecordedReferences>
+): Promise<unknown> {
+  const served = await reresolveRecordedReferences(...args);
+  const [resolver, , logicalId, context, display] = args;
+  if (leavesRepeatedReference(served, logicalId, attributeName, resource, context)) {
+    pushRedactedAttributeRead(resolver, context, {
+      kind: 'attribute',
+      logicalId,
+      key: displayMasked(resolver, attributeName, context),
+      unresolvedReference: true,
+      display,
+    });
+  }
+  return served;
 }
 
 async function settledEcho(

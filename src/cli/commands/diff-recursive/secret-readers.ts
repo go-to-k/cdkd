@@ -1,7 +1,7 @@
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
 import type { IntrinsicFunctionResolver } from '../../../deployment/intrinsic-function-resolver.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
-import { maskDiffValue } from './printing.js';
+import { holdsSecret, maskDiffValue } from './printing.js';
 
 const READS: ReadonlySet<string> = new Set([
   'Ref',
@@ -81,7 +81,7 @@ export function createSecretReaders(
     let verdict = verdicts.get(key);
     if (verdict === undefined) {
       verdict = resolver.resolve(reads, context).then(
-        (value) => maskDiffValue(value, mask) !== value,
+        (value) => holdsSecret(value) || maskDiffValue(value, mask) !== value,
         () => false
       );
       verdicts.set(key, verdict);

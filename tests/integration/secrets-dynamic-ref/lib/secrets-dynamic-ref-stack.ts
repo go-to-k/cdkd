@@ -270,9 +270,24 @@ export class SecretsDynamicRefStack extends cdk.Stack {
       const wholeRead = whole.getAtt('Value').toString();
       const pieceRead = piece.getAtt('Value').toString();
       echoParam('EchoWhole', 'whole', wholeRead);
-      echoParam('EchoPiece', 'piece', pieceRead, echo === 'edit' ? 'edited' : undefined);
+      const pieceReader = echoParam(
+        'EchoPiece',
+        'piece',
+        pieceRead,
+        echo === 'edit' ? 'edited' : echo === 'fail' ? 'failed' : undefined
+      );
       echoParam('EchoJoined', 'joined', cdk.Fn.join('-', ['app', pieceRead]));
-      new cdk.CfnOutput(this, 'EchoWholeOut', { value: wholeRead });
+      // The reader itself cuts the piece, out of an attribute that repeats the whole secret.
+      echoParam('EchoSplit', 'split', cdk.Fn.select(1, cdk.Fn.split(':', wholeRead)));
+      if (echo === 'fail') {
+        // allow-mode-gated-drop: failure-injection queue that never succeeds at CREATE; the rollback and every later phase correctly omit it.
+        const failing = new sqs.CfnQueue(this, 'EchoFailQueue', { messageRetentionPeriod: 30 });
+        failing.addDependency(pieceReader);
+      }
+      new cdk.CfnOutput(this, 'EchoWholeOut', {
+        value: wholeRead,
+        exportName: `${this.stackName}-echo-whole`,
+      });
       new cdk.CfnOutput(this, 'EchoPieceOut', { value: pieceRead });
     }
     // Must be Fn::Sub: CDK rejects a literal export name with characters outside [A-Za-z0-9:-].

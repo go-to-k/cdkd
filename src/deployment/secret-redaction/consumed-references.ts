@@ -37,7 +37,11 @@ interface EchoRead {
   direct: boolean;
   /** Text derived from a secret; a read of whole references adds none. */
   readonly derived: Set<string>;
+  /** The secrets a read of whole references served. */
+  readonly whole: Set<string>;
   masked: boolean;
+  /** False where the `NoEcho` rules alone find the value and repair its records. */
+  repeats: boolean;
 }
 
 /** Calls that read an attribute repeating a secret its producer received. */
@@ -55,25 +59,31 @@ function echoTableOf(secrets: RecordedSecretValues): Map<object, EchoRead> {
 function addEcho(table: Map<object, EchoRead>, node: object, read: EchoRead): void {
   const known = table.get(node);
   if (known === undefined) {
-    table.set(node, { ...read, derived: new Set(read.derived) });
+    table.set(node, { ...read, derived: new Set(read.derived), whole: new Set(read.whole) });
     return;
   }
   known.direct ||= read.direct;
   known.masked ||= read.masked;
+  known.repeats ||= read.repeats;
   for (const text of read.derived) known.derived.add(text);
+  for (const text of read.whole) known.whole.add(text);
 }
 
 /** `derived` undefined: the attribute holds only whole references, which the pairs place. */
 export function noteSecretEcho(
   secrets: RecordedSecretValues,
-  derived: readonly string[] | undefined
+  derived: readonly string[] | undefined,
+  whole: readonly string[] = [],
+  repeats = true
 ): void {
   const nodes = path.getStore() ?? [];
   nodes.forEach((node, i) => {
     addEcho(echoTableOf(secrets), node, {
       direct: i === nodes.length - 1,
       derived: new Set(derived ?? []),
+      whole: new Set(whole),
       masked: derived !== undefined,
+      repeats,
     });
   });
 }

@@ -11,7 +11,7 @@ import { secretEchoOf } from '../../secret-redaction/consumed-references.js';
 
 function readsRepeatedSecret(source: unknown, secrets: RecordedSecretValues): boolean {
   if (source === null || typeof source !== 'object') return false;
-  if (secretEchoOf(secrets, source) !== undefined) return true;
+  if (secretEchoOf(secrets, source)?.repeats === true) return true;
   return Object.values(source).some((child) => readsRepeatedSecret(child, secrets));
 }
 
@@ -21,6 +21,29 @@ function storedFormOf(value: unknown, resolved: unknown, stored: unknown): unkno
     return keyOrderFreeJson(value) === keyOrderFreeJson(resolved) ? stored : value;
   }
   return repairPhysicalNameCopyLeaves(value, resolved, stored);
+}
+
+/** Whether every recorded leaf is known to be what the template resolves to now. */
+function matchesTemplate(recorded: unknown, resolved: unknown, stored: unknown): boolean {
+  if (isMaskLeaf(recorded)) return false;
+  if (keyOrderFreeJson(recorded) === keyOrderFreeJson(resolved)) return true;
+  if (recorded === null || typeof recorded !== 'object') return recorded === stored;
+  if (resolved === null || typeof resolved !== 'object') return false;
+  const keys = Object.keys(recorded);
+  return (
+    keys.length === Object.keys(resolved).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(resolved, key) &&
+        matchesTemplate(
+          (recorded as Record<string, unknown>)[key],
+          (resolved as Record<string, unknown>)[key],
+          stored !== null && typeof stored === 'object'
+            ? (stored as Record<string, unknown>)[key]
+            : stored
+        )
+    )
+  );
 }
 
 /**
@@ -40,6 +63,7 @@ export function repairRepeatedSecretReads(args: {
 }): ReadonlySet<string> {
   const { record, resolvedProps, desired } = args;
   const repaired = new Set<string>();
+  const unproven = new Set<string>();
   const keys = Object.keys(resolvedProps).filter(
     (key) =>
       Object.hasOwn(args.templateProps, key) &&
@@ -50,6 +74,7 @@ export function repairRepeatedSecretReads(args: {
       if (!Object.hasOwn(bag, key)) continue;
       const next = storedFormOf(bag[key], resolvedProps[key], desired[key]);
       if (next === bag[key]) continue;
+      if (!matchesTemplate(bag[key], resolvedProps[key], desired[key])) unproven.add(key);
       args.repairKey(bag, key, next);
       repaired.add(key);
     }
@@ -59,7 +84,9 @@ export function repairRepeatedSecretReads(args: {
       target[key] = storedFormOf(target[key], resolvedProps[key], desired[key]);
     }
   }
-  stampRepairedKeys(record, repaired, args.templateProps, args.inputFingerprints ?? {});
+  // A leaf the record already masked may have changed since: its old fingerprint tells.
+  const proven = new Set([...repaired].filter((key) => !unproven.has(key)));
+  stampRepairedKeys(record, proven, args.templateProps, args.inputFingerprints ?? {});
   return repaired;
 }
 

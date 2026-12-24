@@ -2248,7 +2248,9 @@ CloudFormation does.
 
 - `maskedPropertyFingerprints` (`sha256:`) hashes the property's template
   TEXT, so an edit to the script around the reference, or a retarget of the
-  reference, is sent.
+  reference, is sent. After a failed update, a property the save masks although
+  AWS still holds an older value gets `sha256:unproven` instead. It matches no
+  template text, so the next deploy sends the property.
 - `maskedPropertyInputFingerprints` (`inputs-sha256:`, then the text hash it
   belongs to after a `+`) hashes the template value with each NON-SECRET input
   replaced by what it resolved to: a parameter's value, a `Ref` /
@@ -2284,7 +2286,11 @@ parameter as its `Ref`, and these are kept as written:
   `NoEcho` parameter, a cross-stack value, a name the template does not
   declare or an `Fn::FindInMap` over a mapping holding a reference anywhere
   (or one it cannot name), directly or through another resource; a condition
-  reading such a mapping is kept whole the same way;
+  reading such a mapping is kept whole the same way. An `Fn::GetAtt` whose
+  attribute repeats a property built from a `{{resolve:...}}` reference is
+  hashed as that property's own expression, so a change to it is sent to the
+  reader. A fingerprint from an older cdkd, which kept the read as written,
+  still matches and is rewritten without an update;
 - an `Fn::GetAtt` on a custom resource, whose attributes may be `NoEcho` (its
   physical id is hashed), and one whose attribute NAME is built from any of
   these;

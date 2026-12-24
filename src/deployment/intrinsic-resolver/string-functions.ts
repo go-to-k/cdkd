@@ -25,10 +25,12 @@ import {
   type LogTwin,
   type ResolverContext,
   allSettledKeepingFirstRejection,
+  carriesDynamicReference,
   quotedRender,
   selectIndexPosition,
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
+import { secretEchoOf } from '../secret-redaction/consumed-references.js';
 import {
   splitOutsideDynamicReferences,
   standsForInheritedSecret,
@@ -335,6 +337,16 @@ function splitValueResolvesReferences(value: unknown): boolean {
  * Refuse arrays, as CloudFormation does. Mark non-retryable: the message carries template text
  * that the substring-matching retry classifier could match.
  */
+function readsRepeatedReference(value: unknown, context: ResolverContext): boolean {
+  const bag = context.recordedSecretValues;
+  return (
+    bag !== undefined &&
+    value !== null &&
+    typeof value === 'object' &&
+    secretEchoOf(bag, value) !== undefined
+  );
+}
+
 export async function resolveSplit(
   resolver: IntrinsicFunctionResolver,
   splitArgs: [string, unknown],
@@ -380,6 +392,20 @@ export async function resolveSplit(
         `Fn::Split: the value to split${sourceClause} must be a string, got ${got}. ` +
           `Fn::Split accepts only a string; check the value or the intrinsic that ` +
           `produced it.`
+      )
+    );
+  }
+
+  // A piece of a secret another resource's attribute repeats is unknown until a deploy reads it, so
+  // the property stays as written and its fingerprint decides.
+  if (
+    context.skipDynamicReferences === true &&
+    readsRepeatedReference(value, context) &&
+    carriesDynamicReference(resolvedValue)
+  ) {
+    throw markNonRetryable(
+      new IntrinsicResolutionRefusalError(
+        `Fn::Split: the value to split is a secret read through Fn::GetAtt, which a comparison does not look up`
       )
     );
   }

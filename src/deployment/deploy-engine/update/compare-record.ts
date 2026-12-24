@@ -95,6 +95,7 @@ export async function compareWithRecord(
     noEchoSources,
     parameterCoordinates,
     attributeCoordinates,
+    embeddedCoordinates,
     staleCoordinates,
     comparisonCoordinates,
     movedMasked,
@@ -363,7 +364,7 @@ export async function compareWithRecord(
   };
   const otherFreshAt = (key: string): FreshNoEchoLeaf[] => {
     const leaves = freshNoEchoLeafPositions(resolvedProps[key], updateSecrets, 'other');
-    for (const leaf of positionalLeavesAt(attributeCoordinates, key)) {
+    for (const leaf of positionalLeavesAt([...attributeCoordinates, ...embeddedCoordinates], key)) {
       if (!leaves.some((known) => keyOrderFreeJson(known.path) === keyOrderFreeJson(leaf.path))) {
         leaves.push(leaf);
       }

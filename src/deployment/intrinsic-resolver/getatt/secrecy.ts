@@ -10,6 +10,8 @@ import {
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
 import { noteFreshSecretEcho } from './secret-echo.js';
+import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
+import { noteSecretEcho } from '../../secret-redaction/consumed-references.js';
 import { credentialAttributeLeavesOf } from '../../../provisioning/secret-physical-id.js';
 import {
   hasPassProvenance,
@@ -86,14 +88,7 @@ export function noteAttributeSecrecy(
   const served = override !== undefined && Object.hasOwn(override, attributeName);
   if (served) value = override[attributeName];
   recordSecretNamedRead(logicalId, value, context);
-  recordCredentialAttributeRead(
-    Object.hasOwn(context.resources, logicalId)
-      ? context.resources[logicalId]?.resourceType
-      : undefined,
-    attributeName,
-    value,
-    context
-  );
+  recordCredentialAttributeRead(resourceTypeOf(logicalId, context), attributeName, value, context);
   recordProducerSecretPairs(logicalId, value, context);
   const declared = context.noEchoAttributeResources?.get(logicalId);
   const attributeIsDeclared =
@@ -104,6 +99,20 @@ export function noteAttributeSecrecy(
       context.recordedSecretValues,
       undefined,
       publicNoEchoTokens(resolver, context, logicalId)
+    );
+  }
+  // Masked by the `NoEcho` rules: the note is for a reader that cuts a piece of it. A custom
+  // resource's public values are told apart by those rules alone.
+  if (
+    attributeIsDeclared &&
+    context.recordedSecretValues !== undefined &&
+    !isCustomResourceType(resourceTypeOf(logicalId, context))
+  ) {
+    noteSecretEcho(
+      context.recordedSecretValues,
+      [...wholeStringLeavesOf(value)].filter((leaf) => leaf !== ''),
+      [],
+      false
     );
   }
   if (!attributeIsDeclared) {
@@ -134,6 +143,12 @@ export function noteAttributeSecrecy(
     });
   }
   return value;
+}
+
+function resourceTypeOf(logicalId: string, context: ResolverContext): string | undefined {
+  return Object.hasOwn(context.resources, logicalId)
+    ? context.resources[logicalId]?.resourceType
+    : undefined;
 }
 
 export function sourceKeyOf(logicalId: string, attributeName: string): string | undefined {

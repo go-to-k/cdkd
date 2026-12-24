@@ -162,6 +162,21 @@ export function refuseRedactedAttributeReads(
       logicalId
     );
   }
+  if (reads.every((read) => read.unresolvedReference === true)) {
+    const producers = [
+      ...new Set(reads.map((read) => read.logicalId).filter((id): id is string => !!id)),
+    ];
+    throw new ProvisioningError(
+      safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
+        safeMsg`cdkd's recorded state holds a {{resolve:...}} reference there, and cdkd cannot confirm that ${producers.map((id) => displayIdent(id)).join(', ')} still ` +
+        `holds the value the reference gives now, for example because the secret was rotated after ` +
+        `that resource was created. cdkd does not send the text of the reference to AWS. Remedy: ` +
+        safeMsg`deploy a change to ${producers.map((id) => displayIdent(id)).join(', ')} in the same run as ${logicalId}, so that it takes the value of ` +
+        `today, or use the {{resolve:...}} reference in this resource directly.`,
+      resourceType,
+      logicalId
+    );
+  }
   const isNestedOutputRead = (read: (typeof reads)[number]): boolean =>
     read.kind === 'attribute' &&
     read.logicalId !== undefined &&

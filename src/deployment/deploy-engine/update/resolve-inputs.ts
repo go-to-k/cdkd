@@ -327,6 +327,7 @@ export async function resolveUpdateInputs(
     noEchoSources,
     parameterCoordinates,
     attributeCoordinates,
+    embeddedCoordinates,
     staleCoordinates,
     comparisonCoordinates,
     movedMasked,

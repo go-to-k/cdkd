@@ -120,10 +120,11 @@ covers the optional-trailing-field grammar.
      which fold to ASCII under NFKC. Same assertions as Phase 1b6.
    - Phase 1b8 (issue [#9160](https://github.com/go-to-k/cdkd/issues/9160)):
      deploys under `CDKD_TEST_ATTR_ECHO`, whose readers and outputs take a
-     whole secret, a piece and a joined piece from another parameter's
-     `Fn::GetAtt`. No object version, log or diff holds the secret, an
-     unchanged redeploy sends nothing, an edited reader gets the real value,
-     and a seeded old record is repaired by `cdkd scrub` and by a deploy.
+     whole secret, a piece, a joined piece and a piece they cut themselves from
+     another parameter's `Fn::GetAtt`. No object version (state, journal,
+     events), exports index, log or diff holds the secret, an unchanged
+     redeploy sends nothing, an edited reader gets the real value, a failed
+     deploy rolls it back, and a seeded old record is repaired by `cdkd scrub` and by a deploy.
 2. Read the consumer Lambda's env vars via `GetFunctionConfiguration`.
 3. For each env var: it is **not** still a literal `{{resolve:...}}` token, AND
    it equals the known expected value. A wrong-or-literal value FAILS with

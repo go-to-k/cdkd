@@ -479,11 +479,10 @@ function withDerivedSecretLeaves(
   if (templateProps === undefined || secrets === undefined) return scrubbed;
   if (!isWrittenFromDeployedTemplate(record.properties)) return scrubbed;
   const leaves = derivedSecretCoordinatesOf(templateProps, record.properties, secrets);
-  if (leaves.length > 0) {
-    return { ...withRepeatedPropertiesMasked(record, scrubbed), derivedSecretLeaves: leaves };
-  }
-  if (scrubbed.derivedSecretLeaves === undefined) return scrubbed;
-  const { derivedSecretLeaves: _dropped, ...rest } = scrubbed;
+  const masked = withRepeatedPropertiesMasked(record, scrubbed);
+  if (leaves.length > 0) return { ...masked, derivedSecretLeaves: leaves };
+  if (masked.derivedSecretLeaves === undefined) return masked;
+  const { derivedSecretLeaves: _dropped, ...rest } = masked;
   return rest;
 }
 

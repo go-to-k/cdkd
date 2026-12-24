@@ -303,4 +303,42 @@ describe('staleLeafInputsVerdict (#7050 review)', () => {
       expect(await spanning(['User'], TEN, ['User'], { User: 'user-2' })).toBe('moved');
     });
   });
+
+  it("a record in the form stamped before a repeated property's expression was hashed", async () => {
+    const schema = [
+      { AttributeName: { Ref: 'A' }, KeyType: 'HASH' },
+      { AttributeName: { 'Fn::GetAtt': ['P', 'Value'] }, KeyType: 'RANGE' },
+    ];
+    const from = (aNoEcho: boolean, held: string): MaskedInputSources => {
+      const given = sources(aNoEcho, { A: 'a-1', Plain: 'p-1' });
+      const P = { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: held } };
+      return {
+        ...given,
+        template: { ...given.template, Resources: { P } } as never,
+        resolve: () => Promise.resolve({ value: '***', keepAsWritten: true }),
+      };
+    };
+    const old = await maskedInputWalk(schema, from(true, '{{resolve:secretsmanager:s}}'));
+    expect(old!.legacy).toBeDefined();
+    expect(old!.legacy).not.toBe(old!.fingerprint);
+    const verdict = (stamped: string, held: string): Promise<string> =>
+      staleLeafInputsVerdict({
+        record: {
+          properties: { KeySchema: [{ AttributeName: '***' }, { AttributeName: '***' }] },
+          maskedPropertyFingerprints: { KeySchema: maskedPropertyFingerprint(schema) },
+          maskedPropertyInputFingerprints: { KeySchema: stamped },
+        },
+        key: 'KeySchema',
+        templateProps: { KeySchema: schema },
+        resolvedProps: { KeySchema: [
+          { AttributeName: 'a-1', KeyType: 'HASH' },
+          { AttributeName: 'v', KeyType: 'RANGE' },
+        ] },
+        staleCoordinates: [['KeySchema', 0, 'AttributeName']],
+        sources: from(false, held),
+      });
+    expect(await verdict(old!.legacy!, '{{resolve:secretsmanager:s}}')).toBe('proven');
+    expect(await verdict(old!.fingerprint, '{{resolve:secretsmanager:s}}')).toBe('proven');
+    expect(await verdict(old!.fingerprint, '{{resolve:secretsmanager:t}}')).toBe('moved');
+  });
 });

@@ -7,10 +7,41 @@ import {
   valueMentionsDynamicReference,
 } from './recorded-secrecy.js';
 
+export type KnownConditions = Readonly<Record<string, boolean>>;
+
+/** The part of `node` it evaluates to: the taken `Fn::If` branch, the element a literal index picks. */
+export function takenPart(node: unknown, conditions: KnownConditions | undefined): unknown {
+  let taken = node;
+  while (taken !== null && typeof taken === 'object' && !Array.isArray(taken)) {
+    const key = dispatchedIntrinsicKeyOf(taken);
+    const args = key === undefined ? undefined : (taken as Record<string, unknown>)[key];
+    if (!Array.isArray(args)) return taken;
+    if (key === 'Fn::If' && args.length === 3 && typeof args[0] === 'string') {
+      if (conditions === undefined || !Object.hasOwn(conditions, args[0])) return taken;
+      taken = conditions[args[0]] ? args[1] : args[2];
+    } else if (key === 'Fn::Select') {
+      const at = selectedIndex(args);
+      if (at === undefined) return taken;
+      taken = (args[1] as unknown[])[at];
+    } else return taken;
+  }
+  return taken;
+}
+
+/** The index a literal `Fn::Select` over a written list picks. */
+export function selectedIndex(args: readonly unknown[]): number | undefined {
+  const [index, list] = args;
+  const at = typeof index === 'number' || typeof index === 'string' ? Number(index) : NaN;
+  return Array.isArray(list) && Number.isInteger(at) && at >= 0 && at < list.length
+    ? at
+    : undefined;
+}
+
 /** The property an attribute repeats, by name: `Value`, or `Endpoint.Port` inside `Endpoint`. */
 export function propertyNamedBy(
   properties: unknown,
-  attributeName: string
+  attributeName: string,
+  conditions?: KnownConditions
 ): { value: unknown } | undefined {
   if (properties === null || typeof properties !== 'object') return undefined;
   if (Object.hasOwn(properties, attributeName)) {
@@ -18,6 +49,7 @@ export function propertyNamedBy(
   }
   let cursor: unknown = properties;
   for (const part of attributeName.split('.')) {
+    if (conditions !== undefined) cursor = takenPart(cursor, conditions);
     if (cursor === null || typeof cursor !== 'object' || Array.isArray(cursor)) return undefined;
     if (dispatchedIntrinsicKeyOf(cursor) !== undefined || !Object.hasOwn(cursor, part)) {
       return undefined;
@@ -25,6 +57,25 @@ export function propertyNamedBy(
     cursor = (cursor as Record<string, unknown>)[part];
   }
   return { value: cursor };
+}
+
+/** The first segment of a path no walk of the template follows, such as into an `Fn::GetAtt`. */
+export function unwalkedPropertyOf(
+  properties: unknown,
+  attributeName: string,
+  conditions?: KnownConditions
+): { value: unknown } | undefined {
+  const first = attributeName.split('.')[0]!;
+  if (first === attributeName || propertyNamedBy(properties, attributeName, conditions)) {
+    return undefined;
+  }
+  const root = propertyNamedBy(properties, first);
+  const taken = takenPart(root?.value, conditions);
+  return taken !== null &&
+    typeof taken === 'object' &&
+    dispatchedIntrinsicKeyOf(taken) !== undefined
+    ? { value: taken }
+    : undefined;
 }
 
 function attributeReadsOf(node: unknown): Array<[string, string]> {
@@ -57,12 +108,24 @@ function namesSecretService(source: unknown): boolean {
   );
 }
 
+/** `node` without the branches and elements it does not evaluate to. */
+function takenParts(node: unknown, conditions: KnownConditions | undefined): unknown {
+  const taken = takenPart(node, conditions);
+  if (taken === null || typeof taken !== 'object') return taken;
+  if (Array.isArray(taken)) return taken.map((item) => takenParts(item, conditions));
+  return Object.fromEntries(
+    Object.entries(taken).map(([key, child]) => [key, takenParts(child, conditions)])
+  );
+}
+
 /** Whether `source` is built from a secret reference, also through attributes that repeat one. */
 export function builtFromSecretReference(
-  source: unknown,
+  written: unknown,
   propertiesOf: (logicalId: string) => { template: unknown; recorded: unknown },
+  conditions?: KnownConditions,
   seen: Set<string> = new Set()
 ): boolean {
+  const source = takenParts(written, conditions);
   if (namesSecretService(source)) return true;
   return attributeReadsOf(source).some(([logicalId, attribute]) => {
     const step = `${logicalId}.${attribute}`;
@@ -71,8 +134,12 @@ export function builtFromSecretReference(
     const { template, recorded } = propertiesOf(logicalId);
     const held = propertyNamedBy(recorded, attribute)?.value;
     if (mentionsMask(held) || valueMentionsDynamicReference(held)) return true;
-    const inner = propertyNamedBy(template, attribute);
-    return inner !== undefined && builtFromSecretReference(inner.value, propertiesOf, seen);
+    const inner =
+      propertyNamedBy(template, attribute, conditions) ??
+      unwalkedPropertyOf(template, attribute, conditions);
+    return (
+      inner !== undefined && builtFromSecretReference(inner.value, propertiesOf, conditions, seen)
+    );
   });
 }
 

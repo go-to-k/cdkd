@@ -3,6 +3,7 @@ import type { PropertyChange, ResourceChange } from '../../../types/state.js';
 import type { OutputChange } from '../../../analyzer/outputs-diff.js';
 import { secretSafeKeyDisplay } from '../../../deployment/outputs-export-alias.js';
 import {
+  PREVIOUS_NOECHO_VALUE,
   SECRET_MASK,
   createUnionSecretMasker,
   hasMaskableValues,
@@ -12,6 +13,8 @@ import {
   recordLogOnlyValue,
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
+import { isSecretBearingReferenceString } from '../../../deployment/no-change-outputs-merge.js';
+import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import { credentialAttributeLeavesOfState } from '../../../provisioning/secret-physical-id.js';
 import type { SecretTokensByParameter } from './types.js';
@@ -173,6 +176,46 @@ function maskedOldSide(oldValue: unknown, newCarriesNeedle: boolean, mask: Maske
   return maskDiffValue(oldValue, mask);
 }
 
+export function holdsSecret(value: unknown): boolean {
+  if (typeof value === 'string') return mentionsMask(value) || isSecretBearingReferenceString(value);
+  return value !== null && typeof value === 'object' && Object.values(value).some(holdsSecret);
+}
+
+function isPlainMap(value: unknown): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    !Object.keys(value).some((key) => key === 'Ref' || key.startsWith('Fn::'))
+  );
+}
+
+/**
+ * A record an older cdkd wrote can hold the secret itself where the template names it, and a value
+ * since rotated is no needle. A side that holds the reference or a mask is already safe to show.
+ */
+function withoutOldSecretText(oldValue: unknown, newValue: unknown): unknown {
+  if (oldValue === undefined || oldValue === PREVIOUS_NOECHO_VALUE || !holdsSecret(newValue)) {
+    return oldValue;
+  }
+  if (isPlainMap(oldValue) && isPlainMap(newValue)) {
+    return Object.fromEntries(
+      Object.entries(oldValue).map(([key, item]) => [
+        key,
+        withoutOldSecretText(item, Object.hasOwn(newValue, key) ? newValue[key] : undefined),
+      ])
+    );
+  }
+  if (
+    Array.isArray(oldValue) &&
+    Array.isArray(newValue) &&
+    oldValue.length === (newValue as unknown[]).length
+  ) {
+    return oldValue.map((item, index) => withoutOldSecretText(item, newValue[index]));
+  }
+  return holdsSecret(oldValue) ? oldValue : SECRET_MASK;
+}
+
 export function maskResourceChangeForDisplay(
   change: ResourceChange,
   mask: MaskerFn,
@@ -187,7 +230,10 @@ export function maskResourceChangeForDisplay(
       ? maskDiffValue(propertyChange.newValueTemplate, mask)
       : undefined;
     const oldValue = maskedOldSide(
-      propertyChange.oldValue,
+      withoutOldSecretText(
+        propertyChange.oldValue,
+        propertyChange.newValueTemplate ?? propertyChange.newValue
+      ),
       newValue !== propertyChange.newValue ||
         readsSecret?.(propertyChange.newValue) === true ||
         (hasTemplate && newValueTemplate !== propertyChange.newValueTemplate),
@@ -225,7 +271,11 @@ export function maskOutputChangeForDisplay(
     changed ||= newCarriesNeedle;
   }
   if (Object.prototype.hasOwnProperty.call(change, 'oldValue')) {
-    shown.oldValue = maskedOldSide(change.oldValue, newCarriesNeedle, mask);
+    shown.oldValue = maskedOldSide(
+      withoutOldSecretText(change.oldValue, change.newValue),
+      newCarriesNeedle,
+      mask
+    );
     changed ||= shown.oldValue !== change.oldValue;
   }
   if (change.nameDisplay === undefined) {

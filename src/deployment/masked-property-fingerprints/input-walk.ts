@@ -3,7 +3,7 @@ import { printingCorpusOf, type RecordedSecretValues } from '../secret-redaction
 import { conditionsAssumedFalse } from '../assumed-conditions.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import { declaresNoEcho } from '../noecho-declared.js';
-import { propertyNamedBy } from '../secret-redaction/repeated-property.js';
+import { propertyNamedBy, unwalkedPropertyOf } from '../secret-redaction/repeated-property.js';
 import { canonicalJson } from './core.js';
 import {
   getAttAttribute,
@@ -405,15 +405,13 @@ export async function resolvedInput(node: unknown, walk: Walk): Promise<InputFor
 async function repeatedPropertyInput(
   target: string,
   attribute: string | undefined,
-  node: unknown,
   walk: Walk
 ): Promise<InputForm | undefined> {
   if (walk.echoed === undefined || attribute === undefined) return undefined;
   const definition = walk.resources[target];
-  const source = propertyNamedBy(
-    isPlainObject(definition) ? definition['Properties'] : undefined,
-    attribute
-  );
+  const properties = isPlainObject(definition) ? definition['Properties'] : undefined;
+  const source =
+    propertyNamedBy(properties, attribute) ?? unwalkedPropertyOf(properties, attribute);
   const step = `${target}.${attribute}`;
   if (source === undefined || walk.inProgress.has(step)) return undefined;
   walk.inProgress.add(step);
@@ -421,7 +419,7 @@ async function repeatedPropertyInput(
     const form = (await inputForm(source.value, walk)).form;
     if (!mentionsDynamicReference(canonicalJson(form))) return undefined;
     walk.echoed.found = true;
-    return { form: { read: node, repeats: form }, concrete: false };
+    return { form, concrete: false };
   } catch (error) {
     if (error instanceof UnknownInput) return undefined;
     throw error;
@@ -508,16 +506,15 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
       ) {
         return { form: value, concrete: false };
       }
+      let named = getAttAttribute(operand, target);
       if (Array.isArray(operand) && operand.length > 1 && typeof operand[1] !== 'string') {
         const attribute = await inputForm(operand[1], walk);
         if (!attribute.concrete) {
           return { form: { [key]: [operand[0], attribute.form] }, concrete: false };
         }
+        if (typeof attribute.form === 'string') named = attribute.form;
       }
-      return (
-        (await repeatedPropertyInput(target, getAttAttribute(operand, target), value, walk)) ??
-        nameInput(target, value, walk)
-      );
+      return (await repeatedPropertyInput(target, named, walk)) ?? nameInput(target, value, walk);
     }
     case 'Fn::If': {
       if (!Array.isArray(operand) || typeof operand[0] !== 'string') {
@@ -533,46 +530,16 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
       return inputForm(verdict ? operand[1] : operand[2], walk);
     }
     case 'Fn::Sub': {
-      const text = Array.isArray(operand) ? operand[0] : operand;
-      if (typeof text !== 'string') {
-        const args = await inputForm(operand, walk);
-        return { form: { [key]: args.form }, concrete: false };
+      const outer = walk.echoed;
+      if (outer === undefined) return subInput(operand, walk);
+      const own = { found: false };
+      walk.echoed = own;
+      try {
+        return await subInput(operand, walk);
+      } finally {
+        outer.found ||= own.found;
+        walk.echoed = outer;
       }
-      const explicit = Array.isArray(operand) && isPlainObject(operand[1]) ? operand[1] : {};
-      const vars = await inputForm(explicit, walk);
-      const placeholders: Array<[string, unknown]> = [];
-      let concrete =
-        vars.concrete && (walk.tokensConcrete === true || !mentionsDynamicReference(text));
-      let proven = walk.covered !== undefined && isProven(vars) && !joinsReference(operand, walk);
-      for (const name of subPlaceholders(text)) {
-        if (Object.hasOwn(explicit, name)) continue;
-        const dot = name.indexOf('.');
-        const part =
-          dot > 0 && !name.startsWith('AWS::') && isNestedStackRow(name.slice(0, dot), walk)
-            ? await nestedOutputInput(
-                name.slice(0, dot),
-                name.slice(dot + 1),
-                { 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] },
-                walk
-              )
-            : dot > 0 && !name.startsWith('AWS::')
-              ? Object.hasOwn(walk.resources, name.slice(0, dot)) &&
-                !hasOpaqueAttributes(name.slice(0, dot), walk)
-                ? await inputForm({ 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] }, walk)
-                : {
-                    form: { 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] },
-                    concrete: false,
-                  }
-              : await nameInput(name, { Ref: name }, walk);
-        placeholders.push([name, part.form]);
-        concrete &&= part.concrete;
-        proven &&= walk.covered !== undefined && isProven(part);
-      }
-      return {
-        form: { [key]: [text, vars.form, Object.fromEntries(placeholders)] },
-        concrete,
-        ...proof(walk, () => proven),
-      };
     }
     case 'Fn::ImportValue':
     case 'Fn::GetStackOutput':
@@ -592,6 +559,63 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
       };
     }
   }
+}
+
+async function subInput(operand: unknown, walk: Walk): Promise<InputForm> {
+  const text = Array.isArray(operand) ? operand[0] : operand;
+  if (typeof text !== 'string') {
+    const args = await inputForm(operand, walk);
+    return { form: { 'Fn::Sub': args.form }, concrete: false };
+  }
+  const explicit = Array.isArray(operand) && isPlainObject(operand[1]) ? operand[1] : {};
+  const vars = await inputForm(explicit, walk);
+  const placeholders: Array<[string, unknown]> = [];
+  let concrete = vars.concrete && (walk.tokensConcrete === true || !mentionsDynamicReference(text));
+  let proven = walk.covered !== undefined && isProven(vars) && !joinsReference(operand, walk);
+  for (const name of subPlaceholders(text)) {
+    if (Object.hasOwn(explicit, name)) continue;
+    const dot = name.indexOf('.');
+    const part =
+      dot > 0 && !name.startsWith('AWS::') && isNestedStackRow(name.slice(0, dot), walk)
+        ? await nestedOutputInput(
+            name.slice(0, dot),
+            name.slice(dot + 1),
+            { 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] },
+            walk
+          )
+        : dot > 0 && !name.startsWith('AWS::')
+          ? Object.hasOwn(walk.resources, name.slice(0, dot)) &&
+            !hasOpaqueAttributes(name.slice(0, dot), walk)
+            ? await inputForm({ 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] }, walk)
+            : {
+                form: { 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] },
+                concrete: false,
+              }
+          : await nameInput(name, { Ref: name }, walk);
+    placeholders.push([name, part.form]);
+    concrete &&= part.concrete;
+    proven &&= walk.covered !== undefined && isProven(part);
+  }
+  if (walk.echoed?.found === true) {
+    const forms = { ...Object.fromEntries(placeholders), ...(vars.form as object) };
+    return { form: joinOfSub(text, forms), concrete: false };
+  }
+  return {
+    form: { 'Fn::Sub': [text, vars.form, Object.fromEntries(placeholders)] },
+    concrete,
+    ...proof(walk, () => proven),
+  };
+}
+
+/** A `${` in the text of a `Fn::Sub` counts as a possible reference, and a joined list has none. */
+function joinOfSub(text: string, forms: Record<string, unknown>): unknown {
+  const parts = text.split(/(\$\{[^}]*\})/).map((part) => {
+    const name = /^\$\{([^}]*)\}$/.exec(part)?.[1];
+    if (name === undefined) return part;
+    if (name.startsWith('!')) return `\${${name.slice(1)}}`;
+    return Object.hasOwn(forms, name) ? forms[name] : { Ref: name };
+  });
+  return { 'Fn::Join': ['', parts] };
 }
 
 export function newWalk(

@@ -17,7 +17,6 @@ import {
   carriesInheritedRedaction,
   carriesSecretMask,
   dynamicReferenceTokens,
-  hasMaskableValues,
   inheritNestedStackParameterAssociations,
   recordCrossStackExpression,
   recordDerivedMaskOnlyValue,
@@ -41,7 +40,10 @@ import {
 import {
   builtFromSecretReference,
   propertyNamedBy,
+  unwalkedPropertyOf,
 } from '../../secret-redaction/repeated-property.js';
+import { valueCarriesSecretText } from '../../secret-redaction/derived-secret-leaves.js';
+import { noEchoParametersOf } from '../cross-stack/derived-name.js';
 import { valueMentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
 import { canonicalJson } from '../../secret-redaction/noecho-leaves.js';
@@ -113,16 +115,21 @@ function carryStoredForm(
   const hiddenText = derivedTextIn(value, stored);
   const derived = hiddenText ?? [];
   let masked = hiddenText !== undefined;
-  let whole = false;
+  const whole: string[] = [];
   for (const leaf of wholeStringLeavesOf(stored)) {
     for (const token of dynamicReferenceTokens(leaf)) {
-      const plaintext = resolvedPlaintextOf(from, token);
+      // A nested stack's parameter reaches its pass without a pair.
+      const inherited =
+        stored === token && typeof value === 'string' && from.get(value) === token
+          ? value
+          : undefined;
+      const plaintext = resolvedPlaintextOf(from, token) ?? inherited;
       if (plaintext === undefined || plaintext.length < MIN_NEEDLE_LENGTH) {
         masked = true;
         derived.push(...scalarLeaves(value));
         continue;
       }
-      whole = true;
+      whole.push(plaintext);
       recordSecretResolution(to, token, plaintext, { pairEvidence: true });
       const provenance = passProvenanceFor(from, token);
       if (provenance !== undefined) {
@@ -142,10 +149,10 @@ function carryStoredForm(
   // As if the reader had consumed them itself: readers of a pass take one without a pair as one
   // that met no secret.
   if (masked) carryConsumedPairs(source, from, to);
-  if (!masked && !whole) return;
+  if (!masked && whole.length === 0) return;
   const text = derived.filter((leaf) => leaf !== '');
   hideFromLines(resolver, text, to, context);
-  noteSecretEcho(to, masked ? text : undefined);
+  noteSecretEcho(to, masked ? text : undefined, whole);
 }
 
 /**
@@ -164,27 +171,81 @@ export function noteFreshSecretEcho(
   const bag = context.recordedSecretValues;
   const producer = context.producerSecrets?.(logicalId);
   if (bag === undefined || producer === undefined || producer === bag) return false;
-  if (!hasMaskableValues(producer) && derivedSecretTextOf(producer).size === 0) return false;
+  if (!carriesInheritedRedaction(producer) && derivedSecretTextOf(producer).size === 0) {
+    return false;
+  }
   if (value === undefined || carriesSecretMask(value) || valueMentionsDynamicReference(value)) {
     return false;
   }
   const record = Object.hasOwn(context.resources, logicalId)
     ? context.resources[logicalId]
     : undefined;
-  const source = propertyNamedBy(context.producerTemplateProperties?.(logicalId), attributeName);
+  const template = context.producerTemplateProperties?.(logicalId);
+  const source = propertyNamedBy(template, attributeName, context.conditions);
   const sent = propertyNamedBy(record?.properties, attributeName);
-  const repeats =
-    source !== undefined &&
+  const holdsSent =
     sent !== undefined &&
     canonicalJson(scalarLeaves(sent.value)) === canonicalJson(scalarLeaves(value));
+  if (
+    source === undefined &&
+    holdsSent &&
+    unwalkedSecret(template, logicalId, attributeName, context)
+  ) {
+    maskWhole(resolver, value, bag, context);
+    return true;
+  }
+  const repeats = source !== undefined && holdsSent;
   const stored = repeats
     ? storedForm(value, source.value, producer)
     : redactForState(value, { provenance: 'value-scan', secrets: producer });
-  if (holdsProducerName(value, stored, producer, record)) return repeats;
-  // A whole secret inside a composed attribute, such as an ARN, has its own rules.
-  if (!repeats && derivedTextIn(value, stored) === undefined) return false;
+  if (
+    holdsProducerName(value, stored, producer, [
+      record?.physicalId,
+      repeats ? undefined : context.producerPreRunPhysicalId?.(logicalId),
+    ])
+  ) {
+    return repeats;
+  }
+  if (!repeats && !mayCarryPairs(value, stored, producer)) return false;
   carryStoredForm(resolver, value, stored, source?.value, producer, bag, context, sourceKey);
   return repeats;
+}
+
+/**
+ * Under another name the producer's secrets are found by value: text every ARN of a service holds
+ * is no evidence.
+ */
+function mayCarryPairs(
+  value: unknown,
+  stored: unknown,
+  from: RecordedSecretValues
+): boolean {
+  if (derivedTextIn(value, stored) !== undefined) return true;
+  const text = scalarLeaves(value).map((leaf) => leaf.replace(ARN_FRAME, ''));
+  let found = false;
+  for (const leaf of wholeStringLeavesOf(stored)) {
+    for (const token of dynamicReferenceTokens(leaf)) {
+      const plaintext = resolvedPlaintextOf(from, token);
+      if (plaintext === undefined) continue;
+      if (!text.some((part) => part.includes(plaintext))) return false;
+      found = true;
+    }
+  }
+  return found;
+}
+
+const ARN_FRAME = /^arn:[^:]*:[^:]*:[^:]*:[^:]*:/;
+
+function maskWhole(
+  resolver: IntrinsicFunctionResolver,
+  value: unknown,
+  bag: RecordedSecretValues,
+  context: ResolverContext
+): void {
+  const text = scalarLeaves(value).filter((leaf) => leaf !== '');
+  hideFromLines(resolver, text, bag, context);
+  for (const leaf of text) recordDerivedMaskOnlyValue(bag, leaf);
+  noteSecretEcho(bag, text);
 }
 
 function storedForm(value: unknown, source: unknown, secrets: RecordedSecretValues): unknown {
@@ -204,14 +265,14 @@ function holdsProducerName(
   value: unknown,
   stored: unknown,
   producer: RecordedSecretValues,
-  record: ResourceState | undefined
+  physicalIds: readonly unknown[]
 ): boolean {
   if (derivedTextIn(value, stored) !== undefined) return false;
-  const physicalId = typeof record?.physicalId === 'string' ? record.physicalId.toLowerCase() : '';
+  const ids = physicalIds.flatMap((id) => (typeof id === 'string' ? [id.toLowerCase()] : []));
   return [...wholeStringLeavesOf(stored)].some((leaf) =>
     dynamicReferenceTokens(leaf).some((token) => {
       const plaintext = resolvedPlaintextOf(producer, token);
-      return plaintext !== undefined && physicalId.includes(plaintext.toLowerCase());
+      return plaintext !== undefined && ids.some((id) => id.includes(plaintext.toLowerCase()));
     })
   );
 }
@@ -221,13 +282,13 @@ function declaresNoEchoAttribute(resource: ResourceState, attributeName: string)
   return Array.isArray(names) && names.includes(attributeName);
 }
 
-/** The template property the attribute repeats, for a producer whose attributes cdkd may evaluate. */
-function repeatedSource(
+/** The template properties of a producer whose attributes cdkd may evaluate. */
+function evaluableProperties(
   resource: ResourceState,
   logicalId: string,
   attributeName: string,
   context: ResolverContext
-): { value: unknown } | undefined {
+): Record<string, unknown> | undefined {
   if (
     isCustomResourceType(resource.resourceType) ||
     resource.resourceType === NESTED_STACK_RESOURCE_TYPE ||
@@ -239,7 +300,20 @@ function repeatedSource(
   const producer =
     template !== undefined && Object.hasOwn(template, logicalId) ? template[logicalId] : undefined;
   if (producer?.Type !== resource.resourceType) return undefined;
-  return propertyNamedBy(producer.Properties, attributeName);
+  return producer.Properties;
+}
+
+/** Whether the attribute is a path into a property that holds a secret and cannot be walked. */
+function unwalkedSecret(
+  properties: unknown,
+  logicalId: string,
+  attributeName: string,
+  context: ResolverContext
+): boolean {
+  return (
+    unwalkedPropertyOf(properties, attributeName, context.conditions) !== undefined &&
+    repeatsSecret(logicalId, attributeName, context)
+  );
 }
 
 function repeatsSecret(
@@ -248,10 +322,16 @@ function repeatsSecret(
   context: ResolverContext
 ): boolean {
   const template = context.template?.Resources ?? {};
-  return builtFromSecretReference({ 'Fn::GetAtt': [logicalId, attributeName] }, (id) => ({
-    template: Object.hasOwn(template, id) ? template[id]?.Properties : undefined,
-    recorded: Object.hasOwn(context.resources, id) ? context.resources[id]?.properties : undefined,
-  }));
+  return builtFromSecretReference(
+    { 'Fn::GetAtt': [logicalId, attributeName] },
+    (id) => ({
+      template: Object.hasOwn(template, id) ? template[id]?.Properties : undefined,
+      recorded: Object.hasOwn(context.resources, id)
+        ? context.resources[id]?.properties
+        : undefined,
+    }),
+    context.conditions
+  );
 }
 
 /** Call before a line that prints a value read from AWS. */
@@ -283,12 +363,22 @@ export async function settleLiveSecretEcho(
   const bag = context.recordedSecretValues;
   if (bag === undefined || context.provenanceCapture || value === undefined) return value;
   if (carriesSecretMask(value) || valueMentionsDynamicReference(value)) return value;
-  const source = repeatedSource(resource, logicalId, attributeName, context);
-  if (source === undefined || !repeatsSecret(logicalId, attributeName, context)) return value;
-  hideFromLines(resolver, scalarLeaves(value), bag, context);
+  const properties = evaluableProperties(resource, logicalId, attributeName, context);
+  const source = propertyNamedBy(properties, attributeName, context.conditions);
+  if (source === undefined) {
+    if (unwalkedSecret(properties, logicalId, attributeName, context)) {
+      maskWhole(resolver, value, bag, context);
+    }
+    return value;
+  }
+  if (!repeatsSecret(logicalId, attributeName, context)) return value;
   if (context.skipDynamicReferences) {
     const held = propertyNamedBy(resource.properties, attributeName)?.value;
-    return carriesSecretMask(held) || valueMentionsDynamicReference(held) ? held : value;
+    hideFromLines(resolver, scalarLeaves(value), bag, context);
+    if (carriesSecretMask(held)) return held;
+    if (!valueMentionsDynamicReference(held)) return value;
+    noteSecretEcho(bag, undefined);
+    return held;
   }
   const evaluated = await evaluateSource(
     resolver,
@@ -300,6 +390,7 @@ export async function settleLiveSecretEcho(
       warn: false,
     }
   );
+  if (evaluated !== undefined && holdsPublicText(source.value, evaluated, context)) return value;
   if (
     evaluated !== undefined &&
     (carriesSecretMask(evaluated.stored) || valueMentionsDynamicReference(evaluated.stored)) &&
@@ -311,10 +402,21 @@ export async function settleLiveSecretEcho(
   }
   // A `NoEcho` value, or a secret from before a rotation: no reference renders it.
   if (evaluated !== undefined) carryConsumedPairs(source.value, evaluated.own, bag);
-  const text = scalarLeaves(value).filter((leaf) => leaf !== '');
-  for (const leaf of text) recordDerivedMaskOnlyValue(bag, leaf);
-  noteSecretEcho(bag, text);
+  maskWhole(resolver, value, bag, context);
   return value;
+}
+
+/** The property only names a secret: no text of one reaches its value. */
+function holdsPublicText(
+  source: unknown,
+  { stored, own }: { stored: unknown; own: RecordedSecretValues },
+  context: ResolverContext
+): boolean {
+  return (
+    !carriesSecretMask(stored) &&
+    !valueMentionsDynamicReference(stored) &&
+    !valueCarriesSecretText(source, own, noEchoParametersOf(context), context.conditions)
+  );
 }
 
 /** The value and stored form of a producer property's own expression, in a bag of its own. */
@@ -365,12 +467,23 @@ export async function evaluateRecordedSecretEcho(
   const hidden = carriesSecretMask(recorded) || valueMentionsDynamicReference(recorded);
   // Served from a readback of AWS or refused, never from today's parameter value.
   if (declaresNoEchoAttribute(resource, attributeName)) return undefined;
-  const source = repeatedSource(resource, logicalId, attributeName, context);
-  if (source === undefined) return undefined;
+  const properties = evaluableProperties(resource, logicalId, attributeName, context);
+  const source = propertyNamedBy(properties, attributeName, context.conditions);
+  if (source === undefined) {
+    if (!hidden && unwalkedSecret(properties, logicalId, attributeName, context)) {
+      maskWhole(resolver, recorded, bag, context);
+      return { value: recorded };
+    }
+    return undefined;
+  }
   // An older cdkd recorded this in the clear: keep it out of the lines until a deploy repairs it.
   const older = !hidden && repeatsSecret(logicalId, attributeName, context);
   if (older) hideFromLines(resolver, scalarLeaves(recorded), bag, context);
-  if (context.skipDynamicReferences) return undefined;
+  if (context.skipDynamicReferences) {
+    // A piece cut from a reference compares as a masked one, though nothing is looked up.
+    if (hidden && !carriesSecretMask(recorded)) noteSecretEcho(bag, undefined);
+    return undefined;
+  }
   if (!hidden && context.bestEffort !== true) {
     // A producer of this run is settled from its own pass, without a lookup.
     if (!older || context.producerSecrets?.(logicalId) !== undefined) return undefined;
@@ -388,19 +501,25 @@ export async function evaluateRecordedSecretEcho(
   }
   if (!hidden && canonicalJson(recorded) === canonicalJson(source.value)) return undefined;
 
-  const evaluated = await evaluateSource(
-    resolver,
-    logicalId,
-    attributeName,
-    source.value,
-    context,
-    {
+  const evaluate = (
+    written: unknown
+  ): Promise<{ value: unknown; stored: unknown; own: RecordedSecretValues } | undefined> =>
+    evaluateSource(resolver, logicalId, attributeName, written, context, {
       warn: hidden && context.bestEffort !== true,
-    }
-  );
+    });
+  let evaluated = await evaluate(source.value);
+  if (
+    evaluated !== undefined &&
+    !isStoredForm(recorded, evaluated.stored) &&
+    spellsReferencesOf(source.value, recorded)
+  ) {
+    // The template moved on, and this producer was not sent the change: it holds what its record
+    // names.
+    evaluated = await evaluate(recorded);
+  }
   if (evaluated === undefined) return undefined;
   const { value, stored, own } = evaluated;
-  if (canonicalJson(scalarLeaves(stored)) !== canonicalJson(scalarLeaves(recorded))) {
+  if (!isStoredForm(recorded, stored)) {
     if (hidden || canonicalJson(scalarLeaves(value)) !== canonicalJson(scalarLeaves(recorded))) {
       return undefined;
     }
@@ -410,6 +529,19 @@ export async function evaluateRecordedSecretEcho(
   }
   carryStoredForm(resolver, value, stored, source.value, own, bag, context, sourceKey);
   return { value: hidden ? value : recorded };
+}
+
+function isStoredForm(recorded: unknown, stored: unknown): boolean {
+  return canonicalJson(scalarLeaves(stored)) === canonicalJson(scalarLeaves(recorded));
+}
+
+/** Whether `recorded` holds whole references only, each one spelled in `source`. */
+function spellsReferencesOf(source: unknown, recorded: unknown): boolean {
+  if (carriesSecretMask(recorded) || !valueMentionsDynamicReference(recorded)) return false;
+  const written = [...wholeStringLeavesOf(source)];
+  return [...wholeStringLeavesOf(recorded)].every((leaf) =>
+    dynamicReferenceTokens(leaf).every((token) => written.some((text) => text.includes(token)))
+  );
 }
 
 /**
@@ -422,10 +554,8 @@ async function stillHeldByProducer(
   attributeName: string,
   resource: ResourceState
 ): Promise<boolean> {
-  const physicalId =
-    typeof resource.physicalId === 'string' ? resource.physicalId.toLowerCase() : '';
   const leaves = derivedTextIn(value, stored) ?? scalarLeaves(value);
-  if (leaves.length > 0 && leaves.every((leaf) => physicalId.includes(leaf.toLowerCase()))) {
+  if (leaves.length > 0 && leaves.every((leaf) => namesResource(resource.physicalId, leaf))) {
     return true;
   }
   const property = attributeName.split('.')[0];
@@ -442,4 +572,37 @@ async function stillHeldByProducer(
     return false;
   }
   return !paths.some((path) => path[0] === property);
+}
+
+/** Exact: a rotated name can be part of the old one. Services may store a name in lower case. */
+function namesResource(physicalId: unknown, name: string): boolean {
+  if (typeof physicalId !== 'string' || name === '') return false;
+  const names = [physicalId];
+  if (physicalId.startsWith('https://')) names.push(physicalId.split('/').at(-1)!);
+  if (physicalId.startsWith('arn:')) {
+    const resource = physicalId.replace(ARN_FRAME, '');
+    names.push(resource, resource.replace(/^[^:/]*[:/]/, ''));
+  }
+  return names.some((held) => held === name || held === name.toLowerCase());
+}
+
+/** Whether a recorded reference left unresolved stands for a property cdkd could not evaluate. */
+export function leavesRepeatedReference(
+  served: unknown,
+  logicalId: string,
+  attributeName: string,
+  resource: ResourceState,
+  context: ResolverContext
+): boolean {
+  if (context.bestEffort === true || context.skipDynamicReferences || context.provenanceCapture) {
+    return false;
+  }
+  return (
+    valueMentionsDynamicReference(served) &&
+    propertyNamedBy(
+      evaluableProperties(resource, logicalId, attributeName, context),
+      attributeName,
+      context.conditions
+    ) !== undefined
+  );
 }

@@ -10,6 +10,7 @@ import {
   credentialFingerprint,
 } from '../../utils/ambient-client-defaults.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { carryAttributeExpressions } from '../secret-redaction/cross-stack.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import {
   type FreshNoEchoReadback,
@@ -196,6 +197,7 @@ export function absorbOutputsPassSecrets(deps: MaskingDeps): void {
   const outputsRun = deps.outputsRun();
   for (const passSecrets of outputsRun.outputsPassSecretMaps) {
     foldRecording(passSecrets, outputsRun.outputSecrets, OUTPUTS_PASS_FOLD);
+    carryAttributeExpressions(passSecrets, outputsRun.outputSecrets);
   }
 }
 
