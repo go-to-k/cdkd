@@ -235,8 +235,8 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
       }
     }
     expect(checked).toBeGreaterThanOrEqual(202);
-    // Batch 15 left 38 spellings that still reach the check through the finder.
-    expect(provenance).toBeGreaterThanOrEqual(38);
+    // Batch 16 left 34 spellings that still reach the check through the finder.
+    expect(provenance).toBeGreaterThanOrEqual(34);
     expect(refused).toEqual([]);
   });
 

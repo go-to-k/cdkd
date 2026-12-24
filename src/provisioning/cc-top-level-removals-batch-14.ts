@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-14 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_16, RESET_16, refused16, refusedViaCc16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15, RESET_15, refusedViaCc15 } from './cc-top-level-removals-batch-15.js';
 import { keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -81,8 +82,34 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
     },
   ],
-  ['AWS::ARCZonalShift::ZonalAutoshiftConfiguration', { ZonalAutoshiftStatus: RESET_14 }],
-  ['AWS::AccessAnalyzer::Analyzer', { ArchiveRules: RESET_14, Tags: RESET_14 }],
+  [
+    'AWS::ARCZonalShift::ZonalAutoshiftConfiguration',
+    {
+      PracticeRunConfiguration: refused16(
+        'a practice run configuration cannot be deleted while zonal autoshift is enabled',
+        'keep PracticeRunConfiguration in the template',
+        { onlyWhileDeclared: ['ZonalAutoshiftStatus'] }
+      ),
+      ZonalAutoshiftStatus: RESET_14,
+    },
+  ],
+  [
+    'AWS::AccessAnalyzer::Analyzer',
+    {
+      AnalyzerConfiguration: refused16(
+        'an internal access analyzer needs its analysis rules',
+        'keep AnalyzerConfiguration in the template',
+        {
+          onlyWhileSiblingValue: {
+            property: 'Type',
+            values: ['ACCOUNT_INTERNAL_ACCESS', 'ORGANIZATION_INTERNAL_ACCESS'],
+          },
+        }
+      ),
+      ArchiveRules: RESET_14,
+      Tags: RESET_14,
+    },
+  ],
   [
     'AWS::AgentRegistry::Registry',
     {
@@ -234,7 +261,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ['AWS::CloudFront::Distribution', { Tags: RESET_14 }],
   ['AWS::CloudWatch::ResourceMetricsConfiguration', { MetricSelections: RESET_14 }],
   ['AWS::CodeConnections::Connection', { Tags: RESET_14 }],
-  ['AWS::CodeConnections::Host', { Tags: RESET_14 }],
+  ['AWS::CodeConnections::Host', { VpcConfiguration: KEPT_16, Tags: RESET_14 }],
   ['AWS::CodeStarConnections::Connection', { Tags: RESET_14 }],
   ['AWS::Comprehend::DocumentClassifier', { ModelPolicy: RESET_14, Tags: RESET_14 }],
   ['AWS::Comprehend::DocumentClassifierEndpoint', { Tags: RESET_14 }],
@@ -270,6 +297,24 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   [
     'AWS::ConnectCampaignsV2::Campaign',
     {
+      ChannelSubtypeConfig: refused16(
+        'the campaign service requires ChannelSubtypeConfig while Type is MANAGED',
+        'keep ChannelSubtypeConfig in the template',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['MANAGED'] } }
+      ),
+      ConnectCampaignFlowArn: refused16(
+        'the campaign service requires ConnectCampaignFlowArn while Type is JOURNEY',
+        'keep ConnectCampaignFlowArn in the template',
+        {
+          onlyWhileSiblingValue: { property: 'Type', values: ['JOURNEY'], orUndeclared: true },
+          onlyWhileUndeclared: ['ChannelSubtypeConfig'],
+        }
+      ),
+      Source: refused16(
+        'the campaign service rejects an update that removes the source',
+        'keep Source in the template'
+      ),
+      Type: KEPT_16,
       EntryLimitsConfig: RESET_15,
       CommunicationLimitsOverride: RESET_14,
       CommunicationTimeConfig: RESET_8876,
@@ -292,7 +337,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ['AWS::CredentialBroker::CredentialProvider', { Tags: { ...RESET_14, evidence: '#8934' } }],
   [
     'AWS::CredentialBroker::CredentialProviderPool',
-    { EncryptionConfiguration: KEPT_14, Tags: RESET_14 },
+    { IdentityCenterConfiguration: RESET_16, EncryptionConfiguration: KEPT_14, Tags: RESET_14 },
   ],
   [
     'AWS::CustomerProfiles::CalculatedAttributeDefinition',
@@ -309,7 +354,88 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       Tags: RESET_14,
     },
   ],
-  ['AWS::DAX::Cluster', { AvailabilityZones: KEPT_14, Tags: RESET_14 }],
+  [
+    'AWS::DAX::Cluster',
+    {
+      Description: refused16(
+        'AWS drops the removal of Description, and DAX rejects an update with nothing else to change',
+        'keep Description in the template (beside a change to NotificationTopicARN, ParameterGroupName, PreferredMaintenanceWindow or SecurityGroupIds the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AvailabilityZones',
+            'NotificationTopicARN',
+            'ParameterGroupName',
+            'PreferredMaintenanceWindow',
+            'ReplicationFactor',
+            'SecurityGroupIds',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      NotificationTopicARN: refused16(
+        'AWS drops the removal of NotificationTopicARN, and DAX rejects an update with nothing else to change',
+        'keep NotificationTopicARN in the template (beside a change to Description, ParameterGroupName, PreferredMaintenanceWindow or SecurityGroupIds the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AvailabilityZones',
+            'Description',
+            'ParameterGroupName',
+            'PreferredMaintenanceWindow',
+            'ReplicationFactor',
+            'SecurityGroupIds',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      ParameterGroupName: refused16(
+        'AWS drops the removal of ParameterGroupName, and DAX rejects an update with nothing else to change',
+        'keep ParameterGroupName in the template (beside a change to Description, NotificationTopicARN, PreferredMaintenanceWindow or SecurityGroupIds the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AvailabilityZones',
+            'Description',
+            'NotificationTopicARN',
+            'PreferredMaintenanceWindow',
+            'ReplicationFactor',
+            'SecurityGroupIds',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      PreferredMaintenanceWindow: refused16(
+        'AWS drops the removal of PreferredMaintenanceWindow, and DAX rejects an update with nothing else to change',
+        'keep PreferredMaintenanceWindow in the template (beside a change to Description, NotificationTopicARN, ParameterGroupName or SecurityGroupIds the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AvailabilityZones',
+            'Description',
+            'NotificationTopicARN',
+            'ParameterGroupName',
+            'ReplicationFactor',
+            'SecurityGroupIds',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      SecurityGroupIds: refused16(
+        'AWS drops the removal of SecurityGroupIds, and DAX rejects an update with nothing else to change',
+        'keep SecurityGroupIds in the template (beside a change to Description, NotificationTopicARN, ParameterGroupName or PreferredMaintenanceWindow the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AvailabilityZones',
+            'Description',
+            'NotificationTopicARN',
+            'ParameterGroupName',
+            'PreferredMaintenanceWindow',
+            'ReplicationFactor',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      AvailabilityZones: KEPT_14,
+      Tags: RESET_14,
+    },
+  ],
   [
     'AWS::DAX::SubnetGroup',
     {
@@ -350,6 +476,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   [
     'AWS::DMS::InstanceProfile',
     {
+      PubliclyAccessible: KEPT_16,
       AvailabilityZone: KEPT_14,
       Description: KEPT_14,
       InstanceProfileName: KEPT_14,
@@ -437,11 +564,123 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
     },
   ],
   ['AWS::DocDB::DBSubnetGroup', { Tags: RESET_14 }],
-  ['AWS::DocDBElastic::Cluster', { Tags: RESET_14 }],
+  [
+    'AWS::DocDBElastic::Cluster',
+    {
+      BackupRetentionPeriod: refused16(
+        'AWS drops the removal of BackupRetentionPeriod, and DocumentDB Elastic rejects an update with nothing else to change',
+        'keep BackupRetentionPeriod in the template (beside a change to AdminUserPassword, PreferredBackupWindow, PreferredMaintenanceWindow, ShardCapacity, ShardCount, ShardInstanceCount, SubnetIds or VpcSecurityGroupIds the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AdminUserPassword',
+            'PreferredBackupWindow',
+            'PreferredMaintenanceWindow',
+            'ShardCapacity',
+            'ShardCount',
+            'ShardInstanceCount',
+            'SubnetIds',
+            'VpcSecurityGroupIds',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      PreferredBackupWindow: refused16(
+        'AWS drops the removal of PreferredBackupWindow, and DocumentDB Elastic rejects an update with nothing else to change',
+        'keep PreferredBackupWindow in the template (beside a change to AdminUserPassword, BackupRetentionPeriod, PreferredMaintenanceWindow, ShardCapacity, ShardCount, ShardInstanceCount, SubnetIds or VpcSecurityGroupIds the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AdminUserPassword',
+            'BackupRetentionPeriod',
+            'PreferredMaintenanceWindow',
+            'ShardCapacity',
+            'ShardCount',
+            'ShardInstanceCount',
+            'SubnetIds',
+            'VpcSecurityGroupIds',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      PreferredMaintenanceWindow: refused16(
+        'AWS drops the removal of PreferredMaintenanceWindow, and DocumentDB Elastic rejects an update with nothing else to change',
+        'keep PreferredMaintenanceWindow in the template (beside a change to AdminUserPassword, BackupRetentionPeriod, PreferredBackupWindow, ShardCapacity, ShardCount, ShardInstanceCount, SubnetIds or VpcSecurityGroupIds the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AdminUserPassword',
+            'BackupRetentionPeriod',
+            'PreferredBackupWindow',
+            'ShardCapacity',
+            'ShardCount',
+            'ShardInstanceCount',
+            'SubnetIds',
+            'VpcSecurityGroupIds',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      ShardInstanceCount: refused16(
+        'AWS drops the removal of ShardInstanceCount, and DocumentDB Elastic rejects an update with nothing else to change',
+        'keep ShardInstanceCount in the template (beside a change to AdminUserPassword, BackupRetentionPeriod, PreferredBackupWindow, PreferredMaintenanceWindow, ShardCapacity, ShardCount, SubnetIds or VpcSecurityGroupIds the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AdminUserPassword',
+            'BackupRetentionPeriod',
+            'PreferredBackupWindow',
+            'PreferredMaintenanceWindow',
+            'ShardCapacity',
+            'ShardCount',
+            'SubnetIds',
+            'VpcSecurityGroupIds',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      SubnetIds: refused16(
+        'AWS drops the removal of SubnetIds, and DocumentDB Elastic rejects an update with nothing else to change',
+        'keep SubnetIds in the template (beside a change to AdminUserPassword, BackupRetentionPeriod, PreferredBackupWindow, PreferredMaintenanceWindow, ShardCapacity, ShardCount, ShardInstanceCount or VpcSecurityGroupIds the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AdminUserPassword',
+            'BackupRetentionPeriod',
+            'PreferredBackupWindow',
+            'PreferredMaintenanceWindow',
+            'ShardCapacity',
+            'ShardCount',
+            'ShardInstanceCount',
+            'VpcSecurityGroupIds',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      VpcSecurityGroupIds: refused16(
+        'AWS drops the removal of VpcSecurityGroupIds, and DocumentDB Elastic rejects an update with nothing else to change',
+        'keep VpcSecurityGroupIds in the template (beside a change to AdminUserPassword, BackupRetentionPeriod, PreferredBackupWindow, PreferredMaintenanceWindow, ShardCapacity, ShardCount, ShardInstanceCount or SubnetIds the removal deploys, but AWS keeps the value)',
+        {
+          unlessSiblingChanges: [
+            'AdminUserPassword',
+            'BackupRetentionPeriod',
+            'PreferredBackupWindow',
+            'PreferredMaintenanceWindow',
+            'ShardCapacity',
+            'ShardCount',
+            'ShardInstanceCount',
+            'SubnetIds',
+          ],
+          keptWhenAllowed: true,
+        }
+      ),
+      Tags: RESET_14,
+    },
+  ],
   ['AWS::DocDBElastic::ClusterSnapshot', { Tags: RESET_14 }],
   [
     'AWS::DynamoDB::GlobalTable',
     {
+      BillingMode: refusedViaCc16(
+        'without BillingMode the table is PROVISIONED, which needs its write capacity settings',
+        'keep BillingMode, or declare WriteProvisionedThroughputSettings and the replica read capacity settings in the same deploy',
+        { onlyWhileUndeclared: ['WriteProvisionedThroughputSettings'] }
+      ),
       GlobalTableWitnesses: refusedViaCc15(
         'DynamoDB cannot change the witnesses of an existing global table',
         'keep GlobalTableWitnesses in the template'
@@ -602,6 +841,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   [
     'AWS::Grafana::Workspace',
     {
+      RoleArn: refused16(
+        'Grafana requires RoleArn while AccountAccessType is CURRENT_ACCOUNT',
+        'keep RoleArn in the template',
+        { onlyWhileSiblingValue: { property: 'AccountAccessType', values: ['CURRENT_ACCOUNT'] } }
+      ),
       DataSources: KEPT_14,
       Description: KEPT_14,
       GrafanaVersion: KEPT_14,
