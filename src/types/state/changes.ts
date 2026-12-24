@@ -82,4 +82,7 @@ export interface PropertyChange {
   unsettled?: true;
 
   readProvenancePromoted?: true;
+
+  /** Planned only because the piece of a secret it reads was left as written. */
+  unreadPiece?: true;
 }

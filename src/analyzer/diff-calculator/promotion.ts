@@ -45,10 +45,14 @@ export async function promoteReadProvenanceDependents(
   for (const promotion of promotions) {
     const change = changes.get(promotion.logicalId);
     if (change === undefined) continue;
-    const existingPaths = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
+    const existing = new Map((change.propertyChanges ?? []).map((pc) => [pc.path, pc]));
     const synthetic: PropertyChange[] = [];
     for (const { key, upstreams } of promotion.keys) {
-      if (existingPaths.has(key)) continue;
+      const planned = existing.get(key);
+      if (planned !== undefined) {
+        delete planned.unreadPiece;
+        continue;
+      }
       const pc: PropertyChange = {
         path: key,
         oldValue: change.currentProperties?.[key],

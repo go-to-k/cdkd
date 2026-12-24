@@ -2,7 +2,7 @@
  * A template changed between a whole secret and pieces of it, over every pair of spellings: what the
  * deploy sends follows the resolved values, and `cdkd diff` never hides such a change.
  */
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange } from '../../../src/types/state.js';
 
@@ -39,6 +39,25 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
     },
   }),
 }));
+
+const kms = vi.hoisted(() => ({ on: false }));
+vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
+  const actual = (await importOriginal()) as object;
+  const { createHmac } = await import('node:crypto');
+  class FakeKMSClient {
+    async send(command: { input: { Message?: Uint8Array } }): Promise<unknown> {
+      if (!kms.on || command.input.Message === undefined) {
+        throw Object.assign(new Error('no key'), { name: 'NotFoundException' });
+      }
+      return {
+        KeyId: 'arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555',
+        Mac: new Uint8Array(createHmac('sha256', 'k').update(command.input.Message).digest()),
+      };
+    }
+    destroy(): void {}
+  }
+  return { ...actual, KMSClient: FakeKMSClient };
+});
 
 import { CHILD, PARENT, secretSplitHarness, type Harness } from './_secret-split-harness.js';
 import { getLogger } from '../../../src/utils/logger.js';
@@ -140,6 +159,19 @@ function forgetFingerprints(h: Harness): void {
     for (const record of Object.values(state.resources)) {
       delete record.maskedPropertyFingerprints;
       delete record.maskedPropertyInputFingerprints;
+    }
+  }
+}
+
+/** Records as a cdkd without fingerprints for unmasked references wrote them. */
+function asOlderWrote(h: Harness): void {
+  for (const state of h.states.values()) {
+    for (const record of Object.values(state.resources)) {
+      for (const [key, value] of Object.entries(record.properties)) {
+        if (JSON.stringify(value).includes('***')) continue;
+        delete record.maskedPropertyFingerprints?.[key];
+        delete record.maskedPropertyInputFingerprints?.[key];
+      }
     }
   }
 }
@@ -607,12 +639,19 @@ describe('a nested stack', () => {
 });
 
 describe('a nested stack whose secret was rotated since the last deploy', () => {
+  beforeEach(() => {
+    kms.on = true;
+  });
+  afterEach(() => {
+    kms.on = false;
+  });
   const PASSED: Record<string, unknown> = {
     whole: REF,
     pre: `x/${REF}`,
     piece: select(0, '-', REF),
     around: `x-${REF}`,
     tail: `${REF}/tail`,
+    unwrapped: select(1, '/', `x/${REF}`),
   };
   const READS = { dash: select(0, '-', { Ref: 'P' }), slash: select(0, '/', { Ref: 'P' }) };
   const secrets = [
@@ -626,12 +665,19 @@ describe('a nested stack whose secret was rotated since the last deploy', () => 
     (['dash', 'slash'] as const).flatMap((read) =>
       names.flatMap((before) =>
         names
-          // The plan shows no change here: the child's record holds only a mask, as does the piece.
-          .filter((after) => before !== 'piece' || after === 'piece' || was === DELIMITED)
           // The plan shows only the new version here, as it does for an unchanged parameter.
           .filter((after) => read === 'dash' || `${before} ${after}` !== 'whole tail')
           .filter((after) => read === 'dash' || `${before} ${after}` !== 'tail whole')
-          .map((after) => ({ was, now, read, before, after }))
+          .flatMap((after) =>
+            [false, true]
+              // An older record cannot tell these from a split that was always there.
+              .filter((older) => {
+                const move = `${before} ${after}`;
+                const equal = move === 'whole piece' && !now.startsWith('rotated-');
+                return !older || !(equal || move === 'whole unwrapped');
+              })
+              .map((older) => ({ was, now, read, before, after, older }))
+          )
       )
     )
   );
@@ -642,15 +688,17 @@ describe('a nested stack whose secret was rotated since the last deploy', () => 
       piece: secret.split('-')[0]!,
       around: `x-${secret}`,
       tail: `${secret}/tail`,
+      unwrapped: secret,
     };
     return text[passed]!.split(read === 'dash' ? '-' : '/')[0]!;
   };
 
-  it.each(rows)('$was to $now, child cuts at a $read: $before -> $after', async (row) => {
+  it.each(rows)('$was to $now, child cuts at a $read: $before -> $after, older record $older', async (row) => {
     store.value = row.was;
     const h = secretSplitHarness();
     const child = childOf(READS[row.read]);
     await h.deploy(parentOf(PASSED[row.before], 1), {}, child);
+    if (row.older) asOlderWrote(h);
     store.value = row.now;
     await h.deploy(parentOf(PASSED[row.after], 1), APPROVED, child);
     if (row.before === row.after) {
@@ -662,6 +710,37 @@ describe('a nested stack whose secret was rotated since the last deploy', () => 
     await h.deploy(parentOf(PASSED[row.after], 1), APPROVED, child);
     expect(h.sent).toEqual([]);
   });
+
+  const cuts = { parameter: READS.dash, 'own reference': select(0, '-', REF) };
+  const childRows = secrets.flatMap(([was, now]) =>
+    (['whole', 'pre', 'around', 'tail'] as const).flatMap((passed) =>
+      (['parameter', 'own reference'] as const).flatMap((cut) =>
+        [false, true]
+          // Nor this: the piece is recorded as the whole reference again.
+          .filter(
+            (older) =>
+              !older || now.startsWith('rotated-') || passed === 'around' || (cut === 'own reference' && passed !== 'whole')
+          )
+          .map((older) => ({ was, now, passed, cut, older }))
+      )
+    )
+  );
+  it.each(childRows)(
+    '$was to $now, the child starts to cut its $cut, passed $passed, older record $older',
+    async (row) => {
+      store.value = row.was;
+      const h = secretSplitHarness();
+      await h.deploy(parentOf(PASSED[row.passed], 1), {}, childOf({ Ref: 'P' }));
+      if (row.older) asOlderWrote(h);
+      store.value = row.now;
+      const child = childOf(cuts[row.cut]);
+      await h.deploy(parentOf(PASSED[row.passed], 2), APPROVED, child);
+      const read = row.cut === 'parameter' ? row.passed : 'whole';
+      expectLive(h, valueOf('dash', read, row.now));
+      await h.deploy(parentOf(PASSED[row.passed], 2), APPROVED, child);
+      expect(h.sent).toEqual([]);
+    }
+  );
 
   it('replaces nothing for an unchanged piece that is still the whole secret', async () => {
     const [was, now] = secrets[0];

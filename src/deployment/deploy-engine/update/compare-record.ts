@@ -448,6 +448,7 @@ export async function compareWithRecord(
       })
   );
   for (const path of provenanceMoved.paths) rewrittenPaths.add(path);
+  for (const path of splitPieces.stale) rewrittenPaths.add(path);
   if (provenanceMoved.paths.size > 0) {
     engine.logger.info(
       safeMsg`${logicalId} is sent: ${[...provenanceMoved.paths].sort().join(', ')} read a secret-derived value at a newer version than ${logicalId} was deployed with (its upstream changed since then)`

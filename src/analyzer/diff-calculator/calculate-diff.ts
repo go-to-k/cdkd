@@ -269,15 +269,18 @@ export async function calculateDiff(
       };
       const maskedFingerprinter =
         maskedInputs?.sources && inputFingerprinter(rawDesiredProps, maskedInputs.sources);
+      const readProps = resolveFn
+        ? await this.resolveBestEffort(rawDesiredProps, resolveFn, {
+            keys: unmovedKeys,
+            members: maskedInputs?.members,
+            incomplete,
+          })
+        : rawDesiredProps;
       const resolvedProps = resolveFn
         ? await keepUnreadPieces({
             record: currentResource,
             rawDesired: rawDesiredProps,
-            resolved: await this.resolveBestEffort(rawDesiredProps, resolveFn, {
-              keys: unmovedKeys,
-              members: maskedInputs?.members,
-              incomplete,
-            }),
+            resolved: readProps,
             resolveFn,
             fingerprinter: maskedFingerprinter,
           })
@@ -391,6 +394,15 @@ export async function calculateDiff(
         maskForLog,
         identity
       );
+      if (resolvedProps !== readProps) {
+        const read = await sidesOf(readProps);
+        const desired = read.noEchoCompared?.desired ?? read.desiredPropsForCompare;
+        const current = read.noEchoCompared?.current ?? read.currentPropsForCompare;
+        for (const pc of propertyChanges) {
+          if (resolvedProps[pc.path] === readProps[pc.path]) continue;
+          if (this.valuesEqual(current[pc.path], desired[pc.path])) pc.unreadPiece = true;
+        }
+      }
       markProvisionalSwitchOffs(
         desiredResource.Type,
         propertyChanges,

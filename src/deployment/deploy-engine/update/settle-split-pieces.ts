@@ -8,7 +8,7 @@ import {
 import { holdsSplit } from '../../masked-property-fingerprints/split-reads.js';
 import { dynamicReferenceTokens, type RecordedSecretValues } from '../../secret-redaction.js';
 import { resolvedPlaintextOf } from '../../secret-redaction/pairs.js';
-import { tokenVersionKept } from './legacy-spelling.js';
+import { tokensIn, tokenVersionKept, tokenVersionMoved } from './legacy-spelling.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
@@ -19,7 +19,7 @@ interface RecordedValue {
   plaintextOf: (token: string) => string | undefined;
   /** The secret has another version now, or that cannot be told. */
   maybeRotated: (token: string) => boolean;
-  /** Whether the template and its inputs are as recorded; undefined when the record holds no text. */
+  /** Whether the template and its inputs are as recorded; undefined when that is unknown. */
   sameTemplate: boolean | undefined;
 }
 
@@ -81,6 +81,8 @@ export interface SettledPieces {
   judged: ReadonlySet<string>;
   /** Those of them where every equal secret was proven equal by its value. */
   proven: ReadonlySet<string>;
+  /** Those of them whose template moved while AWS may hold an older value: sent though equal. */
+  stale: ReadonlySet<string>;
 }
 
 /** Settles the pieces the plan could not read, with the values this deploy resolved. */
@@ -98,35 +100,51 @@ export function settleSplitPieces(args: {
   const { record, recorded, templateProps, resolvedProps, desired, inherited } = args;
   const judged = new Set<string>();
   const proven = new Set<string>();
+  const stale = new Set<string>();
   const compared = { ...recorded };
   const text = maskedPropertyFingerprintsOf(record);
   const inputs = maskedPropertyInputFingerprintsOf(record);
   const sameTemplate = (key: string): boolean | undefined => {
-    if (!text.has(key)) return undefined;
+    const rows = args.planned.filter((row) => row.path === key);
+    if (!text.has(key)) {
+      // The row may only ask what the split reads, so it proves no move by itself.
+      const moved = tokenVersionMoved(record, tokensIn(record.properties?.[key]), args.secrets);
+      return moved && rows.some((row) => row.unreadPiece !== true) ? false : undefined;
+    }
     if (text.get(key) !== maskedPropertyFingerprint(templateProps[key])) return false;
     const was = inputs.get(key);
     const now = args.inputFingerprints?.[key];
     if (was !== undefined && now !== undefined && was !== now) return false;
     // A parameter that carries a secret is hashed by name: only the plan shows that the parent
     // moved the text around it.
-    return !args.planned.some((row) => row.path === key);
+    return rows.length === 0;
   };
+  const maybeRotated = (token: string): boolean => !tokenVersionKept(record, token, args.secrets);
   for (const key of Object.keys(resolvedProps)) {
     if (!Object.hasOwn(templateProps, key) || !holdsSplit(templateProps[key])) continue;
     if (!Object.hasOwn(recorded, key)) continue;
     if (!valueMentionsDynamicReference(record.properties?.[key])) continue;
     judged.add(key);
+    const recordedText = text.get(key);
+    if (
+      recordedText !== undefined &&
+      recordedText !== maskedPropertyFingerprint(templateProps[key]) &&
+      args.planned.some((row) => row.path === key) &&
+      tokensIn(record.properties?.[key]).some(maybeRotated)
+    ) {
+      stale.add(key);
+    }
     // Two masks prove nothing about each other.
     if (!holdsMaskLeaf(record.properties?.[key])) proven.add(key);
     compared[key] = settled(recorded[key], resolvedProps[key], desired[key], {
       plaintextOf: (token) =>
         resolvedPlaintextOf(args.secrets, token) ??
         (inherited === undefined ? undefined : resolvedPlaintextOf(inherited, token)),
-      maybeRotated: (token) => !tokenVersionKept(record, token, args.secrets),
+      maybeRotated,
       sameTemplate: sameTemplate(key),
     });
   }
-  return { compared, judged, proven };
+  return { compared, judged, proven, stale };
 }
 
 /**
