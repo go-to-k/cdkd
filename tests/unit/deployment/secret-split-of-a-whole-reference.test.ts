@@ -41,6 +41,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 import { CHILD, PARENT, secretSplitHarness, type Harness } from './_secret-split-harness.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import { unmovedMaskedTextKeys } from '../../../src/analyzer/diff-calculator/redaction-masks.js';
 import { maskedPropertyFingerprint } from '../../../src/deployment/masked-property-fingerprints/core.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -245,8 +246,11 @@ describe('a secret rotated since the last deploy', () => {
     await h.deploy(named(select(0, '-', REF), 'x'), APPROVED);
     expect(h.sent).toEqual([]);
     store.value = DELIMITED;
+    const warn = vi.mocked(getLogger().warn);
+    warn.mockClear();
     await h.deploy(named(select(0, '-', REF), 'y'), APPROVED);
     expect(h.sent).toEqual(['update Named']);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('create-only');
   });
 
   it('replaces nothing where the record may only be older than the split', async () => {
