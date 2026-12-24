@@ -25,12 +25,13 @@ import {
   ADOPTING_CREATE_BASE,
   CREATE_BY_NAME_BASE,
   CreateTokenLedger,
-  forgetUnrecordedCreatesByName,
+  settleUnrecordedCreatesByName,
   recordedAdoptingCreates,
   withCreateTokenLedger,
 } from '../../../src/provisioning/providers/create-token-ledger.js';
 import { generatedNameFor, withStackScope } from '../../../src/provisioning/resource-name.js';
 import { orphanedNameCollisionAdvice } from '../../../src/deployment/deploy-engine/name-collision.js';
+import { warnOfUnrecordedCreates } from '../../../src/deployment/deploy-engine/deploy-flow/unrecorded-creates.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import type { CreateTokenLedgerDoc } from '../../../src/state/create-token-ledger.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -231,6 +232,26 @@ describe("an earlier deploy's unfinished create", () => {
     });
   });
 
+  it("a re-run that stops before sending the create keeps the earlier intent; its own new one goes", async () => {
+    for (const stop of ['unsent', 'rejected'] as const) {
+      const store = storeOf(earlier());
+      await run(store, async () => {
+        const guard = GeneratedNameGuard.start(
+          inputOf([create('S', STREAM), create('T', TABLE)], refusingProvider())
+        )!;
+        guard.recordPlannedIntents();
+        await guard.admit('S', {});
+        await guard.admit('T', {});
+        if (stop === 'rejected') {
+          guard.noteSent('S');
+          guard.noteFailed('S', Object.assign(new Error('bad'), { $metadata: { httpStatusCode: 400 } }));
+        }
+        await guard.settle();
+      });
+      expect(Object.keys(store.current()!.sent).sort()).toEqual(['Q', 'S']);
+    }
+  });
+
   it('a successful deploy whose template no longer has it warns of it once, then forgets it', async () => {
     const store = storeOf(
       sentDoc({
@@ -239,21 +260,77 @@ describe("an earlier deploy's unfinished create", () => {
         A: { base: `${ADOPTING_CREATE_BASE}${QUEUE}`, token: 'App-A-abc', firstSentAt: 1 },
       })
     );
-    const left = await run(store, () =>
-      forgetUnrecordedCreatesByName(new Set(['T']), (id) => (id === 'T' ? 'App-T-abc' : undefined))
+    const left: unknown[] = [];
+    await run(store, () =>
+      settleUnrecordedCreatesByName(
+        (id) => id === 'T',
+        (l) => left.push(l)
+      )
     );
     expect(left).toEqual([{ logicalId: 'S', resourceType: STREAM, name: 'App-S-abc' }]);
     expect(Object.keys(store.current()!.sent).sort()).toEqual(['A', 'T']);
   });
 
-  it('one this deploy recorded under another name is warned of too', async () => {
+  it('warns before it forgets: a forget that cannot be written still warned', async () => {
     const store = storeOf(
       sentDoc({ T: { base: `${CREATE_BY_NAME_BASE}${TABLE}`, token: 'App-T-abc', firstSentAt: 1 } })
     );
-    // The template now names T explicitly: this deploy made T, but not as App-T-abc.
-    const left = await run(store, () => forgetUnrecordedCreatesByName(new Set(['T']), () => undefined));
-    expect(left).toEqual([{ logicalId: 'T', resourceType: TABLE, name: 'App-T-abc' }]);
-    expect(store.current()!.sent).toEqual({});
+    const order: string[] = [];
+    store.save.mockImplementation(async () => {
+      order.push('forget');
+      throw new Error('SlowDown');
+    });
+    await run(store, () => settleUnrecordedCreatesByName(() => false, () => order.push('warn')));
+    expect(order).toEqual(['warn', 'forget']);
+  });
+
+  it("never replaces another entry for the id: an earlier create's token survives", async () => {
+    const store = storeOf(sentDoc({ S: { base: 'cdkd-S-token', token: 'fs-token', firstSentAt: 1 } }));
+    await run(store, async () => {
+      const guard = GeneratedNameGuard.start(inputOf([create('S', STREAM)], refusingProvider()))!;
+      guard.recordPlannedIntents();
+      await guard.admit('S', {});
+    });
+    expect(store.current()!.sent['S']).toMatchObject({ base: 'cdkd-S-token', token: 'fs-token' });
+  });
+});
+
+describe('which intents a successful deploy warns of', () => {
+  const engineWith = (candidates: Record<string, string> = {}) =>
+    ({
+      logger: { warn: vi.fn() },
+      generatedNameGuard: { candidate: (id: string) => (candidates[id] ? { name: candidates[id] } : undefined) },
+    }) as never as { logger: { warn: ReturnType<typeof vi.fn> } };
+  const intents = () =>
+    storeOf(
+      sentDoc({
+        Gone: { base: `${CREATE_BY_NAME_BASE}${STREAM}`, token: 'App-Gone-abc', firstSentAt: 1 },
+        Imported: { base: `${CREATE_BY_NAME_BASE}${TABLE}`, token: 'App-Imported-abc', firstSentAt: 1 },
+        Renamed: { base: `${CREATE_BY_NAME_BASE}${TABLE}`, token: 'App-Renamed-abc', firstSentAt: 1 },
+        Same: { base: `${CREATE_BY_NAME_BASE}${TABLE}`, token: 'App-Same-abc', firstSentAt: 1 },
+      })
+    );
+  const records = {
+    Imported: { physicalId: 'App-Imported-abc', resourceType: TABLE, properties: {} },
+    Renamed: { physicalId: 'explicit-name', resourceType: TABLE, properties: {} },
+    Same: { physicalId: 'App-Same-abc', resourceType: TABLE, properties: {} },
+  };
+  const warned = (engine: { logger: { warn: ReturnType<typeof vi.fn> } }) =>
+    engine.logger.warn.mock.calls.map((c) => String(c[0]).split(' ')[0]).sort();
+
+  it('names the one no record holds and the one this deploy created under another name, never an import', async () => {
+    const store = intents();
+    const engine = engineWith();
+    await run(store, () => warnOfUnrecordedCreates(engine as never, records as never, (id) => id === 'Renamed'));
+    expect(warned(engine)).toEqual(['Gone', 'Renamed']);
+    expect(Object.keys(store.current()!.sent).sort()).toEqual(['Imported', 'Same']);
+  });
+
+  it('a no-change deploy creates nothing, so only the one no record holds is named', async () => {
+    const store = intents();
+    const engine = engineWith();
+    await run(store, () => warnOfUnrecordedCreates(engine as never, records as never, () => false));
+    expect(warned(engine)).toEqual(['Gone']);
   });
 });
 

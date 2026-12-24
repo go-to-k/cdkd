@@ -330,19 +330,20 @@ back. When it was the stack's first deploy, deploy again to finish it, or run
 `cdkd destroy` to delete what it created.
 
 A create in progress at the kill is not in the state record, so neither of
-those removes what it made. Before cdkd sends a create under a name it
-derives from the logical id, it records that name in the stack's
-create-token ledger, and later commands read it:
+those removes what it made. Before cdkd sends the create of a type whose
+create refuses a taken name, under a name it derives from the logical id, it
+records that name in the stack's create-token ledger, and later commands read
+it:
 
 | What runs next | What happens |
 | --- | --- |
 | The same template, for a type whose create refuses a taken name (a Kinesis stream, a DynamoDB table) | The create fails on the name, and the error names the unfinished deploy and prints the `cdkd import` that adopts the resource. |
-| A template without the resource | The deploy succeeds and warns of the resource by name. Delete it by hand. |
-| `cdkd destroy` | The destroy warns of the resource by name and leaves it. Delete it by hand. |
+| A template without the resource | The deploy succeeds and warns of the resource by name. If it exists and is yours, delete it by hand. |
+| `cdkd destroy` | The destroy warns of the resource by name and leaves it. If it exists and is yours, delete it by hand. |
 
-cdkd does not take such a resource back on its own. Its name is the only
-link to the killed deploy, and the same stack deployed from another state
-bucket or prefix derives the same name.
+cdkd does not take such a resource back on its own. The record is written
+before the create is sent, so the killed deploy may never have made the
+resource, and then the name can belong to another one.
 
 A successful deploy deletes the journal its earlier failed deploys left. When
 it is killed after it saved its state, or the delete fails, the journal stays

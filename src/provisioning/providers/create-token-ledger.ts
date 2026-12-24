@@ -227,7 +227,12 @@ export class CreateTokenLedger {
 
   /** Must be written BEFORE any of these creates is sent. */
   recordSent(
-    entries: ReadonlyArray<{ logicalId: string; base: string; token: string }>,
+    entries: ReadonlyArray<{
+      logicalId: string;
+      base: string;
+      token: string;
+      onlyIfAbsent?: boolean;
+    }>,
     firstSentAt: number
   ): Promise<void> {
     return this.serialized(async () => {
@@ -242,6 +247,8 @@ export class CreateTokenLedger {
         for (const entry of entries) {
           const recorded = doc.sent[entry.logicalId];
           if (recorded?.base === entry.base && recorded.token === entry.token) continue;
+          // A create-by-name intent never replaces another entry: that one may name a live leftover.
+          if (entry.onlyIfAbsent === true && recorded !== undefined) continue;
           doc.sent[entry.logicalId] = { base: entry.base, token: entry.token, firstSentAt };
           changed = true;
         }
@@ -454,6 +461,8 @@ export async function recordAdoptingCreates(
     resourceType: string;
     name: string;
     refusesTakenName?: boolean;
+    /** Replace this deploy's own entry for the id; no earlier deploy left one. */
+    replacesOwn?: boolean;
   }>
 ): Promise<void> {
   const ledger = ledgerStore.getStore();
@@ -462,6 +471,7 @@ export async function recordAdoptingCreates(
     creates.map((c) => ({
       logicalId: c.logicalId,
       base: `${c.refusesTakenName === true ? CREATE_BY_NAME_BASE : ADOPTING_CREATE_BASE}${c.resourceType}`,
+      ...(c.refusesTakenName === true && c.replacesOwn !== true && { onlyIfAbsent: true }),
       token: c.name,
     })),
     Date.now()
@@ -512,24 +522,23 @@ export async function forgetRecordedCreateTokens(logicalIds: readonly string[]):
 }
 
 /**
- * After a successful deploy: drops, returning them, the create-by-name intents whose resource no
- * record names, including one this deploy recorded under another name.
+ * After a deploy succeeds: names each create-by-name intent whose resource no record holds, then
+ * drops them. Warns before the drop, so a kill in between loses neither.
  */
-export async function forgetUnrecordedCreatesByName(
-  recorded: ReadonlySet<string>,
-  createdUnder: (logicalId: string) => string | undefined = () => undefined
-): Promise<Array<{ logicalId: string; resourceType: string; name: string }>> {
+export async function settleUnrecordedCreatesByName(
+  isRecorded: (logicalId: string, name: string) => boolean,
+  warn: (left: { logicalId: string; resourceType: string; name: string }) => void
+): Promise<void> {
   let intents: ReadonlyMap<string, RecordedAdoptingCreate> | undefined;
   try {
     intents = await recordedCreatesByName();
   } catch {
-    return [];
+    return;
   }
-  const left = [...(intents ?? [])]
-    .filter(([logicalId, i]) => !recorded.has(logicalId) || createdUnder(logicalId) !== i.name)
-    .map(([logicalId, i]) => ({ logicalId, resourceType: i.resourceType, name: i.name }));
-  if (left.length > 0) await forgetRecordedCreateTokens(left.map((l) => l.logicalId));
-  return left;
+  const left = [...(intents ?? [])].filter(([logicalId, i]) => !isRecorded(logicalId, i.name));
+  for (const [logicalId, i] of left)
+    warn({ logicalId, resourceType: i.resourceType, name: i.name });
+  if (left.length > 0) await forgetRecordedCreateTokens(left.map(([logicalId]) => logicalId));
 }
 
 /** Must list every type whose provider calls reserveStackCreateToken. */

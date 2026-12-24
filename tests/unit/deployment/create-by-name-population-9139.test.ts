@@ -29,7 +29,7 @@ describe('create-by-name intents name what the SDK create sends', () => {
     const sdkTypes = new Set(registry.getRegisteredTypes());
     const recording = fallbackNameRuleTypes().filter((t) => sdkTypes.has(t) && recordsCreateByName(t));
     // A floor, measured: an empty population would pass every check below.
-    expect(recording.length).toBeGreaterThanOrEqual(49);
+    expect(recording.length).toBeGreaterThanOrEqual(46);
 
     const text = sources(PROVIDERS_DIR).join('\n');
     const derivedBy = (type: string): boolean =>
@@ -44,6 +44,9 @@ describe('create-by-name intents name what the SDK create sends', () => {
       'AWS::EFS::FileSystem',
       'AWS::IAM::Role',
       'AWS::ElasticLoadBalancingV2::LoadBalancer',
+      'AWS::Lambda::LayerVersion',
+      'AWS::ECS::TaskDefinition',
+      'AWS::IAM::Policy',
     ]) {
       expect(recordsCreateByName(type)).toBe(false);
     }

@@ -328,7 +328,23 @@ export class GeneratedNameGuard {
     } catch (error) {
       return { kind: 'failed', error };
     }
-    if (c.refusesTakenName === true && sent !== c.name) return undefined;
+    if (c.refusesTakenName === true && sent !== c.name) {
+      if (sent === undefined) return undefined;
+      // The plan recorded the name it derived; the create sends another, so record that one.
+      const earlierEntry = (await this.earlierCreatesByName)?.has(logicalId) === true;
+      c = { ...c, name: sent, properties: resolvedProperties };
+      this.candidates.set(logicalId, c);
+      try {
+        await this.writeIntents([c], !earlierEntry);
+      } catch (error) {
+        this.input.warn?.(
+          safeMsg`${logicalId}: could not record its create in the stack's create-token ledger (${
+            describeAwsFailure(error).summary
+          }); creating it anyway.`
+        );
+      }
+      return { kind: 'free' };
+    }
     if (c.deferred && !this.verdicts.has(logicalId)) {
       if (sent === undefined) return undefined;
       c = { ...c, name: sent, properties: resolvedProperties, deferred: false };
@@ -406,8 +422,17 @@ export class GeneratedNameGuard {
    */
   async settle(): Promise<void> {
     await Promise.all([...this.writes].map((w) => w.catch(() => undefined)));
+    const earlier = await this.earlierCreatesByName;
+    // An earlier run's intent outlives this run unless this create returned: its resource may exist.
+    const earlierHolds = (id: string): boolean => {
+      const c = this.candidates.get(id);
+      const e = c?.refusesTakenName === true ? earlier?.get(id) : undefined;
+      return e?.resourceType === c?.resourceType && e?.name === c?.name && e !== undefined;
+    };
     const drop = [...this.recorded].filter(
-      (id) => !this.sent.has(id) || this.returned.has(id) || this.rejected.has(id)
+      (id) =>
+        (!this.sent.has(id) || this.returned.has(id) || this.rejected.has(id)) &&
+        (this.returned.has(id) || !earlierHolds(id))
     );
     const failedAt = new Map(
       [...this.failedAt].filter(([id]) => this.recorded.has(id) && !drop.includes(id))
@@ -421,6 +446,15 @@ export class GeneratedNameGuard {
       } catch (error) {
         lastError = error;
       }
+    }
+    const adopting = drop.some((id) => this.candidates.get(id)?.refusesTakenName !== true);
+    if (!adopting) {
+      this.input.warn?.(
+        safeMsg`Could not clear this deploy's settled creates from the stack's create-token ledger (${
+          describeAwsFailure(lastError).summary
+        }). A later deploy may warn of those resources by name; the next successful deploy clears them.`
+      );
+      return;
     }
     const bounded = await noteAbandonedRun(this.timing.now());
     this.input.warn?.(
@@ -482,13 +516,14 @@ export class GeneratedNameGuard {
     return this.groupNext;
   }
 
-  private async writeIntents(batch: readonly Candidate[]): Promise<void> {
+  private async writeIntents(batch: readonly Candidate[], replacesOwn = false): Promise<void> {
     await recordAdoptingCreates(
       batch.map((b) => ({
         logicalId: b.logicalId,
         resourceType: b.resourceType,
         name: b.name,
         ...(b.refusesTakenName === true && { refusesTakenName: true }),
+        ...(replacesOwn && { replacesOwn: true }),
       }))
     );
     for (const b of batch) this.recorded.add(b.logicalId);
@@ -740,9 +775,17 @@ export class GeneratedNameGuard {
   }
 }
 
+// Their create mints a new version or overwrites by name, so it never refuses a taken name.
+const NEVER_REFUSES_TAKEN_NAME: ReadonlySet<string> = new Set([
+  'AWS::ECS::TaskDefinition',
+  'AWS::IAM::Policy',
+  'AWS::Lambda::LayerVersion',
+]);
+
 /** Whether an SDK create of this type, naming nothing, records a create-by-name intent. */
 export function recordsCreateByName(resourceType: string): boolean {
   if (replacementCreateAdoptsName(resourceType, 'sdk')) return false;
+  if (NEVER_REFUSES_TAKEN_NAME.has(resourceType)) return false;
   // These providers rewrite the derived name (a prefix flag), so the intent would name another.
   if (Object.hasOwn(SENT_NAME_REWRITTEN, resourceType)) return false;
   return fallbackNameRuleTypes().includes(resourceType);

@@ -67,6 +67,20 @@ describe('ledgerHoldsRecord (go-to-k/cdkd#7704)', () => {
     expect(log.warns[0]).not.toContain('by its create token');
   });
 
+  it('names the take-back when a token entry sits beside create-by-name intents (go-to-k/cdkd#9139)', async () => {
+    const log = logger();
+    const doc = {
+      ledgerVersion: 1,
+      nonce: 'n',
+      sent: {
+        S: { base: 'create-by-name:AWS::Kinesis::Stream', token: 'S-abc', firstSentAt: 1 },
+        Files: { base: 'Files', token: 'Files', firstSentAt: 1 },
+      },
+    };
+    expect(await ledgerHoldsRecord({ loadCreateTokenLedger: vi.fn(async () => doc) }, 'S', 'us-east-1', log)).toBe(true);
+    expect(log.warns[0]).toContain('by its create token');
+  });
+
   it('keeps it while the ledger names a create, naming it and cdkd deploy before cdkd destroy', async () => {
     const log = logger();
     const held = await ledgerHoldsRecord(

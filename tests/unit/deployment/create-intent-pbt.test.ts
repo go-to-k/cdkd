@@ -1,9 +1,9 @@
 /**
  * Property twin of specs/tla/create-intent/CdkdCreateIntent.tla (go-to-k/cdkd#9139): a deploy is
- * killed at any point of a name-refusing create, then the same template, one without the
- * resource, or a destroy runs. NoSilentLeak (CdkdCreateIntent.tla:89): a resource AWS holds that
- * no record names is named to the user. CauseNamed (CdkdCreateIntent.tla:91): a collision over it
- * names the killed deploy.
+ * killed at any point of a name-refusing create, re-runs may stop before sending it (Rerun), then
+ * the same template, one without the resource, or a destroy runs. NoSilentLeak
+ * (CdkdCreateIntent.tla:98): a resource AWS holds that no record names is named to the user.
+ * CauseNamed (CdkdCreateIntent.tla:100): a collision over it names the killed deploy.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -17,7 +17,7 @@ vi.mock('../../../src/utils/logger.js', () => ({ getLogger: () => loggerFns }));
 import { GeneratedNameGuard, type GeneratedNameGuardInput } from '../../../src/deployment/generated-name-guard.js';
 import {
   CreateTokenLedger,
-  forgetUnrecordedCreatesByName,
+  settleUnrecordedCreatesByName,
   withCreateTokenLedger,
 } from '../../../src/provisioning/providers/create-token-ledger.js';
 import { withStackScope } from '../../../src/provisioning/resource-name.js';
@@ -77,6 +77,16 @@ async function killedDeploy(store: Store, killAt: KillAt): Promise<{ aws: boolea
   });
 }
 
+/** Rerun: the same template again, stopping before its create is sent. */
+async function failedRerun(store: Store): Promise<void> {
+  await inRun(store, async () => {
+    const guard = GeneratedNameGuard.start(input())!;
+    guard.recordPlannedIntents();
+    await guard.admit('S', {});
+    await guard.settle();
+  });
+}
+
 async function nextRun(store: Store, next: NextRun, recorded: boolean): Promise<{ told: boolean; causeNamed: boolean }> {
   if (next === 'same') {
     return inRun(store, async () => {
@@ -86,8 +96,14 @@ async function nextRun(store: Store, next: NextRun, recorded: boolean): Promise<
     });
   }
   if (next === 'without') {
-    const left = await inRun(store, () => forgetUnrecordedCreatesByName(new Set(recorded ? ['S'] : [])));
-    return { told: left.some((l) => l.logicalId === 'S'), causeNamed: true };
+    let told = false;
+    await inRun(store, () =>
+      settleUnrecordedCreatesByName(
+        (id) => recorded && id === 'S',
+        (l) => (told ||= l.logicalId === 'S')
+      )
+    );
+    return { told, causeNamed: true };
   }
   const warns: string[] = [];
   await ledgerOnlyCreatesKeepRecord({
@@ -115,9 +131,11 @@ describe('CdkdCreateIntent twin (go-to-k/cdkd#9139)', () => {
       fc.asyncProperty(
         fc.constantFrom<KillAt>('beforeSend', 'afterSend', 'afterReturn'),
         fc.constantFrom<NextRun>('same', 'without', 'destroy'),
-        async (killAt, next) => {
+        fc.nat({ max: 2 }),
+        async (killAt, next, reruns) => {
           const store = new Store();
           const { aws, recorded } = await killedDeploy(store, killAt);
+          if (!recorded) for (let i = 0; i < reruns; i++) await failedRerun(store);
           // A collision happens only when the killed run's resource is in AWS and unrecorded.
           const effective: NextRun = next === 'same' && (!aws || recorded) ? 'without' : next;
           const { told, causeNamed } = await nextRun(store, effective, recorded);
@@ -125,7 +143,7 @@ describe('CdkdCreateIntent twin (go-to-k/cdkd#9139)', () => {
           if (effective === 'same') expect(causeNamed).toBe(true);
         }
       ),
-      { numRuns: 30 }
+      { numRuns: 60 }
     );
   });
 });
