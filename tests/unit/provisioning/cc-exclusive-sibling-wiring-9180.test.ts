@@ -142,8 +142,8 @@ describe('every route to a Cloud Control update (go-to-k/cdkd#9180)', () => {
     ['deploy, VersionNumber declared', bag('BACKWARD', BY_NUMBER), bag('NONE', BY_NUMBER), undefined, 'IsLatest'],
     ['deploy, IsLatest declared', bag('BACKWARD', BY_LATEST), bag('NONE', BY_LATEST), undefined, 'VersionNumber'],
     ['rollback, VersionNumber declared', bag('BACKWARD', BY_NUMBER), bag('FULL', BY_NUMBER), { replayingState: true }, 'IsLatest'],
-    ['revert, VersionNumber declared', readBack('BACKWARD'), readBack('DISABLED'), { desiredFromAwsReadback: true, recordedTemplate: bag('BACKWARD', BY_NUMBER) }, 'IsLatest'],
-    ['revert, IsLatest declared', readBack('BACKWARD'), readBack('DISABLED'), { desiredFromAwsReadback: true, recordedTemplate: bag('BACKWARD', BY_LATEST) }, 'VersionNumber'],
+    ['revert, VersionNumber declared', readBack('BACKWARD'), readBack('DISABLED'), { desiredFromAwsReadback: true, declaredMembers: bag('BACKWARD', BY_NUMBER) }, 'IsLatest'],
+    ['revert, IsLatest declared', readBack('BACKWARD'), readBack('DISABLED'), { desiredFromAwsReadback: true, declaredMembers: bag('BACKWARD', BY_LATEST) }, 'VersionNumber'],
   ];
   it.each(ROUTES)('%s', async (_route, desired, previous, context, removed) => {
     await update(desired, previous, context);
@@ -201,10 +201,10 @@ describe('every route to a Cloud Control update (go-to-k/cdkd#9180)', () => {
   });
 
   it('a revert that does not know the template, or whose template lacks the object, stays refused', async () => {
-    for (const recordedTemplate of [undefined, bag('BACKWARD')]) {
+    for (const declaredMembers of [undefined, bag('BACKWARD')]) {
       mockCloudControlSend.mockClear();
       await expect(
-        update(readBack('BACKWARD'), readBack('DISABLED'), { desiredFromAwsReadback: true, recordedTemplate })
+        update(readBack('BACKWARD'), readBack('DISABLED'), { desiredFromAwsReadback: true, declaredMembers })
       ).rejects.toThrow('both cannot be provided');
       expect(sentPatches()).toHaveLength(1);
     }
@@ -215,7 +215,7 @@ describe('every route to a Cloud Control update (go-to-k/cdkd#9180)', () => {
     await expect(
       update(readBack('BACKWARD'), readBack('DISABLED'), {
         desiredFromAwsReadback: true,
-        recordedTemplate: bag('BACKWARD', BY_NUMBER),
+        declaredMembers: bag('BACKWARD', BY_NUMBER),
       })
     ).rejects.toThrow('/CheckpointVersion/IsLatest');
   });
@@ -236,7 +236,7 @@ describe('every route to a Cloud Control update (go-to-k/cdkd#9180)', () => {
     await expect(
       update(readBack('BACKWARD'), readBack('DISABLED'), {
         desiredFromAwsReadback: true,
-        recordedTemplate: bag('BACKWARD', BY_NUMBER),
+        declaredMembers: bag('BACKWARD', BY_NUMBER),
       })
     ).rejects.toThrow(/without \/CheckpointVersion\/IsLatest.*could not read whether AWS changed/);
     expect(live['Compatibility']).toBe('BACKWARD');
@@ -289,7 +289,7 @@ describe('the re-send itself (go-to-k/cdkd#9180)', () => {
   it.each(LISTS)('a revert whose list AWS returns %s', async (_name, after, unchanged) => {
     const { sends, error } = await send({ ...rules(a, b), Mode: 'old' }, after, ['ruleName is not valid here'], {
       desiredIsReadBack: true,
-      recordedTemplate: rules({ RuleName: 'a' }, { RuleName: 'b' }),
+      declaredMembers: rules({ RuleName: 'a' }, { RuleName: 'b' }),
     });
     expect(sends[1]!.slice(1).map(({ path }) => path)).toEqual(['/RuleList/0/FilledIds', '/RuleList/1/FilledIds']);
     if (unchanged) expect(error).toBeUndefined();
@@ -338,7 +338,7 @@ describe('the re-send itself (go-to-k/cdkd#9180)', () => {
     const before = { Mode: 'old', FirstConfig: { FilledName: 'b' } };
     const { sends, error } = await send(before, before, ['filledName is not valid here'], {
       desiredIsReadBack: true,
-      recordedTemplate: { Mode: 'new', FirstConfig: {} },
+      declaredMembers: { Mode: 'new', FirstConfig: {} },
     });
     expect(sends).toHaveLength(1);
     expect(String(error)).toContain('filledName');

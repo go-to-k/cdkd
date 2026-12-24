@@ -507,7 +507,7 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   onKeptUndeclaredRemoved?: (paths: readonly string[]) => void;
   onExclusiveSiblingsRemoved?: (paths: readonly string[]) => void;
   /** The template side of a drift revert, whose `desired` is a read-back. */
-  recordedTemplate?: Readonly<Record<string, unknown>> | undefined;
+  declaredMembers?: Readonly<Record<string, unknown>> | undefined;
   /** Template bags only: never for drift revert (read-back bag) or a protection flip. */
   retryNamedUndeclaredMembers?: boolean;
   namedRemovable?: () => Promise<RemovableMember | undefined>;

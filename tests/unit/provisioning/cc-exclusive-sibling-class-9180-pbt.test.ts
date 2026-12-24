@@ -70,7 +70,7 @@ async function run(args: {
       desired: revert ? appliedModel(live, patch)! : template,
       desiredIsReadBack: revert,
       retryNamedUndeclaredMembers: !revert,
-      recordedTemplate: revert ? template : undefined,
+      declaredMembers: revert ? template : undefined,
       resourceType: args.type,
       removable: () => Promise.resolve(() => true),
       namedRemovable: () => Promise.resolve((at) => !args.fixed(at)),

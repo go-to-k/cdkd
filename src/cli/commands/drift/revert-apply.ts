@@ -54,6 +54,7 @@ import {
 } from '../../../state/unsettled-properties.js';
 import {
   declaredEmptyProperties,
+  declaredMembers,
   declaredSetProperties,
   declaredTrueProperties,
 } from './baseline-keys.js';
@@ -244,9 +245,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
             declaredTrueProperties: declaredTrueProperties(stateResource.properties),
             declaredSetProperties: declaredSetProperties(stateResource.properties),
             // An unsettled record can lack a member the template declares.
-            ...(unsettledPropertiesOf(stateResource).size === 0 && {
-              recordedTemplate: stateResource.properties,
-            }),
+            ...(unsettledPropertiesOf(stateResource).size === 0 &&
+              stateResource.properties && {
+                declaredMembers: declaredMembers(stateResource.properties),
+              }),
             ...(outcome.resourceType === 'AWS::EC2::SecurityGroup' && {
               siblingSgRuleIds: new Set(
                 siblingRecordedSgRuleIds(

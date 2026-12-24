@@ -1,5 +1,6 @@
 import type { JsonPatchOp } from './json-patch-generator.js';
 import { displayIdent } from '../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { markNonRetryable } from '../deployment/retryable-errors.js';
 import { throwIfDeadlineExpired } from '../deployment/resource-deadline.js';
 import {
@@ -101,7 +102,7 @@ export async function sendWithoutExclusiveSiblings<T>(
     desired: Json;
     desiredIsReadBack?: boolean;
     /** On a drift revert `desired` is a read-back, so only this says what the template declares. */
-    recordedTemplate?: Readonly<Json> | undefined;
+    declaredMembers?: Readonly<Json> | undefined;
     retryNamedUndeclaredMembers?: boolean;
     send: (patch: readonly JsonPatchOp[]) => Promise<T>;
     readLiveModel: () => Promise<Json | undefined>;
@@ -110,7 +111,7 @@ export async function sendWithoutExclusiveSiblings<T>(
 ): Promise<T> {
   const revert = args.desiredIsReadBack === true;
   if (!revert && args.retryNamedUndeclaredMembers !== true) throw last;
-  const template = revert ? args.recordedTemplate : args.desired;
+  const template = revert ? args.declaredMembers : args.desired;
   if (template === undefined || args.namedRemovable === undefined) throw last;
   if (!isSettledContentRefusal(first) || !isSettledContentRefusal(last)) throw last;
   // cdkd's own notes, which name members too, follow AWS's text.
@@ -167,7 +168,7 @@ async function requireUnchanged(
   throw markNonRetryable(
     new Error(
       `AWS accepted the revert only without ${shown(moved)}, which the template does not declare, ` +
-        `and ${found}. The other reverted values were applied. Run cdkd drift to ${next}, then ` +
+        `and ${found}. The other reverted values were applied. Run ${proseQuoted(cdkdRemedy('cdkd drift'))} to ${next}, then ` +
         `declare the value you want and deploy, or accept it (go-to-k/cdkd#9180).`
     )
   );
