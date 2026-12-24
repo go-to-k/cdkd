@@ -37,6 +37,11 @@ import type { Construct } from 'constructs';
  * AWS, and state must record that value, not the reference: before the fix the
  * save spelled the new reference over it, so `into-ref-ok` (the same change
  * without the queue) was NO_CHANGE and the value never reached AWS.
+ *
+ * v5 (`ROLLBACK_SECRET_FAIL=nested`, go-to-k/cdkd#9124): the nested stack's
+ * secret changes, then the update of `NestedReader`, which reads it from the
+ * parent, fails. The reader is reverted before the nested stack, so the rollback
+ * must name it and `cdkd drift --revert`.
  */
 export class RollbackRegeneratedSecretStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -93,6 +98,31 @@ export class RollbackRegeneratedSecretStack extends cdk.Stack {
       // range is [128, 10240]) after the secret's update regenerated it.
       (fn.node.defaultChild as lambda.CfnFunction).addPropertyOverride('MemorySize', 20000);
     }
+
+    const nested = new cdk.NestedStack(this, 'Nested');
+    const nestedSecret = new secretsmanager.Secret(nested, 'NestedSec', {
+      generateSecretString: {
+        secretStringTemplate: JSON.stringify({ username: 'nested' }),
+        generateStringKey: 'password',
+        excludePunctuation: true,
+        passwordLength: mode === 'nested' ? 24 : 20,
+      },
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    const nestedReader = new lambda.Function(this, 'NestedReader', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('exports.handler = async () => "ok";'),
+      environment: {
+        PW: nestedSecret.secretValueFromJson('password').unsafeUnwrap(),
+        PLAIN: mode === 'nested' ? 'two' : 'one',
+      },
+    });
+    if (mode === 'nested') {
+      (nestedReader.node.defaultChild as lambda.CfnFunction).addPropertyOverride('MemorySize', 20000);
+    }
+    new cdk.CfnOutput(this, 'NestedSecretArn', { value: nestedSecret.secretArn });
+    new cdk.CfnOutput(this, 'NestedReaderName', { value: nestedReader.functionName });
 
     new cdk.CfnOutput(this, 'SecretArn', { value: secret.secretArn });
     new cdk.CfnOutput(this, 'FunctionName', { value: fn.functionName });

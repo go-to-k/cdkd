@@ -4,6 +4,8 @@ import { graphQLSchemaApiId, resolverApiId } from '../../provisioning/providers/
 import { type CompletedOperation, type FailedOperation } from './types.js';
 import { deepEqual, isReplacementOp } from './plan/classify.js';
 import { dynamicReferenceTokens } from '../secret-redaction.js';
+import { referenceProvenanceOf } from '../reference-provenance-record.js';
+import { canonicalizeRegion } from '../../utils/aws-partition.js';
 
 const SECRET_TYPE = 'AWS::SecretsManager::Secret';
 
@@ -67,6 +69,35 @@ export function leafReadsSecret(leaf: string, addresses: ReadonlySet<string>): b
     const id = secretsManagerTokenSecretId(token);
     return id !== undefined && addresses.has(id);
   });
+}
+
+/** A secret named without its ARN is another secret in another region. */
+export function namesSecretOf(
+  token: string,
+  recordedRegion: string | undefined,
+  region: string
+): boolean {
+  return (
+    secretsManagerTokenSecretId(token)?.startsWith('arn:') === true ||
+    recordedRegion === undefined ||
+    canonicalizeRegion(recordedRegion) === canonicalizeRegion(region)
+  );
+}
+
+export function recordReadsSecret(
+  record: ResourceState,
+  addresses: ReadonlySet<string>,
+  region: string
+): boolean {
+  const provenance = referenceProvenanceOf(record);
+  return dynamicReferenceTokens(JSON.stringify(record.properties ?? {})).some(
+    (token) =>
+      leafReadsSecret(token, addresses) && namesSecretOf(token, provenance?.[token]?.region, region)
+  );
+}
+
+export function leafReadsSomeSecret(leaf: string): boolean {
+  return dynamicReferenceTokens(leaf).some((t) => secretsManagerTokenSecretId(t) !== undefined);
 }
 
 export function readsRegeneratingSecret(
