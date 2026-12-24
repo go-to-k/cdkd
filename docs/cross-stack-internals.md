@@ -960,7 +960,11 @@ in [`src/state/active-import-consumers.ts`](https://github.com/go-to-k/cdkd/blob
 1. It runs unless the producing stack's record is known to export nothing:
    an empty `state.outputs` AND an `exportNames` list that is present and
    empty. A record whose export set is unknown (no `exportNames`) or
-   unreadable is scanned.
+   unreadable is scanned. It runs on the record read before the
+   confirmation prompt, and again under the stack lock when either that
+   record or the one read under the lock may publish an export: a deploy
+   can add an export while the prompt waits. A record with no resources is
+   scanned under its lock too.
 2. `stateBackend.listStacks()` enumerates every stack in the bucket.
 3. `getState` runs in parallel for each, excluding the producer itself.
 4. Each consumer's `imports[]` is filtered for entries matching
