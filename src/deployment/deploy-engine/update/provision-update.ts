@@ -461,7 +461,6 @@ export async function provisionUpdate(
   const parameterSettledPaths = new Set<string>();
   const parameterHeldKeys = new Set<string>();
   const parameterUnreadablePaths: string[] = [];
-  const unprovenKeys: string[] = [];
   // Only unreported keys may be settled by MACs: replays never send unreadable ones, so AWS cannot
   // diverge from a MAC.
   const parameterUnreportedPaths = new Set<string>();
@@ -575,10 +574,8 @@ export async function provisionUpdate(
         } else if (held === 'sent') {
           if (verdict === 'differs') rotatedKeys.push(key);
           parameterSettledPaths.add(key);
-        } else if (held === 'no-mac' && verdict !== 'differs' && !unsettledNames.has(key)) {
-          unprovenKeys.push(key);
-          parameterSettledPaths.add(key);
         } else if (verdict === 'not-readable') {
+          if (held === 'no-mac') engine.noEchoRun.unprovenHeldKeys.add(`${logicalId}.${key}`);
           parameterUnreadablePaths.push(key);
           parameterUnreportedPaths.add(key);
         }
@@ -653,9 +650,6 @@ export async function provisionUpdate(
     engine.logger.debug(
       safeMsg`Skipping ${logicalId}: AWS already holds every NoEcho value it carries, and nothing else changed`
     );
-    for (const key of unprovenKeys) {
-      engine.noEchoRun.unprovenHeldKeys.add(`${logicalId}.${key}`);
-    }
     // Keys in `staleUnprovableKeys` keep stale leaves, or every later deploy reads them as moved
     // and refuses.
     const staleHeld = staleCoordinates.filter(

@@ -114,7 +114,7 @@ export function warnUnprovenHeldKeys(
   const keys = [...engine.noEchoRun.unprovenHeldKeys].sort();
   if (keys.length === 0) return;
   engine.logger.warn(
-    safeMsg`Stack ${stackName}: cdkd cannot tell whether AWS holds the current value of ${keys.join(', ')}, fed by a NoEcho parameter that holds a {{resolve:...}} reference, and does not send it: an earlier cdkd may have sent the text of the reference, and a change to the parameter is not applied there. Allow the deploying identity to use the KMS key alias/cdkd-noecho-mac in ${engine.stackRegion} (kms:GenerateMac; to create the key also kms:DescribeKey, kms:CreateKey, kms:PutKeyPolicy and kms:CreateAlias) and deploy again: cdkd then sends the value once and compares it from then on.`
+    safeMsg`Stack ${stackName}: cdkd cannot tell whether AWS holds the current value of ${keys.join(', ')}, fed by a NoEcho parameter that holds a {{resolve:...}} reference, so it sends the value on every deploy. To have it sent only when the parameter changes, allow the deploying identity to use the KMS key alias/cdkd-noecho-mac in ${engine.stackRegion} (kms:GenerateMac; to create the key also kms:DescribeKey, kms:CreateKey, kms:PutKeyPolicy and kms:CreateAlias).`
   );
 }
 

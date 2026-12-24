@@ -242,9 +242,9 @@ the value nor a reference given with `--parameters`.
   place. A create-only property is not replaced for it: the deploy warns and
   names the flag to replace the resource with. An older cdkd run on the stack
   afterwards sends the text again.
-- **Without a usable MAC key**, a property AWS does not report is not sent on
-  every deploy. cdkd warns once per deploy that it cannot tell whether AWS holds
-  the value, and names what to grant.
+- **Without a usable MAC key**, a property AWS does not report is sent on every
+  deploy, as for any `NoEcho` parameter, and one warning per deploy names what
+  to grant.
 - **A custom resource is refused** when the reference names a secret, before
   anything changes. One an earlier cdkd gave the text to stays as it is while its
   properties do not change, and its `Delete` event carries that text, never the

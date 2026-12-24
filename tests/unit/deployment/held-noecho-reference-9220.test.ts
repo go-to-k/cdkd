@@ -386,7 +386,7 @@ describe('a NoEcho parameter that holds a reference', () => {
 });
 
 describe('without a usable KMS key', () => {
-  it('does not send a property AWS does not report, and says so in one line', async () => {
+  it('sends a property AWS does not report on every deploy, and says so in one line', async () => {
     const { template } = caseOf({ writer: 'default', shape: 'member', service: 'secret' });
     const both = structuredClone(template) as { Resources: Record<string, unknown> };
     both.Resources['S'] = structuredClone(both.Resources['R']);
@@ -396,7 +396,7 @@ describe('without a usable KMS key', () => {
     expect(first.sent).toHaveLength(2);
     for (let i = 0; i < 2; i++) {
       const run = await world.deploy(both);
-      expect(run.sent).toEqual([]);
+      expect(updates(run)).toHaveLength(2);
       expect(warnings()).toHaveLength(1);
       expect(warnings()[0]).toMatch(/R\.Environment, S\.Environment.*kms:GenerateMac/);
     }
@@ -407,15 +407,25 @@ describe('without a usable KMS key', () => {
     expect(warnings()).toEqual([]);
   });
 
-  it('keeps the MAC of the last send', async () => {
-    const { template } = caseOf({ writer: 'default', shape: 'member', service: 'secret' });
+  it.each([
+    ['another reference', SECURE, 'plain-secure-value'],
+    ['a literal', 'literal-value-two', 'literal-value-two'],
+  ])('applies a change of the parameter to %s, and compares again once the key is back', async (_label, next, value) => {
+    const template = (text: string): Bag => ({
+      ...resource({ Environment: { Variables: { X: { Ref: 'P' } } } }),
+      Parameters: { P: { Type: 'String', NoEcho: true, Default: text } },
+    });
     const world = new World(['Environment']);
-    await world.deploy(template);
-    const macs = world.state!.resources['R']!.noEchoValueMacs;
-    expect(macs).toBeDefined();
+    await world.deploy(template(SECRET));
     kms.usable = false;
-    await world.deploy(template);
-    expect(world.state!.resources['R']!.noEchoValueMacs).toEqual(macs);
+    const run = await world.deploy(template(next));
+    expect(updates(run)).toEqual([{ Role: 'r', Environment: { Variables: { X: value } } }]);
+    kms.usable = true;
+    // A MAC of the earlier value must not pass for the one just sent.
+    expect(updates(await world.deploy(template(SECRET)))).toEqual([
+      { Role: 'r', Environment: { Variables: { X: 'plain-secret-value' } } },
+    ]);
+    expect((await world.deploy(template(SECRET))).sent).toEqual([]);
   });
 
   it('still corrects a text AWS reports', async () => {
