@@ -2083,7 +2083,9 @@ update compares, or swallows a failed read, implements `readUnsettled`. One
 whose resource has in-progress states implements `unsettledInTransition`: the
 engine then refuses to diff a moving key, keeps it unsettled after an update
 until AWS shows the template's value, and `cdkd drift --accept` / `--revert`
-keep it too (#5487). A key the update removes is settled by the provider's
+keep it too (#5487). Where the refusal is unwanted because the update call
+itself waits, implement `ownUpdateInTransition` instead: only the read right
+after an update asks it (#9094). A key the update removes is settled by the provider's
 `unsettledValueSettled` verdict when it gives one; otherwise a rollback revert
 restoring a record that omits the key keeps it unsettled while the read still
 shows the forward value rather than the restored snapshot

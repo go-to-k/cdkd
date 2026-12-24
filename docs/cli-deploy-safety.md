@@ -42,6 +42,7 @@ these refusals, the resource the message names has not been deleted.
 | --- | --- | --- |
 | `The following resource types are not supported by cdkd` | cdkd has no way to manage the type | [`--allow-unsupported-types`](cli-deploy-safety-routing.md#allow-unsupported-types-deploy-destroy) |
 | `STATEFUL_REPLACE_BLOCKED`, or `requires replacement ... but it is a stateful resource` | A template change replaces a resource that holds data | [Property-driven replacement](#property-driven-replacement-and-stateful-replace-blocked) |
+| `IN_PLACE_UPDATE_REFUSED`, or `cannot be changed this way on an existing resource` | The resource cannot take the change in place, such as a new key on a `TableV2` | Keep the deployed value, or use [`--replace`](cli-deploy-safety-replacement.md#replace-deploy) if the message names it |
 | `cannot be updated in place by the provisioning layer` | A rejected update would replace a resource that holds data | [An update the route cannot apply in place](#an-update-the-route-cannot-apply-in-place) |
 | `ResourceUpdateNotSupportedError` | AWS has no update call for the type | [`--replace`](cli-deploy-safety-replacement.md#replace-deploy) |
 | `Cloud Control cannot update ... in place (NotUpdatable)` | AWS refuses to update a property in place that cdkd does not know replaces | [`--replace-resource`](#replace-resource-deploy) |
@@ -190,7 +191,8 @@ them. Every path that consults this guard:
 | [`--replace-resource`](#replace-resource-deploy), and a resource that reads its target through create-only properties | Before anything is touched |
 | A create-only property or the `Type` changed in the template, or a create-only property that is exactly a `Ref` or `Fn::GetAtt` of a resource the template renames from one literal name of letters, digits and single hyphens to another, through a read that embeds the name (an EventBridge bus's `Arn`, a queue's `QueueUrl`, ...) | Before anything is touched |
 | A create-only property whose value is known only during the deploy (any other moved reference, a secret or `NoEcho` value) | Mid-deploy, once the value is known |
-| `--replace`, after an update AWS has no call for | Mid-deploy |
+| An update the plan already knows AWS refuses, such as a new key on a `TableV2`; `--replace` is needed as well | Before anything is touched |
+| `--replace`, after any other update AWS has no call for | Mid-deploy |
 | The Cloud Control fallback, after an update it cannot perform | Mid-deploy |
 
 The template change and the Cloud Control fallback need no other flag, so a

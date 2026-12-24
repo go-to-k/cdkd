@@ -48,7 +48,8 @@ export async function baselineAfterRevert(args: {
   settle?: SettleBaseline | undefined;
   logger: Pick<Logger, 'debug'> & Partial<Pick<Logger, 'warn'>>;
 }): Promise<{ baseline: Record<string, unknown>; kept: string[] }> {
-  const { logicalId, record, earlier, proof, read, provider } = args;
+  const { logicalId, record, earlier, read, provider } = args;
+  const proof = args.proof && withoutStaleKeys(args.proof, args);
   const changed = revertSentKeys(record.properties, args.reverted);
   for (const key of args.sent ?? []) changed.add(key);
   const common = {
@@ -65,23 +66,20 @@ export async function baselineAfterRevert(args: {
       keys,
       ...(proof !== undefined && { proof }),
     });
-  const first = await seed(
-    earlier === undefined || process.env['CDKD_NO_WAIT'] === 'true' ? new Set() : changed
-  );
+  const expected = await seed(earlier === undefined ? new Set() : changed);
+  // A key AWS is still changing holds the restored value too, with no warning.
   const settled =
-    first.seeded.length === 0
+    expected.seeded.length === 0 || process.env['CDKD_NO_WAIT'] === 'true'
       ? []
-      : await notInTransition(provider, logicalId, record, first.seeded);
-  const expected = await seed(new Set(settled));
-  if (expected.seeded.length > 0) {
-    const names = expected.seeded;
+      : await notInTransition(provider, logicalId, record, expected.seeded);
+  if (settled.length > 0) {
+    const names = settled;
     (args.logger.warn ?? args.logger.debug).call(
       args.logger,
       safeMsg`Rollback: ${displaySafe(logicalId)} (${displaySafe(record.resourceType)}): the revert reported success, but the read right after it does not hold the restored ${displaySafe(names.join(', '))}; 'cdkd drift' reports ${names.length === 1 ? 'it' : 'them'}, and ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} sends ${names.length === 1 ? 'it' : 'them'} again (go-to-k/cdkd#8661).`
     );
   }
-  if (!first.compared || !expected.compared)
-    warnUncompared(args.logger, logicalId, record.resourceType);
+  if (!expected.compared) warnUncompared(args.logger, logicalId, record.resourceType);
   const kept = await baselineHoldingExpected({
     ...common,
     record,
@@ -100,6 +98,46 @@ export async function baselineAfterRevert(args: {
     );
   }
   return { baseline: kept.baseline, kept: names };
+}
+
+const holdsBlock = (value: unknown): boolean =>
+  Array.isArray(value) ? value.some(holdsBlock) : typeof value === 'object' && value !== null;
+
+/** A template may spell a number or a boolean as a string. */
+function plain(value: unknown): string {
+  return keyOrderFreeJson(
+    JSON.parse(JSON.stringify(value ?? null), (_key, v: unknown) =>
+      typeof v === 'number' || typeof v === 'boolean' ? String(v) : v
+    )
+  );
+}
+
+/**
+ * A read holding exactly what the reverted update sent, where the proof holds something else, is
+ * stale rather than AWS's spelling: such a key is judged as if the proof held the restored value.
+ * Not a block, where AWS may instead have kept a member the revert left out.
+ */
+function withoutStaleKeys(
+  proof: Record<string, unknown>,
+  {
+    record,
+    reverted,
+    read,
+  }: Pick<Parameters<typeof baselineAfterRevert>[0], 'record' | 'reverted' | 'read'>
+): Record<string, unknown> {
+  const out = { ...proof };
+  for (const [key, restored] of Object.entries(record.properties ?? {})) {
+    if (!Object.hasOwn(read, key) || holdsBlock(read[key])) continue;
+    const now = plain(read[key]);
+    if (
+      now !== plain(proof[key]) &&
+      now !== plain(restored) &&
+      reverted.some((bag) => bag !== undefined && plain(bag[key]) === now)
+    ) {
+      out[key] = restored;
+    }
+  }
+  return out;
 }
 
 /** What a deploy that left these keys alone keeps too. With no bag, what was sent is unknown. */

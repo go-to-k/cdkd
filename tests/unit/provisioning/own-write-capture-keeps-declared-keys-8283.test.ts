@@ -49,6 +49,16 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
     'AWS::CloudWatch::AnomalyDetector',
   ],
   'src/provisioning/providers/codebuild/read-state.ts': ['AWS::CodeBuild::Project'],
+  // go-to-k/cdkd#9094: a pending value replaces the live one. `AWS::RDS::DBInstance` reads through it
+  // too; the generated response does not reach every key it declares, so
+  // `rds-late-applied-read-9094.test.ts` covers it.
+  'src/provisioning/providers/db-transition.ts': [
+    'AWS::RDS::DBCluster',
+    'AWS::DocDB::DBInstance',
+    'AWS::DocDB::DBCluster',
+    'AWS::Neptune::DBInstance',
+    'AWS::Neptune::DBCluster',
+  ],
   'src/provisioning/providers/dynamodb-globaltable/read-support.ts': ['AWS::DynamoDB::GlobalTable'],
   'src/provisioning/providers/dynamodb-globaltable/read.ts': ['AWS::DynamoDB::GlobalTable'],
   'src/provisioning/providers/dynamodb-table/read-current-state.ts': ['AWS::DynamoDB::Table'],

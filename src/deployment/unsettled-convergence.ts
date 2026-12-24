@@ -320,9 +320,11 @@ export interface SentValueComparator {
 
 export async function sentValueComparator(
   provider: ResourceProvider,
-  resourceType: string
+  resourceType: string,
+  /** The template's properties: a provider compares some keys only where they are declared. */
+  declared?: Record<string, unknown>
 ): Promise<SentValueComparator> {
-  const ignorePaths = provider.getDriftUnknownPaths?.(resourceType) ?? [];
+  const ignorePaths = provider.getDriftUnknownPaths?.(resourceType, declared) ?? [];
   const unorderedPaths = provider.getDriftUnorderedPaths?.(resourceType) ?? [];
   const listPaths = unknownListPaths(ignorePaths);
   // Cloud Control reads never return write-only values; SDK reads may, so only CC paths are

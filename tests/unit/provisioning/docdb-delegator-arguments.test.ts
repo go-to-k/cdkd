@@ -121,9 +121,9 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['readUnsettled', 'read-state', 'readUnsettled', 7],
   ['unsettledInTransition', 'read-state', 'unsettledInTransition', 6],
   ['import', 'import', 'importImpl', 1],
-  ['readCurrentState', 'read-state', 'readCurrentState', 4],
-  ['readCurrentStateDBInstance', 'read-state', 'readCurrentStateDBInstance', 1],
-  ['readCurrentStateDBCluster', 'read-state', 'readCurrentStateDBCluster', 2],
+  ['readCurrentState', 'read-state', 'readCurrentState', 5],
+  ['readCurrentStateDBInstance', 'read-state', 'readCurrentStateDBInstance', 3],
+  ['readCurrentStateDBCluster', 'read-state', 'readCurrentStateDBCluster', 3],
   ['importDBInstance', 'import', 'importDBInstance', 1],
   ['importDBCluster', 'import', 'importDBCluster', 1],
 ];

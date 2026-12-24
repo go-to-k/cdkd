@@ -213,7 +213,7 @@ if [ "${P2B_RC}" -eq 0 ]; then
   echo "FAIL: Phase 2b deploy succeeded — the UsernameConfiguration change was dropped instead of refused (issue #5358)" >&2
   exit 1
 fi
-if ! grep -qF "UsernameConfiguration cannot be changed on an existing user pool" "${P2B_LOG}"; then
+if ! grep -qF "UsernameConfiguration cannot be changed this way on an existing resource" "${P2B_LOG}"; then
   tail -20 "${P2B_LOG}" >&2
   echo "FAIL: Phase 2b deploy failed (rc=${P2B_RC}) but not with the UsernameConfiguration refusal" >&2
   exit 1
