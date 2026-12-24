@@ -578,8 +578,8 @@ assert_log_has "D3" "an earlier deploy of this stack sent this create under that
 assert_log_has "D3" "Adopt with: cdkd import" "an earlier deploy of this stack sent this create"
 export GNL_KILLED=0
 deploy_local ok "D3 deploy without KilledTable"
-assert_log_has "D3" "no record holds that name now" "was creating it under the name"
-assert_log_has "D3" "under the name ${KILLED_TABLE} and never recorded it" "no record holds that name now"
+assert_log_has "D3" "no record of this stack holds that name" "was about to create it"
+assert_log_has "D3" "create it under the name ${KILLED_TABLE} and did not finish" "no record of this stack holds that name"
 LEDGER_FILE="$(mktemp)"
 aws s3 cp "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/create-tokens.json" "${LEDGER_FILE}" >/dev/null
 assert_eq "D3: the warned-of intent was dropped" "$(jq -r '.sent | has("KilledTable")' "${LEDGER_FILE}")" "false"

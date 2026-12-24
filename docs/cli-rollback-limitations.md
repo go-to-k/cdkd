@@ -332,8 +332,9 @@ back. When it was the stack's first deploy, deploy again to finish it, or run
 A create in progress at the kill is not in the state record, so neither of
 those removes what it made. Before cdkd sends the create of a type whose
 create refuses a taken name, under a name it derives from the logical id, it
-records that name in the stack's create-token ledger, and later commands read
-it:
+records that name in the stack's create-token ledger. IAM and Elastic Load
+Balancing resources are not recorded, since cdkd rewrites their names when it
+sends them. Later commands read the record:
 
 | What runs next | What happens |
 | --- | --- |

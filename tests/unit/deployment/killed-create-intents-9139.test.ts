@@ -198,6 +198,22 @@ describe('the intent is written before the create, then settled', () => {
     });
   });
 
+  it('a create-by-name intent that cannot be cleared warns of a later warning, never of a license', async () => {
+    const store = storeOf();
+    const warn = vi.fn();
+    await run(store, async () => {
+      const guard = GeneratedNameGuard.start(inputOf([create('S', STREAM)], refusingProvider(), { warn }))!;
+      guard.recordPlannedIntents();
+      await guard.admit('S', {});
+      guard.noteSent('S');
+      guard.noteReturned('S');
+      store.save.mockRejectedValue(new Error('SlowDown'));
+      await guard.settle();
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not clear this deploy's settled creates"));
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('license'));
+  });
+
   it('a ledger that cannot be written warns and still lets the create go', async () => {
     const store = storeOf();
     store.save.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } }));
@@ -282,6 +298,17 @@ describe("an earlier deploy's unfinished create", () => {
     });
     await run(store, () => settleUnrecordedCreatesByName(() => false, () => order.push('warn')));
     expect(order).toEqual(['warn', 'forget']);
+  });
+
+  it("a re-run's unsent create keeps an entry of another kind its own write skipped", async () => {
+    const store = storeOf(sentDoc({ S: { base: `${ADOPTING_CREATE_BASE}${QUEUE}`, token: 'App-S-queue', firstSentAt: 1 } }));
+    await run(store, async () => {
+      const guard = GeneratedNameGuard.start(inputOf([create('S', STREAM)], refusingProvider()))!;
+      guard.recordPlannedIntents();
+      await guard.admit('S', {});
+      await guard.settle();
+    });
+    expect(store.current()!.sent['S']).toMatchObject({ base: `${ADOPTING_CREATE_BASE}${QUEUE}`, token: 'App-S-queue' });
   });
 
   it("never replaces another entry for the id: an earlier create's token survives", async () => {

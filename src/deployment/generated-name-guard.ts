@@ -14,6 +14,8 @@ import {
   recordAdoptingCreates,
   recordedAdoptingCreates,
   recordedCreatesByName,
+  ADOPTING_CREATE_BASE,
+  CREATE_BY_NAME_BASE,
   settleAdoptingCreates,
   type RecordedAdoptingCreate,
 } from '../provisioning/providers/create-token-ledger.js';
@@ -328,23 +330,8 @@ export class GeneratedNameGuard {
     } catch (error) {
       return { kind: 'failed', error };
     }
-    if (c.refusesTakenName === true && sent !== c.name) {
-      if (sent === undefined) return undefined;
-      // The plan recorded the name it derived; the create sends another, so record that one.
-      const earlierEntry = (await this.earlierCreatesByName)?.has(logicalId) === true;
-      c = { ...c, name: sent, properties: resolvedProperties };
-      this.candidates.set(logicalId, c);
-      try {
-        await this.writeIntents([c], !earlierEntry);
-      } catch (error) {
-        this.input.warn?.(
-          safeMsg`${logicalId}: could not record its create in the stack's create-token ledger (${
-            describeAwsFailure(error).summary
-          }); creating it anyway.`
-        );
-      }
-      return { kind: 'free' };
-    }
+    // A create-time name differs only behind an intrinsic; the plan's intent stays as written.
+    if (c.refusesTakenName === true && sent !== c.name) return undefined;
     if (c.deferred && !this.verdicts.has(logicalId)) {
       if (sent === undefined) return undefined;
       c = { ...c, name: sent, properties: resolvedProperties, deferred: false };
@@ -424,11 +411,8 @@ export class GeneratedNameGuard {
     await Promise.all([...this.writes].map((w) => w.catch(() => undefined)));
     const earlier = await this.earlierCreatesByName;
     // An earlier run's intent outlives this run unless this create returned: its resource may exist.
-    const earlierHolds = (id: string): boolean => {
-      const c = this.candidates.get(id);
-      const e = c?.refusesTakenName === true ? earlier?.get(id) : undefined;
-      return e?.resourceType === c?.resourceType && e?.name === c?.name && e !== undefined;
-    };
+    const earlierHolds = (id: string): boolean =>
+      this.candidates.get(id)?.refusesTakenName === true && earlier?.has(id) === true;
     const drop = [...this.recorded].filter(
       (id) =>
         (!this.sent.has(id) || this.returned.has(id) || this.rejected.has(id)) &&
@@ -441,13 +425,16 @@ export class GeneratedNameGuard {
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        await settleAdoptingCreates(drop, failedAt);
+        await settleAdoptingCreates(drop, failedAt, this.wroteEntries());
         return;
       } catch (error) {
         lastError = error;
       }
     }
-    const adopting = drop.some((id) => this.candidates.get(id)?.refusesTakenName !== true);
+    // An adopting id's lost failedAt stamp leaves its license unbounded: bound it by the run's end.
+    const adopting = [...drop, ...failedAt.keys()].some(
+      (id) => this.candidates.get(id)?.refusesTakenName !== true
+    );
     if (!adopting) {
       this.input.warn?.(
         safeMsg`Could not clear this deploy's settled creates from the stack's create-token ledger (${
@@ -465,6 +452,17 @@ export class GeneratedNameGuard {
           ? 'They license only what existed by now; a later deploy may refuse a resource of those names, which `cdkd import` adopts.'
           : 'Nor could the ledger record when this deploy ended: a later deploy may take back a resource of those names that another deployment creates. They are cleared by the next successful deploy.')
     );
+  }
+
+  private wroteEntries(): Map<string, { base: string; token: string }> {
+    const out = new Map<string, { base: string; token: string }>();
+    for (const id of this.recorded) {
+      const c = this.candidates.get(id);
+      if (c === undefined) continue;
+      const base = c.refusesTakenName === true ? CREATE_BY_NAME_BASE : ADOPTING_CREATE_BASE;
+      out.set(id, { base: `${base}${c.resourceType}`, token: c.name });
+    }
+    return out;
   }
 
   async readoptedFromRetained(): Promise<string[]> {
@@ -516,14 +514,13 @@ export class GeneratedNameGuard {
     return this.groupNext;
   }
 
-  private async writeIntents(batch: readonly Candidate[], replacesOwn = false): Promise<void> {
+  private async writeIntents(batch: readonly Candidate[]): Promise<void> {
     await recordAdoptingCreates(
       batch.map((b) => ({
         logicalId: b.logicalId,
         resourceType: b.resourceType,
         name: b.name,
         ...(b.refusesTakenName === true && { refusesTakenName: true }),
-        ...(replacesOwn && { replacesOwn: true }),
       }))
     );
     for (const b of batch) this.recorded.add(b.logicalId);

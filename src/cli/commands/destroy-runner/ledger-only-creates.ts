@@ -193,8 +193,8 @@ export async function ledgerOnlyCreatesKeepRecord(frame: LedgerOnlyCreatesFrame)
     }
     logger.warn(
       safeMsg`${logicalId} (${entry.base.slice(CREATE_BY_NAME_BASE.length)}): an earlier deploy of ` +
-        safeMsg`this stack was creating it under the name ${entry.token} and never recorded it, so ` +
-        `this destroy does not delete it. If a resource of that name exists in AWS and is yours, ` +
+        safeMsg`this stack was about to create it under the name ${entry.token} and did not finish, ` +
+        `so this destroy does not delete it. If a resource of that name exists in AWS and is yours, ` +
         `delete it by hand.`
     );
   }

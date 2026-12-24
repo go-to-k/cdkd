@@ -23,10 +23,10 @@ export async function warnOfUnrecordedCreates(
     },
     (left) =>
       engine.logger.warn(
-        safeMsg`${left.logicalId} (${left.resourceType}): an earlier deploy of this stack was creating it ` +
-          safeMsg`under the name ${left.name} and never recorded it, and no record holds that name now. ` +
-          `If a resource of that name exists in AWS and is yours, no state file names it and no ` +
-          `cdkd destroy removes it: delete it by hand.`
+        safeMsg`${left.logicalId} (${left.resourceType}): an earlier deploy of this stack was about to ` +
+          safeMsg`create it under the name ${left.name} and did not finish, and no record of this stack ` +
+          `holds that name. If a resource of that name exists in AWS and is yours, no state file of ` +
+          `this stack names it and no cdkd destroy removes it: delete it by hand.`
       )
   );
 }

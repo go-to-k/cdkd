@@ -284,13 +284,20 @@ export class CreateTokenLedger {
 
   settleAdoptingCreates(
     drop: readonly string[],
-    failedAt: ReadonlyMap<string, number>
+    failedAt: ReadonlyMap<string, number>,
+    wrote?: ReadonlyMap<string, { base: string; token: string }>
   ): Promise<void> {
     return this.serialized(async () => {
       try {
         const doc = await this.current();
         if (doc === null) return;
-        const adopting = (id: string): boolean => isNameIntentBase(doc.sent[id]?.base);
+        // With `wrote`, only the entry this deploy wrote is settled: another may name a leftover.
+        const adopting = (id: string): boolean => {
+          const entry = doc.sent[id];
+          if (!isNameIntentBase(entry?.base)) return false;
+          const own = wrote?.get(id);
+          return wrote === undefined || (own?.base === entry!.base && own.token === entry!.token);
+        };
         let changed = false;
         for (const id of drop) {
           if (!adopting(id)) continue;
@@ -461,8 +468,6 @@ export async function recordAdoptingCreates(
     resourceType: string;
     name: string;
     refusesTakenName?: boolean;
-    /** Replace this deploy's own entry for the id; no earlier deploy left one. */
-    replacesOwn?: boolean;
   }>
 ): Promise<void> {
   const ledger = ledgerStore.getStore();
@@ -471,7 +476,7 @@ export async function recordAdoptingCreates(
     creates.map((c) => ({
       logicalId: c.logicalId,
       base: `${c.refusesTakenName === true ? CREATE_BY_NAME_BASE : ADOPTING_CREATE_BASE}${c.resourceType}`,
-      ...(c.refusesTakenName === true && c.replacesOwn !== true && { onlyIfAbsent: true }),
+      ...(c.refusesTakenName === true && { onlyIfAbsent: true }),
       token: c.name,
     })),
     Date.now()
@@ -493,9 +498,10 @@ export async function ledgerAbandonedAt(): Promise<number | undefined> {
 
 export async function settleAdoptingCreates(
   drop: readonly string[],
-  failedAt: ReadonlyMap<string, number> = new Map()
+  failedAt: ReadonlyMap<string, number> = new Map(),
+  wrote?: ReadonlyMap<string, { base: string; token: string }>
 ): Promise<void> {
-  await ledgerStore.getStore()?.settleAdoptingCreates(drop, failedAt);
+  await ledgerStore.getStore()?.settleAdoptingCreates(drop, failedAt, wrote);
 }
 
 export function withCreateTokenLedger<T>(ledger: CreateTokenLedger, fn: () => T): T {

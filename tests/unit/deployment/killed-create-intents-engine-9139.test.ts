@@ -44,7 +44,13 @@ const nameOf = (logicalId: string): string =>
     generatedNameFor(STREAM, logicalId)
   );
 
-function buildEngine(opts: { creates: string[]; ledger: Record<string, string>; collides?: boolean }) {
+function buildEngine(opts: {
+  creates: string[];
+  ledger: Record<string, string>;
+  collides?: boolean;
+  /** A logical id the template names explicitly. */
+  named?: Record<string, string>;
+}) {
   let ledgerDoc: unknown = {
     ledgerVersion: 1,
     nonce: 'n-1',
@@ -54,8 +60,8 @@ function buildEngine(opts: { creates: string[]; ledger: Record<string, string>; 
     ),
   };
   const provider = {
-    create: vi.fn(async (logicalId: string) => {
-      const name = generatedNameFor(STREAM, logicalId);
+    create: vi.fn(async (logicalId: string, _type: string, props: Record<string, unknown>) => {
+      const name = (props['Name'] as string | undefined) ?? generatedNameFor(STREAM, logicalId);
       if (opts.collides) {
         throw new ProvisioningError(
           `Failed to create Kinesis stream ${logicalId}: Stream ${name} under account already exists.`,
@@ -106,7 +112,7 @@ function buildEngine(opts: { creates: string[]; ledger: Record<string, string>; 
     logicalId,
     changeType: 'CREATE',
     resourceType: STREAM,
-    desiredProperties: {},
+    desiredProperties: opts.named?.[logicalId] ? { Name: opts.named[logicalId] } : {},
     propertyChanges: [],
   });
   const engine = new DeployEngine(
@@ -136,7 +142,9 @@ function buildEngine(opts: { creates: string[]; ledger: Record<string, string>; 
     'us-east-1'
   );
   const template: CloudFormationTemplate = {
-    Resources: Object.fromEntries(opts.creates.map((id) => [id, { Type: STREAM, Properties: {} }])),
+    Resources: Object.fromEntries(
+      opts.creates.map((id) => [id, { Type: STREAM, Properties: opts.named?.[id] ? { Name: opts.named[id] } : {} }])
+    ),
   };
   return { engine, template, ledger: () => ledgerDoc as { sent: Record<string, unknown> } };
 }
@@ -163,10 +171,31 @@ describe('killed name-refusing creates through the deploy engine (go-to-k/cdkd#9
   it('a successful deploy without the resource warns of it by name and forgets it', async () => {
     const { engine, template, ledger } = buildEngine({ creates: ['T'], ledger: { S: nameOf('S') } });
     await engine.deploy(STACK, template);
-    const warned = lines(vi.mocked(getLogger().warn)).filter((l) => l.includes('and never recorded it'));
+    const warned = lines(vi.mocked(getLogger().warn)).filter((l) => l.includes('and did not finish'));
     expect(warned).toHaveLength(1);
     expect(warned[0]).toContain(`S (${STREAM})`);
     expect(warned[0]).toContain(nameOf('S'));
     expect(ledger().sent).toEqual({});
+  });
+
+  it('a no-change deploy warns of it too: dropping the killed resource leaves nothing to diff', async () => {
+    const { engine, template, ledger } = buildEngine({ creates: [], ledger: { S: nameOf('S') } });
+    await engine.deploy(STACK, template);
+    const warned = lines(vi.mocked(getLogger().warn)).filter((l) => l.includes('and did not finish'));
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain(nameOf('S'));
+    expect(ledger().sent).toEqual({});
+  });
+
+  it('a create this deploy made under an explicit name leaves the killed one named', async () => {
+    const { engine, template } = buildEngine({
+      creates: ['S'],
+      ledger: { S: nameOf('S') },
+      named: { S: 'explicit-stream' },
+    });
+    await engine.deploy(STACK, template);
+    const warned = lines(vi.mocked(getLogger().warn)).filter((l) => l.includes('and did not finish'));
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain(nameOf('S'));
   });
 });
