@@ -54,17 +54,18 @@ prints neither value.
 | --- | --- |
 | The value the reference resolves to | Clean |
 | Any other value | Drifted, AWS side `***` |
-| Nothing, for this one property | Neither clean nor drifted |
+| Nothing, at a write-only property | Neither clean nor drifted |
+| Nothing, at a property AWS returns | Drifted |
 | Nothing, for the whole block | Drifted |
 
-The third row is a write-only credential such as `MasterUserPassword`. AWS
-never returns it, so its absence means "cannot be checked" and cdkd does not
-call that drift.
+The third row is a write-only credential such as `MasterUserPassword`, as the
+resource type's CloudFormation schema lists it. AWS never returns it, so its
+absence means "cannot be checked" and cdkd does not call that drift.
 
-The fourth row is a whole block disappearing, for example when someone removes
-all of a function's environment variables. That is reported. `--accept`
+The fourth and fifth rows are a value removed from AWS: one environment
+variable deleted from a function, or all of them. That is reported. `--accept`
 declines it, because accepting would delete the reference from state. Use
-`--revert`.
+`--revert`, which writes the resolved value back.
 
 ### Permissions drift needs
 

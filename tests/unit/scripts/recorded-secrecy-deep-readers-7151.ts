@@ -641,6 +641,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",
   },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#spellsReference#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9182: reads a parameter, a mapping entry or an import, not a record bag; a hit hashes the text, and a mask is never hashed",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#spellsReference#mentionsDynamicReference(canonicalJson(value))": {
+    count: 1,
+    why: "go-to-k/cdkd#9182: reads a parameter, a mapping entry or an import, not a record bag; a hit hashes the text, and a mask is never hashed",
+  },
   "src/deployment/masked-property-fingerprints/input-walk.ts#subInput#mentionsDynamicReference(text)": {
     count: 1,
     why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",

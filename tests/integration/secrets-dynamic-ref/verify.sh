@@ -3912,51 +3912,54 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
 fi
 echo "    OK: the stack is clean again after --revert"
 
-# --- A property AWS stops reporting is UNKNOWN, not drift ------------------
-# The live twin of the write-only-credential shape (`MasterUserPassword` and
-# friends, which no readback returns). Dropping the env var out of band makes
-# `readCurrentState` answer with no SECRET_PASSWORD at all, which is the same
-# `awsValue === undefined` at a secret-bearing leaf.
-#
-# Before the fix this was three bugs at once, all introduced by resolving the
-# baseline — `calculateResourceDrift`'s `{{resolve:` skip stopped firing once
-# the state side was no longer a token: drift reported forever, `--accept`
-# writing `undefined` and so DELETING the `{{resolve:...}}` reference out of
-# state, and `--revert` re-pushing the credential on every run. No new resource
-# and no extra deploy is needed to reach it.
-echo "==> Asserting an absent readback at a secret-bearing leaf is not drift"
+# --- A READABLE secret-reference property removed out of band IS drift ------
+# Issue #9174. A Lambda env var is readable, so AWS returning the env map
+# without SECRET_PASSWORD means it was removed. Only a schema write-only
+# property (`MasterUserPassword`) is "cannot be checked"; that twin is unit-
+# tested, since no resource here has one. Asserted in order: drift names the
+# path with the expression and no plaintext, --accept refuses it (erasing the
+# reference) while recording a sibling key, --revert writes the resolved value
+# back, and the stack is clean again.
+echo "==> Asserting a removed readable secret-bearing env var is drift (issue #9174)"
 drop_live_env SECRET_PASSWORD
-# The setup must be PROVEN to have taken: a silent no-op here leaves a clean
-# stack and every assertion below passes for the wrong reason. Same guard the
-# pre-fix seed further down carries.
+# A silent no-op here leaves a clean stack, and the rc=0 failure below would
+# then accuse the fix.
 if [ -n "$(drift_env SECRET_PASSWORD)" ]; then
-  echo "FAIL: could not drop SECRET_PASSWORD from the live Lambda — the assertions below would pass vacuously" >&2
+  echo "FAIL: could not drop SECRET_PASSWORD from the live Lambda — the assertions below would not test the removal" >&2
   exit 1
 fi
 echo "    OK: SECRET_PASSWORD is absent from the live Lambda"
 
 run_drift
-if [ "${DRIFT_RC}" -ne 0 ]; then
-  echo "FAIL: 'cdkd drift' reported drift for a property AWS no longer returns (rc=${DRIFT_RC})" >&2
+if [ "${DRIFT_RC}" -ne 1 ]; then
+  echo "FAIL: 'cdkd drift' did not report drift for a removed readable secret-bearing env var (rc=${DRIFT_RC})" >&2
   diag_output "${DRIFT_OUT}"
   exit 1
 fi
-assert_no_plaintext "'cdkd drift' on an absent secret-bearing property" "${DRIFT_OUT}"
-if grep -qF "Environment.Variables.SECRET_PASSWORD" <<< "${DRIFT_OUT}"; then
-  echo "FAIL: 'cdkd drift' named a property it cannot read back as drifted" >&2
+assert_no_plaintext "'cdkd drift' on a removed secret-bearing property" "${DRIFT_OUT}"
+if ! grep -qF "Environment.Variables.SECRET_PASSWORD" <<< "${DRIFT_OUT}"; then
+  echo "FAIL: 'cdkd drift' did not name the removed env var" >&2
+  diag_output "${DRIFT_OUT}"
   exit 1
 fi
-echo "    OK: an unreadable secret-bearing property is reported as neither clean nor drifted"
+if ! grep -qF "{{resolve:secretsmanager:" <<< "${DRIFT_OUT}"; then
+  echo "FAIL: the drift report's state side is not the {{resolve:...}} expression" >&2
+  diag_output "${DRIFT_OUT}"
+  exit 1
+fi
+echo "    OK: the removal is reported, with the expression on the state side"
 
-# ...and the reference must survive an --accept run driven by anything else.
+# --accept must refuse the removal (accepting would delete the reference) while
+# still recording an unrelated key in the same run.
 set_live_env DRIFT_ABSENT_PROBE "cdkd-absent-probe"
 set +e
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
-  --region "${REGION}" --accept --yes >/dev/null 2>&1
-ABSENT_ACCEPT_RC=$?
+ABSENT_ACCEPT_OUT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --accept --yes 2>&1)
 set -e
-if [ "${ABSENT_ACCEPT_RC}" -ne 0 ]; then
-  echo "FAIL: 'cdkd drift --accept' failed while a secret-bearing property was unreadable (rc=${ABSENT_ACCEPT_RC})" >&2
+assert_no_plaintext "'cdkd drift --accept' on a removed secret-bearing property" "${ABSENT_ACCEPT_OUT}"
+if ! grep -qE "not accepting '[^']*SECRET_PASSWORD" <<< "${ABSENT_ACCEPT_OUT}"; then
+  echo "FAIL: --accept did not refuse the removed SECRET_PASSWORD" >&2
+  diag_output "${ABSENT_ACCEPT_OUT}"
   exit 1
 fi
 ABSENT_STATE=$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -3972,20 +3975,15 @@ if [ "$(printf '%s' "${ABSENT_ENV}" | jq -r '.DRIFT_ABSENT_PROBE // empty')" != 
   exit 1
 fi
 # observedProperties, NOT properties: this record HAS an observed capture, so
-# that is the bag `--accept` rewrites (the `hasObserved` branch). Asserting
-# against `properties` reads a bag the command never touches, which passes
-# whether or not the fix is present.
+# that is the bag `--accept` rewrites.
 ABSENT_PW=$(printf '%s' "${ABSENT_ENV}" | jq -r '.SECRET_PASSWORD // empty')
 case "${ABSENT_PW}" in
   '{{resolve:secretsmanager:'*':AWSCURRENT}}')
-    # Inert here — no collapse route reaches this arm — but kept so all three
-    # SECRET_PASSWORD checks in this file read the same way, and so a future
-    # change that DOES open one is caught by whichever runs first.
     echo "FAIL: --accept left SECRET_PASSWORD on its staged sibling's expression" >&2
     exit 1
     ;;
   '{{resolve:secretsmanager:'*)
-    echo "    OK: --accept left the unreadable property's reference intact in the observed baseline"
+    echo "    OK: --accept refused the removal and kept the reference in the observed baseline"
     ;;
   '')
     echo "FAIL: --accept ERASED the {{resolve:...}} reference from state.observedProperties" >&2
@@ -3997,17 +3995,47 @@ case "${ABSENT_PW}" in
     ;;
 esac
 
-# Restore: put the resolved value back and drop the probe key, then re-accept so
-# the observed baseline matches AWS again before phase 1d's seed.
-set_live_env SECRET_PASSWORD "${EXPECTED_PASSWORD}"
+# Drop the probe key and re-accept, so only the removal is left for --revert.
 drop_live_env DRIFT_ABSENT_PROBE
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --accept --yes >/dev/null 2>&1
 set -e
+
+absent_fn_physical_id() {
+  node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --json 2>/dev/null \
+    | jq -r '[.state.resources[] | select(.resourceType=="AWS::Lambda::Function") | .physicalId] | first // empty'
+}
+ABSENT_FN_ID_BEFORE=$(absent_fn_physical_id)
+if [ "${ABSENT_FN_ID_BEFORE}" != "${FN_NAME}" ]; then
+  echo "FAIL: premise: the consumer Lambda's recorded physical id is not ${FN_NAME}" >&2
+  exit 1
+fi
+set +e
+ABSENT_REVERT_OUT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --revert --yes 2>&1)
+ABSENT_REVERT_RC=$?
+set -e
+assert_no_plaintext "'cdkd drift --revert' of a removed secret-bearing property" "${ABSENT_REVERT_OUT}"
+if [ "${ABSENT_REVERT_RC}" -ne 0 ]; then
+  echo "FAIL: 'cdkd drift --revert' failed to restore the removed env var (rc=${ABSENT_REVERT_RC})" >&2
+  diag_output "${ABSENT_REVERT_OUT}"
+  exit 1
+fi
+if [ "$(drift_env SECRET_PASSWORD)" != "${EXPECTED_PASSWORD}" ]; then
+  echo "FAIL: --revert did not write the RESOLVED value back to SECRET_PASSWORD" >&2
+  exit 1
+fi
+if [ "$(absent_fn_physical_id)" != "${ABSENT_FN_ID_BEFORE}" ]; then
+  echo "FAIL: --revert replaced the function instead of updating it" >&2
+  exit 1
+fi
+echo "    OK: --revert wrote the resolved value back in place"
+
 run_drift
 if [ "${DRIFT_RC}" -ne 0 ]; then
-  echo "FAIL: could not restore a clean drift state after the absent-property arm (rc=${DRIFT_RC})" >&2
+  echo "FAIL: could not restore a clean drift state after the removed-property arm (rc=${DRIFT_RC})" >&2
   diag_output "${DRIFT_OUT}"
   exit 1
 fi

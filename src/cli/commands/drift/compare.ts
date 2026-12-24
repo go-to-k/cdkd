@@ -45,6 +45,7 @@ import {
   withUnreadFromBaseline,
 } from '../../../provisioning/unread-keys.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
+import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import { withholdUnexplained } from './withheld-members.js';
 
 interface CompareDriftReadbackArgs {
@@ -253,7 +254,8 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     secrets,
     secretResolutionFailed ? seededSecretPaths : secretPaths,
     maskSecretPaths,
-    resource.properties ?? {}
+    resource.properties ?? {},
+    getSettledWriteOnlyPropertyPaths(resource.resourceType)
   );
   // Order matters: causes that affect the exit code must rank above the exit-0 ones.
   const notComparedCause: NotComparedCause | undefined = secretResolutionFailed
