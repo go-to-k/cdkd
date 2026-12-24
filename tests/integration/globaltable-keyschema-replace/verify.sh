@@ -68,7 +68,7 @@ assert_witness() { # usage: assert_witness <expected> <phase>
   [ "${value}" = "$1" ] || { echo "FAIL: $2: the witness parameter is '${value}', expected '$1'" >&2; exit 1; }
   # A rolled-back change restores the value but not the version.
   local version
-  version="$(aws ssm get-parameter --name "${WITNESS}" --region "${REGION}" --query Parameter.Version --output text)"
+  version="$(aws ssm get-parameter --name "${WITNESS}" --region "${REGION}" --query Parameter.Version --output text)" || return 1
   [ "${version}" = "${1#v}" ] || { echo "FAIL: $2: the witness parameter was written (version ${version})" >&2; exit 1; }
 }
 
