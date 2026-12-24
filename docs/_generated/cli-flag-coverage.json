@@ -5026,6 +5026,7 @@
     "--max-time",
     "--memory",
     "--memory-id",
+    "--memory-size",
     "--memory-swap",
     "--message",
     "--message-action",

@@ -1,5 +1,6 @@
 import {
   settleUnreadKeysAtCapture,
+  unreadKeyOf,
   withUnreadFromBaseline,
 } from '../../provisioning/unread-keys.js';
 import { holdsOnlyReadOnlyMembers } from '../../provisioning/cc-read-only-removal-proof.js';
@@ -67,6 +68,7 @@ import {
   type LeftoverBags,
 } from './forward-leftovers.js';
 import { type PriorBaseline, withPriorSnapshot } from './prior-baseline.js';
+import { withRevertedPlainKeys } from './replay-masked-baseline.js';
 import { withVersionsPutBack } from '../same-content-versions.js';
 import { baselineAfterRevert } from './replay-revert-unapplied.js';
 import { OWN_WRITE_REREAD_DELAYS_MS } from '../../provisioning/settle-after-own-write.js';
@@ -165,7 +167,13 @@ export async function withRefreshedObservedBaseline(
     refresh.noEcho.substituted.length > 0 ||
     maskedLeafCoordinatesOf(restored.properties).length > 0 ||
     maskedLeafCoordinatesOf(record.observedProperties).length > 0;
-  if (lookOnly || prior !== undefined) {
+  const settlesPlainKeys =
+    lookOnly &&
+    replayed.observedProperties !== undefined &&
+    refresh.recreated !== true &&
+    !isReplacedByRevert(record) &&
+    !isOtherRoute(record, refresh, undefined);
+  if ((lookOnly && !settlesPlainKeys) || prior !== undefined) {
     const bags = leftoverBagsOf(record, refresh, undefined, prior);
     const known =
       carriedOf(record, refresh).length > 0 ||
@@ -274,7 +282,23 @@ export async function withRefreshedObservedBaseline(
   const unreadKeys = unreadIn.get(observed) ?? new Set();
   if (lookOnly || (prior !== undefined && leftovers.length === 0)) {
     warnLeftovers(leftovers, record, refresh, unreadRecord.observedProperties !== undefined);
-    return afterPutBack(unread(unreadRecord, refresh), putBack);
+    const settled = settlesPlainKeys
+      ? await withRevertedPlainKeys({
+          logicalId: refresh.op.logicalId,
+          record,
+          read: observed,
+          reverted: revertedBags(refresh),
+          keptAsIs: new Set([
+            ...leftovers.flatMap(({ path }) => (typeof path[0] === 'string' ? [path[0]] : [])),
+            ...putBack.unsettled,
+            ...[...unreadKeys].map(unreadKeyOf),
+          ]),
+          secrets: refresh.secrets,
+          provider,
+          readContext,
+        })
+      : unreadRecord;
+    return afterPutBack(unread(settled, refresh), putBack);
   }
   const inPlace = refresh.recreated !== true && !isReplacedByRevert(record);
   // Now, not only at the save: this rollback may delete the sibling's record before it.

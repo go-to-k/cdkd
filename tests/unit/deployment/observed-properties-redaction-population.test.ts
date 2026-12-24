@@ -190,6 +190,13 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'form and without the keys that may repeat a secret, on an in-memory copy. With a mask in ' +
       'it the copy is only compared, never stored.',
   },
+  'src/deployment/rollback-executor/replay-masked-baseline.ts': {
+    sites: 2,
+    why:
+      '`withRevertedPlainKeys` (go-to-k/cdkd#9184): the keys an in-place revert put back, for a ' +
+      'record with a NoEcho value. Handed to `scrubResourceRecord`, and a key the redaction ' +
+      'changes keeps its earlier value, as does every key a secret marks.',
+  },
   'src/deployment/rollback-executor/replay-observed-refresh.ts': {
     sites: 4,
     why:
