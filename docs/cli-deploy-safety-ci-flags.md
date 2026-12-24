@@ -434,8 +434,9 @@ and property without the value.
 ### Edge cases
 
 - **`--dry-run`** never asks.
-- **No terminal, as in CI.** The deploy fails instead of asking, unless you
-  pass `--yes`.
+- **No terminal, as in CI.** The deploy fails instead of asking. Let expected
+  changes through with [`allowChange`](#allow-change); `--yes` approves
+  everything.
 - **A nested stack** asks for its own changes when the parent reaches it.
   For `broadening` this is stricter than the AWS CDK CLI, whose deploy checks the
   root template only.

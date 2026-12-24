@@ -22,6 +22,41 @@ cdkd deploy --require-approval=destructive
 Both use the same rule for what counts as destructive, so a change the diff
 flags is the change the deploy asks about.
 
+## Recommended setup
+
+A replacement deletes the old resource unless its removal policy is `RETAIN`.
+Like the AWS CDK CLI, cdkd replaces most resources without asking. To be asked
+first, set this once in `cdk.json`:
+
+```json
+{
+  "requireApproval": "destructive",
+  "allowChange": ["destructive=AWS::ECS::TaskDefinition"]
+}
+```
+
+- **On a terminal**, the deploy lists the destructive changes and asks.
+- **In CI**, it fails instead of asking, and only when a destructive change is
+  not in `allowChange`. Code updates and new resources deploy as usual.
+- **For an expected change**, add the resource to `allowChange` in the pull
+  request that needs it, such as `"destructive=MyStack/MyTable"`. The consent
+  is then part of the review. Remove it after the deploy, or it also allows the
+  next replacement or deletion.
+
+> [!IMPORTANT]
+> `--yes` and `--require-approval never` switch this off. Remove them from the
+> deploy command of a pipeline that relies on it.
+
+Add [`cdkd diff --fail-on=destructive`](#fail-a-ci-check-cdkd-diff-fail-on-destructive)
+to the pull-request check as well. It reads the same `allowChange` list and
+shows the change before the merge.
+
+`requireApproval` is also read by the AWS CDK CLI. `allowChange` is cdkd's own.
+
+An allowed change can still be refused: cdkd does not replace a
+[resource that holds data](cli-deploy-safety.md#stateful-resource-guard)
+without `--force-stateful-recreation`.
+
 ## What counts as destructive
 
 A change is destructive when it replaces, deletes or orphans a resource that
@@ -108,9 +143,9 @@ reads it too. The flag wins over the file:
 ```
 
 > [!IMPORTANT]
-> Without a terminal, as in CI, the deploy fails instead of asking. Pass
-> `--yes` to approve every question, or gate the pipeline on
-> `cdkd diff --fail-on=destructive` before the deploy step.
+> Without a terminal, as in CI, the deploy fails instead of asking. Let an
+> expected change through with [`allowChange`](#allow-change-let-an-expected-change-through).
+> `--yes` approves every question.
 
 A `--recreate-via-*` target counts as a replacement, so it asks too.
 `--dry-run` never asks. To ask about IAM and security-group changes instead,

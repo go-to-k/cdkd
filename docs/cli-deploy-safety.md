@@ -171,12 +171,12 @@ The diff shows the replacements that a template change causes. It cannot show
 a replacement that follows a rejected update, because cdkd decides that one
 during the deploy.
 
-Inside a nested stack the flag also changes how a delete treats a resource
-that holds data. cdkd normally refuses to delete a non-empty S3 bucket or an
-ECR repository that has images, unless the resource opted in itself through
-CDK's `autoDeleteObjects`, `emptyOnDelete` or `autoDeleteImages`. With the
-flag, cdkd deletes the bucket's objects first and deletes the repository with
-its images.
+The flag also lets a replacement empty the old resource. cdkd normally refuses
+to delete a non-empty S3 bucket or an ECR repository that has images, unless
+the resource opted in itself through CDK's `autoDeleteObjects`,
+`emptyOnDelete` or `autoDeleteImages`. With the flag, cdkd deletes the replaced
+bucket's objects first and deletes the replaced repository with its images. A
+resource that only leaves the template is not affected.
 
 ### Where the guard applies
 

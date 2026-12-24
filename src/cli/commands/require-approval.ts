@@ -56,12 +56,26 @@ export function createApprovalPrompter(options: { yes: boolean }): DeploymentApp
           refusal:
             `Deployment of stack ${displayIdent(request.stackName)} requires approval ` +
             `(--require-approval=${request.level}), but stdin is not interactive. ` +
-            `Re-run with --yes to deploy without asking, or review the changes with ${proseQuoted(cdkdRemedy('cdkd diff'))}.`,
+            `Review the changes with ${proseQuoted(cdkdRemedy('cdkd diff'))}. ` +
+            (canBeAllowed(request)
+              ? `To let expected changes through, add them to "allowChange" in cdk.json, such as "${request.level}=<construct path>", or pass --allow-change. `
+              : '') +
+            `Re-run with --yes to deploy everything without asking.`,
           suffix: ' (y/n) ',
         });
       })
     );
   };
+}
+
+/** Whether an `allowChange` rule can stop this question from coming back. */
+function canBeAllowed(request: DeploymentApprovalRequest): boolean {
+  if (request.level === 'broadening') return true;
+  if (request.outputsMayChange) return false;
+  if (request.level === 'any-change') return Object.values(request.counts).some((n) => n > 0);
+  return request.destructiveChanges.some(
+    (change) => change.oldCopy !== true && change.resourceType !== 'AWS::CloudFormation::Stack'
+  );
 }
 
 export function renderApprovalRequest(request: DeploymentApprovalRequest): string {
