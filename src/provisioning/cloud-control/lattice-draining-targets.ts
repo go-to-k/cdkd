@@ -3,6 +3,7 @@ import type {
   RegisterTargetsCommandOutput,
   VPCLatticeClient,
 } from '@aws-sdk/client-vpc-lattice';
+import { isIPv6 } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
@@ -26,7 +27,7 @@ interface Group {
 }
 
 const keyOf = ({ id, port }: { id?: string | undefined; port?: number | undefined }): string =>
-  JSON.stringify([id?.toLowerCase(), port ?? null]);
+  JSON.stringify([isIPv6(id ?? '') ? new URL(`http://[${id}]`).hostname : id, port ?? null]);
 
 /** A target without a port takes the port of its group. */
 function targetsOf(model: Model): Target[] {
@@ -87,7 +88,7 @@ export async function settleLatticeTargets(
   try {
     return await withClient(group, async (client) => {
       const { draining, registered } = await targetStates(client, group.physicalId);
-      const again = wanted.filter((target) => draining.has(keyOf(target)));
+      const again = wanted.filter((target) => !registered.has(keyOf(target)));
       const refused = await registerTargets(client, group, again);
       const kept = targetsOf(previous).some(
         (target) => !wantedKeys.has(keyOf(target)) && registered.has(keyOf(target))
@@ -114,7 +115,7 @@ async function registerTargets(
 ): Promise<boolean> {
   if (targets.length === 0) return false;
   const { RegisterTargetsCommand } = await import('@aws-sdk/client-vpc-lattice');
-  debug(`Registering ${targets.length} draining target(s) of a target group again`);
+  debug(`Registering ${targets.length} target(s) of a target group AWS does not hold`);
   try {
     for (let from = 0; from < targets.length; from += REGISTER_BATCH) {
       throwIfDeadlineExpired();

@@ -223,6 +223,53 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
     });
   });
 
+  it('is registered again where the drain ended before the states are read', async () => {
+    latticeSend.mockImplementation(async (command: { constructor: { name: string } }) =>
+      command.constructor.name === 'RegisterTargetsCommand'
+        ? { unsuccessful: [] }
+        : { items: [status(KEPT, 'HEALTHY')] }
+    );
+    await new CloudControlProvider().update(
+      'Tg',
+      ARN,
+      TYPE,
+      { Targets: [KEPT, TAKEN_OFF] },
+      { Targets: [KEPT] }
+    );
+    expect(latticeSend.mock.calls.at(-1)![0].input).toEqual({
+      targetGroupIdentifier: ARN,
+      targets: [{ id: TAKEN_OFF.Id, port: 80 }],
+    });
+  });
+
+  // The property twin of AppliedIsTrue and NoFalseNoop in specs/tla/lattice-target-drain.
+  const STATES = ['HEALTHY', 'DRAINING', undefined] as const;
+  it.each(
+    STATES.flatMap((state) => [true, false].map((wanted) => [wanted, state ?? 'gone', state] as const))
+  )('wanted %s, AWS says %s: the verdict is the state AWS ends in', async (wanted, _name, state) => {
+    let held = state === 'HEALTHY';
+    serve({ Arn: ARN, Targets: state === undefined ? [KEPT] : [KEPT, TAKEN_OFF] });
+    latticeSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'RegisterTargetsCommand') {
+        held = true;
+        return { unsuccessful: [] };
+      }
+      return {
+        items: [status(KEPT, 'HEALTHY'), ...(state === undefined ? [] : [status(TAKEN_OFF, state)])],
+      };
+    });
+    const [on, off] = [{ Targets: [KEPT, TAKEN_OFF] }, { Targets: [KEPT] }];
+    const result = await new CloudControlProvider().update(
+      'Tg',
+      ARN,
+      TYPE,
+      wanted ? on : off,
+      wanted ? off : on
+    );
+    expect(result.leftUnsettled === undefined).toBe(held === wanted);
+    expect(held || !wanted).toBe(true);
+  });
+
   it('does not confirm a re-sent list', async () => {
     const read = vi.fn().mockResolvedValue({ Targets: [KEPT, TAKEN_OFF] });
     vi.useFakeTimers();

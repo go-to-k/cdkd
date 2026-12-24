@@ -323,7 +323,10 @@ describe('`cdkd destroy` (destroy-runner delete loop)', () => {
       } as never);
       let settled = false;
       void run.finally(() => (settled = true));
-      for (let i = 0; i < 20 && !settled; i++) await vi.advanceTimersByTimeAsync(5_000);
+      for (let i = 0; i < 20 && !settled; i++) {
+        await vi.dynamicImportSettled();
+        await vi.advanceTimersByTimeAsync(5_000);
+      }
       const result = await run;
 
       expect(deletes).toEqual(['lst-1', held, held]);
