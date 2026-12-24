@@ -997,6 +997,12 @@ function computeCustomResourceRuntimeEdges(
 
 const FARGATE_PROVIDERS: ReadonlySet<unknown> = new Set(['FARGATE', 'FARGATE_SPOT']);
 
+/** What else an instance's way out can need: a way into an endpoint or a NAT instance. */
+const INSTANCE_NETWORK_PATH_TYPES: ReadonlySet<string> = new Set([
+  'AWS::EC2::SecurityGroupIngress',
+  'AWS::EC2::EIPAssociation',
+]);
+
 const INSTANCE_ROLE_PATH_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::LaunchTemplate',
   'AWS::AutoScaling::LaunchConfiguration',
@@ -1030,14 +1036,12 @@ function computeEcsServiceRuntimeEdges(
   const inContext = (id: string) => ownResource(context, id);
   const { policiesOfRole, networkPath } = runtimeTargets(resources, inContext);
   const typeOf = (id: string) => inContext(id)?.resourceType;
-  // Any of them can let the instances into an endpoint or a NAT instance, also one of another stack.
-  const ingressRules = Object.keys(resources).filter(
-    (id) => typeOf(id) === 'AWS::EC2::SecurityGroupIngress'
-  );
-  const targets = [...networkPath, ...ingressRules];
+  const targets = [
+    ...networkPath,
+    ...Object.keys(resources).filter((id) => INSTANCE_NETWORK_PATH_TYPES.has(typeOf(id) ?? '')),
+  ];
   if (policiesOfRole.size === 0 && targets.length === 0) return [];
   const { add, edges } = cycleSafeEdgeAdder(context, existing);
-  const { vpcsOf, targetVpcs } = vpcReach(context, inContext);
 
   const reach = (start: string, follow?: ReadonlySet<string>): string[] => {
     const seen = new Set<string>([start]);
@@ -1048,55 +1052,33 @@ function computeEcsServiceRuntimeEdges(
     }
     return [...seen];
   };
-  const associations = Object.keys(context).filter(
-    (id) => typeOf(id) === 'AWS::ECS::ClusterCapacityProviderAssociations'
+  const providers = Object.keys(context).filter(
+    (id) => typeOf(id) === 'AWS::ECS::CapacityProvider'
   );
 
   for (const [serviceId, service] of services) {
-    const direct = reach(serviceId);
-    const own = recordedDependencies(service);
-    const clusterName = service.properties?.['Cluster'];
-    // A service can name a provider by its plain name, or no capacity at all: the cluster knows both.
-    const ofCluster = service.properties?.['LaunchType']
-      ? []
-      : associations.filter(
-          (id) =>
-            (typeof clusterName === 'string' &&
-              inContext(id)?.properties?.['Cluster'] === clusterName) ||
-            recordedDependencies(inContext(id)).some(
-              (dep) => typeOf(dep) === 'AWS::ECS::Cluster' && own.includes(dep)
-            )
-        );
     // The cluster's current default proves nothing: the service keeps the one it was created with.
     const strategy =
       service.properties?.['CapacityProviderStrategy'] ??
       service.observedProperties?.['CapacityProviderStrategy'];
     if (onlyFargate(strategy)) continue;
+    // A service can name a provider by its plain name, or leave it to the cluster, so each provider
+    // of the stack counts.
+    const groups = new Set(
+      [serviceId, ...(service.properties?.['LaunchType'] ? [] : providers)]
+        .flatMap((id) => reach(id))
+        .filter((id) => typeOf(id) === 'AWS::AutoScaling::AutoScalingGroup')
+    );
     // A group that does not wait for the service is deleted beside it, which ends the instances and
     // the drain.
-    const groups = new Set(
-      [...direct, ...ofCluster.flatMap((id) => reach(id))].filter(
-        (id) => typeOf(id) === 'AWS::AutoScaling::AutoScalingGroup'
-      )
-    );
+    if (groups.size === 0) continue;
     for (const groupId of groups) {
       for (const roleId of reach(groupId, INSTANCE_ROLE_PATH_TYPES)) {
         for (const policyId of policiesOfRole.get(roleId) ?? []) add(serviceId, policyId);
       }
-      // Not through the launch template, whose user data can name a resource in another VPC.
-      const groupVpcs = new Set(
-        recordedDependencies(inContext(groupId))
-          .filter((dep) => !INSTANCE_ROLE_PATH_TYPES.has(typeOf(dep) ?? ''))
-          .flatMap((dep) => [...vpcsOf(dep)])
-      );
-      if (groupVpcs.size === 0) for (const vpc of vpcsOf(groupId)) groupVpcs.add(vpc);
-      for (const targetId of targets) {
-        const vpcs = targetVpcs(targetId);
-        if (vpcs.size === 0 || [...vpcs].some((vpc) => groupVpcs.has(vpc))) {
-          add(serviceId, targetId);
-        }
-      }
     }
+    // Of every VPC: the way out can lead through another one.
+    for (const targetId of targets) add(serviceId, targetId);
   }
   return edges;
 }

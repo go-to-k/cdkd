@@ -105,81 +105,51 @@ describe('an ECS service is deleted before what its instances need to report the
     }
   });
 
-  it('finds the VPC of a group whose subnets reach it through another resource', () => {
-    const edges = after(
-      stack({
-        Param: r('AWS::SSM::Parameter', ['Subnet']),
-        Vpc2: r('AWS::EC2::VPC'),
-        Subnet2: r('AWS::EC2::Subnet', ['Vpc2']),
-        Asg: r('AWS::AutoScaling::AutoScalingGroup', ['Lt', 'Param', 'Subnet2']),
-      })
-    );
-    expect(edges).toContain('Route');
-  });
-
-  it("reads the service's own cluster and the strategy it was created with", () => {
-    const fargate = { DefaultCapacityProviderStrategy: [{ CapacityProvider: 'FARGATE' }] };
-    const other = after(
-      stack({
-        ClusterB: r('AWS::ECS::Cluster'),
-        AssocB: r('AWS::ECS::ClusterCapacityProviderAssociations', ['ClusterB'], fargate),
-        ServiceB: r('AWS::ECS::Service', ['ClusterB']),
-        Service: r('AWS::ECS::Service', ['Cluster', 'ServiceB']),
-      })
-    );
-    expect(other).toContain('Route');
-    const association = r(
-      'AWS::ECS::ClusterCapacityProviderAssociations',
-      ['Cluster', 'Provider'],
-      fargate
-    );
+  it('reads the strategy a service was created with', () => {
     const created = (provider: string): DeleteOrderingResource => ({
       ...r('AWS::ECS::Service', ['Cluster']),
       observedProperties: { CapacityProviderStrategy: [{ CapacityProvider: provider }] },
     });
-    expect(after(stack({ ClusterAssoc: association, Service: created('cp') }))).toContain('Route');
+    expect(after(stack({ Service: created('cp') }))).toContain('Route');
     expect(after(stack({ Service: created('FARGATE') }))).toEqual([]);
   });
 
-  it('holds every ingress rule of the VPC, whatever it opens, and none of another VPC', () => {
+  it('holds the whole network path of the stack: NAT instances, endpoints, another VPC', () => {
     const edges = after(
       stack({
         NatSg: r('AWS::EC2::SecurityGroup', ['Vpc']),
         NatRule: r('AWS::EC2::SecurityGroupIngress', ['NatSg'], { CidrIp: '0.0.0.0/0' }),
-        DefaultRule: r('AWS::EC2::SecurityGroupIngress', ['Vpc', 'Sg']),
+        NatAddress: r('AWS::EC2::EIPAssociation', []),
         OutsideEndpointRule: r('AWS::EC2::SecurityGroupIngress', ['Sg'], { GroupId: 'sg-1' }),
-        Vpc2: r('AWS::EC2::VPC'),
-        Sg2: r('AWS::EC2::SecurityGroup', ['Vpc2']),
-        Rule2: r('AWS::EC2::SecurityGroupIngress', ['Sg2']),
-      })
-    );
-    expect(edges).toEqual(
-      expect.arrayContaining(['NatRule', 'DefaultRule', 'OutsideEndpointRule'])
-    );
-    expect(edges).not.toContain('Rule2');
-  });
-
-  it('matches a cluster outside the stack by its name', () => {
-    const shared = { Cluster: 'shared' };
-    const edges = after(
-      stack({
-        ClusterAssoc: r('AWS::ECS::ClusterCapacityProviderAssociations', ['Provider'], shared),
-        Service: r('AWS::ECS::Service', [], shared),
-      })
-    );
-    expect(edges).toContain('Route');
-  });
-
-  it('ignores what the user data names: another VPC, another role', () => {
-    const edges = after(
-      stack({
         Vpc2: r('AWS::EC2::VPC'),
         Subnet2: r('AWS::EC2::Subnet', ['Vpc2']),
         Nat2: r('AWS::EC2::NatGateway', ['Subnet2']),
+      })
+    );
+    expect(edges).toEqual(
+      expect.arrayContaining(['NatRule', 'NatAddress', 'OutsideEndpointRule', 'Nat2'])
+    );
+  });
+
+  it('follows a provider and a cluster that are named by plain text', () => {
+    const cluster = { Cluster: 'default' };
+    const edges = after(
+      stack({
+        ClusterAssoc: r('AWS::ECS::ClusterCapacityProviderAssociations', [], cluster),
+        Service: r('AWS::ECS::Service', []),
+      })
+    );
+    expect(edges).toContain('Route');
+    expect(edges).toContain('Grants');
+  });
+
+  it('ignores a role that only the user data names', () => {
+    const edges = after(
+      stack({
         Fn: r('AWS::Lambda::Function', ['Role2']),
         Role2: r('AWS::IAM::Role'),
         Grants2: r('AWS::IAM::Policy', ['Role2']),
-        Lt: r('AWS::EC2::LaunchTemplate', ['Profile', 'Sg', 'Vpc2', 'Fn']),
+        Lt: r('AWS::EC2::LaunchTemplate', ['Profile', 'Sg', 'Fn']),
       })
     );
     expect(edges).toEqual(['Attach', 'Grants', 'Igw', 'Route', 'TableAssoc']);
@@ -196,6 +166,11 @@ describe('an ECS service is deleted before what its instances need to report the
     expect(Date.now() - started).toBeLessThan(20_000);
   });
 
+  it('adds nothing in a stack without a group', () => {
+    const { Asg: _asg, Provider: _provider, ...rest } = stack();
+    expect(after(rest)).toEqual([]);
+  });
+
   it.each([
     ['the launch type', { LaunchType: 'FARGATE' }],
     ['the strategy', { CapacityProviderStrategy: [{ CapacityProvider: 'FARGATE_SPOT' }] }],
@@ -208,20 +183,6 @@ describe('an ECS service is deleted before what its instances need to report the
     expect(
       after(stack({ Service: r('AWS::ECS::Service', ['Cluster'], { LaunchType: 'EC2' }) }))
     ).toEqual([]);
-  });
-
-  it('leaves the network of another VPC and the policies of another role alone', () => {
-    const edges = after(
-      stack({
-        Vpc2: r('AWS::EC2::VPC'),
-        Table2: r('AWS::EC2::RouteTable', ['Vpc2']),
-        Route2: r('AWS::EC2::Route', ['Table2']),
-        Role2: r('AWS::IAM::Role'),
-        Grants2: r('AWS::IAM::Policy', ['Role2']),
-      })
-    );
-    expect(edges).not.toContain('Route2');
-    expect(edges).not.toContain('Grants2');
   });
 
   it('adds no edge against a recorded dependency', () => {
