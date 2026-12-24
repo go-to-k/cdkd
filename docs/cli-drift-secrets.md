@@ -54,6 +54,16 @@ there: the report hides the text that holds one and still shows an edit of the
 rest. A definition that `Fn::Join` builds over a value cdkd holds only as the
 mask can be hidden whole.
 
+cdkd does not compare what it hides, and names the resource as not compared:
+
+- Where state holds the secret only as `***` (a `NoEcho` value, or a part of a
+  secret), an edit of other text in the same string is not seen. On a state
+  machine that Cloud Control manages, the whole definition is one string.
+- A snapshot from an earlier version can hold such a secret in the clear, and
+  nothing in it tells where. Drift hides that definition whole, with the cause
+  `uncertifiedBaseline` and exit code `2`. Deploy a change to the resource to
+  record a new snapshot.
+
 ### What each result means
 
 | AWS holds at the property | Reported as |

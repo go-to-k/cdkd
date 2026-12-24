@@ -41,6 +41,7 @@ describe('maskRenderedDefinition', () => {
     const properties = { DefinitionString: `{"n":${REF},"m":1}` };
     expect(mask({ n: 5, m: 1 }, properties)).toEqual({ n: '***', m: 1 });
     expect(mask({ n: { k: 'v' }, m: 1 }, properties)).toEqual({ n: '***', m: 1 });
+    expect(mask({ n: 'q7Z', m: 1 }, properties)).toEqual({ n: '***', m: 1 });
   });
 
   it('masks the object whose key holds the secret', () => {
@@ -152,6 +153,9 @@ describe('maskRenderedDefinition', () => {
   it('keeps the mask of a leaf that two references fill, or that an earlier pass spelled', () => {
     const properties = { DefinitionString: `{"a":"${REF}-${REF}","b":"${REF}"}` };
     expect(mask({ a: 'q7Z-q7Z', b: 'q7Z' }, properties)).toEqual({ a: '***', b: REF });
+    expect(mask({ a: 'x1-2-' }, { DefinitionString: `{"a":"x${REF}-${REF}-"}` })).toEqual({
+      a: '***',
+    });
     const spelled = 'x{{resolve:secretsmanager:other}}';
     expect(mask({ a: 'q7Z-q7Z', b: spelled }, properties)).toEqual({ a: '***', b: '***' });
   });
@@ -212,13 +216,12 @@ describe('maskRenderedDefinition', () => {
           secretTexts: ['1'],
         })
       ).toEqual({ a: '***', b: '1' });
-      const { DefinitionString } = { DefinitionString: '{"a":"abcd","b":"d"}' };
       expect(
-        mask({ a: 'abcd', b: 'd' }, recorded, {
-          sent: { DefinitionString },
-          secretTexts: ['ab', 'abcd'],
+        mask({ n: 1234, m: 5 }, recorded, {
+          sent: { DefinitionString: '{"n":1234,"m":5}' },
+          secretTexts: ['12', '1234'],
         })
-      ).toEqual({ a: '***', b: 'd' });
+      ).toEqual({ n: '***', m: 5 });
     });
 
     it('needs no place for an empty value, unless another part may hold a derived one', () => {
@@ -236,6 +239,15 @@ describe('maskRenderedDefinition', () => {
         });
       expect(of({ Ref: 'Public' })).toEqual(held);
       expect(of({ 'Fn::Base64': { Ref: 'P' } })).toBe('***');
+      const adjacent = (parts: unknown[]): unknown =>
+        mask(held, recorded, {
+          sent: sentBody,
+          source: { DefinitionString: { 'Fn::Join': ['', ['{"a":"', { Ref: 'P' }, '","b":"', ...parts, '"}']] } },
+          secretTexts: [],
+        });
+      expect(adjacent([{ Ref: 'Public' }, { Ref: 'P' }])).toEqual(held);
+      expect(adjacent([{ Ref: 'P' }, { 'Fn::Base64': { Ref: 'P' } }])).toBe('***');
+      expect(adjacent([{ 'Fn::Base64': { Ref: 'P' } }, { Ref: 'P' }])).toBe('***');
     });
 
     it('searches for the value where the template allows more than one place', () => {
