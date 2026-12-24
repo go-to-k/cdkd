@@ -31,7 +31,7 @@ import {
 } from '../../../src/provisioning/providers/create-token-ledger.js';
 import { generatedNameFor, withStackScope } from '../../../src/provisioning/resource-name.js';
 import { orphanedNameCollisionAdvice } from '../../../src/deployment/deploy-engine/name-collision.js';
-import { warnOfUnrecordedCreates } from '../../../src/deployment/deploy-engine/deploy-flow/unrecorded-creates.js';
+import { warnOfUnrecordedCreates } from '../../../src/deployment/deploy-engine/unrecorded-creates.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import type { CreateTokenLedgerDoc } from '../../../src/state/create-token-ledger.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';

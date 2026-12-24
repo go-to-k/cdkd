@@ -7,7 +7,7 @@
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/generated-name-guard.ts
-     src/deployment/deploy-engine/deploy-flow/unrecorded-creates.ts
+     src/deployment/deploy-engine/unrecorded-creates.ts
      src/cli/commands/destroy-runner/ledger-only-creates.ts
      src/deployment/deploy-engine/name-collision.ts
 

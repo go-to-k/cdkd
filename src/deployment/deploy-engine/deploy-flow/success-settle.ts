@@ -5,7 +5,7 @@ import { settleJournalAfterSuccess } from '../rollback.js';
 import { importableOutputs } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { forgetRecordedCreateTokens } from '../../../provisioning/providers/create-token-ledger.js';
-import { warnOfUnrecordedCreates } from './unrecorded-creates.js';
+import { warnOfUnrecordedCreates } from '../unrecorded-creates.js';
 import { buildDisplayOutputs } from '../outputs.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { StackState, ResourceChange } from '../../../types/state.js';

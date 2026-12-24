@@ -1,7 +1,7 @@
-import { settleUnrecordedCreatesByName } from '../../../provisioning/providers/create-token-ledger.js';
-import { safeMsg } from '../../../utils/display-safe.js';
-import type { ResourceState } from '../../../types/state.js';
-import type { DeployEngine } from '../../deploy-engine.js';
+import { settleUnrecordedCreatesByName } from '../../provisioning/providers/create-token-ledger.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import type { ResourceState } from '../../types/state.js';
+import type { DeployEngine } from '../deploy-engine.js';
 
 /**
  * After a deploy succeeds: warns of each resource an earlier, unfinished deploy may have made

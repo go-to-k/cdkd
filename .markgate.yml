@@ -479,7 +479,7 @@ gates:
       - "src/deployment/replacement-name-holder/holder.ts"
       # create-intent/CdkdCreateIntent.tla (#9139).
       - "src/deployment/generated-name-guard.ts"
-      - "src/deployment/deploy-engine/deploy-flow/unrecorded-creates.ts"
+      - "src/deployment/deploy-engine/unrecorded-creates.ts"
       - "src/cli/commands/destroy-runner/ledger-only-creates.ts"
       - "src/deployment/deploy-engine/name-collision.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
