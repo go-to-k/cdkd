@@ -197,7 +197,7 @@ assert_readers() { # usage: assert_readers <version> <when>
 assert_package() { # usage: assert_package <function suffix> <expected files, sorted, space separated>
   local url files
   url=$(aws lambda get-function --function-name "${STACK}-$1" --region "${REGION}" \
-    --query Code.Location --output text)
+    --query Code.Location --output text) || return 1
   curl -sSf -o "${WORK_DIR}/$1.zip" "${url}" || fail "could not download the package of $1"
   files=$(unzip -Z1 "${WORK_DIR}/$1.zip" | LC_ALL=C sort | tr '\n' ' ')
   [ "${files}" = "$2 " ] || fail "the package of $1 holds '${files}', expected '$2 '"
