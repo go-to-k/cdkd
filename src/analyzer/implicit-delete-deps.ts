@@ -884,13 +884,27 @@ function runtimeTargets(
   return { policiesOfRole, networkPath };
 }
 
-function vpcReach(
+/**
+ * A custom resource's handler runs during its Delete, so its role's policies and VPC network path
+ * must be deleted after it.
+ */
+function computeCustomResourceRuntimeEdges(
+  resources: Record<string, DeleteOrderingResource>,
   context: Record<string, DeleteOrderingResource>,
-  inContext: OwnResource
-): {
-  vpcsOf: (id: string) => ReadonlySet<string>;
-  targetVpcs: (id: string) => ReadonlySet<string>;
-} {
+  existing: readonly ImplicitDeleteEdge[]
+): ImplicitDeleteEdge[] {
+  const inContext = (id: string) => ownResource(context, id);
+
+  const customResources = Object.entries(resources).filter(
+    ([, r]) => typeof r === 'object' && r !== null && isCustomResourceType(r.resourceType)
+  );
+  if (customResources.length === 0) return [];
+
+  const { policiesOfRole, networkPath } = runtimeTargets(resources, inContext);
+  if (policiesOfRole.size === 0 && networkPath.length === 0) return [];
+
+  const { add: addEdge, edges } = cycleSafeEdgeAdder(context, existing);
+
   const vpcsOfMemo = new Map<string, ReadonlySet<string>>();
   const vpcsOf = (start: string): ReadonlySet<string> => {
     const cached = vpcsOfMemo.get(start);
@@ -927,31 +941,6 @@ function vpcReach(
     }
     return viaAttachments;
   };
-  return { vpcsOf, targetVpcs };
-}
-
-/**
- * A custom resource's handler runs during its Delete, so its role's policies and VPC network path
- * must be deleted after it.
- */
-function computeCustomResourceRuntimeEdges(
-  resources: Record<string, DeleteOrderingResource>,
-  context: Record<string, DeleteOrderingResource>,
-  existing: readonly ImplicitDeleteEdge[]
-): ImplicitDeleteEdge[] {
-  const inContext = (id: string) => ownResource(context, id);
-
-  const customResources = Object.entries(resources).filter(
-    ([, r]) => typeof r === 'object' && r !== null && isCustomResourceType(r.resourceType)
-  );
-  if (customResources.length === 0) return [];
-
-  const { policiesOfRole, networkPath } = runtimeTargets(resources, inContext);
-  if (policiesOfRole.size === 0 && networkPath.length === 0) return [];
-
-  const { add: addEdge, edges } = cycleSafeEdgeAdder(context, existing);
-
-  const { vpcsOf, targetVpcs } = vpcReach(context, inContext);
 
   for (const [crId, cr] of customResources) {
     const handlers = new Set<string>();
