@@ -185,8 +185,15 @@ const SITES: Record<string, Site> = {
     kind: 'carry',
     why:
       'the loaded records minus the deleted ones, with outputs and exports emptied: the final ' +
-      'preserve save, the destroyUnsettled save before the first delete and the force-quit save',
-    count: 3,
+      'preserve save and the force-quit save once a delete landed',
+    count: 2,
+  },
+  ['src/cli/commands/destroy-runner/under-lock.ts#destroyStackUnderLock#markedRecord()']: {
+    kind: 'carry',
+    why:
+      'the record as loaded with only destroyUnsettled changed (go-to-k/cdkd#9194): the save before ' +
+      'the first delete, and the force-quit save while nothing was deleted',
+    count: 2,
   },
   ['src/cli/commands/destroy-runner/under-lock.ts#persistStateAfterDelete#buildDestroySnapshot()']: {
     kind: 'carry',
@@ -265,6 +272,11 @@ const SITES: Record<string, Site> = {
     count: 1,
   },
   ['src/cli/commands/destroy-runner/under-lock.ts#persistStateAfterDelete#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
+  ['src/cli/commands/destroy-runner/under-lock.ts#destroyStackUnderLock#stackName']: {
+    kind: 'carry',
+    why: "removes a stack's entries when a force-quit saves a record a delete emptied",
+    count: 1,
+  },
   ['src/state/stack-record-removal.ts#dropExportsOfClearedRecord#stack.stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
   ['src/state/stack-record-removal.ts#removeStackRecord#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
   ['src/state/stack-record-removal.ts#settle#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },

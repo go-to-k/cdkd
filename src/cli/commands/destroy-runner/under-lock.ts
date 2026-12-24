@@ -237,6 +237,21 @@ export async function destroyStackUnderLock({
     };
   };
 
+  // Nothing is deleted yet: the outputs, exports and import evidence still describe live
+  // resources, so only the marker changes.
+  const markedRecord = (): StackState => {
+    const { destroyUnsettled: _loadedMarker, ...loaded } = state;
+    return {
+      ...loaded,
+      ...stackInstanceIdCarriedFrom(loaded),
+      resources: { ...remainingResources },
+      ...(unsettledMarker !== undefined && { destroyUnsettled: unsettledMarker }),
+      lastModified: Date.now(),
+    };
+  };
+  const nothingDeleted = (): boolean =>
+    Object.keys(remainingResources).length === Object.keys(state.resources).length;
+
   let outputsCleared = false;
   let exportsDropped: Promise<ExportsRemoval> | undefined;
   let saveChain: Promise<void> = Promise.resolve();
@@ -299,7 +314,7 @@ export async function destroyStackUnderLock({
     if (holdsDeletableRecord(remainingResources)) {
       unsettledMarker = destroyUnsettledMarker(Date.now());
       try {
-        await ctx.stateBackend.saveState(stackName, regionForState, buildDestroySnapshot());
+        await ctx.stateBackend.saveState(stackName, regionForState, markedRecord());
       } catch (error) {
         throw new CdkdError(
           safeMsg`Could not record in the state of ${stackName} that a destroy is starting, so nothing was deleted: ${describeAwsFailure(error).detail}. Re-run the destroy once the state bucket accepts writes.`,
@@ -313,12 +328,19 @@ export async function destroyStackUnderLock({
           remainingResources,
           deleteProgress
         );
+        if (nothingDeleted() && !outputsCleared) {
+          forceQuitSave = ctx.stateBackend.saveState(stackName, regionForState, markedRecord());
+          await forceQuitSave;
+          return undefined;
+        }
+        // The record's outputs go with the first delete, and the exports index with them.
         forceQuitSave = ctx.stateBackend.saveState(
           stackName,
           regionForState,
           buildDestroySnapshot()
         );
         await forceQuitSave;
+        await (exportsDropped ??= ctx.exportIndexStore.removeStack(stackName, regionForState));
         return undefined;
       });
     }

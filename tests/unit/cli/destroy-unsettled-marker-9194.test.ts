@@ -104,6 +104,7 @@ function run(
       return del(logicalId);
     }),
   };
+  const removeStack = vi.fn(async () => ({ ok: true, heldIn: [] }));
   const done = runDestroyForStack('S', state, {
     stateBackend: {
       saveState,
@@ -123,10 +124,10 @@ function run(
     baseRegion: 'us-east-1',
     stateBucket: 'b',
     skipConfirmation: true,
-    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
+    exportIndexStore: { removeStack } as never,
     stackDestroy: true,
   });
-  return { done, log, saved, deleteState, provider };
+  return { done, log, saved, deleteState, provider, removeStack };
 }
 
 const markerOf = (s: StackState | undefined) => s?.destroyUnsettled;
@@ -327,5 +328,47 @@ describe('destroy records destroyUnsettled (go-to-k/cdkd#9194)', () => {
     expect(markerOf(flushed[0])?.inFlight).toEqual(['B']);
     // The deploy's settle window starts when the flush wrote it, not when the destroy began.
     expect(markerOf(flushed[0])!.since).toBeGreaterThanOrEqual(signalledAt);
+  });
+
+  it('the marker save and a force-quit before any delete keep the outputs and the exports index', async () => {
+    let started = false;
+    const { saved, removeStack } = run(
+      stackState({ A: rec() }, { outputs: { E: 'v' }, exportNames: ['E'] }),
+      () => {
+        started = true;
+        return new Promise(() => undefined);
+      }
+    );
+    await vi.waitFor(() => expect(started).toBe(true));
+    expect(saved[0]!.outputs).toEqual({ E: 'v' });
+    signal();
+    signal();
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(130));
+    const flushed = saved.at(-1)!;
+    expect(markerOf(flushed)?.inFlight).toEqual(['A']);
+    expect([flushed.outputs, flushed.exportNames]).toEqual([{ E: 'v' }, ['E']]);
+    expect(removeStack).not.toHaveBeenCalled();
+  });
+
+  it('a force-quit after a delete empties the outputs and drops the exports index entries', async () => {
+    let started = false;
+    // A depends on B: A is deleted first, then B hangs.
+    const { saved, removeStack } = run(
+      stackState({ A: rec({ dependencies: ['B'] }), B: rec() }, { outputs: { E: 'v' }, exportNames: ['E'] }),
+      (id) => {
+        if (id === 'A') return Promise.resolve(undefined);
+        started = true;
+        return new Promise(() => undefined);
+      }
+    );
+    await vi.waitFor(() => expect(started).toBe(true));
+    signal();
+    signal();
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(130));
+    const flushed = saved.at(-1)!;
+    expect(Object.keys(flushed.resources)).toEqual(['B']);
+    expect(markerOf(flushed)?.inFlight).toEqual(['B']);
+    expect(flushed.outputs).toEqual({});
+    expect(removeStack).toHaveBeenCalled();
   });
 });
