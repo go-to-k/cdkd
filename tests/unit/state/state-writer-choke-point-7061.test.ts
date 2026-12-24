@@ -237,9 +237,8 @@ const SITES: Record<string, Site> = {
     count: 1,
   },
 
-  [`${ENGINE}/deploy-flow/success-settle.ts#settleSuccessfulDeploy#importableOutputs( maskCreateOnlyCredentialCopies(newState.resources, { ...newState, outputs: redactOutputs(engine.maskingDeps(), newState.outputs), }) )`]:
-    { kind: 'redacted', by: 'redactOutputs', count: 1 },
-  [`${ENGINE}/deploy-flow/no-change.ts#deployWithoutChanges#importableOutputs( maskCreateOnlyCredentialCopies(refreshedState.resources, { ...refreshedState, outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs), }) )`]:
+  // The one exports-index writer the success save, the no-change save and `cdkd import` share.
+  [`${ENGINE}/outputs/publish-index.ts#publishStackExports#importableOutputs( maskCreateOnlyCredentialCopies(state.resources, { ...state, outputs: redactOutputs(deps.maskingDeps, state.outputs), }) )`]:
     { kind: 'redacted', by: 'redactOutputs', count: 1 },
   ['src/deployment/nested-child-journal.ts#revertNestedChildScoped#importableOutputs(nextState())']: {
     kind: 'carry',
@@ -374,15 +373,15 @@ describe('every state writer goes through the redaction choke point (go-to-k/cdk
   });
 
   it('probe: an exports index write that drops redactOutputs fails', () => {
-    const rel = `${ENGINE}/deploy-flow/success-settle.ts`;
+    const rel = `${ENGINE}/outputs/publish-index.ts`;
     const text = real(rel).replace(
-      'outputs: redactOutputs(engine.maskingDeps(), newState.outputs),',
-      'outputs: newState.outputs,'
+      'outputs: redactOutputs(deps.maskingDeps, state.outputs),',
+      'outputs: state.outputs,'
     );
     expect(text).not.toBe(real(rel));
     expect(violations({ [rel]: text })).toEqual([
-      `unclassified writer: ${rel}#settleSuccessfulDeploy#importableOutputs( maskCreateOnlyCredentialCopies(newState.resources, { ...newState, outputs: newState.outputs, }) )`,
-      `classified writer gone: ${rel}#settleSuccessfulDeploy#importableOutputs( maskCreateOnlyCredentialCopies(newState.resources, { ...newState, outputs: redactOutputs(engine.maskingDeps(), newState.outputs), }) )`,
+      `unclassified writer: ${rel}#publishStackExports#importableOutputs( maskCreateOnlyCredentialCopies(state.resources, { ...state, outputs: state.outputs, }) )`,
+      `classified writer gone: ${rel}#publishStackExports#importableOutputs( maskCreateOnlyCredentialCopies(state.resources, { ...state, outputs: redactOutputs(deps.maskingDeps, state.outputs), }) )`,
     ]);
   });
 

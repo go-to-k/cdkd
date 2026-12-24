@@ -28,6 +28,7 @@ import { NOECHO_PRINTING_BIND_CAP_MS } from './types.js';
 import {
   countProtectedResources,
   countProtectedJournaledOrphans,
+  mayPublishImportedExports,
   scanActiveConsumers,
 } from './helpers.js';
 import {
@@ -201,7 +202,7 @@ async function destroyStackInRegion(
   }
 
   // Scan state.json, never the exports index: a stale index can miss a consumer.
-  const needsStrongRefCheck = !!(state.outputs && Object.keys(state.outputs).length > 0);
+  const needsStrongRefCheck = mayPublishImportedExports(state);
   if (needsStrongRefCheck) {
     const consumers = await scanActiveConsumers(
       stackName,
