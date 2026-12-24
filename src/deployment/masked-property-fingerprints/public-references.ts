@@ -74,7 +74,7 @@ function scanText(text: string, into: SpelledTokens): void {
 }
 
 /** The input form's `Fn::Sub` is `[text, variables, placeholders]`, not CloudFormation's shape. */
-function evaluatedString(node: unknown): string | undefined {
+export function evaluatedString(node: unknown): string | undefined {
   if (typeof node === 'string') return node;
   if (typeof node === 'number' || typeof node === 'boolean') return String(node);
   if (!isPlainObject(node)) return undefined;

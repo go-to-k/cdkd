@@ -1,10 +1,17 @@
-import { holdsMaskLeaf, mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  mayOpenPublicReference,
+  mentionsDynamicReference,
+  mentionsDynamicReferenceTo,
+} from '../secret-redaction/recorded-secrecy.js';
+import { dynamicReferenceSpans } from '../secret-redaction/redact-path.js';
 import { printingCorpusOf, type RecordedSecretValues } from '../secret-redaction.js';
 import { conditionsAssumedFalse } from '../assumed-conditions.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { propertyNamedBy, unwalkedPropertyOf } from '../secret-redaction/repeated-property.js';
 import { canonicalJson } from './core.js';
+import { evaluatedString } from './public-references.js';
 import {
   getAttAttribute,
   isNestedStackRow,
@@ -416,16 +423,56 @@ async function repeatedPropertyInput(
   if (source === undefined || walk.inProgress.has(step)) return undefined;
   walk.inProgress.add(step);
   try {
-    const form = (await inputForm(source.value, walk)).form;
+    const { form, concrete } = await inputForm(source.value, walk);
     if (!mentionsDynamicReference(canonicalJson(form))) return undefined;
     walk.echoed.found = true;
-    return { form, concrete: false };
+    const held = await publicValuesIn(form, walk);
+    return {
+      form: held,
+      concrete: walk.tokensConcrete === true && concrete && !holdsPublicReference(held),
+    };
   } catch (error) {
     if (error instanceof UnknownInput) return undefined;
     throw error;
   } finally {
     walk.inProgress.delete(step);
   }
+}
+
+function holdsPublicReference(form: unknown): boolean {
+  if (typeof form === 'string') return mayOpenPublicReference(form, false);
+  if (Array.isArray(form)) return form.some(holdsPublicReference);
+  return isPlainObject(form) && Object.values(form).some(holdsPublicReference);
+}
+
+/** The reader's own text never spells the producer's public references, so their values go in. */
+async function publicValuesIn(form: unknown, walk: Walk): Promise<unknown> {
+  if (typeof form === 'string') {
+    let out = '';
+    let from = 0;
+    for (const { start, end } of dynamicReferenceSpans(form)) {
+      const token = form.slice(start, end);
+      if (!mentionsDynamicReferenceTo(token, 'ssm')) continue;
+      const read = await resolvedInput(token, walk);
+      if (!read.concrete || mentionsDynamicReference(canonicalJson(read.form))) continue;
+      out += form.slice(from, start) + canonicalJson([token.slice(2, -2), read.form]);
+      from = end;
+    }
+    return out + form.slice(from);
+  }
+  if (Array.isArray(form)) {
+    const out: unknown[] = [];
+    for (const item of form) out.push(await publicValuesIn(item, walk));
+    return out;
+  }
+  if (!isPlainObject(form)) return form;
+  const text = intrinsicKey(form) === undefined ? undefined : evaluatedString(form);
+  if (text !== undefined && mentionsDynamicReferenceTo(text, 'ssm')) {
+    return publicValuesIn(text, walk);
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(form)) out[key] = await publicValuesIn(item, walk);
+  return out;
 }
 
 async function nameInput(name: string, node: unknown, walk: Walk): Promise<InputForm> {
@@ -598,7 +645,7 @@ async function subInput(operand: unknown, walk: Walk): Promise<InputForm> {
   }
   if (walk.echoed?.found === true) {
     const forms = { ...Object.fromEntries(placeholders), ...(vars.form as object) };
-    return { form: joinOfSub(text, forms), concrete: false };
+    return { form: joinOfSub(text, forms), concrete };
   }
   return {
     form: { 'Fn::Sub': [text, vars.form, Object.fromEntries(placeholders)] },

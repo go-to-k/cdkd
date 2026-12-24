@@ -32,6 +32,7 @@ const H = vi.hoisted(() => ({
   lines: [] as string[],
   secrets: new Map<string, string>(),
   calls: 0,
+  publicValue: 'public-image-id',
 }));
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -85,7 +86,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
         Parameter:
           command.input?.Name === '/secure'
             ? { Name: '/secure', Type: 'SecureString', Value: 'QZXWVUTSRP-LKJHGFDSAM', Version: 1 }
-            : { Name: command.input?.Name, Type: 'String', Value: 'public-image-id', Version: 1 },
+            : { Name: command.input?.Name, Type: 'String', Value: H.publicValue, Version: 1 },
       }),
     },
   };
@@ -112,6 +113,7 @@ const NOECHO = 'NNBBVVCCXX-ZZLLKKJJHH';
 beforeEach(() => {
   H.lines.length = 0;
   H.calls = 0;
+  H.publicValue = 'public-image-id';
   H.secrets.clear();
   H.secrets.set('s-a', A);
   H.secrets.set('s-short', 'q7-Zk');
@@ -1509,4 +1511,69 @@ describe('what a reader takes beside the value itself', () => {
     expect(child!.ops).toEqual(['update R']);
     expect(values).toEqual([real, real]);
   });
+});
+
+describe('a reader that joins a repeated secret to other text', () => {
+  const NOTICE = 'cannot be proven unchanged';
+  const notices = (id: string): string[] => H.lines.filter((l) => l.startsWith(id) && l.includes(NOTICE));
+  const JOINS: Record<string, unknown> = {
+    join: { 'Fn::Join': ['-', ['app', attr('P')]] },
+    sub: { 'Fn::Sub': 'app/${P.Value}' },
+    subVariable: { 'Fn::Sub': ['app/${V}', { V: attr('P') }] },
+  };
+
+  for (const [name, producer] of Object.entries(PRODUCERS)) {
+    if (producer.stored !== 'mask' || name.startsWith('noEcho')) continue;
+    for (const [shape, reader] of Object.entries(JOINS)) {
+      it(`${name} / ${shape}: an unchanged redeploy sends nothing and reports nothing`, async () => {
+        const e = engine([['P'], ['R']]);
+        const template = stack({ P: parameter(producer.value), R: parameter(reader) });
+        await e.deploy(template);
+        H.lines.length = 0;
+        e.ops.length = 0;
+        await e.deploy(template);
+        expect(e.ops).toEqual([]);
+        expect(notices('R')).toEqual([]);
+      });
+    }
+  }
+
+  const PUBLIC_PARTS: Record<string, unknown> = {
+    literal: '{{resolve:ssm:/image}}',
+    sub: { 'Fn::Sub': '{{resolve:ssm:/image/${AWS::Region}}}' },
+    joined: { 'Fn::Join': ['', ['{{resolve:ssm:', '/image', '}}']] },
+  };
+  for (const [shape, part] of Object.entries(PUBLIC_PARTS)) {
+    const template = stack({
+      P: parameter({ 'Fn::Join': ['-', [part, split(TOKEN)]] }),
+      R: parameter(JOINS['join']),
+    });
+
+    it(`${shape}: a public reference in the producer that moved reaches the reader once`, async () => {
+      const e = engine([['P'], ['R']]);
+      await e.deploy(template);
+      H.publicValue = 'moved-image-id';
+      e.ops.length = 0;
+      await e.deploy(template);
+      expect(e.ops).toEqual(['update P', 'update R']);
+      expect(e.sent.get('R')!['Value']).toBe('app-moved-image-id-QZXWVUTSRP');
+      e.ops.length = 0;
+      H.lines.length = 0;
+      await e.deploy(template);
+      expect(e.ops).toEqual([]);
+      expect(notices('R')).toEqual([]);
+      expect(leaks(e, ['QZXWVUTSRP'])).toEqual([]);
+    });
+
+    it(`${shape}: a reader that failed after its producer moved is sent on the next deploy`, async () => {
+      const e = engine([['P'], ['R']], { options: { noRollback: true } });
+      await e.deploy(template);
+      H.publicValue = 'moved-image-id';
+      await e.deploy(template, ['R']).catch(() => undefined);
+      e.ops.length = 0;
+      await e.deploy(template);
+      expect(e.ops).toEqual(['update R']);
+      expect(e.sent.get('R')!['Value']).toBe('app-moved-image-id-QZXWVUTSRP');
+    });
+  }
 });

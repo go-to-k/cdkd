@@ -412,7 +412,8 @@ export async function everyOtherInputConcrete(
   sources: MaskedInputSources
 ): Promise<boolean> {
   try {
-    return (await inputForm(templateValue, { ...newWalk(sources), tokensConcrete: true })).concrete;
+    const walk: Walk = { ...newWalk(sources), tokensConcrete: true, echoed: { found: false } };
+    return (await inputForm(templateValue, walk)).concrete;
   } catch {
     return false;
   }
