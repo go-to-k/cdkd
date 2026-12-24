@@ -381,8 +381,8 @@ describe('require-approval.ts', () => {
     const { plain, emulated } = await bothWaysAsync(() =>
       messageOfAsync(() => createApprovalPrompter({ yes: false })(request))
     );
-    expect(plain).toContain("or review the changes with 'cdkd diff'.");
-    expect(emulated).toContain(`or review the changes with 'cdkd diff ${WITH}'.`);
+    expect(plain).toContain("Review the changes with 'cdkd diff'.");
+    expect(emulated).toContain(`Review the changes with 'cdkd diff ${WITH}'.`);
   });
 });
 
