@@ -236,16 +236,46 @@ assert_no_drift() { # $1 = phase label
   fi
 }
 assert_no_drift "after the switch to exclude filters"
+echo "    switched in place; diff and drift are clean"
+
+echo "==> Phase 3b2: a failed switch back to include filters is rolled back and leaves nothing unsettled"
 SWITCH_UPDATED="$(stream_field LastUpdateDate)"
-node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DIFF_LOG}" 2>&1 ||
-  { echo "FAIL: the unchanged deploy after the switch failed. Tail:" >&2; tail -20 "${DIFF_LOG}" >&2; exit 1; }
-[ "$(stream_field LastUpdateDate)" = "${SWITCH_UPDATED}" ] ||
-  { echo "FAIL: an unchanged deploy after the switch updated the metric stream" >&2; exit 1; }
-if grep -qF "does not yet show" "${DIFF_LOG}"; then
-  echo "FAIL: an unchanged deploy after the switch still waits for ${STREAM_LOGICAL}" >&2
+[ -n "${SWITCH_UPDATED}" ] && [ "${SWITCH_UPDATED}" != "None" ] ||
+  { echo "FAIL: the metric stream has no LastUpdateDate" >&2; exit 1; }
+if CDKD_TEST_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DIFF_LOG}" 2>&1; then
+  cat "${DIFF_LOG}" >&2
+  echo "FAIL: the deploy succeeded, but FailingQueue should have failed it" >&2
   exit 1
 fi
-echo "    switched in place; the next deploy sent nothing; diff and drift are clean"
+ROLLBACK_OUT="$(sed $'s/\x1b\\[[0-9;]*m//g' "${DIFF_LOG}")"
+# Without this line the stream was never updated, and the checks below prove nothing.
+if ! grep -qF "Rollback: ${STREAM_LOGICAL} restored successfully" <<<"${ROLLBACK_OUT}"; then
+  printf '%s\n' "${ROLLBACK_OUT}" >&2
+  echo "FAIL: the deploy did not report ${STREAM_LOGICAL} restored by the rollback" >&2
+  exit 1
+fi
+if grep -qF "does not yet show" <<<"${ROLLBACK_OUT}"; then
+  printf '%s\n' "${ROLLBACK_OUT}" >&2
+  echo "FAIL: the rollback says AWS does not show the restored filters of ${STREAM_LOGICAL}" >&2
+  exit 1
+fi
+ROLLBACK_UPDATED="$(stream_field LastUpdateDate)"
+[ "${ROLLBACK_UPDATED}" != "${SWITCH_UPDATED}" ] ||
+  { echo "FAIL: the failed deploy never updated the metric stream" >&2; exit 1; }
+RESTORED="$(stream_field "[length(IncludeFilters || \`[]\`), join(' ', ExcludeFilters[].Namespace || \`[]\`)]")"
+[ "${RESTORED}" = $'0\tAWS/EC2' ] ||
+  { echo "FAIL: filters after the rollback are '${RESTORED}', expected no include filter and the exclude filter AWS/EC2" >&2; exit 1; }
+assert_no_drift "after the rollback"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DIFF_LOG}" 2>&1 ||
+  { echo "FAIL: the unchanged deploy after the rollback failed. Tail:" >&2; tail -20 "${DIFF_LOG}" >&2; exit 1; }
+if grep -qF "does not yet show" "${DIFF_LOG}"; then
+  tail -20 "${DIFF_LOG}" >&2
+  echo "FAIL: an unchanged deploy after the rollback still waits for ${STREAM_LOGICAL}" >&2
+  exit 1
+fi
+[ "$(stream_field LastUpdateDate)" = "${ROLLBACK_UPDATED}" ] ||
+  { echo "FAIL: an unchanged deploy after the rollback updated the metric stream" >&2; exit 1; }
+echo "    rolled back without an unsettled filter; drift is clean and the next deploy sent nothing"
 
 echo "==> Phase 3c: a metric name added to the exclude filter outside cdkd is drift"
 aws cloudwatch put-metric-stream --name "${STREAM_NAME}" --region "${REGION}" \
