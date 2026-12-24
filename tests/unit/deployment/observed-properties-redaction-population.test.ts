@@ -302,7 +302,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(39);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(40);
     expect(Object.keys(EXPECTED)).toHaveLength(28);
   });
 

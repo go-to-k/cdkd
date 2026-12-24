@@ -206,10 +206,11 @@ export function withoutSiblingBusStatements(
   read: Bag,
   context: ReadCurrentStateContext | undefined | (() => ReadCurrentStateContext)
 ): Bag {
-  if (bus.resourceType !== BUS_TYPE) return read;
-  const sids = writtenSids(bus, typeof context === 'function' ? context() : context)?.sids;
+  if (bus.resourceType !== BUS_TYPE || hasOwnKey(bus.properties ?? {}, BUS_POLICY_KEY)) return read;
   const statements = busStatementsOf(read[BUS_POLICY_KEY]);
-  if (sids === undefined || statements === undefined) return read;
+  if (statements === undefined || statements.length === 0) return read;
+  const sids = writtenSids(bus, typeof context === 'function' ? context() : context)?.sids;
+  if (sids === undefined) return read;
   const kept = statements.filter((statement) => !isOwned(sids, statement));
   if (kept.length === statements.length) return read;
   if (kept.length === 0) return without(read, BUS_POLICY_KEY);
