@@ -60,6 +60,7 @@ import {
 import { displacedKeyRecorder } from '../../retained-readoption.js';
 import { pendingHoldRows } from '../../pending-key-holds.js';
 import { savePendingHolds } from './pre-rollback-state.js';
+import { withoutUnheldVersions } from '../../same-content-versions.js';
 
 export function interruptedRemedy(parentStack: string | undefined, stackName: string): string {
   if (parentStack === undefined) return partialStateRemedy(stackName);
@@ -319,6 +320,11 @@ export async function rollbackFailedDeploy(
     rollbackRemainingFailedOps = rollbackResult.remainingFailedOps;
     rollbackRevisionMoves = rollbackResult.revisionMoves;
     rollbackRegeneratedSecrets = rollbackResult.regeneratedSecrets;
+  }
+
+  // Only once every reader is back: one left forward may still return to an earlier version.
+  if (autoRollbackClean) {
+    Object.assign(newResources, withoutUnheldVersions(newResources, currentState));
   }
 
   // If rollback deleted resources, state must reflect it, or the next deploy thinks they still

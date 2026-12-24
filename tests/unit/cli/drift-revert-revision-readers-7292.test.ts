@@ -253,4 +253,38 @@ describe('cdkd drift --revert of a job definition names the readers it leaves (#
     expect(text(infoSpy)).toContain('Revert summary: 1 reverted.');
     expect(text(warnSpy)).not.toContain('a new revision ARN or address');
   });
+
+  it.each([
+    ['the declared content', { Name: 'lt' }, { current: '3', earlier: ['1'] }],
+    ['accepted content', { Name: 'accepted' }, { current: '3', earlier: [] }],
+  ])('saves the launch template versions after a revert to %s (#9140)', async (_name, baseline, expected) => {
+    const LT = 'AWS::EC2::LaunchTemplate';
+    let reads = 0;
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: vi.fn(async () => (reads++ === 0 ? { Name: 'outside' } : baseline)),
+      update: vi.fn(async () => ({
+        physicalId: 'lt-1',
+        wasReplaced: false,
+        attributes: { LatestVersionNumber: '3' },
+      })),
+      create: vi.fn(),
+      delete: vi.fn(),
+    });
+    mockGetState.mockImplementation(async () =>
+      stateOf({
+        Lt: {
+          physicalId: 'lt-1',
+          resourceType: LT,
+          properties: { Name: 'lt' },
+          observedProperties: baseline,
+          attributes: { LatestVersionNumber: '1' },
+          provisionedBy: 'sdk',
+        },
+      })
+    );
+    await runRevert();
+    const saved = (mockSaveState.mock.calls[0] as unknown as [string, string, StackState])[2];
+    expect(saved.resources['Lt']!.attributes).toEqual({ LatestVersionNumber: '3' });
+    expect(saved.resources['Lt']!.sameContentVersions).toEqual({ LatestVersionNumber: expected });
+  });
 });

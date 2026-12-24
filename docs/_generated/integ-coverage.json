@@ -1162,7 +1162,8 @@
         "getatt-asg-arn-rule-name",
         "launchtemplate-asg-inplace",
         "remove-protection",
-        "remove-protection-compensation"
+        "remove-protection-compensation",
+        "rollback-launch-template-version"
       ],
       "signals": {
         "asg-destroy-running-instances": [
@@ -1216,6 +1217,10 @@
           "l2"
         ],
         "remove-protection-compensation": [
+          "l1",
+          "literal"
+        ],
+        "rollback-launch-template-version": [
           "l1",
           "literal"
         ]
@@ -2344,6 +2349,7 @@
         "propagation-races-2",
         "remove-protection",
         "remove-protection-compensation",
+        "rollback-launch-template-version",
         "sgw-file-share-encryption-removal",
         "wait-condition-ec2-signal"
       ],
@@ -2398,6 +2404,10 @@
           "l2"
         ],
         "remove-protection-compensation": [
+          "l1",
+          "literal"
+        ],
+        "rollback-launch-template-version": [
           "l1",
           "literal"
         ],
@@ -2533,6 +2543,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
@@ -2920,6 +2931,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-minted-id-survivor": [
           "l2"
         ],
@@ -3088,6 +3102,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
         "sg-circular-dependency",
@@ -3452,6 +3467,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-minted-id-survivor": [
           "l2"
         ],
@@ -3683,6 +3701,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
@@ -4053,6 +4072,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-minted-id-survivor": [
           "l2"
         ],
@@ -4220,6 +4242,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
@@ -4592,6 +4615,9 @@
           "l2"
         ],
         "rollback-failure-injection": [
+          "l2"
+        ],
+        "rollback-launch-template-version": [
           "l2"
         ],
         "rollback-minted-id-survivor": [
@@ -5263,6 +5289,7 @@
         "replacement-rename-onto-holder",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
@@ -5744,6 +5771,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-leftover-settings": [
           "l1"
         ],
@@ -5947,6 +5977,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
         "sg-circular-dependency",
@@ -6309,6 +6340,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-minted-id-survivor": [
           "l2"
         ],
@@ -6531,6 +6565,7 @@
         "replacement-rename-onto-holder",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
@@ -7081,6 +7116,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-launch-template-version": [
+          "l2"
+        ],
         "rollback-leftover-settings": [
           "l1"
         ],
@@ -7307,6 +7345,7 @@
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
@@ -7694,6 +7733,9 @@
           "l2"
         ],
         "rollback-failure-injection": [
+          "l2"
+        ],
+        "rollback-launch-template-version": [
           "l2"
         ],
         "rollback-minted-id-survivor": [
@@ -9755,6 +9797,7 @@
         "noecho-parameter-masking",
         "opaque-fresh-role",
         "orphan-getatt-takeover",
+        "parameter-held-reference",
         "pipes-fix-forward-orphan",
         "pipes-input-template-removal",
         "propagation-races-2",
@@ -9776,6 +9819,7 @@
         "rollback-deferred-old-gone",
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-lost-copy-settle",
         "rollback-observed-baseline-refresh",
         "rollback-orphan-reader-keep",
@@ -10307,6 +10351,9 @@
           "l2",
           "literal"
         ],
+        "parameter-held-reference": [
+          "l2"
+        ],
         "pipes-fix-forward-orphan": [
           "l1"
         ],
@@ -10373,6 +10420,9 @@
           "literal"
         ],
         "rollback-failure-injection": [
+          "l2"
+        ],
+        "rollback-launch-template-version": [
           "l2"
         ],
         "rollback-lost-copy-settle": [
@@ -11217,6 +11267,7 @@
         "no-wait-getatt-rds-endpoint",
         "nodejs-function",
         "orphan-resource",
+        "parameter-held-reference",
         "pipes-input-template-removal",
         "propagation-races-2",
         "recreate-mixed-direction",
@@ -11715,6 +11766,10 @@
         ],
         "orphan-resource": [
           "l2"
+        ],
+        "parameter-held-reference": [
+          "l1",
+          "literal"
         ],
         "pipes-input-template-removal": [
           "l2"
@@ -14307,6 +14362,7 @@
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
         "rollback-invalid-refusal",
+        "rollback-launch-template-version",
         "rollback-lost-copy-settle",
         "rollback-nested-cross-region-secret",
         "rollback-observed-baseline-refresh",
@@ -14800,6 +14856,9 @@
           "l1",
           "literal"
         ],
+        "rollback-launch-template-version": [
+          "l1"
+        ],
         "rollback-lost-copy-settle": [
           "l2",
           "literal"
@@ -15165,7 +15224,6 @@
         "orphan-getatt-takeover",
         "output-never-resolved-diff",
         "outputs-only-export",
-        "parameter-held-reference",
         "pcs-cluster-serial-create",
         "perf-cross-backend-check",
         "profile-region-default",
@@ -15191,6 +15249,7 @@
         "rollback-cross-region-secret",
         "rollback-deferred-old-gone",
         "rollback-failure-injection",
+        "rollback-launch-template-version",
         "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-nested-cross-region-secret",
@@ -15581,10 +15640,6 @@
         "outputs-only-export": [
           "l2"
         ],
-        "parameter-held-reference": [
-          "l1",
-          "literal"
-        ],
         "pcs-cluster-serial-create": [
           "l1"
         ],
@@ -15672,6 +15727,10 @@
         ],
         "rollback-failure-injection": [
           "l2"
+        ],
+        "rollback-launch-template-version": [
+          "l1",
+          "literal"
         ],
         "rollback-leftover-settings": [
           "l1"
@@ -16207,6 +16266,7 @@
         "iam-propagation-stress",
         "import-attribute-readback-final",
         "replacement-immutable-name",
+        "rollback-launch-template-version",
         "secret-substring-literal",
         "stepfunctions",
         "stepfunctions-logging",
@@ -16227,6 +16287,10 @@
         ],
         "replacement-immutable-name": [
           "l2",
+          "literal"
+        ],
+        "rollback-launch-template-version": [
+          "l1",
           "literal"
         ],
         "secret-substring-literal": [

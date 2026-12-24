@@ -51,6 +51,7 @@ import {
   CloudControlWaitAbandonedError,
 } from '../../../src/provisioning/cloud-control/shared.js';
 import { markMovedIdentifier } from '../../../src/provisioning/cloud-control/moved-identifier.js';
+import { OWNER_VERSION_ATTRS } from '../../../src/analyzer/diff-calculator/moved-attr-lifetime.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 guardReadRetryDelays.sleep = async () => undefined;
@@ -94,6 +95,8 @@ interface Options {
   current?: Partial<ResourceState>;
   currentObserved?: Bag;
   accepted?: string[];
+  /** An attribute that names a version, which every applied update makes. */
+  versionAttribute?: string;
 }
 
 const ENI = 'AWS::EC2::NetworkInterface';
@@ -107,6 +110,10 @@ async function rollBack(arm: Arm, options: Options = {}) {
   const forward = 'forward' in options ? options.forward : false;
   const live: Bag = { ...siblings, [property]: 'live' in options ? options.live : forward };
   let updates = 0;
+  let version = 2;
+  const attribute = options.versionAttribute;
+  const versioned = (at: number): Bag => (attribute === undefined ? {} : { [attribute]: String(at) });
+  Object.assign(live, versioned(version));
   let removalRefused = false;
   const update = vi.fn(async (...args: unknown[]) => {
     updates += 1;
@@ -125,10 +132,12 @@ async function rollBack(arm: Arm, options: Options = {}) {
         } else if (options.ignores !== true) live[key] = structuredClone(desired[key]);
       }
     }
+    if (!fails || options.appliesFirst) Object.assign(live, versioned(++version));
     if (fails) throw options.failure ?? ccFailure('InvalidRequest', type);
     return {
       physicalId: PHYSICAL_ID,
       wasReplaced: false,
+      ...(attribute && { attributes: versioned(version) }),
       ...(options.effective && { effectiveProperties: structuredClone(desired) }),
     };
   });
@@ -163,13 +172,13 @@ async function rollBack(arm: Arm, options: Options = {}) {
     physicalId: PHYSICAL_ID,
     resourceType: type,
     provisionedBy: 'cc-api' as const,
-    attributes: {},
+    attributes: versioned(1),
     dependencies: [],
   };
   const previousState: ResourceState = {
     ...base,
     properties: siblings,
-    observedProperties: { ...siblings, ...(earlier !== undefined && { [property]: earlier }) },
+    observedProperties: { ...siblings, ...versioned(1), ...(earlier !== undefined && { [property]: earlier }) },
     ...options.restored,
   };
   const attemptedProperties = { ...siblings, [property]: forward };
@@ -179,7 +188,8 @@ async function rollBack(arm: Arm, options: Options = {}) {
         ? {
             ...base,
             properties: attemptedProperties,
-            observedProperties: options.currentObserved ?? attemptedProperties,
+            observedProperties: options.currentObserved ?? { ...attemptedProperties, ...versioned(2) },
+            ...(attribute && { attributes: versioned(2) }),
             ...options.current,
           }
         : {
@@ -519,4 +529,36 @@ it('refuses a kept secret before the second update sends it (#9143)', async () =
   });
   await expect(revert).rejects.toThrow('a kept secret');
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+describe.each(ARMS)('a version the rollback of a refused removal makes (%s, #9140)', (arm) => {
+  const rows = ROWS.filter(({ type }) => Object.hasOwn(OWNER_VERSION_ATTRS, type)).map((row) => {
+    const [earlier, forward] = valuesOf(row.property);
+    return { ...row, earlier, forward, versionAttribute: OWNER_VERSION_ATTRS[row.type]![0]! };
+  });
+
+  it.each([
+    ['takes the earlier value', {}],
+    ['refuses the earlier value', { refuses: true }],
+    ['refuses it after applying it', { refuses: true, appliesFirst: true }],
+  ] as const)('claims no earlier version when AWS %s', async (_name, options) => {
+    const claimed: string[] = [];
+    let sent = 0;
+    for (const row of rows) {
+      const run = await rollBack(arm, { ...row, ...options });
+      if (JSON.stringify(run.sent[0]?.[row.property]) !== JSON.stringify(row.earlier)) continue;
+      sent += 1;
+      const name = `${row.type} ${row.property}`;
+      const entry = run.record.sameContentVersions?.[row.versionAttribute];
+      if ((entry?.earlier.length ?? 0) > 0) claimed.push(name);
+      if (run.result.failures > 0) continue;
+      // The claim is about the last version the rollback made.
+      const made = run.live[row.versionAttribute];
+      expect(run.record.attributes, name).toEqual({ [row.versionAttribute]: made });
+      expect([undefined, made], name).toContain(entry?.current);
+      expect(run.warnings, name).not.toContain(row.versionAttribute);
+    }
+    expect(claimed).toEqual([]);
+    expect(sent).toBeGreaterThan(0);
+  });
 });

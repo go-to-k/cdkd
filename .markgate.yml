@@ -488,6 +488,8 @@ gates:
       - "src/deployment/deploy-engine/name-collision.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
+      # reverted-version/CdkdRevertedVersion.tla (#9140).
+      - "src/deployment/same-content-versions.ts"
       # ledger-entry/CdkdLedgerEntry.tla (#9145).
       - "src/provisioning/create-token-holders.ts"
       - "src/deployment/deploy-engine/deploy-flow/no-change.ts"

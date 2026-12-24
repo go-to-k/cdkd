@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-rollback-launch-template-version",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd keeps the readers of a launch template version after a rolled-back update of the template (#9140)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

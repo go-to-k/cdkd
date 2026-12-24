@@ -820,6 +820,7 @@ describe('refuseDeferredExportChanges (#6865)', () => {
       stackName: 'Producer',
       deferred: list,
       currentState: state(),
+      resources: {},
       resolve: () =>
         resolved instanceof Error ? Promise.reject(resolved) : Promise.resolve(resolved),
     });
@@ -831,6 +832,7 @@ describe('refuseDeferredExportChanges (#6865)', () => {
       stackName: 'Producer',
       deferred: [],
       currentState: state(),
+      resources: {},
       resolve,
     });
     expect(resolve).not.toHaveBeenCalled();

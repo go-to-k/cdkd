@@ -803,7 +803,11 @@ export async function replayFailedOperationsUnbound(
                     recordAfterRollbackUpdate(
                       restoredOnUpdatedId(prev, current),
                       revertFailedResult,
-                      warnIdentity
+                      warnIdentity,
+                      {
+                        held: op.previousState!,
+                        sent: desiredProps,
+                      }
                     ),
                     resolver,
                     secrets,
