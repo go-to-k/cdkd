@@ -15,6 +15,8 @@ export const NODE_RESPONSE_MODULE = String.raw`'use strict';
 exports.SUCCESS = 'SUCCESS';
 exports.FAILED = 'FAILED';
 
+var TIMEOUT_MS = 30000;
+
 function target(responseUrl) {
   var URL = require('url').URL;
   try {
@@ -67,6 +69,9 @@ exports.send = function (event, context, responseStatus, responseData, physicalR
           port: url.port || undefined,
           path: url.pathname + url.search,
           method: 'PUT',
+          // A pooled connection dies while Lambda freezes the environment, so never keep one.
+          agent: false,
+          timeout: TIMEOUT_MS,
           headers: { 'content-type': '', 'content-length': body.length }
         },
         function (response) {
@@ -75,6 +80,9 @@ exports.send = function (event, context, responseStatus, responseData, physicalR
           finish();
         }
       );
+      request.on('timeout', function () {
+        request.destroy(Object.assign(new Error('The response upload timed out'), { code: 'ETIMEDOUT' }));
+      });
       request.on('error', finish);
       request.end(body);
     } catch (e) {
@@ -95,6 +103,7 @@ FAILED = "FAILED"
 
 _RETRIED_STATUSES = (413, 429, 500, 503)
 _RETRY_DELAYS = (0, 1.6, 3.2, 6.4, 12.8)
+_TIMEOUT_SECONDS = 30
 
 
 def send(event, context, responseStatus, responseData, physicalResourceId=None, noEcho=False, reason=None):
@@ -131,7 +140,7 @@ def send(event, context, responseStatus, responseData, physicalResourceId=None, 
 def _put(response_url, body):
     url = urlsplit(response_url)
     client = http.client.HTTPConnection if url.scheme == "http" else http.client.HTTPSConnection
-    connection = client(url.hostname, url.port)
+    connection = client(url.hostname, url.port, timeout=_TIMEOUT_SECONDS)
     try:
         path = url.path + ("?" + url.query if url.query else "")
         connection.request("PUT", path, body, {"content-type": "", "content-length": str(len(body))})

@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
@@ -187,7 +187,8 @@ interface Received {
   body: Record<string, unknown>;
 }
 
-const SECRET = 'pässwörd-日本';
+/** 2-, 3- and 4-byte UTF-8 characters. */
+const SECRET = 'p\u00e4ssw\u00f6rd-\u20ac-\u{1f600}';
 const QUERY = '?X-Amz-Credential=AKIDEXAMPLE%2Fscope&X-Amz-Signature=abcdef012345';
 const REASON = 'See the details in CloudWatch Log Stream: the-log-stream';
 const python = spawnSync('python3', ['--version'], { timeout: CONTENDED_CASE_TIMEOUT_MS });
@@ -202,12 +203,23 @@ describe('running the response module against a real server (#9179)', () => {
   let server: Server;
   let received: Received[];
   let statuses: number[];
+  let connections: number;
+  let silent: boolean;
 
   beforeEach(async () => {
     dir = mkdtempSync(path.join(tmpdir(), 'cdkd-response-module-'));
     received = [];
     statuses = [];
+    connections = 0;
+    silent = false;
+    const used = new WeakSet<Socket>();
     server = createServer((request, response) => {
+      // S3 drops a connection that idled while Lambda froze the environment.
+      if (used.has(request.socket)) {
+        request.socket.destroy();
+        return;
+      }
+      used.add(request.socket);
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
@@ -219,10 +231,12 @@ describe('running the response module against a real server (#9179)', () => {
           bytes: raw.length,
           body: JSON.parse(raw.toString('utf8')) as Record<string, unknown>,
         });
+        if (silent) return;
         response.statusCode = statuses.shift() ?? 200;
         response.end('a response body nobody reads');
       });
     });
+    server.on('connection', () => connections++);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   });
 
@@ -258,13 +272,14 @@ describe('running the response module against a real server (#9179)', () => {
   /** `done` is the callback Node.js 24 removed from the context. */
   function runNode(
     call: string,
-    options: { done: boolean; url?: string; specifier?: string }
+    options: { done: boolean; url?: string; specifier?: string; prepare?: () => void }
   ): Promise<{ code: number | null; out: string }> {
     unpack(
       `const r = require('${options.specifier ?? 'cfn-response'}');\n` +
         `exports.handler = (event, context) => ${call};\n`,
       'nodejs22.x'
     );
+    options.prepare?.();
     writeFileSync(
       path.join(dir, 'main.js'),
       `const context = { logStreamName: 'the-log-stream' };\n` +
@@ -275,8 +290,13 @@ describe('running the response module against a real server (#9179)', () => {
     return run(process.execPath, ['main.js']);
   }
 
-  function runPython(call: string, url?: string): Promise<{ code: number | null; out: string }> {
+  function runPython(
+    call: string,
+    url?: string,
+    prepare?: () => void
+  ): Promise<{ code: number | null; out: string }> {
     unpack(`import cfnresponse\ndef handler(event, context):\n    ${call}\n`, 'python3.13');
+    prepare?.();
     writeFileSync(
       path.join(dir, 'main.py'),
       `import json, time\ntime.sleep = lambda s: print("SLEPT", s)\nimport index\n` +
@@ -366,6 +386,60 @@ describe('running the response module against a real server (#9179)', () => {
       expect(out).toContain(outcome);
       expect(out.match(/DONE/g) ?? []).toHaveLength(done ? 1 : 0);
       expectNoSecrets(out);
+    },
+    CONTENDED_CASE_TIMEOUT_MS
+  );
+
+  it.each([true, false])(
+    'Node.js: a second send in one process opens its own connection (context.done present: %s)',
+    async (done) => {
+      const send = `r.send(event, context, r.SUCCESS, { Value: '${SECRET}' })`;
+      const { code, out } = await runNode(
+        `${send}.then(() => new Promise((next) => setTimeout(next, 200))).then(() => ${send})`,
+        { done }
+      );
+      expect(code, out).toBe(0);
+      expect(out.match(/Status code: 200/g), out).toHaveLength(2);
+      expect(connections).toBe(2);
+      expect(received.map((r) => r.body['Data'])).toEqual([{ Value: SECRET }, { Value: SECRET }]);
+    },
+    CONTENDED_CASE_TIMEOUT_MS
+  );
+
+  function shortenTimeout(file: string, from: string, to: string): void {
+    const source = readFileSync(path.join(dir, file), 'utf8');
+    expect(source).toContain(from);
+    writeFileSync(path.join(dir, file), source.replace(from, to));
+  }
+
+  it(
+    'Node.js: a silent server ends the handler with a logged failure',
+    async () => {
+      silent = true;
+      const { code, out } = await runNode('r.send(event, context, r.SUCCESS, {})', {
+        done: false,
+        prepare: () =>
+          shortenTimeout('node_modules/cfn-response.js', 'TIMEOUT_MS = 30000', 'TIMEOUT_MS = 300'),
+      });
+      expect(code, out).toBe(0);
+      expect(received).toHaveLength(1);
+      expect(out).toContain('Sending the response failed: ETIMEDOUT');
+      expect(out).toContain('REJECTED ETIMEDOUT');
+    },
+    CONTENDED_CASE_TIMEOUT_MS
+  );
+
+  it.skipIf(!HAS_PYTHON)(
+    'Python: retries a silent server, then gives up',
+    async () => {
+      silent = true;
+      const { code, out } = await runPython(
+        'cfnresponse.send(event, context, cfnresponse.SUCCESS, {})',
+        undefined,
+        () => shortenTimeout('cfnresponse.py', '_TIMEOUT_SECONDS = 30', '_TIMEOUT_SECONDS = 0.3')
+      );
+      expect(code, out).toBe(0);
+      expect(out.match(/Sending the response failed: (TimeoutError|timeout)/g)).toHaveLength(6);
     },
     CONTENDED_CASE_TIMEOUT_MS
   );

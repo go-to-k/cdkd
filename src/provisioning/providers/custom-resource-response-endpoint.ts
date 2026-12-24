@@ -72,7 +72,7 @@ export function warnIfNodeHandlersCannotRespond(
       `(e.g. behind a TLS-terminating proxy), with a certificate the Lambda runtime trusts, ` +
       safeMsg`and set ${CR_S3_ENDPOINT_ENV}=https://<host>. ` +
       `Python cfnresponse handlers are unaffected, and so are inline Node.js handlers that ` +
-      `require the cfn-response module cdkd adds to their code.`
+      `require the cfn-response module, unless Cloud Control API created the function.`
   );
 }
 

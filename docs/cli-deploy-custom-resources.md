@@ -39,6 +39,8 @@ noEcho)`, plus `reason` in Python. It differs from AWS's in these ways:
   have no `context.done`, return or await it.
 - The Node.js `send` uses the scheme and port of the response URL, so it also
   works against an S3 emulator.
+- `send` gives up on a connection that is silent for 30 seconds. Python retries
+  it, as it does a refused connection; Node.js does not retry.
 
 A function that Cloud Control API creates or updates gets AWS's module instead.
 A function deployed by a cdkd version without this feature gets the module on
