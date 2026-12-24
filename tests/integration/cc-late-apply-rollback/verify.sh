@@ -448,7 +448,77 @@ assert_eq "arm 8: record Comment after rollback" "" \
 rm -f "${ROLLBACK_LOG}"
 echo "    OK: the rollback removed the member only the forward update declared"
 
-echo "==> Arm 9: destroy"
+echo "==> Arm 9 (late-revert-refused): record A + unsettled + replaced-value names, AWS at B (the late write landed); drift --revert refuses"
+replaced_of() { # the Mw record's unsettledReplacedKeys, sorted and comma-joined
+  state_json | jq -r '[.resources[] | select(.resourceType == "AWS::SSM::MaintenanceWindow")
+    | (.unsettledReplacedKeys // [])[]] | sort | join(",")'
+}
+drift_revert() { # usage: drift_revert <log> -- prints the exit code
+  local rc
+  set +e
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    --revert --yes >"$1" 2>&1
+  rc=$?
+  set -e
+  echo "${rc}"
+}
+LATE_WORDING="AWS may apply the last deploy's values after its update reported success"
+oob_set 'cron(0 3 ? * SUN *)' 3 true 'mw changed'
+wait_values "arm 9: AWS values after the out-of-band update (B)" "${VALUES_B}"
+seed_record
+SEEDED="$(state_json | jq '
+  .resources |= with_entries(
+    if .value.resourceType == "AWS::SSM::MaintenanceWindow" then
+      .value.unsettledReplacedKeys = ["AllowUnassociatedTargets", "Description", "Duration", "Schedule"]
+    else . end)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+assert_eq "arm 9: seeded record's unsettledReplacedKeys" "${UNSETTLED_ALL}" "$(replaced_of)"
+DRIFT_LOG="$(mktemp)"
+DRIFT_RC="$(drift_revert "${DRIFT_LOG}")"
+if grep -q 'refused to revert' "${DRIFT_LOG}" && ! grep -qF "${LATE_WORDING}" "${DRIFT_LOG}"; then
+  tail -30 "${DRIFT_LOG}" >&2
+  echo "FAIL: arm 9: a refusal was printed without the late-write wording (sentinel: the wording drifted)" >&2
+  exit 1
+fi
+if ! grep -qF "${LATE_WORDING}" "${DRIFT_LOG}"; then
+  tail -30 "${DRIFT_LOG}" >&2
+  echo "FAIL: arm 9: drift --revert did not refuse the replaced-value names (issue #9108)" >&2
+  exit 1
+fi
+assert_eq "arm 9: drift --revert exit code (refused)" "2" "${DRIFT_RC}"
+assert_holds "arm 9: AWS values after the refused revert (B, the deploy's late write)" "${VALUES_B}"
+assert_eq "arm 9: record values after the refused revert" "${VALUES_A}" "$(record_values)"
+assert_eq "arm 9: record unsettledProperties after the refused revert" "${UNSETTLED_ALL}" "$(unsettled_of)"
+assert_eq "arm 9: record unsettledReplacedKeys after the refused revert" "${UNSETTLED_ALL}" "$(replaced_of)"
+rm -f "${DRIFT_LOG}"
+echo "    OK: the revert refused to send back the values the deploy replaced"
+
+echo "==> Arm 10 (failed-mark-revert, control): the same seed without replaced-value names reverts AWS to A"
+seed_record
+SEEDED="$(state_json | jq '.resources |= with_entries(.value |= del(.unsettledReplacedKeys))')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+assert_eq "arm 10: seeded record has no unsettledReplacedKeys (premise)" "" "$(replaced_of)"
+assert_eq "arm 10: AWS values before the revert (premise)" "${VALUES_B}" "$(mw_values)"
+DRIFT_LOG="$(mktemp)"
+DRIFT_RC="$(drift_revert "${DRIFT_LOG}")"
+if grep -q 'refused to revert' "${DRIFT_LOG}"; then
+  tail -30 "${DRIFT_LOG}" >&2
+  echo "FAIL: arm 10: drift --revert refused a failed update's mark" >&2
+  exit 1
+fi
+case "${DRIFT_RC}" in
+  0) ;;
+  2) echo "    note: arm 10 drift --revert exited 2 (a post-revert read may lag); values are asserted below" ;;
+  *) tail -30 "${DRIFT_LOG}" >&2; echo "FAIL: arm 10: drift --revert exited ${DRIFT_RC}" >&2; exit 1 ;;
+esac
+rm -f "${DRIFT_LOG}"
+wait_values "arm 10: AWS values after the revert (A)" "${VALUES_A}"
+assert_holds "arm 10: AWS values after the revert" "${VALUES_A}"
+echo "    OK: a failed update's mark still reverts"
+
+echo "==> Arm 11: destroy"
 MW_ID="$(mw_id)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" \
@@ -456,4 +526,4 @@ assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"
 
-echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 9 arms passed"
+echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 11 arms passed"
