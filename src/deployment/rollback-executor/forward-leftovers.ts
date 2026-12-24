@@ -328,7 +328,10 @@ function resetMembers(
     )
       continue;
     // It can also be someone's change, so it is only reported.
-    out.push({ path: [...path, key], live: now, earlier: was, sendable: false, secret: false });
+    out.push({
+      ...{ path: [...path, key], live: now, earlier: was },
+      ...{ sendable: false, secret: false, reset: true },
+    });
   }
 }
 
