@@ -29,6 +29,11 @@ export async function soleAppStack(options: SoleAppStackOptions): Promise<StackI
     );
   }
   getLogger().info(synthesisStatusMessage(app, 'Synthesizing CDK app to find its stack...'));
+  // An app may read its region from these, as it does under deploy.
+  if (options.region) {
+    process.env['AWS_REGION'] = options.region;
+    process.env['AWS_DEFAULT_REGION'] = options.region;
+  }
   const context = parseContextOptions(options.context);
   const { stacks } = await new Synthesizer().synthesize({
     app,

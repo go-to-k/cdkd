@@ -44,7 +44,7 @@ is recorded and how to read a run.
 | --- | --- | --- |
 | `[stack]` | the app's only stack | Stack name (the physical CloudFormation name). |
 | `--run <runId>` | | Print one run's events instead of the run listing. |
-| `--stack-region <region>` | discovered | Region whose history to read. Needed when the stack has history in more than one. |
+| `--stack-region <region>` | discovered | Region whose history to read. Needed when the stack has history in more than one, with [one exception](#--stack-region). |
 | `--json` | `false` | Print JSON. |
 | `--format <format>` | | `--format json` is the same as `--json`. |
 | `-a`, `--app <command>` | `CDKD_APP`, then `cdk.json` | CDK app command or cloud assembly directory. Read only when no stack is named. |
@@ -70,6 +70,9 @@ until you name one:
 ```bash
 cdkd events MyStack --stack-region us-west-2
 ```
+
+There is one exception. When you name no stack and the app sets a region for
+its only stack, cdkd reads that region if the stack has history there.
 
 ## Output
 
@@ -142,8 +145,8 @@ Without `--run`, `--json` prints one object:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `stackName` | string | The stack name you passed. |
-| `region` | string | The region whose history was read: `--stack-region` in its lowercase form, or the one region cdkd found. |
+| `stackName` | string | The stack name you passed, or the app's only stack. |
+| `region` | string | The region whose history was read: `--stack-region` in its lowercase form, or the region cdkd found. |
 | `runs` | array | One summary per run, newest first, or an empty array when the region holds no run files. At most the newest 20 runs when cdkd reads them from `index.json`. |
 
 Every run summary has these fields:

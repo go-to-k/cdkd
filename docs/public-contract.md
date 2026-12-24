@@ -64,8 +64,8 @@ names, their types and their meaning.
 | `cdkd state list --long --json`, `--tree --json` | [`cdkd state list`](cli-state.md#cdkd-state-list) |
 | `cdkd state resources --json` | [`cdkd state resources`](cli-state.md#cdkd-state-resources) |
 | `cdkd state show --json` | [`cdkd state show`](cli-state.md#cdkd-state-show): `{state, lock}`, the [state record](state-management.md#what-a-state-record-contains) and its lock |
-| `cdkd events <stack> --json` | [The run list](cli-events.md#the-run-list) |
-| `cdkd events <stack> --run <id> --json` | [Deployment Event Format](deployment-events-format.md): an array, one object per event |
+| `cdkd events [stack] --json` | [The run list](cli-events.md#the-run-list) |
+| `cdkd events [stack] --run <id> --json` | [Deployment Event Format](deployment-events-format.md): an array, one object per event |
 | `cdkd local run-task <target> --detach --json` | [JSON output](local-run-task.md#json-output), an object with the task ID and the health result (the task ID only with `--no-wait`) |
 | `cdkd local list-tasks --json` | [JSON output](local-run-task.md#json-output), an array with one object per recorded task |
 | Which commands print only the document to stdout | [Output streams](cli-reference-output.md) |

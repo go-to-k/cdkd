@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 const h = vi.hoisted(() => ({
   app: 'node app.js' as string | undefined,
@@ -15,7 +15,7 @@ vi.mock('../../../src/synthesis/synthesizer.js', () => ({
   synthesisStatusMessage: (_app: string, message: string) => message,
   Synthesizer: class {
     synthesize = async (options: Record<string, unknown>): Promise<unknown> => {
-      h.synth.push(options);
+      h.synth.push({ ...options, env: [process.env['AWS_REGION'], process.env['AWS_DEFAULT_REGION']] });
       return { stacks: h.stacks };
     };
   },
@@ -66,7 +66,12 @@ describe.each([
       vi.spyOn(process, 'exit').mockImplementation(() => {
         throw new Error('exit');
       }),
-      ...(['log', 'info', 'warn', 'error'] as const).map((m) =>
+      ...(['log', 'info', 'debug'] as const).map((m) =>
+        vi.spyOn(console, m).mockImplementation((line: unknown) => {
+          out += `${String(line)}\n`;
+        })
+      ),
+      ...(['warn', 'error'] as const).map((m) =>
         vi.spyOn(console, m).mockImplementation((line: unknown) => {
           log += `${String(line)}\n`;
         })
@@ -81,6 +86,8 @@ describe.each([
   }
 
   beforeEach(() => {
+    vi.stubEnv('AWS_REGION', undefined);
+    vi.stubEnv('AWS_DEFAULT_REGION', undefined);
     h.app = 'node app.js';
     h.stacks = [{ stackName: 'Only', displayName: 'Only' }];
     h.regions = { Only: ['us-east-1'], Named: ['us-east-1'] };
@@ -88,16 +95,30 @@ describe.each([
     h.read = [];
   });
 
+  afterEach(() => vi.unstubAllEnvs());
+
   it("reads the app's only stack", async () => {
-    await run('--app', 'other', '-c', 'a=b', '--no-lookups');
+    vi.stubEnv('AWS_REGION', 'eu-west-1');
+    vi.stubEnv('AWS_DEFAULT_REGION', 'eu-west-1');
+    await run('--app', 'other', '-c', 'a=b', '--no-lookups', '--profile', 'p');
     expect(h.read).toEqual(['Only@us-east-1']);
-    expect(h.synth).toMatchObject([{ app: 'other', context: { a: 'b' }, lookups: false }]);
+    expect(h.synth).toMatchObject([
+      {
+        app: 'other',
+        context: { a: 'b' },
+        lookups: false,
+        profile: 'p',
+        region: 'us-east-1',
+        env: ['us-east-1', 'us-east-1'],
+      },
+    ]);
   });
 
   it('keeps stdout a JSON payload', async () => {
     await run('--json');
     expect(() => JSON.parse(out) as unknown).not.toThrow();
     expect(out).toContain('Only');
+    expect(log).toContain('Synthesizing CDK app');
   });
 
   it('does not synthesize when a stack is named', async () => {
@@ -136,4 +157,19 @@ describe.each([
     await expect(run()).rejects.toThrow('exit');
     expect(log).toContain('No stack name given, and no app to find it from');
   });
+});
+
+it('events prune still requires a stack name', async () => {
+  const errors = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  const exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+    throw new Error('exit');
+  });
+  h.synth = [];
+  await expect(
+    createEventsCommand().parseAsync(['prune', '--all'], { from: 'user' })
+  ).rejects.toThrow('exit');
+  expect(errors.mock.calls.join()).toContain("missing required argument 'stack'");
+  expect(h.synth).toEqual([]);
+  exit.mockRestore();
+  errors.mockRestore();
 });

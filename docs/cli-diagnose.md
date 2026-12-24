@@ -32,7 +32,7 @@ cdkd diagnose MyStack --json
 
 Without a stack name, the command synthesizes the app to find its stack, and
 stops with an error when the app has more than one. With a name, it does not
-need the app. It takes no stack lock and changes nothing.
+need the app. It takes no stack lock and changes nothing in AWS.
 
 ## During a deploy
 
@@ -79,7 +79,7 @@ What it cannot show:
 | --- | --- | --- |
 | `[stacks...]` | the app's only stack | Stack names (physical CloudFormation names). |
 | `--run <runId>` | the last failed run | The run to diagnose. Takes a single stack. |
-| `--stack-region <region>` | discovered | Region of the stack. Needed when it has history in more than one, unless the app's only stack sets its own region. |
+| `--stack-region <region>` | discovered | Region of the stack. Needed when it has history in more than one. When you name no stack and the app sets a region for its only stack, that region is read if it has history. |
 | `--json` | `false` | Print a JSON array, one object per stack. |
 | `-a`, `--app <command>` | `CDKD_APP`, then `cdk.json` | CDK app command or cloud assembly directory. Read only when no stack is named. |
 | `--output <path>` | `cdk.out` | Output directory for that synthesis. |
