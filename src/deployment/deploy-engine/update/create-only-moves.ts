@@ -4,6 +4,7 @@ import { tryGetTopLevelWriteOnlyProperties } from '../../../provisioning/write-o
 import { generatedNameInScope } from '../../../provisioning/resource-name.js';
 import { makeCanonicalizePropertiesFn } from '../../../provisioning/canonicalize-properties.js';
 import { resolvedCreateOnlyMove } from '../../../analyzer/diff-calculator/resolved-create-only-move.js';
+import { isPlainTemplateDiffRow } from '../../../analyzer/replacement-certainty.js';
 import { containsIntrinsic } from '../../../analyzer/diff-calculator/shared.js';
 import {
   mentionsMask,
@@ -120,6 +121,24 @@ function canonicalBagsOf(inputs: ResolvedCreateOnlyInputs) {
     canonicalBags.set(inputs, bags);
   }
   return bags;
+}
+
+/** A plan row over a whole property replaces only where a create-only path in it moved. */
+export async function withoutUnmovedCreateOnly(
+  inputs: ResolvedCreateOnlyInputs,
+  rows: readonly PropertyChange[],
+  judged: ReadonlySet<string>
+): Promise<PropertyChange[]> {
+  const out: PropertyChange[] = [];
+  for (const pc of rows) {
+    const lowered =
+      pc.requiresReplacement &&
+      judged.has(pc.path) &&
+      isPlainTemplateDiffRow(pc) &&
+      (await verdictOf(inputs, pc.path)).verdict === 'keep';
+    out.push(lowered ? { ...pc, requiresReplacement: false } : pc);
+  }
+  return out;
 }
 
 export async function readersReplacedWith(

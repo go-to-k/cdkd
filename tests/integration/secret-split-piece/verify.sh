@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+
+cd "$(dirname "$0")"
+
+. ../s3-versions.sh
+
+STACK="CdkdSecretSplitPieceExample"
+REGION="${AWS_REGION:-us-east-1}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=""
+
+# Synth reads the suffix, so every command of the run must see the same one.
+CDKD_TEST_SUFFIX="$(date +%s)"
+export CDKD_TEST_SUFFIX
+SECRET_CUT="cdkd-split-piece-cut-${CDKD_TEST_SUFFIX}"
+SECRET_UNCUT="cdkd-split-piece-uncut-${CDKD_TEST_SUFFIX}"
+FIRST="cdkdsplitfirst${CDKD_TEST_SUFFIX}"
+SECOND="cdkdsplitsecond${CDKD_TEST_SUFFIX}"
+WHOLE="${FIRST}-${SECOND}"
+UNCUT="cdkdsplituncut${CDKD_TEST_SUFFIX}"
+PREFIX="/cdkd-split-piece/${CDKD_TEST_SUFFIX}"
+
+cleanup() {
+  echo "==> Cleanup: dropping any leftover state + AWS resources"
+  set +eu
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+  fi
+  destroy_rc=0
+  if [ -f "${LOCAL_DIST}" ]; then
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
+      --region "${REGION}" --yes >/dev/null 2>&1
+    destroy_rc=$?
+  fi
+  for name in "${PREFIX}/plain" "${PREFIX}/reader" "${PREFIX}/same-plain" \
+    "${WHOLE}" "${FIRST}" "${UNCUT}"; do
+    aws ssm delete-parameter --name "${name}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  for secret in "${SECRET_CUT}" "${SECRET_UNCUT}"; do
+    aws secretsmanager delete-secret --secret-id "${secret}" --force-delete-without-recovery \
+      --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  rm -f "${LOG:-}"
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    # Remove state only after destroy succeeds; else the noncurrent purge reaps the only record.
+    if [ "${destroy_rc}" -eq 0 ]; then
+      aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
+    fi
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
+  fi
+  set -eu
+}
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+if [ -z "${STATE_BUCKET:-}" ]; then
+  echo "FAIL: STATE_BUCKET env var is required" >&2
+  exit 1
+fi
+if [ ! -f "${LOCAL_DIST}" ]; then
+  echo "FAIL: local binary not built at ${LOCAL_DIST} — run 'vp run build' from repo root first" >&2
+  exit 1
+fi
+if ! command -v jq >/dev/null 2>&1; then
+  echo "FAIL: jq is required (state and diff assertions parse JSON)" >&2
+  exit 1
+fi
+
+echo "==> Installing fixture deps"
+if [ ! -d node_modules ]; then
+  npm install
+fi
+
+echo "==> Pre-run cleanup"
+cleanup
+# Create after the pre-run cleanup, which removes this file.
+LOG="$(mktemp "${TMPDIR:-/tmp}/cdkd-split-piece.XXXXXX")"
+
+has_secret() { # has_secret <text> -> 0 when any secret value or piece is in it
+  grep -qF -e "${FIRST}" -e "${SECOND}" -e "${UNCUT}" <<<"$1"
+}
+show_log() {
+  if has_secret "$(cat "${LOG}")"; then
+    echo "      output: <WITHHELD — it carries a secret value>" >&2
+    return 0
+  fi
+  cat "${LOG}"
+}
+run_cdkd() { # run_cdkd <description> <args...>; the output is in LOG
+  local what="$1"
+  shift
+  if ! node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${LOG}" 2>&1; then
+    echo "FAIL: ${what} exited non-zero" >&2
+    show_log >&2
+    exit 1
+  fi
+  if has_secret "$(cat "${LOG}")"; then
+    echo "FAIL: ${what} printed a secret value (output withheld)" >&2
+    exit 1
+  fi
+  show_log
+}
+expect_parameter() { # expect_parameter <phase> <what> <name> <field> <expected>
+  local got
+  got="$(aws ssm get-parameter --name "$3" --region "${REGION}" --query "Parameter.$4" --output text)" || return 1
+  if [ "${got}" != "$5" ]; then
+    echo "FAIL ($1): $2: AWS does not hold the expected $4 (values withheld)" >&2
+    exit 1
+  fi
+}
+assert_state() { # assert_state <phase>
+  local state kept
+  state="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --json 2>/dev/null)" || { echo "FAIL ($1): could not read state" >&2; exit 1; }
+  # Physical ids are left out: Named and SameNamed take their AWS name from the secret.
+  kept="$(jq -c '[.state.outputs, (.state.resources | .Plain.properties, .SamePlain.properties, .Named.properties, .SameNamed.properties)]' <<<"${state}")"
+  if ! jq -e '.[1].Value and .[3].Name' <<<"${kept}" >/dev/null; then
+    echo "FAIL ($1): premise: state holds no Plain.Value or Named.Name" >&2
+    exit 1
+  fi
+  if has_secret "${kept}"; then
+    echo "FAIL ($1): state holds a secret value in the clear" >&2
+    exit 1
+  fi
+}
+changed_parameters() { # changed_parameters <phase> -> the changed logical ids, `!` where replaced
+  local out
+  out="$(node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --json 2>/dev/null)" || { echo "FAIL ($1): cdkd diff --json failed" >&2; exit 1; }
+  if has_secret "${out}"; then
+    echo "FAIL ($1): cdkd diff --json printed a secret value (output withheld)" >&2
+    exit 1
+  fi
+  jq -r '[.. | objects | select(has("logicalId") and has("changeType") and .changeType != "NO_CHANGE")
+    | .logicalId + (if ([.propertyChanges[]?.requiresReplacement] | any) then "!" else "" end)]
+    | unique | join(" ")' <<<"${out}"
+}
+
+echo "==> Phase 0: creating the secrets out of band"
+aws secretsmanager create-secret --name "${SECRET_CUT}" --secret-string "${WHOLE}" \
+  --region "${REGION}" >/dev/null
+aws secretsmanager create-secret --name "${SECRET_UNCUT}" --secret-string "${UNCUT}" \
+  --region "${REGION}" >/dev/null
+
+echo "==> Phase 1: deploy the whole secrets"
+unset CDKD_TEST_UPDATE
+run_cdkd "deploy" deploy "${STACK}" --yes
+expect_parameter "Phase 1" "Plain" "${PREFIX}/plain" Value "${WHOLE}"
+expect_parameter "Phase 1" "Named" "${WHOLE}" Value named
+expect_parameter "Phase 1" "Reader" "${PREFIX}/reader" Value "${WHOLE}"
+expect_parameter "Phase 1" "SameNamed" "${UNCUT}" Version 1
+assert_state "Phase 1"
+CHANGED="$(changed_parameters "Phase 1")"
+if [ -n "${CHANGED}" ]; then
+  echo "FAIL (Phase 1): cdkd diff shows a change on an unchanged stack: ${CHANGED}" >&2
+  exit 1
+fi
+SAME_NAMED_MODIFIED="$(aws ssm get-parameter --name "${UNCUT}" --region "${REGION}" \
+  --query Parameter.LastModifiedDate --output text)"
+
+echo "==> Phase 2: cdkd diff shows the change to the first piece"
+export CDKD_TEST_UPDATE=true
+CHANGED="$(changed_parameters "Phase 2")"
+for id in Plain 'Named!'; do
+  if ! grep -qwF -- "${id}" <<<"${CHANGED}"; then
+    echo "FAIL (Phase 2): cdkd diff does not show ${id} ('!' = replaced); it shows: ${CHANGED}" >&2
+    exit 1
+  fi
+done
+
+echo "==> Phase 3: deploy the pieces"
+run_cdkd "the update deploy" deploy "${STACK}" --yes --force-stateful-recreation
+expect_parameter "Phase 3" "Plain" "${PREFIX}/plain" Value "${FIRST}"
+expect_parameter "Phase 3" "Named" "${FIRST}" Value named
+expect_parameter "Phase 3" "Reader" "${PREFIX}/reader" Value "${FIRST}"
+assert_gone "the parameter under the old name still exists" aws ssm get-parameter --name "${WHOLE}" --region "${REGION}"
+assert_state "Phase 3"
+
+echo "==> Phase 3b: a piece equal to the whole secret was neither sent nor replaced"
+expect_parameter "Phase 3b" "SamePlain" "${PREFIX}/same-plain" Version 1
+expect_parameter "Phase 3b" "SameNamed" "${UNCUT}" LastModifiedDate "${SAME_NAMED_MODIFIED}"
+
+echo "==> Phase 4: nothing is left to show or send"
+CHANGED="$(changed_parameters "Phase 4")"
+if [ -n "${CHANGED}" ]; then
+  echo "FAIL (Phase 4): cdkd diff still shows a change: ${CHANGED}" >&2
+  exit 1
+fi
+run_cdkd "the unchanged deploy" deploy "${STACK}" --yes
+expect_parameter "Phase 4" "Plain" "${PREFIX}/plain" Version 2
+expect_parameter "Phase 4" "SamePlain" "${PREFIX}/same-plain" Version 1
+
+echo "==> Phase 5: destroy"
+run_cdkd "destroy" destroy "${STACK}" --force
+for name in "${PREFIX}/plain" "${PREFIX}/reader" "${PREFIX}/same-plain" "${FIRST}" "${UNCUT}"; do
+  assert_gone "a parameter still exists after destroy" aws ssm get-parameter --name "${name}" --region "${REGION}"
+done
+assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+
+cleanup
+trap - EXIT INT TERM
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "secret-split-piece state teardown"
+
+echo "[verify] PASS — a whole secret reference changed to its first piece is sent, or its resource replaced"

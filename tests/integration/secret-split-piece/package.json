@@ -1,0 +1,19 @@
+{
+  "name": "cdkd-integ-secret-split-piece",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A property changed from a whole secret reference to its first piece is sent, or its resource replaced",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

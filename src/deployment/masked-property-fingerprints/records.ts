@@ -6,6 +6,7 @@ import {
   printingCorpusOf,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { holdsSplit, recordsReferenceUnmasked } from './split-reads.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
@@ -197,12 +198,19 @@ export async function maskedInputFingerprintsFor(
 /** Object.fromEntries: keys are template-controlled, and `__proto__` must stay an own key. */
 export function maskedPropertyFingerprintsFor(
   recordedProperties: Record<string, unknown>,
-  templateProps: Record<string, unknown>
+  templateProps: Record<string, unknown>,
+  /** False where the record may be older than the template: a plan must still see a new split. */
+  writtenFromTemplate = true
 ): Record<string, string> | undefined {
   const entries: Array<[string, string]> = [];
   for (const key of Object.keys(recordedProperties)) {
     if (!Object.hasOwn(templateProps, key)) continue;
-    if (!holdsMaskLeaf(recordedProperties[key])) continue;
+    if (
+      !holdsMaskLeaf(recordedProperties[key]) &&
+      !(writtenFromTemplate && recordsReferenceUnmasked(recordedProperties[key]))
+    ) {
+      continue;
+    }
     entries.push([key, maskedPropertyFingerprint(templateProps[key])]);
   }
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
@@ -396,6 +404,22 @@ export function markWrittenFromDeployedTemplate<T extends object>(bag: T): T {
   return bag;
 }
 
+/** An unmasked property is compared by its value unless it holds a split. */
+function fingerprintsReadWithInputs(
+  fingerprints: Record<string, string> | undefined,
+  recorded: Record<string, unknown>,
+  templateProps: Record<string, unknown>
+): Record<string, string> | undefined {
+  return (
+    fingerprints &&
+    Object.fromEntries(
+      Object.entries(fingerprints).filter(
+        ([key]) => holdsMaskLeaf(recorded[key]) || holdsSplit(templateProps[key])
+      )
+    )
+  );
+}
+
 export function withMaskedPropertyFingerprints(
   scrubbed: ResourceState,
   writtenBag: unknown,
@@ -424,8 +448,9 @@ export function withMaskedPropertyFingerprints(
   let references: Record<string, string> | undefined;
   if (written) {
     fingerprints = maskedPropertyFingerprintsFor(scrubbed.properties, templateProps);
-    inputs = boundInputFingerprints(fingerprints, inputFingerprints);
-    references = boundReferenceFingerprints(fingerprints, inputs, referenceFingerprints);
+    const read = fingerprintsReadWithInputs(fingerprints, scrubbed.properties, templateProps);
+    inputs = boundInputFingerprints(read, inputFingerprints);
+    references = boundReferenceFingerprints(read, inputs, referenceFingerprints);
   } else {
     if (!isPlainObject(previous)) return scrubbed;
     if (corpora.length === 0) return scrubbed;
@@ -503,7 +528,8 @@ export function backfillMaskedPropertyFingerprints(
     }
     const fingerprints = maskedPropertyFingerprintsFor(
       properties as Record<string, unknown>,
-      definition.Properties ?? {}
+      definition.Properties ?? {},
+      false
     );
     if (fingerprints === undefined) continue;
     const templateProps = definition.Properties ?? {};

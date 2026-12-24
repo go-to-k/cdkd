@@ -73,7 +73,7 @@ interface ResourceState {
   secretNamedAttributes?: string[]; // no bump: nested-stack row's `Outputs.<Key>` holding a child's secret-derived name (#3869)
   acceptedCreateOnlyDrops?: string[]; // no bump: create-only keys in `properties` the SDK route was told to drop (#2790)
   constructPath?: string; // no bump: display only; `redactStateForPersist` stamps it (#4607)
-  maskedPropertyFingerprints?: Record<string, string>; // no bump: per property held as `***`, sha256 of template text (#4451)
+  maskedPropertyFingerprints?: Record<string, string>; // no bump: per property held as `***` or a reference, sha256 of template text (#4451)
   maskedPropertyInputFingerprints?: Record<string, string>; // no bump: non-secret inputs resolved, bound to that hash (#4543)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string }>>; // v17+: key -> param -> KMS HMAC; `cdkd:inputs` (no bump, #6209)
   nameGeneration?: number; // v13+: absent = 0

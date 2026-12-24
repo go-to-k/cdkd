@@ -1118,6 +1118,18 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'WRITES the `maskedPropertyFingerprints` provenance from the keys the record holds as the mask: reading that provenance here would be circular',
   },
+  'src/deployment/masked-property-fingerprints/records.ts#fingerprintsReadWithInputs#holdsMaskLeaf(recorded[key])': {
+    count: 1,
+    why: 'picks which freshly WRITTEN fingerprints need an input binding: reading that provenance here would be circular',
+  },
+  'src/analyzer/diff-calculator/unread-pieces.ts#keepUnreadPieces#valueMentionsDynamicReference(record.properties[key])': {
+    count: 1,
+    why: 'asks whether the record holds a REFERENCE, which a comparison keeps whole when the template splits it: it needs the marker KIND, and it never unmasks or prints a value',
+  },
+  'src/deployment/deploy-engine/update/settle-split-pieces.ts#settleSplitPieces#valueMentionsDynamicReference(record.properties?.[key])': {
+    count: 1,
+    why: 'asks whether the record holds a REFERENCE, which a comparison keeps whole when the template splits it: it needs the marker KIND, and it never unmasks or prints a value',
+  },
   'src/deployment/nested-ssm-name-check.ts#holdsUnmarkedMask#mentionsMask(value)': { count: 1, why: BOTH },
   'src/deployment/rollback-executor/replay-secrets.ts#keepPersistedPlainLeaves#isMaskLeaf(redacted)': {
     count: 1,

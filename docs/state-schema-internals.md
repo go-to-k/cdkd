@@ -2251,7 +2251,16 @@ CloudFormation does.
 
 - `maskedPropertyFingerprints` (`sha256:`) hashes the property's template
   TEXT, so an edit to the script around the reference, or a retarget of the
-  reference, is sent.
+  reference, is sent. It is also written for a property recorded as a
+  `{{resolve:...}}` reference. A comparison looks no secret up, so it keeps a
+  reference whole in an `Fn::Split`, and the hash is what tells
+  `Fn::Select [0, Fn::Split ["-", <reference>]]` from the whole reference.
+  Where the record has no hash for such a property (an older cdkd wrote it),
+  a split that can only cut the secret itself is planned as a change; the
+  deploy resolves it, sends nothing if AWS already holds the value, and
+  records the hash. A split that also removes text around the reference stays
+  unchanged until the hash is recorded. An older cdkd ignores the entry: it
+  reads the field for masked properties only.
 - `maskedPropertyInputFingerprints` (`inputs-sha256:`, then the text hash it
   belongs to after a `+`) hashes the template value with each NON-SECRET input
   replaced by what it resolved to: a parameter's value, a `Ref` /
@@ -2866,7 +2875,7 @@ interface ResourceState {
   derivedSecretLeaves?: (string | number)[][] // optional, no bump: `properties` positions stored as `***` for a value derived from a secret (issue #7844)
   referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one) }; absent = not known
   acceptedCreateOnlyDrops?: string[] // optional, no bump: create-only properties the SDK route was told to drop, so never sent
-  maskedPropertyFingerprints?: Record<string, string> // optional, no bump: per property `properties` holds as `***`, a hash of its template text (issue #4451)
+  maskedPropertyFingerprints?: Record<string, string> // optional, no bump: per property `properties` holds as `***` or as a `{{resolve:...}}` reference, a hash of its template text (issue #4451)
   maskedPropertyInputFingerprints?: Record<string, string> // optional, no bump: per such property, a hash of its template value with its non-secret inputs resolved, bound to the text hash (issue #4543)
   maskedPropertyReferenceFingerprints?: Record<string, string> // optional, no bump: per such property spelling (or assembling) a plain `ssm` reference, a hash of each with its public value, bound to the input fingerprint or else the text hash (issue #7050)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string; macs?: Record<string, string> }>> // v17+, written only with a MAC: per property reading a NoEcho parameter, per parameter, a KMS HMAC of the value last sent (issue #6146); `cdkd:inputs` binds it to the input fingerprint it was sent with (no bump, issue #6209); `cdkd:passed` holds the MACs of passed-secret nested-child parameters a masked key reads (issue #7050; an entry holding only it still writes v17)

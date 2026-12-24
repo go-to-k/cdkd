@@ -13,13 +13,21 @@
  * `noEchoLeaves` or `noEchoAttributeNames` (the deploy persist, scrub, import,
  * the rollback replay, the drift revert) writes the mask at each position it
  * names in the same step, and `maskedPropertyFingerprints` stamps only keys
- * holding the mask. So a marked position holding a NoEcho plaintext is not a
+ * holding the mask or a dynamic reference. So a marked position holding a NoEcho plaintext is not a
  * state cdkd writes; a stale-leaf heal may leave a fingerprint over a settled,
  * no-longer-NoEcho value, which `recordedSecrecyOf` reads as MORE masked. A new reader
  * fails the fence until it is pinned here with its `why`, and so does an
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/masked-property-fingerprints/split-reads.ts#recordsReferenceUnmasked#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'WRITES the `maskedPropertyFingerprints` provenance for a key holding a reference and no mask: reading that provenance here would be circular',
+  },
+  'src/deployment/masked-property-fingerprints/split-reads.ts#recordsReferenceUnmasked#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'WRITES the `maskedPropertyFingerprints` provenance for a key holding a reference and no mask: reading that provenance here would be circular',
+  },
   "src/analyzer/diff-calculator/resolved-create-only-move.ts#hidesValue#mentionsMask(value)": {
     count: 1,
     why: "go-to-k/cdkd#9079: a hit makes the value uncomparable, so neither the diff announces nor the deploy performs a replacement for it; it never unmasks, stores or prints a value",

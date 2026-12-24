@@ -1,0 +1,207 @@
+/** A real engine, nested stack provider and diff over a fake provider and fake secret stores. */
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { vi } from 'vite-plus/test';
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
+import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { buildDiffTree } from '../../../src/cli/commands/diff-recursive/build-tree.js';
+import type { DiffTreeNode } from '../../../src/cli/commands/diff-recursive/types.js';
+import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
+import {
+  withNestedStackContext,
+  type NestedStackProviderContext,
+} from '../../../src/provisioning/nested-stack-context.js';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { ResourceChange, StackState } from '../../../src/types/state.js';
+
+export const PARENT = 's';
+export const CHILD = 's~Child';
+const REGION = 'us-east-1';
+
+export interface SplitDiff {
+  changes: Map<string, ResourceChange>;
+  outputs: string[];
+  child?: { changes: Map<string, ResourceChange>; outputs: string[] };
+  printed: string;
+}
+
+export interface Harness {
+  states: Map<string, StackState>;
+  deploy(
+    template: CloudFormationTemplate,
+    options?: Record<string, unknown>,
+    child?: CloudFormationTemplate
+  ): Promise<void>;
+  diff(template: CloudFormationTemplate, child?: CloudFormationTemplate): Promise<SplitDiff>;
+  /** Every plan of the last deploy, by logical id. */
+  plan: Map<string, ResourceChange>;
+  sent: string[];
+  live: Map<string, Record<string, unknown>>;
+  saves: number;
+}
+
+function templateFile(template: CloudFormationTemplate): { path: string; remove: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), 'cdkd-split-'));
+  const path = join(dir, 'child.nested.template.json');
+  writeFileSync(path, JSON.stringify(template));
+  return { path, remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+export function secretSplitHarness(): Harness {
+  let created = 0;
+  const live = new Map<string, Record<string, unknown>>();
+  const leaf = {
+    create: async (id: string, _type: string, properties: Record<string, unknown>) => {
+      h.sent.push(`create ${id}`);
+      live.set(id, structuredClone(properties));
+      created += 1;
+      return { physicalId: `p-${created}`, attributes: {} };
+    },
+    update: async (id: string, physicalId: string, _t: string, properties: Record<string, unknown>) => {
+      h.sent.push(`update ${id}`);
+      live.set(id, structuredClone(properties));
+      return { physicalId, wasReplaced: false, attributes: {} };
+    },
+    delete: async (id: string) => {
+      h.sent.push(`delete ${id}`);
+    },
+    getAttribute: async () => undefined,
+  };
+  class RecordingDiff extends DiffCalculator {
+    override async calculateDiff(
+      ...args: Parameters<DiffCalculator['calculateDiff']>
+    ): ReturnType<DiffCalculator['calculateDiff']> {
+      const changes = await super.calculateDiff(...args);
+      for (const [id, change] of changes) h.plan.set(id, structuredClone(change));
+      return changes;
+    }
+  }
+  const backend = {
+    getState: async (name: string) => {
+      const state = h.states.get(name);
+      return state === undefined ? null : { state: structuredClone(state), etag: 'e' };
+    },
+    saveState: async (name: string, _r: string, next: StackState) => {
+      h.states.set(name, JSON.parse(JSON.stringify(next)) as StackState);
+      h.saves += 1;
+      return 'etag';
+    },
+    loadRollbackJournal: vi.fn().mockResolvedValue(null),
+    loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
+    purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
+    rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
+    stackInstanceIdForFirstWrite: vi.fn().mockResolvedValue(undefined),
+    warmConnections: vi.fn().mockResolvedValue(undefined),
+    saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
+    appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
+    popRollbackJournalSegment: vi.fn(),
+    deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
+  };
+  const exportIndexStore = {
+    updateForStack: vi.fn().mockResolvedValue(undefined),
+    prefetch: vi.fn().mockResolvedValue(undefined),
+    lookup: vi.fn().mockResolvedValue(null),
+    patchEntry: vi.fn().mockResolvedValue(undefined),
+  };
+  const h: Harness = {
+    states: new Map(),
+    plan: new Map(),
+    sent: [],
+    live,
+    saves: 0,
+    deploy: async (template, extra = {}, child) => {
+      clearRecordedSecretExpressions();
+      h.sent.length = 0;
+      h.plan.clear();
+      const nested = new NestedStackProvider();
+      const pick = (type: string): unknown =>
+        type === 'AWS::CloudFormation::Stack' ? nested : leaf;
+      const providerRegistry = {
+        getProvider: (type: string) => pick(type),
+        getProviderFor: (input: { resourceType: string }) => ({
+          provider: pick(input.resourceType),
+          provisionedBy: 'sdk',
+        }),
+        getRegisteredTypes: () => [],
+        validateResourceTypes: vi.fn(),
+        validateResourceProperties: vi.fn(),
+        ccRouteUnavailableReason: () => undefined,
+      };
+      const lockManager = {
+        acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        releaseLock: vi.fn().mockResolvedValue(undefined),
+      };
+      const dagBuilder = new DagBuilder();
+      const diffCalculator = new RecordingDiff();
+      const options = { captureObservedState: false, concurrency: 1, ...extra };
+      const engine = new DeployEngine(
+        backend as never,
+        lockManager as never,
+        dagBuilder,
+        diffCalculator,
+        providerRegistry as never,
+        options as never,
+        REGION,
+        exportIndexStore as never
+      );
+      const file = child && templateFile(child);
+      const context = {
+        stateBackend: backend,
+        lockManager,
+        providerRegistry,
+        parentStackName: PARENT,
+        parentRegion: REGION,
+        accountId: '123456789012',
+        awsClients: {},
+        stateBucket: 'state',
+        exportIndexStore,
+        nestedTemplates: file ? { Child: file.path } : {},
+        dagBuilder,
+        diffCalculator,
+        options,
+      } as unknown as NestedStackProviderContext;
+      try {
+        await withNestedStackContext(context, () =>
+          engine.deploy(PARENT, structuredClone(template))
+        );
+      } finally {
+        file?.remove();
+      }
+    },
+    diff: async (template, child) => {
+      clearRecordedSecretExpressions();
+      const file = child && templateFile(child);
+      try {
+        const node = await buildDiffTree({
+          stackName: PARENT,
+          displayName: PARENT,
+          region: REGION,
+          template: structuredClone(template),
+          nestedTemplates: file ? { Child: file.path } : {},
+          recursive: true,
+          isNestedChild: false,
+          stateBackend: backend as never,
+          diffCalculator: new DiffCalculator(),
+        });
+        const shown = (at: DiffTreeNode): NonNullable<SplitDiff['child']> => ({
+          changes: at.changes,
+          outputs: at.outputChanges.map((change) => `${change.changeType} ${change.name}`),
+        });
+        const [first] = node.children;
+        return {
+          ...shown(node),
+          ...(first && { child: shown(first) }),
+          printed: JSON.stringify(
+            [node, ...node.children].map((at) => [[...at.changes], at.outputChanges])
+          ),
+        };
+      } finally {
+        file?.remove();
+      }
+    },
+  };
+  return h;
+}

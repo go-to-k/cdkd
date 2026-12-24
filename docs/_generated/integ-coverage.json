@@ -15090,6 +15090,7 @@
         "scrub-nested-child",
         "sdk-ccapi-crossref",
         "secret-derived-immutable-names",
+        "secret-split-piece",
         "secret-substring-literal",
         "secrets-dynamic-ref",
         "select-out-of-bounds",
@@ -15616,6 +15617,10 @@
           "l1"
         ],
         "secret-derived-immutable-names": [
+          "l1",
+          "literal"
+        ],
+        "secret-split-piece": [
           "l1",
           "literal"
         ],

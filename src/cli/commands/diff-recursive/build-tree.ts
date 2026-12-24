@@ -91,6 +91,7 @@ import {
   changedChildParameters,
   childParametersReading,
   resolveChildStackParameters,
+  unbindUnreadPieces,
   recordedTemplateResources,
   healerUnderRecordPrintingBag,
 } from './child-parameters.js';
@@ -507,6 +508,12 @@ export async function buildDiffTree(args: {
         crossStackPreview,
         childMovedParameters
       )
+    );
+    unbindUnreadPieces(
+      changes.get(logicalId),
+      childParameters,
+      childUnresolvedParameters,
+      childMovedParameters
     );
     const childMixedSecretParameters = mixedSecretRowKeys(
       resource.Properties,

@@ -53,6 +53,7 @@ import {
   nestedCeilingMoved,
   raiseResolvedCreateOnlyReplacements,
   readersReplacedWith,
+  withoutUnmovedCreateOnly,
 } from './create-only-moves.js';
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts } from './noecho-macs.js';
@@ -120,6 +121,7 @@ export async function provisionUpdate(
     resolved
   );
   const {
+    judgedPieces,
     desiredForSkipCheck,
     desiredForSkipCheckAsWritten,
     allowedForRecord,
@@ -273,6 +275,13 @@ export async function provisionUpdate(
   };
   const producerReplaced = (property: string): boolean =>
     readsProducerReplacedThisRun(engine, template, logicalId, stateResources, property);
+  if (!typeChanged && judgedPieces.size > 0 && change.propertyChanges !== undefined) {
+    change.propertyChanges = await withoutUnmovedCreateOnly(
+      createOnlyInputs,
+      change.propertyChanges,
+      judgedPieces
+    );
+  }
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );

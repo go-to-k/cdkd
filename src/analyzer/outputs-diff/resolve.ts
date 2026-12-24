@@ -1,6 +1,10 @@
 import type { CloudFormationTemplate, TemplateOutput } from '../../types/resource.js';
 import { getLogger } from '../../utils/logger.js';
-import { mentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  mentionsDynamicReference,
+  valueMentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
+import { readsSplitSecret } from '../diff-calculator/unread-pieces.js';
 import type { IntrinsicResolveFn } from '../diff-calculator.js';
 import {
   collectPublishedOutputNames,
@@ -11,6 +15,7 @@ import {
   secretSafeKeyDisplay,
 } from '../../deployment/outputs-export-alias.js';
 import {
+  SECRET_MASK,
   dynamicReferenceTokens,
   hasMaskableValues,
   printingCorpusOf,
@@ -43,6 +48,8 @@ export async function resolveTemplateOutputs(
     noEchoNameSources?: NoEchoPositionSources;
     noEchoNameParametersAnyVerdict?: ReadonlySet<string>;
     noEchoAttributeIsNoEcho?: (logicalId: string, attribute: string) => boolean;
+    /** A nested child stores a parameter's secret whole where a split found no delimiter in it. */
+    isNestedChild?: boolean;
   }
 ): Promise<ResolvedTemplateOutputs> {
   const resolveValue = outputsPass?.resolveInto(outputsPass.secrets) ?? resolveFn;
@@ -237,6 +244,19 @@ export async function resolveTemplateOutputs(
       else failuresMirrorDeploy = false;
       await recordSkippedSecretExportName(output);
       continue;
+    }
+    const stored =
+      storedOutputs !== undefined && Object.hasOwn(storedOutputs, outputKey)
+        ? storedOutputs[outputKey]
+        : undefined;
+    if (
+      (outputsPass?.isNestedChild !== true || spellsToken(output.Value)) &&
+      valueMentionsDynamicReference(stored) &&
+      valueMentionsDynamicReference(value) &&
+      (await readsSplitSecret(output.Value, resolveValue))
+    ) {
+      // The deploy looks the secret up and stores what a split leaves of it masked.
+      value = SECRET_MASK;
     }
     outputs[outputKey] = value;
     if (spellsToken(output.Value) && keepsTokenInLeaves(value)) passResolvesSecret = true;

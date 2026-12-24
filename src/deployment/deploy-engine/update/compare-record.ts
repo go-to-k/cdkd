@@ -62,6 +62,7 @@ import {
   noteNoEchoExactEchoes,
   provesEchoChangeAt,
 } from '../noecho.js';
+import { markWrittenFromDeployedTemplate } from '../../masked-property-fingerprints.js';
 import { unsettledPropertiesOf } from '../../../state/unsettled-properties.js';
 import {
   scalarLeavesOf,
@@ -71,6 +72,7 @@ import {
   readsProducerReplacedThisRun,
 } from './helpers.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
+import { rowsAfterSettling, settleSplitPieces } from './settle-split-pieces.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
 export async function compareWithRecord(
@@ -235,6 +237,17 @@ export async function compareWithRecord(
       }
     }
   }
+  const judgedPieces = settleSplitPieces({
+    record: currentResource,
+    bags: new Set(repairable),
+    templateProps: desiredProps,
+    resolvedProps,
+    desired: desiredForSkipCheck,
+    secrets: updateSecrets,
+    inherited: engine.options.inheritedSecrets,
+    noEchoValues: engine.secretsRun.fingerprintNoEchoValues,
+    inputFingerprints: engine.secretsRun.perResourceInputFingerprints.get(logicalId),
+  });
   const literalRewrites = secretRerenderPairs(updateSecrets);
   if (literalRewrites.length > 0) {
     for (const bag of new Set(repairable)) {
@@ -445,6 +458,10 @@ export async function compareWithRecord(
     movedMasked.size === 0 &&
     rewrittenPaths.size === 0 &&
     keyOrderFreeJson(desiredForSkipCheckAsWritten) === keyOrderFreeJson(currentPropsAsWritten);
+  // The record now equals the template, so the save may stamp it as written from it.
+  if (recordMatchesDesired && judgedPieces.size > 0) {
+    markWrittenFromDeployedTemplate(currentResource.properties);
+  }
   const unsettledNames = unsettledPropertiesOf(currentResource);
   const movedAsWritten = (key: string): boolean =>
     movedMasked.has(key) ||
@@ -544,7 +561,15 @@ export async function compareWithRecord(
         )
     );
   }
+  if (!resolved.typeChanged && judgedPieces.size > 0 && change.propertyChanges !== undefined) {
+    change.propertyChanges = rowsAfterSettling(
+      change.propertyChanges,
+      judgedPieces,
+      (key) => movedAsWritten(key) || unsettledNames.has(key)
+    );
+  }
   return {
+    judgedPieces,
     desiredForSkipCheck,
     desiredForSkipCheckAsWritten,
     allowedForRecord,

@@ -147,8 +147,8 @@ export interface ResourceState {
   acceptedCreateOnlyDrops?: string[] | undefined;
 
   /**
-   * Hash of template text only for masked properties; refused when the text holds a secret
-   * literal, so it is no oracle for the secret.
+   * Hash of template text only, for properties holding a mask or a dynamic reference; refused when
+   * the text holds a secret literal, so it is no oracle for the secret.
    */
   maskedPropertyFingerprints?: Record<string, string> | undefined;
 

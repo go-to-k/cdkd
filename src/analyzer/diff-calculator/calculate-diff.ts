@@ -55,6 +55,7 @@ import { convertScalars, type DiffScalarConversion } from '../../deployment/scal
 import { markLegacyHandleHeals } from './legacy-handle-heal.js';
 import { markPrefixRenames } from './prefix-rename.js';
 import { markProvisionalSwitchOffs } from './provisional-switch-off.js';
+import { keepUnreadPieces } from './unread-pieces.js';
 import { siblingMovedOwners } from './sibling-moved-attrs.js';
 import {
   holdsStaleNoEchoLeafAt,
@@ -199,10 +200,20 @@ export async function calculateDiff(
       const rawDesiredProps = desiredResource.Properties || {};
       // Convert BOTH sides, or an older record's "5" on an integer member plans an update or even
       // a replacement.
+      const maskedFingerprinter =
+        maskedInputs && inputFingerprinter(rawDesiredProps, maskedInputs.sources);
       const resolvedDesiredProps = (
         await convertScalars(
           desiredResource.Type,
-          resolveFn ? await this.resolveBestEffort(rawDesiredProps, resolveFn) : rawDesiredProps,
+          resolveFn
+            ? await keepUnreadPieces({
+                record: currentResource,
+                rawDesired: rawDesiredProps,
+                resolved: await this.resolveBestEffort(rawDesiredProps, resolveFn),
+                resolveFn,
+                fingerprinter: maskedFingerprinter,
+              })
+            : rawDesiredProps,
           {
             ...(scalarConversion?.secretCorpora && {
               secretCorpora: scalarConversion.secretCorpora,
@@ -290,8 +301,6 @@ export async function calculateDiff(
         current: currentPropsForCompare,
       });
       const currentCompared = noEchoCompared?.current ?? currentPropsForCompare;
-      const maskedFingerprinter =
-        maskedInputs && inputFingerprinter(rawDesiredProps, maskedInputs.sources);
       const desiredCompared = await maskUnmovedRedactionMasks(
         currentResource,
         rawDesiredProps,

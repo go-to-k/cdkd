@@ -681,6 +681,7 @@ export async function computeStackDiff(
         noEchoNameParametersAnyVerdict: inheritedNoEchoParametersAnyVerdict,
       }),
       noEchoAttributeIsNoEcho: recordDeclaresNoEchoAttribute,
+      isNestedChild: options.previewMaskedInputs !== true,
     }
   );
   const templateHasSecretReference =
