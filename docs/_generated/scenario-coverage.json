@@ -1654,6 +1654,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-unread-properties",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-verbatim-readback",
       "annotated": false,
       "scenarios": []
@@ -5537,6 +5542,7 @@
     "drift-sibling-recapture-subnet-ipv6",
     "drift-sns-sibling-subscription",
     "drift-unapplied-update",
+    "drift-unread-properties",
     "drift-verbatim-readback",
     "dynamodb-autoscaling",
     "dynamodb-fix-forward-orphan",

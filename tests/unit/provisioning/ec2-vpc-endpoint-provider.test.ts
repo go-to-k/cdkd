@@ -675,6 +675,25 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       });
     });
 
+    it('reads back an undeclared policy only when it is not the full access EC2 fills in', async () => {
+      const full = { Effect: 'Allow', Principal: '*', Action: '*', Resource: '*' };
+      const read = async (Statement: unknown) => {
+        mockSend.mockResolvedValueOnce(
+          described({
+            State: 'available',
+            PolicyDocument: JSON.stringify({ Version: '2008-10-17', Statement }),
+          })
+        );
+        return (await provider().readCurrentState(ID, 'Endpoint', TYPE, interfaceProps({}))) as Record<
+          string,
+          unknown
+        >;
+      };
+      expect(await read([full])).not.toHaveProperty('PolicyDocument');
+      const narrow = [{ ...full, Action: 's3:GetObject' }];
+      expect((await read(narrow))['PolicyDocument']).toMatchObject({ Statement: narrow });
+    });
+
     it('readCurrentState reports a deleted or deleting endpoint as not found', async () => {
       mockSend.mockRejectedValueOnce(notFound());
       expect(await provider().readCurrentState(ID, 'Endpoint', TYPE, {})).toBe(RESOURCE_NOT_FOUND);

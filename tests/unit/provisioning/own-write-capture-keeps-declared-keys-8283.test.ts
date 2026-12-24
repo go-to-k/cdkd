@@ -44,6 +44,9 @@ const EC2_TAGGED = [
 
 /** Each provider source file whose code branches on `afterOwnWrite`, and the types it reads. */
 const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
+  // Both keep back a "not read" note after an own write, whose read shapes no key by it.
+  'src/provisioning/cloud-control/ec2-instance-read.ts': ['AWS::EC2::Instance'],
+  'src/provisioning/cloud-control/read.ts': ['AWS::VpcLattice::TargetGroup'],
   'src/provisioning/providers/apigateway-provider.ts': ['AWS::ApiGateway::RestApi'],
   'src/provisioning/providers/cloudwatch-anomaly-detector-provider.ts': [
     'AWS::CloudWatch::AnomalyDetector',
@@ -94,6 +97,7 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
     'AWS::Logs::DeliveryDestination',
   ],
   'src/provisioning/providers/logs-loggroup/read-state.ts': ['AWS::Logs::LogGroup'],
+  'src/provisioning/providers/logs-loggroup/resource-policy.ts': ['AWS::Logs::LogGroup'],
   'src/provisioning/providers/s3-bucket-policy-own-write.ts': ['AWS::S3::BucketPolicy'],
   'src/provisioning/providers/s3-bucket-policy-provider.ts': ['AWS::S3::BucketPolicy'],
   'src/provisioning/providers/s3-bucket/read-state.ts': ['AWS::S3::Bucket'],
@@ -106,6 +110,15 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
   'src/provisioning/providers/sqs-queue-policy-provider.ts': ['AWS::SQS::QueuePolicy'],
   // Takes members out of a key's list; the key itself stays.
   'src/provisioning/sibling-owned-members/redacted-siblings.ts': ['AWS::EC2::SecurityGroup'],
+};
+
+/**
+ * Keys an own write's read leaves out by design. A log group policy: this route never writes one, so
+ * the read costs a deploy no call unless the baseline holds it; drift compares the absent key and
+ * reports a policy added outside cdkd (`logs-loggroup-resource-policy-9161.test.ts`).
+ */
+const LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
+  'AWS::Logs::LogGroup': ['ResourcePolicyDocument'],
 };
 
 /**
@@ -196,8 +209,8 @@ describe('the post-write capture keeps every declared readback key (#8283)', () 
 
   it.each(outcomes.map((o) => [o.type, o] as const))(
     '%s: no declared key is dropped on the own-write read',
-    (_type, outcome) => {
-      expect(outcome.dropped).toEqual([]);
+    (type, outcome) => {
+      expect(outcome.dropped).toEqual(LEFT_OUT[type] ?? []);
     }
   );
 

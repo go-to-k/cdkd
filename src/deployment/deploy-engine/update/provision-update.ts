@@ -703,13 +703,14 @@ export async function provisionUpdate(
   const needsReplacement =
     propertyDrivenReplacement || recreateFlagged || lostWithParent !== undefined;
 
-  const askUnasked = (notUpdatable: boolean): Promise<void> =>
+  const askUnasked = (notUpdatable: boolean, nothingSent = false): Promise<void> =>
     askUnaskedReplacement({
       engine,
       change,
       late,
       readers: (rows) => readersReplacedWith(createOnlyInputs, change, rows),
       notUpdatable,
+      nothingSent,
     });
   if (needsReplacement && lostWithParent === undefined) await askUnasked(false);
 
@@ -807,6 +808,6 @@ export async function provisionUpdate(
     recreateFlagged,
     needsReplacement,
     policyReplacement,
-    askBeforeUpdateReplaces: () => askUnasked(true),
+    askBeforeUpdateReplaces: (nothingSent) => askUnasked(true, nothingSent),
   });
 }

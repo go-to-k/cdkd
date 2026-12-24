@@ -75,7 +75,7 @@ export interface FinishUpdateInput
   recreateFlagged: boolean;
   needsReplacement: boolean | undefined;
   policyReplacement?: boolean | undefined;
-  askBeforeUpdateReplaces: () => Promise<void>;
+  askBeforeUpdateReplaces: (nothingSent: boolean) => Promise<void>;
 }
 
 export async function finishUpdate(

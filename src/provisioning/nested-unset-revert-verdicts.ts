@@ -125,6 +125,11 @@ function irreversible(
   return { verdict: 'irreversible', measuredOn: MEASURED, evidence, reason, ...sent };
 }
 
+const NO_REPLICA_POLICY = byValue(
+  null,
+  'kept when omitted; null has the provider call DeleteResourcePolicy (2026-12-24)'
+);
+
 const SERDE = 'ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration';
 
 /** The read drops an empty SerDe block, and AWS needs one named to clear its members. */
@@ -552,6 +557,8 @@ export const NESTED_UNSET_REVERT_VERDICTS: NestedUnsetVerdictTable = {
           'Replicas.[].PointInTimeRecoverySpecification.RecoveryPeriodInDays',
           'Replicas.[].SSESpecification.KMSMasterKeyId'
         ),
+        'Replicas.[Region].ResourcePolicy': NO_REPLICA_POLICY,
+        'Replicas.[Region].ReplicaStreamSpecification': NO_REPLICA_POLICY,
         ...omitted(
           'WriteOnDemandThroughputSettings.MaxWriteRequestUnits',
           'GlobalSecondaryIndexes.[].WriteOnDemandThroughputSettings.MaxWriteRequestUnits',

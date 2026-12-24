@@ -38,6 +38,13 @@ import {
   partitionUncertifiedBaselineChanges,
   redactDriftChanges,
 } from './redaction.js';
+import {
+  unreadAtCaptureOf,
+  unreadElementsAtCaptureOf,
+  withFailedTagCaptureUnread,
+  withUnreadFromBaseline,
+} from '../../../provisioning/unread-keys.js';
+import { hasOwnKey } from '../../../utils/own-keys.js';
 import { withholdUnexplained } from './withheld-members.js';
 
 interface CompareDriftReadbackArgs {
@@ -70,18 +77,18 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     secretResolvers,
     producerRegions,
     stackSecretNames,
-    resource,
     logicalId,
     provider,
     secrets,
     printing,
-    aws,
+    aws: awsRead,
     readContext,
     readOnlyPathsLookup,
     writeOnlyPathsLookup,
     notComparedPolicyArns,
     unreadableWriterStacks = [],
   } = args;
+  const resource = withFailedTagCaptureUnread(args.resource, awsRead);
   // Walk the union of keys only for an observed baseline; against `properties`, AWS defaults would
   // be false drift.
   const useObserved = resource.observedProperties !== undefined;
@@ -161,7 +168,15 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
         `written.`
     );
   }
-  const compared = await computeDriftChanges({
+  // A failed tag capture and an accepted removal of every tag leave the same record.
+  const unreadNow = new Set([
+    ...(readContext?.unreadKeys ?? []),
+    ...unreadElementsAtCaptureOf(resource),
+    ...(resource !== args.resource ? ['Tags'] : []),
+  ]);
+  const unreadBefore = unreadAtCaptureOf(resource);
+  const aws = withUnreadFromBaseline(awsRead, comparisonBaseline, unreadNow);
+  const allCompared = await computeDriftChanges({
     resource,
     logicalId,
     provider,
@@ -174,6 +189,17 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
     ...(notComparedPolicyArns && { notComparedPolicyArns }),
   });
+  // The template says nothing about the members AWS fills in.
+  const compared = allCompared.filter(
+    (change) =>
+      change.stateValue !== undefined || !unreadBefore.includes(change.path.split(/[.[]/, 1)[0]!)
+  );
+  const unreadKeys = [
+    ...new Set([
+      ...unreadNow,
+      ...unreadBefore.filter((key) => !hasOwnKey(resource.properties ?? {}, key)),
+    ]),
+  ].sort();
   const changes = await withUnsettledRecordChanges({
     resource,
     provider,
@@ -235,15 +261,17 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       ? 'uncertifiedBaseline'
       : captureMissedOf(resource)
         ? 'captureMissed'
-        : unresolvedTokens.size > 0
-          ? 'unresolvedToken'
-          : noEchoPartitioned.noEchoParameterPaths.length > 0
-            ? 'noEchoParameter'
-            : echoPartitioned.maskedEchoPaths.length > 0
-              ? 'maskedEcho'
-              : derivedPartitioned.derivedSecretPaths.length > 0
-                ? 'derivedSecret'
-                : undefined;
+        : unreadKeys.length > 0
+          ? 'propertyNotRead'
+          : unresolvedTokens.size > 0
+            ? 'unresolvedToken'
+            : noEchoPartitioned.noEchoParameterPaths.length > 0
+              ? 'noEchoParameter'
+              : echoPartitioned.maskedEchoPaths.length > 0
+                ? 'maskedEcho'
+                : derivedPartitioned.derivedSecretPaths.length > 0
+                  ? 'derivedSecret'
+                  : undefined;
   if (reported.changes.length === 0) {
     if (notComparedCause !== undefined) {
       outcomes.push({
@@ -251,6 +279,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
         logicalId,
         resourceType: resource.resourceType,
         notComparedCause,
+        ...(unreadKeys.length > 0 && { unreadKeys }),
       });
     } else {
       outcomes.push({
@@ -275,6 +304,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       derivedSecretPaths: derivedPartitioned.derivedSecretPaths,
       secretsIncomplete: secretResolutionFailed || unresolvedTokens.size > 0,
       notComparedCause,
+      ...(unreadKeys.length > 0 && { unreadKeys }),
     });
   }
 }

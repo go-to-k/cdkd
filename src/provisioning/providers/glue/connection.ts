@@ -1,3 +1,4 @@
+import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import {
   GlueClient,
   CreateConnectionCommand,
@@ -447,7 +448,8 @@ export async function connectionReadCurrentState(
   physicalId: string,
   _logicalId: string,
   _resourceType: string,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const catalogId = catalogIdForApi(properties?.['CatalogId']);
   let conn;
@@ -485,14 +487,15 @@ export async function connectionReadCurrentState(
   return withRecordedCatalogId(
     {
       ConnectionInput: ci,
-      Tags: await fetchGlueTags(
+      ...(await fetchGlueTags(
         this.getClient(),
         this.getStsClient(),
         'connection',
         name,
         catalogId,
-        this.logger
-      ),
+        this.logger,
+        context
+      )),
     },
     properties
   );
