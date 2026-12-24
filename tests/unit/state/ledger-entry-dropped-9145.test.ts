@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
-import { runCommand, runWorld, type Cmd, type World } from './_journal-harness.js';
+import { runCommand, runWorld, TYPE, World, type Cmd } from './_journal-harness.js';
 
 const logger = vi.hoisted(() => {
   const l: Record<string, unknown> = {};
@@ -139,6 +139,60 @@ describe('a stack whose resources are all gone can be destroyed (#9145)', () => 
   });
 });
 
+let ids = 9_145_000;
+/** As FSx: no token to look up, and another stack's file systems made after this one's. */
+const runTokenless = async (cmds: Cmd[], strangers = ['fs-900']): Promise<World> => {
+  const w = new World(++ids, false, RES);
+  w.tokenless = { strangers };
+  for (const [i, cmd] of cmds.entries()) await runCommand(w, cmd, i);
+  return w;
+};
+const rollback: Cmd = { kind: 'rollback', crashAt: 0 };
+const stateDestroy: Cmd = { kind: 'destroy', crashAt: 0, drop: 'no-app' };
+
+describe("another stack's file system never holds an entry whose own is known (#9145)", () => {
+  it('a failed deploy writes what its creates returned', async () => {
+    const w = await runTokenless([failed]);
+    const sent = w.json<{ sent: Record<string, { createdId?: string }> }>(w.keys.ledger)!.sent;
+    expect(sent['A']!.createdId).toBe(w.state()!.resources['A']!.physicalId);
+  });
+
+  it.each([
+    ['rolled back', [failed, rollback]],
+    ['dropped, then destroyed', [failed, deploy(), dropAll, stateDestroy]],
+    ['dropped straight away, then destroyed', [failed, dropAll, stateDestroy]],
+    ['destroyed twice (the first keeps the ledger for B)', [failed, stateDestroy, stateDestroy]],
+  ])('%s', async (_name, cmds) => {
+    const w = await runTokenless(cmds);
+    expect(w.aws.size).toBe(0);
+    // B was refused before AWS made it, so nothing says what its token made.
+    expect(sentIds(w).filter((id) => id !== 'B')).toEqual([]);
+    expect(w.violations).toEqual([]);
+  });
+
+  it('a create killed before its id was written keeps the entry, whoever made the young ones', async () => {
+    const w = await runTokenless([
+      deploy({ killWhen: (step) => step.startsWith('create A') }),
+      stateDestroy,
+    ]);
+    expect(sentIds(w)).toContain('A');
+    expect(w.violations).toEqual([]);
+  });
+});
+
+it('a rollback lets go of an entry whose resource the record names under another id (#9145)', async () => {
+  const w = await run([failed]);
+  const token = w.json<{ sent: Record<string, { token: string }> }>(w.keys.ledger)!.sent['A']!.token;
+  w.aws.set('fs-moved', { logicalId: 'Moved', token, gen: 1 });
+  const stored = w.s3.objects.get(w.keys.state)!;
+  const state = JSON.parse(stored.body);
+  state.resources.Moved = { ...state.resources.A, physicalId: 'fs-moved', resourceType: TYPE };
+  stored.body = JSON.stringify(state);
+  await runCommand(w, rollback, 1);
+  expect(Object.keys(w.state()!.resources)).toEqual(['Moved']);
+  expect(sentIds(w)).not.toContain('A');
+});
+
 const crash = fc.oneof(
   { weight: 2, arbitrary: fc.constant(0) },
   { weight: 1, arbitrary: fc.integer({ min: 1, max: 14 }) }
@@ -170,5 +224,22 @@ describe('any history of creates, drops, rollbacks, destroys and kills (#9145)',
       { seed: 9145, numRuns: 400 }
     );
     expect(emptied).toBeGreaterThan(10);
+  }, 60_000);
+
+  it('loses no live resource where AWS reports no token either', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(cmd, { minLength: 1, maxLength: 5 }),
+        fc.boolean(),
+        async (cmds, stranger) => {
+          const w = await runTokenless(cmds, stranger ? ['fs-900'] : []);
+          expect(w.violations).toEqual([]);
+          if (stranger || w.aws.size > 0 || w.state() === undefined) return;
+          await runCommand(w, stateDestroy, cmds.length);
+          expect(w.state()).toBeUndefined();
+        }
+      ),
+      { seed: 9145, numRuns: 300 }
+    );
   }, 60_000);
 });

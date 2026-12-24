@@ -1,6 +1,6 @@
 -------------------------- MODULE CdkdLedgerEntry --------------------------
-(* The create-token ledger entry of ONE logical id, from the create that
-   writes it to the command that lets go of it (go-to-k/cdkd#9145).
+(* The create-token ledger entries of ONE logical id, from the create that
+   writes one to the command that lets go of it (go-to-k/cdkd#9145).
    journal/CdkdJournal.tla has the kills between any two writes, but neither
    a template that drops a resource nor a replacement.  Here each command is
    one step, with its outcome, and a killed one leaves what it left.
@@ -16,100 +16,118 @@
    Code map:
      Send      a create or a replacement's create: create-token-ledger.ts#reserve
                writes the entry, then AWS makes the resource, or hands back
-               the one the same token made
+               the one the same token made.  An unchanged create sends the
+               token of the killed one again; a changed one sends a new token
      Forget    create-token-holders.ts#forgetSettledCreates after a success,
                create-token-holders.ts#letGoTakenBackCreates after a rollback
      Destroy   ledger-only-creates.ts#ledgerOnlyCreatesKeepRecord
-   SettleBy: "record"  an entry goes when the final record names its logical
-                       id, or a rollback took the id back (main before #9145)
+   SettleBy: "record"  every entry goes when the final record names the
+                       logical id, or a rollback took the id back (main
+                       before #9145)
              "id"      as "aws", and also when the deploy deleted the id's
                        resource, unasked whether the token made that one
              "aws"     when nothing its token made is left outside the record
    FindUndeclared: a destroy looks an entry up that no template declares
      (the entry's type, or every token type for an older entry).
-   Not modelled: a lookup AWS refuses, and an FSx file system another stack
-   made meanwhile: both keep the entry (unit-pinned:
-   ledger-entry-settle-9145.test.ts). *)
+   KeepEarlier: a changed create keeps the entry of the one before it;
+     FALSE: it overwrites that entry (main before #9145).
+   KeepRefused: a destroy whose lookup AWS refuses keeps the entries;
+     FALSE: it deletes the ledger with the record that names the logical id
+     (main before #9145).
+   Not modelled: an FSx file system another stack made meanwhile
+     (unit-pinned: ledger-entry-settle-9145.test.ts). *)
 EXTENDS Naturals
 
-CONSTANTS SettleBy, FindUndeclared, MaxDeploys
+CONSTANTS SettleBy, FindUndeclared, KeepEarlier, KeepRefused, MaxDeploys
 
 VARIABLES aws,      \* live resources; a resource is named by the token that made it
           st,       \* the one the state record names, or 0
-          entry,    \* the token the ledger names, or 0
+          ledger,   \* the tokens the ledger names
           declared, \* the last template declares the logical id
           result, next, deploys
 
-vars == <<aws, st, entry, declared, result, next, deploys>>
+vars == <<aws, st, ledger, declared, result, next, deploys>>
 
 Init ==
-  /\ aws = {} /\ st = 0 /\ entry = 0 /\ declared = FALSE
+  /\ aws = {} /\ st = 0 /\ ledger = {} /\ declared = FALSE
   /\ result = "none" /\ next = 1 /\ deploys = 0
 
-\* The entry after a command that ended with `live` in AWS and `rec` recorded;
-\* `gone`: the command deleted the logical id's resource.
-Forget(e, live, rec, gone) ==
-  CASE SettleBy = "record" -> IF rec # 0 THEN 0 ELSE e
-    [] SettleBy = "id"     -> IF ~gone /\ e \in live \ {rec} THEN e ELSE 0
-    [] SettleBy = "aws"    -> IF e \in live \ {rec} THEN e ELSE 0
+\* The entries after a command that ended with `live` in AWS and `rec` recorded;
+\* `gone`: the command deleted the logical id's resource; `asked`: AWS answered.
+Forget(l, live, rec, gone, asked) ==
+  CASE SettleBy = "record" -> IF rec # 0 THEN {} ELSE l
+    [] SettleBy = "id"     -> IF gone THEN {} ELSE l \cap (live \ {rec})
+    [] SettleBy = "aws"    -> IF asked THEN l \cap (live \ {rec}) ELSE l \ {rec}
 
 Deploy == result # "destroyed" /\ deploys < MaxDeploys /\ deploys' = deploys + 1
 
-\* The same create sent again gets what the killed one made.
-Token == IF entry \in aws \ {st} THEN entry ELSE next
-
-Send ==
+\* t: an unchanged create sends a killed one's token again, a changed one a new token.
+Send == \E t \in (ledger \cap (aws \ {st})) \cup {next}, asked \in BOOLEAN :
+  LET sent == {t} \cup (IF KeepEarlier THEN ledger ELSE {})
+  IN
   /\ Deploy /\ declared' = TRUE /\ result' = "none"
-  /\ next' = IF Token = next THEN next + 1 ELSE next
-  /\ entry' \in {0, Token}
-  /\ \/ entry' = Token /\ aws' = aws \cup {Token} /\ st' = st       \* killed
-     \/ entry' = Token /\ aws' = aws \cup {Token} /\ st = 0 /\ st' = Token \* failed later, kept
-     \/ entry' = Token /\ aws' = aws \ {Token} /\ st' = st          \* failed and rolled back
-     \/ entry' = 0 /\ aws' = (aws \cup {Token}) \ {st} /\ st' = Token \* succeeded
+  /\ next' = IF t = next THEN next + 1 ELSE next
+  /\ \/ aws' = aws \cup {t} /\ st' = st /\ ledger' = sent               \* killed
+     \/ aws' = aws \cup {t} /\ st = 0 /\ st' = t /\ ledger' = sent      \* failed later, kept
+     \/ aws' = aws \ {t} /\ st' = st /\ ledger' = sent                  \* failed and rolled back
+     \/ aws' = (aws \cup {t}) \ {st} /\ st' = t                         \* succeeded
+        /\ ledger' = Forget(sent, aws', t, st # 0, asked)
 
 \* A successful deploy that sends no create for the logical id.
-Unchanged ==
+Unchanged == \E asked \in BOOLEAN :
   /\ Deploy /\ st # 0 /\ declared' = TRUE /\ result' = "none"
-  /\ entry' = Forget(entry, aws, st, FALSE)
+  /\ ledger' = Forget(ledger, aws, st, FALSE, asked)
   /\ UNCHANGED <<aws, st, next>>
 
 \* A successful deploy whose template dropped the logical id.
-Drop ==
+Drop == \E asked \in BOOLEAN :
   /\ Deploy /\ declared' = FALSE /\ result' = "none"
   /\ aws' = aws \ {st} /\ st' = 0
-  /\ entry' = Forget(entry, aws', 0, st # 0)
+  /\ ledger' = Forget(ledger, aws', 0, st # 0, asked)
   /\ UNCHANGED next
 
 \* `cdkd rollback` of the deploy that made the recorded resource.
-Rollback ==
-  /\ result = "none" /\ st # 0 /\ entry # 0
+Rollback == \E asked \in BOOLEAN :
+  /\ result = "none" /\ st # 0 /\ ledger # {}
   /\ aws' = aws \ {st} /\ st' = 0
-  /\ entry' = IF SettleBy = "aws" THEN Forget(entry, aws', 0, TRUE) ELSE 0
+  /\ ledger' = IF SettleBy = "aws" THEN Forget(ledger, aws', 0, TRUE, asked) ELSE {}
   /\ UNCHANGED <<declared, result, next, deploys>>
 
 \* `app`: the destroy has a template that declares the logical id
 \* (`cdkd state destroy` has none).
 Destroy == \E app \in {declared, FALSE} :
-  /\ result = "none" /\ (st # 0 \/ entry # 0)
+  /\ result = "none" /\ (st # 0 \/ ledger # {})
   /\ st' = 0
   /\ LET left == aws \ {st}
-         held == entry \in left
-     IN IF entry = 0 \/ entry = st \/ (~held /\ (app \/ FindUndeclared)) \/ (held /\ app)
-          THEN aws' = left \ {entry} /\ entry' = 0 /\ result' = "destroyed"
-          ELSE aws' = left /\ entry' = entry /\ result' = "kept"
+         kept == {t \in ledger \ {st} :
+                    IF t \in left THEN ~app ELSE ~app /\ ~FindUndeclared}
+     IN /\ aws' = left \ (ledger \ kept)
+        /\ ledger' = kept
+        /\ result' = IF kept = {} THEN "destroyed" ELSE "kept"
   /\ UNCHANGED <<declared, next, deploys>>
 
-Again == result = "kept" /\ result' = "none" /\ UNCHANGED <<aws, st, entry, declared, next, deploys>>
+\* The same, when AWS refuses the lookups.
+DestroyRefused ==
+  /\ result = "none" /\ ledger \ {st} # {}
+  /\ st' = 0 /\ aws' = aws \ {st}
+  /\ IF KeepRefused \/ st = 0
+       THEN ledger' = ledger \ {st} /\ result' = "refused"
+       ELSE ledger' = {} /\ result' = "destroyed"
+  /\ UNCHANGED <<declared, next, deploys>>
 
-Next == Send \/ Unchanged \/ Drop \/ Rollback \/ Destroy \/ Again
+Again ==
+  /\ result \in {"kept", "refused"} /\ result' = "none"
+  /\ UNCHANGED <<aws, st, ledger, declared, next, deploys>>
+
+Next == Send \/ Unchanged \/ Drop \/ Rollback \/ Destroy \/ DestroyRefused \/ Again
 
 TypeOK ==
-  /\ aws \subseteq 1..MaxDeploys /\ st \in 0..MaxDeploys /\ entry \in 0..MaxDeploys
-  /\ declared \in BOOLEAN /\ result \in {"none", "kept", "destroyed"}
+  /\ aws \subseteq 1..MaxDeploys /\ st \in 0..MaxDeploys /\ ledger \subseteq 1..MaxDeploys
+  /\ declared \in BOOLEAN /\ result \in {"none", "kept", "refused", "destroyed"}
   /\ next \in 1..(MaxDeploys + 1) /\ deploys \in 0..MaxDeploys
 
 \* Every live resource is named by the record or by the ledger.
-NoUntracked == \A p \in aws : p = st \/ p = entry
-\* A destroy keeps its record only while something is left in AWS.
+NoUntracked == \A p \in aws : p = st \/ p \in ledger
+\* A destroy that AWS answered keeps its record only while something is left in AWS.
 KeptMeansLeft == result = "kept" => aws # {}
 =============================================================================

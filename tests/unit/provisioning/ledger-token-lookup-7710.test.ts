@@ -11,7 +11,8 @@ import {
   NoSuchCloudFrontOriginAccessIdentity,
 } from '@aws-sdk/client-cloudfront';
 import { DescribeFileSystemsCommand } from '@aws-sdk/client-efs';
-import { DescribeFileSystemsCommand as DescribeFsxCommand } from '@aws-sdk/client-fsx';
+import { DescribeFileSystemsCommand as DescribeFsxCommand, FileSystemNotFound } from '@aws-sdk/client-fsx';
+import { recordServerClockForTests } from '../../../src/provisioning/providers/server-clock.js';
 
 const cfSend = vi.hoisted(() => vi.fn());
 const efsSend = vi.hoisted(() => vi.fn());
@@ -136,7 +137,8 @@ describe('FSxFileSystemProvider.findCreatedSince', () => {
       return command.input.NextToken === undefined
         ? {
             FileSystems: [
-              { FileSystemId: 'fs-old', Lifecycle: 'AVAILABLE', CreationTime: at(-10) },
+              { FileSystemId: 'fs-old', Lifecycle: 'AVAILABLE', CreationTime: at(-24 * 60 - 10) },
+              { FileSystemId: 'fs-before', Lifecycle: 'AVAILABLE', CreationTime: at(-24 * 60 + 10) },
               { FileSystemId: 'fs-skew', Lifecycle: 'AVAILABLE', CreationTime: at(-4) },
               { FileSystemId: 'fs-going', Lifecycle: 'DELETING', CreationTime: at(1) },
             ],
@@ -150,10 +152,56 @@ describe('FSxFileSystemProvider.findCreatedSince', () => {
           };
     });
     expect(await new FSxFileSystemProvider().findCreatedSince(FSX, SENT_AT)).toEqual([
-      'fs-skew',
-      'fs-new',
-      'fs-undated',
+      { id: 'fs-before', afterSend: false },
+      { id: 'fs-skew', afterSend: true },
+      { id: 'fs-new', afterSend: true },
+      { id: 'fs-undated', afterSend: false },
     ]);
+  });
+
+  it.each([
+    // AWS's clock runs ahead of this machine's: the create's own reading moves later.
+    [60, 30, false],
+    [60, 61, true],
+    // It runs behind: the reading moves earlier, and so does the bound of the proof.
+    [-60, -59, true],
+    [-60, -61, false],
+  ])('judges its own create on AWS\'s clock: skew %i min, created at %i min', async (skew, created, own) => {
+    fsxSend.mockImplementation(async (command: DescribeFsxCommand) => {
+      const now = Date.now();
+      recordServerClockForTests(command, {
+        sentAtMs: now,
+        receivedAtMs: now,
+        serverDateMs: now + skew * 60_000,
+      });
+      return {
+        FileSystems: [
+          { FileSystemId: 'fs-1', Lifecycle: 'AVAILABLE', CreationTime: at(created) },
+          { FileSystemId: 'fs-edge', Lifecycle: 'AVAILABLE', CreationTime: at(Math.min(skew, 0) - 24 * 60 + 1) },
+          { FileSystemId: 'fs-out', Lifecycle: 'AVAILABLE', CreationTime: at(Math.min(skew, 0) - 24 * 60 - 10) },
+        ],
+      };
+    });
+    expect(await new FSxFileSystemProvider().findCreatedSince(FSX, SENT_AT)).toEqual([
+      { id: 'fs-1', afterSend: own },
+      { id: 'fs-edge', afterSend: false },
+    ]);
+  });
+
+  it('a file system this stack made exists until FSx is deleting it', async () => {
+    const provider = new FSxFileSystemProvider();
+    for (const [lifecycle, exists] of [
+      ['AVAILABLE', true],
+      ['FAILED', true],
+      ['DELETING', false],
+    ] as const) {
+      fsxSend.mockResolvedValue({ FileSystems: [{ FileSystemId: 'fs-1', Lifecycle: lifecycle }] });
+      expect(await provider.createdResourceExists(FSX, 'fs-1')).toBe(exists);
+    }
+    fsxSend.mockRejectedValue(new FileSystemNotFound({ message: 'gone', $metadata: {} }));
+    expect(await provider.createdResourceExists(FSX, 'fs-1')).toBe(false);
+    fsxSend.mockRejectedValue(new Error('Throttling'));
+    await expect(provider.createdResourceExists(FSX, 'fs-1')).rejects.toThrow('Throttling');
   });
 
   it('throws when the listing fails, and for a type that takes no token', async () => {

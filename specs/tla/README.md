@@ -387,6 +387,8 @@ the model changed so that an invariant that held on main no longer does.
 | `ledger-entry/E-prefix`, `E-find-prefix` | main before #9145, and main with `FindUndeclared = FALSE` | KeptMeansLeft | **violated: #9145**, pre-fix witnesses: a destroy keeps the record of a stack with nothing left |
 | `ledger-entry/E-replace-prefix` | `SettleBy = "record"`: a success forgets every logical id its record names (main before #9145) | NoUntracked | **violated**: a killed replacement's resource, once the template is put back |
 | `ledger-entry/E-id-prefix` | `SettleBy = "id"`: a delete of the logical id's resource forgets the entry | NoUntracked | **violated**, design witness: the entry was a killed replacement's |
+| `ledger-entry/E-overwrite-prefix` | `KeepEarlier = FALSE`: a changed create overwrites the killed one's entry (main before #9145) | NoUntracked | **violated**: the killed create's resource |
+| `ledger-entry/E-refused-prefix` | `KeepRefused = FALSE`: a destroy drops the ledger although AWS refused its lookup (main before #9145) | NoUntracked | **violated**: a killed replacement's resource |
 | `create-interval/I` | `Spaced = Atomic = TRUE`, `Gap = Minute + Late` (main) | NoRefusedCreate, EveryCreateEnds | holds (CI) — #9027 fixed |
 | `create-interval/I-prefix` | `Spaced = FALSE` (main before #9027: every create was sent at once) | NoRefusedCreate | **violated: #9027**, pre-fix witness |
 | `create-interval/I-split-prefix` | `Atomic = FALSE` (the send is recorded in a later step than the check) | NoRefusedCreate | **violated**, witness — two waiters take the same minute |

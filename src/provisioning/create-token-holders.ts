@@ -1,11 +1,12 @@
 /** What AWS holds for a create that this stack's create-token ledger names. */
-import type { SentCreateToken } from '../state/create-token-ledger.js';
+import { sentCreatesOf, type SentCreateToken } from '../state/create-token-ledger.js';
 import type { RolledBackCreate } from '../state/name-generation.js';
 import type { ResourceProvider } from '../types/resource.js';
-import type { ResourceState } from '../types/state.js';
+import { storedRecordsOf, type StackState } from '../types/state.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
+import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import type { ProviderRegistry } from './provider-registry.js';
 import {
   ADOPTING_CREATE_BASE,
@@ -13,8 +14,10 @@ import {
   type CreateTokenLedger,
   forgetRecordedCreateTokens,
   LEDGER_TOKEN_RESOURCE_TYPES,
+  type SentCreateRef,
   warnCreatesNotForgotten,
 } from './providers/create-token-ledger.js';
+import { displayPhysicalId } from './secret-physical-id.js';
 
 export type ProviderSource = (resourceType: string) => ResourceProvider | Promise<ResourceProvider>;
 
@@ -28,8 +31,12 @@ interface TokenLookup {
 }
 
 /** For a service that never reports a resource's create token. */
-interface CreatedSinceLookup {
-  findCreatedSince(resourceType: string, sentAt: number): Promise<string[]>;
+interface TokenlessLookup {
+  createdResourceExists(resourceType: string, physicalId: string): Promise<boolean>;
+  findCreatedSince(
+    resourceType: string,
+    sentAt: number
+  ): Promise<Array<{ id: string; afterSend: boolean }>>;
 }
 
 const has = <T>(provider: unknown, method: keyof T): provider is T =>
@@ -37,65 +44,171 @@ const has = <T>(provider: unknown, method: keyof T): provider is T =>
   provider !== null &&
   typeof (provider as Partial<T>)[method] === 'function';
 
+/** Physical ids of two types can be equal, so a copy is a type and an id. */
+export class TrackedCopies {
+  private readonly keys = new Set<string>();
+
+  static of(state: Parameters<typeof storedRecordsOf>[0]): TrackedCopies {
+    const copies = new TrackedCopies();
+    for (const record of storedRecordsOf(state)) {
+      // `?.`: a rollback also replays over a malformed record.
+      const row = record as { resourceType?: unknown; physicalId?: unknown } | null | undefined;
+      copies.add(row?.resourceType, row?.physicalId);
+    }
+    return copies;
+  }
+
+  /** A row with no type counts as any type. */
+  add(resourceType: unknown, physicalId: unknown): void {
+    if (typeof physicalId !== 'string' || physicalId === '') return;
+    this.keys.add(this.key(typeof resourceType === 'string' ? resourceType : '*', physicalId));
+  }
+
+  has(resourceType: string, physicalId: string): boolean {
+    return this.keys.has(this.key(resourceType, physicalId)) || this.keys.has(`*\n${physicalId}`);
+  }
+
+  private key(resourceType: string, physicalId: string): string {
+    return `${resourceType}\n${physicalId}`;
+  }
+}
+
 export interface TokenHolders {
+  resourceType: string;
+  /** Live and not tracked. */
   ids: string[];
   /** False: each id is only young enough to be the one the token made. */
   exact: boolean;
 }
 
-/** Throws when AWS cannot tell. An empty `ids` proves that nothing the token made is left. */
-export async function tokenHolders(
+export interface TokenHolderQuery {
+  tracked: TrackedCopies;
+  providerFor: ProviderSource;
+  /** What the state record names under the logical id; only for the newest create of that id. */
+  recorded?: { resourceType: string; physicalId: string } | undefined;
+}
+
+/** `undefined`: AWS holds nothing, untracked, of this type that the token made. Throws when AWS cannot tell. */
+async function holdersOfType(
   resourceType: string,
   entry: SentCreateToken,
-  providerFor: ProviderSource
-): Promise<TokenHolders> {
+  { tracked, providerFor, recorded }: TokenHolderQuery
+): Promise<{ holders?: TokenHolders; typeKnown: boolean }> {
   const provider: unknown = await providerFor(resourceType);
   if (has<TokenLookup>(provider, 'findByCreateToken')) {
-    return { ids: await provider.findByCreateToken(resourceType, entry.token), exact: true };
+    const all = await provider.findByCreateToken(resourceType, entry.token);
+    const ids = all.filter((id) => !tracked.has(resourceType, id));
+    return {
+      ...(ids.length > 0 && { holders: { resourceType, ids, exact: true } }),
+      typeKnown: all.length > 0,
+    };
   }
-  if (has<CreatedSinceLookup>(provider, 'findCreatedSince')) {
-    return { ids: await provider.findCreatedSince(resourceType, entry.firstSentAt), exact: false };
+  if (!has<TokenlessLookup>(provider, 'findCreatedSince')) {
+    throw new Error(`cdkd cannot look up an ${resourceType} by its create token`);
   }
-  throw new Error(`cdkd cannot look up an ${resourceType} by its create token`);
+  if (entry.createdId !== undefined) {
+    return (await provider.createdResourceExists(resourceType, entry.createdId))
+      ? { holders: { resourceType, ids: [entry.createdId], exact: true }, typeKnown: true }
+      : { typeKnown: true };
+  }
+  const since = await provider.findCreatedSince(resourceType, entry.firstSentAt);
+  // One token makes one resource, so the recorded one accounts for the whole entry.
+  if (
+    recorded?.resourceType === resourceType &&
+    since.some(({ id, afterSend }) => afterSend && id === recorded.physicalId)
+  ) {
+    return { typeKnown: true };
+  }
+  const ids = since.map(({ id }) => id).filter((id) => !tracked.has(resourceType, id));
+  return {
+    ...(ids.length > 0 && { holders: { resourceType, ids, exact: false } }),
+    typeKnown: false,
+  };
 }
 
-/** An entry an older cdkd wrote names no type, so its resource can be of any token type. */
-export function possibleTypes(entry: SentCreateToken, fallback?: string): string[] {
-  const known = entry.resourceType ?? fallback;
-  return known !== undefined && LEDGER_TOKEN_RESOURCE_TYPES.has(known)
-    ? [known]
-    : entry.resourceType !== undefined
-      ? [entry.resourceType]
-      : [...LEDGER_TOKEN_RESOURCE_TYPES];
+/**
+ * What the token made and `tracked` does not name; `undefined` proves there is nothing. Throws when
+ * AWS cannot tell. An entry an older cdkd wrote names no type, so it can be of any token type,
+ * whatever the record or the template says of its logical id.
+ */
+export async function untrackedHolders(
+  entry: SentCreateToken,
+  query: TokenHolderQuery
+): Promise<TokenHolders | undefined> {
+  if (entry.resourceType !== undefined) {
+    if (entry.createdId !== undefined && query.tracked.has(entry.resourceType, entry.createdId)) {
+      return undefined;
+    }
+    return (await holdersOfType(entry.resourceType, entry, query)).holders;
+  }
+  let possible: TokenHolders | undefined;
+  for (const resourceType of LEDGER_TOKEN_RESOURCE_TYPES) {
+    const { holders, typeKnown } = await holdersOfType(resourceType, entry, query);
+    if (typeKnown) return holders;
+    possible ??= holders;
+  }
+  return possible;
 }
 
-/** True only when AWS proves that nothing the token made is left outside `tracked`. */
-export async function nothingLeftOf(
+export function describeHolders({ resourceType, ids, exact }: TokenHolders): string {
+  const shown = ids.map((id) => displayPhysicalId(resourceType, id)).join(', ');
+  return exact
+    ? safeMsg`${resourceType} ${shown}, which its create made, still exists`
+    : safeMsg`${resourceType} ${shown} was created about when its create was sent or later, and AWS does not report which create made it`;
+}
+
+export function strangerRemedy(): string {
+  return `If this stack did not make it, ${proseQuoted(cdkdRemedy('cdkd state orphan'))} drops this record`;
+}
+
+const isNameIntent = (entry: SentCreateToken): boolean =>
+  entry.base.startsWith(ADOPTING_CREATE_BASE);
+
+type Verdict = 'settled' | { holders: TokenHolders } | { failed: string };
+
+async function judge(
   logicalId: string,
   entry: SentCreateToken,
-  tracked: ReadonlySet<string>,
-  providerFor: ProviderSource,
-  fallbackType?: string
-): Promise<boolean> {
+  query: TokenHolderQuery
+): Promise<Verdict> {
   try {
-    for (const resourceType of possibleTypes(entry, fallbackType)) {
-      const { ids } = await tokenHolders(resourceType, entry, providerFor);
-      if (ids.some((id) => !tracked.has(id))) return false;
-    }
-    return true;
+    const holders = await untrackedHolders(entry, query);
+    return holders === undefined ? 'settled' : { holders };
   } catch (error) {
+    const failed = describeAwsFailure(error).summary;
     getLogger().debug(
-      safeMsg`Kept the create-token ledger entry of ${logicalId}: its lookup failed (${describeAwsFailure(error).summary})`
+      safeMsg`Kept the create-token ledger entry of ${logicalId}: its lookup failed (${failed})`
     );
-    return false;
+    return { failed };
   }
 }
 
-export function physicalIdsOf(
-  resources: Record<string, Pick<ResourceState, 'physicalId'> | null>
-): Set<string> {
-  // `?.`: a rollback also replays over a malformed record.
-  return new Set(Object.values(resources).flatMap((r) => (r?.physicalId ? [r.physicalId] : [])));
+/** Why the ledger still has to name each create, or no entry when none does. Never throws. */
+export async function unsettledCreates(
+  sent: Readonly<Record<string, SentCreateToken>>,
+  query: TokenHolderQuery
+): Promise<Array<{ logicalId: string; why: string; exact: boolean }>> {
+  const left: Array<{ logicalId: string; why: string; exact: boolean }> = [];
+  for (const [logicalId, latest] of Object.entries(sent)) {
+    for (const entry of sentCreatesOf(latest)) {
+      if (isNameIntent(entry)) {
+        left.push({ logicalId, why: 'its create may have been sent', exact: true });
+        continue;
+      }
+      const verdict = await judge(logicalId, entry, query);
+      if (verdict === 'settled') continue;
+      left.push(
+        'failed' in verdict
+          ? { logicalId, why: `its lookup failed: ${verdict.failed}`, exact: true }
+          : {
+              logicalId,
+              why: describeHolders(verdict.holders),
+              exact: verdict.holders.exact,
+            }
+      );
+    }
+  }
+  return left;
 }
 
 /**
@@ -103,11 +216,13 @@ export function physicalIdsOf(
  * can name a resource no record names: a killed replacement's, or one of a dropped logical id.
  */
 export async function forgetSettledCreates(
-  resources: Record<string, ResourceState>,
+  state: Pick<StackState, 'resources'> &
+    Partial<Pick<StackState, 'orphans' | 'supersededResources'>>,
   providerFor: ProviderSource
 ): Promise<void> {
+  const { resources } = state;
   const ledger = boundCreateTokenLedger();
-  if (ledger === undefined) return forgetRecordedCreateTokens(Object.keys(resources));
+  if (ledger === undefined) return;
   let sent: Record<string, SentCreateToken>;
   try {
     sent = await ledger.sentEntries();
@@ -115,22 +230,39 @@ export async function forgetSettledCreates(
     warnCreatesNotForgotten(error);
     return;
   }
-  const tracked = physicalIdsOf(resources);
-  const settled = new Set(Object.keys(resources));
+  const tracked = TrackedCopies.of(state);
+  const settled: SentCreateRef[] = [];
+  const unknown: Array<{ logicalId: string; token: string }> = [];
   await Promise.all(
-    Object.entries(sent).map(async ([logicalId, entry]) => {
-      if (entry.base.startsWith(ADOPTING_CREATE_BASE) || ledger.sentThisRun(logicalId)) return;
-      const recordedType = Object.hasOwn(resources, logicalId)
-        ? resources[logicalId]?.resourceType
-        : undefined;
-      if (await nothingLeftOf(logicalId, entry, tracked, providerFor, recordedType)) {
-        settled.add(logicalId);
-      } else {
-        settled.delete(logicalId);
+    Object.entries(sent).map(async ([logicalId, latest]) => {
+      const recorded = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
+      for (const entry of sentCreatesOf(latest)) {
+        const ref = { logicalId, token: entry.token };
+        if (isNameIntent(entry) || (entry === latest && ledger.sentThisRun(logicalId))) {
+          if (recorded !== undefined) settled.push(ref);
+          continue;
+        }
+        const verdict = await judge(logicalId, entry, {
+          tracked,
+          providerFor,
+          ...(entry === latest && { recorded }),
+        });
+        if (verdict === 'settled') {
+          settled.push(ref);
+        } else if ('failed' in verdict) {
+          if (recorded !== undefined) unknown.push(ref);
+        } else {
+          getLogger().warn(
+            safeMsg`${logicalId}: an earlier deploy may have left a resource behind: ` +
+              `${describeHolders(verdict.holders)}. This stack does not track it. Delete it in AWS ` +
+              `if this stack made it and you do not need it; until then ` +
+              `${proseQuoted(cdkdRemedy('cdkd destroy'))} may keep this stack's record.`
+          );
+        }
       }
     })
   );
-  await forgetRecordedCreateTokens([...settled]);
+  await forgetRecordedCreateTokens(settled, unknown);
 }
 
 /**
@@ -139,30 +271,38 @@ export async function forgetSettledCreates(
  * AWS proves that nothing its token made is left.
  */
 export async function letGoTakenBackCreates(
-  ledger: Pick<CreateTokenLedger, 'letGo' | 'sentEntries'>,
+  ledger: Pick<CreateTokenLedger, 'letGo' | 'sentEntries' | 'retryLetGo'>,
   creates: readonly RolledBackCreate[],
   from: number,
-  aws: { tracked: ReadonlySet<string>; providerFor: ProviderSource }
+  query: Omit<TokenHolderQuery, 'recorded'>
 ): Promise<number> {
   // Capture the length before the await, so a create noted meanwhile is handled next time.
   const through = creates.length;
-  const takenBack = creates.slice(from, through).filter((create) => create.record !== undefined);
+  const takenBack = [
+    ...new Set(
+      creates
+        .slice(from, through)
+        .filter((create) => create.record !== undefined)
+        .map((create) => create.logicalId)
+    ),
+  ];
   if (takenBack.length === 0) return through;
+  // A resource the user let go of stays in AWS, so no lookup may hold on to its entry.
+  for (const logicalId of takenBack) if (!(await ledger.retryLetGo(logicalId))) return from;
   let sent: Record<string, SentCreateToken>;
   try {
     sent = await ledger.sentEntries();
   } catch {
     return from;
   }
-  const letGo: string[] = [];
-  for (const { logicalId, resourceType } of takenBack) {
-    const entry = Object.hasOwn(sent, logicalId) ? sent[logicalId] : undefined;
-    if (
-      entry === undefined ||
-      entry.base.startsWith(ADOPTING_CREATE_BASE) ||
-      (await nothingLeftOf(logicalId, entry, aws.tracked, aws.providerFor, resourceType))
-    ) {
-      letGo.push(logicalId);
+  const letGo: SentCreateRef[] = [];
+  for (const logicalId of takenBack) {
+    const creates = sentCreatesOf(Object.hasOwn(sent, logicalId) ? sent[logicalId] : undefined);
+    if (creates.length === 0) letGo.push(logicalId);
+    for (const entry of creates) {
+      if (isNameIntent(entry) || (await judge(logicalId, entry, query)) === 'settled') {
+        letGo.push({ logicalId, token: entry.token });
+      }
     }
   }
   return letGo.length === 0 || (await ledger.letGo(letGo)) ? through : from;

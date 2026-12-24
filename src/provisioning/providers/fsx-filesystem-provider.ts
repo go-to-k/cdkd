@@ -96,6 +96,7 @@ import {
   waitForFileSystemAvailable,
   waitForUpdateActionComplete,
   waitForFileSystemDeleted,
+  fileSystemExists,
   fileSystemsCreatedSince,
 } from './fsx-filesystem/lifecycle.js';
 import {
@@ -464,8 +465,15 @@ export class FSxFileSystemProvider implements ResourceProvider {
     return isSameResource.call(this, journaledPhysicalId, record, resourceType, context);
   }
 
-  findCreatedSince(resourceType: string, sentAt: number): Promise<string[]> {
+  findCreatedSince(
+    resourceType: string,
+    sentAt: number
+  ): Promise<Array<{ id: string; afterSend: boolean }>> {
     return fileSystemsCreatedSince.call(this, resourceType, sentAt);
+  }
+
+  createdResourceExists(resourceType: string, physicalId: string): Promise<boolean> {
+    return fileSystemExists.call(this, resourceType, physicalId);
   }
 
   readFileSystemForIdentity(

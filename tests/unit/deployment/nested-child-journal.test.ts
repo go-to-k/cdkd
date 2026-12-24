@@ -404,20 +404,28 @@ describe('revertNestedChildFromJournal (#3754)', () => {
   });
 
   it.each([
-    ['gone', [], []],
-    ['held by a resource a killed deploy made', ['fs-2'], ['Q']],
+    ['gone', { holders: [] }, []],
+    ['held by a resource a killed deploy made', { holders: ['fs-2'] }, ['Q']],
+    ['held by a resource the child records', { holders: ['fs-2'], tracked: true }, []],
+    ['gone, but the child state was not saved', { holders: [], unsaved: true }, ['Q']],
   ])(
-    'a create the revert took back leaves the ledger only once its token is %s (go-to-k/cdkd#9145)',
-    async (_name, holders, left) => {
+    'a create the revert took back and its ledger entry: its token is %s (go-to-k/cdkd#9145)',
+    async (_name, opts: { holders: string[]; tracked?: boolean; unsaved?: boolean }, left) => {
       replay.deletedCreateFor.set('Q', 1);
-      const findByCreateToken = vi.fn(async () => holders);
+      const type = 'AWS::EFS::FileSystem';
+      const findByCreateToken = vi.fn(async () => opts.holders);
       const h = harness({
         segments: [seg('run-1', ['Q'])],
+        ...(opts.tracked === true && {
+          state: childState({
+            Q: { resourceType: type },
+            Kept: { physicalId: 'fs-2', resourceType: type },
+          }),
+        }),
         ctxExtra: {
           providerRegistry: { getProviderFor: () => ({ provider: { findByCreateToken } }) },
         },
       });
-      const type = 'AWS::EFS::FileSystem';
       let doc: { sent: Record<string, unknown> } = {
         sent: { Q: { base: 'b', token: 'tok', firstSentAt: 1, resourceType: type } },
       };
@@ -425,8 +433,9 @@ describe('revertNestedChildFromJournal (#3754)', () => {
       h.stateBackend.saveCreateTokenLedger.mockImplementation(async (_s, _r, next) => {
         doc = structuredClone(next);
       });
-      await h.run('run-1');
-      expect(findByCreateToken).toHaveBeenCalledWith(type, 'tok');
+      if (opts.unsaved === true) h.stateBackend.saveState.mockRejectedValue(new Error('S3 down'));
+      await h.run('run-1').catch(() => undefined);
+      if (opts.unsaved !== true) expect(findByCreateToken).toHaveBeenCalledWith(type, 'tok');
       expect(Object.keys(doc.sent)).toEqual(left);
     }
   );

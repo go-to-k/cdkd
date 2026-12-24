@@ -93,8 +93,8 @@ import { trackNestedRevert } from './rollback-executor/invalid-refusals.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import {
   letGoTakenBackCreates,
-  physicalIdsOf,
   sdkProviders,
+  TrackedCopies,
 } from '../provisioning/create-token-holders.js';
 import {
   ledgerForStack,
@@ -701,6 +701,7 @@ async function revertNestedChildScoped(args: {
     let warnings = 0;
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
     const settledBelow: SettledNestedRows = new Map();
+    const childLedger = ledgerForStack(ctx.stateBackend, childStackName, region);
     if (keyHolds.mustSaveAhead(stateResources)) {
       const notStarted =
         'it would keep an access key for resources that may still read it, and cdkd could not ' +
@@ -720,7 +721,7 @@ async function revertNestedChildScoped(args: {
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
-            withCreateTokenLedger(ledgerForStack(ctx.stateBackend, childStackName, region), () =>
+            withCreateTokenLedger(childLedger, () =>
               withReplaySegmentStart(segment.timestamp, () =>
                 withNestedRevertRun(runId, async (inner) => {
                   const replayed = await withPrintingSecrets(
@@ -779,21 +780,21 @@ async function revertNestedChildScoped(args: {
       );
     }
     keyHolds.end(failures === 0);
+    await childLedger.saveCreatedIds();
     await save();
     saver.throwIfDeclined();
     if (displacedUnsaved) {
       refuse('a kept access key could not be recorded, so its state was not saved.');
     }
     if (saver.persisted()) {
-      await letGoTakenBackCreates(
-        ledgerForStack(ctx.stateBackend, childStackName, region),
-        rolledBackCreates,
-        0,
-        {
-          tracked: physicalIdsOf(stateResources),
-          providerFor: sdkProviders(execCtx.providerRegistry),
-        }
-      );
+      await letGoTakenBackCreates(childLedger, rolledBackCreates, 0, {
+        tracked: TrackedCopies.of({
+          resources: stateResources,
+          orphans: [...(base.orphans ?? []), ...mintedOrphans],
+          supersededResources: base.supersededResources,
+        }),
+        providerFor: sdkProviders(execCtx.providerRegistry),
+      });
     }
     if (keyHolds.keepsKeys && !saver.persisted()) {
       refuse(

@@ -44,6 +44,7 @@ import { withProducerRegions } from '../producer-regions-scope.js';
 import {
   noteDeployStateRecord,
   prefetchCreateTokenLedger,
+  saveCreatedIds,
 } from '../../provisioning/providers/create-token-ledger.js';
 import { secretNamedRecordNeedles } from '../secret-name-needles.js';
 import { isKnownTokenFreeState } from '../../state/token-free-state.js';
@@ -660,8 +661,9 @@ export async function doDeployWithPrefetch(
     try {
       await flushKeptForReadoption(engine);
       await engine.generatedNameGuard?.settle();
+      await saveCreatedIds();
     } catch {
-      // Both warn on their own failures.
+      // Each reports its own failure.
     }
     // These must finish before the lock is released and the caller destroys the client, on every
     // path.

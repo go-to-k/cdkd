@@ -3,8 +3,12 @@
  * by a deploy killed before saving.
  */
 import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
-import { nothingLeftOf, type ProviderSource } from '../../../provisioning/create-token-holders.js';
-import { ADOPTING_CREATE_BASE } from '../../../provisioning/providers/create-token-ledger.js';
+import {
+  strangerRemedy,
+  TrackedCopies,
+  unsettledCreates,
+  type ProviderSource,
+} from '../../../provisioning/create-token-holders.js';
 import {
   nestedStackHolding,
   type EmptyConsumerReader,
@@ -24,27 +28,28 @@ export async function ledgerHoldsRecord(
   logger: ConsoleLogger,
   providerFor: ProviderSource
 ): Promise<boolean> {
-  const kept = (why: string): true => {
+  const kept = (why: string, exact = true): true => {
+    const next = exact
+      ? `Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes such a resource back by its create token`
+      : `Delete it in AWS if this stack made it. ${strangerRemedy()}`;
     logger.warn(
-      safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes such a resource back by its create token; ${proseQuoted(cdkdRemedy('cdkd destroy'))} of this record would drop the ledger, and with it the only record of that resource.`
+      safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} ${next}; ${proseQuoted(cdkdRemedy('cdkd destroy'))} of this record would drop the ledger, and with it the only record of that resource.`
     );
     return true;
   };
   try {
     const ledger = await stateBackend.loadCreateTokenLedger(stackName, region);
-    const unundone: string[] = [];
     // The record this guards is empty, so it tracks no resource.
-    for (const [logicalId, entry] of Object.entries(ledger?.sent ?? {})) {
-      if (
-        entry.base.startsWith(ADOPTING_CREATE_BASE) ||
-        !(await nothingLeftOf(logicalId, entry, new Set(), providerFor))
-      ) {
-        unundone.push(logicalId);
-      }
-    }
-    if (unundone.length === 0) return false;
+    const left = await unsettledCreates(ledger?.sent ?? {}, {
+      tracked: new TrackedCopies(),
+      providerFor,
+    });
+    if (left.length === 0) return false;
     return kept(
-      `the create-token ledger names ${unundone.join(', ')}, whose create no rollback undid, so a resource it made may still exist.`
+      `a create that the create-token ledger names may have left a resource that no rollback deleted: ${left
+        .map(({ logicalId, why }) => `${logicalId} (${why})`)
+        .join('; ')}.`,
+      left.some(({ exact }) => exact)
     );
   } catch (error) {
     logger.debug(safeMsg`Create-token ledger read failed: ${asIsMessage(String(error))}`);

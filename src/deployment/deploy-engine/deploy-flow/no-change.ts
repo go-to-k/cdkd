@@ -464,7 +464,7 @@ export async function deployWithoutChanges(
           currentEtag === undefined,
           effectiveTemplate
         ),
-        forgetSettledCreates(currentState.resources, sdkProviders(engine.providerRegistry)),
+        forgetSettledCreates(currentState, sdkProviders(engine.providerRegistry)),
       ]);
   clock.lap('no-change path');
 

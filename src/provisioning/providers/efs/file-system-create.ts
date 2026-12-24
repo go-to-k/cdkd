@@ -14,6 +14,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import {
   earliestDefined,
+  noteTokenCreated,
   reserveStackCreateToken,
   type StackCreateToken,
 } from '../create-token-ledger.js';
@@ -128,6 +129,7 @@ export async function createFileSystem(
     });
 
     fileSystemId = created.fileSystemId;
+    noteTokenCreated(creationToken, resourceType, fileSystemId);
     reportCreatedResource(logicalId, resourceType, fileSystemId);
 
     const available = await this.waitForFileSystemAvailable(

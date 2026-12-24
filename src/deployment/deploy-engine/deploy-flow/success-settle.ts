@@ -45,7 +45,7 @@ export async function settleSuccessfulDeploy(
   }
 ): Promise<DeployResult> {
   const ledgerAndKeptCleanup = (async (): Promise<void> => {
-    await forgetSettledCreates(newState.resources, sdkProviders(engine.providerRegistry));
+    await forgetSettledCreates(newState, sdkProviders(engine.providerRegistry));
     const readopted = (await engine.generatedNameGuard?.readoptedFromRetained()) ?? [];
     if (readopted.length > 0) {
       try {

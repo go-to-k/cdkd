@@ -56,8 +56,8 @@ import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { recordForReplay } from './first-deploy-record.js';
 import {
   letGoTakenBackCreates,
-  physicalIdsOf,
   sdkProviders,
+  TrackedCopies,
 } from '../../../provisioning/create-token-holders.js';
 import { removeFullyRolledBackRecord } from './ledger-hold.js';
 import {
@@ -533,7 +533,14 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           createTokenLedger,
           rolledBackCreates,
           ledgerLetGo,
-          { tracked: physicalIdsOf(stateResources), providerFor: sdkProviders(providerRegistry) }
+          {
+            tracked: TrackedCopies.of({
+              resources: stateResources,
+              orphans: [...(baseState.orphans ?? []), ...mintedOrphans],
+              supersededResources: baseState.supersededResources,
+            }),
+            providerFor: sdkProviders(providerRegistry),
+          }
         );
       };
       try {
@@ -842,6 +849,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       keyHolds.end(journal.segments.length === 0);
       if (heldAhead) await saveState();
     } finally {
+      await createTokenLedger.saveCreatedIds();
       await eventRecorder.finalize(
         totalFailures > 0 || interrupted || declinedRewrite ? 'FAILED' : 'SUCCEEDED'
       );

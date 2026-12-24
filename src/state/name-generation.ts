@@ -184,7 +184,6 @@ export function nameScopeOf(
 
 export interface RolledBackCreate {
   logicalId: string;
-  resourceType?: string;
   record: Pick<ResourceState, 'nameGeneration' | 'nameGenerationHigh'> | undefined;
   nameGeneration?: unknown;
 }

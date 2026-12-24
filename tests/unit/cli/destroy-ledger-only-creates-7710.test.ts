@@ -20,13 +20,19 @@ const EFS = 'AWS::EFS::FileSystem';
 const OAI = 'AWS::CloudFront::CloudFrontOriginAccessIdentity';
 const FSX = 'AWS::FSx::FileSystem';
 
+/** The type each entry records: what the helper's callers declare under that logical id. */
+const TYPE_OF: Record<string, string> = { Fsx: FSX, X: FSX, Id: OAI, IdGone: OAI };
+
 function ledger(ids: string[], extra: Record<string, { base: string; token: string }> = {}) {
   return {
     ledgerVersion: 1,
     nonce: 'n0',
     stateRecorded: true,
     sent: {
-      ...Object.fromEntries(ids.map((id) => [id, { base: `b-${id}`, token: `tok-${id}`, firstSentAt: 1 }])),
+      ...Object.fromEntries(ids.map((id) => [
+          id,
+          { base: `b-${id}`, token: `tok-${id}`, firstSentAt: 1, resourceType: TYPE_OF[id] ?? EFS },
+        ])),
       ...Object.fromEntries(Object.entries(extra).map(([id, e]) => [id, { ...e, firstSentAt: 1 }])),
     },
   } as CreateTokenLedgerDoc;
@@ -42,7 +48,8 @@ function provider(held: Record<string, string[]> = {}) {
 
 /** FSx reports no token, only what is young enough: here, one file system that may be it. */
 const fsxProvider = () => ({
-  findCreatedSince: vi.fn(async () => ['fs-young']),
+  findCreatedSince: vi.fn(async () => [{ id: 'fs-young', afterSend: true }]),
+  createdResourceExists: vi.fn(async () => true),
   delete: vi.fn(async () => undefined),
 });
 
@@ -124,8 +131,8 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
   it('OAI found by its CallerReference: deleted; not found: nothing to delete', async () => {
     const oai = provider({ 'tok-Id': ['E1'] });
     const t = frame({
-      doc: ledger(['Id', 'Gone']),
-      resources: { Id: { Type: OAI }, Gone: { Type: OAI } },
+      doc: ledger(['Id', 'IdGone']),
+      resources: { Id: { Type: OAI }, IdGone: { Type: OAI } },
       providers: { [OAI]: oai },
     });
     expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
@@ -159,7 +166,7 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     const t = frame({ doc: ledger(['Fsx']), resources: { Fsx: { Type: FSX } } });
     expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
     expect(t.result.skippedCount).toBe(1);
-    expect(t.warns[0]).toContain('Fsx (AWS::FSx::FileSystem fs-young was created after its create was sent');
+    expect(t.warns[0]).toContain('Fsx (AWS::FSx::FileSystem fs-young was created about when its create was sent or later');
     expect(t.stateBackend.saveCreateTokenLedger).not.toHaveBeenCalled();
   });
 
@@ -175,7 +182,7 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
       expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
       expect(efs.delete).not.toHaveBeenCalled();
       expect(t.warns[0]).toContain(
-        'fs-1 holds its create token, and neither the template nor the state record says whether to keep it'
+        'fs-1, which its create made, still exists, and neither the template nor the state record says whether to keep it'
       );
     }
   });
@@ -233,7 +240,7 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     const t = frame({ doc: ledger(['Fsx']), resources: { Fsx: { Type: FSX } } });
     await ledgerOnlyCreatesKeepRecord(t.f);
     expect(t.warns).toEqual([
-      "Stack MyStack (us-east-1): state kept, with its create-token ledger: the create-token ledger names creates no state record names, and these could not be settled: Fsx (AWS::FSx::FileSystem fs-young was created after its create was sent, and AWS does not report which create token made it; nothing was deleted. If it is not this stack's, 'cdkd state orphan' drops this record). If AWS still holds such a resource, delete it there, or run 'cdkd deploy' with an app that declares it, which takes it back by its create token; then run 'cdkd destroy' again. Deleting the state now would drop the ledger, and with it the only record of that resource.",
+      "Stack MyStack (us-east-1): state kept, with its create-token ledger: the create-token ledger names creates no state record names, and these could not be settled: Fsx (AWS::FSx::FileSystem fs-young was created about when its create was sent or later, and AWS does not report which create made it; nothing was deleted. If this stack did not make it, 'cdkd state orphan' drops this record). If AWS still holds such a resource, delete it there, or run 'cdkd deploy' with an app that declares it, which takes it back by its create token; then run 'cdkd destroy' again. Deleting the state now would drop the ledger, and with it the only record of that resource.",
     ]);
   });
 
@@ -288,14 +295,13 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
     expect(efs.delete).not.toHaveBeenCalled();
   });
 
-  it("a FSx entry the record's logical id names never blocks the destroy, but a possible second file system is named", async () => {
+  it("a killed FSx replacement keeps the ledger: a possible second file system is named", async () => {
     const t = frame({
       doc: ledger(['Fsx']),
       resources: { Fsx: { Type: FSX } },
       named: { Fsx: { physicalId: 'fs-0123', resourceType: FSX } },
     });
-    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(false);
-    expect(t.warns.join()).toContain('An interrupted deploy may have made another AWS::FSx::FileSystem for Fsx');
+    expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
     expect(t.warns.join()).toContain('fs-young');
   });
 
@@ -398,8 +404,20 @@ describe('namedAtStart', () => {
       { segments: [{ ops: [{ logicalId: 'J', resourceType: EFS, physicalId: 'p-j' }] }] }
     );
     expect([...named.logicalIds].sort()).toEqual(['J', 'O', 'R', 'S']);
-    expect([...named.physicalIds].sort()).toEqual(['p-j', 'p-o', 'p-r', 'p-s']);
-    expect(named.recorded.get('R')).toEqual({ resourceType: EFS, deletionPolicy: 'Retain' });
+    for (const [type, id] of [
+      [EFS, 'p-j'],
+      [EFS, 'p-o'],
+      [EFS, 'p-r'],
+      [OAI, 'p-s'],
+    ] as const) {
+      expect(named.copies.has(type, id)).toBe(true);
+      expect(named.copies.has(FSX, id)).toBe(false);
+    }
+    expect(named.recorded.get('R')).toEqual({
+      resourceType: EFS,
+      physicalId: 'p-r',
+      deletionPolicy: 'Retain',
+    });
   });
 });
 

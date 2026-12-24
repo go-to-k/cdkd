@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import {
   emptyCreateTokenLedger,
+  sentCreatesOf,
+  setSentCreates,
   withStateSavedObserver,
   type CreateTokenLedgerDoc,
   type SentCreateToken,
@@ -33,6 +35,12 @@ export interface CreateTokenLedgerStack {
   readonly region: string;
 }
 
+/** One create of a logical id, or (as a bare logical id) every create of it. */
+export type SentCreateRef = string | { readonly logicalId: string; readonly token: string };
+
+const isTokenCreate = (entry: SentCreateToken): boolean =>
+  !entry.base.startsWith(ADOPTING_CREATE_BASE);
+
 export class CreateTokenLedger {
   private doc: CreateTokenLedgerDoc | undefined;
   private loadedAbsent = false;
@@ -45,8 +53,14 @@ export class CreateTokenLedger {
    * Rotation not persisted: the stored token still maps to the kept resource, so later creates of
    * these ids are refused.
    */
-  private readonly unrecordedLetGo = new Map<string, unknown>();
+  private readonly unrecordedLetGo = new Map<
+    string,
+    { error: unknown; keptIds: readonly string[] }
+  >();
   private readonly sentNow = new Set<string>();
+  /** What this run's creates returned, by token; written with the next write of the ledger. */
+  private readonly createdNow = new Map<string, { physicalId: string; resourceType: string }>();
+  private createdUnsaved = false;
   private chain: Promise<unknown> = Promise.resolve();
   private readonly logger = getLogger().child('CreateTokenLedger');
 
@@ -89,9 +103,20 @@ export class CreateTokenLedger {
     return loaded;
   }
 
+  private withCreatedIds(doc: CreateTokenLedgerDoc): CreateTokenLedgerDoc {
+    for (const entry of Object.values(doc.sent).flatMap(sentCreatesOf)) {
+      const created = this.createdNow.get(entry.token);
+      if (created === undefined) continue;
+      entry.createdId = created.physicalId;
+      entry.resourceType = created.resourceType;
+    }
+    return doc;
+  }
+
   private async persist(doc: CreateTokenLedgerDoc): Promise<void> {
     if (this.stateRecorded) doc.stateRecorded = true;
-    await this.store.save(doc);
+    await this.store.save(this.withCreatedIds(doc));
+    this.createdUnsaved = false;
     this.replaceRecordedLedger = false;
     if (doc.stateRecorded === true) this.stateRecordedPersisted = true;
   }
@@ -112,18 +137,22 @@ export class CreateTokenLedger {
     ledgerStartedThisDeploy: boolean;
   }> {
     return this.serialized(async () => {
-      if (this.unrecordedLetGo.has(logicalId)) {
-        throw this.wrapLedgerError(logicalId, this.unrecordedLetGo.get(logicalId));
-      }
+      const refused = this.unrecordedLetGo.get(logicalId);
+      if (refused !== undefined) throw this.wrapLedgerError(logicalId, refused.error);
       this.sentNow.add(logicalId);
-      const earlier = this.doc?.sent[logicalId];
-      if (earlier !== undefined && earlier.base === base) {
-        return {
-          value: earlier.token,
-          earlierFirstSentAt: earlier.firstSentAt,
-          ledgerStartedThisDeploy: false,
-        };
-      }
+      const cached = this.doc?.sent[logicalId];
+      // Sending a token whose resource is known may make another one, so that id must go first.
+      const resumable = (entry: SentCreateToken | undefined): entry is SentCreateToken =>
+        entry?.base === base &&
+        entry.createdId === undefined &&
+        entry.holderUnknown === undefined &&
+        !this.createdNow.has(entry.token);
+      const resumed = (entry: SentCreateToken) => ({
+        value: entry.token,
+        earlierFirstSentAt: entry.resentAt ?? entry.firstSentAt,
+        ledgerStartedThisDeploy: false,
+      });
+      if (resumable(cached)) return resumed(cached);
       let doc: CreateTokenLedgerDoc;
       try {
         const loaded = await this.current();
@@ -134,39 +163,70 @@ export class CreateTokenLedger {
         } else {
           doc = loaded;
           const recorded = doc.sent[logicalId];
-          if (recorded !== undefined && recorded.base === base) {
-            return {
-              value: recorded.token,
-              earlierFirstSentAt: recorded.firstSentAt,
-              ledgerStartedThisDeploy: false,
-            };
-          }
+          if (resumable(recorded)) return resumed(recorded);
         }
       } catch (error) {
         this.stale = true;
         throw this.wrapLedgerError(logicalId, error);
       }
-      const value = derive(doc.nonce);
       const previous = doc.sent[logicalId];
-      doc.sent[logicalId] = {
+      const sentBefore = sentCreatesOf(this.withCreatedIds(doc).sent[logicalId]).filter(
+        isTokenCreate
+      );
+      const same = sentBefore.find((entry) => entry.base === base);
+      const value = same?.token ?? derive(doc.nonce);
+      const created = this.createdNow.get(value);
+      this.createdNow.delete(value);
+      // An unknown holder may be one this stack let go of, so only one made from now on is taken.
+      const unknown = same?.holderUnknown === true;
+      const latest: SentCreateToken = {
         base,
         token: value,
-        firstSentAt,
+        firstSentAt: same?.firstSentAt ?? firstSentAt,
+        ...(unknown
+          ? { resentAt: firstSentAt }
+          : same?.resentAt !== undefined && { resentAt: same.resentAt }),
         ...(resourceType !== undefined && { resourceType }),
       };
+      setSentCreates(doc.sent, logicalId, [latest, ...sentBefore.filter((e) => e !== same)]);
       try {
         await this.persist(doc);
       } catch (error) {
         if (previous === undefined) delete doc.sent[logicalId];
         else doc.sent[logicalId] = previous;
+        if (created !== undefined) this.createdNow.set(value, created);
         this.stale = true;
         throw this.wrapLedgerError(logicalId, error);
       }
-      return {
-        value,
-        earlierFirstSentAt: undefined,
-        ledgerStartedThisDeploy: this.startedThisDeploy,
-      };
+      return same !== undefined && !unknown
+        ? resumed(latest)
+        : {
+            value,
+            earlierFirstSentAt: undefined,
+            ledgerStartedThisDeploy: this.startedThisDeploy,
+          };
+    });
+  }
+
+  /** What the create of `token` returned. Makes no call: the next write of the ledger holds it. */
+  noteCreated(token: string, resourceType: string, physicalId: string): void {
+    this.createdNow.set(token, { physicalId, resourceType });
+    this.createdUnsaved = true;
+  }
+
+  /** For a run that ends without letting go of its entries. Must run under the stack lock. */
+  saveCreatedIds(): Promise<void> {
+    return this.serialized(async () => {
+      if (!this.createdUnsaved) return;
+      try {
+        const doc = await this.current();
+        if (doc !== null) await this.persist(doc);
+      } catch (error) {
+        this.stale = true;
+        this.logger.debug(
+          safeMsg`Could not record in the create-token ledger what this run's creates made: ${describeAwsFailure(error).summary}`
+        );
+      }
     });
   }
 
@@ -183,18 +243,33 @@ export class CreateTokenLedger {
     );
   }
 
-  rotate(logicalId: string): Promise<void> {
+  private async letGoOfKept(logicalId: string, keptIds: readonly string[]): Promise<void> {
+    const doc = await this.current();
+    if (doc === null) return;
+    doc.nonce = randomUUID();
+    const creates = sentCreatesOf(this.withCreatedIds(doc).sent[logicalId]);
+    const madeKept = (e: SentCreateToken): boolean =>
+      e.createdId !== undefined && keptIds.includes(e.createdId);
+    // An entry with no id may be the kept resource's, unless another one is known to be.
+    const known = creates.some(madeKept);
+    setSentCreates(
+      doc.sent,
+      logicalId,
+      creates.filter(
+        (e) => isTokenCreate(e) && !madeKept(e) && (known || e.createdId !== undefined)
+      )
+    );
+    await this.persist(doc);
+    this.unrecordedLetGo.delete(logicalId);
+  }
+
+  rotate(logicalId: string, keptIds: readonly string[] = []): Promise<void> {
     return this.serialized(async () => {
       try {
-        const doc = await this.current();
-        if (doc === null) return;
-        doc.nonce = randomUUID();
-        delete doc.sent[logicalId];
-        await this.persist(doc);
-        this.unrecordedLetGo.delete(logicalId);
+        await this.letGoOfKept(logicalId, keptIds);
       } catch (error) {
         this.stale = true;
-        this.unrecordedLetGo.set(logicalId, error);
+        this.unrecordedLetGo.set(logicalId, { error, keptIds });
         this.logger.warn(
           safeMsg`Could not record in this stack's create-token ledger that ${logicalId} was kept (${
             describeAwsFailure(error).summary
@@ -204,15 +279,43 @@ export class CreateTokenLedger {
     });
   }
 
-  letGo(logicalIds: readonly string[]): Promise<boolean> {
+  /** False when a `rotate` of this logical id failed and failed again; true otherwise. */
+  retryLetGo(logicalId: string): Promise<boolean> {
+    return this.serialized(async () => {
+      const pending = this.unrecordedLetGo.get(logicalId);
+      if (pending === undefined) return true;
+      try {
+        await this.letGoOfKept(logicalId, pending.keptIds);
+        return true;
+      } catch {
+        this.stale = true;
+        return false;
+      }
+    });
+  }
+
+  private drop(doc: CreateTokenLedgerDoc, refs: readonly SentCreateRef[]): boolean {
+    let dropped = false;
+    for (const ref of refs) {
+      const logicalId = typeof ref === 'string' ? ref : ref.logicalId;
+      const creates = sentCreatesOf(doc.sent[logicalId]);
+      const left = typeof ref === 'string' ? [] : creates.filter((e) => e.token !== ref.token);
+      if (left.length === creates.length) continue;
+      setSentCreates(doc.sent, logicalId, left);
+      dropped = true;
+    }
+    return dropped;
+  }
+
+  letGo(refs: readonly SentCreateRef[]): Promise<boolean> {
     return this.serialized(async () => {
       try {
         const doc = await this.current();
         if (doc === null) return true;
         doc.nonce = randomUUID();
-        for (const id of logicalIds) delete doc.sent[id];
+        this.drop(doc, refs);
         await this.persist(doc);
-        for (const id of logicalIds) this.unrecordedLetGo.delete(id);
+        for (const ref of refs) if (typeof ref === 'string') this.unrecordedLetGo.delete(ref);
         return true;
       } catch {
         this.stale = true;
@@ -229,7 +332,7 @@ export class CreateTokenLedger {
     return this.serialized(async () => {
       try {
         const doc = await this.current();
-        return { ...(doc?.sent ?? {}) };
+        return doc === null ? {} : { ...this.withCreatedIds(doc).sent };
       } catch (error) {
         this.stale = true;
         throw error;
@@ -254,7 +357,10 @@ export class CreateTokenLedger {
         for (const entry of entries) {
           const recorded = doc.sent[entry.logicalId];
           if (recorded?.base === entry.base && recorded.token === entry.token) continue;
-          doc.sent[entry.logicalId] = { base: entry.base, token: entry.token, firstSentAt };
+          setSentCreates(doc.sent, entry.logicalId, [
+            { base: entry.base, token: entry.token, firstSentAt },
+            ...sentCreatesOf(recorded).filter(isTokenCreate),
+          ]);
           changed = true;
         }
         if (changed) await this.persist(doc);
@@ -300,7 +406,7 @@ export class CreateTokenLedger {
         let changed = false;
         for (const id of drop) {
           if (!adopting(id)) continue;
-          delete doc.sent[id];
+          setSentCreates(doc.sent, id, sentCreatesOf(doc.sent[id]).filter(isTokenCreate));
           changed = true;
         }
         for (const [id, at] of failedAt) {
@@ -332,15 +438,23 @@ export class CreateTokenLedger {
    * Only after the deploy has succeeded, and only for an id whose created resource its state record
    * names or AWS proved gone.
    */
-  forget(logicalIds: readonly string[]): Promise<void> {
+  forget(
+    refs: readonly SentCreateRef[],
+    unknownHolder: ReadonlyArray<Exclude<SentCreateRef, string>> = []
+  ): Promise<void> {
     return this.serialized(async () => {
       try {
         const doc = await this.current();
         if (doc === null) return;
-        const present = logicalIds.filter((id) => doc.sent[id] !== undefined);
-        if (present.length === 0) return;
-        for (const id of present) delete doc.sent[id];
-        await this.persist(doc);
+        let changed = this.drop(doc, refs);
+        for (const ref of unknownHolder) {
+          for (const entry of sentCreatesOf(doc.sent[ref.logicalId])) {
+            if (entry.token !== ref.token || entry.holderUnknown === true) continue;
+            entry.holderUnknown = true;
+            changed = true;
+          }
+        }
+        if (changed) await this.persist(doc);
       } catch (error) {
         this.stale = true;
         warnCreatesNotForgotten(error);
@@ -501,8 +615,21 @@ export async function prefetchCreateTokenLedger(): Promise<void> {
   await ledgerStore.getStore()?.prefetch();
 }
 
-export async function forgetRecordedCreateTokens(logicalIds: readonly string[]): Promise<void> {
-  await ledgerStore.getStore()?.forget(logicalIds);
+/** `unknownHolder`: recorded entries AWS could not be asked about. */
+export async function forgetRecordedCreateTokens(
+  refs: readonly SentCreateRef[],
+  unknownHolder?: Parameters<CreateTokenLedger['forget']>[1]
+): Promise<void> {
+  await ledgerStore.getStore()?.forget(refs, unknownHolder);
+}
+
+/** A provider calls this once it knows that its create, not another stack's, made `physicalId`. */
+export function noteTokenCreated(token: string, resourceType: string, physicalId: string): void {
+  ledgerStore.getStore()?.noteCreated(token, resourceType, physicalId);
+}
+
+export async function saveCreatedIds(): Promise<void> {
+  await ledgerStore.getStore()?.saveCreatedIds();
 }
 
 /** Must list every type whose provider calls reserveStackCreateToken. */
@@ -521,7 +648,10 @@ export async function noteRetainedResource(
 ): Promise<void> {
   await keepRetainedAccessKeys(resourceType, logicalId, physicalId, ...otherIds);
   if (!LEDGER_TOKEN_RESOURCE_TYPES.has(resourceType)) return;
-  await ledgerStore.getStore()?.rotate(logicalId);
+  await ledgerStore.getStore()?.rotate(
+    logicalId,
+    [physicalId, ...otherIds].filter((id): id is string => typeof id === 'string')
+  );
 }
 
 export async function reserveStackCreateToken(

@@ -11,7 +11,7 @@ import {
   ledgerHoldsRecord,
   removeFullyRolledBackRecord,
 } from '../../../src/cli/commands/rollback/ledger-hold.js';
-import { letGoTakenBackCreates } from '../../../src/provisioning/create-token-holders.js';
+import { letGoTakenBackCreates, TrackedCopies } from '../../../src/provisioning/create-token-holders.js';
 import type { ConsoleLogger } from '../../../src/utils/logger.js';
 import { recordRetainedForReadoption } from '../../../src/deployment/retained-readoption.js';
 import { releaseRegistryMarkerQuietly } from '../../../src/cli/commands/registry-release.js';
@@ -69,7 +69,7 @@ describe('ledgerHoldsRecord (go-to-k/cdkd#7704)', () => {
     );
     expect(held).toBe(true);
     expect(log.warns).toHaveLength(1);
-    expect(log.warns[0]).toContain('names Files, whose create no rollback undid');
+    expect(log.warns[0]).toContain('may have left a resource that no rollback deleted: Files (its lookup failed');
     expect(log.warns[0]!.indexOf('cdkd deploy')).toBeLessThan(log.warns[0]!.indexOf('cdkd destroy'));
   });
 
@@ -194,7 +194,8 @@ describe('removeFullyRolledBackRecord keeps the record that names an import (go-
 describe('letGoTakenBackCreates (go-to-k/cdkd#7704)', () => {
   const record = { nameGeneration: undefined } as never;
   const sentEntries = async () => ({});
-  const aws = { tracked: new Set<string>(), providerFor: nothingFindable };
+  const retryLetGo = async () => true;
+  const aws = { tracked: new TrackedCopies(), providerFor: nothingFindable };
 
   it('lets go only of creates whose record was taken back, and resumes after them', async () => {
     const letGo = vi.fn(async () => true);
@@ -203,14 +204,33 @@ describe('letGoTakenBackCreates (go-to-k/cdkd#7704)', () => {
       { logicalId: 'Gone', record: undefined },
       { logicalId: 'C', record },
     ];
-    expect(await letGoTakenBackCreates({ letGo, sentEntries }, creates, 0, aws)).toBe(3);
+    expect(await letGoTakenBackCreates({ letGo, sentEntries, retryLetGo }, creates, 0, aws)).toBe(3);
     expect(letGo).toHaveBeenCalledWith(['A', 'C']);
-    expect(await letGoTakenBackCreates({ letGo, sentEntries }, creates, 3, aws)).toBe(3);
+    expect(await letGoTakenBackCreates({ letGo, sentEntries, retryLetGo }, creates, 3, aws)).toBe(3);
     expect(letGo).toHaveBeenCalledOnce();
   });
 
   it('keeps its place when the ledger write fails, so the next save retries', async () => {
     const letGo = vi.fn(async () => false);
-    expect(await letGoTakenBackCreates({ letGo, sentEntries }, [{ logicalId: 'A', record }], 0, aws)).toBe(0);
+    expect(await letGoTakenBackCreates({ letGo, sentEntries, retryLetGo }, [{ logicalId: 'A', record }], 0, aws)).toBe(0);
+  });
+
+  it('retries a let-go the user asked for before any lookup, and drops nothing when it fails again', async () => {
+    const letGo = vi.fn(async () => true);
+    const failing = { letGo, sentEntries: vi.fn(sentEntries), retryLetGo: async () => false };
+    expect(await letGoTakenBackCreates(failing, [{ logicalId: 'A', record }], 0, aws)).toBe(0);
+    expect(failing.sentEntries).not.toHaveBeenCalled();
+    expect(letGo).not.toHaveBeenCalled();
+  });
+
+  it('keeps its place when the ledger cannot be read', async () => {
+    const letGo = vi.fn(async () => true);
+    const unreadable = {
+      letGo,
+      retryLetGo,
+      sentEntries: async () => Promise.reject(new Error('SlowDown')),
+    };
+    expect(await letGoTakenBackCreates(unreadable, [{ logicalId: 'A', record }], 0, aws)).toBe(0);
+    expect(letGo).not.toHaveBeenCalled();
   });
 });

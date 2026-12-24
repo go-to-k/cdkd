@@ -16,7 +16,7 @@ import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { errorNamed, readGlobalAbsence } from '../resource-absence.js';
 import { readConfigString } from '../config-shape.js';
 import { hasOwnKey } from '../../utils/own-keys.js';
-import { reserveStackCreateToken } from './create-token-ledger.js';
+import { noteTokenCreated, reserveStackCreateToken } from './create-token-ledger.js';
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../types/resource.js';
 import type {
   ResourceProvider,
@@ -113,6 +113,7 @@ export class CloudFrontOAIProvider implements ResourceProvider {
 
       const oai = response.CloudFrontOriginAccessIdentity!;
       const oaiId = oai.Id!;
+      noteTokenCreated(reservation.value, resourceType, oaiId);
       const s3CanonicalUserId = oai.S3CanonicalUserId!;
 
       this.logger.debug(`Created CloudFront OAI: ${oaiId}`);

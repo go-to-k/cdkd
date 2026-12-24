@@ -16,7 +16,10 @@ import { vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
-import { reserveStackCreateToken } from '../../../src/provisioning/providers/create-token-ledger.js';
+import {
+  noteTokenCreated,
+  reserveStackCreateToken,
+} from '../../../src/provisioning/providers/create-token-ledger.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { resetIdempotencyTokensForTests } from '../../../src/provisioning/providers/idempotency-token.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -188,6 +191,12 @@ export class World {
   readonly s3: JournalS3;
   readonly aws = new Map<string, Live>();
   nextPid = 0;
+  /**
+   * As FSx: a create records its type and what it returned, and AWS reports no create token, only
+   * when each resource was made. `strangers` are another stack's, made after everything here.
+   */
+  tokenless: { strangers: string[] } | undefined;
+  readonly madeAt = new Map<string, number>();
   ep = 0;
   /** The model's lastSuccess: the epoch of the last deploy whose success save landed. */
   lastSuccess = 0;
@@ -371,7 +380,12 @@ function providerFor(
       if (failMode === 'early' && logicalId === failOn) {
         throw new Error(`injected create refusal of ${logicalId}`);
       }
-      const reserved = await reserveStackCreateToken({ logicalId, immutableInputs: [], maxLength: 64 });
+      const reserved = await reserveStackCreateToken({
+        logicalId,
+        immutableInputs: [],
+        maxLength: 64,
+        ...(world.tokenless !== undefined && { resourceType: TYPE }),
+      });
       if (proc.dead) return never();
       if (proc.hold) await proc.hold({ kind: 'aws', verb: 'create', res: logicalId });
       if (proc.dead) return never();
@@ -384,8 +398,11 @@ function providerFor(
       else {
         pid = `fs-${++world.nextPid}`;
         world.aws.set(pid, { logicalId, token: reserved.value, gen: Number(properties['Gen']) });
+        world.madeAt.set(pid, Date.now());
       }
       world.step(proc, `create ${logicalId}=${pid}${holder ? ' (handed back)' : ''}`);
+      if (proc.dead) return never();
+      if (world.tokenless !== undefined) noteTokenCreated(reserved.value, TYPE, pid);
       if (logicalId === failOn) {
         throw markCreatedBeforeFailure(new Error(`injected post-create failure of ${logicalId}`), logicalId, TYPE, pid);
       }
@@ -425,11 +442,29 @@ function providerFor(
       world.step(proc, `delete ${logicalId}=${physicalId}`);
       return after(undefined);
     },
-    // The EFS `DescribeFileSystems --creation-token` lookup (go-to-k/cdkd#7710).
-    findByCreateToken: async (_type: string, token: string) => {
-      if (proc.dead) return never();
-      return after([...world.aws].filter(([, l]) => l.token === token).map(([pid]) => pid));
-    },
+    ...(world.tokenless === undefined
+      ? {
+          // The EFS `DescribeFileSystems --creation-token` lookup (go-to-k/cdkd#7710).
+          findByCreateToken: async (_type: string, token: string) => {
+            if (proc.dead) return never();
+            return after([...world.aws].filter(([, l]) => l.token === token).map(([pid]) => pid));
+          },
+        }
+      : {
+          createdResourceExists: async (_type: string, pid: string) => {
+            if (proc.dead) return never();
+            return after(world.aws.has(pid));
+          },
+          findCreatedSince: async (_type: string, sentAt: number) => {
+            if (proc.dead) return never();
+            return after([
+              ...[...world.aws.keys()]
+                .filter((pid) => (world.madeAt.get(pid) ?? 0) >= sentAt)
+                .map((id) => ({ id, afterSend: true })),
+              ...world.tokenless!.strangers.map((id) => ({ id, afterSend: true })),
+            ]);
+          },
+        }),
   };
 }
 

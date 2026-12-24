@@ -18,7 +18,11 @@ import {
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
-import { earliestDefined, reserveStackCreateToken } from '../create-token-ledger.js';
+import {
+  earliestDefined,
+  noteTokenCreated,
+  reserveStackCreateToken,
+} from '../create-token-ledger.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
@@ -185,6 +189,7 @@ export async function create(
       );
     }
     fileSystemId = returnedId;
+    noteTokenCreated(clientRequestToken, resourceType, returnedId);
     reportCreatedResource(logicalId, resourceType, returnedId);
 
     const fs = await this.waitForFileSystemAvailable(
