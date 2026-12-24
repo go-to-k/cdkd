@@ -463,6 +463,7 @@ drift_revert() { # usage: drift_revert <log> -- prints the exit code
   echo "${rc}"
 }
 LATE_WORDING="AWS may apply the last deploy's values after its update reported success"
+MW_REFUSAL="/Mw (AWS::SSM::MaintenanceWindow): refused to revert"
 oob_set 'cron(0 3 ? * SUN *)' 3 true 'mw changed'
 wait_values "arm 9: AWS values after the out-of-band update (B)" "${VALUES_B}"
 seed_record
@@ -476,12 +477,13 @@ printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --re
 assert_eq "arm 9: seeded record's unsettledReplacedKeys" "${UNSETTLED_ALL}" "$(replaced_of)"
 DRIFT_LOG="$(mktemp)"
 DRIFT_RC="$(drift_revert "${DRIFT_LOG}")"
-if grep -q 'refused to revert' "${DRIFT_LOG}" && ! grep -qF "${LATE_WORDING}" "${DRIFT_LOG}"; then
+MW_LINE="$(grep -F "${MW_REFUSAL}" "${DRIFT_LOG}" || true)"
+if [ -n "${MW_LINE}" ] && ! grep -qF "${LATE_WORDING}" <<<"${MW_LINE}"; then
   tail -30 "${DRIFT_LOG}" >&2
   echo "FAIL: arm 9: a refusal was printed without the late-write wording (sentinel: the wording drifted)" >&2
   exit 1
 fi
-if ! grep -qF "${LATE_WORDING}" "${DRIFT_LOG}"; then
+if ! grep -qF "${LATE_WORDING}" <<<"${MW_LINE}"; then
   tail -30 "${DRIFT_LOG}" >&2
   echo "FAIL: arm 9: drift --revert did not refuse the replaced-value names (issue #9108)" >&2
   exit 1
@@ -503,7 +505,7 @@ assert_eq "arm 10: seeded record has no unsettledReplacedKeys (premise)" "" "$(r
 assert_eq "arm 10: AWS values before the revert (premise)" "${VALUES_B}" "$(mw_values)"
 DRIFT_LOG="$(mktemp)"
 DRIFT_RC="$(drift_revert "${DRIFT_LOG}")"
-if grep -q 'refused to revert' "${DRIFT_LOG}"; then
+if grep -qF "${MW_REFUSAL}" "${DRIFT_LOG}"; then
   tail -30 "${DRIFT_LOG}" >&2
   echo "FAIL: arm 10: drift --revert refused a failed update's mark" >&2
   exit 1
