@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts) */
+import { RESET_16, refusedViaCc16 } from './cc-top-level-removals-batch-16.js';
 import { RESET_15 } from './cc-top-level-removals-batch-15.js';
 import {
   KEPT_14,
@@ -119,6 +120,26 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::AppSync::GraphQLApi',
     {
+      LambdaAuthorizerConfig: refusedViaCc16(
+        'AppSync requires LambdaAuthorizerConfig while AuthenticationType is AWS_LAMBDA',
+        'keep LambdaAuthorizerConfig, or set AuthenticationType to a value other than AWS_LAMBDA in the same deploy',
+        { onlyWhileSiblingValue: { property: 'AuthenticationType', values: ['AWS_LAMBDA'] } }
+      ),
+      OpenIDConnectConfig: refusedViaCc16(
+        'AppSync requires OpenIDConnectConfig while AuthenticationType is OPENID_CONNECT',
+        'keep OpenIDConnectConfig, or set AuthenticationType to a value other than OPENID_CONNECT in the same deploy',
+        { onlyWhileSiblingValue: { property: 'AuthenticationType', values: ['OPENID_CONNECT'] } }
+      ),
+      UserPoolConfig: refusedViaCc16(
+        'AppSync requires UserPoolConfig while AuthenticationType is AMAZON_COGNITO_USER_POOLS',
+        'keep UserPoolConfig, or set AuthenticationType to a value other than AMAZON_COGNITO_USER_POOLS in the same deploy',
+        {
+          onlyWhileSiblingValue: {
+            property: 'AuthenticationType',
+            values: ['AMAZON_COGNITO_USER_POOLS'],
+          },
+        }
+      ),
       EnvironmentVariables: RESET,
       AdditionalAuthenticationProviders: RESET_9,
       EnhancedMetricsConfig: RESET_9,
@@ -169,6 +190,20 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::CloudWatch::Alarm',
     {
+      ThresholdMetricId: refusedViaCc16(
+        'an alarm that compares against a range needs ThresholdMetricId',
+        'keep ThresholdMetricId, or set ComparisonOperator to a value other than LessThanLowerOrGreaterThanUpperThreshold, LessThanLowerThreshold or GreaterThanUpperThreshold in the same deploy',
+        {
+          onlyWhileSiblingValue: {
+            property: 'ComparisonOperator',
+            values: [
+              'LessThanLowerOrGreaterThanUpperThreshold',
+              'LessThanLowerThreshold',
+              'GreaterThanUpperThreshold',
+            ],
+          },
+        }
+      ),
       ActionsEnabled: RESET,
       AlarmDescription: RESET,
       DatapointsToAlarm: RESET,
@@ -226,6 +261,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::Cognito::UserPool',
     {
+      UsernameConfiguration: refusedViaCc16(
+        'Cognito refuses every UsernameConfiguration update',
+        'keep UsernameConfiguration in the template'
+      ),
       UserPoolTier: KEPT_14,
       UserPoolName: KEPT,
       AccountRecoverySetting: KEPT_9,
@@ -596,6 +635,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::Omics::SequenceStore',
     {
+      S3AccessPolicy: RESET_16,
       AccessLogLocation: KEPT_13,
       FallbackLocation: KEPT_13,
       Description: KEPT,

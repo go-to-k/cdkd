@@ -1113,4 +1113,60 @@ describe('cdkd state destroy', () => {
       expect(createdRecorders[0]!.finalized).toEqual(['SUCCEEDED']);
     });
   });
+
+  describe('a named consumer of a named producer (go-to-k/cdkd#9137)', () => {
+    function withImports(name: string, sources: string[]): StackState {
+      return {
+        ...makeStackState(name, 'us-east-1'),
+        imports: sources.map((s) => ({ sourceStack: s, sourceRegion: 'us-east-1', exportName: `${s}-out` })),
+      };
+    }
+    function prime(records: Record<string, StackState>): void {
+      mockListStacks.mockResolvedValue(
+        Object.keys(records).map((stackName) => ({ stackName, region: 'us-east-1' }))
+      );
+      mockGetState.mockImplementation(async (name: string) =>
+        records[name] ? { state: records[name], etag: '"abc"' } : null
+      );
+    }
+    const destroyed = (): unknown[] => mockRunDestroyForStack.mock.calls.map((c) => c[0]);
+
+    it('is destroyed first although the producer is named first', async () => {
+      prime({ Prod: makeStackState('Prod', 'us-east-1'), Cons: withImports('Cons', ['Prod']) });
+      await runStateDestroy(['destroy', 'Prod', 'Cons', '--yes']);
+      expect(destroyed()).toEqual(['Cons', 'Prod']);
+    });
+
+    it('orders a chain leaf first', async () => {
+      prime({
+        A: makeStackState('A', 'us-east-1'),
+        B: withImports('B', ['A']),
+        C: withImports('C', ['B']),
+      });
+      await runStateDestroy(['destroy', 'A', 'B', 'C', '--yes']);
+      expect(destroyed()).toEqual(['C', 'B', 'A']);
+    });
+
+    it('CONTROL: an import from a stack not named keeps the typed order', async () => {
+      prime({
+        Other: makeStackState('Other', 'us-east-1'),
+        A: makeStackState('A', 'us-east-1'),
+        B: withImports('B', ['Other']),
+      });
+      await runStateDestroy(['destroy', 'A', 'B', '--yes']);
+      expect(destroyed()).toEqual(['A', 'B']);
+    });
+
+    it('a consumer record the ordering cannot read adds no edge and the destroy still runs', async () => {
+      const records = { Prod: makeStackState('Prod', 'us-east-1'), Cons: withImports('Cons', ['Prod']) };
+      prime(records);
+      let consReads = 0;
+      mockGetState.mockImplementation(async (name: string) => {
+        if (name === 'Cons' && consReads++ === 0) throw new Error('read failed');
+        return { state: records[name as keyof typeof records], etag: '"abc"' };
+      });
+      await runStateDestroy(['destroy', 'Prod', 'Cons', '--yes']);
+      expect(destroyed()).toEqual(['Prod', 'Cons']);
+    });
+  });
 });

@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_16, RESET_16, refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15, RESET_15, refused15, refusedViaCc15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_8874, keptWithReadOnly8874, unlessChanged8874 } from './cc-lifted-removal-rows.js';
 import { KEPT_14, RESET_14, RESET_8876, refused14 } from './cc-top-level-removals-batch-14.js';
@@ -220,6 +221,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::Connect::EvaluationForm',
     {
+      AIVersion: KEPT_16,
       AutoEvaluationConfiguration: RESET_14,
       ReviewConfiguration: RESET_14,
       TargetConfiguration: RESET_14,
@@ -262,6 +264,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::Connect::User',
     {
+      DirectoryUserId: KEPT_16,
       AfterContactWorkConfigs: KEPT_13,
       AutoAcceptConfigs: KEPT_13,
       HierarchyGroupArn: RESET_13,
@@ -291,7 +294,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
       Tags: RESET_13,
     },
   ],
-  ['AWS::DataZone::Domain', { Description: KEPT_13, DomainExecutionRole: KEPT_13, Tags: RESET_13 }],
+  [
+    'AWS::DataZone::Domain',
+    {
+      SingleSignOn: refused16(
+        'DataZone cannot change single sign-on once it is enabled',
+        'keep SingleSignOn in the template',
+        { onlyWhileRecordedMember: { property: 'SingleSignOn', member: 'Type', value: 'IAM_IDC' } }
+      ),
+      Description: KEPT_13,
+      DomainExecutionRole: KEPT_13,
+      Tags: RESET_13,
+    },
+  ],
   ['AWS::DataZone::DomainUnit', { Description: RESET_13 }],
   ['AWS::DataZone::FormType', { Description: RESET_13, Status: KEPT_13 }],
   [
@@ -359,6 +374,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::GameLift::Fleet',
     {
+      EC2InboundPermissions: RESET_16,
       DesiredEC2Instances: KEPT_15,
       Locations: RESET_15,
       MaxSize: KEPT_15,
@@ -645,7 +661,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
     'AWS::QBusiness::Plugin',
     { CustomPluginConfiguration: KEPT_13, State: KEPT_13, Tags: RESET_13 },
   ],
-  ['AWS::QBusiness::Retriever', { Tags: RESET_13 }],
+  ['AWS::QBusiness::Retriever', { RoleArn: KEPT_16, Tags: RESET_13 }],
   [
     'AWS::QBusiness::WebExperience',
     {
@@ -664,6 +680,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::Redshift::Cluster',
     {
+      ClusterParameterGroupName: refused16(
+        'Redshift rejects this update ("Cluster Parameter Group Membership already exists") and a Cloud Control update never completes',
+        'keep ClusterParameterGroupName in the template'
+      ),
       AvailabilityZoneRelocationStatus: KEPT_15,
       DeferMaintenanceEndTime: KEPT_15,
       DeferMaintenanceStartTime: KEPT_15,
@@ -775,6 +795,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::SMSVOICE::RcsAgent',
     {
+      TwoWayChannelArn: refused16(
+        'the two-way channel cannot be removed while TwoWayEnabled is true',
+        'keep TwoWayChannelArn, or set TwoWayEnabled to false in the same deploy',
+        { onlyWhileSiblingValue: { property: 'TwoWayEnabled', values: [true] } }
+      ),
       TwoWayEnabled: RESET_15,
       DeletionProtectionEnabled: RESET_13,
       OptOutListName: refused13(
@@ -872,6 +897,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::StorageGateway::SMBFileShare',
     {
+      SMBACLEnabled: RESET_16,
       AdminUserList: RESET_15,
       InvalidUserList: RESET_15,
       ValidUserList: RESET_15,

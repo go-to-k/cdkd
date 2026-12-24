@@ -2,6 +2,7 @@
  * Refusals are plan-time only: they never fire on a rollback replay, whose diff runs backward.
  * cfn-verdict: cc-top-level-removal-refusals (dated in scripts/cfn-verdicts.ts, #8006)
  */
+import { RESET_16, refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_10, RESET_10, refused10 } from './cc-top-level-removals-batch-10.js';
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
@@ -9,6 +10,7 @@ import { updateReplacesForCertain } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { RESET_8874 } from './cc-lifted-removal-rows.js';
 import { LATER_REMOVAL_BATCHES } from './cc-removal-batches.js';
+import { coerceCfnBoolean } from './config-shape.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
 import { provenReadOnlyRemovalRefusal } from './cc-read-only-removal-proof.js';
 import type { MeasuredValueShape } from './cc-measured-removal-shape.js';
@@ -47,8 +49,17 @@ export interface CcRemovalMeasurement {
   /** Refused only while this sibling ends the update with one of these values. */
   readonly onlyWhileSiblingValue?: {
     readonly property: string;
-    readonly values: readonly string[];
+    readonly values: readonly (string | boolean)[];
+    /** An undeclared sibling takes one of these values as its service default. */
+    readonly orUndeclared?: true;
   };
+  /**
+   * Refused unless one of these siblings ends the update declared with a different value: AWS
+   * drops this removal, then finds nothing to change.
+   */
+  readonly unlessSiblingChanges?: readonly string[];
+  /** `unlessSiblingChanges` lifts nothing while this sibling changes too: AWS needs the removed value for it. */
+  readonly liftNeedsUnchanged?: string;
   readonly onlyWhileMemberDeclared?: { readonly property: string; readonly member: string };
   /** Refused only while the recorded value of this property holds this member value. */
   readonly onlyWhileRecordedMember?: {
@@ -158,6 +169,10 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::ApplicationAutoScaling::ScalingPolicy',
     {
+      PredictiveScalingPolicyConfiguration: refused16(
+        'a predictive scaling policy needs its configuration and cannot become another policy type',
+        'keep PredictiveScalingPolicyConfiguration in the template'
+      ),
       StepScalingPolicyConfiguration: KEPT,
       TargetTrackingScalingPolicyConfiguration: KEPT,
     },
@@ -182,6 +197,48 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::AutoScaling::ScalingPolicy',
     {
+      AdjustmentType: refused16(
+        'Auto Scaling requires AdjustmentType while PolicyType is SimpleScaling or StepScaling',
+        'keep AdjustmentType in the template',
+        {
+          onlyWhileSiblingValue: {
+            property: 'PolicyType',
+            values: ['SimpleScaling', 'StepScaling'],
+            orUndeclared: true,
+          },
+        }
+      ),
+      PolicyType: refused16(
+        'without PolicyType the policy is SimpleScaling, which needs ScalingAdjustment',
+        'keep PolicyType in the template',
+        { onlyWhileUndeclared: ['ScalingAdjustment'] }
+      ),
+      PredictiveScalingConfiguration: refused16(
+        'Auto Scaling requires PredictiveScalingConfiguration while PolicyType is PredictiveScaling',
+        'keep PredictiveScalingConfiguration in the template',
+        { onlyWhileSiblingValue: { property: 'PolicyType', values: ['PredictiveScaling'] } }
+      ),
+      ScalingAdjustment: refused16(
+        'Auto Scaling requires ScalingAdjustment while PolicyType is SimpleScaling',
+        'keep ScalingAdjustment, or change PolicyType to StepScaling with StepAdjustments in the same deploy',
+        {
+          onlyWhileSiblingValue: {
+            property: 'PolicyType',
+            values: ['SimpleScaling'],
+            orUndeclared: true,
+          },
+        }
+      ),
+      StepAdjustments: refused16(
+        'Auto Scaling requires StepAdjustments while PolicyType is StepScaling',
+        'keep StepAdjustments in the template',
+        { onlyWhileSiblingValue: { property: 'PolicyType', values: ['StepScaling'] } }
+      ),
+      TargetTrackingConfiguration: refused16(
+        'Auto Scaling requires TargetTrackingConfiguration while PolicyType is TargetTrackingScaling',
+        'keep TargetTrackingConfiguration in the template',
+        { onlyWhileSiblingValue: { property: 'PolicyType', values: ['TargetTrackingScaling'] } }
+      ),
       Cooldown: RESET,
       EstimatedInstanceWarmup: RESET,
       MetricAggregationType: RESET,
@@ -322,6 +379,16 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::Cognito::UserPoolClient',
     {
+      AllowedOAuthFlows: refused16(
+        'Cognito requires AllowedOAuthFlows while AllowedOAuthFlowsUserPoolClient is true',
+        'keep AllowedOAuthFlows, or set AllowedOAuthFlowsUserPoolClient to false and remove AllowedOAuthFlows and AllowedOAuthScopes together',
+        { onlyWhileSiblingValue: { property: 'AllowedOAuthFlowsUserPoolClient', values: [true] } }
+      ),
+      AllowedOAuthScopes: refused16(
+        'Cognito requires AllowedOAuthScopes while AllowedOAuthFlowsUserPoolClient is true',
+        'keep AllowedOAuthScopes, or set AllowedOAuthFlowsUserPoolClient to false and remove AllowedOAuthFlows and AllowedOAuthScopes together',
+        { onlyWhileSiblingValue: { property: 'AllowedOAuthFlowsUserPoolClient', values: [true] } }
+      ),
       AccessTokenValidity: KEPT,
       AllowedOAuthFlowsUserPoolClient: RESET,
       AnalyticsConfiguration: RESET,
@@ -451,6 +518,7 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::IAM::OIDCProvider',
     {
+      IdentityCenterInstanceArn: RESET_16,
       ClientIdList: RESET,
       ContextProvider: RESET_3,
       Tags: RESET,
@@ -467,6 +535,7 @@ const BATCH_1_ROWS: ReadonlyArray<
   [
     'AWS::IAM::SAMLProvider',
     {
+      IdentityCenterInstanceArn: RESET_16,
       AssertionEncryptionMode: KEPT,
       ContextProvider: RESET_3,
       SamlMetadataDocument: KEPT,
@@ -668,10 +737,35 @@ export function keepsRemovedValue(row: CcRemovalMeasurement): boolean {
   return row.verdict === 'kept-cfn-parity' || row.keptWhenAllowed === true;
 }
 
+function holdsSiblingValue(
+  condition: NonNullable<CcRemovalMeasurement['onlyWhileSiblingValue']>,
+  value: unknown
+): boolean {
+  if (!declaresCcProperty(value)) return condition.orUndeclared === true;
+  return condition.values.some((wanted) =>
+    typeof wanted === 'boolean' ? coerceCfnBoolean(value) === wanted : value === wanted
+  );
+}
+
+/** A producer the deploy still changes may keep or change the planned value. */
+function provesValue(row: PropertyChange | undefined): boolean {
+  return !(
+    row?.newValueKnownAfterDeploy ||
+    row?.inPlacePropagated ||
+    row?.replacementPropagated ||
+    row?.maskedExpressionChanged
+  );
+}
+
+/**
+ * `planned` is the plan's own row for a sibling. A row with an unsettled value counts as a change
+ * and proves no value: this refusal has no override.
+ */
 export function refusalAppliesBeside(
   measurement: CcRemovalMeasurement,
   declared: (sibling: string) => boolean,
-  values: (sibling: string) => readonly [unknown, unknown]
+  values: (sibling: string) => readonly [unknown, unknown],
+  planned?: (sibling: string) => PropertyChange | undefined
 ): boolean {
   if (
     measurement.onlyWhileDeclared !== undefined &&
@@ -682,8 +776,18 @@ export function refusalAppliesBeside(
   if (measurement.onlyWhileUndeclared?.some(declared)) return false;
   const sibling = measurement.onlyWhileSiblingValue;
   if (sibling !== undefined) {
-    const value = values(sibling.property)[1];
-    if (typeof value !== 'string' || !sibling.values.includes(value)) return false;
+    if (!provesValue(planned?.(sibling.property))) return false;
+    if (!holdsSiblingValue(sibling, values(sibling.property)[1])) return false;
+  }
+  const changes = (key: string): boolean => {
+    const [before, after] = values(key);
+    return declaresCcProperty(after) && (planned?.(key) !== undefined || before !== after);
+  };
+  if (measurement.unlessSiblingChanges?.some(changes)) {
+    const needs = measurement.liftNeedsUnchanged;
+    if (needs === undefined || !provesValue(planned?.(needs))) return false;
+    const [before, after] = values(needs);
+    if (!declaresCcProperty(after) || typeof after === 'object' || before === after) return false;
   }
   const recorded = measurement.onlyWhileRecordedMember;
   if (recorded !== undefined) {
@@ -764,14 +868,14 @@ export function findCcTopLevelRemovalRefusals(input: {
       if (nothingRecorded(record.properties?.[pc.path])) continue;
       const declared = (sibling: string): boolean =>
         siblingDeclared(sibling, propertyChanges, record.properties);
-      if (
-        !refusalAppliesBeside(measurement, declared, (key) => {
-          const change = propertyChanges.find((item) => item.path === key);
-          const previous = record.properties?.[key];
-          return [previous, change ? change.newValue : previous];
-        })
-      )
-        continue;
+      const planned = (key: string): PropertyChange | undefined =>
+        propertyChanges.find((item) => item.path === key);
+      const values = (key: string): readonly [unknown, unknown] => {
+        const row = planned(key);
+        const previous = record.properties?.[key];
+        return [previous, row ? row.newValue : previous];
+      };
+      if (!refusalAppliesBeside(measurement, declared, values, planned)) continue;
       if (
         measurement.onlyViaCloudControl &&
         !input.routesToCloudControl?.(logicalId, change, record)
