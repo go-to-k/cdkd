@@ -116,14 +116,11 @@ export function stackTagTargetFromSchema(resourceType: string, schema: unknown):
 function fallbackTarget(resourceType: string, error: unknown): StackTagTarget {
   // The shape table has no tagging flags: tagging a create-only `Tags` here would replace the
   // resource.
-  if (
+  const createOnly =
     CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some(
       (path) => path.length === 1 && path[0] === 'Tags'
-    ) === true
-  ) {
-    return { kind: 'skip' };
-  }
-  const row = PROPERTY_SHAPES.get(resourceType);
+    ) === true;
+  const row = createOnly ? undefined : PROPERTY_SHAPES.get(resourceType);
   if (row !== undefined) {
     try {
       const shape = (JSON.parse(row) as Record<string, unknown>)['Tags'];
