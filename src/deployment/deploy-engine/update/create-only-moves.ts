@@ -163,6 +163,26 @@ export async function isUnreadableInPlaceCeiling(
 }
 
 /**
+ * A whole create-only property that no update can write and no readback can confirm, where only a
+ * hidden value may have moved. The provider must see it as unchanged, or it refuses the update.
+ */
+export async function holdsHiddenCreateOnly(
+  inputs: ResolvedCreateOnlyInputs,
+  key: string,
+  alreadyWarned: boolean
+): Promise<boolean> {
+  const { engine, resourceType } = inputs;
+  if (rulesOf(engine).isClassified(resourceType, key)) return false;
+  const paths = await getCreateOnlyPropertyPaths(resourceType);
+  if (!paths.some((path) => path.length === 1 && path[0] === key)) return false;
+  const writeOnly = await tryGetTopLevelWriteOnlyProperties(resourceType);
+  if (writeOnly?.has(key) !== true) return false;
+  if ((await verdictOf(inputs, key)).verdict === 'replace') return false;
+  if (!alreadyWarned) warnUncomparable(inputs, [key]);
+  return true;
+}
+
+/**
  * Compare only the type's nested create-only paths, never the whole property: a moved mutable
  * sibling must keep the in-place update.
  */

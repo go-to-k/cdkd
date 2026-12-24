@@ -420,6 +420,39 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
       expect(callsFor(provider.create, 'Location')).toHaveLength(0);
     });
 
+    it('tells the provider a hidden create-only value is unchanged, or it refuses the update', async () => {
+      const state = recorded('***');
+      state.resources['Location']!.properties = {
+        ...state.resources['Location']!.properties,
+        Tags: [{ Key: 'k', Value: 'a' }],
+      };
+      stateBackend.getState.mockResolvedValue({ state, etag: 'e' });
+      upReports('made-up-hidden');
+      const template = desired({ Ref: 'Hidden' });
+      template.Resources['Location']!.Properties!['Tags'] = [{ Key: 'k', Value: 'b' }];
+
+      await makeEngine().deploy(STACK, template);
+
+      const [, , , sent, previous] = callsFor(provider.update, 'Location')[0] as unknown[] as [
+        string,
+        string,
+        string,
+        Record<string, unknown>,
+        Record<string, unknown>,
+      ];
+      expect(sent['S3BucketArn']).toBe(previous['S3BucketArn']);
+      expect(sent['Tags']).not.toEqual(previous['Tags']);
+    });
+
+    it('sends nothing when only a hidden create-only value was re-checked', async () => {
+      stateBackend.getState.mockResolvedValue({ state: recorded('***'), etag: 'e' });
+      upReports('made-up-hidden');
+
+      await makeEngine().deploy(STACK, desired({ Ref: 'Hidden' }));
+
+      expect(callsFor(provider.update, 'Location')).toHaveLength(0);
+    });
+
     describe('beside a NoEcho parameter in the same create-only property', () => {
       const run = async (reported: string): Promise<void> => {
         const state = recorded('1-a');

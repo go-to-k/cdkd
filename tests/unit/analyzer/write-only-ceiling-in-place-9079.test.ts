@@ -55,6 +55,10 @@ const place = (path: readonly string[], leaf: unknown): Record<string, unknown> 
 const resolver =
   (state: StackState, conditions: Record<string, boolean> = {}) =>
   async (value: unknown): Promise<unknown> => {
+    const used = (v: unknown): unknown => {
+      const arms = (v as Record<string, [string, unknown, unknown]>)['Fn::If'];
+      return arms ? (conditions[arms[0]] ? arms[1] : arms[2]) : v;
+    };
     const walk = (v: unknown): unknown => {
       if (v === null || typeof v !== 'object') return v;
       if (Array.isArray(v)) return v.map(walk);
@@ -65,7 +69,12 @@ const resolver =
       const fnIf = obj['Fn::If'] as [string, unknown, unknown] | undefined;
       if (fnIf) return walk(conditions[fnIf[0]] ? fnIf[1] : fnIf[2]);
       const select = obj['Fn::Select'] as [number | string, unknown[]] | undefined;
-      if (select) return walk(select[1][Number(select[0])]);
+      if (select) {
+        const items = select[1].filter((v) => (used(v) as { Ref?: string }).Ref !== 'AWS::NoValue');
+        return walk(items[typeof select[0] === 'object' ? 0 : Number(select[0])]);
+      }
+      const sub = obj['Fn::Sub'] as [string, Record<string, unknown>] | undefined;
+      if (sub) return sub[0].replace(/\$\{(\w+)\}/g, (_m, name: string) => String(walk(sub[1][name])));
       const join = obj['Fn::Join'] as [string, unknown[]] | undefined;
       if (join) return join[1].map(walk).join(join[0]);
       return Object.fromEntries(Object.entries(obj).map(([k, item]) => [k, walk(item)]));
@@ -441,6 +450,42 @@ describe('a write-only create-only reader of an attribute that moves in place (g
         },
       ],
       [
+        'a selected item after one that has no value',
+        {
+          recorded: { LaunchTemplateName: 'n', Version: '1' },
+          desired: { LaunchTemplateName: 'n', Version: { 'Fn::Select': [0, [{ 'Fn::If': ['Use', { Ref: 'AWS::NoValue' }, '9'] }, getAtt('P', 'Value')]] } },
+          holder: 'h',
+          expected: true,
+        },
+      ],
+      [
+        'an item a public parameter selects beside a hidden one',
+        {
+          recorded: { LaunchTemplateName: 'n', Version: '1' },
+          desired: { LaunchTemplateName: 'n', Version: { 'Fn::Select': [{ Ref: 'Index' }, [getAtt('P', 'Value'), getAtt('Holder', 'Value')]] } },
+          holder: 'h',
+          expected: true,
+        },
+      ],
+      [
+        'a Sub with a hidden variable its text never names',
+        {
+          recorded: { LaunchTemplateName: 'n', Version: '1' },
+          desired: { LaunchTemplateName: 'n', Version: { 'Fn::Sub': ['${X}', { X: getAtt('P', 'Value'), Y: getAtt('Holder', 'Value') }] } },
+          holder: 'h',
+          expected: true,
+        },
+      ],
+      [
+        'a Sub whose text names a hidden variable',
+        {
+          recorded: { LaunchTemplateName: 'n', Version: '1h' },
+          desired: { LaunchTemplateName: 'n', Version: { 'Fn::Sub': ['${X}${Y}', { X: getAtt('P', 'Value'), Y: getAtt('Holder', 'Value') }] } },
+          holder: 'h',
+          expected: false,
+        },
+      ],
+      [
         'an unchanged Ref beside a hidden leaf that reads the mover',
         {
           recorded: { LaunchTemplateName: 'p', Version: '***1' },
@@ -479,7 +524,7 @@ describe('a write-only create-only reader of an attribute that moves in place (g
           Holder: { Type: PARAMETER, Properties: { Value: holder ? { Ref: 'Hidden' } : 'h' } },
           R: { Type: 'AWS::EC2::Instance', Properties: { LaunchTemplate: desired } },
         } as Resources,
-        { Hidden: { Type: 'String', NoEcho: true } },
+        { Hidden: { Type: 'String', NoEcho: true }, Index: { Type: 'String', Default: '0' } },
         undefined,
         { Use: true }
       );

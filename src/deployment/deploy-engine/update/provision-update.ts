@@ -48,6 +48,7 @@ import { lateReplacementApproval } from './late-approval.js';
 import {
   emptiedKeys,
   filledInByDeploy,
+  holdsHiddenCreateOnly,
   isUnreadableInPlaceCeiling,
   nestedCeilingMoved,
   raiseResolvedCreateOnlyReplacements,
@@ -381,6 +382,18 @@ export async function provisionUpdate(
       lowered.push({ ...pc, requiresReplacement: false });
     }
     change.propertyChanges = lowered;
+  }
+  if (!typeChanged && !forced) {
+    for (const pc of change.propertyChanges ?? []) {
+      if (
+        !pc.requiresReplacement &&
+        !noEchoHeldPaths.has(pc.path) &&
+        otherFreshAt(pc.path).length > 0 &&
+        (await holdsHiddenCreateOnly(createOnlyInputs, pc.path, ceilingKeys.has(pc.path)))
+      ) {
+        noEchoHeldPaths.add(pc.path);
+      }
+    }
   }
 
   const parameterSettledPaths = new Set<string>();
