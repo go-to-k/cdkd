@@ -13,6 +13,7 @@ import type {
   ResourceImportInput,
   ResourceImportResult,
   ResourceIdentityVerdict,
+  ReadCurrentStateContext,
   ResourceNotFound,
   UpdateContext,
 } from '../../types/resource.js';
@@ -74,6 +75,7 @@ import {
 } from './rds/drift.js';
 import {
   readUnsettled,
+  ownUpdateInTransition,
   readCurrentState,
   isSameResource,
   resourceIdentity,
@@ -802,9 +804,18 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
   readCurrentState(
     physicalId: string,
     _logicalId: string,
-    resourceType: string
+    resourceType: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, resourceType);
+    return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties, context);
+  }
+  ownUpdateInTransition(
+    physicalId: string,
+    resourceType: string,
+    names: ReadonlySet<string>
+  ): Promise<ReadonlySet<string>> {
+    return ownUpdateInTransition.call(this, physicalId, resourceType, names);
   }
   isSameResource(
     journaledPhysicalId: string,
@@ -831,14 +842,18 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
     return readDbResourceIdIfExists.call(this, resourceType, identifier);
   }
   readCurrentStateDBInstance(
-    physicalId: string
+    physicalId: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentStateDBInstance.call(this, physicalId);
+    return readCurrentStateDBInstance.call(this, physicalId, properties, context);
   }
   readCurrentStateDBCluster(
-    physicalId: string
+    physicalId: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentStateDBCluster.call(this, physicalId);
+    return readCurrentStateDBCluster.call(this, physicalId, properties, context);
   }
   readCurrentStateDBSubnetGroup(
     physicalId: string

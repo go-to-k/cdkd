@@ -11,9 +11,21 @@ export const INSTANCE_MODIFY_RETRY_WAIT_MS = 30 * 60_000;
 
 const DEADLINE_MARGIN_MS = 30_000;
 
+/** The status can read `available` while RDS still refuses this. */
+const PASSWORD_BEING_MODIFIED = /master user password is being modified/i;
+
+function isPasswordBeingModifiedRefusal(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === 'InvalidDBInstanceStateFault' || error.name === 'InvalidDBClusterStateFault') &&
+    PASSWORD_BEING_MODIFIED.test(error.message)
+  );
+}
+
 /** Match the raw SDK error's wording: the same fault class carries refusals that no wait ends. */
 export function isModifyNotAvailableRefusal(error: unknown): boolean {
   return (
+    isPasswordBeingModifiedRefusal(error) ||
     isFinalSnapshotNotAvailableRefusal(error, 'InvalidDBInstanceStateFault') ||
     isFinalSnapshotNotAvailableRefusal(error, 'InvalidDBClusterStateFault') ||
     (error instanceof Error &&
@@ -82,6 +94,12 @@ export async function modifyDbInstanceWhenAvailable(
           if (opts.isRefusal !== undefined) {
             throw new Error(
               `AWS kept refusing the ${action} as the ${noun} being busy, and cdkd stopped retrying after ${String(refusals)} ${refusals === 1 ? 'refusal' : 'refusals'}; it last read status '${lastStatus ?? 'unknown'}'. Re-run the ${command} once the ${noun} has settled${deadlineBound ? ', or with a longer --resource-timeout' : ''}`,
+              { cause: error }
+            );
+          }
+          if (isPasswordBeingModifiedRefusal(error)) {
+            throw new Error(
+              `AWS refused the ${action} because it is still applying an earlier change of the master user password; re-run the ${command} once the ${noun} has settled${deadlineBound ? ', or with a longer --resource-timeout' : ''}`,
               { cause: error }
             );
           }

@@ -184,10 +184,9 @@ describe.each([
       const attempted = { ...record.properties, [parent.key]: [added] };
       const stillThere = { ...attempted, [parent.key]: [added, parent.theirs] };
       const next = await rollBack(parent, record, attempted, stillThere);
-      // The other record's rule may be on any port, so the group's added one is left out too.
-      expect(next.observedProperties![parent.key]).toEqual([]);
-      // No template, snapshot or sibling accounts for the role's two, so there is nothing to ask.
-      expect(listStacks).toHaveBeenCalledTimes(parent === GROUP ? 1 : 0);
+      // What the rollback sent, not the list AWS still shows (#9094).
+      expect(next.observedProperties![parent.key]).toEqual([parent.own]);
+      expect(listStacks).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
     }

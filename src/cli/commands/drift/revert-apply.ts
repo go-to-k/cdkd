@@ -77,7 +77,8 @@ import {
   offFeatureWithheld,
   revertBagWithoutOffFeatureSettings,
 } from './revert-off-feature-settings.js';
-import { unappliedMarkKeys, withUnappliedMarksKept } from './revert-unapplied-mark.js';
+import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
+import { withUnappliedMarksKept } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
   stackResourceTypes,

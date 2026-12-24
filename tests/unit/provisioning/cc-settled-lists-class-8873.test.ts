@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { withUnsettledRecordChanges } from '../../../src/cli/commands/drift/unsettled-changes.js';
-import { unappliedMarkKeys } from '../../../src/cli/commands/drift/revert-unapplied-mark.js';
+import { unappliedMarkKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
 import { confirmLateApplyRevert } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import {
   isDefaultedAttributeList,

@@ -196,6 +196,16 @@ export interface ResourceProvider {
   ): Promise<ReadonlySet<string>>;
 
   /**
+   * `unsettledInTransition` for the read right after the engine's own update only, where a moving
+   * key must not make the next update of the resource refuse.
+   */
+  ownUpdateInTransition?(
+    physicalId: string,
+    resourceType: string,
+    names: ReadonlySet<string>
+  ): Promise<ReadonlySet<string>>;
+
+  /**
    * 'different' deletes the journaled resource: answer it only on AWS evidence (not differing id
    * strings); any doubt is 'unknown'.
    */

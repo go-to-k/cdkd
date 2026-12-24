@@ -172,7 +172,8 @@
    snapshot held the previous record's value, and the read still shows that
    snapshot and not d (observed-capture.ts#drainObservedCaptures; observed-capture-unapplied.ts#unappliedSentKeys,
    #markUnappliedSentKeys).  A P the provider reports in transition is left unnamed
-   (`hide`, observed-capture-unapplied.ts#notInTransition).  A dropped write is modelled
+   (`hide`, observed-capture-unapplied.ts#movingKeys), and either way the snapshot takes d
+   (#9094, #holdSentValues).  A dropped write is modelled
    on the success path only: a failure saves no snapshot, so drift compares
    live against the record itself.  DR.cfg (an SDK route, no lag) holds
    RecordTruthful; DR-prefix.cfg (DrainMark FALSE) violates it: the update
@@ -288,11 +289,14 @@ Readd(t, r) == ConfirmReadd /\ t # Removed /\ r.val = Removed /\ r.obs # Removed
 \* An added P (r.val = Removed: the previous record omits it) skips the
 \* calibration step r.obs = r.val; its previous snapshot holds AWS's value.
 Drain(r, f, hide) ==
-  IF DrainMark /\ ~hide
+  IF DrainMark
      /\ f.val # Removed /\ f.val # r.val
      /\ (IF r.val = Removed THEN DrainAdd ELSE r.obs = r.val)
      /\ f.obs = r.obs /\ f.obs # f.val
-  THEN [f EXCEPT !.uns = TRUE] ELSE f
+  THEN [f EXCEPT !.uns = @ \/ ~hide, !.obs = f.val]
+  \* #9094: a P still marked keeps the sent value as its snapshot too, but not on
+  \* the Cloud Control route (Detect), whose record keeps the replaced value.
+  ELSE IF DrainMark /\ ~Detect /\ f.uns /\ f.val # Removed THEN [f EXCEPT !.obs = f.val] ELSE f
 
 \* A dropped write (Drops) only on a deploy that succeeds, never a removal (the
 \* drain leaves a removal out, as CloudFormation keeps several removed values);

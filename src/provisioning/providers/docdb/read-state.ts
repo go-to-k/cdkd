@@ -1,6 +1,6 @@
 import type { DocDBProvider } from '../docdb-provider.js';
 import { isUsableAttemptedName } from '../../../state/unsettled-properties.js';
-import type { ResourceNotFound } from '../../../types/resource.js';
+import type { ReadCurrentStateContext, ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import {
   attachDocDBTags,
@@ -11,6 +11,7 @@ import {
 } from '../docdb-shared.js';
 import { isProceedDbStatus } from '../deletion-protection-compensation.js';
 import { DOCDB_DEFAULT_STORAGE_TYPE } from './shared.js';
+import { dropsManagedPassword, overlayOwnPendingValues } from '../db-transition.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 import {
   canonicalizeDocDBClusterPair,
@@ -144,13 +145,14 @@ export async function readCurrentState(
   physicalId: string,
   _logicalId: string,
   resourceType: string,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   switch (resourceType) {
     case 'AWS::DocDB::DBInstance':
-      return this.readCurrentStateDBInstance(physicalId);
+      return this.readCurrentStateDBInstance(physicalId, properties, context);
     case 'AWS::DocDB::DBCluster':
-      return this.readCurrentStateDBCluster(physicalId, properties);
+      return this.readCurrentStateDBCluster(physicalId, properties, context);
     default:
       return undefined;
   }
@@ -197,7 +199,9 @@ export function getDriftReadbackKeys(this: DocDBProvider, resourceType: string):
 
 export async function readCurrentStateDBInstance(
   this: DocDBProvider,
-  physicalId: string
+  physicalId: string,
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let inst;
   try {
@@ -231,13 +235,15 @@ export async function readCurrentStateDBInstance(
   result['EnablePerformanceInsights'] = inst.PerformanceInsightsEnabled ?? false;
   if (inst.DBInstanceArn)
     await attachDocDBTags(this.getClient(), this.logger, result, inst.DBInstanceArn);
+  overlayOwnPendingValues(result, inst.PendingModifiedValues, properties, context);
   return result;
 }
 
 export async function readCurrentStateDBCluster(
   this: DocDBProvider,
   physicalId: string,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let cluster;
   try {
@@ -283,7 +289,10 @@ export async function readCurrentStateDBCluster(
   // Absent on the wire means the default for CopyTagsToSnapshot, ManageMasterUserPassword and
   // StorageType.
   result['CopyTagsToSnapshot'] = cluster.CopyTagsToSnapshot ?? false;
-  result['ManageMasterUserPassword'] = cluster.MasterUserSecret !== undefined;
+  const managedSecret = dropsManagedPassword(properties, context)
+    ? undefined
+    : cluster.MasterUserSecret;
+  result['ManageMasterUserPassword'] = managedSecret !== undefined;
   result['StorageType'] = cluster.StorageType ?? DOCDB_DEFAULT_STORAGE_TYPE;
   result['EnableCloudwatchLogsExports'] = cluster.EnabledCloudwatchLogsExports ?? [];
   if (cluster.NetworkType !== undefined) result['NetworkType'] = cluster.NetworkType;
@@ -294,8 +303,8 @@ export async function readCurrentStateDBCluster(
   if (cluster.AvailabilityZones !== undefined && cluster.AvailabilityZones.length > 0) {
     result['AvailabilityZones'] = [...cluster.AvailabilityZones];
   }
-  if (cluster.MasterUserSecret?.KmsKeyId !== undefined) {
-    result['MasterUserSecretKmsKeyId'] = cluster.MasterUserSecret.KmsKeyId;
+  if (managedSecret?.KmsKeyId !== undefined) {
+    result['MasterUserSecretKmsKeyId'] = managedSecret.KmsKeyId;
   }
   if (
     cluster.DBClusterArn &&

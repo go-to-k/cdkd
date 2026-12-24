@@ -1,6 +1,6 @@
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { pasteableCommand } from '../../../utils/pasteable-command.js';
+import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import { PartialFailureError } from '../../../utils/error-handler.js';
 import { REVERT_RECREATE_REMEDY } from '../../../provisioning/revert-no-replace.js';
 import type { RevertTally } from './revert.js';
@@ -50,7 +50,8 @@ export function finishRevertRun(
       ? `${totalNotApplied} reverted resource(s) were not applied by AWS: the update was accepted, ` +
         `but a re-read still shows the drift on the paths named above. Re-running --revert sends ` +
         `the same update; this is usually a cdkd provider sending a value the service ignores, ` +
-        `so please report it.`
+        `so please report it unless the deploy already warned about it. ` +
+        `${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} keeps what AWS holds.`
       : '';
   const withheldSentence =
     totalWithheld > 0

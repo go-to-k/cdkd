@@ -25,6 +25,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       '`--migrate-from-cloudformation` child walk). The read passes ' +
       '`baselineHoldingExpected` (go-to-k/cdkd#8654 / #8661) before the redaction at the site.',
   },
+  'src/deployment/deploy-engine/observed-capture-unapplied.ts': {
+    sites: 2,
+    why:
+      '`holdSentValues` (go-to-k/cdkd#9094) — the sent value at a key AWS has yet to apply — and ' +
+      '`markUnappliedSentKeys`, which takes removed tags out of the bag. Both run only from `drainObservedCaptures`; see UNREDACTED_AT_SITE below.',
+  },
   'src/deployment/deploy-engine/observed-capture-expected.ts': {
     sites: 1,
     why:
@@ -246,6 +252,9 @@ const UNREDACTED_AT_SITE: Readonly<Record<string, string>> = {
   'src/deployment/deploy-engine/observed-capture-expected.ts':
     'Called only from `drainObservedCaptures`, so the same engine persist choke point ' +
     'redacts it.',
+  'src/deployment/deploy-engine/observed-capture-unapplied.ts':
+    'Called only from `drainObservedCaptures` too, so the same choke point redacts it: the seeded ' +
+    'value is the one at the same key of `properties`.',
 };
 
 function walkTsFiles(dir: string, out: string[] = []): string[] {
@@ -302,8 +311,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(40);
-    expect(Object.keys(EXPECTED)).toHaveLength(28);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(42);
+    expect(Object.keys(EXPECTED)).toHaveLength(29);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {
@@ -325,13 +334,14 @@ describe('observedProperties write population (issue #2828)', () => {
       ).toBe(true);
     }
 
-    expect(assignments.length).toBe(5);
+    expect(assignments.length).toBe(7);
   });
 
   it('the allow-list stays at exactly its entries, and names files that still exist', () => {
     expect(Object.keys(UNREDACTED_AT_SITE)).toEqual([
       'src/deployment/deploy-engine/observed-capture.ts',
       'src/deployment/deploy-engine/observed-capture-expected.ts',
+      'src/deployment/deploy-engine/observed-capture-unapplied.ts',
     ]);
     const callers = readFileSync(
       join(REPO_ROOT, 'src/deployment/deploy-engine/observed-capture.ts'),
