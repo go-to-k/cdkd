@@ -485,9 +485,11 @@ because the encoding decodes straight back to the secret. The same commands
 refuse it in the same places.
 
 No custom resource is involved, so forcing one to run changes nothing. A
-deploy that changes the resource sends the encoding again. If another resource
-needs the value, have that resource build it from the secret's own reference,
-so that it does not read the encoded copy from the first resource.
+deploy that changes the resource sends the encoding again. Another resource
+can read the encoded copy through an attribute that repeats the property, as
+[A secret read through another resource's attribute](#a-secret-read-through-another-resource-s-attribute)
+describes. Through any other attribute the read is refused, so build the value
+from the secret's own reference there.
 
 ### Two secret values that overlap in one value
 

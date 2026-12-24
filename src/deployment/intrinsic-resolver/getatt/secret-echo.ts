@@ -275,7 +275,9 @@ export async function evaluateRecordedSecretEcho(
   try {
     value = await withDetachedConsumption(() => resolver.resolveValue(source.value, ownContext));
   } catch (error) {
-    resolver.logger.debug(
+    // A deploy goes on to refuse the mask, and this is the cause it cannot name.
+    const report = hidden && context.bestEffort !== true ? 'warn' : 'debug';
+    resolver.logger[report](
       safeMsg`Could not evaluate the property ${displayMasked(resolver, logicalId, context)}.${displayMasked(resolver, attributeName, context)} repeats: ${displayMasked(resolver, describeAwsFailure(error).detail, ownContext)}`
     );
     return undefined;
