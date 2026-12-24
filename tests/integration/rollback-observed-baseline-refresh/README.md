@@ -15,7 +15,9 @@ outside cdkd to a role after a successful deploy of another of its properties;
 and for [#8986](https://github.com/go-to-k/cdkd/issues/8986): so do changes made
 outside cdkd before a failed `--no-rollback` deploy, after the next successful one;
 and for [#9001](https://github.com/go-to-k/cdkd/issues/9001): so do they when the
-deploy's process was killed and left no rollback journal.
+deploy's process was killed and left no rollback journal; and for
+[#9184](https://github.com/go-to-k/cdkd/issues/9184): on a function with a `NoEcho`
+value, an accepted outside value the rollback reset is gone from the baseline.
 
 ## Fixture
 

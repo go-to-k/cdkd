@@ -288,6 +288,7 @@ gates:
       - "src/deployment/mirrored-members.ts"
       - "src/deployment/outside-members.ts"
       - "src/deployment/rollback-executor/replay-revert-unapplied.ts"
+      - "src/deployment/rollback-executor/replay-masked-baseline.ts"
       - "src/cli/commands/import/observed-capture.ts"
       - "src/deployment/deploy-engine/dependencies.ts"
       - "src/deployment/deploy-engine/deploy-flow.ts"

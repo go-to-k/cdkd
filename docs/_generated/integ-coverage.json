@@ -11324,6 +11324,7 @@
         "rollback-deferred-old-gone",
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
+        "rollback-observed-baseline-refresh",
         "rollback-regenerated-secret",
         "s3-asset-deploy",
         "s3-event-notification",
@@ -11857,6 +11858,9 @@
         ],
         "rollback-inplace-revert-order": [
           "l2"
+        ],
+        "rollback-observed-baseline-refresh": [
+          "l1"
         ],
         "rollback-regenerated-secret": [
           "l2"

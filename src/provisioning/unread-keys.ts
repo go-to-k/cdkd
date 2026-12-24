@@ -134,6 +134,20 @@ export function settleUnreadKeysAtCapture(
   if (left.length > 0) record.unreadKeysAtCapture = left;
 }
 
+/** The top-level key a note is about: `Key`, `Key[Member=value]` or `Key (detail)`. */
+export function unreadKeyOf(name: string): string {
+  return elementNoteOf(name)?.key ?? name.split(' (')[0]!;
+}
+
+/** After `keys` of the baseline took the value of a read that answered them whole. */
+export function unlistReadKeys(record: ResourceState, keys: readonly string[]): void {
+  const listed = record.unreadKeysAtCapture;
+  if (!Array.isArray(listed)) return;
+  const left = listed.filter((name) => !keys.includes(unreadKeyOf(name)));
+  if (left.length === 0) delete record.unreadKeysAtCapture;
+  else record.unreadKeysAtCapture = left;
+}
+
 const TAGS_ONCE_RECORDED_EMPTY: ReadonlySet<string> = new Set([
   'AWS::Glue::Connection',
   'AWS::Glue::Crawler',
