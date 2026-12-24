@@ -263,14 +263,19 @@ describe('the consumer scan under the destroy lock re-derives its gate (#9169)',
   it('scans a record with no resources under its lock, over every shape and route', async () => {
     for (const [, before] of SHAPES) {
       for (const [, after] of SHAPES) {
-        for (const consumerAfterWrite of [false, true]) {
+        for (const [consumerBefore, consumerAfterWrite] of [
+          [false, false],
+          [false, true],
+          [true, true],
+        ]) {
+          if (consumerBefore && !mayPublishImportedExports(before)) continue;
           if (consumerAfterWrite && !mayPublishImportedExports(after)) continue;
           for (const stateDestroy of [false, true]) {
-            const label = JSON.stringify({ before, after, consumerAfterWrite, stateDestroy });
+            const label = JSON.stringify({ before, after, consumerBefore, consumerAfterWrite, stateDestroy });
             const { thrown, w } = await destroy(
               producer(before, { resources: {} }),
               producer(after, { resources: {} }),
-              { consumerBefore: false, consumerAfterWrite },
+              { consumerBefore, consumerAfterWrite },
               { prompt: false, stateDestroy, removeProtection: false }
             );
             if (consumerAfterWrite) expect(thrown, label).toBeInstanceOf(StackHasActiveImportsError);
