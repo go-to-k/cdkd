@@ -557,6 +557,36 @@ assert_named "D2 next replacement" Table 3 table
 assert_eq "D2: Table records generation 3 (past the imported one)" "$(generation_of Table)" "3"
 assert_table_gone "D2" "${TABLE_GEN2}"
 
+echo "==> Phase D3: a killed plain create of a non-adopting type: the cause is named, then warned of"
+KILLED_TABLE="$(expected_name "${STATE_FILE}" "${STACK}" KilledTable 0 table)" || fail "D3: name"
+LEFT_TABLES+=("${KILLED_TABLE}")
+export GNL_KILLED=1
+deploy_and_kill_when "D3" aws dynamodb describe-table --region "${REGION}" --table-name "${KILLED_TABLE}"
+fetch_state "D3 after the kill"
+assert_eq "D3: the killed run recorded no KilledTable (premise)" \
+  "$(state_field '.resources | has("KilledTable")')" "false"
+LEDGER_FILE="$(mktemp)"
+aws s3 cp "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/create-tokens.json" "${LEDGER_FILE}" >/dev/null
+assert_eq "D3: the ledger names the killed create by its name" \
+  "$(jq -r '.sent.KilledTable | "\(.base) \(.token)"' "${LEDGER_FILE}")" \
+  "create-by-name:AWS::DynamoDB::Table ${KILLED_TABLE}"
+rm -f "${LEDGER_FILE}"
+release_lock
+aws dynamodb wait table-exists --region "${REGION}" --table-name "${KILLED_TABLE}"
+deploy_local fail "D3 re-run"
+assert_log_has "D3" "an earlier deploy of this stack was about to send this create under that name" "is one cdkd DERIVED from"
+assert_log_has "D3" "Adopt with: cdkd import" "an earlier deploy of this stack sent this create"
+export GNL_KILLED=0
+deploy_local ok "D3 deploy without KilledTable"
+assert_log_has "D3" "no record of this stack holds that name" "was about to create it"
+assert_log_has "D3" "create it under the name ${KILLED_TABLE} and did not finish" "no record of this stack holds that name"
+LEDGER_FILE="$(mktemp)"
+aws s3 cp "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/create-tokens.json" "${LEDGER_FILE}" >/dev/null
+assert_eq "D3: the warned-of intent was dropped" "$(jq -r '.sent | has("KilledTable")' "${LEDGER_FILE}")" "false"
+rm -f "${LEDGER_FILE}"
+aws dynamodb delete-table --region "${REGION}" --table-name "${KILLED_TABLE}" >/dev/null
+assert_table_gone "D3" "${KILLED_TABLE}"
+
 echo "==> Phase E1: --no-rollback, then cdkd rollback (no --revert-failed), then retry"
 ROLE_GEN1="$(physical Role)"
 ROLE_GEN2="$(expected_name "${STATE_FILE}" "${STACK}" Role 2 role)" || fail "E1: name"

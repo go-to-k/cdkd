@@ -481,6 +481,11 @@ gates:
       - "src/deployment/replacement-name-holder/rewritten.ts"
       - "src/deployment/replacement-name-holder/holder-probe.ts"
       - "src/deployment/replacement-name-holder/holder.ts"
+      # create-intent/CdkdCreateIntent.tla (#9139).
+      - "src/deployment/generated-name-guard.ts"
+      - "src/deployment/deploy-engine/unrecorded-creates.ts"
+      - "src/cli/commands/destroy-runner/ledger-only-creates.ts"
+      - "src/deployment/deploy-engine/name-collision.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
       # lattice-target-drain/CdkdLatticeDrain.tla (#9083).

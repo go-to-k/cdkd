@@ -148,6 +148,13 @@ when it was first sent, written BEFORE the create is sent. It holds no secret.
   fresh ledger instead of resuming, so it does not take over resources that
   deployment kept. A first deploy interrupted before its first state save
   still resumes.
+- A create of a type whose create refuses a taken name, under a name cdkd
+  derives, writes a `create-by-name:<type>` entry with that name before it is
+  sent. The entry never replaces another for the logical id and licenses
+  nothing. It survives a re-run whose create did not return. A later collision
+  names it as the cause. A successful deploy or a destroy that no record of it
+  survives warns of it by name, then drops it. A ledger that cannot be written
+  only warns for these creates.
 - A ledger cdkd cannot read or write (including one written by a newer cdkd)
   refuses each EFS, FSx and origin access identity create in that deploy,
   naming the stack and the logical id, and is never overwritten: a create sent

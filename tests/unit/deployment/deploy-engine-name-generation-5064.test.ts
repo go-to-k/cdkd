@@ -164,6 +164,9 @@ describe('DeployEngine and per-resource name generations (go-to-k/cdkd#5064 phas
       saveState: vi.fn().mockResolvedValue('"etag-new"'),
       stackInstanceIdForFirstWrite: vi.fn().mockResolvedValue(ID),
       appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
+      // go-to-k/cdkd#9139: a name-refusing create records an intent in the stack's ledger.
+      loadCreateTokenLedger: vi.fn(async () => null),
+      saveCreateTokenLedger: vi.fn(async () => undefined),
     };
   });
 
