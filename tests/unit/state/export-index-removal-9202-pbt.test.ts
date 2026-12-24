@@ -168,6 +168,28 @@ describe('removing a record leaves no exports-index entry an import would trust 
     expect(scannedDuringRemoval).toBeGreaterThan(50);
   }, 60_000);
 
+  it('an import that read the record before its delete does not write the entry back after it', async () => {
+    const w = world(false);
+    let removed!: () => void;
+    const removal = new Promise<void>((resolve) => (removed = resolve));
+    let held!: () => void;
+    const holding = new Promise<void>((resolve) => (held = resolve));
+    const consumer = w.open('c0', async (command) => {
+      if (command instanceof PutObjectCommand && command.input.Key === INDEX) {
+        held();
+        await removal;
+      }
+    });
+    const settled = vi.spyOn(consumer.index, 'patchEntry');
+    const value = importOnce(consumer);
+    await holding;
+    await remove(w.open('remover'));
+    removed();
+    expect(await value).toBe('old');
+    await settled.mock.results[0]!.value;
+    expect(w.entries()).toEqual(KEPT);
+  });
+
   it('after a kill at any write, a missing record never leaves its entry behind', async () => {
     const whole = world(true);
     await remove(whole.open('remover'));
