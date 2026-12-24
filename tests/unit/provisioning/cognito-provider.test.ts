@@ -1,3 +1,4 @@
+import { deleteChangedNothing } from '../../../src/provisioning/delete-started.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 const mockSend = vi.fn();
@@ -36,7 +37,10 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
-import { ResourceNotFoundException } from '@aws-sdk/client-cognito-identity-provider';
+import {
+  InvalidParameterException,
+  ResourceNotFoundException,
+} from '@aws-sdk/client-cognito-identity-provider';
 import { CognitoUserPoolProvider } from '../../../src/provisioning/providers/cognito-provider.js';
 import {
   FORGED_CTRL,
@@ -571,6 +575,61 @@ describe('CognitoUserPoolProvider', () => {
       await expect(
         provider.delete('MyUserPool', 'us-east-1_abc123', 'AWS::Cognito::UserPool')
       ).rejects.toThrow('Failed to delete Cognito User Pool MyUserPool');
+    });
+
+    describe('a pool that still has a domain', () => {
+      const refusal = () =>
+        new InvalidParameterException({
+          $metadata: {},
+          message: 'User pool cannot be deleted. It has a domain configured that should be deleted first.',
+        });
+      const del = () =>
+        rejectionOf(provider.delete('MyUserPool', 'us-east-1_abc123', 'AWS::Cognito::UserPool'));
+
+      it.each([
+        [{ Domain: 'my-prefix' }, 'my-prefix'],
+        [{ CustomDomain: 'auth.example.com' }, 'auth.example.com'],
+        [{ Domain: 'my-prefix', CustomDomain: 'auth.example.com' }, 'my-prefix, auth.example.com'],
+      ])('names the domain and the way forward: %j', async (pool, shown) => {
+        mockSend.mockRejectedValueOnce(refusal()).mockResolvedValueOnce({ UserPool: pool });
+        const error = await del();
+        const { message } = error;
+        expect(message).toContain(`still has the domain ${shown}, and`);
+        expect(message).toContain('take the domain out of the app and deploy, replace the pool');
+        expect(deleteChangedNothing(error)).toBe(true);
+      });
+
+      it('masks a domain resolved from a secret', async () => {
+        mockSend
+          .mockRejectedValueOnce(refusal())
+          .mockResolvedValueOnce({ UserPool: { Domain: 'hidden-prefix' } });
+        const { message } = await rejectionOf(
+          provider.delete('MyUserPool', 'us-east-1_abc123', 'AWS::Cognito::UserPool', undefined, {
+            maskSecrets: (text: string) => text.replaceAll('hidden-prefix', '***'),
+          })
+        );
+        expect(message).toContain('***');
+        expect(message).not.toContain('hidden-prefix');
+      });
+
+      it.each([
+        ['the pool has none', () => mockSend.mockResolvedValueOnce({ UserPool: {} })],
+        ['the read fails', () => mockSend.mockRejectedValueOnce(new Error('denied'))],
+      ])('says nothing about a domain when %s', async (_label, answer) => {
+        mockSend.mockRejectedValueOnce(refusal());
+        answer();
+        const error = await del();
+        const { message } = error;
+        expect(deleteChangedNothing(error)).toBe(false);
+        expect(message).toContain('Failed to delete Cognito User Pool MyUserPool');
+        expect(message).not.toContain('domain ');
+      });
+
+      it('reads nothing more on another failure', async () => {
+        mockSend.mockRejectedValueOnce(new Error('Access Denied'));
+        await del();
+        expect(mockSend).toHaveBeenCalledTimes(1);
+      });
     });
   });
 

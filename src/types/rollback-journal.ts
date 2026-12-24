@@ -96,6 +96,9 @@ export interface JournalOpIdentitySource {
   previousState?: { physicalId?: unknown; resourceType?: unknown } | undefined;
 }
 
+/** Whether the failed replacement had sent the old resource's delete. */
+export type ReplacementAttempt = 'old-untouched' | 'old-delete-sent';
+
 export function journalOpPhysicalId(op: JournalOpIdentitySource): string | undefined {
   if (op.physicalId !== undefined) return op.physicalId;
   const prev = op.previousState?.physicalId;
@@ -245,6 +248,10 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
     typeof o['oldDeletedBeforeCreate'] !== 'boolean'
   ) {
     fail('oldDeletedBeforeCreate', o['oldDeletedBeforeCreate'], 'a boolean when present');
+  }
+  const attempt = o['replacementAttempt'];
+  if (attempt !== undefined && attempt !== 'old-untouched' && attempt !== 'old-delete-sent') {
+    fail('replacementAttempt', attempt, "'old-untouched' or 'old-delete-sent' when present");
   }
   if (
     o['oldResourceMaySurvive'] !== undefined &&
