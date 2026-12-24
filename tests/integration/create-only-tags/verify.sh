@@ -91,10 +91,11 @@ deploy() { # usage: deploy <label> <stack tags JSON> <declared tag value> <descr
   fi
   ! grep -q 'Stack tags were not applied' "${LOG}" || fail "$1: cdkd left the stack tags off"
 }
-assert_drift() { # usage: assert_drift <label> <stack tags JSON> <declared tag value>
+assert_drift() { # usage: assert_drift <label> <stack tags JSON> <declared tag value> <description>
   local rc=0
-  cdkd "$2" "$3" second drift || rc=$?
-  [ "${rc}" -eq 2 ] || { cat "${LOG}" >&2; fail "$1: drift exited ${rc}, want 2"; }
+  cdkd "$2" "$3" "$4" drift || rc=$?
+  { [ "${rc}" -eq 1 ] && grep -q "drift detected on 2 resources" "${LOG}"; } \
+    || { cat "${LOG}" >&2; fail "$1: drift exited ${rc}, want 1 with 2 drifted resources"; }
 }
 read_state() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"; }
 physical_ids() {
@@ -125,6 +126,19 @@ deploy "Phase 1: create without any tag" '{}' '' first
 PHYSICAL="$(physical_ids)"
 assert_tags "phase 1" '{}'
 
+echo "==> Phase 1b: revert a tag added where the record holds none"
+ALARM_ARN="$(jq -er '.resources.AlarmGroup.attributes.Arn' "${WORK}/state.json")"
+INSTANCE_ARN="$(jq -er '.resources.Instance.physicalId' "${WORK}/state.json")"
+for id in AlarmGroup Instance; do
+  jq -e --arg id "${id}" '.resources[$id] | (.observedProperties | has("Tags") | not) and (.ccUnsetKeysAtCapture | index("Tags") != null)' \
+    "${WORK}/state.json" >/dev/null || { jq --arg id "${id}" '.resources[$id]' "${WORK}/state.json" >&2; fail "phase 1b: the record of ${id} holds tags"; }
+done
+aws medialive create-tags --resource-arn "${ALARM_ARN}" --tags stray=x --region "${REGION}"
+aws s3control tag-resource --account-id "${ACCOUNT}" --resource-arn "${INSTANCE_ARN}" --tags Key=stray,Value=x --region "${REGION}"
+assert_drift "phase 1b" '{}' '' first
+cdkd '{}' '' first drift --revert --yes || { tail -40 "${LOG}" >&2; fail "phase 1b: revert failed"; }
+assert_tags "phase 1b" '{}'
+
 deploy "Phase 2: add the first stack tag" '{"team":"a"}' '' first
 assert_tags "phase 2" '{"team":"a"}'
 
@@ -132,7 +146,7 @@ echo "==> Phase 3: diff a stack-tag change"
 cdkd '{"team":"b","cost":"1"}' '' second diff || { tail -40 "${LOG}" >&2; fail "phase 3: diff failed"; }
 for id in "${IDS[@]}"; do
   # The lines from this resource's own row to the next row.
-  awk -v id="${id}" '/^ *\[[~+-]\]/ { own = ($2 == id) } own && /Tags/ { found = 1 } END { exit !found }' \
+  awk -v id="${id}" '/^ *\[[~+-]\]/ { own = ($2 == id); next } own && /Tags/ { found = 1 } END { exit !found }' \
     <(perl -pe 's/\e\[[0-9;]*m//g' "${LOG}") || { cat "${LOG}" >&2; fail "phase 3: diff shows no tag change of ${id}"; }
 done
 ! grep -qE '(requires|require) replacement' "${LOG}" || { cat "${LOG}" >&2; fail "phase 3: diff plans a replacement"; }
@@ -148,11 +162,9 @@ deploy "Phase 5: declare a tag, and remove a stack tag" '{"team":"b"}' x second
 assert_tags "phase 5" '{"declared":"x","team":"b"}'
 
 echo "==> Phase 6: revert a tag changed outside cdkd"
-ALARM_ARN="$(jq -er '.resources.AlarmGroup.attributes.Arn' "${WORK}/state.json")"
-INSTANCE_ARN="$(jq -er '.resources.Instance.physicalId' "${WORK}/state.json")"
 aws medialive create-tags --resource-arn "${ALARM_ARN}" --tags team=outside --region "${REGION}"
 aws s3control tag-resource --account-id "${ACCOUNT}" --resource-arn "${INSTANCE_ARN}" --tags Key=team,Value=outside --region "${REGION}"
-assert_drift "phase 6" '{"team":"b"}' x
+assert_drift "phase 6" '{"team":"b"}' x second
 cdkd '{"team":"b"}' x second drift --revert --yes || { tail -40 "${LOG}" >&2; fail "phase 6: revert failed"; }
 assert_tags "phase 6" '{"declared":"x","team":"b"}'
 cdkd '{"team":"b"}' x second drift || { cat "${LOG}" >&2; fail "phase 6: drift left after the revert"; }
@@ -160,17 +172,10 @@ cdkd '{"team":"b"}' x second drift || { cat "${LOG}" >&2; fail "phase 6: drift l
 deploy "Phase 7: remove every tag" '{}' '' second
 assert_tags "phase 7" '{}'
 
-echo "==> Phase 8: revert a tag added where the record holds none"
-aws medialive create-tags --resource-arn "${ALARM_ARN}" --tags stray=x --region "${REGION}"
-aws s3control tag-resource --account-id "${ACCOUNT}" --resource-arn "${INSTANCE_ARN}" --tags Key=stray,Value=x --region "${REGION}"
-assert_drift "phase 8" '{}' ''
-cdkd '{}' '' second drift --revert --yes || { tail -40 "${LOG}" >&2; fail "phase 8: revert failed"; }
-assert_tags "phase 8" '{}'
+deploy "Phase 8: deploy the same template" '{}' '' second
+grep -qi 'no changes' "${LOG}" || { tail -20 "${LOG}" >&2; fail "phase 8: the deploy found changes"; }
 
-deploy "Phase 9: deploy the same template" '{}' '' second
-grep -qi 'no changes' "${LOG}" || { tail -20 "${LOG}" >&2; fail "phase 9: the deploy found changes"; }
-
-echo "==> Phase 10: destroy"
+echo "==> Phase 9: destroy"
 cdkd '{}' '' second destroy --force || { tail -60 "${LOG}" >&2; fail "destroy failed"; }
 assert_gone "state file still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"

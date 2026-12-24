@@ -397,6 +397,9 @@ describe('settleClearedSiblings (#8175)', () => {
     expect(
       isExplicitRefusal(Object.assign(new Error('x'), { name: 'GeneralServiceException' }))
     ).toBe(false);
+    expect(
+      isExplicitRefusal(Object.assign(new Error('x'), { name: 'NotUpdatableException' }))
+    ).toBe(true);
     expect(isExplicitRefusal(failed('Throttling'))).toBe(false);
     expect(isExplicitRefusal(failed('NotStabilized'))).toBe(false);
     expect(isExplicitRefusal(Object.assign(new Error('x'), { name: 'TimeoutError' }))).toBe(false);

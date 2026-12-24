@@ -15,6 +15,7 @@ import {
   withConfirmedLists,
 } from '../../../src/provisioning/cloud-control/settled-lists.js';
 import { IN_PLACE_TAG_TYPES } from '../../../src/provisioning/in-place-tag-types.js';
+import { serviceTagBaseline } from '../../../src/provisioning/cloud-control/rollback-tag-ownership.js';
 import { SEGMENT_TYPE } from '../../../src/provisioning/cloud-control/segment-tags.js';
 import { SERVICE_TAG_TYPES } from '../../../src/provisioning/cloud-control/service-tag-types.js';
 
@@ -334,6 +335,18 @@ describe('the types whose tags change through their service (go-to-k/cdkd#8873)'
     expect(await at([entry('a', 'b'), entry('other', 'o'), SYSTEM])).toBe(true);
     expect(await at([entry('a', 'old'), entry('other', 'o')])).toBe(false);
     expect(await at([entry('a', 'b'), entry('gone', 'x')])).toBe(false);
+  });
+
+  it.each([...SERVICE_TAG_TYPES.keys()])('%s: finds the tag a failed update added', (type) => {
+    const shaped = (names: string[]) =>
+      IN_PLACE_TAG_TYPES.get(type) === 'object'
+        ? Object.fromEntries(names.map((name) => [name, 'v']))
+        : names.map((name) => entry(name, 'v'));
+    const recorded = { Tags: shaped(['keep']) };
+    const baseline = serviceTagBaseline(recorded, recorded, { Tags: shaped(['keep', 'k', 'other']) }, {
+      unsettledItems: new Map([['Tags', new Set(['k'])]]),
+    });
+    expect(baseline['Tags']).toEqual([entry('keep', 'v'), entry('k', 'v')]);
   });
 
   const identifiers = capture<string[]>('primary-identifiers');

@@ -93,6 +93,9 @@ const { buildRevertNewProperties } = await import(
 const { findRevertPreservedTagKeys, findRevertUnbaselinedAwsKeys } = await import(
   '../../../src/cli/commands/drift/revert-merge.js'
 );
+const { unsetKeyRevertSplit } = await import(
+  '../../../src/cli/commands/drift/revert-unset-keys.js'
+);
 const { resender } = await import('../../../src/provisioning/cloud-control/unapplied-update.js');
 const { serviceStepWholeKeys } = await import(
   '../../../src/provisioning/cloud-control/omics-workflow-update.js'
@@ -393,6 +396,43 @@ describe('drift --revert of a map-shaped tag property', () => {
     expect(findRevertUnbaselinedAwsKeys([{ path: 'Tags.aws:a' }] as never, base, aws)).toEqual([
       'Tags.other',
     ]);
+  });
+
+  it('lists a reserved-looking key a revert removes from a map that holds no tags', () => {
+    const aws = { Condition: { 'aws:SourceArn': 'a', kept: 'k' } };
+    const base = { Condition: { kept: 'old' } };
+    expect(findRevertUnbaselinedAwsKeys([{ path: 'Condition.kept' }] as never, base, aws)).toEqual([
+      'Condition.aws:SourceArn',
+    ]);
+  });
+
+  it.each([...IN_PLACE_TAG_TYPES])('%s: resets tags the record never held only if measured', (type, shape) => {
+    const unmeasured = /::(SignalMap|AnnotationStore|VariantStore)$/.test(type);
+    const Tags = shape === 'array' ? [{ Key: 'x', Value: '1' }] : { x: '1' };
+    expect(
+      unsetKeyRevertSplit(
+        type,
+        { properties: {}, observedProperties: {}, ccUnsetKeysAtCapture: ['Tags'] },
+        [{ path: 'Tags' }] as never,
+        { Tags }
+      )
+    ).toEqual(unmeasured ? { reset: [], refused: ['Tags'] } : { reset: ['Tags'], refused: [] });
+  });
+
+  it('keeps the reserved tags of a map when the record holds no tags', () => {
+    const split = (Tags: Record<string, string>) =>
+      unsetKeyRevertSplit(
+        'AWS::MediaLive::EventBridgeRuleTemplate',
+        { properties: {}, observedProperties: {}, ccUnsetKeysAtCapture: ['Tags'] },
+        [{ path: 'Tags' }] as never,
+        { Tags }
+      );
+    expect(split({ x: '1', 'aws:x': 's' })).toEqual({
+      reset: [],
+      resetByValue: { Tags: { 'aws:x': 's' } },
+      refused: [],
+    });
+    expect(split({ x: '1' })).toEqual({ reset: ['Tags'], refused: [] });
   });
 
   it('keeps no other key: a claim mapping is no tag', () => {
