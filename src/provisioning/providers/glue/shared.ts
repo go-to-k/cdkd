@@ -1,3 +1,5 @@
+import { noteUnreadKeys, unreadCause } from '../../unread-keys.js';
+import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -11,7 +13,6 @@ import {
   type JobBookmarksEncryption,
 } from '@aws-sdk/client-glue';
 import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
-import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { getLogger } from '../../../utils/logger.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
@@ -231,22 +232,35 @@ export async function resolveAccountId(stsClient: STSClient): Promise<string> {
   return identity.Account;
 }
 
+/** Name neither the resource nor AWS's text: both can carry a secret-derived name. */
+export function glueTagsNotRead(
+  err: unknown,
+  resource: string,
+  logger: Pick<ReturnType<typeof getLogger>, 'warn'>,
+  context: ReadCurrentStateContext | undefined
+): { Tags?: Array<{ Key: string; Value: string }> } {
+  logger.warn(
+    `A Glue ${resource}: Tags not read (${unreadCause(err, 'glue:GetTags')}), so they are not compared.`
+  );
+  noteUnreadKeys(context, ['Tags']);
+  return {};
+}
+
 export async function fetchGlueTags(
   client: GlueClient,
   stsClient: STSClient,
   resource: 'job' | 'crawler' | 'connection' | 'trigger',
   name: string,
   accountId: string | undefined,
-  logger: ReturnType<typeof getLogger>
-): Promise<Array<{ Key: string; Value: string }>> {
+  logger: ReturnType<typeof getLogger>,
+  context?: ReadCurrentStateContext
+): Promise<{ Tags?: Array<{ Key: string; Value: string }> }> {
   try {
     const arn = await buildGlueResourceArn(client, stsClient, resource, name, accountId);
     const resp = await client.send(new GetTagsCommand({ ResourceArn: arn }));
-    return normalizeAwsTagsToCfn(resp.Tags);
+    return { Tags: normalizeAwsTagsToCfn(resp.Tags) };
   } catch (err) {
-    // Log neither the name nor AWS's text: both can carry a secret-derived name.
-    logger.debug(`GetTags failed for a Glue ${resource}: ${describeAwsFailure(err).summary}`);
-    return [];
+    return glueTagsNotRead(err, resource, logger, context);
   }
 }
 

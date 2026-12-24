@@ -106,7 +106,7 @@ describe('id / ARN lists: a set, except where the type acts on the order', () =>
 
   // A container's argument vector is passed to the process in list order.
   // Every declared path, so an entry deleted from the table goes red here.
-  const EXPECTED_ORDERED_PATH_COUNT = 24;
+  const EXPECTED_ORDERED_PATH_COUNT = 25;
   const ordered = ORDERED_TYPES.flatMap((type) =>
     orderSignificantIdArrayPaths(type).map((path) => [type, path] as const)
   );

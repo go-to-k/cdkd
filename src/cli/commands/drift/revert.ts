@@ -447,7 +447,11 @@ export async function runRevert(
       const narrowedByLogicalId = new Map<string, Record<string, unknown>>();
       const reRecordedByLogicalId = new Map<
         string,
-        { physicalId: string; attributes: Record<string, unknown> | undefined }
+        {
+          physicalId: string;
+          attributes: Record<string, unknown> | undefined;
+          sameContentVersions?: ResourceState['sameContentVersions'];
+        }
       >();
       const settledByRevert = new Map<string, ResourceState>();
       // Resolve each secret reference in its origin region: the wrong region can succeed and
@@ -594,6 +598,9 @@ export async function runRevert(
               ...rest,
               physicalId: identity.physicalId,
               ...(identity.attributes !== undefined && { attributes: identity.attributes }),
+              ...(identity.sameContentVersions && {
+                sameContentVersions: identity.sameContentVersions,
+              }),
             };
           }
 
@@ -747,7 +754,11 @@ export interface RevertDriftedOutcomeArgs {
   narrowedByLogicalId: Map<string, Record<string, unknown>>;
   reRecordedByLogicalId: Map<
     string,
-    { physicalId: string; attributes: Record<string, unknown> | undefined }
+    {
+      physicalId: string;
+      attributes: Record<string, unknown> | undefined;
+      sameContentVersions?: ResourceState['sameContentVersions'];
+    }
   >;
   settledByRevert: Map<string, ResourceState>;
   outcome: DriftedOutcome;

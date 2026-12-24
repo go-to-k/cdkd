@@ -1,3 +1,4 @@
+import { noteUnreadElement, unreadCause } from '../../unread-keys.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
   DescribeTableCommand,
@@ -266,6 +267,13 @@ export async function readCurrentState(
           const entry: Record<string, unknown> = { Region: r.RegionName };
           if (!r.RegionName) return entry;
 
+          const region = r.RegionName;
+          const notRead = (): void => {
+            // A replica the baseline lacks is reported as added, whatever else was not read.
+            const baseline = context?.driftBaseline;
+            if (baseline === undefined || localReplicaEntry(baseline, region) !== undefined)
+              noteUnreadElement(context, 'Replicas', 'Region', region);
+          };
           const isLocal = r.RegionName === currentRegion;
           const served = replicaServed(r.ReplicaStatus);
           const kmsKey = isLocal
@@ -296,7 +304,8 @@ export async function readCurrentState(
             tableNameForSubs,
             regionLabel,
             declaredReplica,
-            served
+            served,
+            notRead
           );
           Object.assign(entry, subs);
 
@@ -328,8 +337,9 @@ export async function readCurrentState(
                   safeMsg`Cross-region replica ${regionLabel} returned RNF on DescribeTable; omitting its protection and stream policy`
                 );
               } else {
-                this.logger.debug(
-                  safeMsg`Could not read the ${regionLabel} replica of ${tableNameForSubs}: ${describeAwsFailure(err).detail}`
+                notRead();
+                this.logger.warn(
+                  safeMsg`The ${regionLabel} replica of ${tableNameForSubs} was not read (${unreadCause(err, 'dynamodb:DescribeTable')}), so it is not compared.`
                 );
               }
             }
@@ -350,7 +360,9 @@ export async function readCurrentState(
             declaredReplica,
             afterOwnWrite,
             entry,
-            served
+            served,
+            context,
+            notRead
           );
 
           if (replicaArn) {
@@ -377,6 +389,7 @@ export async function readCurrentState(
                 );
                 entry['Tags'] = [];
               } else {
+                notRead();
                 this.logger.warn(
                   `Could not fetch tags for DynamoDB GlobalTable ${tableNameForSubs} in ${regionLabel}: ${describeAwsFailure(tagErr).detail}`
                 );
@@ -396,7 +409,8 @@ export async function readCurrentState(
               'dynamodb:table:ReadCapacityUnits',
               replicaAutoScalingClient,
               undefined,
-              served
+              served,
+              notRead
             );
             if (readAutoScaling) {
               entry['ReadProvisionedThroughputSettings'] = {
@@ -412,7 +426,8 @@ export async function readCurrentState(
                 r.RegionName,
                 regionalIndexes,
                 replicaAutoScalingClient,
-                served
+                served,
+                notRead
               );
               if (indexReads) entry['GlobalSecondaryIndexes'] = indexReads;
             }

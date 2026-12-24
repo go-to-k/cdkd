@@ -20,7 +20,7 @@ import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-
 
 const BASELINE_FILE = 'scripts/nested-unset-revert-unmeasured-baseline.txt';
 /** Lower it with each measurement; a schema refresh that adds members argues its raise in review. */
-const UNMEASURED_MEMBERS = 30_059;
+const UNMEASURED_MEMBERS = 30_058;
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
@@ -73,6 +73,7 @@ const isMapKeyRow = (path: string): boolean => path.split('.').includes('*');
 const OUTSIDE_THE_TREE: ReadonlySet<string> = new Set([
   'cc-api AWS::Backup::BackupPlan BackupPlan.BackupPlanRule.[].RecoveryPointTags',
   'sdk AWS::ApiGateway::Method Integration.TlsConfig',
+  'sdk AWS::DynamoDB::GlobalTable Replicas.[Region].ResourcePolicy',
   'sdk AWS::ApiGateway::Stage CanarySetting.StageVariableOverrides',
   'sdk AWS::Lambda::Function Environment.Variables',
   'sdk AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.InputFormatConfiguration.Deserializer.OpenXJsonSerDe.ColumnToJsonKeyMappings',

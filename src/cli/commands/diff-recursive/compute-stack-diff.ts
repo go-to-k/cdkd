@@ -102,6 +102,7 @@ import {
 import { producerReadsSecretFedName } from './cross-stack-taint.js';
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
 import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
+import { heldVersionSources } from '../../../deployment/same-content-versions.js';
 
 const printable = (value: unknown): string =>
   typeof value === 'object' ? JSON.stringify(value) : String(value);
@@ -690,7 +691,8 @@ export async function computeStackDiff(
         noEchoNameParametersAnyVerdict: inheritedNoEchoParametersAnyVerdict,
       }),
       noEchoAttributeIsNoEcho: recordDeclaresNoEchoAttribute,
-    }
+    },
+    heldVersionSources(stateForDiff.resources)
   );
   const templateHasSecretReference =
     resolved.templateHasSecretReference ||

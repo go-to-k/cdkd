@@ -1,5 +1,11 @@
 import type { ReferenceProvenance } from './stack-state.js';
 
+export interface SameContentVersion {
+  current: string;
+  /** Empty when the version is not the content that the record declares. */
+  earlier: string[];
+}
+
 export interface ResourceState {
   physicalId: string;
 
@@ -69,6 +75,11 @@ export interface ResourceState {
    */
   lateReadPathsUnsetAtCapture?: string[];
 
+  /**
+   * Keys the baseline lacks because the call reading them failed. Key names only.
+   */
+  unreadKeysAtCapture?: string[];
+
   observedCaptureMissed?: true;
 
   attributes?: Record<string, unknown>;
@@ -78,6 +89,12 @@ export interface ResourceState {
    * again.
    */
   attributesReadAfterApply?: string;
+
+  /**
+   * By version attribute, the earlier versions a revert proved to have the content of `current`.
+   * Ignored unless `current` is the recorded attribute.
+   */
+  sameContentVersions?: Record<string, SameContentVersion>;
 
   dependencies?: string[];
 

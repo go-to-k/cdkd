@@ -1992,6 +1992,32 @@ unchanged.
 
 The `heldForConsumers` mark (#7017) was added without a bump although it is
 also a protection flag; it is unchanged here.
+
+### `sameContentVersions` (no version bump)
+
+On a resource AWS versions (a launch template, a state machine), by version
+attribute: `current` is the version the last revert made, and `earlier` lists the
+versions readers may still hold that have the same content (issue #9140).
+
+- **An earlier version is added** only by a revert (a rollback, or `cdkd drift
+  --revert`), and only when what it sent equals the `properties` of the record before the deploy. An
+  empty `earlier` says the opposite: `current` is not the content the record
+  declares, so a later revert claims nothing from it.
+- **Void** unless `current` is the recorded attribute. A `cdkd import` of
+  the same resource, or an in-place update that sent only tags, keeps the entry
+  of a version that did not move. An update that made a version, or a
+  replacement, drops it. After an update that sent more than tags, a version
+  that did not move gets an empty `earlier`: AWS may have answered with the
+  version before the update, or with none.
+- **Not claimed** for the version that a second update of the rollback makes to
+  put an undeclared setting back: the setting comes from the drift baseline, which
+  `cdkd drift --accept` may have changed.
+- **Bounded**: a rollback that reverted everything drops the earlier versions
+  that no dependent resource and no output holds.
+- **An older binary** ignores the field and replaces or updates the readers, as
+  it did before. If it moves the attribute, `current` no longer matches, so a
+  newer binary ignores what is left. It holds version numbers and ids only.
+
 ### `skippedOutputs` (informational, no version bump)
 
 An Output the deploy could NOT resolve is SKIPPED — warned about when the
@@ -2902,10 +2928,12 @@ interface ResourceState {
   ccReadModelOmittedKeys?: string[]           // optional, no bump: keys cdkd's own create/update sent that the Cloud Control read right after lacked (issue #8171)
   ccUnsetKeysAtCapture?: string[]             // optional, no bump: keys a capture's read lacked and the template did not declare (registry snapshot on Cloud Control, the SDK provider's getDriftReadbackKeys otherwise); drift compares one AWS later sets (issues #8224, #8234)
   lateReadPathsUnsetAtCapture?: string[] // optional, no bump: the provider's late-read paths (blocks its read returns since a later release) a capture's read, or an --accept, found unset; drift compares a baseline lacking an unlisted one with the live block (issue #8456)
+  unreadKeysAtCapture?: string[]              // optional, no bump: keys a failed AWS call kept the capture's read from returning, so `observedProperties` says nothing about them; drift compares a declared one with `properties` and reports an undeclared one as not compared (`propertyNotRead`), and an older binary ignores it (issue #9150)
   ccRemovalShownKeys?: string[]               // optional, no bump: keys an in-place Cloud Control update removed that the read right after still showed; a deploy re-adding one confirms it (issue #8509)
   awsReadRecordedKeys?: string[]              // optional, no bump: keys whose `properties` value was copied from AWS's read (`cdkd import`'s pending changes, a rollback keeping a live value); a Cloud Control re-send of an unsettled key removes no nested member on its strength, and a successful deploy's rebuilt record drops it unless the key stays unsettled (issue #8724); an import that refuses the baseline it read writes at least an empty list, so no deploy takes one from before it (issue #9001)
   observedCaptureMissed?: true                // optional, no bump: the read right after cdkd's own create / update (or a rollback re-create) found the resource missing or failed, or the deploy failed before its drain installed the baseline (set when the record is built, issue #8575), so there is no observedProperties; drift reports the record as not compared (`captureMissed`) while it has no baseline, and an older binary ignores it (issue #8569)
   attributes?: Record<string, unknown>         // Attributes for Fn::GetAtt
+  sameContentVersions?: Record<string, { current: string; earlier: string[] }> // optional, no bump: see "`sameContentVersions` (no version bump)" (issue #9140)
   dependencies?: string[]                      // List of dependent logical IDs
   metadata?: Record<string, unknown>           // Additional metadata
   constructPath?: string                       // optional, no bump: the resource's `aws:cdk:path` at its last deploy; informational, no behavior reads it

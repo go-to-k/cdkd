@@ -5659,6 +5659,12 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
         'no `.`, and never a key anything is stored under',
     ],
     [
+      'src/deployment/same-content-versions.ts',
+      2,
+      '`${logicalId}.${attribute}`, the dotted `Fn::GetAtt` spelling as the key of a map built ' +
+        'for one resolve and never stored; a logical id holds no `.`, so it is injective',
+    ],
+    [
       'src/deployment/getatt-schema-attributes.ts',
       1,
       '`${resourceType}.${attributeName}` membership in the closed, generated ' +
