@@ -199,6 +199,12 @@ export function customWriterRevertRefusal(
   );
   if (keys.length === 0) return undefined;
   const ids = recordIds(record);
+  // A group of the default VPC is addressed by its name too.
+  const groupName = ownValue(baseline, 'GroupName');
+  const mayNameGroup = (properties: unknown): boolean =>
+    holdsRedaction(properties) ||
+    namesRecord(properties, ids, record.resourceType) ||
+    (typeof groupName === 'string' && groupName !== '' && namesValue(properties, groupName));
   const isWriterType = (type: string): boolean =>
     (type.startsWith('Custom::') || type === 'AWS::CloudFormation::CustomResource') &&
     !NON_WRITING_CUSTOM_RESOURCES.has(type);
@@ -206,14 +212,17 @@ export function customWriterRevertRefusal(
     (r) =>
       isWriterType(r.resourceType) &&
       ((Array.isArray(r.dependencies) && r.dependencies.includes(outcome.logicalId)) ||
-        (keys.some(isIngress) && namesRecord(r.properties, ids, record.resourceType)))
+        (keys.some(isIngress) && mayNameGroup(r.properties)))
   );
   const crossWriter =
     writer === undefined
       ? Object.values(report.crossStackWriters?.siblings ?? {}).find(
           (r) =>
             isWriterType(r.resourceType) &&
-            (holdsRedaction(r.properties) || namesRecord(r.properties, ids, record?.resourceType))
+            (keys.some(isIngress)
+              ? mayNameGroup(r.properties)
+              : holdsRedaction(r.properties) ||
+                namesRecord(r.properties, ids, record?.resourceType))
         )
       : undefined;
   if (writer === undefined && crossWriter === undefined) return undefined;

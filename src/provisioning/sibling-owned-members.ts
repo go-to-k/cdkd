@@ -1,4 +1,5 @@
 import type { ReadCurrentStateContext } from '../types/resource.js';
+import { undeclaredIngressComparedKeys } from './sg-undeclared-ingress.js';
 import { withAwsAddedIpv6Egress, withoutReplacedDefaultEgress } from './sg-egress-holders.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { injectiveKey } from '../state/record-keys.js';
@@ -322,10 +323,14 @@ export function siblingOwnedRevertDesired(
   properties: Record<string, unknown> | undefined,
   context: ReadCurrentStateContext | undefined
 ): Record<string, unknown> {
+  // A key the desired bag lacks is left as AWS has it.
+  const unset = undeclaredIngressComparedKeys(resourceType, physicalId, properties, aws, context)
+    .filter((key) => hasOwnKey(aws, key) && !hasOwnKey(desired, key))
+    .map((key) => [key, []]);
   let out = stripSiblingOwnedMembers(
     resourceType,
     physicalId,
-    desired,
+    unset.length === 0 ? desired : { ...desired, ...Object.fromEntries(unset) },
     aws,
     properties,
     context

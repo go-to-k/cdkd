@@ -6,6 +6,7 @@ import {
 } from '../../../src/cli/commands/drift/revert-sibling.js';
 import { createCrossStackWriterLoader } from '../../../src/deployment/cross-stack-writers.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
+import { siblingOwnedRevertDesired } from '../../../src/provisioning/sibling-owned-members.js';
 import { withoutOutsideMembers } from '../../../src/deployment/outside-members.js';
 import { siblingWrittenKeys } from '../../../src/provisioning/cc-unset-at-capture.js';
 import { SIBLING_WRITE_PAIRS } from '../../../src/provisioning/sibling-owned-members/pairs.js';
@@ -190,6 +191,9 @@ describe('a rule cdkd cannot tell from another writer’s stays quiet (#9076)', 
   });
 });
 
+/** Quiet because cdkd knows whose the rule is, so a hand-added one beside it can go. */
+const ATTRIBUTABLE = new Set(['a rule of all traffic sent with ports, which AWS drops']);
+
 describe('--revert never removes a rule something else may own (#9076)', () => {
   const report = (
     resources: Record<string, Partial<ResourceState>>,
@@ -212,6 +216,8 @@ describe('--revert never removes a rule something else may own (#9076)', () => {
 
   it.each([
     ['depends on the group', { dependencies: ['Sg'], properties: {} }],
+    ['names the group by name', { dependencies: [], properties: { Create: `{"GroupName":"${NAME}"}` } }],
+    ['holds a redacted value', { dependencies: [], properties: { G: '***' } }],
     ['names the group', { dependencies: [], properties: { Create: `{"GroupId":"${GROUP}"}` } }],
   ])('a custom resource that %s, over a recorded rule', (_label, extra) => {
     const writer = { resourceType: 'Custom::AWS', physicalId: 'c', ...extra };
@@ -221,9 +227,8 @@ describe('--revert never removes a rule something else may own (#9076)', () => {
 
   it('a writer cdkd cannot tell apart that appeared after a rule was recorded', () => {
     for (const [label, , siblings] of QUIET.slice(1)) {
-      expect(unattributableIngressRevertRefusal(outcome, report(siblings)) ?? '', label).toContain(
-        label.includes('all traffic') ? '' : 'cannot tell'
-      );
+      const refusal = unattributableIngressRevertRefusal(outcome, report(siblings));
+      expect(refusal !== undefined, label).toBe(!ATTRIBUTABLE.has(label));
     }
     for (const [label, , siblings] of REPORTED) {
       expect(unattributableIngressRevertRefusal(outcome, report(siblings)), label).toBeUndefined();
@@ -266,6 +271,12 @@ describe('--revert never removes a rule something else may own (#9076)', () => {
       readContext: { siblings: {} },
     });
     expect(changes.map((c) => c.path)).toEqual(expected);
+    if (live === undefined) return;
+    const aws = { GroupName: NAME, SecurityGroupIngress: [OWN, HAND] };
+    const siblings = { R: rule({ GroupId: GROUP, ...OWN }) };
+    expect(
+      siblingOwnedRevertDesired('AWS::EC2::SecurityGroup', GROUP, observed, aws, {}, { siblings })['SecurityGroupIngress']
+    ).toEqual([OWN]);
   });
 
   it.each(['orphans', 'supersededResources'])('a separate rule left in AWS under %s', async (key) => {
