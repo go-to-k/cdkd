@@ -11,6 +11,7 @@ import {
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { pruneMembersSiblingsStoppedWriting } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
+import { OtherStackMembers } from '../../../src/deployment/other-stack-members.js';
 import { withoutOutsideMembers } from '../../../src/deployment/outside-members.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import {
@@ -293,6 +294,52 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
       readContext: { siblings: ownWriter },
     });
     expect(baseline['Policy']).toEqual(policy(HAND));
+  });
+
+  it('a selective import seeds no statement of another resource from the old snapshot', async () => {
+    const { baseline } = await baselineHoldingExpected({
+      logicalId: 'Bus',
+      record: record(bag(policy(OWN))),
+      read: bag(policy(OWN, HAND)),
+      provider,
+      readContext: { siblings: ownWriter },
+    });
+    expect(JSON.stringify(baseline)).not.toContain('"own"');
+  });
+
+  it('a first snapshot of a deploy records no statement a readable stack writes', async () => {
+    const members = new OtherStackMembers({
+      stateBackend: {
+        listStacks: async () => [{ stackName: 'Other', region: 'us-east-1' }],
+        getState: async () => ({
+          state: { stackName: 'Other', region: 'us-east-1', outputs: {}, resources: { P: { ...ownWriter.P, attributes: {} } } },
+          etag: 'e',
+        }),
+      } as never,
+      logger: { warn: vi.fn() },
+      stackName: 'This',
+      region: 'us-east-1',
+    });
+    const kept = await members.withoutOthersSecrets({
+      logicalId: 'Bus',
+      record: record(bag(undefined)),
+      readback: bag(policy(OWN, HAND)),
+      previous: undefined,
+      siblings: () => ({}),
+      mask: (text) => text,
+    });
+    expect(kept['Policy']).toEqual(policy(HAND));
+  });
+
+  it.each<[string, Bag]>([
+    ['bus', { EventBusName: '***' }],
+    ['statement id', { EventBusName: BUS, StatementId: '***' }],
+  ])('a deploy records no added statement beside a resource whose %s is hidden', (_, properties) => {
+    const siblings = { Q: writer(properties) };
+    const kept = withoutOutsideMembers(
+      record({}), bag(policy(OWN, HAND)), bag(policy(OWN)), { siblings }
+    );
+    expect(kept['Policy']).toEqual(policy(OWN));
   });
 
   it('a refresh or an import records no statement of another resource', () => {

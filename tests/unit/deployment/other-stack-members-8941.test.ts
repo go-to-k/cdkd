@@ -175,7 +175,8 @@ describe.each(Object.entries(PATHS))('%s', (label, run) => {
       expect(JSON.stringify(await run(s, s.clean))).not.toContain(s.secret);
     }
     // Drift does not compare a member the hidden record may own by its name, so the rollback asks.
-    const mayOwn = /AutoScalingGroup|EMR|ArchiveRules|EventBus/.test(pair);
+    // A new bus statement is not stored at all, so there is nothing to ask about.
+    const mayOwn = /AutoScalingGroup|EMR|ArchiveRules/.test(pair);
     expect(listStacks).toHaveBeenCalledTimes(looksUp(pair) || mayOwn ? 2 : 0);
   });
 

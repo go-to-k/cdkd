@@ -958,6 +958,14 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "go-to-k/cdkd#8605: another stack's writer record as the sibling map carries it (no provenance fields in hand); any mask or reference counts as possibly naming the resource, so a hit only REFUSES the revert (fails closed)",
   },
+  'src/provisioning/event-bus-statements.ts#holdsRedaction#holdsMaskLeaf(value)': {
+    count: 1,
+    why: "go-to-k/cdkd#9082: another writer's record as the sibling map carries it (no provenance fields in hand); a hit only leaves the bus policy uncompared, as every state write drops the policy beside such a record",
+  },
+  'src/provisioning/event-bus-statements.ts#holdsRedaction#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: "go-to-k/cdkd#9082: another writer's record as the sibling map carries it (no provenance fields in hand); a hit only leaves the bus policy uncompared, as every state write drops the policy beside such a record",
+  },
   'src/cli/commands/export/import-plan.ts#buildImportPlan#holdsMaskLeaf(stateEntry.properties)': {
     count: 2,
     why: 'the whole-bag blocker beside the noEchoLeaves-only exception; a provenance answer per key would refuse records the exception admits',

@@ -225,11 +225,11 @@ export function withoutAddedBusStatements(
   earlier: Bag,
   context: ReadCurrentStateContext | undefined
 ): Bag {
-  const sids = siblingSids(bus, context);
+  const sids = writtenSids(bus, context)?.sids;
   const live = busStatementsOf(baseline[BUS_POLICY_KEY]);
   const recorded = busStatementsOf(earlier[BUS_POLICY_KEY]);
-  if (live === undefined || recorded === undefined) return baseline;
-  if (sids === undefined) return withoutSiblingBusStatements(bus, baseline, context);
+  if (sids === undefined || live === undefined) return baseline;
+  if (recorded === undefined) return withoutSiblingBusStatements(bus, baseline, context);
   const known = new Map(recorded.map((statement) => [identityOf(statement), statement]));
   const kept = live.flatMap((statement) => {
     const was = isOwned(sids, statement) ? undefined : known.get(identityOf(statement));
