@@ -12,8 +12,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **352**
-- clean: **259**
+- Types: **353**
+- clean: **260**
 - refuses: **40**
 - no-mutable-property: **43**
 - not-measured: **0**
@@ -23,8 +23,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
-- Population: **1863**
-- Measured: **342**
+- Population: **1864**
+- Measured: **343**
 - Excluded from measurement (see each row for the missing prerequisite): **10**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
@@ -508,6 +508,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::Cognito::UserPoolUser | no-mutable-property | none: every property createOnly |  | #6676 | 2026-11-20 |  |
 | AWS::Cognito::UserPoolUserToGroupAttachment | no-mutable-property | none: all properties createOnly |  | #6676 | 2026-11-20 |  |
 | AWS::Config::ConfigRule | clean | Description (PutConfigRule) |  | #7213 | 2026-11-29 |  |
+| AWS::Connect::ContactFlowAlias | clean | Description (UpdateContactFlowAlias) |  | #9153 | 2026-12-24 | eu-central-1, the only Region of the six checked that served the type |
 | AWS::Connect::User | refuses | IdentityInfo.FirstName (UpdateUserIdentityInfo) | `cc-read-back-default-paths` | #6820 | 2026-11-22 | read-back VoiceEnhancementConfigs [{ Channel: VOICE }] lacks the required VoiceEnhancementMode; Cloud Control model validation refuses it |
 | AWS::DSQL::Cluster | clean | DeletionProtectionEnabled (UpdateCluster); PolicyDocument (PutClusterPolicy) |  | #6676 | 2026-11-20 |  |
 | AWS::DataSync::LocationS3 | clean | S3StorageClass (UpdateLocationS3) |  | #6676 | 2026-11-20 |  |

@@ -1,5 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-12 (dated in scripts/cfn-verdicts.ts) */
-import { RESET_16, refused16 } from './cc-top-level-removals-batch-16.js';
+import { RESET_16, refused16, refused9153 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15, RESET_15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13, refused13 } from './cc-top-level-removals-batch-13.js';
@@ -496,6 +496,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
         'MediaTailor requires CustomOutputConfiguration while FunctionType is CUSTOM_OUTPUT',
         'keep CustomOutputConfiguration in the template',
         { onlyWhileSiblingValue: { property: 'FunctionType', values: ['CUSTOM_OUTPUT'] } }
+      ),
+      HlsTagProcessorConfiguration: refused9153(
+        'MediaTailor requires HlsTagProcessorConfiguration while FunctionType is HLS_TAG_PROCESSOR',
+        'keep HlsTagProcessorConfiguration in the template',
+        { onlyWhileSiblingValue: { property: 'FunctionType', values: ['HLS_TAG_PROCESSOR'] } }
       ),
       HttpRequestConfiguration: refused16(
         'MediaTailor requires HttpRequestConfiguration while FunctionType is HTTP_REQUEST',

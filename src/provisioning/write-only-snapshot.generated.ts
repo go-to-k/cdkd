@@ -727,6 +727,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::Connect::AgentStatus', []],
   ['AWS::Connect::ApprovedOrigin', []],
   ['AWS::Connect::ContactFlow', []],
+  ['AWS::Connect::ContactFlowAlias', []],
   ['AWS::Connect::ContactFlowModule', []],
   ['AWS::Connect::ContactFlowModuleAlias', []],
   ['AWS::Connect::ContactFlowModuleVersion', []],

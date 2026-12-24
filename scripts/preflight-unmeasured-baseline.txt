@@ -10,7 +10,7 @@
 # for the array / object paths a type's one-path property-shape verdict covers unprobed.
 # Measuring one deletes its line and lowers the ceiling (here and CEILING in the test). A line is
 # added only for an entry no measurement reaches today, raising both in the same reviewed PR.
-# Ceiling: 5071
+# Ceiling: 5070
 nested-required AWS::CustomerProfiles::IntentDefinition 61d84f0cbdd2
 nested-required AWS::DeviceFarm::DevicePool d7a6a0490a2e
 nested-required AWS::DeviceFarm::InstanceProfile d7a6a0490a2e
@@ -4049,7 +4049,6 @@ property-shape-unprobed AWS::Connect::QuickConnect 6 9caee4f3fea2
 property-shape-unprobed AWS::Connect::RoutingProfile 10 24d8f864e2ce
 property-shape-unprobed AWS::Connect::SecurityProfile 17 d44d7e506e8f
 property-shape-unprobed AWS::Connect::TaskTemplate 19 db03e2d28ab1
-property-shape-unprobed AWS::Connect::TestCase 4 0902dafbef5c
 property-shape-unprobed AWS::Connect::TrafficDistributionGroup 1 b4b29323506a
 property-shape-unprobed AWS::Connect::UseCase 1 b4b29323506a
 property-shape-unprobed AWS::Connect::User 18 3a4c9dd9218b
@@ -4577,9 +4576,7 @@ property-shape-unprobed AWS::MediaPackageV2::ChannelGroup 1 b4b29323506a
 property-shape-unprobed AWS::MediaPackageV2::OriginEndpoint 51 462de5b2ea3e
 property-shape-unprobed AWS::MediaPackageV2::OriginEndpointPolicy 1 c87516e7f48a
 property-shape-unprobed AWS::MediaTailor::Channel 11 bc169c6d8a5c
-property-shape-unprobed AWS::MediaTailor::Function 23 1fe8b9041946
 property-shape-unprobed AWS::MediaTailor::LiveSource 3 c381cc1d1a0d
-property-shape-unprobed AWS::MediaTailor::PlaybackConfiguration 29 487281ae63ad
 property-shape-unprobed AWS::MediaTailor::PrefetchSchedule 16 46be1efd56b2
 property-shape-unprobed AWS::MediaTailor::Program 26 0f803632dd7b
 property-shape-unprobed AWS::MediaTailor::SourceLocation 7 9586ee1ac8a3
@@ -5039,6 +5036,7 @@ property-shape-unprobed AWS::WorkspacesInstances::Volume 3 cf3883e8b402
 property-shape-unprobed AWS::WorkspacesInstances::WorkspaceInstance 28 b9ec0fccc712
 property-shape-unprobed AWS::XRay::Group 2 706b7fbcabfa
 property-shape-unprobed AWS::XRay::SamplingRule 11 07f1b304b636
+top-level-required AWS::Connect::ContactFlowAlias 945db2cc772d
 top-level-required AWS::CustomerProfiles::IntentDefinition 75bcdc0f0749
 top-level-required AWS::DeviceFarm::DevicePool be8de52a344c
 top-level-required AWS::DeviceFarm::InstanceProfile c31c62954082
@@ -5059,6 +5057,7 @@ top-level-required AWS::QuickSight::Account 0d673498106d
 top-level-required AWS::ResilienceHubV2::TestTemplate be6b061e5e25
 top-level-required AWS::SSO::TrustedTokenIssuer e346b498f34e
 top-level-required AWS::SageMaker::ExperimentTrialComponent 0ff67c6a31a0
+undeclared AWS::Connect::ContactFlowAlias e86785e6b1d5
 undeclared AWS::CustomerProfiles::IntentDefinition 2fa80bb2b58a
 undeclared AWS::DeviceFarm::DevicePool 81fdda837662
 undeclared AWS::DeviceFarm::InstanceProfile 0d579a0d79a7

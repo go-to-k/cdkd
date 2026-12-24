@@ -443,6 +443,7 @@
     "AWS::CredentialBroker::CredentialProvider": {"required":["CredentialProviderPoolIdentifier","Name","ProviderConfigurationInput"],"refused":["CredentialProviderPoolIdentifier","Name","ProviderConfigurationInput"]},
     "AWS::CredentialBroker::CredentialProviderPool": {"required":["Name"],"refused":["Name"]},
     "AWS::CUR::ReportDefinition": {"required":["Compression","Format","RefreshClosedReports","ReportName","ReportVersioning","S3Bucket","S3Prefix","S3Region","TimeUnit"],"refused":["Compression","Format","RefreshClosedReports","ReportName","ReportVersioning","S3Bucket","S3Prefix","S3Region","TimeUnit"]},
+    "AWS::Connect::ContactFlowAlias": {"required":["ContactFlowId","ContactFlowVersion","Name"],"unrecognized":true},
     "AWS::CustomerProfiles::CalculatedAttributeDefinition": {"required":["AttributeDetails","CalculatedAttributeName","DomainName","Statistic"],"refused":["AttributeDetails","CalculatedAttributeName","DomainName","Statistic"]},
     "AWS::CustomerProfiles::Domain": {"required":["DefaultExpirationDays","DomainName"],"refused":["DefaultExpirationDays","DomainName"]},
     "AWS::CustomerProfiles::DomainObjectType": {"required":["DomainName","Fields","ObjectTypeName"],"refused":["DomainName","Fields","ObjectTypeName"]},

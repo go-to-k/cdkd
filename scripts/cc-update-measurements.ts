@@ -973,6 +973,14 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-29',
   },
   {
+    type: 'AWS::Connect::ContactFlowAlias',
+    probe: 'Description (UpdateContactFlowAlias)',
+    result: 'clean',
+    issue: 9153,
+    measured: '2026-12-24',
+    note: 'eu-central-1, the only Region of the six checked that served the type',
+  },
+  {
     type: 'AWS::Connect::User',
     probe: 'IdentityInfo.FirstName (UpdateUserIdentityInfo)',
     result: 'refuses',
