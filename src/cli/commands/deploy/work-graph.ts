@@ -79,13 +79,15 @@ export async function addStacksToWorkGraph(args: {
 
   /** For every stack of the region at once: later stacks find the storage already verified. */
   const lookUpFileAssets = (marker: BootstrapMarker, region: string): void => {
-    for (const stack of targetStacks) {
-      if (!stack.assetManifestPath || assetRegionOf(stack) !== region) continue;
+    const stacks = targetStacks.filter((stack) => assetRegionOf(stack) === region);
+    // All before the first lookup, whose answers any of them may use: the ledger's clock is what
+    // finds a `cdkd gc` that ran since.
+    for (const stack of stacks) usedAssetLedgerFor(stack, marker);
+    for (const stack of stacks) {
+      if (!stack.assetManifestPath) continue;
       try {
         const manifest = loadPublishableAssetManifest(stack.assetManifestPath);
         if (!manifest) continue;
-        // Before the first lookup: this ledger's clock is what finds a `cdkd gc` that ran since.
-        usedAssetLedgerFor(stack, marker);
         assetPublisher.lookUpFileAssets(manifest, {
           accountId,
           region,

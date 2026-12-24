@@ -15,6 +15,7 @@ export class FileAssetLookup {
   private readonly answers = new Map<string, Promise<boolean | undefined>>();
   private readonly abort = new AbortController();
   private readonly waiting: (() => void)[] = [];
+  private readonly unsent = new Set<string>();
   private readonly expectedBucketOwner: string;
   private free: number;
 
@@ -38,7 +39,7 @@ export class FileAssetLookup {
         });
         clients.set(at.region, client);
       }
-      const answer = this.ask(client, at);
+      const answer = this.ask(client, at, id);
       this.answers.set(id, answer);
       started.push(answer);
     }
@@ -48,10 +49,12 @@ export class FileAssetLookup {
   }
 
   /**
-   * `undefined`: ask again. "Absent" is given once, as the first to hear it uploads the object.
+   * `undefined`: ask again, as for a lookup still in the queue, which must not hold up a publish.
+   * "Absent" is given once: the first to hear it uploads the object.
    */
   async take(at: FileAssetLocation): Promise<boolean | undefined> {
     const id = idOf(at);
+    if (this.unsent.delete(id)) this.answers.delete(id);
     const pending = this.answers.get(id);
     if (pending === undefined) return undefined;
     const exists = await pending;
@@ -64,9 +67,17 @@ export class FileAssetLookup {
   }
 
   /** Never rejects: a failed read is repeated, and reported, by the publisher. */
-  private async ask(client: S3Client, at: FileAssetLocation): Promise<boolean | undefined> {
+  private async ask(
+    client: S3Client,
+    at: FileAssetLocation,
+    id: string
+  ): Promise<boolean | undefined> {
     if (this.free > 0) this.free -= 1;
-    else await new Promise<void>((resolve) => this.waiting.push(resolve));
+    else {
+      this.unsent.add(id);
+      await new Promise<void>((resolve) => this.waiting.push(resolve));
+      if (!this.unsent.delete(id)) return this.release();
+    }
     try {
       if (this.abort.signal.aborted) return undefined;
       await client.send(
@@ -82,9 +93,13 @@ export class FileAssetLookup {
       const err = error as { name?: string; $metadata?: { httpStatusCode?: number } } | undefined;
       return err?.name === 'NotFound' || err?.$metadata?.httpStatusCode === 404 ? false : undefined;
     } finally {
-      const next = this.waiting.shift();
-      if (next) next();
-      else this.free += 1;
+      this.release();
     }
+  }
+
+  private release(): undefined {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.free += 1;
   }
 }

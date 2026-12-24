@@ -58,6 +58,7 @@ const deferred = (): { promise: Promise<unknown>; resolve: () => void; reject: (
 };
 
 let dir: string;
+const publishers: AssetPublisher[] = [];
 let stacks: { stackName: string; assetManifestPath: string; template: object }[];
 
 /** Each stack names its file assets; `other` names one in a bucket cdkd does not manage. */
@@ -88,6 +89,7 @@ function app(assets: Record<string, string[]>, other: string[] = []): void {
 
 function build(options: Record<string, unknown> = {}, marker = true) {
   const publisher = new AssetPublisher();
+  publishers.push(publisher);
   const graph = new WorkGraph();
   const backend = {
     getRawObject: async () =>
@@ -200,6 +202,23 @@ describe('file assets are looked up while the asset storage is verified (issue #
     expect(missing).toEqual([]);
   });
 
+  it('starts it for a legacy-synthesizer stack that shares an asset too', async () => {
+    app({ A: ['a1'] });
+    const legacy = {
+      stackName: 'L',
+      template: { Resources: {} },
+      legacyAssets: { assemblyDir: dir, entries: [] },
+    };
+    stacks.push(legacy as never);
+    let known: boolean | undefined;
+    aws.answer = async (c) => {
+      if (c.op === 'HeadObject') known ??= usedAssetLedgerOf(legacy) !== undefined;
+      return {};
+    };
+    await build().done;
+    expect(known).toBe(true);
+  });
+
   it('leaves a bucket cdkd does not manage to the publisher', async () => {
     app({ A: ['a1', 'mine'] }, ['mine']);
     const { done, publish } = build();
@@ -232,9 +251,56 @@ describe('file assets are looked up while the asset storage is verified (issue #
     };
     const { done, publish } = build({ assetPublishConcurrency: 2 });
     await done;
+    await vi.waitFor(() => expect(ops('HeadObject')).toHaveLength(5));
+    await flush();
     await publish();
     expect(most).toBe(2);
     expect(ops('HeadObject')).toHaveLength(5);
+  });
+
+  it('does not hold up a publish behind a queue of lookups', async () => {
+    app({ A: ['a1', 'a2', 'a3'] });
+    const slow = deferred();
+    aws.answer = (c) =>
+      c.key === 'a1.zip' && ops('HeadObject').length === 1 ? slow.promise : Promise.resolve({});
+    const { done } = build({ assetPublishConcurrency: 1 });
+    await done;
+    const publisher = publishers.at(-1)!;
+    const node = (hash: string) => ({
+      data: {
+        kind: 'file',
+        hash,
+        asset: {
+          displayName: hash,
+          source: { path: `asset.${hash}`, packaging: 'zip' },
+          destinations: { d: { bucketName: BUCKET, objectKey: `${hash}.zip` } },
+        },
+        cdkOutputDir: dir,
+        assetOutdir: dir,
+        accountId: ACCOUNT,
+        region: REGION,
+      },
+    });
+    await publisher.executeNode(node('a2') as never);
+    expect(ops('HeadObject')).toEqual(['a1.zip', 'a2.zip']);
+    slow.resolve();
+    await flush();
+    // The queue goes on without the one the publisher took.
+    expect(ops('HeadObject')).toEqual(['a1.zip', 'a2.zip', 'a3.zip']);
+  });
+
+  it('asks again for a stack of another region, whose ledger does not cover the object', async () => {
+    app({ A: ['a1'] });
+    await build().done;
+    const asset = {
+      displayName: 'a1',
+      source: { path: 'asset.a1', packaging: 'zip' },
+      destinations: { d: { bucketName: BUCKET, objectKey: 'a1.zip', region: REGION } },
+    };
+    await publishers.at(-1)!.executeNode({
+      data: { kind: 'file', hash: 'a1', asset, cdkOutputDir: dir, assetOutdir: dir, accountId: ACCOUNT, region: 'us-west-2' },
+    } as never);
+    expect(ops('HeadObject')).toEqual(['a1.zip', 'a1.zip']);
   });
 
   it('reports a later malformed manifest at its own turn', async () => {

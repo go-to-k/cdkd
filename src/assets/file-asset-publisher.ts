@@ -82,7 +82,8 @@ export class FileAssetPublisher {
         `Publishing file asset ${asset.displayName || assetHash} → s3://${bucketName}/${objectKey}`
       );
 
-      const known = await lookup?.take(at);
+      // Another region's storage is not in this stack's used-asset ledger: ask at the last moment.
+      const known = destRegion === region ? await lookup?.take(at) : undefined;
       const client = new S3Client({
         ...ambientClientDefaults(),
         ...s3ClientDefaults(),
