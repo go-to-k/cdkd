@@ -1,3 +1,4 @@
+import { withRepeatedPropertiesMasked } from '../../../deployment/secret-redaction/repeated-property.js';
 import { mentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { credentialValueJudgeOf } from '../../../provisioning/nested-output-credentials.js';
 import {
@@ -411,7 +412,10 @@ export async function scrubStackRewritePass({
             observed: 'unproven',
           });
     const rewritten = finishStored(
-      keepHeldTokenProvenance(applyScrubNoEcho(migrated, record, plan)),
+      withRepeatedPropertiesMasked(
+        record,
+        keepHeldTokenProvenance(applyScrubNoEcho(migrated, record, plan))
+      ),
       new Map([...ownSecrets, ...(migrationNeedles ?? [])]),
       storedInput(logicalId, record)
     );

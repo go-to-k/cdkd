@@ -1,5 +1,6 @@
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
-import { valueMentionsDynamicReference } from './recorded-secrecy.js';
+import { canonicalJson } from './noecho-leaves.js';
+import { holdsMaskLeaf, valueMentionsDynamicReference } from './recorded-secrecy.js';
 
 /** The property an attribute repeats, by name: `Value`, or `Endpoint.Port` inside `Endpoint`. */
 export function propertyNamedBy(
@@ -57,4 +58,34 @@ export function builtFromDynamicReference(
     const inner = propertyNamedBy(propertiesOf(logicalId), attribute);
     return inner !== undefined && builtFromDynamicReference(inner.value, propertiesOf, seen);
   });
+}
+
+/**
+ * Mask an attribute or a readback that repeats a masked property by name and value: position
+ * decides, since the value scan has a length floor.
+ */
+export function withRepeatedPropertiesMasked<
+  T extends {
+    properties: Record<string, unknown>;
+    attributes?: Record<string, unknown>;
+    observedProperties?: Record<string, unknown>;
+  },
+>(raw: T, scrubbed: T): T {
+  let next = scrubbed;
+  for (const field of ['attributes', 'observedProperties'] as const) {
+    const bag = scrubbed[field];
+    if (bag === undefined || bag === null) continue;
+    let masked: Record<string, unknown> | undefined;
+    for (const [name, value] of Object.entries(bag)) {
+      if (value === undefined || value === null || holdsMaskLeaf(value)) continue;
+      const stored = propertyNamedBy(scrubbed.properties, name);
+      if (stored === undefined || !holdsMaskLeaf(stored.value)) continue;
+      const sent = propertyNamedBy(raw.properties, name);
+      if (sent === undefined || canonicalJson(sent.value) !== canonicalJson(value)) continue;
+      masked ??= { ...bag };
+      masked[name] = stored.value;
+    }
+    if (masked !== undefined) next = { ...next, [field]: masked };
+  }
+  return next;
 }

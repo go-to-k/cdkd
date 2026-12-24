@@ -3,6 +3,7 @@ import {
   holdsMaskLeaf,
   type RecordedSecrecySource,
 } from '../secret-redaction/recorded-secrecy.js';
+import { withRepeatedPropertiesMasked } from '../secret-redaction/repeated-property.js';
 import { derivedSecretCoordinatesOf } from '../secret-redaction/derived-secret-leaves.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { SecretsRunState } from './masking.js';
@@ -479,39 +480,11 @@ function withDerivedSecretLeaves(
   if (!isWrittenFromDeployedTemplate(record.properties)) return scrubbed;
   const leaves = derivedSecretCoordinatesOf(templateProps, record.properties, secrets);
   if (leaves.length > 0) {
-    return { ...withRepeatedLeavesMasked(record, scrubbed, leaves), derivedSecretLeaves: leaves };
+    return { ...withRepeatedPropertiesMasked(record, scrubbed), derivedSecretLeaves: leaves };
   }
   if (scrubbed.derivedSecretLeaves === undefined) return scrubbed;
   const { derivedSecretLeaves: _dropped, ...rest } = scrubbed;
   return rest;
-}
-
-/**
- * An attribute that repeats a derived property by name and value: position decides, since the
- * value scan has a length floor.
- */
-function withRepeatedLeavesMasked(
-  record: ResourceState,
-  scrubbed: ResourceState,
-  leaves: readonly NoEchoCoordinate[]
-): ResourceState {
-  const attributes = scrubbed.attributes;
-  if (attributes === undefined || attributes === null) return scrubbed;
-  let masked: Record<string, unknown> | undefined;
-  for (const [name, value] of Object.entries(attributes)) {
-    if (value === undefined || value === null || holdsMaskLeaf(value)) continue;
-    const leaf = leaves.find(
-      (coordinate) =>
-        coordinate.length > 0 && (coordinate[0] === name || coordinate.join('.') === name)
-    );
-    if (leaf === undefined) continue;
-    const at = leaf[0] === name ? [name] : leaf;
-    const sent = valueAtCoordinate(record.properties, at);
-    if (keyOrderFreeJson(sent) !== keyOrderFreeJson(value)) continue;
-    masked ??= { ...attributes };
-    masked[name] = valueAtCoordinate(scrubbed.properties, at) ?? maskWholeValue(value);
-  }
-  return masked === undefined ? scrubbed : { ...scrubbed, attributes: masked };
 }
 
 export function warnNoEchoPhysicalId(

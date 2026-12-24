@@ -11,8 +11,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { scrubStack } from '../../../src/cli/commands/scrub.js';
+import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { StackState } from '../../../src/types/state.js';
+import type { ResourceChange, StackState } from '../../../src/types/state.js';
 
 const H = vi.hoisted(() => ({
   lines: [] as string[],
@@ -35,10 +38,22 @@ vi.mock('../../../src/utils/logger.js', () => {
   });
   return { getLogger: () => logger() };
 });
+vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => {
+  const actual = (await importOriginal()) as object;
+  class FakeSecretsManagerClient {
+    readonly config = { region: async () => 'us-east-1' };
+    async send(command: { input?: { SecretId?: string } }): Promise<unknown> {
+      return { SecretString: H.secrets.get(command.input?.SecretId ?? '') };
+    }
+    destroy(): void {}
+  }
+  return { ...actual, SecretsManagerClient: FakeSecretsManagerClient };
+});
 vi.mock('../../../src/utils/aws-clients.js', () => {
   const clients = {
     sts: { send: async () => ({ Account: '123456789012' }) },
     secretsManager: {
+      config: { region: async () => 'us-east-1' },
       send: async (command: { input?: { SecretId?: string } }) => {
         H.calls += 1;
         const id = command.input?.SecretId ?? '';
@@ -281,6 +296,26 @@ function leaks(e: Engine, never: readonly string[], result: unknown): string[] {
   return out;
 }
 
+/** The records and outputs an older cdkd wrote: every reader in the clear. */
+function writeInTheClear(e: Engine, sent: Record<string, Record<string, unknown>>): void {
+  e.mutate((state) => {
+    for (const [id, record] of Object.entries(state.resources)) {
+      if (id === 'P' || id === 'Public') continue;
+      const raw = record as unknown as Record<string, unknown>;
+      raw['properties'] = structuredClone(sent[id]);
+      raw['attributes'] = structuredClone(sent[id]);
+      raw['observedProperties'] = structuredClone(sent[id]);
+      for (const key of Object.keys(raw)) {
+        if (/^masked|^derivedSecret|^noEcho|^referenceProvenance/.test(key)) delete raw[key];
+      }
+    }
+    for (const name of Object.keys(state.outputs)) {
+      const reader = sent[`R${name.replace(/^O|^export-/, '')}`];
+      if (reader !== undefined) (state.outputs as Record<string, unknown>)[name] = reader['Value'];
+    }
+  });
+}
+
 const live = (value: unknown): string =>
   typeof value === 'string'
     ? value
@@ -378,22 +413,7 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       await e.deploy(template);
       const repairedForm = structuredClone(e.state());
       const sent = Object.fromEntries([...e.sent].map(([id, props]) => [id, structuredClone(props)]));
-      e.mutate((state) => {
-        for (const [id, record] of Object.entries(state.resources)) {
-          if (id === 'P' || id === 'Public') continue;
-          const raw = record as unknown as Record<string, unknown>;
-          raw['properties'] = structuredClone(sent[id]);
-          raw['attributes'] = structuredClone(sent[id]);
-          raw['observedProperties'] = structuredClone(sent[id]);
-          for (const key of Object.keys(raw)) {
-            if (/^masked|^derivedSecret|^noEcho|^referenceProvenance/.test(key)) delete raw[key];
-          }
-        }
-        for (const name of Object.keys(state.outputs)) {
-          const reader = sent[`R${name.replace(/^O|^export-/, '')}`];
-          if (reader !== undefined) (state.outputs as Record<string, unknown>)[name] = reader['Value'];
-        }
-      });
+      writeInTheClear(e, sent);
       expect(JSON.stringify(e.state())).toContain(String(sent['Rwhole']!['Value']));
       e.ops.length = 0;
       e.written.length = 0;
@@ -411,6 +431,70 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       e.ops.length = 0;
       await e.deploy(template);
       expect(e.ops).toEqual([]);
+    });
+
+    it('cdkd scrub repairs such a record', async () => {
+      if (name.startsWith('noEcho')) return;
+      const e = engine(LEVELS);
+      const template = templateFor(producer.value);
+      await e.deploy(template);
+      const fixed = structuredClone(e.state());
+      const sent = Object.fromEntries([...e.sent].map(([id, props]) => [id, structuredClone(props)]));
+      writeInTheClear(e, sent);
+      H.lines.length = 0;
+      let saved: StackState | undefined;
+      await scrubStack(
+        { stackName: 'stack', template: structuredClone(template) } as never,
+        'us-east-1',
+        {
+          getState: async () => ({ state: structuredClone(e.state()), etag: 'e' }),
+          saveState: async (_s: string, _r: string, state: StackState) => {
+            saved = structuredClone(state);
+            return 'e2';
+          },
+          purgeNoncurrentVersions: async () => undefined,
+          listStacks: async () => [],
+        } as never,
+        { acquireLockWithRetry: async () => undefined, releaseLock: async () => undefined } as never,
+        { dryRun: false, logger: getLogger() } as never
+      );
+      expect(saved).toBeDefined();
+      expect(leaks({ ...e, written: [JSON.stringify(saved)] }, producer.never, undefined)).toEqual([]);
+      for (const id of Object.keys(fixed.resources)) {
+        expect(saved!.resources[id]!.properties, id).toEqual(fixed.resources[id]!.properties);
+      }
+      e.mutate((state) => {
+        state.resources = saved!.resources;
+        state.outputs = saved!.outputs;
+      });
+      e.ops.length = 0;
+      await e.deploy(template);
+      expect(e.ops).toEqual([]);
+    });
+
+    it('cdkd diff reports no change, and prints nothing of it', async () => {
+      const e = engine(LEVELS);
+      const template = templateFor(producer.value);
+      await e.deploy(template);
+      const sent = Object.fromEntries([...e.sent].map(([id, props]) => [id, structuredClone(props)]));
+      const diff = async (): Promise<{ changes: Map<string, ResourceChange> }> =>
+        (await computeStackDiff(
+          structuredClone(e.state()),
+          structuredClone(template),
+          'us-east-1',
+          'stack',
+          { getState: async () => null } as never,
+          new DiffCalculator(),
+          { previewMaskedInputs: true, parameters: { Np: NOECHO } } as never
+        )) as never;
+      H.lines.length = 0;
+      const { changes } = await diff();
+      expect([...changes.values()].filter((c) => c.changeType !== 'NO_CHANGE').map((c) => c.logicalId)).toEqual([]);
+      expect(leaks({ ...e, written: [] }, producer.never, undefined)).toEqual([]);
+      writeInTheClear(e, sent);
+      H.lines.length = 0;
+      await diff();
+      expect(leaks({ ...e, written: [] }, producer.never, undefined)).toEqual([]);
     });
 
     it('the end of a chain is sent the real value while the middle stays unchanged', async () => {
