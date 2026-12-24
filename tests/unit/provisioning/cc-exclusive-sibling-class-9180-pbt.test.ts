@@ -107,7 +107,7 @@ describe('an AWS-filled member excluded by a declared one (go-to-k/cdkd#8165, #9
 
   for (const revert of [false, true]) {
     it(`is left out of one re-send, ${revert ? 'on a drift revert' : 'as in CloudFormation'}`, async () => {
-      const reached = { declaredNamed: 0, filledNamed: 0, nothingNamed: 0, fixed: 0, patched: 0, listed: 0 };
+      const reached = { declaredNamed: 0, filledNamed: 0, nothingNamed: 0, fixed: 0, patched: 0, listed: 0, exactRequest: 0 };
       for (const { type, path, members } of OBJECTS) {
         const order = [...members].sort(() => pick(3) - 1);
         const [own, filled, ...others] = order as [string, string, ...string[]];
@@ -191,13 +191,17 @@ describe('an AWS-filled member excluded by a declared one (go-to-k/cdkd#8165, #9
             const alsoNamed = withRole('filled').some((name) =>
               new RegExp(`(?<![A-Za-z0-9_])(${name}|${lower(name)})(?![A-Za-z0-9_])`).test(text)
             );
-            if (alsoNamed) continue;
+            if (alsoNamed) {
+              reached[kind]++;
+              continue;
+            }
             // What a template-only request holds there, beside what AWS lets no update remove.
             const request = valueAtIndexed(appliedModel(live, out.sends[1]!), holder);
             expect(request, label).toEqual({
               ...(valueAtIndexed(template, holder) as Bag),
               ...values(withRole('fixed')),
             });
+            reached.exactRequest++;
             if (withRole('fixed').length > 0) reached.fixed++;
             if (withRole('patched').length > 0) reached.patched++;
             if (lists.includes(true)) reached.listed++;
@@ -206,8 +210,35 @@ describe('an AWS-filled member excluded by a declared one (go-to-k/cdkd#8165, #9
         }
       }
       for (const [arm, count] of Object.entries(reached)) expect(count, arm).toBeGreaterThan(200);
+      expect(reached.exactRequest / reached.declaredNamed).toBeGreaterThan(0.95);
     }, 120_000);
   }
+
+  // Written out by hand: the walk above decides with a copy of the word count under test.
+  const NAMES: [string, string, string, boolean][] = [
+    ['CheckpointVersion', 'VersionNumber', 'versionNumber is not valid', true],
+    ['LogConfig', 'KmsKeyArn', 'KmsKeyArn is not valid', true],
+    ['LogConfig', 'KMSKey', 'kmsKey is not valid', true],
+    ['LogConfig', 'Mode', 'mode is not valid', false],
+    ['LogConfig', 'Mode', 'logConfig.mode is not valid', true],
+    ['Policy', 'Mode', 'policy.mode is not valid', false],
+    ['LogConfig', 'URL', 'the URL is not valid', false],
+    ['LogConfig', 'VersionNumber', 'versionNumbers are not valid', false],
+  ];
+  it.each(NAMES)('%s.%s, refused with "%s": re-sent %s', async (holder, name, text, resent) => {
+    const out = await run({
+      type: 'AWS::Example::Thing',
+      live: { ZzChanged: 'old', [holder]: { [name]: 'a', ZzFilledIn: 'b' } },
+      template: { ZzChanged: 'new', [holder]: { [name]: 'a' } },
+      patch: [{ op: 'replace', path: '/ZzChanged', value: 'new' }],
+      revert: false,
+      fixed: () => false,
+      answer: (request) =>
+        Object.hasOwn(request[holder] as Bag, 'ZzFilledIn') ? refusal(text) : undefined,
+    });
+    expect(out.announced).toEqual(resent ? [`/${holder}/ZzFilledIn`] : []);
+    expect(out.error === undefined).toBe(resent);
+  });
 
   it('a member that neither the message nor the object relates to a declared one stays', async () => {
     const live = {

@@ -19,6 +19,10 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => child };
 });
 
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
+import { replayFailedOperations, replayRollback } from '../../../src/deployment/rollback-executor.js';
+import { sendWithoutExclusiveSiblings } from '../../../src/provisioning/cc-exclusive-sibling-retry.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import {
   clearRemovableMembersCache,
@@ -45,12 +49,19 @@ const SCHEMA = {
   definitions: {
     SchemaVersion: {
       type: 'object',
-      properties: { IsLatest: { type: 'boolean' }, VersionNumber: { type: 'integer' } },
+      properties: {
+        IsLatest: { type: 'boolean' },
+        VersionNumber: { type: 'integer' },
+        FilledRequired: { type: 'string' },
+        FilledReadOnly: { type: 'string' },
+        FilledCreateOnly: { type: 'string' },
+      },
+      required: ['FilledRequired'],
     },
   },
   required: ['Name', 'DataFormat', 'Compatibility'],
-  createOnlyProperties: ['/properties/Name', '/properties/DataFormat', '/properties/SchemaDefinition'],
-  readOnlyProperties: ['/properties/Arn'],
+  createOnlyProperties: ['/properties/Name', '/properties/DataFormat', '/properties/SchemaDefinition', '/properties/CheckpointVersion/FilledCreateOnly'],
+  readOnlyProperties: ['/properties/Arn', '/properties/CheckpointVersion/FilledReadOnly'],
   writeOnlyProperties: ['/properties/SchemaDefinition'],
 };
 const BASE = { Name: 'orders', DataFormat: 'AVRO' };
@@ -89,7 +100,8 @@ beforeEach(() => {
           if (op === 'remove') delete holder[keys.at(-1)!];
           else holder[keys.at(-1)!] = value;
         }
-        const refused = Object.keys(model['CheckpointVersion'] ?? {}).length !== 1;
+        const held = model['CheckpointVersion'] ?? {};
+        const refused = Object.hasOwn(held, 'IsLatest') === Object.hasOwn(held, 'VersionNumber');
         outcomes.set(token, refused ? REFUSAL : undefined);
         if (!refused) live = { ...model, CheckpointVersion: fill(model['CheckpointVersion']) };
         return Promise.resolve({ ProgressEvent: { RequestToken: token } });
@@ -140,6 +152,52 @@ describe('every route to a Cloud Control update (go-to-k/cdkd#9180)', () => {
     expect(removals()).toEqual([`/CheckpointVersion/${removed}`]);
     expect(live['Compatibility']).toBe('BACKWARD');
     expect(warn.mock.calls.some(([line]) => String(line).includes(`/CheckpointVersion/${removed}`))).toBe(true);
+  });
+
+  it('leaves in what the resource schema says no update can remove', async () => {
+    const fixed = { FilledRequired: 'r', FilledReadOnly: 'o', FilledCreateOnly: 'c' };
+    Object.assign(live['CheckpointVersion'], fixed);
+    await update(bag('BACKWARD', BY_NUMBER), bag('NONE', BY_NUMBER));
+    expect(removals()).toEqual(['/CheckpointVersion/IsLatest']);
+    expect(live['CheckpointVersion']).toMatchObject(fixed);
+  });
+
+  it('a member declared as AWS::NoValue is undeclared', async () => {
+    const resolved = async (compatibility: string): Promise<Bag> =>
+      (await new IntrinsicFunctionResolver().resolve(
+        bag(compatibility, { ...BY_NUMBER, IsLatest: { Ref: 'AWS::NoValue' } }),
+        { template: { Resources: {} }, resources: {}, parameters: {} } as never
+      )) as Bag;
+    await update(await resolved('BACKWARD'), await resolved('NONE'));
+    expect(sentPatches()).toHaveLength(2);
+    expect(removals()).toEqual(['/CheckpointVersion/IsLatest']);
+  });
+
+  it.each(['cdkd rollback', 'cdkd rollback --revert-failed'])('%s, through the executor', async (command) => {
+    live['Compatibility'] = 'BACKWARD';
+    const record = (properties: Bag): any => ({
+      physicalId: 'arn', resourceType: TYPE, provisionedBy: 'cc-api', properties, attributes: {}, dependencies: [],
+    });
+    const logger: any = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn(), child: () => logger };
+    const provider = new CloudControlProvider();
+    const context: any = {
+      region: 'us-east-1', logger, captureObservedState: false,
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'cc-api' }) },
+    };
+    const failed = command.endsWith('--revert-failed');
+    const op: any = {
+      logicalId: 'Gn', changeType: 'UPDATE', resourceType: TYPE, physicalId: 'arn', provisionedBy: 'cc-api',
+      previousState: record(bag('NONE', BY_NUMBER)),
+      ...(failed && { attemptedProperties: bag('BACKWARD', BY_NUMBER) }),
+    };
+    const state = { Gn: record(bag(failed ? 'NONE' : 'BACKWARD', BY_NUMBER)) };
+    const outcome = failed
+      ? await replayFailedOperations([op], state, 'S', context)
+      : await replayRollback([op], state, 'S', context);
+    expect(outcome.failures).toBe(0);
+    expect(sentPatches()).toHaveLength(2);
+    expect(removals()).toEqual(['/CheckpointVersion/IsLatest']);
+    expect(live['Compatibility']).toBe('NONE');
   });
 
   it('a revert that does not know the template, or whose template lacks the object, stays refused', async () => {
@@ -257,5 +315,72 @@ describe('the re-send itself (go-to-k/cdkd#9180)', () => {
     });
     expect(sends.map((ops) => ops.slice(1).map(({ path }) => path))).toEqual([[], ['/FirstConfig/FilledName']]);
     expect(String(error)).toContain('declaredArn');
+  });
+
+  const DECLARED = { desired: template, retryNamedUndeclaredMembers: true };
+
+  it('takes no part when an earlier re-send ended in a throttle', async () => {
+    // The empty list is removed up front, so the first fallback sends the request with it.
+    const withEmpty = { ...held, FirstConfig: { ...held.FirstConfig, FilledList: [] } };
+    const { sends, error } = await send(withEmpty, withEmpty, ['declaredName is not valid here', 'Rate exceeded'], DECLARED);
+    expect(sends.map((ops) => ops.slice(1).map(({ path }) => path))).toEqual([['/FirstConfig/FilledList'], []]);
+    expect(String(error)).toContain('Rate exceeded');
+  });
+
+  it('keeps an undeclared empty member', async () => {
+    const withEmpty = { ...held, FirstConfig: { ...held.FirstConfig, FilledMap: {} } };
+    const { sends, error } = await send(withEmpty, withEmpty, ['declaredName is not valid here'], DECLARED);
+    expect(error).toBeUndefined();
+    expect(sends[1]!.slice(1).map(({ path }) => path)).toEqual(['/FirstConfig/FilledName']);
+  });
+
+  it('a revert never empties an object the template declares', async () => {
+    const before = { Mode: 'old', FirstConfig: { FilledName: 'b' } };
+    const { sends, error } = await send(before, before, ['filledName is not valid here'], {
+      desiredIsReadBack: true,
+      recordedTemplate: { Mode: 'new', FirstConfig: {} },
+    });
+    expect(sends).toHaveLength(1);
+    expect(String(error)).toContain('filledName');
+  });
+
+  /** The step alone, with what it announced and sent. */
+  function alone(first: Error, readLiveModel: () => Promise<Bag>) {
+    const seen = { announced: [] as string[], sends: 0 };
+    const done = sendWithoutExclusiveSiblings(first, first, PATCH, {
+      ...DECLARED,
+      namedRemovable: () => Promise.resolve(() => true),
+      readLiveModel,
+      onExclusiveSiblingsRemoved: (paths) => seen.announced.push(...paths),
+      send: () => Promise.resolve(++seen.sends),
+    }).then(() => undefined, (e: unknown) => e);
+    return { seen, done };
+  }
+
+  it("reads the member from AWS's own words, not from a note cdkd added", async () => {
+    const own = alone(refusal('declaredName is not valid here'), () => Promise.resolve(held));
+    await own.done;
+    expect(own.seen).toEqual({ announced: ['/FirstConfig/FilledName'], sends: 1 });
+    const noted = alone(refusal('not valid here\ncdkd: a re-send with declaredName was refused'), () => Promise.resolve(held));
+    await noted.done;
+    expect(noted.seen).toEqual({ announced: [], sends: 0 });
+  });
+
+  it('sends and announces nothing past the resource deadline', async () => {
+    const first = refusal('declaredName is not valid here');
+    let release!: (model: Bag) => void;
+    let step!: ReturnType<typeof alone>;
+    await expect(
+      withResourceDeadline(
+        () => {
+          step = alone(first, () => new Promise((resolve) => (release = resolve)));
+          return step.done;
+        },
+        { warnAfterMs: 5, timeoutMs: 10, onTimeout: () => new Error('timed out') }
+      )
+    ).rejects.toThrow('timed out');
+    release(held);
+    expect(await step.done).toBe(first);
+    expect(step.seen).toEqual({ announced: [], sends: 0 });
   });
 });

@@ -35,6 +35,7 @@ LOG="$(mktemp -t cc-exclusive.XXXXXX)"
 [ -n "${STATE_BUCKET:-}" ] || { echo "FAIL: STATE_BUCKET env var is required" >&2; exit 1; }
 [ -f "${LOCAL_DIST}" ] || { echo "FAIL: build dist first (vp run build)" >&2; exit 1; }
 
+echo "==> Run id: ${CDKD_TEST_RUN_ID}"
 echo "==> Installing fixture deps"
 [ -d node_modules ] || npm install
 
@@ -46,8 +47,11 @@ cleanup() {
   local rc=$?
   echo "==> Cleanup (errors tolerated)"
   set +e
-  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --region "${REGION}" --yes >/dev/null 2>&1 \
-    || echo "WARN: state destroy of ${STACK} failed in the cleanup; check ${REGION} for leftovers" >&2
+  local out
+  if ! out="$(node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --region "${REGION}" --yes 2>&1)"; then
+    echo "WARN: state destroy of ${STACK} (run id ${CDKD_TEST_RUN_ID}) failed in the cleanup; check ${REGION} for leftovers named with that id:" >&2
+    tail -40 <<<"${out}" >&2
+  fi
   rm -f "${LOG}"
   set -e
   exit "${rc}"
@@ -115,7 +119,13 @@ for arn in "${BY_NUMBER}" "${BY_LATEST}"; do
 done
 assert_schemas "step 3" DISABLED
 run_drift 1 "step 3"
-[ "$(grep -c 'Compatibility' "${LOG}")" -ge 2 ] || fail_with_log "step 3: drift does not report both schemas"
+for id in ByNumber ByLatest; do
+  awk -v head="~ ${id} (AWS::Glue::Schema)" \
+    'index($0, "(AWS::")   { mine = index($0, head) > 0 }
+     mine && /Compatibility/ { found = 1 }
+     END                   { exit !found }' "${LOG}" \
+    || fail_with_log "step 3: drift does not report the Compatibility of ${id}"
+done
 
 echo "==> Step 4 (#9180): drift --revert puts it back"
 run_drift 0 "step 4" --revert --yes
