@@ -62,13 +62,14 @@ wrote, and answers the app's questions about the AWS account.
 ### Running the app
 
 `AppExecutor` (`src/synthesis/app-executor.ts`) starts the app as a child
-process. It passes the app what it needs through four environment variables:
+process. It passes the app what it needs through environment variables:
 
 | Variable | Value |
 | --- | --- |
 | `CDK_OUTDIR` | The output directory, `cdk.out` by default |
 | `CDK_CONTEXT_JSON` | The merged context, serialized |
 | `CDK_DEFAULT_REGION` | The AWS region |
+| `AWS_REGION`, `AWS_DEFAULT_REGION` | The `--region` value, when given |
 | `CDK_DEFAULT_ACCOUNT` | The AWS account id |
 
 The context in `CDK_CONTEXT_JSON` is merged from five sources. When two

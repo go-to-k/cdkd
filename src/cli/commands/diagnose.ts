@@ -5,7 +5,15 @@ import {
   type RecordedFailure,
 } from './diagnose/recorded-failures.js';
 import { resolveEventsRegion } from './events.js';
-import { commonOptions, parseStackRegion, regionOption, stateOptions } from '../options.js';
+import { soleAppStack, type SoleAppStackOptions } from './sole-app-stack.js';
+import {
+  appOptions,
+  commonOptions,
+  contextOptions,
+  parseStackRegion,
+  regionOption,
+  stateOptions,
+} from '../options.js';
 import { resolveStateBucketWithDefault } from '../config-loader.js';
 import {
   exportInferredRegionForSdk,
@@ -40,12 +48,10 @@ import { applyRoleArnIfSet } from '../../utils/role-arn.js';
 const RESOURCE_LOOKUP_BUDGET_MS = 60_000;
 const CLOUDTRAIL_BUDGET_MS = 60_000;
 
-interface DiagnoseCommandOptions {
+interface DiagnoseCommandOptions extends SoleAppStackOptions {
   roleArn?: string;
   stateBucket?: string;
   statePrefix?: string;
-  region?: string;
-  profile?: string;
   verbose?: boolean;
   json?: boolean;
   run?: string;
@@ -108,9 +114,18 @@ export async function diagnoseCommand(
     await backend.verifyBucketExists();
     const reader = new DeploymentEventsReader(backend);
 
+    const targets: { stackName: string; region?: string | undefined }[] =
+      stackNames.length > 0
+        ? [...new Set(stackNames)].map((stackName) => ({ stackName }))
+        : [await soleAppStack(options)];
     const results: StackDiagnosis[] = [];
-    for (const stackName of [...new Set(stackNames)]) {
-      const stackRegion = await resolveEventsRegion(reader, stackName, options.stackRegion);
+    for (const { stackName, region: appRegion } of targets) {
+      const stackRegion = await resolveEventsRegion(
+        reader,
+        stackName,
+        options.stackRegion,
+        appRegion
+      );
       const result = await diagnoseStack(backend, reader, stackName, stackRegion, options.run);
       results.push(result);
       if (options.json !== true) printDiagnosis(result);
@@ -246,7 +261,10 @@ export function createDiagnoseCommand(): Command {
       'Experimental. Find out why the last run of a stack failed: ECS task and container logs, ' +
         "custom resource handler logs, and failed calls by the stack's roles in CloudTrail"
     )
-    .argument('<stacks...>', 'Stack names (physical CloudFormation names)')
+    .argument(
+      '[stacks...]',
+      'Stack names (physical CloudFormation names; auto-detected for single-stack apps)'
+    )
     .option('--run <runId>', 'Diagnose this run instead of the last failed one')
     .option(
       '--stack-region <region>',
@@ -255,7 +273,9 @@ export function createDiagnoseCommand(): Command {
     )
     .option('--json', 'Output as JSON', false)
     .action(withErrorHandling(diagnoseCommand));
-  [...commonOptions, ...stateOptions].forEach((opt) => cmd.addOption(opt));
+  [...commonOptions, ...appOptions, ...stateOptions, ...contextOptions].forEach((opt) =>
+    cmd.addOption(opt)
+  );
   cmd.addOption(regionOption);
   return cmd;
 }

@@ -179,7 +179,8 @@ the app's source code is gone.
 | Commands | Need the CDK app |
 | --- | --- |
 | `deploy`, `destroy`, `diff`, `validate`, `synth`, `list`, `import`, `export`, `orphan`, `refactor`, `scrub`, `publish-assets` | Yes |
-| `bootstrap`, `drift`, `rollback`, `events`, `diagnose`, `gc`, `force-unlock` | No |
+| `events`, `diagnose` | Only when you name no stack |
+| `bootstrap`, `drift`, `rollback`, `gc`, `force-unlock` | No |
 | [`cdkd state ...`](cli-state.md): `info`, `list`, `resources`, `show`, `orphan`, `destroy`, `migrate`, `refresh-observed` | No |
 | [`cdkd local list-tasks`, `cdkd local stop-task`](local-run-task.md#list-and-stop-retained-tasks) | No |
 | [`cdkd local ...`](local-emulation.md): `invoke`, `start-api`, `run-task`, `start-service`, `start-alb`, `start-cloudfront`, `invoke-agentcore`, `start-agentcore`, `start-web-function`, `start-microvm` | Yes |

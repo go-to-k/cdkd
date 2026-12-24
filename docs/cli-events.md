@@ -13,7 +13,10 @@ out why a run failed, including a run whose stack no longer exists.
 the logs behind the error.
 
 ```bash
-# list runs, newest first
+# list the runs of the app's only stack, newest first
+cdkd events
+
+# list the runs of a named stack
 cdkd events MyStack
 
 # one run's events, in order
@@ -29,19 +32,25 @@ cdkd events MyStack --stack-region us-west-2
 cdkd events prune MyStack --keep 5
 ```
 
-The command reads from the state bucket. It does not synthesize the app and
-takes no stack lock. [Review Past Deploys](deployment-events.md) explains what
+The command reads from the state bucket and takes no stack lock. Without a
+stack name, it synthesizes the app to find its stack, and stops with an error
+when the app has more than one. With a name, it does not need the app.
+`cdkd events prune` always needs a name. [Review Past Deploys](deployment-events.md) explains what
 is recorded and how to read a run.
 
 ## Options
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `<stack>` | required | Stack name (the physical CloudFormation name). |
+| `[stack]` | the app's only stack | Stack name (the physical CloudFormation name). |
 | `--run <runId>` | | Print one run's events instead of the run listing. |
-| `--stack-region <region>` | discovered | Region whose history to read. Needed when the stack has history in more than one. |
+| `--stack-region <region>` | discovered | Region whose history to read. Needed when the stack has history in more than one, with [one exception](#stack-region). |
 | `--json` | `false` | Print JSON. |
 | `--format <format>` | | `--format json` is the same as `--json`. |
+| `-a`, `--app <command>` | `CDKD_APP`, then `cdk.json` | CDK app command or cloud assembly directory. Read only when no stack is named. |
+| `--output <path>` | `cdk.out` | Output directory for that synthesis. |
+| `-c`, `--context <key=value>` | | Context value for that synthesis. Repeatable. |
+| `--lookups`, `--no-lookups` | on | Whether that synthesis performs context lookups. |
 | `--state-bucket <bucket>` | `CDKD_STATE_BUCKET`, then `cdk.json` | Bucket holding the event history. |
 | `--state-prefix <prefix>` | `cdkd` | Key prefix for state files. |
 | `--profile <profile>` | | AWS profile. |
@@ -61,6 +70,9 @@ until you name one:
 ```bash
 cdkd events MyStack --stack-region us-west-2
 ```
+
+There is one exception. When you name no stack and the app sets a region for
+its only stack, cdkd reads that region if the stack has history there.
 
 ## Output
 
@@ -133,8 +145,8 @@ Without `--run`, `--json` prints one object:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `stackName` | string | The stack name you passed. |
-| `region` | string | The region whose history was read: `--stack-region` in its lowercase form, or the one region cdkd found. |
+| `stackName` | string | The stack name you passed, or the app's only stack. |
+| `region` | string | The region whose history was read: `--stack-region` in its lowercase form, or the region cdkd found. |
 | `runs` | array | One summary per run, newest first, or an empty array when the region holds no run files. At most the newest 20 runs when cdkd reads them from `index.json`. |
 
 Every run summary has these fields:

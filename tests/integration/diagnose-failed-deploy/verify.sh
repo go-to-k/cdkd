@@ -176,6 +176,15 @@ CDKD_TEST_CUSTOM_LOG_GROUP=true deploy_failing custom-resource --no-rollback
 expect_line "CDKD_HANDLER_CAUSE_MARKER" "the --no-rollback deploy must print the handler's log"
 diagnose
 expect_line "CDKD_HANDLER_CAUSE_MARKER" "diagnose must print the handler's log"
+for command in diagnose events; do
+  node "${LOCAL_DIST}" "${command}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${LOG}" 2>&1 || {
+    cat "${LOG}"
+    echo "FAIL: cdkd ${command} without a stack name must find the app's only stack" >&2
+    exit 1
+  }
+  cat "${LOG}"
+  expect_line "${STACK}" "${command} without a stack name must name the app's only stack"
+done
 
 echo "==> Phase 6: the ECS service again, under --no-rollback"
 # ECS refuses a service name while the deleted service of that name drains.
