@@ -171,6 +171,7 @@ export async function provisionCreateUpdateNode(
         `${logicalId} ${change.resourceType}`
       );
       settledUpdates.add(logicalId);
+      for (const readers of engine.noEchoRun.readersToSend.values()) readers.delete(logicalId);
       succeeded = true;
     } finally {
       inFlightWrites.delete(logicalId);

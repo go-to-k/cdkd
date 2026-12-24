@@ -6,6 +6,7 @@ import type { ResourceState } from '../../types/state.js';
 import { boundSpelledFingerprints, SPELLED_FINGERPRINT_PREFIX } from './core.js';
 import { isPlainObject } from './input-walk.js';
 import type { SpelledTexts } from './nested-outputs.js';
+import { PASSED_TEXT_MARK, VALUE_TEXT_MARK } from './value-text.js';
 import {
   type BindingFingerprinter,
   type InputFingerprinter,
@@ -30,6 +31,69 @@ async function textsOf(
   } catch {
     return undefined;
   }
+}
+
+export type ValueTextVerdict = 'same' | 'unmoved-text' | 'moved' | 'moved-unproven' | 'unrecorded';
+
+/**
+ * Compares what the whole value is written from, whatever the template now spells it as. `'same'`
+ * proves the value; `'unmoved-text'` leaves a part, such as a `NoEcho` value, to its own check.
+ * `'moved-unproven'`: such a part may still give the value sent before.
+ */
+export async function valueTextVerdict(
+  record: unknown,
+  key: string,
+  fingerprinter: InputFingerprinter | undefined
+): Promise<ValueTextVerdict> {
+  const recorded = recordedDigests(record, key)?.find((digest) =>
+    digest.startsWith(VALUE_TEXT_MARK)
+  );
+  if (recorded === undefined) return 'unrecorded';
+  const now = (await textsOf(key, fingerprinter))?.value;
+  if (now === undefined) return 'unrecorded';
+  if (now.digest !== recorded) {
+    if (now.undecided) return 'unrecorded';
+    return now.closed ? 'moved' : 'moved-unproven';
+  }
+  return now.closed ? 'same' : 'unmoved-text';
+}
+
+/**
+ * For a value written from the same text whose MACs differ. `'rewritten'`: the parent stack passes
+ * the parts another way, so the MACs alone do not show that a secret changed; `'kept'`: and none did.
+ */
+export async function passedTextVerdict(
+  record: unknown,
+  key: string,
+  fingerprinter: InputFingerprinter | undefined
+): Promise<'moved' | 'rewritten' | 'kept'> {
+  const recorded = recordedDigests(record, key)?.find((digest) =>
+    digest.startsWith(PASSED_TEXT_MARK)
+  );
+  const now = (await textsOf(key, fingerprinter))?.value;
+  if (recorded === undefined || now?.passed === undefined || recorded === now.passed)
+    return 'moved';
+  return now.versions ?? 'rewritten';
+}
+
+/** An older cdkd's record: a move of what a nested stack passes on would not be seen. */
+export async function lacksValueText(
+  record: unknown,
+  key: string,
+  fingerprinter: InputFingerprinter
+): Promise<boolean> {
+  return (
+    recordedDigests(record, key)?.some((digest) => digest.startsWith(VALUE_TEXT_MARK)) !== true &&
+    (await textsOf(key, fingerprinter))?.value !== undefined
+  );
+}
+
+function recordedDigests(record: unknown, key: string): string[] | undefined {
+  return maskedPropertySpelledFingerprintsOf(record)
+    .get(key)
+    ?.slice(SPELLED_FINGERPRINT_PREFIX.length)
+    .split('+')[0]!
+    .split(',');
 }
 
 export async function maskedSpelledFingerprintsFor(
@@ -61,9 +125,9 @@ export async function spelledReferencesVerdict(
 ): Promise<SpelledVerdict> {
   const now = await textsOf(key, fingerprinter);
   if (now === undefined) return 'same';
-  const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
-  if (recorded === undefined) return 'unrecorded';
-  const sent = recorded.slice(SPELLED_FINGERPRINT_PREFIX.length).split('+')[0]!.split(',');
+  const sent = recordedDigests(record, key);
+  if (sent === undefined) return now.used.length === 0 ? 'same' : 'unrecorded';
+  if (now.value?.closed === true && sent.includes(now.value.digest)) return 'same';
   return now.used.every((digest) => sent.includes(digest)) ? 'same' : 'moved';
 }
 

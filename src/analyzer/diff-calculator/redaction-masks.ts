@@ -1,4 +1,8 @@
-import { spelledReferencesVerdict } from '../../deployment/masked-property-fingerprints/spelled-references.js';
+import {
+  spelledReferencesVerdict,
+  valueTextVerdict,
+} from '../../deployment/masked-property-fingerprints/spelled-references.js';
+import { passedSecretSendFailed } from '../../deployment/passed-secret-marks.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
@@ -27,7 +31,7 @@ import {
   passedSecretVerdictOf,
   type BindingFingerprinter,
   type InputFingerprinter,
-  type UnverifiedPassedSecret,
+  type UnverifiedValue,
 } from '../../deployment/masked-property-fingerprints/records.js';
 import {
   intrinsicKey,
@@ -87,6 +91,13 @@ export async function maskUnmovedRedactionMasks(
     }
     const fingerprint = fingerprints.get(key);
     if (fingerprint === undefined || fingerprint === REFUSED_FINGERPRINT) continue;
+    if (
+      !passedSecretSendFailed(record, key) &&
+      (await valueTextVerdict(record, key, fingerprinter)) === 'same'
+    ) {
+      (out ??= { ...desired })[key] = current[key];
+      continue;
+    }
     if (maskedPropertyFingerprint(rawDesired[key]) !== fingerprint) continue;
     const bound = inputs.get(key);
     let now: string | undefined;
@@ -467,10 +478,14 @@ function maskedWhere(recorded: unknown, desired: unknown): unknown {
 
 export type PassedSecretBackfill = { fingerprint: string; macs: Record<string, string> };
 
+export function unprovenProducerWarning(logicalId: string, key: string): string {
+  return safeMsg`${logicalId}: ${key} is create-only and reads a secret through another resource, and its record (written by an older cdkd) does not show whether that secret changed. It is not replaced: to apply a changed one, deploy with --replace-resource ${logicalId}.`;
+}
+
 export async function reportUnverifiedPassedSecrets(args: {
   logicalId: string;
   record: ResourceState;
-  unverified: ReadonlyArray<readonly [string, UnverifiedPassedSecret | 'none']>;
+  unverified: ReadonlyArray<readonly [string, UnverifiedValue]>;
   fingerprinter: Partial<BindingFingerprinter> | undefined;
   backfills: Map<string, Record<string, PassedSecretBackfill>> | undefined;
   rebaselined?: ReadonlyMap<string, string>;
@@ -486,7 +501,13 @@ export async function reportUnverifiedPassedSecrets(args: {
       member = await fingerprinter?.passedSecretMember?.(key).catch(() => undefined);
     }
     const expected = inputs.get(key) ?? rebaselined?.get(key);
-    if (verdict === 'absent' && backfills === undefined) {
+    if (verdict === 'unproven') {
+      warn(unprovenProducerWarning(logicalId, key));
+    } else if (verdict === 'rewritten') {
+      warn(
+        safeMsg`${logicalId}: ${key} is create-only, and the parent stack now passes the secret it reads in another way that gives the same value unless the secret was rotated. It is not replaced: to apply a rotated secret, deploy with --replace-resource ${logicalId}.`
+      );
+    } else if (verdict === 'absent' && backfills === undefined) {
       warn(
         safeMsg`${logicalId}: ${key} reads a parameter the parent stack passed as a secret, and its record holds no value fingerprint for it (written before cdkd recorded one), so its value is not compared and it is treated as unchanged. A deploy that can make one (kms:GenerateMac on alias/cdkd-noecho-mac) records it.`
       );

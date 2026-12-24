@@ -248,7 +248,7 @@ describe.each([
         return { physicalId, wasReplaced: false, attributes: {} };
       },
     });
-    const { output } = await runDrift([PARENT, '--region', 'us-east-1', ...args]);
+    const { output } = await runDrift(['s', '--region', 'us-east-1', ...args]);
     const text = [output, ...log.lines].join('\n');
     // No run prints a secret, or what someone put in its place.
     for (const secret of [...Object.values(VALUES), EDITED]) expect(text).not.toContain(secret);

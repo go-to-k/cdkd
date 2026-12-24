@@ -2237,7 +2237,10 @@ stack with no instance id.
   stamps today's member, bound to the input fingerprint the record holds or
   the plan re-baselines, and the key is compared from then on. With no KMS
   this run, or in a dry run, nothing is stamped, and the warning repeats on
-  every deploy. A member that exists but proves nothing (malformed, under
+  every deploy. A failed update replaces the members of the keys it sent with
+  `cdkd:resend`, which counts as a move until the key is sent again, whether
+  KMS answers or not: AWS may hold either value. A member that exists but
+  proves nothing (malformed, `cdkd:dropped`, under
   another key, bound to another input fingerprint, or no KMS this run) is
   never backfilled. It warns on every deploy until the key is sent again. A
   key whose other inputs are not all proven (kept as written, or unknown
@@ -2294,9 +2297,8 @@ stack with no instance id.
   comparison already masked (its value MAC proved it) is not warned of. An unsent key carries its previous member. A
   sent key with no new member (no KMS this run) carries it only while it is
   bound to the input fingerprint the same save stamps. Otherwise the key
-  holds none, and the next run with the MACs backfills it once. A failed
-  update, or a written record with no template, leaves
-  `{ "fingerprint": "cdkd:dropped" }`. So outside such a send, a key that
+  holds none, and the next run with the MACs backfills it once. A
+  written record with no template leaves `{ "fingerprint": "cdkd:dropped" }`. So outside such a send, a key that
   once held a member never reads as one that never had one, and the
   backfill fires at most once per record. The entry may hold no `NoEcho`
   MAC at all. An older binary never reads the object member. `cdkd diff`

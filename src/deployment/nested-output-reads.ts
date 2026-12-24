@@ -12,6 +12,7 @@ import { getAttAttribute } from './masked-property-fingerprints/nested-outputs.j
 import { noEchoLeavesOf } from './secret-redaction/noecho-leaves.js';
 import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import type { NestedOutputSupply } from './nested-output-supply.js';
+import { takenFnIfArms } from './recreate-target-readers.js';
 
 /** Calls `read` for each attribute `value` reads; an attribute name computed at deploy is undefined. */
 export function eachAttributeRead(
@@ -73,6 +74,8 @@ const resolvesProperties = (change: ResourceChange): boolean =>
   change.changeType === 'CREATE' ||
   (change.changeType === 'UPDATE' &&
     ((change.propertyChanges?.length ?? 0) > 0 ||
+      // The engine compares the values it reads before it writes such an edit.
+      (change.attributeChanges?.length ?? 0) > 0 ||
       change.nestedChildHeal === true ||
       change.nestedStackTagsChanged === true ||
       change.nestedOutputsRead === true));
@@ -90,6 +93,9 @@ export async function markNestedOutputReadRuns(args: {
   recreated?: ReadonlySet<string> | undefined;
   nestedChild: boolean;
   supply: NestedOutputSupply;
+  conditions?: Readonly<Record<string, boolean>> | undefined;
+  /** Whether a row is planned only because a `NoEcho` value may have moved, and it did not. */
+  unmoved?: ((change: ResourceChange) => Promise<boolean>) | undefined;
 }): Promise<void> {
   const masked = new Map<string, ReadonlySet<string>>();
   for (const change of args.changes.values()) {
@@ -99,19 +105,40 @@ export async function markNestedOutputReadRuns(args: {
   }
   if (masked.size === 0) return;
   const marked = new Set<string>();
-  const pending: unknown[] = [...args.changes.values()]
-    .filter(
-      (change) => resolvesProperties(change) || args.recreated?.has(change.logicalId) === true
-    )
-    .map(({ logicalId }) => args.template.Resources[logicalId]?.Properties);
-  if (args.nestedChild) pending.push(...Object.values(args.template.Outputs ?? {}));
-  while (pending.length > 0) {
+  const readsOf = (value: unknown): Array<[string, string]> => {
     const reads: Array<[string, string]> = [];
-    eachAttributeRead(pending.pop(), (target, attribute) => {
+    eachAttributeRead(takenFnIfArms(value, args.conditions ?? {}), (target, attribute) => {
       for (const output of masked.get(target) ?? []) {
         if (attribute === undefined || attribute === output) reads.push([target, output]);
       }
     });
+    return reads;
+  };
+  const propertiesOf = (id: string): unknown => args.template.Resources[id]?.Properties;
+  const pending: unknown[] = args.nestedChild ? Object.values(args.template.Outputs ?? {}) : [];
+  const readers = [...args.changes.values()].filter(
+    (change) =>
+      (resolvesProperties(change) || args.recreated?.has(change.logicalId) === true) &&
+      readsOf(propertiesOf(change.logicalId)).length > 0
+  );
+  const inputs = [...pending, ...readers.map(({ logicalId }) => propertiesOf(logicalId))];
+  const children = new Set(inputs.flatMap(readsOf).map(([target]) => target));
+  const unmoved: ResourceChange[] = [];
+  for (const change of new Set([...readers, ...[...children].map((id) => args.changes.get(id)!)])) {
+    if (args.recreated?.has(change.logicalId) === true) continue;
+    if ((await args.unmoved?.(change)) === true) unmoved.push(change);
+  }
+  for (const change of unmoved) {
+    change.propertyChanges = [];
+    if ((change.attributeChanges?.length ?? 0) === 0) change.changeType = 'NO_CHANGE';
+  }
+  for (const change of readers) {
+    if (args.recreated?.has(change.logicalId) === true || resolvesProperties(change)) {
+      pending.push(propertiesOf(change.logicalId));
+    }
+  }
+  while (pending.length > 0) {
+    const reads = readsOf(pending.pop());
     const rows = new Set<string>();
     let supplied = true;
     for (const [target, output] of reads) {
@@ -134,7 +161,7 @@ export async function markNestedOutputReadRuns(args: {
         change.propertyChanges = [];
       }
       change.nestedOutputsRead = true;
-      pending.push(args.template.Resources[target]?.Properties);
+      pending.push(propertiesOf(target));
     }
   }
 }
@@ -152,14 +179,21 @@ export function runsForOutputsOnly(change: ResourceChange): boolean {
 
 /**
  * Whether a nested stack got the template and the parameters of its last deploy. A parameter
- * filled from a NoEcho value may have changed unseen.
+ * filled from a NoEcho value may have changed unseen, unless `held` names it as proven equal.
  */
-export function nestedInputsUnchanged(change: ResourceChange, record: ResourceState): boolean {
+export function nestedInputsUnchanged(
+  change: ResourceChange,
+  record: ResourceState,
+  held: ReadonlySet<string> = new Set()
+): boolean {
   return (
     change.resourceType === NESTED_STACK_TYPE &&
     record.provisionedBy !== 'cc-api' &&
-    !(change.propertyChanges ?? []).some(({ path }) => path !== 'Tags') &&
-    !(noEchoLeavesOf(record) ?? []).some(([key]) => key === 'Parameters')
+    !(change.propertyChanges ?? []).some(
+      ({ path, noEchoPromoted }) => path !== 'Tags' && !(noEchoPromoted === true && held.has(path))
+    ) &&
+    (held.has('Parameters') ||
+      !(noEchoLeavesOf(record) ?? []).some(([key]) => key === 'Parameters'))
   );
 }
 

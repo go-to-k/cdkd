@@ -51,7 +51,7 @@ import {
   publicReferencesOf,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
-import { nestedOutputSupply } from '../../../deployment/nested-output-supply.js';
+import { crossStackSupply, nestedOutputSupply } from '../../../deployment/nested-output-supply.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
 import { producerStatesFrom } from './producer-states-from.js';
@@ -619,6 +619,17 @@ export async function computeStackDiff(
   const flagRefusalsBlock =
     options.preflight?.withoutFlags === true && deployRunsPreflight({ ...options, ssmNameHeal });
   const uncertainRefusals = new Set<string>();
+  const resolveForRedactedReads = (
+    node: unknown,
+    reads: RedactedAttributeRead[]
+  ): Promise<unknown> =>
+    resolveRecordingInto(
+      new Map(),
+      undefined,
+      undefined,
+      reads,
+      producerStatesFrom(crossStackReads, stateBackend)
+    )(node);
   for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
     ...(flagRefusalsBlock && {
       uncertain: uncertainRefusals,
@@ -640,17 +651,12 @@ export async function computeStackDiff(
       resources: stateForDiff.resources,
       loader: childTemplateLoader(options.nestedTemplates),
       changes,
+      conditions: knownConditions,
+      crossStack: crossStackSupply(resolveForRedactedReads),
       readRecord: async (name, childRegion) =>
         (await stateBackend.getState(name, childRegion, { readOnly: true }))?.state,
     }),
-    resolveForRedactedReads: (node, reads) =>
-      resolveRecordingInto(
-        new Map(),
-        undefined,
-        undefined,
-        reads,
-        producerStatesFrom(crossStackReads, stateBackend)
-      )(node),
+    resolveForRedactedReads,
   })) {
     const certain = flagRefusalsBlock && !uncertainRefusals.has(reason);
     const flagged = certain

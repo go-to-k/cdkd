@@ -629,6 +629,26 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: a hit evaluates the recorded reference again; the result is used only when its stored form equals the record",
   },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#noteServedReferences#valueMentionsDynamicReference(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit notes the resolved secrets for the reader, so its cut of them is stored masked; nothing is unmasked",
+  },
+  "src/deployment/masked-property-fingerprints/value-text.ts#closedText#mentionsDynamicReferenceTo(canonicalJson(text), 'ssm')": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the template's text, not a record; a hit proves nothing by the text alone",
+  },
+  "src/deployment/masked-property-fingerprints/value-text.ts#withoutBareText#mentionsDynamicReference(canonicalJson(given.text))": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the text a parent's template passes, not a record; a miss keeps a bare NoEcho value out of the digest",
+  },
+  "src/analyzer/diff-calculator/redaction-masks.ts#settledSecretPieces#valueMentionsDynamicReference(source)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the template source of a piece, not a record",
+  },
+  "src/deployment/masked-property-fingerprints/value-text.ts#firstPiece#mentionsDynamicReference(part)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the template's text, not a record; a hit keeps the reference inside the cut",
+  },
   "src/deployment/masked-property-fingerprints/input-walk.ts#carriesReference#mentionsDynamicReference(canonicalJson(operand))": {
     count: 1,
     why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",

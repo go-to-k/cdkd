@@ -40,6 +40,13 @@ import {
   type Walk,
   type SpelledInput,
 } from './input-walk.js';
+import {
+  passedValueTexts,
+  valueTextDigest,
+  valueTextOf,
+  type SentVersions,
+  type ValueText,
+} from './value-text.js';
 
 /**
  * `unread` (not readable this time) is neither compared nor hashed, so a transient read never
@@ -385,6 +392,16 @@ export interface SpelledTexts {
   entry: string;
   /** The digests of the inputs the property takes. Compare only; never record. */
   used: readonly string[];
+  /** Digest of what the whole value is written from. */
+  value?:
+    | {
+        digest: string;
+        closed: boolean;
+        undecided: boolean;
+        passed: string | undefined;
+        versions: SentVersions | undefined;
+      }
+    | undefined;
 }
 
 export async function maskedInputFingerprint(
@@ -394,15 +411,26 @@ export async function maskedInputFingerprint(
   return (await maskedInputWalk(templateValue, sources))?.fingerprint;
 }
 
-function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefined {
-  if (spelled.length === 0) return undefined;
+function spelledTexts(
+  spelled: readonly SpelledInput[],
+  text: ValueText | undefined
+): SpelledTexts | undefined {
+  if (spelled.length === 0 && text === undefined) return undefined;
   const digestOf = ({ node, text }: SpelledInput): string =>
     createHash('sha256')
       .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, node, text }))
       .digest('hex');
   const digests = [...new Set(spelled.map(digestOf))].sort();
+  const value = text && {
+    digest: valueTextDigest(text),
+    closed: text.closed,
+    undecided: text.undecided === true,
+    passed: text.passed,
+    versions: text.versions,
+  };
   return {
-    entry: `${SPELLED_FINGERPRINT_PREFIX}${digests.join(',')}`,
+    entry: `${SPELLED_FINGERPRINT_PREFIX}${[...digests, value?.digest, value?.passed].filter((digest) => digest !== undefined).join(',')}`,
+    value,
     used: [...new Set(spelled.filter((input) => input.used).map(digestOf))],
   };
 }
@@ -440,7 +468,7 @@ export async function maskedInputWalk(
     repeats: echoed,
     form: part.form,
     proven: covered !== undefined && isProven(part),
-    spelled: spelledTexts(spelled),
+    spelled: spelledTexts(spelled, valueTextOf(templateValue, sources)),
   };
 }
 
@@ -508,11 +536,39 @@ export async function maskedInputProof(
 
 export type PassedParameterClass = 'clean' | 'secret' | 'unknown';
 
+const textsOfClasses = new WeakMap<object, Map<string, ValueText>>();
+
+/** What the parent wrote each parameter from; travels with the classes. */
+export function passedTextsOf(
+  classes: ReadonlyMap<string, PassedParameterClass> | undefined
+): ReadonlyMap<string, ValueText> | undefined {
+  return classes && textsOfClasses.get(classes);
+}
+
+/** `versionsOf` reads what the parent's record tells of the secrets a text names. */
+export function notePassedVersions(
+  classes: ReadonlyMap<string, PassedParameterClass>,
+  versionsOf: (text: unknown) => SentVersions | undefined
+): void {
+  const texts = textsOfClasses.get(classes);
+  for (const [name, text] of texts ?? []) {
+    const own = versionsOf(text.text);
+    const { versions: above, ...rest } = text;
+    const versions = own === 'moved' || above === 'moved' ? 'moved' : (own ?? above);
+    texts!.set(name, { ...rest, ...(versions && { versions }) });
+  }
+}
+
 export async function classifyPassedParameters(
   parameters: unknown,
   sources: MaskedInputSources
 ): Promise<Map<string, PassedParameterClass>> {
-  return classifyPassed(parameters, sources, { stackChain: new Set(), shared: newShared() });
+  const classes = await classifyPassed(parameters, sources, {
+    stackChain: new Set(),
+    shared: newShared(),
+  });
+  textsOfClasses.set(classes, passedValueTexts(parameters, sources));
+  return classes;
 }
 
 async function classifyPassed(

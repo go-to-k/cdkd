@@ -36,7 +36,9 @@ export interface Harness {
   deploy(
     template: CloudFormationTemplate,
     options?: Record<string, unknown>,
-    child?: CloudFormationTemplate
+    child?: CloudFormationTemplate,
+    /** The template of the child's own nested stack, at `GRANDCHILD_PATH`. */
+    grandchild?: CloudFormationTemplate
   ): Promise<void>;
   diff(template: CloudFormationTemplate, child?: CloudFormationTemplate): Promise<SplitDiff>;
   /** Every plan of the last deploy, by logical id. */
@@ -54,10 +56,16 @@ export interface Harness {
   journal: unknown[];
 }
 
-function templateFile(template: CloudFormationTemplate): { path: string; remove: () => void } {
+export const GRANDCHILD_PATH = 'grandchild.nested.template.json';
+
+function templateFile(
+  template: CloudFormationTemplate,
+  grandchild?: CloudFormationTemplate
+): { path: string; remove: () => void } {
   const dir = mkdtempSync(join(tmpdir(), 'cdkd-split-'));
   const path = join(dir, 'child.nested.template.json');
   writeFileSync(path, JSON.stringify(template));
+  if (grandchild) writeFileSync(join(dir, GRANDCHILD_PATH), JSON.stringify(grandchild));
   return { path, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -111,6 +119,7 @@ export function secretSplitHarness(): Harness {
       const state = h.states.get(name);
       return state === undefined ? null : { state: structuredClone(state), etag: 'e' };
     },
+    listStacks: async () => [...h.states.keys()].map((stackName) => ({ stackName, region: REGION })),
     saveState: async (name: string, _r: string, next: StackState) => {
       h.states.set(name, JSON.parse(JSON.stringify(next)) as StackState);
       h.saves += 1;
@@ -145,7 +154,7 @@ export function secretSplitHarness(): Harness {
     readsBack: false,
     repeats: false,
     journal: [],
-    deploy: async (template, extra = {}, child) => {
+    deploy: async (template, extra = {}, child, grandchild) => {
       clearRecordedSecretExpressions();
       h.sent.length = 0;
       h.journal.length = 0;
@@ -181,7 +190,7 @@ export function secretSplitHarness(): Harness {
         REGION,
         exportIndexStore as never
       );
-      const file = child && templateFile(child);
+      const file = child && templateFile(child, grandchild);
       const context = {
         stateBackend: backend,
         lockManager,

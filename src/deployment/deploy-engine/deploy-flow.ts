@@ -1,6 +1,6 @@
 import { recordNestedStackTags } from '../nested-stack-tags.js';
 import { markNestedOutputReadRuns } from '../nested-output-reads.js';
-import { nestedOutputSupply } from '../nested-output-supply.js';
+import { crossStackSupply, nestedOutputSupply } from '../nested-output-supply.js';
 import { childTemplateLoader } from '../nested-output-templates.js';
 import { recreateTargetIdsFor } from '../recreate-target-promotion.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
@@ -8,6 +8,7 @@ import { maskLegacyTaintedRowOutputs } from '../legacy-row-output-mask.js';
 import { armSignalReceiver, ensureSignalReceiver, settledAfter } from './signal-receiver-run.js';
 import { readRefactorMarker } from '../../state/refactor-marker.js';
 import { readGcMarkersForUsedAssets, settleUsedAssets } from './deploy-flow/used-assets-check.js';
+import { noteReadersToSend, unmovedNoEchoRows } from './noecho-macs.js';
 import { seedPersistedNoEchoAttributes } from './noecho.js';
 import {
   pruneStoppedSiblingMembersBestEffort,
@@ -416,6 +417,14 @@ export async function doDeployWithPrefetch(
       resources: currentState.resources,
       loader: childTemplateLoader(getCurrentNestedStackContext()?.nestedTemplates),
       changes,
+      conditions,
+      crossStack: crossStackSupply((node, reads) =>
+        engine.resolver.resolve(node, {
+          ...diffResolverContext,
+          redactedAttributeReads: reads,
+          recordedSecretValues: new Map(),
+        })
+      ),
       readRecord: async (name, region) => (await engine.stateBackend.getState(name, region))?.state,
     });
     const { deferredExports, lateExports } = await refuseUnsafePlan(engine, {
@@ -431,6 +440,14 @@ export async function doDeployWithPrefetch(
       outputSupply,
     });
     if (engine.options.dryRun !== true) {
+      const unmoved = unmovedNoEchoRows(
+        engine,
+        changes,
+        currentState.resources,
+        effectiveTemplate,
+        conditions
+      );
+      await noteReadersToSend(engine, changes, effectiveTemplate, conditions, unmoved);
       await markNestedOutputReadRuns({
         changes,
         template: effectiveTemplate,
@@ -438,6 +455,8 @@ export async function doDeployWithPrefetch(
         recreated: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
         nestedChild: engine.options.parentStackInfo !== undefined,
         supply: outputSupply,
+        conditions,
+        unmoved,
       });
     }
 

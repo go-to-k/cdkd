@@ -232,7 +232,9 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
           record.properties,
           templateProps,
           macSources,
-          this.noEchoRun.noEchoMacs?.settled(),
+          (this.noEchoRun.readersToSend.get(logicalId)?.size ?? 0) > 0
+            ? undefined
+            : this.noEchoRun.noEchoMacs?.settled(),
           this.noEchoRun.noEchoMacKept.get(logicalId),
           this.noEchoRun.noEchoMacInputBindings.get(logicalId),
           this.noEchoRun.passedSecretMacEntries.get(logicalId)

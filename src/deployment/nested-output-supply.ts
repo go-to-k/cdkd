@@ -1,13 +1,16 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, ResourceState } from '../types/state.js';
+import type { RedactedAttributeRead } from './intrinsic-resolver/context/refusals.js';
 import { isCreateOnlyCredentialAttribute } from '../provisioning/create-only-credential-attributes.js';
 import {
   NESTED_OUTPUT_PREFIX,
   NESTED_STACK_TYPE,
   isPlainObject,
+  subPlaceholders,
   type ChildTemplateLoader,
 } from './masked-property-fingerprints/input-walk.js';
 import { eachAttributeRead } from './nested-output-reads.js';
+import { takenFnIfArms } from './recreate-target-readers.js';
 import type { NestedRecordReader } from './nested-ssm-name-check.js';
 import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { propertyNamedBy } from './secret-redaction/repeated-property.js';
@@ -22,17 +25,55 @@ interface Level {
   loader: ChildTemplateLoader | undefined;
   /** Set on the outermost level only: the changes of a level below are not known yet. */
   changes?: ReadonlyMap<string, ResourceChange> | undefined;
+  conditions?: Readonly<Record<string, boolean>> | undefined;
   chain: readonly string[];
 }
 
 const CROSS_STACK_READS = ['Fn::ImportValue', 'Fn::GetStackOutput'];
 
-function readsAnotherStack(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(readsAnotherStack);
+function crossStackReadsOf(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value.flatMap(crossStackReadsOf);
+  if (!isPlainObject(value)) return [];
+  if (Object.keys(value).some((key) => CROSS_STACK_READS.includes(key))) return [value];
+  return Object.values(value).flatMap(crossStackReadsOf);
+}
+
+const SAME_IN_EVERY_STACK = new Set([
+  'AWS::AccountId',
+  'AWS::Partition',
+  'AWS::Region',
+  'AWS::URLSuffix',
+]);
+
+/** Whether `value` names something of its own stack, such as a parameter. */
+function readsItsOwnStack(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(readsItsOwnStack);
   if (!isPlainObject(value)) return false;
-  return Object.entries(value).some(
-    ([key, child]) => CROSS_STACK_READS.includes(key) || readsAnotherStack(child)
-  );
+  return Object.entries(value).some(([key, operand]) => {
+    if (key === 'Ref') return !SAME_IN_EVERY_STACK.has(String(operand));
+    if (key === 'Fn::GetAtt' || key === 'Fn::If' || key === 'Fn::FindInMap') return true;
+    if (key === 'Fn::Sub') {
+      const text = Array.isArray(operand) ? (operand[0] as unknown) : operand;
+      if (typeof text !== 'string') return true;
+      if (subPlaceholders(text).some((name) => !SAME_IN_EVERY_STACK.has(name))) return true;
+    }
+    return readsItsOwnStack(operand);
+  });
+}
+
+/** Whether another stack still gives the value `node` reads, not only its mask. */
+export function crossStackSupply(
+  resolve: (node: unknown, reads: RedactedAttributeRead[]) => Promise<unknown>
+): (node: unknown) => Promise<boolean> {
+  return async (node) => {
+    const reads: RedactedAttributeRead[] = [];
+    try {
+      return !holdsMaskLeaf(await resolve(node, reads)) && reads.length === 0;
+    } catch {
+      // The run that needs it reports why.
+      return true;
+    }
+  };
 }
 
 function recordedAttribute(record: ResourceState, attribute: string): unknown {
@@ -56,6 +97,9 @@ export function nestedOutputSupply(args: {
   loader: ChildTemplateLoader | undefined;
   readRecord: NestedRecordReader;
   changes?: ReadonlyMap<string, ResourceChange> | undefined;
+  conditions?: Readonly<Record<string, boolean>> | undefined;
+  /** Asked for a read of another stack; without it such a read counts as not supplied. */
+  crossStack?: ((node: unknown) => Promise<boolean>) | undefined;
 }): NestedOutputSupply {
   const answers = new Map<string, Promise<boolean>>();
   const children = new Map<string, Promise<Level | undefined>>();
@@ -86,8 +130,14 @@ export function nestedOutputSupply(args: {
     return child;
   };
 
-  const expression = async (value: unknown, level: Level): Promise<boolean> => {
-    if (readsAnotherStack(value)) return false;
+  const expression = async (written: unknown, level: Level): Promise<boolean> => {
+    const value = takenFnIfArms(written, level.conditions ?? {});
+    for (const node of crossStackReadsOf(value)) {
+      if (args.crossStack === undefined) return false;
+      // Only the nested stack itself can tell which export such a name means.
+      if (level.chain.length > 0 && readsItsOwnStack(node)) continue;
+      if (!(await args.crossStack(node))) return false;
+    }
     const reads: Array<[string, string | undefined]> = [];
     eachAttributeRead(value, (target, attribute) => reads.push([target, attribute]));
     for (const [target, attribute] of reads) {

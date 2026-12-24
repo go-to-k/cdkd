@@ -394,6 +394,19 @@ export async function provisionUpdate(
           lowered.push({ ...pc, requiresReplacement: false });
           continue;
         }
+        if (
+          verdict !== 'held' &&
+          verdict !== 'differs' &&
+          !forced &&
+          (await resolved.sameText(pc.path))
+        ) {
+          engine.logger.warn(
+            safeMsg`${logicalId}.${pc.path} is a create-only property written from the same secret as before, and AWS could not confirm its value (${verdict}). It is not replaced: if the secret was rotated, deploy with --replace-resource ${logicalId} to apply the new value.`
+          );
+          noEchoHeldPaths.add(pc.path);
+          lowered.push({ ...pc, requiresReplacement: false });
+          continue;
+        }
         if (verdict !== 'held') {
           // WARN, not debug: a replacement must never be unexplained. Never log the value.
           engine.logger.warn(

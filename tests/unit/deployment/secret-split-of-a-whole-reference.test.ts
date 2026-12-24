@@ -176,9 +176,13 @@ function asOlderWrote(h: Harness): void {
   }
 }
 
-function expectLive(h: Harness, value: string): void {
+function expectLive(
+  h: Harness,
+  value: string,
+  ids: readonly string[] = ['Plain', 'Named', 'Members']
+): void {
   expect(h.live.get('Plain')!['Value']).toBe(value);
-  expect(h.live.get('Named')!['Name']).toBe(value);
+  if (ids.includes('Named')) expect(h.live.get('Named')!['Name']).toBe(value);
   const members = h.live.get('Members') as {
     Environment: { Variables: Record<string, string> };
     Layers: string[];
@@ -719,7 +723,15 @@ describe('a nested stack whose secret was rotated since the last deploy', () => 
       return;
     }
     const today = valueOf(row.read, row.after, row.now);
-    expectLive(h, today);
+    // The parent's record holds no version of a secret it passed a piece of, so the same piece cut
+    // elsewhere is not known to be a rotated one: no resource is replaced over it.
+    const kept =
+      row.read === 'dash' &&
+      row.before === 'piece' &&
+      row.after === 'whole' &&
+      row.was === DELIMITED;
+    if (kept) expect(h.live.get('Named')!['Name']).toBe(valueOf(row.read, row.before, row.was));
+    expectLive(h, today, kept ? ['Plain', 'Members'] : undefined);
     await h.deploy(parentOf(PASSED[row.after], 1), APPROVED, child);
     expect(h.sent).toEqual([]);
   });

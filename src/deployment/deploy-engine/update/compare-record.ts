@@ -71,6 +71,7 @@ import {
   readsProducerReplacedThisRun,
 } from './helpers.js';
 import { readsNestedOutput, readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
+import { takenFnIfArms } from '../../recreate-target-readers.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
 import {
   unprovenSecretCoordinates,
@@ -255,6 +256,11 @@ export async function compareWithRecord(
     repairKey,
     hold: (key, value) =>
       holdReplayValues(engine.secretsRun.replayHeldValues, logicalId, key, value, false),
+    passedSecrets: new Set(
+      [...(engine.options.passedParameterClasses ?? [])].flatMap(([name, cls]) =>
+        cls === 'secret' ? [name] : []
+      )
+    ),
   });
   const literalRewrites = secretRerenderPairs(updateSecrets);
   if (literalRewrites.length > 0) {
@@ -496,7 +502,7 @@ export async function compareWithRecord(
         !(
           recordMatchesDesired &&
           readsOnlyUnchangedChildren(
-            desiredProps[key],
+            takenFnIfArms(desiredProps[key], noEchoSources?.conditions ?? {}),
             engine.secretsRun.unchangedChildRuns,
             engine.replacementRun.plan
           )

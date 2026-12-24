@@ -24,7 +24,7 @@ async function resolved(resolveFn: IntrinsicResolveFn, value: unknown): Promise<
  * Whether a split cuts a value the deploy has already put a secret in. Reference text a parameter
  * default or a mapping holds is cut as text instead, in both passes.
  */
-type CutsSecret = (operand: unknown) => Promise<boolean>;
+type CutsSecret = (operand: unknown, pieces: readonly unknown[]) => Promise<boolean>;
 
 async function readsPiece(
   node: unknown,
@@ -47,7 +47,13 @@ async function readsPiece(
   if (typeof delimiter !== 'string' || delimiter === '') return false;
   // A piece holding a whole reference is one the comparison did not cut.
   const pieces = await resolved(resolveFn, node);
-  return Array.isArray(pieces) && pieces.some(holdsWholeReference) && (await cutsSecret(operand));
+  return (
+    Array.isArray(pieces) && pieces.some(holdsWholeReference) && (await cutsSecret(operand, pieces))
+  );
+}
+
+function isWholeReference(piece: unknown): boolean {
+  return typeof piece === 'string' && dynamicReferenceTokens(piece)[0] === piece;
 }
 
 function holdsWholeReference(value: unknown): boolean {
@@ -123,7 +129,10 @@ export async function keepUnreadPieces(args: {
 }): Promise<Record<string, unknown>> {
   const { record, rawDesired, resolveFn } = args;
   // A delimiter out of the reference's own text cuts it only where the deploy cuts text too.
-  const cutsSecret: CutsSecret = async (operand) => {
+  const cutsSecret: CutsSecret = async (operand, pieces) => {
+    // Public text holds the delimiter and stays beside each reference, so a record of such pieces
+    // shows the split was deployed.
+    if (pieces.length > 1 && !pieces.some(isWholeReference)) return false;
     if (splitValueResolvesReferences(operand)) return true;
     const probe = await resolved(resolveFn, { 'Fn::Split': ['resolve:', operand] });
     return Array.isArray(probe) && probe.some(holdsWholeReference);

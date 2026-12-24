@@ -18,8 +18,11 @@ import {
   valueAtCoordinate,
   recordPassedNoEchoParameters,
 } from '../../secret-redaction.js';
+import { sentVersionsOf } from './legacy-spelling.js';
+import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redaction-masks.js';
 import {
   classifyPassedParameters,
+  notePassedVersions,
   inputFingerprinter,
   maskedInputFingerprintsFor,
   maskedPropertyFingerprintsOf,
@@ -30,6 +33,7 @@ import {
   publicReferencesMoved,
   publicReferencesOf,
   spelledReferencesVerdict,
+  valueTextVerdict,
   recordPassedParameterClasses,
   staleNoEchoNonProofs,
 } from '../../masked-property-fingerprints.js';
@@ -248,7 +252,24 @@ export async function resolveUpdateInputs(
     fingerprintSources &&
     inputFingerprinter(desiredProps, fingerprintSources, (key) => macCover.get(key));
   const movedMasked = new Set(
-    await movedMaskedProperties(currentResource, desiredProps, fingerprints)
+    await movedMaskedProperties(
+      currentResource,
+      desiredProps,
+      fingerprints,
+      undefined,
+      // The plan warned of every other verdict; this one it only sees from the next deploy on.
+      (key, verdict) => {
+        if (verdict === 'unproven') engine.logger.warn(unprovenProducerWarning(logicalId, key));
+      },
+      async (key) =>
+        (await engine.diffCalculator.maskedEditRequiresReplacement?.(
+          resourceType,
+          key,
+          currentResource.properties?.[key],
+          resolvedProps[key],
+          { oldProperties: currentResource.properties ?? {}, newProperties: resolvedProps }
+        )) === true
+    )
   );
   const corpora = [
     updateSecrets,
@@ -332,10 +353,9 @@ export async function resolveUpdateInputs(
     );
   }
   if (fingerprintSources !== undefined && resourceType === 'AWS::CloudFormation::Stack') {
-    recordPassedParameterClasses(
-      updateSecrets,
-      await classifyPassedParameters(desiredProps['Parameters'], fingerprintSources)
-    );
+    const classes = await classifyPassedParameters(desiredProps['Parameters'], fingerprintSources);
+    notePassedVersions(classes, sentVersionsOf(currentResource, updateSecrets));
+    recordPassedParameterClasses(updateSecrets, classes);
   }
   return {
     resourceType,
@@ -357,6 +377,9 @@ export async function resolveUpdateInputs(
     staleCoordinates,
     comparisonCoordinates,
     movedMasked,
+    /** Whether the value is written from the same references and public text as the one sent. */
+    sameText: async (key: string): Promise<boolean> =>
+      (await valueTextVerdict(currentResource, key, fingerprints)) === 'same',
     staleUnmovedKeys,
     staleUnprovableKeys,
   };
