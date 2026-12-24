@@ -69,6 +69,12 @@ cleanup() {
           leftovers+=("cdkd stack ${stack}: $(tail -3 <<<"${out}")")
       elif ! grep -q '(404' <<<"${out}"; then
         leftovers+=("cdkd stack ${stack}, not checked: ${out}")
+      # A deploy killed before its first state write leaves these, and maybe a resource.
+      elif ! out="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "cdkd/${stack}/${REGION}/" \
+        --query 'Contents[].Key' --output text 2>&1)"; then
+        leftovers+=("cdkd stack ${stack}, not checked: ${out}")
+      elif grep -qE '/(create-tokens|rollback-journal|lock)\.json' <<<"${out}"; then
+        leftovers+=("cdkd stack ${stack} has no state record, but an unfinished deploy left: ${out}")
       fi
     done
   fi
@@ -224,6 +230,9 @@ assert_eq "the included producer was updated" \
 assert_eq "the consumer reads the copy cdkd holds" "$(param_value shared-queue)" "${COPY_ARN}"
 
 echo "==> Phase 4: the documented way back to CloudFormation's values"
+app_imports() {
+  aws s3 cp "s3://${STATE_BUCKET}/$(state_key "${APP}")" - | jq -c '[(.imports // [])[].sourceStack]'
+}
 set +e
 OUT="$(node "${LOCAL_DIST}" destroy "${SHARED}" -e --force --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
 RC=$?
@@ -235,6 +244,7 @@ fi
 assert_line "${OUT}" "${APP}"
 cdkd_ok deploy "${APP}" -e --yes -c "literal=${SHARED_ARN}" >/dev/null
 assert_eq "the consumer holds the literal value" "$(param_value shared-queue)" "${SHARED_ARN}"
+assert_eq "the consumer no longer imports" "$(app_imports)" "[]"
 cdkd_ok destroy "${SHARED}" -e --force >/dev/null
 assert_eq "the consumer survived the destroy of the copy" "$(param_value shared-queue)" "${SHARED_ARN}"
 assert_gone_eventually "the copy's queue is left" \
@@ -242,6 +252,7 @@ assert_gone_eventually "the copy's queue is left" \
 OUT="$(cdkd_ok deploy "${APP}" --yes)"
 assert_line "${OUT}" "${SHARED} (${REGION}) stays with CloudFormation"
 assert_eq "the consumer reads CloudFormation's queue again" "$(param_value shared-queue)" "${SHARED_ARN}"
+assert_eq "the consumer imports again" "$(app_imports)" "[\"${SHARED}\"]"
 
 echo "==> Phase 5: destroy"
 for stack in "${APP}" "${NAMED_APP}" "${NAMED}"; do

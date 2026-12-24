@@ -38,6 +38,22 @@ vi.mock('../../../src/cli/config-loader.js', () => ({
   resolveUseCdkBootstrapAssets: vi.fn(() => false),
 }));
 
+/** The real selection, watched for what the command hands it. */
+const selections = vi.hoisted(() => [] as { profile?: string; cfnFallback: boolean }[]);
+vi.mock('../../../src/cli/commands/deploy/cfn-managed-dependencies.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('../../../src/cli/commands/deploy/cfn-managed-dependencies.js')
+    >();
+  return {
+    ...actual,
+    selectDeployStacks: (input: Parameters<typeof actual.selectDeployStacks>[0]) => {
+      selections.push(input as { profile?: string; cfnFallback: boolean });
+      return actual.selectDeployStacks(input);
+    },
+  };
+});
+
 const inCloudFormation = vi.hoisted(() => ({ value: false }));
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   AwsClients: vi.fn(() => ({
@@ -215,6 +231,13 @@ describe('cdkd diff --replace-resource command wiring (go-to-k/cdkd#7089)', () =
     const reported = await runDiff([STACK, '--replace-resource', 'Fn']);
     expect(lastExitCode).toBe(1);
     expect(reported).toContain('Fn: declared by TopStack, Dep');
+  });
+
+  it('asks with the profile of the run', async () => {
+    synthesized(appStack(STACK, topTemplate(), ['Dep']), appStack('Dep', topTemplate()));
+    selections.length = 0;
+    await runDiff([STACK, '--replace-resource', 'Fn', '--profile', 'dev']);
+    expect(selections[0]?.profile).toBe('dev');
   });
 
   it('refuses it under --no-cfn-fallback, whose deploy asks CloudFormation nothing', async () => {

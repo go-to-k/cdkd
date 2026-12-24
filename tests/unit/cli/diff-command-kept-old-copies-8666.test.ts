@@ -8,6 +8,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 
+/** The real selection, watched for what the command hands it. */
+const selections = vi.hoisted(() => [] as { profile?: string; cfnFallback: boolean }[]);
+vi.mock('../../../src/cli/commands/deploy/cfn-managed-dependencies.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('../../../src/cli/commands/deploy/cfn-managed-dependencies.js')
+    >();
+  return {
+    ...actual,
+    selectDeployStacks: (input: Parameters<typeof actual.selectDeployStacks>[0]) => {
+      selections.push(input as { profile?: string; cfnFallback: boolean });
+      return actual.selectDeployStacks(input);
+    },
+  };
+});
+
 const inCloudFormation = vi.hoisted(() => new Set<string>());
 const states = vi.hoisted(() => ({ byName: {} as Record<string, StackState> }));
 const getState = vi.hoisted(() =>
@@ -220,6 +236,15 @@ describe('cdkd diff and an old copy a consumer holds (go-to-k/cdkd#8666)', () =>
     } finally {
       inCloudFormation.clear();
     }
+  }, 30_000);
+
+  it.each([
+    [[], true],
+    [['--no-cfn-fallback'], false],
+  ])('picks the run with the flags of the diff: %j', async (flags, cfnFallback) => {
+    selections.length = 0;
+    await runDiff(['Prod', 'Dep', '--state-bucket', 'b', '--json', '--profile', 'dev', ...flags]);
+    expect(selections.map((s) => [s.profile, s.cfnFallback])).toEqual([['dev', cfnFallback]]);
   }, 30_000);
 
   it('reads no other stack when no entry is held', async () => {

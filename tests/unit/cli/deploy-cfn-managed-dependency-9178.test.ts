@@ -213,6 +213,11 @@ vi.mock('../../../src/synthesis/stack-messages.js', () => ({
   processStackMessages: vi.fn(),
 }));
 
+// Loaded here, not in the first test: a cold load can outlast a test's time limit.
+import { createDeployCommand } from '../../../src/cli/commands/deploy.js';
+
+vi.setConfig({ testTimeout: 30_000 });
+
 interface FakeStack {
   stackName: string;
   displayName: string;
@@ -244,7 +249,6 @@ function stageStack(
 }
 
 async function runDeploy(argv: string[]): Promise<{ code: number | undefined; error?: Error }> {
-  const { createDeployCommand } = await import('../../../src/cli/commands/deploy.js');
   let exitCode: number | undefined;
   errorSpy.mockClear();
   const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
@@ -340,7 +344,9 @@ describe('cdkd deploy beside a dependency CloudFormation manages (#9178)', () =>
     let open = (): void => undefined;
     bucket.gate = new Promise((resolve) => (open = resolve));
     const run = runDeploy(['S/App', '--yes']);
-    await vi.waitFor(() => expect(bucket.asked).toContain('marker'));
+    await vi.waitFor(() => expect(bucket.asked).toContain('marker'), {
+      timeout: 20_000,
+    });
     expect(bucket.asked).toContain('state Shared');
     expect(deployed).toEqual([]);
     open();

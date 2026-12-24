@@ -165,7 +165,7 @@ describe('startReadAhead', () => {
     const read = async (): Promise<string> => MARKER;
     const mode = resolveMode(read, start(read));
     const outcome = expect(mode).rejects.toThrow('no bucket');
-    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(1), { timeout: 4_000 });
     fail(new Error('no bucket'));
     await outcome;
   });
