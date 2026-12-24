@@ -1031,11 +1031,23 @@ function computeEcsServiceRuntimeEdges(
   if (services.length === 0) return [];
   const inContext = (id: string) => ownResource(context, id);
   const { policiesOfRole, networkPath } = runtimeTargets(resources, inContext);
-  if (policiesOfRole.size === 0 && networkPath.length === 0) return [];
+  const typeOf = (id: string) => inContext(id)?.resourceType;
+  // From the context: an endpoint that stays still loses its rule.
+  const endpointGroups = new Set(
+    Object.keys(context)
+      .filter((id) => typeOf(id) === 'AWS::EC2::VPCEndpoint')
+      .flatMap((id) => recordedDependencies(inContext(id)))
+  );
+  const endpointRules = Object.keys(resources).filter(
+    (id) =>
+      typeOf(id) === 'AWS::EC2::SecurityGroupIngress' &&
+      recordedDependencies(inContext(id)).some((dep) => endpointGroups.has(dep))
+  );
+  const targets = [...networkPath, ...endpointRules];
+  if (policiesOfRole.size === 0 && targets.length === 0) return [];
   const { add, edges } = cycleSafeEdgeAdder(context, existing);
   const { vpcsOf, targetVpcs } = vpcReach(context, inContext);
 
-  const typeOf = (id: string) => inContext(id)?.resourceType;
   const reach = (start: string, follow?: ReadonlySet<string>): string[] => {
     const seen = new Set<string>([start]);
     for (const id of seen) {
@@ -1048,17 +1060,6 @@ function computeEcsServiceRuntimeEdges(
   const associations = Object.keys(context).filter(
     (id) => typeOf(id) === 'AWS::ECS::ClusterCapacityProviderAssociations'
   );
-  const endpointGroups = new Set(
-    networkPath
-      .filter((id) => typeOf(id) === 'AWS::EC2::VPCEndpoint')
-      .flatMap((id) => recordedDependencies(inContext(id)))
-  );
-  const endpointRules = Object.keys(resources).filter(
-    (id) =>
-      typeOf(id) === 'AWS::EC2::SecurityGroupIngress' &&
-      recordedDependencies(inContext(id)).some((dep) => endpointGroups.has(dep))
-  );
-  const targets = [...networkPath, ...endpointRules];
 
   for (const [serviceId, service] of services) {
     const direct = reach(serviceId);

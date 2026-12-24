@@ -62,6 +62,24 @@ describe('an ECS service is deleted before what its instances need to report the
     expect(edges).not.toContain('SshRule');
   });
 
+  it('holds the rule of an endpoint that stays when only the capacity is removed', () => {
+    const all = stack({
+      EndpointSg: r('AWS::EC2::SecurityGroup', ['Vpc']),
+      EndpointRule: r('AWS::EC2::SecurityGroupIngress', ['EndpointSg', 'Sg']),
+      Endpoint: r('AWS::EC2::VPCEndpoint', ['Vpc', 'Subnet', 'EndpointSg']),
+    });
+    const removed = Object.fromEntries(
+      ['Service', 'ClusterAssoc', 'Provider', 'Asg', 'Lt', 'Sg', 'EndpointRule'].map((id) => [
+        id,
+        all[id]!,
+      ])
+    );
+    expect(computeImplicitDeleteEdges(removed, all)).toContainEqual({
+      before: 'Service',
+      after: 'EndpointRule',
+    });
+  });
+
   it('reaches the group through the cluster association alone (a default strategy)', () => {
     expect(after(stack({ Service: r('AWS::ECS::Service', ['Cluster', 'ClusterAssoc']) }))).toEqual([
       'Attach',
