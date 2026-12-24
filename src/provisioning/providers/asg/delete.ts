@@ -42,6 +42,7 @@ import {
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { readsStatusAgain } from '../../status-read-again.js';
+import { readEcsProtection, releaseScaleInProtection } from './ecs-managed-protection.js';
 
 export async function deleteImpl(
   this: ASGProvider,
@@ -655,10 +656,12 @@ export async function scaleInThenDelete(
   const protection = group.DeletionProtection;
   if (typeof protection === 'string' && protection !== 'none') throw refusal;
   const stuck = instancesScaleInCannotTerminate(group.Instances ?? []);
-  if (stuck.length > 0) {
+  const ecs = stuck.length > 0 ? await readEcsProtection(provider, group, stuck) : undefined;
+  const toRelease = ecs?.kind === 'idle' ? ecs.instanceIds : [];
+  if (stuck.length > toRelease.length) {
     throw new ScaleInRefusal(
       refusalText(
-        `scaling it to 0 cannot terminate ${stuck.length} instance(s) protected from scale in, in Standby or retained: ${describeInstances(stuck)}. ${STUCK_REMEDY}`
+        `scaling it to 0 cannot terminate ${stuck.length} instance(s) protected from scale in, in Standby or retained: ${describeInstances(stuck)}.${ecs?.kind === 'held' ? ` ECS manages this group, and ${ecs.reason}.` : ''} ${STUCK_REMEDY}`
       ),
       resourceType,
       logicalId,
@@ -737,6 +740,15 @@ export async function scaleInThenDelete(
     }
   }
 
+  if (toRelease.length > 0) {
+    provider.logger.info(
+      mask(
+        `Turning off the scale-in protection ECS left on ${toRelease.length} idle instance(s) of AutoScalingGroup ${logicalId}`
+      )
+    );
+    await releaseScaleInProtection(provider, physicalId, toRelease);
+  }
+
   let remaining: GroupInstance[] = group.Instances ?? [];
   let raisedPolls = 0;
   while (withinBudget()) {
@@ -761,7 +773,10 @@ export async function scaleInThenDelete(
     }
     remaining = current.Instances ?? [];
     if (remaining.length > 0) {
-      const nowStuck = instancesScaleInCannotTerminate(remaining);
+      // A read can lag the release of the protection.
+      const nowStuck = instancesScaleInCannotTerminate(remaining).filter(
+        (i) => !(i.LifecycleState === 'InService' && toRelease.includes(i.InstanceId ?? ''))
+      );
       if (nowStuck.length === remaining.length) {
         throw new ScaleInRefusal(
           refusalText(

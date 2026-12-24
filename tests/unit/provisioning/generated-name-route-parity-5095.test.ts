@@ -75,6 +75,13 @@ const CC_ONLY = [
   'AWS::VpcLattice::Service',
   // go-to-k/cdkd#8086
   ...CC_HANDLER_LETTER_FIRST_TYPES,
+  // go-to-k/cdkd#9115
+  'AWS::IoT::CustomMetric',
+  'AWS::IoT::Dimension',
+  'AWS::IoT::MitigationAction',
+  'AWS::IoT::ScheduledAudit',
+  'AWS::IoT::SecurityProfile',
+  'AWS::ECS::Daemon',
 ];
 
 /**

@@ -355,7 +355,6 @@ AWS::ECR::PublicRepository.RepositoryName
 AWS::ECR::PullThroughCacheRule.EcrRepositoryPrefix
 AWS::ECS::CapacityProvider.ClusterName
 AWS::ECS::CapacityProvider.Name
-AWS::ECS::Daemon.DaemonName
 AWS::ECS::ExpressGatewayService.ServiceName
 AWS::ECS::TaskSet.ExternalId
 AWS::EFS::FileSystem.AvailabilityZoneName
@@ -510,17 +509,12 @@ AWS::IoT::BillingGroup.BillingGroupName
 AWS::IoT::CertificateProvider.CertificateProviderName
 AWS::IoT::Command.DisplayName
 AWS::IoT::CustomMetric.DisplayName
-AWS::IoT::CustomMetric.MetricName
-AWS::IoT::Dimension.Name
 AWS::IoT::DomainConfiguration.DomainConfigurationName
 AWS::IoT::DomainConfiguration.DomainName
 AWS::IoT::FleetMetric.IndexName
-AWS::IoT::MitigationAction.ActionName
 AWS::IoT::Policy.PolicyName
 AWS::IoT::ProvisioningTemplate.TemplateName
 AWS::IoT::RoleAlias.RoleAlias
-AWS::IoT::ScheduledAudit.ScheduledAuditName
-AWS::IoT::SecurityProfile.SecurityProfileName
 AWS::IoT::SoftwarePackage.PackageName
 AWS::IoT::SoftwarePackageVersion.VersionName
 AWS::IoT::Thing.ThingName
