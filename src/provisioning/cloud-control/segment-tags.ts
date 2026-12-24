@@ -4,7 +4,7 @@ import type { JsonPatchOp } from '../json-patch-generator.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
-import { planTagDiff, readTagList } from '../tag-list.js';
+import { planTagDiff, readTagList, tagMapAsList } from '../tag-list.js';
 import { applyServiceTags, serviceTagClient, type ServiceTagsResult } from './service-tags.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
@@ -26,13 +26,13 @@ function dimensionsMatch(model: Model, matches: (dimension: object) => boolean):
 }
 
 export function segmentTagsHeld(previous: unknown, desired: unknown, live: unknown): boolean {
-  const wanted = readTagList(desired, 'desired');
-  const actual = readTagList(live, 'recorded');
+  const wanted = readTagList(tagMapAsList(desired), 'desired');
+  const actual = readTagList(tagMapAsList(live), 'recorded');
   if (wanted.kind !== 'tags' || actual.kind !== 'tags') return false;
   const values = new Map(actual.tags.map((t) => [t.Key, t.Value]));
   return (
     wanted.tags.every(({ Key, Value }) => values.get(Key) === Value) &&
-    planTagDiff(previous, wanted.tags).remove.every((key) => !values.has(key))
+    planTagDiff(tagMapAsList(previous), wanted.tags).remove.every((key) => !values.has(key))
   );
 }
 

@@ -1,5 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-15 (dated in scripts/cfn-verdicts.ts) */
-import { KEPT_16, refused16 } from './cc-top-level-removals-batch-16.js';
+import { KEPT_16, refused16, TAGS_RESET_9081 } from './cc-top-level-removals-batch-16.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 type Condition = Pick<
@@ -568,8 +568,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
         'S3 supports no update of an access grant other than its tags',
         'keep AccessGrantsLocationConfiguration in the template'
       ),
+      Tags: TAGS_RESET_9081,
     },
   ],
+  ['AWS::S3::AccessGrantsLocation', { Tags: TAGS_RESET_9081 }],
+  ['AWS::SageMaker::Project', { Tags: TAGS_RESET_9081 }],
+  ['AWS::Route53RecoveryControl::ControlPanel', { Tags: TAGS_RESET_9081 }],
   [
     'AWS::SSM::DefaultHostManagementConfiguration',
     {

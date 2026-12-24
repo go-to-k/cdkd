@@ -8,6 +8,11 @@ type Condition = Omit<
 const BATCH_16 = { measuredOn: '2026-12-24', evidence: '#8040' } as const;
 export const RESET_16: CcRemovalMeasurement = { ...BATCH_16, verdict: 'reset' };
 export const KEPT_16: CcRemovalMeasurement = { ...BATCH_16, verdict: 'kept-cfn-parity' };
+export const TAGS_RESET_9081: CcRemovalMeasurement = {
+  measuredOn: '2026-12-24',
+  verdict: 'reset',
+  evidence: '#9081',
+};
 export function refused16(cause: string, nextStep: string, when?: Condition): CcRemovalMeasurement {
   return { ...BATCH_16, verdict: 'refuse-cfn-fails', cause, nextStep, ...when };
 }
@@ -261,7 +266,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_16: ReadonlyArray<
       ),
     },
   ],
-  ['AWS::S3::AccessGrantsInstance', { IdentityCenterArn: KEPT_16 }],
+  ['AWS::S3::AccessGrantsInstance', { IdentityCenterArn: KEPT_16, Tags: TAGS_RESET_9081 }],
   ['AWS::SES::VdmAttributes', { DashboardAttributes: RESET_16, GuardianAttributes: RESET_16 }],
   [
     'AWS::SSO::Application',

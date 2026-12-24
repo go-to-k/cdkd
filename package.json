@@ -112,6 +112,7 @@
     "@aws-sdk/client-rds": "^3.1189.0",
     "@aws-sdk/client-redshift": "^3.1189.0",
     "@aws-sdk/client-redshift-serverless": "^3.1189.0",
+    "@aws-sdk/client-resource-groups-tagging-api": "^3.1196.0",
     "@aws-sdk/client-route-53": "^3.1189.0",
     "@aws-sdk/client-s3": "^3.1195.0",
     "@aws-sdk/client-s3-control": "^3.1189.0",
