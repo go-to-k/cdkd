@@ -55,7 +55,7 @@ describe('an ECS service is deleted before what its instances need to report the
         EndpointSg: r('AWS::EC2::SecurityGroup', ['Vpc']),
         EndpointRule: r('AWS::EC2::SecurityGroupIngress', ['EndpointSg', 'Sg']),
         Endpoint: r('AWS::EC2::VPCEndpoint', ['Vpc', 'Subnet', 'EndpointSg']),
-        SshRule: r('AWS::EC2::SecurityGroupIngress', ['Sg']),
+        SshRule: r('AWS::EC2::SecurityGroupIngress', ['Sg', 'Vpc']),
       })
     );
     expect(edges).toEqual(expect.arrayContaining(['Endpoint', 'EndpointRule']));

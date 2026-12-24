@@ -1045,7 +1045,9 @@ function computeEcsServiceRuntimeEdges(
       .flatMap((id): unknown[] => {
         const groupIds: unknown = inContext(id)?.properties?.['SecurityGroupIds'];
         return [
-          ...recordedDependencies(inContext(id)),
+          ...recordedDependencies(inContext(id)).filter(
+            (dep) => typeOf(dep) === 'AWS::EC2::SecurityGroup'
+          ),
           ...(Array.isArray(groupIds) ? (groupIds as unknown[]) : []),
         ];
       })
