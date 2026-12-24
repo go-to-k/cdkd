@@ -30,6 +30,7 @@ import {
   publicReferencesMoved,
   publicReferencesOf,
   spelledReferencesVerdict,
+  valueTextVerdict,
   recordPassedParameterClasses,
   staleNoEchoNonProofs,
 } from '../../masked-property-fingerprints.js';
@@ -248,7 +249,21 @@ export async function resolveUpdateInputs(
     fingerprintSources &&
     inputFingerprinter(desiredProps, fingerprintSources, (key) => macCover.get(key));
   const movedMasked = new Set(
-    await movedMaskedProperties(currentResource, desiredProps, fingerprints)
+    await movedMaskedProperties(
+      currentResource,
+      desiredProps,
+      fingerprints,
+      undefined,
+      undefined,
+      async (key) =>
+        (await engine.diffCalculator.maskedEditRequiresReplacement?.(
+          resourceType,
+          key,
+          currentResource.properties?.[key],
+          resolvedProps[key],
+          { oldProperties: currentResource.properties ?? {}, newProperties: resolvedProps }
+        )) === true
+    )
   );
   const corpora = [
     updateSecrets,
@@ -357,6 +372,9 @@ export async function resolveUpdateInputs(
     staleCoordinates,
     comparisonCoordinates,
     movedMasked,
+    /** Whether the value is written from the same references and public text as the one sent. */
+    sameText: async (key: string): Promise<boolean> =>
+      (await valueTextVerdict(currentResource, key, fingerprints)) === 'same',
     staleUnmovedKeys,
     staleUnprovableKeys,
   };

@@ -387,7 +387,9 @@ export interface SpelledTexts {
   /** The digests of the inputs the property takes. Compare only; never record. */
   used: readonly string[];
   /** Digest of what the whole value is written from. */
-  value?: { digest: string; closed: boolean } | undefined;
+  value?:
+    | { digest: string; closed: boolean; undecided: boolean; passed: string | undefined }
+    | undefined;
 }
 
 export async function maskedInputFingerprint(
@@ -407,9 +409,14 @@ function spelledTexts(
       .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, node, text }))
       .digest('hex');
   const digests = [...new Set(spelled.map(digestOf))].sort();
-  const value = text && { digest: valueTextDigest(text), closed: text.closed };
+  const value = text && {
+    digest: valueTextDigest(text),
+    closed: text.closed,
+    undecided: text.undecided === true,
+    passed: text.passed,
+  };
   return {
-    entry: `${SPELLED_FINGERPRINT_PREFIX}${[...digests, ...(value ? [value.digest] : [])].join(',')}`,
+    entry: `${SPELLED_FINGERPRINT_PREFIX}${[...digests, value?.digest, value?.passed].filter((digest) => digest !== undefined).join(',')}`,
     value,
     used: [...new Set(spelled.filter((input) => input.used).map(digestOf))],
   };

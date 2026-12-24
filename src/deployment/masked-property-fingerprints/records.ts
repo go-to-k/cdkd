@@ -8,7 +8,7 @@ import {
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import { passedSecretSendFailed } from '../passed-secret-marks.js';
-import { valueTextVerdict } from './spelled-references.js';
+import { passedTextRewritten, valueTextVerdict } from './spelled-references.js';
 import { holdsSplit, recordsReferenceUnmasked } from './split-reads.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -353,7 +353,9 @@ export async function movedMaskedProperties(
     /** Set where an older stamp says nothing about these producer properties. */
     unseen?: readonly RepeatedProperty[]
   ) => void,
-  onUnverified?: (key: string, verdict: UnverifiedPassedSecret | 'none') => void
+  onUnverified?: (key: string, verdict: UnverifiedPassedSecret | 'none') => void,
+  /** Such a key is never replaced on a move that is not proven. */
+  createOnly?: (key: string) => Promise<boolean>
 ): Promise<string[]> {
   const recorded = maskedPropertyFingerprintsOf(record);
   if (recorded.size === 0) return [];
@@ -376,7 +378,16 @@ export async function movedMaskedProperties(
     const passed =
       fingerprinter && (await passedSecretVerdictOf(fingerprinter, key, record));
     if (passed === 'changed') {
-      moved.push(key);
+      if (
+        text === 'same' &&
+        !passedSecretSendFailed(record, key) &&
+        (await passedTextRewritten(record, key, fingerprinter)) &&
+        (await createOnly?.(key)) === true
+      ) {
+        onUnverified?.(key, 'none');
+      } else {
+        moved.push(key);
+      }
       continue;
     }
     if (text === 'same') continue;
@@ -385,8 +396,13 @@ export async function movedMaskedProperties(
       continue;
     }
     if (fingerprinter === undefined || passed === undefined) continue;
-    if (text === 'moved') {
-      if (passed !== 'confirmed') moved.push(key);
+    if (text === 'moved' || text === 'moved-unproven') {
+      if (passed === 'confirmed') continue;
+      if (text === 'moved-unproven' && (await createOnly?.(key)) === true) {
+        onUnverified?.(key, 'none');
+      } else {
+        moved.push(key);
+      }
       continue;
     }
     const bound = inputs.get(key);

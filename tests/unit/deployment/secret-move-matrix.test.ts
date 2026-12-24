@@ -53,8 +53,10 @@ import {
   clearText,
   LEVELS,
   MOVES,
+  PLACES,
   SECRETS,
   valuesOf,
+  type Place,
   type Stacks,
 } from './_secret-move-matrix.js';
 import { GRANDCHILD_PATH, secretSplitHarness, type Harness } from './_secret-split-harness.js';
@@ -69,37 +71,49 @@ const deploy = (h: Harness, { parent, child, grandchild }: Stacks): Promise<void
   h.deploy(parent, { noRollback: true }, child, grandchild);
 const wrong = (h: Harness, expected: Record<string, unknown>): string[] => {
   const now = valuesOf(h);
-  // cdkd sends the text of a parameter's reference, and a record cannot tell it from its value.
-  if (JSON.stringify(expected).includes('"{{resolve:')) return [];
   return Object.keys(expected)
     .filter((id) => now[id] !== expected[id])
     .map((id) => `${id}: ${String(now[id])}, not ${String(expected[id])}`);
 };
 
-describe.each(Object.keys(LEVELS))('%s', (level) => {
-  const build = LEVELS[level]!(GRANDCHILD_PATH);
-  describe.each([true, false])('KMS usable: %s', (usable) => {
-    it.each(Object.entries(MOVES))('%s', async (_name, [from, to]) => {
-      KMS.down = !usable;
-      const fresh = started();
-      await deploy(fresh, build(to));
-      const expected = valuesOf(fresh);
-      const h = started();
-      const seen: Record<string, unknown> = {};
-      const note = (name: string, found: readonly string[]): void => {
-        if (found.length > 0) seen[name] = [...found];
-      };
-      await deploy(h, build(from));
-      await deploy(h, build(from));
-      note('unchanged', h.sent);
+/** cdkd sends the text of a parameter's reference, and a record cannot tell it from its value. */
+const UNTOLD = 'R to a parameter of it';
+
+const cases = Object.keys(LEVELS).flatMap((level) =>
+  [true, false].flatMap((usable) =>
+    (Object.keys(PLACES) as Place[]).map((place) => [level, usable, place] as const)
+  )
+);
+describe.each(cases)('%s, KMS usable: %s, %s', (level, usable, place) => {
+  const build = LEVELS[level]!(GRANDCHILD_PATH, place);
+  it.each(Object.entries(MOVES))('%s', async (name, [from, to]) => {
+    KMS.down = !usable;
+    const fresh = started();
+    await deploy(fresh, build(to));
+    const expected = valuesOf(fresh);
+    const h = started();
+    const seen: Record<string, unknown> = {};
+    const note = (what: string, found: readonly string[]): void => {
+      if (found.length > 0) seen[what] = [...found];
+    };
+    await deploy(h, build(from));
+    const before = valuesOf(h);
+    await deploy(h, build(from));
+    note('unchanged', h.sent);
+    await deploy(h, build(to));
+    if (name !== UNTOLD) note('not sent', wrong(h, expected));
+    note(
+      'replaced for nothing',
+      h.sent.filter((sent) => {
+        const id = /^create (.*)$/.exec(sent)?.[1];
+        return id !== undefined && before[id] === expected[id];
+      })
+    );
+    for (const redeploy of ['1', '2', '3']) {
       await deploy(h, build(to));
-      note('not sent', wrong(h, expected));
-      for (const redeploy of ['1', '2', '3']) {
-        await deploy(h, build(to));
-        note(`redeploy ${redeploy}`, h.sent);
-      }
-      note('clear', clearText(h));
-      expect(seen).toEqual({});
-    });
+      note(`redeploy ${redeploy}`, h.sent);
+    }
+    note('clear', clearText(h));
+    expect(seen).toEqual({});
   });
 });

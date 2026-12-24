@@ -8,7 +8,7 @@ import { takenFnIfArms } from '../recreate-target-readers.js';
 import { noEchoParametersReadBy, type NoEchoPositionSources } from '../secret-redaction.js';
 import type { BindingFingerprinter } from '../masked-property-fingerprints.js';
 import {
-  DROPPED_PASSED_SECRET_MACS,
+  RESEND_PASSED_SECRET_MACS,
   noEchoMacInputBindingsOf,
   noEchoMacParametersOf,
   noEchoMacVerdict,
@@ -260,7 +260,7 @@ export function dropFailedUpdateMacs(
         !sent.has(key)
           ? [[key, entry]]
           : rawPassedSecretMember(record, key) !== undefined
-            ? [[key, { [PASSED_SECRET_MACS]: { ...DROPPED_PASSED_SECRET_MACS } }]]
+            ? [[key, { [PASSED_SECRET_MACS]: { ...RESEND_PASSED_SECRET_MACS } }]]
             : []
       )
     );

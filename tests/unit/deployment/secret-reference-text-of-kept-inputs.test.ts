@@ -49,6 +49,7 @@ import {
   parameterInputsFor,
 } from '../../../src/deployment/masked-property-fingerprints.js';
 import { canonicalJson } from '../../../src/deployment/masked-property-fingerprints/core.js';
+import { valueTextDigest } from '../../../src/deployment/masked-property-fingerprints/value-text.js';
 import { CHILD, PARENT, secretSplitHarness } from './_secret-split-harness.js';
 
 const A = '{{resolve:secretsmanager:dbone}}';
@@ -144,6 +145,9 @@ function digestOf(pairs: Array<[unknown, unknown]>): string {
   return `spelled-sha256:${digests.sort().join(',')}`;
 }
 
+/** The digest of what the whole value is written from. */
+const VALUE_TEXT = /,?v[0-9a-f]{64}(?=\+|$)/;
+
 function recordOf(h: ReturnType<typeof secretSplitHarness>, stack = PARENT): ResourceState {
   return h.states.get(stack)!.resources['R']!;
 }
@@ -176,7 +180,8 @@ describe('an input pointed at another secret', () => {
     await h.deploy(row.template(text(A)));
     const before = recordOf(h);
     const entry = spelledOf(before)['Value']!;
-    expect(entry).toBe(
+    expect(entry).toMatch(VALUE_TEXT);
+    expect(entry.replace(VALUE_TEXT, '')).toBe(
       `${digestOf(row.pairs(text(A)))}+${before.maskedPropertyInputFingerprints!['Value']!}`
     );
     const saved = JSON.stringify(before);
@@ -491,7 +496,7 @@ describe('an input whose text must not be hashed', () => {
     expect(kindOf({ nestedChild: true, supplied: {} })).toEqual({ kind: 'secret', spelled: A });
   });
 
-  it('a value passed to a nested child: the parent row holds the entry, the child none', async () => {
+  it('a value passed to a nested child: the parent row holds the entry, the child what it is written from', async () => {
     const parent = (text: string): CloudFormationTemplate =>
       ({
         ...parameter(text),
@@ -510,7 +515,7 @@ describe('an input whose text must not be hashed', () => {
     await h.deploy(parent(A), {}, child);
     const row = h.states.get(PARENT)!.resources['Child']!;
     expect(spelledOf(row)['Parameters']).toContain(digestOf([[REF_DB, A]]));
-    expect(recordOf(h, CHILD).maskedPropertySpelledFingerprints).toBeUndefined();
+    expect(spelledOf(recordOf(h, CHILD))['Value']).toMatch(/^spelled-sha256:v[0-9a-f]{64}\+/);
     expect((await h.diff(parent(A), child)).changes.get('Child')!.changeType).toBe('NO_CHANGE');
     expect((await h.diff(parent(B), child)).changes.get('Child')!.changeType).toBe('UPDATE');
   });
@@ -530,6 +535,11 @@ describe('an input whose text must not be hashed', () => {
         resolve: async () => resolved,
       }
     ).spelled('Value');
-    expect(spelled?.entry).toBe(hashed ? digestOf([[read, B]]) : undefined);
+    expect(spelled!.entry).toMatch(VALUE_TEXT);
+    expect(spelled!.entry.replace(VALUE_TEXT, '')).toBe(hashed ? digestOf([[read, B]]) : 'spelled-sha256:');
+    // The import stands as the template node, so nothing it carries is hashed.
+    expect(spelled!.value!.digest).toBe(
+      valueTextDigest({ text: { 'Fn::Join': ['', [read, `/${API}`]] }, closed: false })
+    );
   });
 });

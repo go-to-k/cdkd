@@ -19,7 +19,7 @@ import {
   passedSecretSendFailed,
   PASSED_SECRET_MACS,
   rawPassedSecretMember,
-  UNPROVEN_PASSED_SECRET_MACS,
+  DROPPED_PASSED_SECRET_MACS,
 } from './passed-secret-marks.js';
 
 import {
@@ -31,7 +31,7 @@ import {
 
 export { NOECHO_MAC_KEY_ALIAS };
 export {
-  DROPPED_PASSED_SECRET_MACS,
+  RESEND_PASSED_SECRET_MACS,
   PASSED_SECRET_MACS,
   rawPassedSecretMember,
 } from './passed-secret-marks.js';
@@ -555,7 +555,7 @@ export function withNoEchoValueMacs(
     isPlainRecord(field)
       ? Object.keys(field)
           .filter((key) => rawPassedSecretMember(persisted, key) !== undefined)
-          .map((key) => [key, { [PASSED_SECRET_MACS]: { ...UNPROVEN_PASSED_SECRET_MACS } }])
+          .map((key) => [key, { [PASSED_SECRET_MACS]: { ...DROPPED_PASSED_SECRET_MACS } }])
       : [];
   if (templateProps === undefined) {
     if (persisted.noEchoValueMacs === undefined) return persisted;
@@ -586,7 +586,7 @@ export function withNoEchoValueMacs(
         : {
             // The provider kept this value unsent: counted as changed, it would never settle.
             [PASSED_SECRET_MACS]: (passedSecretSendFailed(persisted, key)
-              ? { ...UNPROVEN_PASSED_SECRET_MACS }
+              ? { ...DROPPED_PASSED_SECRET_MACS }
               : previousPassed) as PassedSecretMacsMember,
           };
     // Carry the old member only if bound to this save's fingerprint: a stale one reads unusable on

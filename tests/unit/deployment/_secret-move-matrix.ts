@@ -21,17 +21,25 @@ const parameter = (value: unknown): object => ({
   Type: 'AWS::SSM::Parameter',
   Properties: { Type: 'String', Value: value },
 });
+const replaced = (value: unknown): object => ({
+  Type: 'AWS::SNS::Subscription',
+  Properties: { Protocol: 'https', TopicArn: 't', Endpoint: value },
+});
+/** What takes the values: a property AWS updates, or one it replaces the resource for. */
+export const PLACES = { updated: parameter, replaced };
+export type Place = keyof typeof PLACES;
 const attribute = (id: string, name: string): unknown => ({ 'Fn::GetAtt': [id, name] });
 
 /** A producer per shape of `source`, and per producer a reader per shape of its attribute. */
-function readers(source: unknown): Record<string, object> {
+function readers(source: unknown, place: Place): Record<string, object> {
+  const reader = PLACES[place];
   const out: Record<string, object> = {};
   for (const [made, make] of Object.entries(SHAPES)) {
     out[`P${made}`] = parameter(make(source));
     for (const [read, shape] of Object.entries(SHAPES)) {
-      out[`X${made}To${read}`] = parameter(shape(attribute(`P${made}`, 'Value')));
+      out[`X${made}To${read}`] = reader(shape(attribute(`P${made}`, 'Value')));
     }
-    out[`X${made}ToSub`] = parameter({ 'Fn::Sub': `q/\${P${made}.Value}` });
+    out[`X${made}ToSub`] = reader({ 'Fn::Sub': `q/\${P${made}.Value}` });
   }
   return out;
 }
@@ -59,6 +67,7 @@ export const MOVES: Record<string, [from: Side, to: Side]> = {
   'R to a parameter of it': [literal(R), fromParameter(R)],
   'a parameter of R to one of O': [fromParameter(R), fromParameter(O)],
   'pre/ a parameter of R to one of O': [fromParameter(R, pre), fromParameter(O, pre)],
+  'a piece of R to that piece cut again': [literal(cut(R)), literal(cut(cut(R)))],
 };
 
 export interface Stacks {
@@ -95,39 +104,40 @@ function childOutputs(): Record<string, unknown> {
   }
   return out;
 }
-function parentReaders(): Record<string, object> {
+function parentReaders(place: Place): Record<string, object> {
+  const reader = PLACES[place];
   const out: Record<string, object> = {};
   for (const name of Object.keys(childOutputs())) {
     for (const [read, shape] of Object.entries(SHAPES)) {
-      out[`Y${name}To${read}`] = parameter(shape(attribute('Child', `Outputs.${name}`)));
+      out[`Y${name}To${read}`] = reader(shape(attribute('Child', `Outputs.${name}`)));
     }
-    out[`Y${name}ToSub`] = parameter({ 'Fn::Sub': `q/\${Child.Outputs.${name}}` });
+    out[`Y${name}ToSub`] = reader({ 'Fn::Sub': `q/\${Child.Outputs.${name}}` });
   }
   return out;
 }
 const values = (all: Record<string, unknown>): object =>
   Object.fromEntries(Object.entries(all).map(([name, value]) => [name, { Value: value }]));
 
-export const LEVELS: Record<string, (grandchildPath: string) => Build> = {
-  'one stack': () => (side) => ({ parent: stack(side, readers(side.value)) }),
-  child: () => (side) => ({
+export const LEVELS: Record<string, (grandchildPath: string, place: Place) => Build> = {
+  'one stack': (_, place) => (side) => ({ parent: stack(side, readers(side.value, place)) }),
+  child: (_, place) => (side) => ({
     parent: stack(side, { Child: nested(side.value) }),
-    child: childOf(readers({ Ref: 'In' }), values(childOutputs())),
+    child: childOf(readers({ Ref: 'In' }, place), values(childOutputs())),
   }),
-  'reader in the parent': () => (side) => ({
-    parent: stack(side, { Child: nested(side.value), ...parentReaders() }),
-    child: childOf(readers({ Ref: 'In' }), values(childOutputs())),
+  'reader in the parent': (_, place) => (side) => ({
+    parent: stack(side, { Child: nested(side.value), ...parentReaders(place) }),
+    child: childOf(readers({ Ref: 'In' }, place), values(childOutputs())),
   }),
-  grandchild: (path) => (side) => ({
+  grandchild: (path, place) => (side) => ({
     parent: stack(side, { Child: nested(side.value) }),
     child: childOf({ Inner: nested({ Ref: 'In' }, path) }, { Out: { Value: 'v' } }),
-    grandchild: childOf(readers({ Ref: 'In' }), values(childOutputs())),
+    grandchild: childOf(readers({ Ref: 'In' }, place), values(childOutputs())),
   }),
 };
 
 export const PIECES = Object.values(SECRETS).flatMap((text) => text.split('-'));
 export const valuesOf = (h: Harness): Record<string, unknown> =>
-  Object.fromEntries([...h.live].map(([id, properties]) => [id, properties['Value']]));
+  Object.fromEntries([...h.live].map(([id, properties]) => [id, properties['Value'] ?? properties['Endpoint']]));
 /** Where the saved states hold text of a secret. */
 export function clearText(h: Harness): string[] {
   const found: string[] = [];

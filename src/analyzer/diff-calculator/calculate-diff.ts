@@ -452,7 +452,15 @@ export async function calculateDiff(
             rebaselined.push([key, fingerprint]);
             if (unseen !== undefined) unseenMoves.push({ logicalId, key, fingerprint, unseen });
           }),
-        (key, verdict) => unverified.push([key, verdict])
+        (key, verdict) => unverified.push([key, verdict]),
+        (key) =>
+          this.maskedEditRequiresReplacement(
+            desiredResource.Type,
+            key,
+            currentCompared[key],
+            desiredCompared[key],
+            { oldProperties: currentCompared, newProperties: desiredCompared, ...identity }
+          )
       );
       if (rebaselined.length > 0) {
         maskedInputs!.rebaselined!.set(logicalId, Object.fromEntries(rebaselined));

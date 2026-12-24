@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { propertyNamedBy } from '../secret-redaction/repeated-property.js';
+import { dynamicReferenceSpans } from '../secret-redaction/redact-path.js';
 import {
   mentionsDynamicReference,
   mentionsDynamicReferenceTo,
@@ -31,6 +32,10 @@ import { evaluatedString } from './public-references.js';
 export interface ValueText {
   text: unknown;
   closed: boolean;
+  /** Holds both arms of a condition only a `NoEcho` value decides: another text may be unused. */
+  undecided?: true;
+  /** Digest of what the parent stack passed for it. */
+  passed?: string;
 }
 
 interface Scope {
@@ -41,6 +46,7 @@ interface Scope {
   own(node: unknown): ValueText;
   chain: readonly string[];
   steps: { left: number };
+  seen: { undecided?: true };
 }
 
 const MAX_STEPS = 10_000;
@@ -111,7 +117,7 @@ function outputText(row: string, attribute: string, scope: Scope): ValueText | u
     text: scope.own({ row, node }).text,
     closed: false,
   });
-  return expand(output['Value'], {
+  const written = expand(output['Value'], {
     ...scope,
     walk: newWalk({
       template,
@@ -133,6 +139,7 @@ function outputText(row: string, attribute: string, scope: Scope): ValueText | u
       return isPlainObject(spec) && declaresNoEcho(spec) ? withoutBareText(given, own(node)) : given;
     },
   });
+  return { ...written, text: spelledTextOf(written.text) ?? written.text };
 }
 
 /** The digest of a short public-looking value could confirm it, so a `NoEcho` one is left out. */
@@ -166,10 +173,18 @@ function subText(operand: unknown, scope: Scope): ValueText {
   return joinText('', parts, closed);
 }
 
+/** The text of a parameter that holds a reference: a `Fn::Join` resolves it, a cut does not. */
+function spelledTextOf(text: unknown): string | undefined {
+  return isPlainObject(text) && Object.keys(text).length === 1 && typeof text['parameter'] === 'string'
+    ? text['parameter']
+    : undefined;
+}
+
 /** Text next to text is one text, however the template cuts it. */
 function joinText(delimiter: string, parts: readonly unknown[], closed: boolean): ValueText {
   const flat: unknown[] = [];
-  const push = (part: unknown): void => {
+  const push = (given: unknown): void => {
+    const part = spelledTextOf(given) ?? given;
     const last = flat.at(-1);
     if (typeof part === 'string' && typeof last === 'string') flat[flat.length - 1] = last + part;
     else if (part !== '') flat.push(part);
@@ -223,6 +238,7 @@ function expand(value: unknown, scope: Scope): ValueText {
       }
       const verdict = conditionInput(operand[0], scope.walk);
       if (typeof verdict === 'boolean') return expand(verdict ? operand[1] : operand[2], scope);
+      scope.seen.undecided = true;
       const arms = expandAll(operand.slice(1), scope).text as unknown[];
       return { text: { [key]: [scope.own(operand[0]).text, ...arms] }, closed: false };
     }
@@ -264,8 +280,59 @@ function expand(value: unknown, scope: Scope): ValueText {
   };
 }
 
+function splitOperand(list: unknown): [string, unknown] | undefined {
+  const operand = isPlainObject(list) ? list['Fn::Split'] : undefined;
+  return Array.isArray(operand) && operand.length === 2 && typeof operand[0] === 'string'
+    ? (operand as [string, unknown])
+    : undefined;
+}
+
+/** Takes out of the cut what holds no delimiter: literal text, and a piece already cut by it. */
+function firstPiece(delimiter: string, text: unknown): unknown {
+  const joined = isPlainObject(text) ? text['Fn::Join'] : undefined;
+  const parts = (Array.isArray(joined) && joined[0] === '' ? (joined[1] as unknown[]) : [text]).flatMap(
+    (part) => (typeof part === 'string' ? textAndReferences(part) : [part])
+  );
+  const out: unknown[] = [];
+  for (const [i, part] of parts.entries()) {
+    if (typeof part === 'string' && !mentionsDynamicReference(part)) {
+      const end = part.indexOf(delimiter);
+      out.push(end < 0 ? part : part.slice(0, end));
+      if (end >= 0) break;
+      continue;
+    }
+    const from = isPlainObject(part) ? part['Fn::Select'] : undefined;
+    if (Array.isArray(from) && splitOperand(from[1])?.[0] === delimiter) {
+      out.push(part);
+      continue;
+    }
+    const rest = parts.length === 1 ? text : joinText('', parts.slice(i), true).text;
+    out.push({ 'Fn::Select': [0, { 'Fn::Split': [delimiter, rest] }] });
+    break;
+  }
+  return out.length === 1 ? out[0] : joinText('', out, true).text;
+}
+
+function textAndReferences(text: string): string[] {
+  const parts: string[] = [];
+  let at = 0;
+  for (const { start, end } of dynamicReferenceSpans(text)) {
+    parts.push(text.slice(at, start), text.slice(start, end));
+    at = end;
+  }
+  return [...parts, text.slice(at)].filter((part) => part !== '');
+}
+
 function selectText(operand: unknown, whole: unknown): unknown {
-  if (!Array.isArray(operand) || !Array.isArray(operand[1])) return whole;
+  if (!Array.isArray(operand)) return whole;
+  const cut = splitOperand(operand[1]);
+  const spelled = cut && spelledTextOf(cut[1]);
+  const piece = spelled?.split(cut![0])[Number(operand[0])];
+  if (piece !== undefined) return { parameter: piece };
+  if (cut !== undefined && cut[0].length === 1 && Number(operand[0]) === 0) {
+    return firstPiece(cut[0], cut[1]);
+  }
+  if (!Array.isArray(operand[1])) return whole;
   const [index, list] = operand as [unknown, unknown[]];
   const at = Number(index);
   return Number.isInteger(at) && at >= 0 && at < list.length && !list.includes(NO_VALUE)
@@ -276,12 +343,15 @@ function selectText(operand: unknown, whole: unknown): unknown {
 /** `undefined` where an input is not known this time. */
 export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueText | undefined {
   const own = (node: unknown): ValueText => ({ text: node, closed: false });
+  const seen: Scope['seen'] = {};
+  const passed = new Map<string, string>();
   try {
-    return expand(value, {
+    const text = expand(value, {
       walk: newWalk(sources),
       childTemplate: sources.childTemplate,
       own,
       chain: [],
+      seen,
       steps: { left: MAX_STEPS },
       parameter: (name) => {
         const input = sources.parameterInput(name);
@@ -289,9 +359,16 @@ export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueT
         if (input.kind === 'value') return closedText(input.value);
         // A parameter gives the text of the reference, which a cut splits before it is resolved.
         if (input.spelled !== undefined) return closedText({ parameter: input.spelled });
-        return input.passed ?? own({ Ref: name });
+        const given = input.passed ?? own({ Ref: name });
+        passed.set(name, valueTextDigest(given));
+        return given;
       },
     });
+    return {
+      ...text,
+      ...(seen.undecided && { undecided: true }),
+      ...(passed.size > 0 && { passed: passedDigest(passed) }),
+    };
   } catch (error) {
     if (error instanceof UnknownText) return undefined;
     throw error;
@@ -316,6 +393,12 @@ export function passedValueTexts(
 
 const VALUE_TEXT_LAYOUT = 1;
 export const VALUE_TEXT_MARK = 'v';
+export const PASSED_TEXT_MARK = 'p';
+
+function passedDigest(passed: ReadonlyMap<string, string>): string {
+  const digest = createHash('sha256').update(canonicalJson([...passed].sort())).digest('hex');
+  return `${PASSED_TEXT_MARK}${digest}`;
+}
 
 export function valueTextDigest({ text, closed }: ValueText): string {
   const digest = createHash('sha256')
