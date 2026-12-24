@@ -590,7 +590,6 @@ refactor-move	2026-12-22T04:04:54Z	PASS	158	verify.sh	#8842 rollback superseded-
 remote-nested-stack-refusal	2026-11-29T13:02:41Z	PASS	23	verify.sh	rc ok, orph clean; #7208 full sweep
 removal-delete-failure-kept	2026-12-01T18:59:05Z	PASS	90	verify.sh	rc ok, orph clean; #7540
 remove-protection	2026-12-24T16:56:29Z	PASS	792	verify.sh	rc ok, orph clean; PR #9177
-remove-protection	2026-12-24T14:36:59Z	PASS	817	verify.sh	us-east-1, PR #9158 3b4745e93; rc ok, orph clean
 remove-protection-compensation	2026-12-22T11:38:32Z	PASS	246	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1; run1 FAIL was a host network outage
 remove-protection-journaled-orphan	2026-12-23T18:44:30Z	PASS	659	verify.sh	rc ok, orph clean, own bucket (#9055)
 rename-refactor	2026-12-13T17:48:50Z	PASS	120	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
