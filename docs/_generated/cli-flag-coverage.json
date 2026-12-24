@@ -717,6 +717,7 @@
         "sdk-to-cc-identifier",
         "secret-derived-immutable-names",
         "secret-substring-literal",
+        "secrets-dynamic-ref",
         "secrets-rotation-schedule",
         "secretsmanager-replica-rekey",
         "secretsmanager-update-value-source",

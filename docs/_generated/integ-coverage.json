@@ -14215,6 +14215,7 @@
         "nested-cleanup-at-root",
         "nested-required-preflight",
         "nested-stack-rollback",
+        "nested-stack-secret",
         "noecho-named-producer",
         "noecho-parameter-masking",
         "noecho-restapi-body-mac",
@@ -14626,6 +14627,9 @@
           "l1"
         ],
         "nested-stack-rollback": [
+          "l1"
+        ],
+        "nested-stack-secret": [
           "l1"
         ],
         "noecho-named-producer": [
@@ -15491,6 +15495,7 @@
           "literal"
         ],
         "nested-stack-secret": [
+          "l1",
           "l2",
           "literal"
         ],
