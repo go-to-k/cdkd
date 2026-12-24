@@ -735,20 +735,27 @@ describe.each([true, false])('a child given one value twice (reported %s)', (rep
   });
 
   it.each([
-    ['one secret, hidden and not', SECRET, SECRET, true, 0],
-    ['one secret, hidden and not, a child parameter without NoEcho', SECRET, SECRET, false, 0],
-    ['one plain parameter', PUBLIC, PUBLIC, false, 0],
+    ['one secret, hidden and not', SECRET, SECRET, true, 0, []],
+    ['one secret, hidden and not, a child parameter without NoEcho', SECRET, SECRET, false, 0, []],
+    // The ordinary parameter of a child, whose public value the diff does not read.
+    ['one plain parameter', PUBLIC, PUBLIC, false, 0, ['R/C', 'R~C/G']],
     // The record names the reference whose value it equals, so its MACs do not settle it.
-    ['a literal that equals the secret', 'plain-secret-value', SECRET, false, reported ? 0 : 1],
-    ['two secrets', SECURE, SECRET, false, 0],
-  ])('is sent each once: %s', async (_label, hidden, open, noEcho, again) => {
+    [
+      'a literal that equals the secret',
+      'plain-secret-value',
+      SECRET,
+      false,
+      reported ? 0 : 1,
+      ['R/C', 'R~C/F'],
+    ],
+    ['two secrets', SECURE, SECRET, false, 0, []],
+  ])('is sent each once: %s', async (_label, hidden, open, noEcho, again, shown) => {
     const w = new World(reported ? [] : ['Environment']);
     const template = both(w, hidden, open, noEcho);
     expect(await w.deploy(template)).toBeUndefined();
     expect(await w.deploy(template)).toBeUndefined();
     expect(w.sent).toHaveLength(again);
-    const literal = hidden === 'plain-secret-value';
-    expect((await w.diff(template)).changed).toEqual(literal ? ['R/C', 'R~C/F'] : []);
+    expect((await w.diff(template)).changed).toEqual(shown);
   });
 });
 

@@ -66,6 +66,31 @@ live() { # usage: live <row> <Environment.Variables.HELD|LastModified>
   aws lambda get-function-configuration --function-name "${FUNCTION}-$1" --region "${REGION}" \
     --query "$2" --output text
 }
+# A read can still answer with what a write replaced.
+eventually() { # usage: eventually "<what>" <command...>
+  local what="$1" attempt
+  shift
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if "$@"; then return 0; fi
+    [ "${attempt}" -eq 12 ] || sleep 5
+  done
+  echo "FAIL: ${what} did not become readable" >&2
+  exit 1
+}
+holds() { # usage: holds <row> <value>
+  [ "$(live "$1" Environment.Variables.HELD)" = "$2" ]
+}
+secret_is() { # usage: secret_is <value>, three reads in a row
+  local n
+  for n in 1 2 3; do
+    [ "$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" --region "${REGION}" \
+      --query SecretString --output text 2>/dev/null)" = "{\"pw\":\"$1\"}" ] || return 1
+  done
+}
+parameter_is() { # usage: parameter_is <name> <value>
+  [ "$(aws ssm get-parameter --name "$1" --with-decryption --region "${REGION}" \
+    --query Parameter.Value --output text 2>/dev/null)" = "$2" ]
+}
 state_keys() {
   aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "cdkd/${STACK}" \
     --query "Contents[?ends_with(Key, '/${REGION}/state.json')].Key" --output text | tr '\t' '\n' | sed '/^None$/d'
@@ -120,6 +145,9 @@ aws ssm put-parameter --name "${SECURE_NAME}" --type SecureString --value "${SEC
   --region "${REGION}" >/dev/null
 aws ssm put-parameter --name "${PUBLIC_NAME}" --type String --value "${PUBLIC_VALUE}" \
   --region "${REGION}" >/dev/null
+eventually "the secret" secret_is "${SECRET_VALUE}"
+eventually "the secure parameter" parameter_is "${SECURE_NAME}" "${SECURE_VALUE}"
+eventually "the public parameter" parameter_is "${PUBLIC_NAME}" "${PUBLIC_VALUE}"
 
 run_cdkd() { # usage: run_cdkd <cli> <log> <args...>
   local cli="$1" log="$2" rc=0
@@ -137,9 +165,13 @@ run_cdkd() { # usage: run_cdkd <cli> <log> <args...>
   fi
 }
 assert_live() {
-  local row got
+  local row got attempt
   for row in ${ROWS}; do
-    got="$(live "${row}" Environment.Variables.HELD)"
+    for attempt in 1 2 3 4 5 6; do
+      got="$(live "${row}" Environment.Variables.HELD)"
+      [ "${got}" != "$(expected_value "${row}")" ] || break
+      [ "${attempt}" -eq 6 ] || sleep 5
+    done
     case "${got}" in
       "$(expected_value "${row}")") ;;
       *'{{resolve:'*) echo "FAIL: $1: ${row} holds the text of a reference on AWS" >&2; exit 1 ;;
@@ -164,9 +196,16 @@ assert_state() {
     fi
   done
 }
+# The time of each function's last update, once two reads 5 seconds apart agree.
 sent_at() {
-  local row
-  for row in ${ROWS}; do echo "${row}=$(live "${row}" LastModified)"; done
+  local row now before="" attempt
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    now="$(for row in ${ROWS}; do echo "${row}=$(live "${row}" LastModified)"; done)"
+    [ "${now}" != "${before}" ] || break
+    before="${now}"
+    sleep 5
+  done
+  echo "${now}"
 }
 
 echo "==> Phase 1: deploy"
@@ -187,17 +226,30 @@ for row in secret secure public mapped nested own hidden hiddennested hiddenown;
   aws lambda update-function-configuration --function-name "${FUNCTION}-${row}" \
     --environment "file://${WORK}/env.json" --region "${REGION}" >/dev/null
   aws lambda wait function-updated --function-name "${FUNCTION}-${row}" --region "${REGION}"
+  eventually "the text in ${row}" holds "${row}" "$(token_of "${row}")"
 done
+# The MAC an earlier cdkd recorded for Hidden: of the text, as that is what it sent.
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK}/top.json" --quiet
+HIDDEN_KEY="$(jq -er '.resources.Hidden.noEchoValueMacs.Environment.HiddenText
+  | capture("^kms-hmac-sha256:(?<key>arn:.*):[^:]+$").key' "${WORK}/top.json")"
+INSTANCE="$(jq -er '.stackInstanceId' "${WORK}/top.json")"
+printf 'cdkd-noecho-mac/v1\0instance\0%s\0HiddenText\0s\0%s' "${INSTANCE}" "${SECRET_TOKEN}" \
+  >"${WORK}/mac-message"
+TEXT_MAC="$(aws kms generate-mac --key-id "${HIDDEN_KEY}" --mac-algorithm HMAC_SHA_256 \
+  --message "fileb://${WORK}/mac-message" --region "${REGION}" --query Mac --output text)"
+[ -n "${TEXT_MAC}" ] || { echo "FAIL: no MAC of the text" >&2; exit 1; }
 STATE_COUNT=0
 for key in $(state_keys); do
   aws s3 cp "s3://${STATE_BUCKET}/${key}" "${WORK}/old.json" --quiet
   # A first deploy that only sent text recorded no provenance, a later write an empty entry;
-  # what was joined had been resolved, and names its Region. A NoEcho value left the mask, and
-  # here no MAC, so AWS is what tells the text from the value.
+  # what was joined had been resolved, and names its Region. A NoEcho value left the mask. Hidden
+  # keeps the MAC of the text; the others have none, so AWS is what tells the text from the value.
   case "${key}" in *"~"*) child=true ;; *) child=false ;; esac
-  jq --arg value "${PUBLIC_VALUE}" --arg token "${PUBLIC_TOKEN}" --argjson child "${child}" '
+  jq --arg value "${PUBLIC_VALUE}" --arg token "${PUBLIC_TOKEN}" --argjson child "${child}" \
+    --arg mac "kms-hmac-sha256:${HIDDEN_KEY}:${TEXT_MAC}" '
     .resources |= with_entries(
-      if .key == "Hidden" or .key == "HiddenNested" or .key == "HiddenOwn" or .key == "Child"
+      if .key == "Hidden" then .value.noEchoValueMacs.Environment.HiddenText = $mac
+      elif .key == "HiddenNested" or .key == "HiddenOwn" or .key == "Child"
         then del(.value.noEchoValueMacs) else . end
       | if (.value.referenceProvenance | type) != "object" or .key == "Joined" then .
       elif $child then .value.referenceProvenance |= map_values({})
@@ -227,6 +279,12 @@ for row in Nested Own; do
     exit 1
   fi
 done
+# Only its MAC tells that of Hidden: the diff does not read AWS.
+if ! grep -qE 'Hidden\.Environment.*hold the text of a' "${WORK}/diff-old.log"; then
+  cat "${WORK}/diff-old.log" >&2
+  echo "FAIL: cdkd diff does not say that Hidden holds the text of a reference" >&2
+  exit 1
+fi
 run_cdkd "${LOCAL_DIST}" "${WORK}/heal.log" deploy "${STACK}" --yes
 assert_live "after the upgrade deploy"
 assert_state "after the upgrade deploy"
@@ -249,6 +307,7 @@ run_cdkd "${LOCAL_DIST}" "${WORK}/drift.log" drift "${STACK}"
 echo "==> Phase 4: a rotated secret is not a change"
 aws secretsmanager put-secret-value --secret-id "${SECRET_NAME}" --region "${REGION}" \
   --secret-string "{\"pw\":\"${ROTATED_VALUE}\"}" >/dev/null
+eventually "the rotated secret" secret_is "${ROTATED_VALUE}"
 run_cdkd "${LOCAL_DIST}" "${WORK}/rotated.log" deploy "${STACK}" --yes
 [ "$(sent_at)" = "${AFTER}" ] || { echo "FAIL: a rotation alone sent an update: $(sent_at)" >&2; exit 1; }
 if ! grep -qE 'Hidden.*rotated' "${WORK}/rotated.log"; then
