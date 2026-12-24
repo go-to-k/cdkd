@@ -58,9 +58,15 @@ export function buildReadCurrentStateContext(
     isReadableResourceEntry(own) && (own as { provisionedBy?: unknown }).provisionedBy === 'cc-api';
   return {
     siblings,
+    unreadKeys: new Set(),
     ...(ccApiRead && { ccApiRead: true }),
     ...(ownAttributes && { attributes: ownAttributes }),
     ...(ownObserved && { driftBaseline: ownObserved }),
+    ...(Array.isArray(ownFields['unreadKeysAtCapture']) && {
+      unreadAtCapture: ownFields['unreadKeysAtCapture'].filter(
+        (key): key is string => typeof key === 'string'
+      ),
+    }),
     ...(ownProvenance && { provenance: ownProvenance }),
   };
 }
