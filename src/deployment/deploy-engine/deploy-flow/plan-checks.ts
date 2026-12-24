@@ -342,7 +342,7 @@ export async function refuseUnsafePlan(
   }
   for (const hit of memberHits.resent) engine.logger.warn(ccUpdateResentMemberWarning(hit));
 
-  const refusedUpdates = findRefusedInPlaceUpdates({
+  const refusedUpdates = await findRefusedInPlaceUpdates({
     changes,
     stateResources: currentState.resources,
     template: effectiveTemplate,

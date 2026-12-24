@@ -550,8 +550,7 @@ export async function deployRefusalWarnings(
     }).map((refusal) => `${STATEFUL_REFUSAL_LEAD_IN}\n${refusal}`);
   reasons.push(...statefulRefusals(changes));
   for (const reason of statefulRefusals(undecidedChanges)) options.uncertain?.add(reason);
-  const underReplacedParent = changesUnderReplacedParent(changes, stateResources, options.template);
-  for (const { logicalId, property, message } of findRefusedInPlaceUpdates({
+  for (const { logicalId, property, message } of await findRefusedInPlaceUpdates({
     changes,
     stateResources,
     template: options.template,
@@ -566,9 +565,7 @@ export async function deployRefusalWarnings(
     ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
   })) {
     reasons.push(message);
-    if (underReplacedParent.has(logicalId) || undecided.property(logicalId, property)) {
-      options.uncertain?.add(message);
-    }
+    if (undecided.property(logicalId, property)) options.uncertain?.add(message);
   }
   const credentialFindings = await findCreateOnlyCredentialReads({
     changes,

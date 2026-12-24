@@ -24,6 +24,31 @@ const CASES = [
     liftedByReplace: true,
   },
   {
+    type: 'AWS::DynamoDB::GlobalTable',
+    property: 'LocalSecondaryIndexes',
+    evidence: undefined,
+    before: { KeySchema: key('a') },
+    after: { KeySchema: key('a'), LocalSecondaryIndexes: [{ IndexName: 'i', KeySchema: key('a') }] },
+    stateful: true,
+    liftedByReplace: true,
+  },
+  ...(
+    [
+      ['UsernameAttributes', undefined, ['email']],
+      ['AliasAttributes', ['email'], ['phone_number']],
+      ['UsernameConfiguration', { CaseSensitive: true }, { CaseSensitive: false }],
+      ['Schema', [{ Name: 'c', AttributeDataType: 'String' }], [{ Name: 'c', AttributeDataType: 'Number' }]],
+    ] as const
+  ).map(([property, a, b]) => ({
+    type: 'AWS::Cognito::UserPool',
+    property,
+    evidence: undefined,
+    before: { UserPoolName: 'n', ...(a !== undefined && { [property]: a }) },
+    after: { UserPoolName: 'n', [property]: b },
+    stateful: true,
+    liftedByReplace: true,
+  })),
+  {
     type: 'AWS::AppSync::GraphQLSchema',
     property: 'ApiId',
     evidence: 'ApiId',
@@ -59,7 +84,7 @@ const CASES = [
     stateful: false,
     liftedByReplace: false,
   },
-] as const;
+];
 
 type Bag = Record<string, unknown>;
 
@@ -105,12 +130,12 @@ const find = (
   });
 
 describe('updates refused in place (go-to-k/cdkd#9113)', () => {
-  it('covers exactly the properties the evidence records as refused', () => {
+  it('covers every property the evidence records as refused', () => {
     const refused = [...REPLACEMENT_EVIDENCE]
       .filter(([, { kind }]) => kind === 'refused')
       .map(([id]) => id)
       .sort();
-    expect(CASES.map((c) => `${c.type}#${c.evidence}`).sort()).toEqual(refused);
+    expect(CASES.flatMap((c) => (c.evidence ? [`${c.type}#${c.evidence}`] : [])).sort()).toEqual(refused);
     const rows = [...REFUSED_IN_PLACE_UPDATES].flatMap(([type, list]) =>
       list.map(({ property }) => `${type}#${property}`)
     );
@@ -118,7 +143,7 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
   });
 
   it.each(CASES)('$type $evidence is refused without flags', async (c) => {
-    const hits = find(await plan(c.type, c.before, c.after));
+    const hits = await find(await plan(c.type, c.before, c.after));
     expect(hits.map(({ property }) => property)).toEqual([c.property]);
     expect(hits[0]!.message.includes('--force-stateful-recreation')).toBe(c.stateful);
     expect(hits[0]!.message.includes('--replace')).toBe(c.liftedByReplace);
@@ -126,13 +151,13 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
 
   it.each(CASES)('$type $evidence: what each flag lifts', async (c) => {
     const planned = await plan(c.type, c.before, c.after);
-    expect(find(planned, { force: true })).toHaveLength(1);
-    expect(find(planned, { replace: true })).toHaveLength(
+    expect(await find(planned, { force: true })).toHaveLength(1);
+    expect(await find(planned, { replace: true })).toHaveLength(
       c.liftedByReplace && !c.stateful ? 0 : 1
     );
-    expect(find(planned, { replace: true, force: true })).toHaveLength(c.liftedByReplace ? 0 : 1);
-    expect(find(planned, { exempt: new Set(['R']) })).toEqual([]);
-    expect(find(planned, { cc: true })).toEqual([]);
+    expect(await find(planned, { replace: true, force: true })).toHaveLength(c.liftedByReplace ? 0 : 1);
+    expect(await find(planned, { exempt: new Set(['R']) })).toEqual([]);
+    expect(await find(planned, { cc: true })).toEqual([]);
   });
 
   it.each(CASES)('$type $evidence: diff and validate preview it', async (c) => {
@@ -153,14 +178,14 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
   it('lets --replace through on a stateful resource whose old copy is retained', async () => {
     const c = CASES[0];
     const planned = await plan(c.type, c.before, c.after, { UpdateReplacePolicy: 'Retain' });
-    expect(find(planned)).toHaveLength(1);
-    expect(find(planned, { replace: true })).toEqual([]);
+    expect(await find(planned)).toHaveLength(1);
+    expect(await find(planned, { replace: true })).toEqual([]);
   });
 
   it('says that recorded deletion protection stops the replacement', async () => {
     const c = CASES[0];
     const Replicas = [{ Region: 'us-east-1', DeletionProtectionEnabled: true }];
-    const [hit] = find(await plan(c.type, { ...c.before, Replicas }, { ...c.after, Replicas }));
+    const [hit] = await find(await plan(c.type, { ...c.before, Replicas }, { ...c.after, Replicas }));
     expect(hit!.message).toContain('DeletionProtectionEnabled');
   });
 
@@ -168,7 +193,7 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
     ['an unrelated change', 'AWS::DynamoDB::GlobalTable', { KeySchema: key('a'), BillingMode: 'PROVISIONED' }],
     ['an unsettled value', 'AWS::DynamoDB::GlobalTable', { KeySchema: key('{{resolve:ssm:/k}}'), BillingMode: 'PAY_PER_REQUEST' }],
   ])('does not refuse %s', async (_name, type, after) => {
-    expect(find(await plan(type, CASES[0].before, after))).toEqual([]);
+    expect(await find(await plan(type, CASES[0].before, after))).toEqual([]);
   });
 
   const DB = 'AWS::Glue::Database';
@@ -180,16 +205,27 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
     ['a rename beside an unsettled description', DB, { DatabaseInput: { Name: 'p' } }, { DatabaseInput: { Name: 'q', Description: '{{resolve:ssm:/d}}' } }, 1],
     ['an unusable recorded catalog', DB, { CatalogId: '' }, { CatalogId: '222222222222' }, 0],
     ['a catalog declared over the default', DB, {}, { CatalogId: '222222222222' }, 0],
+    ['a rename whose recorded name is a secret reference', DB, { DatabaseInput: { Name: '{{resolve:ssm:/old}}' } }, { DatabaseInput: { Name: 'q' } }, 1],
+    ['a catalog change beside a name the physical id lacks', DB, { DatabaseInput: { Name: 'q' } }, { DatabaseInput: { Name: 'q' }, CatalogId: '222222222222' }, 1],
+    ['a custom attribute added', 'AWS::Cognito::UserPool', { Schema: [{ Name: 'c', Mutable: true }] }, { Schema: [{ Mutable: 'true', Name: 'c' }, { Name: 'd' }] }, 0],
+    ['a reordered attribute list', 'AWS::Cognito::UserPool', { AliasAttributes: ['email', 'phone_number'], UserPoolName: 'a' }, { AliasAttributes: ['phone_number', 'email'], UserPoolName: 'b' }, 0],
     ['a removed key', 'AWS::DynamoDB::GlobalTable', { KeySchema: key('a') }, { BillingMode: 'PROVISIONED' }, 1],
     ['a key the record lacks', 'AWS::DynamoDB::GlobalTable', { BillingMode: 'PROVISIONED' }, { KeySchema: key('a') }, 1],
   ])('%s', async (_name, type, before, after, refused) => {
-    expect(find(await plan(type, before, after))).toHaveLength(refused);
+    expect(await find(await plan(type, before, after))).toHaveLength(refused);
   });
 
-  it('says a retained table keeps its name', async () => {
+  it('never lets --replace through for a removed key: the create needs one', async () => {
+    const planned = await plan('AWS::DynamoDB::GlobalTable', { KeySchema: key('a') }, { BillingMode: 'PROVISIONED' });
+    expect(await find(planned, { replace: true, force: true })).toHaveLength(1);
+  });
+
+  it('says a retained table keeps its name, and asks for no data-loss flag', async () => {
     const c = CASES[0];
     const planned = await plan(c.type, c.before, c.after, { UpdateReplacePolicy: 'Retain' });
-    expect(find(planned)[0]!.message).toContain('change it as well');
+    const [hit] = await find(planned);
+    expect(hit!.message).toContain('declare a physical name');
+    expect(hit!.message).not.toContain('--force-stateful-recreation');
   });
 
   it.each([

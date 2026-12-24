@@ -1,60 +1,154 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { SchemaAttributeType } from '@aws-sdk/client-cognito-identity-provider';
 import { isPlainTemplateDiffRow } from '../analyzer/replacement-certainty.js';
-import { immutablePropertyChange } from '../provisioning/immutable-property-guard.js';
-import { catalogIdForApi } from '../provisioning/providers/glue/ids-catalog.js';
+import { desiredBag } from '../provisioning/cc-update-refused-members.js';
 import {
   recordedProtectionEvidence,
   recordedProtectionNote,
 } from '../provisioning/recorded-protection.js';
 import { isStatefulRecreateTargetForReplace } from '../provisioning/stateful-types.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
-import type { ResourceChange, ResourceState } from '../types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
 import { displayIdent, safeMsg } from '../utils/display-safe.js';
 import { deployReplaceCommand } from '../utils/pasteable-command.js';
 
 export const IN_PLACE_UPDATE_REFUSED = 'IN_PLACE_UPDATE_REFUSED';
 
-interface RefusedUpdate {
-  readonly property: string;
-  /** The part of the property that decides; the whole of it by default. */
-  readonly part?: (value: unknown) => unknown;
-  /** Must be true only when the provider's `update()` is certain to refuse the move. */
-  readonly refuses: (previous: unknown, desired: unknown, physicalId: string) => boolean;
-  /** CloudFormation was measured failing the same change. */
-  readonly cloudFormationFails?: true;
-  /** `--replace` does not lift the provider's refusal. */
+type Bag = Record<string, unknown>;
+
+interface Refusal {
+  /** What the message names. */
+  readonly member: string;
+  /** No replacement can apply the change either, so `--replace` does not lift the refusal. */
   readonly neverReplaced?: true;
 }
 
-const member = (value: unknown, key: string): unknown =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)[key]
-    : undefined;
+interface RefusedUpdate {
+  readonly property: string;
+  /** The values that decide; the property on both sides by default. */
+  readonly reads?: (desired: Bag, recorded: Bag) => readonly unknown[];
+  /**
+   * Must refuse only when the provider's `update()` is certain to. Load a provider module lazily:
+   * a deploy without such a change must not pay for it.
+   */
+  readonly judge: (
+    desired: Bag,
+    recorded: Bag,
+    physicalId: string
+  ) => Refusal | undefined | Promise<Refusal | undefined>;
+  /** CloudFormation was measured failing the same change. */
+  readonly cloudFormationFails?: true;
+  /** The physical name is unique, so a retained old resource blocks a same-name replacement. */
+  readonly nameHeld?: true;
+}
 
-const bothStringsDiffer = (a: unknown, b: unknown): boolean =>
-  typeof a === 'string' && typeof b === 'string' && a !== b;
+const asBag = (value: unknown): Bag =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Bag) : {};
+
+/** Key order and scalar spelling (`"80"` / `80`) differ between plan and update; never refuse on them. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, member]) => [key, canonical(member)])
+    );
+  }
+  return value === undefined || value === null ? undefined : String(value);
+}
+
+const same = (a: unknown, b: unknown): boolean => isDeepStrictEqual(canonical(a), canonical(b));
 
 const asciiLower = (value: string): string => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
+const cognitoCreateTimeOnly = (property: string): RefusedUpdate => ({
+  property,
+  judge: async (desired, recorded) => {
+    const { createTimeOnlyChanges } = await import('../provisioning/providers/cognito/shared.js');
+    const part = (bag: Bag): Bag => ({ [property]: canonical(bag[property]) });
+    return createTimeOnlyChanges(part(desired), part(recorded)).length > 0
+      ? { member: property }
+      : undefined;
+  },
+});
+
 /**
- * Updates the provider refuses before any call (kind `refused` in the replacement evidence). The
+ * Updates the provider refuses from the recorded and desired properties alone, before any call. The
  * diff plans them in place, so without this they fail mid-deploy.
  */
-export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdate[]> = new Map([
+export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdate[]> = new Map<
+  string,
+  readonly RefusedUpdate[]
+>([
   [
     'AWS::DynamoDB::GlobalTable',
     [
       {
         property: 'KeySchema',
-        refuses: (a, b) =>
-          immutablePropertyChange({ key: 'KeySchema' }, { KeySchema: b }, { KeySchema: a }) !==
-          undefined,
+        judge: (desired, recorded) =>
+          same(desired['KeySchema'], recorded['KeySchema'])
+            ? undefined
+            : {
+                member: 'KeySchema',
+                ...(desired['KeySchema'] == null && { neverReplaced: true as const }),
+              },
         cloudFormationFails: true,
+        nameHeld: true,
+      },
+      {
+        property: 'LocalSecondaryIndexes',
+        judge: (desired, recorded) =>
+          same(desired['LocalSecondaryIndexes'] ?? [], recorded['LocalSecondaryIndexes'] ?? [])
+            ? undefined
+            : { member: 'LocalSecondaryIndexes' },
+        nameHeld: true,
+      },
+    ],
+  ],
+  [
+    'AWS::Cognito::UserPool',
+    [
+      cognitoCreateTimeOnly('UsernameAttributes'),
+      cognitoCreateTimeOnly('AliasAttributes'),
+      cognitoCreateTimeOnly('UsernameConfiguration'),
+      {
+        property: 'Schema',
+        judge: async (desired, recorded) => {
+          const lists = [desired['Schema'] ?? [], recorded['Schema'] ?? []].map(canonical);
+          const named = (list: unknown): list is SchemaAttributeType[] =>
+            Array.isArray(list) && list.every((entry) => typeof asBag(entry)['Name'] === 'string');
+          const [next, previous] = lists;
+          // A malformed Schema keeps the provider's own message.
+          if (!named(next) || !named(previous)) return undefined;
+          const { planSchemaCustomAttributes } =
+            await import('../provisioning/providers/cognito/update.js');
+          const { immutableChanges } = planSchemaCustomAttributes(
+            '',
+            '',
+            'AWS::Cognito::UserPool',
+            next,
+            previous
+          );
+          return immutableChanges.length > 0
+            ? { member: `Schema (${immutableChanges.join('; ')})` }
+            : undefined;
+        },
       },
     ],
   ],
   [
     'AWS::AppSync::GraphQLSchema',
-    [{ property: 'ApiId', refuses: bothStringsDiffer, cloudFormationFails: true }],
+    [
+      {
+        property: 'ApiId',
+        judge: ({ ApiId: next }, { ApiId: previous }) =>
+          typeof next === 'string' && typeof previous === 'string' && next !== previous
+            ? { member: 'ApiId' }
+            : undefined,
+        cloudFormationFails: true,
+      },
+    ],
   ],
   [
     'AWS::Glue::Database',
@@ -62,16 +156,27 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
       {
         property: 'CatalogId',
         // A move from or to the default catalog needs the account id, so the provider decides it.
-        refuses: (a, b) => bothStringsDiffer(catalogIdForApi(a), catalogIdForApi(b)),
+        judge: async (desired, recorded) => {
+          const { catalogIdForApi } = await import('../provisioning/providers/glue/ids-catalog.js');
+          const next = catalogIdForApi(desired['CatalogId']);
+          const previous = catalogIdForApi(recorded['CatalogId']);
+          return next !== undefined && previous !== undefined && next !== previous
+            ? { member: 'CatalogId' }
+            : undefined;
+        },
       },
       {
         property: 'DatabaseInput',
-        part: (value) => member(value, 'Name'),
-        // Against the physical id, as the provider compares: the record can lack a generated name.
-        refuses: (_, b, physicalId) =>
-          (typeof b === 'string' || Number.isSafeInteger(b)) &&
-          b !== '' &&
-          asciiLower(String(b)) !== asciiLower(physicalId),
+        // The provider compares with the physical id, never with the recorded name.
+        reads: (desired) => [asBag(desired['DatabaseInput'])['Name']],
+        judge: (desired, _recorded, physicalId) => {
+          const name = asBag(desired['DatabaseInput'])['Name'];
+          return (typeof name === 'string' || Number.isSafeInteger(name)) &&
+            name !== '' &&
+            asciiLower(String(name)) !== asciiLower(physicalId)
+            ? { member: 'DatabaseInput.Name' }
+            : undefined;
+        },
         cloudFormationFails: true,
       },
     ],
@@ -81,12 +186,14 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
     [
       {
         property: 'AcceleratorConfig',
-        refuses: (a, b) => a != null && b == null,
-        neverReplaced: true,
+        judge: (desired, recorded) =>
+          recorded['AcceleratorConfig'] != null && desired['AcceleratorConfig'] == null
+            ? { member: 'AcceleratorConfig', neverReplaced: true }
+            : undefined,
       },
     ],
   ],
-] satisfies Array<[string, RefusedUpdate[]]>);
+]);
 
 export interface RefusedInPlaceUpdate {
   readonly logicalId: string;
@@ -94,7 +201,7 @@ export interface RefusedInPlaceUpdate {
   readonly message: string;
 }
 
-export function findRefusedInPlaceUpdates(input: {
+export async function findRefusedInPlaceUpdates(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   stateResources: Record<string, ResourceState>;
   template: CloudFormationTemplate;
@@ -108,7 +215,7 @@ export function findRefusedInPlaceUpdates(input: {
   replace: boolean;
   forceStatefulRecreation: boolean;
   exempt?: ReadonlySet<string>;
-}): RefusedInPlaceUpdate[] {
+}): Promise<RefusedInPlaceUpdate[]> {
   const hits: RefusedInPlaceUpdate[] = [];
   for (const [logicalId, change] of input.changes) {
     const rows = REFUSED_IN_PLACE_UPDATES.get(change.resourceType);
@@ -121,19 +228,23 @@ export function findRefusedInPlaceUpdates(input: {
     const propertyChanges = change.propertyChanges ?? [];
     // A replacement never reaches `update()`.
     if (propertyChanges.some((pc) => pc.requiresReplacement)) continue;
-    const refused = rows.filter((row) =>
-      propertyChanges.some((pc) => {
-        if (pc.path !== row.property || !isPlainTemplateDiffRow(pc)) return false;
-        const part = row.part ?? ((value: unknown): unknown => value);
-        const [oldValue, newValue] = [part(pc.oldValue), part(pc.newValue)];
-        return (
-          !input.cannotSettle({ oldValue, newValue }) &&
-          row.refuses(oldValue, newValue, record.physicalId)
-        );
-      })
-    );
-    if (refused.length === 0 || input.routesToCloudControl(logicalId, change, record)) continue;
     const properties = record.properties ?? {};
+    const desired = desiredBag(change, record);
+    const refused: Array<{ row: RefusedUpdate; refusal: Refusal }> = [];
+    for (const row of rows) {
+      const pc = propertyChanges.find(({ path }) => path === row.property);
+      if (row.reads === undefined ? pc === undefined || !isPlainTemplateDiffRow(pc) : moving(pc)) {
+        continue;
+      }
+      const reads = row.reads?.(desired, properties) ?? [
+        desired[row.property],
+        properties[row.property],
+      ];
+      if (reads.some((value) => input.cannotSettle({ newValue: value }))) continue;
+      const refusal = await row.judge(desired, properties, record.physicalId);
+      if (refusal !== undefined) refused.push({ row, refusal });
+    }
+    if (refused.length === 0 || input.routesToCloudControl(logicalId, change, record)) continue;
     const stateful = Boolean(
       isStatefulRecreateTargetForReplace(change.resourceType, properties, record.observedProperties)
     );
@@ -145,43 +256,63 @@ export function findRefusedInPlaceUpdates(input: {
       record.observedProperties,
       input.stackRegion
     );
-    for (const row of refused) {
-      if (replaces && row.neverReplaced !== true) continue;
+    for (const { row, refusal } of refused) {
+      if (replaces && refusal.neverReplaced !== true) continue;
       hits.push({
         logicalId,
         property: row.property,
         message:
           `${displayIdent(logicalId)} (${displayIdent(change.resourceType)}): ` +
-          safeMsg`${row.property} cannot be changed this way on an existing resource. ` +
+          safeMsg`${refusal.member} cannot be changed this way on an existing resource. ` +
           // cfn-verdict: in-place-key-or-api-move (dated in scripts/cfn-verdicts.ts, #8006)
           // cfn-verdict: glue-database-rename (dated in scripts/cfn-verdicts.ts, #8006)
           (row.cloudFormationFails === true ? 'CloudFormation fails the same change. ' : '') +
           'No resource was changed. ' +
-          remedy(row, { stateful, retained, protection, replace: input.replace }),
+          remedy(refusal, { row, stateful, retained, protection, replace: input.replace }),
       });
     }
   }
   return hits;
 }
 
+/** The new value is another resource's, and may still settle to the recorded one. */
+function moving(pc: PropertyChange | undefined): boolean {
+  return (
+    pc?.newValueKnownAfterDeploy === true ||
+    pc?.inPlacePropagated === true ||
+    pc?.replacementPropagated === true
+  );
+}
+
 function remedy(
-  row: RefusedUpdate,
+  refusal: Refusal,
   {
+    row,
     stateful,
     retained,
     protection,
     replace,
-  }: { stateful: boolean; retained: boolean; protection: string | undefined; replace: boolean }
+  }: {
+    row: RefusedUpdate;
+    stateful: boolean;
+    retained: boolean;
+    protection: string | undefined;
+    replace: boolean;
+  }
 ): string {
   const keep = safeMsg`keep the deployed ${row.property}`;
-  if (row.neverReplaced === true) {
+  if (refusal.neverReplaced === true) {
     return `Either ${keep}, or give the resource a new logical ID.`;
   }
-  const command = deployReplaceCommand(stateful);
+  // `--force-stateful-recreation` covers the whole run, so never advise it where Retain suffices.
+  const command = deployReplaceCommand(stateful && !retained);
   if (retained) {
     return (
       `Either ${keep}, or replace the resource with ${command}. UpdateReplacePolicy: Retain keeps ` +
-      `the old resource and its name, so if the template declares a name, change it as well.`
+      `the old resource` +
+      (row.nameHeld === true
+        ? ` and its name, so also declare a physical name that no resource holds.`
+        : '.')
     );
   }
   if (protection !== undefined) {
