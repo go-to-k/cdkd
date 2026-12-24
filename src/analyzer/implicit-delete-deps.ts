@@ -1014,13 +1014,6 @@ function onlyFargate(strategy: unknown): boolean {
   );
 }
 
-function runsOnFargate(service: DeleteOrderingResource): boolean {
-  return (
-    service.properties?.['LaunchType'] === 'FARGATE' ||
-    onlyFargate(service.properties?.['CapacityProviderStrategy'])
-  );
-}
-
 /**
  * A deleted service stays DRAINING until the ECS agent of its instance reports the tasks stopped,
  * so the instance's role policies and VPC network path must be deleted after it.
@@ -1031,7 +1024,7 @@ function computeEcsServiceRuntimeEdges(
   existing: readonly ImplicitDeleteEdge[]
 ): ImplicitDeleteEdge[] {
   const services = Object.entries(resources).filter(
-    ([, r]) => r?.resourceType === 'AWS::ECS::Service' && !runsOnFargate(r)
+    ([, r]) => r?.resourceType === 'AWS::ECS::Service' && r.properties?.['LaunchType'] !== 'FARGATE'
   );
   if (services.length === 0) return [];
   const inContext = (id: string) => ownResource(context, id);
@@ -1043,7 +1036,11 @@ function computeEcsServiceRuntimeEdges(
     Object.keys(context)
       .filter((id) => typeOf(id) === 'AWS::EC2::VPCEndpoint')
       .flatMap((id): unknown[] => {
-        const groupIds: unknown = inContext(id)?.properties?.['SecurityGroupIds'];
+        const endpoint = inContext(id);
+        // AWS picks the VPC's default group when none is declared.
+        const groupIds =
+          endpoint?.properties?.['SecurityGroupIds'] ??
+          endpoint?.observedProperties?.['SecurityGroupIds'];
         return [
           ...recordedDependencies(inContext(id)).filter(
             (dep) => typeOf(dep) === 'AWS::EC2::SecurityGroup'
@@ -1081,23 +1078,22 @@ function computeEcsServiceRuntimeEdges(
 
   for (const [serviceId, service] of services) {
     const direct = reach(serviceId);
-    const { LaunchType, CapacityProviderStrategy } = service.properties ?? {};
+    const own = recordedDependencies(service);
     // A service can name a provider by its plain name, or no capacity at all: the cluster knows both.
-    const ofCluster = LaunchType
+    const ofCluster = service.properties?.['LaunchType']
       ? []
       : associations.filter((id) =>
           recordedDependencies(inContext(id)).some(
-            (dep) => typeOf(dep) === 'AWS::ECS::Cluster' && direct.includes(dep)
+            (dep) => typeOf(dep) === 'AWS::ECS::Cluster' && own.includes(dep)
           )
         );
-    if (
-      !CapacityProviderStrategy &&
-      ofCluster.some((id) =>
-        onlyFargate(inContext(id)?.properties?.['DefaultCapacityProviderStrategy'])
-      )
-    ) {
-      continue;
-    }
+    // A later change of the cluster's default leaves the service on the strategy it was created with.
+    const strategies = [
+      service.properties?.['CapacityProviderStrategy'] ??
+        service.observedProperties?.['CapacityProviderStrategy'],
+      ...ofCluster.map((id) => inContext(id)?.properties?.['DefaultCapacityProviderStrategy']),
+    ];
+    if (onlyFargate(strategies.find((strategy) => strategy != null))) continue;
     // A group that does not wait for the service is deleted beside it, which ends the instances and
     // the drain.
     const groups = new Set(

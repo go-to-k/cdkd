@@ -110,6 +110,43 @@ describe('an ECS service is deleted before what its instances need to report the
     expect(after(stack({ ClusterAssoc: association, Service: named }))).toContain('Route');
   });
 
+  it("reads the service's own cluster and the strategy it was created with", () => {
+    const fargate = { DefaultCapacityProviderStrategy: [{ CapacityProvider: 'FARGATE' }] };
+    const other = after(
+      stack({
+        ClusterB: r('AWS::ECS::Cluster'),
+        AssocB: r('AWS::ECS::ClusterCapacityProviderAssociations', ['ClusterB'], fargate),
+        ServiceB: r('AWS::ECS::Service', ['ClusterB']),
+        Service: r('AWS::ECS::Service', ['Cluster', 'ServiceB']),
+      })
+    );
+    expect(other).toContain('Route');
+    const association = r(
+      'AWS::ECS::ClusterCapacityProviderAssociations',
+      ['Cluster', 'Provider'],
+      fargate
+    );
+    const created = (provider: string): DeleteOrderingResource => ({
+      ...r('AWS::ECS::Service', ['Cluster']),
+      observedProperties: { CapacityProviderStrategy: [{ CapacityProvider: provider }] },
+    });
+    expect(after(stack({ ClusterAssoc: association, Service: created('cp') }))).toContain('Route');
+    expect(after(stack({ Service: created('FARGATE') }))).toEqual([]);
+  });
+
+  it("holds a rule on the VPC's default group for an endpoint that declares none", () => {
+    const edges = after(
+      stack({
+        Endpoint: {
+          ...r('AWS::EC2::VPCEndpoint', ['Vpc']),
+          observedProperties: { SecurityGroupIds: ['sg-default'] },
+        },
+        Rule: r('AWS::EC2::SecurityGroupIngress', ['Vpc', 'Sg'], { GroupId: 'sg-default' }),
+      })
+    );
+    expect(edges).toContain('Rule');
+  });
+
   it('matches an endpoint and its rule by the id of a group outside the stack', () => {
     const edges = after(
       stack({
