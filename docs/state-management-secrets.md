@@ -259,7 +259,9 @@ does not count as a change for `--fail`.
 A property whose recorded MAC differs from today's value is shown as changed,
 as the deploy sends it, and a note names it; another note names a property an
 earlier cdkd sent the text of a reference. `cdkd diff` computes MACs only
-when a record holds one, and never for a nested stack.
+when a record holds one, and for a nested stack only when a `NoEcho` parameter
+of it holds a reference. It does not announce that, without a usable MAC key, a
+nested stack whose own `NoEcho` default holds a reference runs on every deploy.
 
 ### What other commands do with a masked value
 
