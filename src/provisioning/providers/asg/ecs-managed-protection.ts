@@ -1,9 +1,11 @@
 import {
   DescribeCapacityProvidersCommand,
   DescribeContainerInstancesCommand,
+  DescribeTasksCommand,
   ECSClient,
   paginateListClusters,
   paginateListContainerInstances,
+  paginateListTasks,
   type ContainerInstance,
 } from '@aws-sdk/client-ecs';
 import { SetInstanceProtectionCommand, type AutoScalingGroup } from '@aws-sdk/client-auto-scaling';
@@ -17,10 +19,17 @@ const ECS_MANAGED_TAG = 'AmazonECSManaged';
 /** The most `SetInstanceProtection` takes in one call. */
 const INSTANCES_PER_CALL = 50;
 
+interface Registration {
+  cluster: string;
+  instance: ContainerInstance;
+}
+
 export type EcsProtection =
   | { kind: 'not-ecs' }
   /** ECS set the protection and no instance runs or waits for a task, so it holds nothing. */
   | { kind: 'idle'; instanceIds: string[] }
+  /** A deleted service's tasks count as not running while their containers still shut down. */
+  | { kind: 'stopping'; instanceIds: string[]; reason: string }
   | { kind: 'held'; reason: string };
 
 function chunks(ids: readonly string[]): string[][] {
@@ -33,7 +42,7 @@ function chunks(ids: readonly string[]): string[][] {
 
 /**
  * ECS turns the scale-in protection it manages off only through the capacity provider, which a stack
- * delete removes before the group. A protection set by anyone else is never released. Reads only.
+ * delete removes before the group. Only a group with such a provider is released. Reads only.
  */
 export async function readEcsProtection(
   provider: ASGProvider,
@@ -58,16 +67,34 @@ export async function readEcsProtection(
   try {
     const registered = await describeRegistered(client, instanceIds);
     if (instanceIds.some((id) => !registered.has(id))) return { kind: 'not-ecs' };
-    const providers = new Set([...registered.values()].map((i) => i.capacityProviderName));
+    const records = [...registered.values()].flat();
+    const providers = new Set(records.map((r) => r.instance.capacityProviderName));
     if (!(await allProtect(client, providers, group.AutoScalingGroupARN))) {
       return { kind: 'not-ecs' };
     }
-    const busy = instanceIds.filter((id) => {
-      const instance = registered.get(id)!;
-      return instance.runningTasksCount !== 0 || instance.pendingTasksCount !== 0;
-    });
-    return busy.length > 0
-      ? { kind: 'held', reason: `ECS still runs tasks on ${busy.join(', ')} (stop them first)` }
+    const busy = instanceIds.filter((id) =>
+      registered
+        .get(id)!
+        .some(({ instance: i }) => i.runningTasksCount !== 0 || i.pendingTasksCount !== 0)
+    );
+    if (busy.length > 0) {
+      return {
+        kind: 'held',
+        reason: `ECS still runs tasks on ${busy.join(', ')} (stop them first)`,
+      };
+    }
+    const stopping: string[] = [];
+    for (const id of instanceIds) {
+      for (const registration of registered.get(id)!) {
+        if (await hasStoppingTask(client, registration)) stopping.push(id);
+      }
+    }
+    return stopping.length > 0
+      ? {
+          kind: 'stopping',
+          instanceIds,
+          reason: `tasks are still stopping on ${[...new Set(stopping)].join(', ')}`,
+        }
       : { kind: 'idle', instanceIds };
   } catch (error) {
     throwIfDeadlineExpired();
@@ -80,13 +107,15 @@ export async function readEcsProtection(
   }
 }
 
+/** An agent that lost its state registers again, so one instance can have several records. */
 async function describeRegistered(
   client: ECSClient,
   instanceIds: readonly string[]
-): Promise<Map<string, ContainerInstance>> {
-  const found = new Map<string, ContainerInstance>();
+): Promise<Map<string, Registration[]>> {
+  const found = new Map<string, Registration[]>();
   for await (const { clusterArns } of paginateListClusters({ client }, {})) {
     for (const cluster of clusterArns ?? []) {
+      throwIfDeadlineExpired();
       for (const ids of chunks(instanceIds)) {
         const filter = `ec2InstanceId in [${ids.join(', ')}]`;
         for await (const page of paginateListContainerInstances({ client }, { cluster, filter })) {
@@ -96,14 +125,34 @@ async function describeRegistered(
             new DescribeContainerInstancesCommand({ cluster, containerInstances })
           );
           for (const instance of described.containerInstances ?? []) {
-            if (instance.ec2InstanceId) found.set(instance.ec2InstanceId, instance);
+            const id = instance.ec2InstanceId;
+            if (id) found.set(id, [...(found.get(id) ?? []), { cluster, instance }]);
           }
         }
-        if (found.size === instanceIds.length) return found;
       }
     }
   }
   return found;
+}
+
+async function hasStoppingTask(
+  client: ECSClient,
+  { cluster, instance }: Registration
+): Promise<boolean> {
+  const containerInstance = instance.containerInstanceArn;
+  // Unknown is not idle: the caller waits, then refuses.
+  if (!containerInstance) return true;
+  const pages = paginateListTasks(
+    { client },
+    { cluster, containerInstance, desiredStatus: 'STOPPED' }
+  );
+  for await (const { taskArns } of pages) {
+    throwIfDeadlineExpired();
+    if (!taskArns?.length) continue;
+    const { tasks } = await client.send(new DescribeTasksCommand({ cluster, tasks: taskArns }));
+    if ((tasks ?? []).some((task) => task.lastStatus !== 'STOPPED')) return true;
+  }
+  return false;
 }
 
 /** ECS still describes a deleted capacity provider by name. */
@@ -131,7 +180,8 @@ async function allProtect(
 export async function releaseScaleInProtection(
   provider: ASGProvider,
   groupName: string,
-  instanceIds: readonly string[]
+  instanceIds: readonly string[],
+  onReleased: (count: number) => void
 ): Promise<void> {
   for (const InstanceIds of chunks(instanceIds)) {
     throwIfDeadlineExpired();
@@ -142,5 +192,6 @@ export async function releaseScaleInProtection(
         ProtectedFromScaleIn: false,
       })
     );
+    onReleased(InstanceIds.length);
   }
 }

@@ -197,14 +197,17 @@ It does so only when ECS confirms both of these for every such instance:
 
 - the instance is registered in a cluster through a capacity provider of this
   group that has managed termination protection;
-- the instance runs no task and has none pending.
+- the instance runs no task and has none pending. cdkd waits for a task that is
+  still stopping, within the same 15 minutes.
 
 An instance that still runs a task keeps its protection, and the delete fails
-and names it. Stop the task, then re-run. A protection that you turned on
-yourself is never turned off.
+and names it. Stop the task, then re-run. In any other group, a protection is
+never turned off. AWS does not say who protected an instance, so inside such a
+group cdkd also releases an idle instance that you protected yourself.
 
 This needs `ecs:ListClusters`, `ecs:ListContainerInstances`,
-`ecs:DescribeContainerInstances`, `ecs:DescribeCapacityProviders` and
+`ecs:DescribeContainerInstances`, `ecs:DescribeCapacityProviders`,
+`ecs:ListTasks`, `ecs:DescribeTasks` and
 `autoscaling:SetInstanceProtection`, and only for such a group.
 
 ### When the delete fails after the scale-in

@@ -64,12 +64,12 @@ cleanup() {
   fi
   set -eu
 }
+# Checked before the trap: a run that never started has nothing to clean up.
+if [ -z "${STATE_BUCKET:-}" ]; then echo "FAIL: STATE_BUCKET required" >&2; exit 1; fi
+if [ ! -f "${LOCAL_DIST}" ]; then echo "FAIL: build dist first (vp run build)" >&2; exit 1; fi
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
-
-if [ -z "${STATE_BUCKET:-}" ]; then echo "FAIL: STATE_BUCKET required" >&2; exit 1; fi
-if [ ! -f "${LOCAL_DIST}" ]; then echo "FAIL: build dist first (vp run build)" >&2; exit 1; fi
 
 echo "==> Installing fixture deps"
 [ -d node_modules ] || npm install
@@ -88,20 +88,46 @@ group_field() {
     --query "AutoScalingGroups[0].$1" --output text
 }
 
-echo "==> Phase 1: deploy a service on an EC2 capacity provider"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-GROUP="$(id_of_type AWS::AutoScaling::AutoScalingGroup)"
-CLUSTER="$(read_state "s['outputs']['ClusterName']")"
-TASK_DEFINITION="$(read_state "s['outputs']['TaskDefinitionArn']")"
-INSTANCES="$(group_field 'Instances[].InstanceId')"
-[ -n "${INSTANCES}" ] && [ "${INSTANCES}" != "None" ] || { echo "FAIL: the group has no instance: the arm proves nothing" >&2; exit 1; }
-if grep -q False <<<"$(group_field 'Instances[].ProtectedFromScaleIn')"; then
-  echo "FAIL: an instance is not protected from scale in: the arm proves nothing" >&2
-  exit 1
-fi
-echo "    ${GROUP} runs protected instance(s) ${INSTANCES}"
+deploy_capacity() {
+  env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  GROUP="$(id_of_type AWS::AutoScaling::AutoScalingGroup)"
+  CLUSTER="$(read_state "s['outputs']['ClusterName']")"
+  TASK_DEFINITION="$(read_state "s['outputs']['TaskDefinitionArn']")"
+  INSTANCES="$(group_field 'Instances[].InstanceId')"
+  [ -n "${INSTANCES}" ] && [ "${INSTANCES}" != "None" ] || { echo "FAIL: the group has no instance: the arm proves nothing" >&2; exit 1; }
+  if grep -q False <<<"$(group_field 'Instances[].ProtectedFromScaleIn')"; then
+    echo "FAIL: an instance is not protected from scale in: the arm proves nothing" >&2
+    exit 1
+  fi
+  echo "    ${GROUP} runs protected instance(s) ${INSTANCES}"
+}
+assert_capacity_gone() {
+  LEFT="$(aws autoscaling describe-auto-scaling-groups --region "${REGION}" --auto-scaling-group-names "${GROUP}" --query 'length(AutoScalingGroups)' --output text)"
+  [ "${LEFT}" = "0" ] || { echo "FAIL: group ${GROUP} still exists" >&2; exit 1; }
+  for id in ${INSTANCES}; do
+    STATE=""
+    for _ in $(seq 1 36); do
+      STATE="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${id}" --query 'Reservations[0].Instances[0].State.Name' --output text)"
+      [ "${STATE}" = "terminated" ] && break
+      sleep 5
+    done
+    [ "${STATE}" = "terminated" ] || { echo "FAIL: instance ${id} is '${STATE}', not terminated" >&2; exit 1; }
+  done
+  echo "    group and instance(s) are gone"
+}
 
-echo "==> Phase 2: remove the capacity while a task outside the stack runs on it (expect a refusal)"
+echo "==> Phase 1: deploy a service on an EC2 capacity provider"
+deploy_capacity
+
+echo "==> Phase 2: remove the service, the provider and the group in one deploy"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${LOG}"
+grep -q "Turning off the scale-in protection ECS left on" "${LOG}" || { echo "FAIL: the deploy log has no line for the released protection" >&2; exit 1; }
+assert_capacity_gone
+
+echo "==> Phase 3: deploy the capacity again"
+deploy_capacity
+
+echo "==> Phase 4: remove the capacity while a task outside the stack runs on it (expect a refusal)"
 TASK_ARN="$(aws ecs run-task --region "${REGION}" --cluster "${CLUSTER}" --task-definition "${TASK_DEFINITION}" \
   --launch-type EC2 --query 'tasks[0].taskArn' --output text)"
 case "${TASK_ARN}" in arn:*) ;; *) echo "FAIL: run-task placed no task (${TASK_ARN})" >&2; exit 1 ;; esac
@@ -120,27 +146,16 @@ grep -qF "ECS still runs tasks on ${BUSY}" "${LOG}" || { echo "FAIL: the refusal
 [ "$(aws ecs describe-tasks --region "${REGION}" --cluster "${CLUSTER}" --tasks "${TASK_ARN}" --query 'tasks[0].lastStatus' --output text)" = "RUNNING" ] ||
   { echo "FAIL: the outside task was stopped" >&2; exit 1; }
 
-echo "==> Phase 3: stop the task and deploy again (the group is deleted)"
+echo "==> Phase 5: stop the task and deploy again (the group is deleted)"
 aws ecs stop-task --region "${REGION}" --cluster "${CLUSTER}" --task "${TASK_ARN}" >/dev/null
 aws ecs wait tasks-stopped --region "${REGION}" --cluster "${CLUSTER}" --tasks "${TASK_ARN}"
 TASK_ARN=""
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${LOG}"
 grep -q "Turning off the scale-in protection ECS left on" "${LOG}" || { echo "FAIL: the deploy log has no line for the released protection" >&2; exit 1; }
 [ "$(count_of_type AWS::AutoScaling::AutoScalingGroup)" = "0" ] || { echo "FAIL: the group is still recorded" >&2; exit 1; }
-LEFT="$(aws autoscaling describe-auto-scaling-groups --region "${REGION}" --auto-scaling-group-names "${GROUP}" --query 'length(AutoScalingGroups)' --output text)"
-[ "${LEFT}" = "0" ] || { echo "FAIL: group ${GROUP} still exists" >&2; exit 1; }
-for id in ${INSTANCES}; do
-  STATE=""
-  for _ in $(seq 1 36); do
-    STATE="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${id}" --query 'Reservations[0].Instances[0].State.Name' --output text)"
-    [ "${STATE}" = "terminated" ] && break
-    sleep 5
-  done
-  [ "${STATE}" = "terminated" ] || { echo "FAIL: instance ${id} is '${STATE}', not terminated" >&2; exit 1; }
-done
-echo "    group and instance(s) are gone"
+assert_capacity_gone
 
-echo "==> Phase 4: destroy"
+echo "==> Phase 6: destroy"
 VPC="$(id_of_type AWS::EC2::VPC)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "VPC ${VPC} still exists after destroy" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC}"

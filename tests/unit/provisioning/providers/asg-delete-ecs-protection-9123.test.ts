@@ -46,6 +46,13 @@ interface Setup {
   protection: 'ENABLED' | 'DISABLED';
   providerGroup: string;
   ecsError?: Error;
+  /** A task starts once the group is at 0. */
+  taskAfterScale?: boolean;
+  releaseError?: Error;
+  /** Reads in which a task is still shutting down. */
+  stoppingReads?: number;
+  /** A second, idle record of each instance, listed last. */
+  staleRecord?: boolean;
   /** Describes after the release that still answer the old protection. */
   staleReads: number;
 }
@@ -66,6 +73,7 @@ function run(setup: Setup): Promise<unknown> {
   let gone = false;
   let zero = false;
   let stale = setup.staleReads;
+  let stopping = setup.stoppingReads ?? 0;
   const states = structuredClone(setup.states);
   asgSend.mockImplementation((command: Cmd) => {
     switch (command.constructor.name) {
@@ -84,6 +92,7 @@ function run(setup: Setup): Promise<unknown> {
         zero = true;
         return Promise.resolve({});
       case 'SetInstanceProtectionCommand':
+        if (setup.releaseError) return Promise.reject(setup.releaseError);
         for (const id of command.input['InstanceIds'] as string[]) states[id]!.protected = false;
         return Promise.resolve({});
       case 'DescribeAutoScalingGroupsCommand': {
@@ -136,12 +145,25 @@ function run(setup: Setup): Promise<unknown> {
         });
       case 'DescribeContainerInstancesCommand':
         return Promise.resolve({
-          containerInstances: (input['containerInstances'] as string[]).map((id) => ({
-            ec2InstanceId: id,
-            capacityProviderName: setup.registered[id]!.provider,
-            runningTasksCount: setup.registered[id]!.running,
-            pendingTasksCount: setup.registered[id]!.pending,
-          })),
+          containerInstances: (input['containerInstances'] as string[]).flatMap((id) => {
+            const record = {
+              ec2InstanceId: id,
+              containerInstanceArn: `ci-${id}`,
+              capacityProviderName: setup.registered[id]!.provider,
+              runningTasksCount: zero && setup.taskAfterScale ? 1 : setup.registered[id]!.running,
+              pendingTasksCount: setup.registered[id]!.pending,
+            };
+            return setup.staleRecord ? [record, { ...record, runningTasksCount: 0 }] : [record];
+          }),
+        });
+      case 'ListTasksCommand':
+        return Promise.resolve({ taskArns: ['old', 'last'] });
+      case 'DescribeTasksCommand':
+        return Promise.resolve({
+          tasks: [
+            { lastStatus: 'STOPPED' },
+            { lastStatus: stopping > 0 && stopping-- > 0 ? 'STOPPING' : 'STOPPED' },
+          ],
         });
       case 'DescribeCapacityProvidersCommand':
         return Promise.resolve({
@@ -215,6 +237,7 @@ describe('deleting a group whose instances ECS protected (#9123)', () => {
   it.each<[string, Partial<Setup>, string | undefined]>([
     ['a running task', { registered: { ...IDLE.registered, [I2]: { provider: 'cp', running: 1, pending: 0 } } }, `ECS still runs tasks on ${I2}`],
     ['a pending task', { registered: { ...IDLE.registered, [I2]: { provider: 'cp', running: 0, pending: 1 } } }, `ECS still runs tasks on ${I2}`],
+    ['a running task on the older of two records', { staleRecord: true, registered: { ...IDLE.registered, [I2]: { provider: 'cp', running: 1, pending: 0 } } }, `ECS still runs tasks on ${I2}`],
     ['an instance in no cluster', { registered: { [I1]: IDLE.registered[I1]! } }, undefined],
     ['an instance no capacity provider launched', { registered: { ...IDLE.registered, [I2]: { running: 0, pending: 0 } } }, undefined],
     ['managed termination protection off, so someone else protected it', { protection: 'DISABLED' }, undefined],
@@ -229,6 +252,62 @@ describe('deleting a group whose instances ECS protected (#9123)', () => {
     expect(sent()).not.toContain('UpdateAutoScalingGroup');
     if (reason === undefined) expect((error as Error).message).not.toContain('ECS manages');
     else expect((error as Error).message).toContain(reason);
+  });
+
+  it('asks ECS again after the scale to 0, and releases nothing once a task started', async () => {
+    const error = await run({ ...IDLE, taskAfterScale: true });
+    expect(error).toBeInstanceOf(ScaleInRefusal);
+    expect((error as Error).message).toContain(`ECS still runs tasks on ${I1}, ${I2}`);
+    expect((error as Error).message).toContain('MaxSize 2');
+    expect(sent()).not.toContain('SetInstanceProtection');
+  });
+
+  it('waits for a task that is still stopping before it releases the instance', async () => {
+    expect(await run({ ...IDLE, stoppingReads: 4 })).toBeUndefined();
+    const lastTaskRead = Math.max(
+      ...ecsSend.mock.calls.flatMap((c, i) =>
+        (c[0] as Cmd).constructor.name === 'DescribeTasksCommand'
+          ? [ecsSend.mock.invocationCallOrder[i]!]
+          : []
+      )
+    );
+    const release = asgSend.mock.calls.findIndex(
+      (c) => (c[0] as Cmd).constructor.name === 'SetInstanceProtectionCommand'
+    );
+    expect(asgSend.mock.invocationCallOrder[release]!).toBeGreaterThan(lastTaskRead);
+  });
+
+  it('refuses when a task never finishes stopping', async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 30_000));
+    const error = await run({ ...IDLE, stoppingReads: Number.POSITIVE_INFINITY });
+    expect(error).toBeInstanceOf(ScaleInRefusal);
+    expect((error as Error).message).toContain('tasks are still stopping on');
+    expect(sent()).not.toContain('SetInstanceProtection');
+  });
+
+  it('never reads a release refused over a missing instance as a deleted group', async () => {
+    const releaseError = new Error('Instance Id not found - No managed instance found');
+    releaseError.name = 'ValidationError';
+    const error = await run({ ...IDLE, releaseError });
+    expect(error).toBeInstanceOf(ScaleInRefusal);
+    expect((error as Error).message).toContain('MaxSize 2');
+  });
+
+  it('refuses when the protection comes back after the release', async () => {
+    const error = await run({ ...IDLE, staleReads: 100 });
+    expect(error).toBeInstanceOf(ScaleInRefusal);
+    expect((error as Error).message).toContain('cdkd also turned off the scale-in protection of 2');
+  });
+
+  it('reports the old capacity when AWS refuses the release', async () => {
+    const releaseError = new Error('not authorized');
+    releaseError.name = 'AccessDenied';
+    const error = await run({ ...IDLE, releaseError });
+    expect(error).toBeInstanceOf(ScaleInRefusal);
+    expect((error as Error).message).toContain('turning off the scale-in protection');
+    expect((error as Error).message).toContain('MaxSize 2');
+    expect((error as Error).message).not.toContain('cdkd also turned off');
   });
 
   it('asks ECS nothing about a group without its tag', async () => {

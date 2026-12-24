@@ -93,12 +93,12 @@ cleanup() {
     exit 1
   fi
 }
+# Checked before the trap: a run that never started has nothing to clean up.
+if [ -z "${STATE_BUCKET:-}" ]; then echo "FAIL: STATE_BUCKET required" >&2; exit 1; fi
+if [ ! -f "${LOCAL_DIST}" ]; then echo "FAIL: build dist first (vp run build)" >&2; exit 1; fi
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
-
-if [ -z "${STATE_BUCKET:-}" ]; then echo "FAIL: STATE_BUCKET required" >&2; exit 1; fi
-if [ ! -f "${LOCAL_DIST}" ]; then echo "FAIL: build dist first (vp run build)" >&2; exit 1; fi
 
 echo "==> Installing fixture deps"
 [ -d node_modules ] || npm install
@@ -167,7 +167,8 @@ CDKD_TEST_UPDATE=true assert_clean_diff "after the update"
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-[ -z "$(actions_left | grep -v '^None$' || true)" ] || { echo "FAIL: a mitigation action still exists after destroy" >&2; exit 1; }
+ACTIONS_LEFT="$(actions_left)"
+[ -z "${ACTIONS_LEFT}" ] || [ "${ACTIONS_LEFT}" = "None" ] || { echo "FAIL: a mitigation action still exists after destroy" >&2; exit 1; }
 CLUSTER_STATUS="$(aws ecs describe-clusters --clusters "${CLUSTER_ARN}" --region "${REGION}" --query 'clusters[0].status' --output text)"
 [ "${CLUSTER_STATUS}" = "INACTIVE" ] || [ "${CLUSTER_STATUS}" = "None" ] ||
   { echo "FAIL: cluster ${CLUSTER_ARN} is '${CLUSTER_STATUS}' after destroy" >&2; exit 1; }

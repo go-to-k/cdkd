@@ -19,8 +19,11 @@
      StartTask       a task placed on the instance with the EC2 launch type.
      StopTask        the task ends.
 
+   `owner = "user"` stands for a protection in a group whose provider does not
+   manage it; inside a managed group AWS does not tell the two apart.
+
    Not modelled: ECS's own release, which needs the provider that is gone by
-   then, and a task placed between the ECS read and the release.
+   then, and a task placed between the last ECS read and the release.
 
    AWS traits (measured on #9123, us-east-1): a deleted provider is still
    described, with its group and `ManagedTerminationProtection`, and a
