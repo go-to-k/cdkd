@@ -47,7 +47,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { confirmedUpdate } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
-import { resetInterruptWatchLatch } from '../../../src/provisioning/interrupt-watch.js';
+import { interruptWatchTestSeam, resetInterruptWatchLatch } from '../../../src/provisioning/interrupt-watch.js';
 import { CC_SILENT_NOOP_TAG } from '../../../src/provisioning/cloud-control/unapplied-update.js';
 
 const TYPE = 'AWS::VpcLattice::TargetGroup';
@@ -332,10 +332,23 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
     });
 
     it('ends the delete with a named reason where it does not drain in 5 minutes', async () => {
-      const { sleep, done } = remove();
-      await expect(done).rejects.toThrow(/still draining its targets after 5 minutes/);
-      expect(sleep.mock.calls.reduce((sum, [ms]) => sum + ms, 0)).toBe(300_000);
-      expect(deleted()).toHaveLength(0);
+      let now = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+      latticeSend.mockImplementation(async () => {
+        now += 2_000;
+        return { items: [status(TAKEN_OFF, 'DRAINING')] };
+      });
+      try {
+        const { sleep, done } = remove();
+        sleep.mockImplementation(async (ms) => {
+          now += ms;
+        });
+        await expect(done).rejects.toThrow(/still draining its targets after 5 minutes/);
+        expect(now).toBeLessThan(310_000);
+        expect(deleted()).toHaveLength(0);
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     it('is read again after a throttled read', async () => {
@@ -357,7 +370,30 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
       expect(deleted()).toHaveLength(1);
     });
 
+    it('sends no delete after Ctrl-C during the read that finds it gone', async () => {
+      interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+      resetInterruptWatchLatch();
+      const keep = vi.fn();
+      process.on('SIGINT', keep);
+      latticeSend.mockReset();
+      latticeSend
+        .mockResolvedValueOnce({ items: [status(TAKEN_OFF, 'DRAINING')] })
+        .mockImplementationOnce(async () => {
+          process.emit('SIGINT');
+          return { items: [] };
+        });
+      try {
+        await expect(remove().done).rejects.toThrow(/interrupted by user \(SIGINT\)/);
+        expect(deleted()).toHaveLength(0);
+      } finally {
+        process.off('SIGINT', keep);
+        delete interruptWatchTestSeam.commandOwnsInterrupts;
+        resetInterruptWatchLatch();
+      }
+    });
+
     it('sends no delete after Ctrl-C', async () => {
+      interruptWatchTestSeam.commandOwnsInterrupts = () => true;
       resetInterruptWatchLatch();
       const keep = vi.fn();
       process.on('SIGINT', keep);
@@ -366,10 +402,11 @@ describe('a VPC Lattice target AWS is still draining (go-to-k/cdkd#9083)', () =>
         sleep.mockImplementation(async () => {
           process.emit('SIGINT');
         });
-        await expect(done).rejects.toThrow(/drain/);
+        await expect(done).rejects.toThrow(/interrupted by user \(SIGINT\)/);
         expect(deleted()).toHaveLength(0);
       } finally {
         process.off('SIGINT', keep);
+        delete interruptWatchTestSeam.commandOwnsInterrupts;
         resetInterruptWatchLatch();
       }
     });

@@ -13,7 +13,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { isPlainObject } from '../cc-patch-model.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
-import { markNotGone } from '../not-gone.js';
+import { isMarkedNotGone, markNotGone } from '../not-gone.js';
 import { readsStatusAgain } from '../status-read-again.js';
 import { sleepUnlessInterrupted } from './handler-settle.js';
 import type { UnappliedPath } from './unapplied-update.js';
@@ -146,12 +146,18 @@ export async function awaitTargetsDrained(
   const watch = startInterruptWatch(what);
   try {
     await withClient(group, async (client) => {
-      for (let waited = 0; waited < DRAIN_WAIT_MS; waited += DRAIN_POLL_MS) {
+      const end = Date.now() + DRAIN_WAIT_MS;
+      let seen = false;
+      do {
         throwIfDeadlineExpired();
         try {
-          if ((await targetStates(client, group.physicalId)).draining.size === 0) return;
-          if (waited === 0) group.info(`${what} before its delete; this usually takes a minute`);
+          const { draining } = await targetStates(client, group.physicalId);
+          if (seen && watch.isInterrupted()) throw markNotGone(watch.onInterrupted());
+          if (draining.size === 0) return;
+          if (!seen) group.info(`${what} before its delete; this usually takes a minute`);
+          seen = true;
         } catch (error) {
+          if (isMarkedNotGone(error)) throw error;
           if (!readsStatusAgain(error, group, what)) {
             group.debug(
               `Could not read the target states of a target group: ${describeAwsFailure(error).detail}`
@@ -162,7 +168,7 @@ export async function awaitTargetsDrained(
         if (!(await sleepUnlessInterrupted(sleep, DRAIN_POLL_MS, watch))) {
           throw markNotGone(watch.onInterrupted());
         }
-      }
+      } while (Date.now() < end);
       throw markNonRetryable(
         markNotGone(
           new ProvisioningError(
@@ -246,9 +252,9 @@ async function withClient<T>(
   { region }: Group,
   use: (client: VPCLatticeClient) => Promise<T>
 ): Promise<T> {
-  const sdk = await import('@aws-sdk/client-vpc-lattice');
+  const { VPCLatticeClient } = await import('@aws-sdk/client-vpc-lattice');
   const own = await region();
-  const client = new sdk.VPCLatticeClient({
+  const client = new VPCLatticeClient({
     ...ambientClientDefaults(),
     ...(own !== undefined && { region: own }),
   });
