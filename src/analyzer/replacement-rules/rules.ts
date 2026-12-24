@@ -27,6 +27,7 @@ import {
   recordSetGroupRecordZoneChanged,
   route53ZoneReferenceChanged,
   ssmDocumentChangeReplaces,
+  thingGroupKindChanged,
   thingTypeReplacingMemberChanged,
   networkFirewallVpcEndpointVpcChanged,
 } from './predicates.js';
@@ -312,6 +313,11 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
   this.rules.set('AWS::Glue::Table', {
     replacementProperties: new Set<string>(),
     conditionalReplacements: new Map([['TableInput', glueTableNameChanged]]),
+  });
+
+  this.rules.set('AWS::IoT::ThingGroup', {
+    replacementProperties: new Set<string>(),
+    conditionalReplacements: new Map([['QueryString', thingGroupKindChanged]]),
   });
 
   this.rules.set('AWS::IoT::ThingType', {

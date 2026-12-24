@@ -94,7 +94,12 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
   const out: StillShownKeys = { proven: [], possible: [] };
   if (candidates.length === 0) return out;
   try {
-    const cmp = await sentValueComparator(provider, record.resourceType, record.properties);
+    const cmp = await sentValueComparator(
+      provider,
+      record.resourceType,
+      record.physicalId,
+      record.properties
+    );
     const previous = prior!.properties!;
     const before = prior!.observedProperties!;
     const current = record.properties!;
@@ -144,7 +149,12 @@ export async function unappliedMarkKeys(
     .sort();
   if (keys.length === 0) return [];
   try {
-    const cmp = await sentValueComparator(provider, record.resourceType, properties);
+    const cmp = await sentValueComparator(
+      provider,
+      record.resourceType,
+      record.physicalId,
+      properties
+    );
     const sent = sentDesiredOf(cmp, properties);
     return keys.filter((key) => sentValueUnheld(cmp, key, properties, sent, baseline));
   } catch {

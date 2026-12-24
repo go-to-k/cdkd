@@ -52,12 +52,16 @@ const valueOf = (entry: unknown): unknown => member(entry, ['Value', 'value', 'T
 const listOf = (bag: Bag | undefined, name: string): unknown[] =>
   Array.isArray(bag?.[name]) ? (bag[name] as unknown[]) : [];
 
-/** `result`, naming the lists among `names` that `live` shows and only this module can compare. */
+/**
+ * `result`, naming the lists among `names` that `live` shows and only this module can compare, and
+ * the `respelled` objects.
+ */
 export function withConfirmedLists<R extends object>(
   resourceType: string,
   result: R,
   names: readonly string[],
-  live: Bag | undefined
+  live: Bag | undefined,
+  respelled: readonly string[] = []
 ): R & { confirmedLists?: readonly string[] } {
   const lists = names.filter(
     (name) =>
@@ -66,6 +70,7 @@ export function withConfirmedLists<R extends object>(
         ? listsOwnTags(resourceType)
         : isOwnTagList(resourceType, name) || isDefaultedAttributeList(resourceType, name))
   );
+  lists.push(...respelled.filter((name) => names.includes(name)));
   return lists.length === 0 ? result : { ...result, confirmedLists: lists };
 }
 

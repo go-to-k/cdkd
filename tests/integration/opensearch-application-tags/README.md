@@ -11,6 +11,11 @@ asserts AWS no longer holds it, redeploys unchanged, destroys, and checks 0
 orphans. No OpenSearch domain is needed (the application declares no data
 source), so the run takes a few minutes.
 
+A second application declares neither `AppConfigs` nor `DataSources`, and its
+tag changes in the same deploy. AWS refuses a request that touches either while
+`AppConfigs` is empty
+([#9103](https://github.com/go-to-k/cdkd/issues/9103)).
+
 ## Run
 
     AWS_REGION=us-east-1 STATE_BUCKET=cdkd-state-<acct> bash verify.sh
