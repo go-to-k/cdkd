@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-12 (dated in scripts/cfn-verdicts.ts) */
+import { RESET_16, refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15, RESET_15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13, refused13 } from './cc-top-level-removals-batch-13.js';
@@ -116,6 +117,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::Connect::Queue',
     {
+      AdditionalEmailAddresses: RESET_16,
+      OutboundEmailConfig: RESET_16,
       OutboundCallerConfig: RESET_13,
       QuickConnectArns: RESET_13,
       Status: KEPT_13,
@@ -140,6 +143,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::Connect::SecurityProfile',
     {
+      Applications: RESET_16,
       AllowedAccessControlHierarchyGroupId: KEPT_14,
       AllowedAccessControlTags: refused14(
         'Connect rejects tag-restricted resources without access control tags, even when both are removed together',
@@ -195,7 +199,26 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
     'AWS::DevOpsAgent::AgentSpace',
     { Preferences: RESET_14, Description: KEPT_12, Locale: KEPT_12, Tags: RESET_12 },
   ],
-  ['AWS::EntityResolution::IdNamespace', { Description: KEPT_12, Tags: RESET_12 }],
+  [
+    'AWS::EntityResolution::IdNamespace',
+    {
+      IdMappingWorkflowProperties: refused16(
+        'Entity Resolution requires IdMappingWorkflowProperties on every ID namespace update',
+        'keep IdMappingWorkflowProperties in the template'
+      ),
+      InputSourceConfig: refused16(
+        'Entity Resolution requires InputSourceConfig on every ID namespace update',
+        'keep InputSourceConfig in the template'
+      ),
+      RoleArn: refused16(
+        'Entity Resolution requires RoleArn while Type is SOURCE',
+        'keep RoleArn in the template',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['SOURCE'] }, keptWhenAllowed: true }
+      ),
+      Description: KEPT_12,
+      Tags: RESET_12,
+    },
+  ],
   [
     'AWS::EntityResolution::MatchingWorkflow',
     {
@@ -219,6 +242,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::ImageBuilder::ImagePipeline',
     {
+      ImageScanningConfiguration: RESET_16,
       ContainerRecipeArn: refused14(
         'an image pipeline needs either ImageRecipeArn or ContainerRecipeArn',
         'keep ContainerRecipeArn, or declare ImageRecipeArn in the same deploy',
@@ -458,6 +482,36 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::MediaTailor::Function',
     {
+      AwsServiceRequestConfiguration: refused16(
+        'MediaTailor requires AwsServiceRequestConfiguration while FunctionType is AWS_SERVICE_REQUEST',
+        'keep AwsServiceRequestConfiguration in the template',
+        { onlyWhileSiblingValue: { property: 'FunctionType', values: ['AWS_SERVICE_REQUEST'] } }
+      ),
+      ConcurrentExecutorConfiguration: refused16(
+        'MediaTailor requires ConcurrentExecutorConfiguration while FunctionType is CONCURRENT_EXECUTOR',
+        'keep ConcurrentExecutorConfiguration in the template',
+        { onlyWhileSiblingValue: { property: 'FunctionType', values: ['CONCURRENT_EXECUTOR'] } }
+      ),
+      CustomOutputConfiguration: refused16(
+        'MediaTailor requires CustomOutputConfiguration while FunctionType is CUSTOM_OUTPUT',
+        'keep CustomOutputConfiguration in the template',
+        { onlyWhileSiblingValue: { property: 'FunctionType', values: ['CUSTOM_OUTPUT'] } }
+      ),
+      HttpRequestConfiguration: refused16(
+        'MediaTailor requires HttpRequestConfiguration while FunctionType is HTTP_REQUEST',
+        'keep HttpRequestConfiguration in the template',
+        { onlyWhileSiblingValue: { property: 'FunctionType', values: ['HTTP_REQUEST'] } }
+      ),
+      SequentialExecutorConfiguration: refused16(
+        'MediaTailor requires SequentialExecutorConfiguration while FunctionType is SEQUENTIAL_EXECUTOR',
+        'keep SequentialExecutorConfiguration in the template',
+        { onlyWhileSiblingValue: { property: 'FunctionType', values: ['SEQUENTIAL_EXECUTOR'] } }
+      ),
+      VastRequestConfiguration: refused16(
+        'MediaTailor requires VastRequestConfiguration while FunctionType is VAST_REQUEST',
+        'keep VastRequestConfiguration in the template',
+        { onlyWhileSiblingValue: { property: 'FunctionType', values: ['VAST_REQUEST'] } }
+      ),
       Description: RESET_12,
       Tags: RESET_12,
     },

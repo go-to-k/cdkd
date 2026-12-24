@@ -46,6 +46,7 @@ ASSISTANT_NAME="cdkd-clr-${CLR_SUFFIX}"
 MEDIA_NAME="cdkd-clr-${CLR_SUFFIX}"
 SCHEMA_NAME="cdkd-clr-${CLR_SUFFIX}"
 AUDIT_NAME="cdkd-clr-${CLR_SUFFIX}"
+GLUE_NAME="cdkd-clr-${CLR_SUFFIX}"
 AUDIT_ROLE="cdkd-clr-audit-${CLR_SUFFIX}"
 RCS_ID=""
 
@@ -92,6 +93,8 @@ cleanup() {
   aws mediapackagev2 delete-channel-group --channel-group-name "${MEDIA_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws schemas delete-schema --registry-name "${SCHEMA_NAME}" --schema-name "${SCHEMA_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws schemas delete-registry --registry-name "${SCHEMA_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws glue delete-schema --schema-id "RegistryName=${GLUE_NAME},SchemaName=${GLUE_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws glue delete-registry --registry-id "RegistryName=${GLUE_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws iot delete-scheduled-audit --scheduled-audit-name "${AUDIT_NAME}" --region "${REGION}" >/dev/null 2>&1
   # Delete the account's audit configuration only when it names THIS run's role.
   if [[ "$(audit_config_role 2>/dev/null)" == *":role/${AUDIT_ROLE}" ]]; then
@@ -181,6 +184,9 @@ read_schema() { # -> this run's schema as JSON
 read_audit() { # -> this run's scheduled audit as JSON
   aws iot describe-scheduled-audit --scheduled-audit-name "${AUDIT_NAME}" --region "${REGION}" --output json
 }
+read_glue() { # -> this run's Glue schema as JSON
+  aws glue get-schema --schema-id "RegistryName=${GLUE_NAME},SchemaName=${GLUE_NAME}" --region "${REGION}" --output json
+}
 member() { jq -r "$1 | if . == null then \"null\" else tostring end" <<<"$2"; }
 # Never print an account id in a failure message.
 mask() { sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g'; }
@@ -222,6 +228,9 @@ AUDIT_NOW=$(audit_config_role)
 [[ "${AUDIT_NOW}" == *":role/${AUDIT_ROLE}" ]] || { echo "FAIL: phase 1: the IoT audit configuration does not name this run's role" >&2; exit 1; }
 AUDIT=$(read_audit)
 [ "$(member '.frequency + "/" + .dayOfWeek' "${AUDIT}")" = "WEEKLY/THU" ] || { echo "FAIL: phase 1: scheduled audit: $(got '{frequency, dayOfWeek}' "${AUDIT}")" >&2; exit 1; }
+GLUE_PID=$(cc_record GlueSchema)
+GLUE=$(read_glue)
+[ "$(member '.Compatibility + "/" + .Description' "${GLUE}")" = "BACKWARD/cdkd integ glue schema" ] || { echo "FAIL: phase 1: Glue schema: $(got '{Compatibility, Description}' "${GLUE}")" >&2; exit 1; }
 echo "    OK: Definition, both guardrail policies, the schema, both manifests and the weekly audit are live, all on cc-api"
 
 echo "==> Deploy (CDKD_TEST_UPDATE=true: the RCS agent's media triple, the role now propagated)"
@@ -236,6 +245,15 @@ SCHEMA=$(read_schema)
 SCHEMA_V2=$(member '.SchemaVersion | select(. != null)' "${SCHEMA}")
 [ -n "${SCHEMA_V2}" ] && [ "${SCHEMA_V2}" != "${SCHEMA_V1}" ] || { echo "FAIL: the schema still has version ${SCHEMA_V1} after its Content change" >&2; exit 1; }
 echo "    OK: the media triple and the schema's new Description are live"
+
+echo "==> Deploy (the Glue schema's Description removal alone: refused before any AWS call)"
+if ALONE_OUT=$(CDKD_TEST_UPDATE=true CLR_GLUE_ALONE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1); then
+  echo "FAIL: cdkd deployed a Glue schema Description removal with nothing else to change" >&2; exit 1
+fi
+grep -q 'keep Description in the template' <<<"${ALONE_OUT}" || { echo "FAIL: the deploy failed for another reason: $(tail -5 <<<"${ALONE_OUT}" | mask)" >&2; exit 1; }
+RECORDED=$(recorded_property GlueSchema Description)
+[ "${RECORDED}" = "cdkd integ glue schema" ] || { echo "FAIL: the refused deploy changed the recorded Glue schema Description: ${RECORDED}" >&2; exit 1; }
+echo "    OK: refused, and the state is unchanged"
 
 echo "==> Deploy (CDKD_TEST_REMOVAL=true: the shapes a sibling lifts)"
 env -u CDKD_TEST_UPDATE CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -270,6 +288,13 @@ ENDPOINT=$(read_endpoint)
 AUDIT=$(read_audit)
 [ "$(member .frequency "${AUDIT}")" = "DAILY" ] || { echo "FAIL: the scheduled audit does not hold the new Frequency: $(got .frequency "${AUDIT}")" >&2; exit 1; }
 [ "$(member .dayOfWeek "${AUDIT}")" = "null" ] || { echo "FAIL: the scheduled audit kept DayOfWeek after its removal: $(got .dayOfWeek "${AUDIT}")" >&2; exit 1; }
+[ "$(cc_record GlueSchema)" = "${GLUE_PID}" ] || { echo "FAIL: the Glue schema was replaced or left cc-api" >&2; exit 1; }
+GLUE=$(read_glue)
+[ "$(member .Compatibility "${GLUE}")" = "FULL" ] || { echo "FAIL: the Glue schema does not hold the new Compatibility: $(got .Compatibility "${GLUE}")" >&2; exit 1; }
+[ "$(member .Description "${GLUE}")" = "cdkd integ glue schema" ] || { echo "FAIL: AWS no longer keeps the removed Glue schema Description: $(got .Description "${GLUE}")" >&2; exit 1; }
+RECORDED=$(recorded_property GlueSchema Description)
+[ "${RECORDED}" = "null" ] || { echo "FAIL: the state still records the removed Glue schema Description: ${RECORDED}" >&2; exit 1; }
+echo "    OK: the Glue schema took the new Compatibility and AWS keeps its Description"
 echo "    OK: the audit runs daily without a DayOfWeek"
 echo "    OK: new schema version beside the Description removal, AWS keeps the text, DASH gone and HLS kept — in place, on cc-api"
 echo "    OK: media triple cleared, flow on DefinitionString, word policy gone, topic policy kept — in place, on cc-api"
@@ -288,6 +313,8 @@ assert_gone "channel group ${MEDIA_NAME} still exists after destroy" aws mediapa
 assert_gone "bucket ${BUCKET_NAME} still exists after destroy" aws s3api head-bucket --bucket "${BUCKET_NAME}" --region "${REGION}"
 assert_gone "topic ${TOPIC_NAME} still exists after destroy" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 assert_gone "scheduled audit ${AUDIT_NAME} still exists after destroy" aws iot describe-scheduled-audit --scheduled-audit-name "${AUDIT_NAME}" --region "${REGION}"
+assert_gone "Glue schema ${GLUE_NAME} still exists after destroy" aws glue get-schema --schema-id "RegistryName=${GLUE_NAME},SchemaName=${GLUE_NAME}" --region "${REGION}"
+assert_gone "Glue registry ${GLUE_NAME} still exists after destroy" aws glue get-registry --registry-id "RegistryName=${GLUE_NAME}" --region "${REGION}"
 AUDIT_AFTER=$(audit_config_role)
 [ -z "${AUDIT_AFTER}" ] || { echo "FAIL: the IoT audit configuration still names a role after destroy" >&2; exit 1; }
 assert_gone "${AUDIT_ROLE} still exists after destroy" aws iam get-role --role-name "${AUDIT_ROLE}"

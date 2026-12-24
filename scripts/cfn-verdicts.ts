@@ -247,6 +247,16 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
       'remove VpcEndpoint from a Network Firewall firewall that declares no other subnets, Policy from an Observability Access Manager sink or IndexName from an IoT fleet metric. For types in earlier batch files, remove CapacityProviderConfiguration from an AgentCore runtime.',
   },
   {
+    id: 'cc-top-level-removal-refusals-batch-16',
+    file: 'src/provisioning/cc-top-level-removals-batch-16.ts',
+    subject: 'the sixteenth #8040 batch of `CC_TOP_LEVEL_REMOVALS` refusals',
+    kind: 'plan-time',
+    measuredOn: '2026-12-24',
+    evidence: '#8040',
+    remeasure:
+      'remove Description alone from a Glue schema, then again beside a Compatibility change; remove TypeName from a CloudFormation resource default version that declares VersionId. For types in earlier batch files, remove HttpConfig from an AppSync HTTP data source.',
+  },
+  {
     id: 'cc-readback-omitted-sdb-domain-description',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:

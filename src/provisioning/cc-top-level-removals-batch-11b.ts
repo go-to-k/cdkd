@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-11b (dated in scripts/cfn-verdicts.ts) */
+import { refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15, RESET_15, refusedViaCc15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14, refusedViaCc14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
@@ -58,6 +59,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::Glue::Catalog',
     {
+      TargetRedshiftCatalog: refused16(
+        'Glue refuses every TargetRedshiftCatalog update',
+        'keep TargetRedshiftCatalog in the template'
+      ),
       AllowFullTableExternalDataAccess: RESET_11,
       CreateDatabaseDefaultPermissions: refused11(
         'Glue requires CreateDatabaseDefaultPermissions to stay an empty list or IAM_ALLOWED_PRINCIPALS',

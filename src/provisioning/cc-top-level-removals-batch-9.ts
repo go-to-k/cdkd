@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-9 (dated in scripts/cfn-verdicts.ts) */
+import { refusedViaCc16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_8874 } from './cc-lifted-removal-rows.js';
 import { KEPT_14, RESET_14 } from './cc-top-level-removals-batch-14.js';
 import { refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
@@ -64,6 +65,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::ApiGateway::Method',
     {
+      AuthorizerId: refusedViaCc16(
+        'API Gateway requires AuthorizerId while AuthorizationType is CUSTOM or COGNITO_USER_POOLS',
+        'keep AuthorizerId, or change AuthorizationType in the same deploy',
+        {
+          onlyWhileSiblingValue: {
+            property: 'AuthorizationType',
+            values: ['CUSTOM', 'COGNITO_USER_POOLS'],
+          },
+        }
+      ),
       ApiKeyRequired: RESET_9,
       AuthorizationType: METHOD_AUTHORIZATION,
       Integration: RESET_9,
@@ -95,6 +106,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::ApiGatewayV2::Integration',
     {
+      IntegrationSubtype: refusedViaCc16(
+        'an AWS_PROXY integration without IntegrationSubtype needs IntegrationUri',
+        'keep IntegrationSubtype, or declare IntegrationUri in the same deploy',
+        { onlyWhileUndeclared: ['IntegrationUri'] }
+      ),
       TlsConfig: KEPT_14,
       Description: KEPT_9,
       PassthroughBehavior: KEPT_9,
@@ -128,6 +144,41 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::AppSync::DataSource',
     {
+      DynamoDBConfig: refusedViaCc16(
+        'AppSync requires DynamoDBConfig while Type is AMAZON_DYNAMODB',
+        'keep DynamoDBConfig, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['AMAZON_DYNAMODB'] } }
+      ),
+      ElasticsearchConfig: refusedViaCc16(
+        'AppSync requires ElasticsearchConfig while Type is AMAZON_ELASTICSEARCH',
+        'keep ElasticsearchConfig, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['AMAZON_ELASTICSEARCH'] } }
+      ),
+      EventBridgeConfig: refusedViaCc16(
+        'AppSync requires EventBridgeConfig while Type is AMAZON_EVENTBRIDGE',
+        'keep EventBridgeConfig, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['AMAZON_EVENTBRIDGE'] } }
+      ),
+      HttpConfig: refusedViaCc16(
+        'AppSync requires HttpConfig while Type is HTTP',
+        'keep HttpConfig, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['HTTP'] } }
+      ),
+      LambdaConfig: refusedViaCc16(
+        'AppSync requires LambdaConfig while Type is AWS_LAMBDA',
+        'keep LambdaConfig, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['AWS_LAMBDA'] } }
+      ),
+      OpenSearchServiceConfig: refusedViaCc16(
+        'AppSync requires OpenSearchServiceConfig while Type is AMAZON_OPENSEARCH_SERVICE',
+        'keep OpenSearchServiceConfig, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['AMAZON_OPENSEARCH_SERVICE'] } }
+      ),
+      RelationalDatabaseConfig: refusedViaCc16(
+        'AppSync requires RelationalDatabaseConfig while Type is RELATIONAL_DATABASE',
+        'keep RelationalDatabaseConfig, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['RELATIONAL_DATABASE'] } }
+      ),
       Description: RESET_9,
       MetricsConfig: RESET_9,
       ServiceRoleArn: neverHeld8672({ property: 'Type', values: ['HTTP'] }),
@@ -136,6 +187,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::AppSync::Resolver',
     {
+      DataSourceName: refusedViaCc16(
+        'AppSync requires DataSourceName while Kind is UNIT',
+        'keep DataSourceName, or change Kind in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Kind', values: ['UNIT'], orUndeclared: true } }
+      ),
+      PipelineConfig: refusedViaCc16(
+        'AppSync requires PipelineConfig while Kind is PIPELINE',
+        'keep PipelineConfig, or change Kind in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Kind', values: ['PIPELINE'] } }
+      ),
       MetricsConfig: RESET_9,
       ...APPSYNC_RESOLVER_10,
       CachingConfig: RESET_10,
@@ -181,6 +242,22 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::DynamoDB::Table',
     {
+      BillingMode: refusedViaCc16(
+        'without BillingMode the table is PROVISIONED, which needs ProvisionedThroughput',
+        'keep BillingMode, or declare ProvisionedThroughput in the same deploy',
+        { onlyWhileUndeclared: ['ProvisionedThroughput'] }
+      ),
+      ProvisionedThroughput: refusedViaCc16(
+        'DynamoDB requires ProvisionedThroughput while BillingMode is PROVISIONED',
+        'keep ProvisionedThroughput, or change BillingMode in the same deploy',
+        {
+          onlyWhileSiblingValue: {
+            property: 'BillingMode',
+            values: ['PROVISIONED'],
+            orUndeclared: true,
+          },
+        }
+      ),
       OnDemandThroughput: RESET_9,
       StreamSpecification: RESET_9,
       TableClass: RESET_9,
@@ -255,6 +332,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   [
     'AWS::ECR::Repository',
     {
+      ImageTagMutabilityExclusionFilters: refusedViaCc16(
+        'ECR requires ImageTagMutabilityExclusionFilters while ImageTagMutability is IMMUTABLE_WITH_EXCLUSION or MUTABLE_WITH_EXCLUSION',
+        'keep ImageTagMutabilityExclusionFilters, or change ImageTagMutability in the same deploy',
+        {
+          onlyWhileSiblingValue: {
+            property: 'ImageTagMutability',
+            values: ['IMMUTABLE_WITH_EXCLUSION', 'MUTABLE_WITH_EXCLUSION'],
+          },
+        }
+      ),
       ImageScanningConfiguration: KEPT_9,
       ImageTagMutability: KEPT_9,
       LifecyclePolicy: RESET_9,

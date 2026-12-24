@@ -70,10 +70,6 @@ change AWS::Transfer::Server IpAddressType
 change AWS::Transfer::Server ProtocolDetails.SftpPorts
 change AWS::Wisdom::MessageTemplateVersion MessageTemplateContentSha256
 change AWS::WorkspacesInstances::WorkspaceInstance Tags
-removal AWS::AccessAnalyzer::Analyzer AnalyzerConfiguration
-removal AWS::AppSync::GraphQLApi LambdaAuthorizerConfig
-removal AWS::AppSync::GraphQLApi OpenIDConnectConfig
-removal AWS::AppSync::GraphQLApi UserPoolConfig
 removal AWS::AuditManager::Assessment Scope
 removal AWS::AutoScaling::AutoScalingGroup LaunchConfigurationName
 removal AWS::Batch::ComputeEnvironment EksConfiguration
@@ -86,7 +82,6 @@ removal AWS::CodeStar::GitHubRepository RepositoryAccessToken
 removal AWS::CodeStar::GitHubRepository RepositoryDescription
 removal AWS::CodeStar::GitHubRepository RepositoryName
 removal AWS::CodeStar::GitHubRepository RepositoryOwner
-removal AWS::Connect::ViewVersion VersionDescription
 removal AWS::DataSync::LocationEFS Subdirectory
 removal AWS::DataSync::LocationFSxLustre Subdirectory
 removal AWS::DataSync::LocationFSxONTAP Protocol

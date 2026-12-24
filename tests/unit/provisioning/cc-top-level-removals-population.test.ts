@@ -226,6 +226,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
         measurement.onlyWhileUndeclared !== undefined ||
         measurement.onlyWhileMemberDeclared !== undefined ||
         measurement.onlyWhileSiblingValue !== undefined ||
+        measurement.unlessSiblingChanges !== undefined ||
         (measurement.onlyWhileRecordedMember !== undefined &&
           measurement.onlyWhileRecordedMember.property !== property) ||
         measurement.onlyWhileSetUnchanged !== undefined
@@ -239,6 +240,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
         ...(measurement.onlyWhileSetUnchanged ? [measurement.onlyWhileSetUnchanged] : []),
         ...(measurement.onlyWhileMemberDeclared ? [measurement.onlyWhileMemberDeclared.property] : []),
         ...(measurement.onlyWhileSiblingValue ? [measurement.onlyWhileSiblingValue.property] : []),
+        ...(measurement.unlessSiblingChanges ?? []),
         ...(measurement.onlyWhileRecordedMember && measurement.onlyWhileRecordedMember.property !== property
           ? [measurement.onlyWhileRecordedMember.property] : [])]
         .filter((sibling) => sibling === property || !known(type).has(sibling))

@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts, #8006) */
+import { refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_15 } from './cc-top-level-removals-batch-15.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
@@ -125,6 +126,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   [
     'AWS::Batch::JobDefinition',
     {
+      NodeProperties: refused16(
+        'Batch requires NodeProperties while Type is multinode',
+        'keep NodeProperties, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['multinode'] } }
+      ),
       ConsumableResourceProperties: RESET,
       ContainerProperties: refused(
         'a container job definition needs a container image ("ECS Container Image must be provided."); Cloud Control and CloudFormation both fail this update',

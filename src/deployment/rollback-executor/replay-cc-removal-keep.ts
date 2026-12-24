@@ -316,13 +316,13 @@ export function keptRemovalWarning(
       ? `a Cloud Control deploy of a template without ${safe(property)} is refused, before any ` +
         `AWS call while the record holds AWS's read-back of it, else by Cloud Control`
       : !row?.onlyViaCloudControl
-        ? `a deploy of a template without ${safe(property)} is refused`
+        ? `a deploy of a template without ${safe(property)} is refused${siblingText(row)}`
         : row.onlyWhileRecordedMember !== undefined
           ? `a Cloud Control deploy of a template without ${safe(property)} is refused` +
             (row.onlyWhileUndeclared
               ? ` while it omits ${row.onlyWhileUndeclared.map(safe).join(' and ')} too`
               : '')
-          : row.onlyWhileUndeclared !== undefined
+          : row.onlyWhileUndeclared !== undefined && row.onlyWhileUndeclared.length > 1
             ? 'Cloud Control deploys are refused if the template omits all mutable settings'
             : `a Cloud Control deploy of a template without ${safe(property)} is refused${besideText(row)}`;
   return (
@@ -337,7 +337,19 @@ function besideText(row: CcRemovalMeasurement): string {
   const member = row.onlyWhileMemberDeclared;
   if (member) return ` while ${safe(member.property)} declares ${safe(member.member)}`;
   const declared = row.onlyWhileDeclared;
-  return declared ? ` while it declares ${declared.map(safe).join(' or ')}` : '';
+  if (declared) return ` while it declares ${declared.map(safe).join(' or ')}`;
+  const absent = row.onlyWhileUndeclared;
+  return absent ? ` while it omits ${absent.map(safe).join(' and ')} too` : siblingText(row);
+}
+
+function siblingText(row: CcRemovalMeasurement | undefined): string {
+  const sibling = row?.onlyWhileSiblingValue;
+  if (sibling) {
+    const omitted = sibling.orUndeclared ? ', or omits it' : '';
+    return ` while it sets ${safe(sibling.property)} to ${sibling.values.map(String).map(safe).join(' or ')}${omitted}`;
+  }
+  const others = row?.unlessSiblingChanges;
+  return others ? ` unless it also changes ${others.map(safe).join(' or ')}` : '';
 }
 
 function withProperties(

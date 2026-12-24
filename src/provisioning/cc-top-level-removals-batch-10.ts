@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-10 (dated in scripts/cfn-verdicts.ts) */
+import { refused16, refusedViaCc16 } from './cc-top-level-removals-batch-16.js';
 import { refusedViaCc15 } from './cc-top-level-removals-batch-15.js';
 import {
   KEPT_14,
@@ -251,6 +252,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   [
     'AWS::ApiGateway::Authorizer',
     {
+      JwtConfiguration: refusedViaCc16(
+        'API Gateway requires JwtConfiguration while Type is JWT',
+        'keep JwtConfiguration, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['JWT'] } }
+      ),
+      ProviderARNs: refusedViaCc16(
+        'API Gateway requires ProviderARNs while Type is COGNITO_USER_POOLS',
+        'keep ProviderARNs, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['COGNITO_USER_POOLS'] } }
+      ),
       AuthType: KEPT_10,
       AuthorizerCredentials: KEPT_10,
       AuthorizerResultTtlInSeconds: KEPT_10,
@@ -272,6 +283,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   [
     'AWS::Athena::DataCatalog',
     {
+      Parameters: refused16(
+        'Athena requires Parameters while Type is LAMBDA or GLUE or HIVE',
+        'keep Parameters in the template',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['LAMBDA', 'GLUE', 'HIVE'] } }
+      ),
       Description: RESET_10,
       Tags: RESET_10,
       ConnectionType: GLUE_CATALOG,
@@ -427,6 +443,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   [
     'AWS::EFS::FileSystem',
     {
+      ProvisionedThroughputInMibps: refusedViaCc16(
+        'EFS requires ProvisionedThroughputInMibps while ThroughputMode is provisioned',
+        'keep ProvisionedThroughputInMibps, or change ThroughputMode in the same deploy',
+        { onlyWhileSiblingValue: { property: 'ThroughputMode', values: ['provisioned'] } }
+      ),
       BackupPolicy: RESET_10,
       FileSystemPolicy: RESET_10,
       FileSystemProtection: RESET_10,
@@ -516,7 +537,21 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   ],
   [
     'AWS::Glue::Trigger',
-    { Description: RESET_10, EventBatchingCondition: RESET_10, Tags: RESET_10 },
+    {
+      Predicate: refusedViaCc16(
+        'Glue requires Predicate while Type is CONDITIONAL',
+        'keep Predicate, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['CONDITIONAL'] } }
+      ),
+      Schedule: refusedViaCc16(
+        'Glue requires Schedule while Type is SCHEDULED',
+        'keep Schedule, or change Type in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Type', values: ['SCHEDULED'] } }
+      ),
+      Description: RESET_10,
+      EventBatchingCondition: RESET_10,
+      Tags: RESET_10,
+    },
   ],
   ['AWS::IAM::Group', { ManagedPolicyArns: RESET_10, Path: KEPT_10, Policies: RESET_10 }],
   ['AWS::IAM::GroupPolicy', { PolicyDocument: policyDocument('group') }],
@@ -638,6 +673,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   [
     'AWS::SNS::Subscription',
     {
+      SubscriptionRoleArn: refusedViaCc16(
+        'SNS requires SubscriptionRoleArn while Protocol is firehose',
+        'keep SubscriptionRoleArn, or change Protocol in the same deploy',
+        { onlyWhileSiblingValue: { property: 'Protocol', values: ['firehose'] } }
+      ),
       DeliveryPolicy: RESET_10,
       FilterPolicy: RESET_10,
       FilterPolicyScope: refusedViaCc10(
