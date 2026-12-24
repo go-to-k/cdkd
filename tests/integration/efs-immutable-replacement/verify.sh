@@ -130,7 +130,7 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes \
   2>&1 | tee "${P4_LOG}"
 # Sentinel: proves the log was captured, so the absence check for the revert note is not vacuous.
-grep -qiE 'replac' "${P4_LOG}" || {
+grep -v 'Deprecated, to be removed' "${P4_LOG}" | grep -iE 'replac' >/dev/null || {
   echo "FAIL: Phase 4 log lacks the replacement line (sentinel); log capture broken?" >&2; exit 1
 }
 if grep -F -- '--revert-failed' "${P4_LOG}" >/dev/null; then

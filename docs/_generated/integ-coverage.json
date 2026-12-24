@@ -11212,6 +11212,7 @@
         "schema-v10-to-v11-migration",
         "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
+        "secret-substring-literal",
         "secrets-dynamic-ref",
         "secrets-rotation-schedule",
         "serverless-api",
@@ -11755,6 +11756,10 @@
         ],
         "sdk-ccapi-crossref": [
           "l1"
+        ],
+        "secret-substring-literal": [
+          "l1",
+          "literal"
         ],
         "secrets-dynamic-ref": [
           "l2"
@@ -14147,6 +14152,7 @@
         "cc-write-only-create-only",
         "cc-write-only-secret-version",
         "cloudwatch-anomaly-detector",
+        "cloudwatch-metric-stream-default-name",
         "codedeploy-lambda-deployment-group",
         "cognito-schema-rollback",
         "composite-stack",
@@ -14370,6 +14376,9 @@
         ],
         "cloudwatch-anomaly-detector": [
           "l2"
+        ],
+        "cloudwatch-metric-stream-default-name": [
+          "l1"
         ],
         "codedeploy-lambda-deployment-group": [
           "l1"
