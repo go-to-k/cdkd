@@ -104,7 +104,8 @@ export async function deployWithoutChanges(
         stackName,
         outputsDigestSource,
         parameterValues,
-        conditions
+        conditions,
+        currentState.outputs
       )
     );
     const resolvedOutputs = redactOutputs(engine.maskingDeps(), outputsBeforeRedaction);

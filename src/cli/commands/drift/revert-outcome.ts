@@ -80,7 +80,11 @@ export interface ApplyRevertUpdateArgs {
   narrowedByLogicalId: Map<string, Record<string, unknown>>;
   reRecordedByLogicalId: Map<
     string,
-    { physicalId: string; attributes: Record<string, unknown> | undefined }
+    {
+      physicalId: string;
+      attributes: Record<string, unknown> | undefined;
+      sameContentVersions?: ResourceState['sameContentVersions'];
+    }
   >;
   settledByRevert: Map<string, ResourceState>;
   outcome: DriftedOutcome;

@@ -28,6 +28,7 @@ import {
   type RecordedSecretValues,
 } from '../../secret-redaction.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { heldVersionSources, holdVersion } from '../../same-content-versions.js';
 
 /** Inline type-only alias is required by vi.mock; see deploy-engine.ts. */
 type RedactedAttributeRead = import('../../intrinsic-function-resolver.js').RedactedAttributeRead;
@@ -44,7 +45,9 @@ export async function resolveOutputs(
    */
   digestSource: CloudFormationTemplate,
   parameterValues?: Record<string, unknown>,
-  conditions?: Record<string, boolean>
+  conditions?: Record<string, boolean>,
+  /** What the outputs held before; every caller passes it, so an output can keep its version. */
+  storedOutputs?: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   // Reset before the early return. Do not reset skippedOutputs here: deploy() does, and a second
   // reset masks it.
@@ -117,6 +120,7 @@ export async function resolveOutputs(
 
   const publishedOutputNames = collectPublishedOutputNames(template.Outputs, conditions);
 
+  const versionSources = heldVersionSources(resources);
   let outputsPassCompleted = false;
   try {
     // All values, then all export names, then aliases: deciding earlier makes secret refusal
@@ -133,11 +137,17 @@ export async function resolveOutputs(
       const provenanceSink: RecordedSecretValues = new Map();
       run.outputProvenanceSinks.set(outputKey, provenanceSink);
       try {
-        const resolved = await deps.resolver.resolve(output.Value, {
-          ...context,
-          redactedAttributeReads: ownReads,
-          provenanceSink,
-        });
+        const resolved = await holdVersion(
+          output.Value,
+          await deps.resolver.resolve(output.Value, {
+            ...context,
+            redactedAttributeReads: ownReads,
+            provenanceSink,
+          }),
+          storedOutputs?.[outputKey],
+          versionSources,
+          (value) => deps.resolver.resolve(value, context)
+        );
         refuseMaskedOutputReads(outputKey, ownReads);
         if (ownReads.length > 0) run.maskReadOutputs.add(outputKey);
         // Under --strict-getatt an undefined result fails like a throw; non-retryable so an output

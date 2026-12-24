@@ -42,6 +42,11 @@ import {
   noEchoMacInputBindingsFor,
   passedSecretMacEntriesFor,
 } from '../noecho-macs.js';
+import {
+  heldVersionSources,
+  holdVersions,
+  noteCurrentVersions,
+} from '../../same-content-versions.js';
 import { aliasPolicySecretGuard, resolveAliasUpdatePolicy } from '../update-policy.js';
 
 export async function resolveUpdateInputs(
@@ -94,14 +99,25 @@ export async function resolveUpdateInputs(
   );
   if (noEchoOverrides !== undefined) context.noEchoAttributeOverrides = noEchoOverrides;
   printNestedStackReadsOnly(context, resourceType, secretNameBagFor(engine.secretsRun, logicalId));
-  const resolvedProps = await coerceResolvedProperties(
-    engine,
-    logicalId,
-    resourceType,
-    (await engine.resolver.resolve(desiredProps, context)) as Record<string, unknown>,
-    context.recordedSecretValues,
-    { template, desiredProps }
+  const coerced = (properties: Record<string, unknown>): Promise<Record<string, unknown>> =>
+    coerceResolvedProperties(
+      engine,
+      logicalId,
+      resourceType,
+      properties,
+      context.recordedSecretValues,
+      { template, desiredProps }
+    );
+  const current = (await engine.resolver.resolve(desiredProps, context)) as Record<string, unknown>;
+  const held = await holdVersions(
+    desiredProps,
+    current,
+    currentResource.properties,
+    heldVersionSources(stateResources),
+    (value) => engine.resolver.resolve(value, context)
   );
+  const resolvedProps = await coerced(held);
+  if (held !== current) noteCurrentVersions(resolvedProps, await coerced(current));
   const aliasUpdatePolicy = await resolveAliasUpdatePolicy(
     engine.options.updatePolicy,
     logicalId,
