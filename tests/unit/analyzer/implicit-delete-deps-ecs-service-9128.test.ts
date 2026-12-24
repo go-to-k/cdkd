@@ -55,9 +55,11 @@ describe('an ECS service is deleted before what its instances need to report the
         EndpointSg: r('AWS::EC2::SecurityGroup', ['Vpc']),
         EndpointRule: r('AWS::EC2::SecurityGroupIngress', ['EndpointSg', 'Sg']),
         Endpoint: r('AWS::EC2::VPCEndpoint', ['Vpc', 'Subnet', 'EndpointSg']),
+        SshRule: r('AWS::EC2::SecurityGroupIngress', ['Sg']),
       })
     );
     expect(edges).toEqual(expect.arrayContaining(['Endpoint', 'EndpointRule']));
+    expect(edges).not.toContain('SshRule');
   });
 
   it('reaches the group through the cluster association alone (a default strategy)', () => {
@@ -68,6 +70,36 @@ describe('an ECS service is deleted before what its instances need to report the
       'Route',
       'TableAssoc',
     ]);
+  });
+
+  it("follows the cluster's default strategy when the service names no capacity", () => {
+    expect(after(stack({ Service: r('AWS::ECS::Service', ['Cluster']) }))).toContain('Route');
+  });
+
+  it('ignores what the user data names: another VPC, another role', () => {
+    const edges = after(
+      stack({
+        Vpc2: r('AWS::EC2::VPC'),
+        Subnet2: r('AWS::EC2::Subnet', ['Vpc2']),
+        Nat2: r('AWS::EC2::NatGateway', ['Subnet2']),
+        Fn: r('AWS::Lambda::Function', ['Role2']),
+        Role2: r('AWS::IAM::Role'),
+        Grants2: r('AWS::IAM::Policy', ['Role2']),
+        Lt: r('AWS::EC2::LaunchTemplate', ['Profile', 'Sg', 'Vpc2', 'Fn']),
+      })
+    );
+    expect(edges).toEqual(['Attach', 'Grants', 'Igw', 'Route', 'TableAssoc']);
+  });
+
+  it('orders a stack with very many services and rules', () => {
+    const many: Record<string, DeleteOrderingResource> = {};
+    for (let i = 0; i < 400; i++) {
+      many[`Service${i}`] = r('AWS::ECS::Service', ['Cluster', 'Provider']);
+      many[`Egress${i}`] = r('AWS::EC2::SecurityGroupEgress', ['Sg']);
+    }
+    const started = Date.now();
+    expect(computeImplicitDeleteEdges(stack(many)).length).toBeGreaterThan(160_000);
+    expect(Date.now() - started).toBeLessThan(20_000);
   });
 
   it.each([

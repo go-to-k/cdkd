@@ -118,7 +118,7 @@ export function computeImplicitDeleteEdges(
 ): ImplicitDeleteEdge[] {
   const edges = [...existing];
   for (const kind of IMPLICIT_DELETE_EDGE_KINDS) {
-    edges.push(...kind.compute(resources, context, edges));
+    for (const edge of kind.compute(resources, context, edges)) edges.push(edge);
   }
   return existing.length === 0 ? edges : edges.slice(existing.length);
 }
@@ -823,8 +823,6 @@ const HANDLER_NETWORK_PATH_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::VPCGatewayAttachment',
   'AWS::EC2::EgressOnlyInternetGateway',
   'AWS::EC2::SecurityGroupEgress',
-  // An interface endpoint's rule for its callers.
-  'AWS::EC2::SecurityGroupIngress',
   'AWS::EC2::NetworkAclEntry',
   'AWS::EC2::SubnetNetworkAclAssociation',
   'AWS::EC2::TransitGatewayAttachment',
@@ -999,6 +997,13 @@ function computeCustomResourceRuntimeEdges(
 
 const FARGATE_PROVIDERS: ReadonlySet<unknown> = new Set(['FARGATE', 'FARGATE_SPOT']);
 
+const INSTANCE_ROLE_PATH_TYPES: ReadonlySet<string> = new Set([
+  'AWS::EC2::LaunchTemplate',
+  'AWS::AutoScaling::LaunchConfiguration',
+  'AWS::IAM::InstanceProfile',
+  'AWS::IAM::Role',
+]);
+
 function runsOnFargate(service: DeleteOrderingResource): boolean {
   if (service.properties?.['LaunchType'] === 'FARGATE') return true;
   const strategy: unknown = service.properties?.['CapacityProviderStrategy'];
@@ -1030,23 +1035,60 @@ function computeEcsServiceRuntimeEdges(
   const { add, edges } = cycleSafeEdgeAdder(context, existing);
   const { vpcsOf, targetVpcs } = vpcReach(context, inContext);
 
-  const reach = (start: string): string[] => {
+  const typeOf = (id: string) => inContext(id)?.resourceType;
+  const reach = (start: string, follow?: ReadonlySet<string>): string[] => {
     const seen = new Set<string>([start]);
-    for (const id of seen) for (const dep of recordedDependencies(inContext(id))) seen.add(dep);
+    for (const id of seen) {
+      for (const dep of recordedDependencies(inContext(id))) {
+        if (!follow || follow.has(typeOf(dep) ?? '')) seen.add(dep);
+      }
+    }
     return [...seen];
   };
-  for (const [serviceId] of services) {
+  const associations = Object.keys(context).filter(
+    (id) => typeOf(id) === 'AWS::ECS::ClusterCapacityProviderAssociations'
+  );
+  const endpointGroups = new Set(
+    networkPath
+      .filter((id) => typeOf(id) === 'AWS::EC2::VPCEndpoint')
+      .flatMap((id) => recordedDependencies(inContext(id)))
+  );
+  const endpointRules = Object.keys(resources).filter(
+    (id) =>
+      typeOf(id) === 'AWS::EC2::SecurityGroupIngress' &&
+      recordedDependencies(inContext(id)).some((dep) => endpointGroups.has(dep))
+  );
+  const targets = [...networkPath, ...endpointRules];
+
+  for (const [serviceId, service] of services) {
+    const direct = reach(serviceId);
+    // The cluster's default strategy places a service that names no capacity of its own.
+    const byDefault =
+      service.properties?.['LaunchType'] || service.properties?.['CapacityProviderStrategy']
+        ? []
+        : associations.filter((id) =>
+            recordedDependencies(inContext(id)).some(
+              (dep) => typeOf(dep) === 'AWS::ECS::Cluster' && direct.includes(dep)
+            )
+          );
     // A group that does not wait for the service is deleted beside it, which ends the instances and
     // the drain.
-    const groups = reach(serviceId).filter(
-      (id) => inContext(id)?.resourceType === 'AWS::AutoScaling::AutoScalingGroup'
+    const groups = new Set(
+      [...direct, ...byDefault.flatMap((id) => reach(id))].filter(
+        (id) => typeOf(id) === 'AWS::AutoScaling::AutoScalingGroup'
+      )
     );
     for (const groupId of groups) {
-      for (const id of reach(groupId)) {
-        for (const policyId of policiesOfRole.get(id) ?? []) add(serviceId, policyId);
+      for (const roleId of reach(groupId, INSTANCE_ROLE_PATH_TYPES)) {
+        for (const policyId of policiesOfRole.get(roleId) ?? []) add(serviceId, policyId);
       }
-      const groupVpcs = vpcsOf(groupId);
-      for (const targetId of networkPath) {
+      // Only the group's own subnets: user data can name a resource in another VPC.
+      const groupVpcs = new Set(
+        recordedDependencies(inContext(groupId))
+          .filter((dep) => typeOf(dep) === 'AWS::EC2::Subnet')
+          .flatMap((dep) => [...vpcsOf(dep)])
+      );
+      for (const targetId of targets) {
         const vpcs = targetVpcs(targetId);
         if (vpcs.size === 0 || [...vpcs].some((vpc) => groupVpcs.has(vpc))) {
           add(serviceId, targetId);
