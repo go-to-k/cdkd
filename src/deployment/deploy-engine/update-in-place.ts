@@ -24,6 +24,7 @@ import { isPinnedToCcApi, preparePropertiesForCcApi } from './routing.js';
 import { extractTemplateAttributes, propertiesToRecord } from './record-shape.js';
 import {
   stillUnsettledFields,
+  unsettledReplacedField,
   unsettledItemsOf,
   unsettledPropertiesOf,
   leftUnsettledItemsOf,
@@ -669,6 +670,7 @@ export async function updateInPlace(
         recordedUnsettled,
         new Map<string, Iterable<string>>([...heldItems, ...leftUnsettledItemsOf(result)])
       ),
+      ...unsettledReplacedField(recordedUnsettled, result, resolvedProps, recordedProperties),
     }),
     ...(keepsParameterRefusal && {
       observedBaselineRefused: true as const,
