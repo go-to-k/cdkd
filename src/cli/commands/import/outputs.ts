@@ -154,6 +154,7 @@ export async function recordImportedOutputs(
       engine.outputsRun,
       persisted,
       existingState,
+      resolved,
       outputsToPersist,
       exportNamesToPersist ?? existingState?.exportNames
     );
@@ -177,6 +178,7 @@ export async function recordImportedOutputs(
       new Map([
         ...engine.outputsRun.outputSecrets,
         ...engine.outputsRun.outputsPassSecretMaps.flatMap((bag) => [...bag]),
+        ...(engine.secretsRun.conditionsPassSecrets ?? []),
       ])
     );
     if (names !== undefined) stackState.exportNames = [...names];
@@ -227,12 +229,14 @@ export async function recordImportedOutputs(
 
 /**
  * An import never retires a stored output the template no longer produces: a deploy removes it,
- * refusing first while a consumer imports it.
+ * refusing first while a consumer imports it. Every key whose value comes from the store, on every
+ * arm, keeps its stored export status unless the pass's alias verdict now refuses its name.
  */
 function keepUnproducedStoredOutputs(
   run: OutputsRunState,
   persisted: Record<string, unknown>,
   existingState: StackState | null,
+  resolved: Record<string, unknown>,
   outputs: Record<string, unknown>,
   exportNames: readonly string[] | undefined
 ): {
@@ -240,46 +244,55 @@ function keepUnproducedStoredOutputs(
   exportNames: readonly string[] | undefined;
   refused: string[];
 } {
+  if (existingState === null) return { outputs, exportNames, refused: [] };
+  const unproduced = Object.keys(persisted).filter((key) => !Object.hasOwn(outputs, key));
+  let bag = outputs;
+  let names = exportNames;
+  if (unproduced.length > 0) {
+    if (bagHoldsSecretExpression(outputs) && !bagHoldsSecretExpression(persisted)) {
+      bag = persisted;
+      names = existingState.exportNames;
+    } else {
+      const carried: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+      Object.assign(carried, outputs);
+      for (const key of unproduced) carried[key] = persisted[key];
+      bag = carried;
+    }
+  }
+  const previous = new Set(importableOutputKeys(existingState));
+  const fromStore = Object.keys(bag).filter(
+    (key) =>
+      previous.has(key) &&
+      Object.hasOwn(persisted, key) &&
+      !(Object.hasOwn(resolved, key) && resolved[key] !== undefined)
+  );
   const refused: string[] = [];
-  const refusedKeys: string[] = [];
-  const previous = new Set(existingState ? importableOutputKeys(existingState) : []);
-  const unproduced = Object.keys(persisted).filter((key) => {
-    if (Object.hasOwn(outputs, key)) return false;
-    if (!previous.has(key)) return true;
+  const refusedKeys = new Set<string>();
+  for (const key of fromStore) {
     // The same verdict the merge gives a carried alias: a name now holding a secret is dropped.
     const reason =
       run.carriedExportAliasRefusal === undefined
         ? 'An export alias was not carried: no export-name verdict is available.'
         : run.carriedExportAliasRefusal(key, key);
-    if (reason !== undefined) {
-      refused.push(reason);
-      refusedKeys.push(key);
-    }
-    return reason === undefined;
-  });
-  if (existingState === null || unproduced.length === 0) return { outputs, exportNames, refused };
-  if (bagHoldsSecretExpression(outputs) && !bagHoldsSecretExpression(persisted)) {
-    if (refusedKeys.length === 0) {
-      return { outputs: persisted, exportNames: existingState.exportNames, refused };
-    }
-    const kept: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-    for (const [key, value] of Object.entries(persisted)) {
-      if (!refusedKeys.includes(key)) kept[key] = value;
-    }
-    return {
-      outputs: kept,
-      exportNames: existingState.exportNames?.filter((name) => !refusedKeys.includes(name)),
-      refused,
-    };
+    if (reason === undefined) continue;
+    refused.push(reason);
+    refusedKeys.add(key);
   }
-  const carried: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-  Object.assign(carried, outputs);
-  for (const key of unproduced) carried[key] = persisted[key];
-  // A legacy record lists no exportNames: every stored key it carries counts as an export.
-  if (exportNames === undefined) return { outputs: carried, exportNames: undefined, refused };
+  if (refusedKeys.size > 0) {
+    const kept: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    for (const [key, value] of Object.entries(bag)) {
+      if (!refusedKeys.has(key)) kept[key] = value;
+    }
+    bag = kept;
+  }
+  if (names === undefined) return { outputs: bag, exportNames: undefined, refused };
+  // A legacy record lists no exportNames: every stored key it carries is one of its exports.
+  const carriedExports = fromStore.filter((key) => !refusedKeys.has(key));
   return {
-    outputs: carried,
-    exportNames: [...new Set([...exportNames, ...unproduced.filter((key) => previous.has(key))])],
+    outputs: bag,
+    exportNames: [...new Set([...names, ...carriedExports])].filter(
+      (name) => !refusedKeys.has(name)
+    ),
     refused,
   };
 }

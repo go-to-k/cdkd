@@ -7,6 +7,9 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('../deployment/_inert-cloudformation-client.js')).withInertCloudFormationClient(
@@ -517,34 +520,96 @@ describe('recordImportedOutputs (#9138)', () => {
 
   it('masks a legacy nested row\'s plaintext output before the pass reads it', async () => {
     const reference = `pre-{{resolve:secretsmanager:${SECRET_ID}:SecretString:password}}`;
-    const state = record({
-      resources: {
-        Row: {
-          physicalId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/Prod-Row/1',
-          resourceType: 'AWS::CloudFormation::Stack',
-          properties: { TemplateURL: 'https://t', Parameters: { P: reference } },
-          attributes: { 'Outputs.K': 'legacy-plaintext-9138' },
-          dependencies: [],
+    const dir = mkdtempSync(join(tmpdir(), 'cdkd-9138-row-'));
+    const childPath = join(dir, 'Row.nested.template.json');
+    writeFileSync(
+      childPath,
+      JSON.stringify({
+        Parameters: { P: { Type: 'String' } },
+        Resources: {},
+        Outputs: { K: { Value: { Ref: 'P' } }, S: { Value: 'safe-literal' } },
+      })
+    );
+    try {
+      const state = record({
+        resources: {
+          Row: {
+            physicalId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/Prod-Row/1',
+            resourceType: 'AWS::CloudFormation::Stack',
+            properties: { TemplateURL: 'https://t', Parameters: { P: reference } },
+            attributes: { 'Outputs.K': 'legacy-plaintext-9138', 'Outputs.S': 'safe-literal' },
+            dependencies: [],
+          },
         },
-      },
-    });
+      });
+      await recordImportedOutputs(
+        deps(),
+        'Prod',
+        REGION,
+        {
+          Resources: {
+            Row: {
+              Type: 'AWS::CloudFormation::Stack',
+              Properties: { TemplateURL: 'https://t', Parameters: { P: reference } },
+            },
+          },
+          Outputs: {
+            Leak: { Value: { 'Fn::GetAtt': ['Row', 'Outputs.K'] } },
+            Safe: { Value: { 'Fn::GetAtt': ['Row', 'Outputs.S'] } },
+          },
+        } as unknown as CloudFormationTemplate,
+        state,
+        null,
+        undefined,
+        { Row: childPath }
+      );
+      // The loader lets the mask run instead of refusing, so the safe sibling still resolves.
+      expect(state.outputs['Safe']).toBe('safe-literal');
+      expect(JSON.stringify(state)).not.toContain('legacy-plaintext-9138');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a legacy record\'s failed stored output as an export', async () => {
+    const legacy = record({ outputs: { Old: 'old' } });
+    const state = record();
     await recordImportedOutputs(
       deps(),
       'Prod',
       REGION,
-      {
-        Resources: {
-          Row: {
-            Type: 'AWS::CloudFormation::Stack',
-            Properties: { TemplateURL: 'https://t', Parameters: { P: reference } },
+      template({ Old: { Value: { 'Fn::GetAtt': ['Missing', 'Arn'] } } }),
+      state,
+      legacy
+    );
+    expect(state.outputs).toEqual({ Old: 'old' });
+    expect(state.exportNames).toEqual(['Old']);
+  });
+
+  it('refuses a stored NoEcho-bearing alias when the merge keeps the whole stored bag', async () => {
+    const existing = record({
+      outputs: { Url: 'stored', 'exp-noecho-9138-value': 'stored' },
+      exportNames: ['exp-noecho-9138-value'],
+    });
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      template(
+        {
+          Url: {
+            Value: { 'Fn::GetAtt': ['Missing', 'Arn'] },
+            Export: { Name: { 'Fn::Sub': 'exp-${Hidden}' } as unknown as string },
           },
         },
-        Outputs: { Leak: { Value: { 'Fn::GetAtt': ['Row', 'Outputs.K'] } } },
-      } as unknown as CloudFormationTemplate,
+        { Hidden: { Type: 'String', NoEcho: true, Default: 'noecho-9138-value' } }
+      ),
       state,
-      null
+      existing
     );
-    expect(JSON.stringify(state.outputs)).not.toContain('legacy-plaintext-9138');
+    expect(Object.hasOwn(state.outputs, 'exp-noecho-9138-value')).toBe(false);
+    expect(state.exportNames ?? []).not.toContain('exp-noecho-9138-value');
   });
 
   it('writes nothing to the index when the stack has no export now or before', async () => {

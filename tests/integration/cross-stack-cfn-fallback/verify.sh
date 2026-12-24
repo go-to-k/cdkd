@@ -138,16 +138,18 @@ if [ "${GSO_VALUE}" != "${EXPECTED_SHARED_VALUE}" ]; then
 fi
 echo "    OK: Fn::GetStackOutput resolved via DescribeStacks fallback (${GSO_VALUE})"
 
-echo "==> Phase 3: assert the consumer state records NO imports / outputReads"
+echo "==> Phase 3: assert the consumer state records both reads under the CloudFormation producer's name (#9138)"
 CONSUMER_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - --region "${REGION}")
-IMPORTS_LEN=$(echo "${CONSUMER_STATE}" | jq '.imports // [] | length')
-OUTPUT_READS_LEN=$(echo "${CONSUMER_STATE}" | jq '.outputReads // [] | length')
-if [ "${IMPORTS_LEN}" != "0" ] || [ "${OUTPUT_READS_LEN}" != "0" ]; then
-  echo "FAIL: CFn-sourced resolutions were recorded into state (imports=${IMPORTS_LEN}, outputReads=${OUTPUT_READS_LEN}; both must be 0 — weak-reference contract)" >&2
+IMPORTS_HIT=$(echo "${CONSUMER_STATE}" | jq --arg s "${PRODUCER_STACK}" --arg r "${REGION}" \
+  '[.imports // [] | .[] | select(.sourceStack == $s and .sourceRegion == $r)] | length')
+OUTPUT_READS_HIT=$(echo "${CONSUMER_STATE}" | jq --arg s "${PRODUCER_STACK}" \
+  '[.outputReads // [] | .[] | select(.sourceStack == $s)] | length')
+if [ "${IMPORTS_HIT}" != "1" ] || [ "${OUTPUT_READS_HIT}" != "1" ]; then
+  echo "FAIL: the CFn-sourced reads were not recorded under ${PRODUCER_STACK} (imports=${IMPORTS_HIT}, outputReads=${OUTPUT_READS_HIT}; each must be 1)" >&2
   echo "${CONSUMER_STATE}" | jq '{imports, outputReads}' >&2
   exit 1
 fi
-echo "    OK: state carries no imports[] / outputReads[] entries (weak reference)"
+echo "    OK: state records one imports[] and one outputReads[] entry naming ${PRODUCER_STACK}"
 
 echo "==> Phase 4: cdkd deploy --no-cfn-fallback must FAIL with the cdkd-state-only error"
 set +e
