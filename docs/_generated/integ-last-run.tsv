@@ -70,7 +70,7 @@ cc-docdb-rotation	2026-12-20T19:42:50Z	PASS	325	verify.sh	PR #8774 dd83cda8d us-
 cc-ec2-dedicated-host-destroy	2026-12-20T09:57:31Z	PASS	220	verify.sh	rc ok, orph clean, host released (#8714 844be5463)
 cc-ec2-volume-iops	2026-12-15T20:57:55Z	PASS	167	verify.sh	rc 0 on 0c65224e; gp2 restored at 100 IOPS without Throughput, drift clean, all 7 volumes gone
 cc-elbv2-attributes	2026-12-23T09:34:32Z	PASS	746	verify.sh	rc ok, orph clean
-cc-exclusive-filled-member	2026-12-24T18:16:36Z	PASS	176	verify.sh	PR 9189 at 3f2618f891: rc ok, orph clean
+cc-exclusive-filled-member	2026-12-24T19:07:56Z	PASS	180	verify.sh	PR 9189 at ddb10f2391: rc ok, orph clean
 cc-failed-update-revert	2026-12-24T14:34:39Z	PASS	325	verify.sh	PR 9116 (#9131, #9134): rc ok, orph clean
 cc-final-snapshot-handlers	2026-12-20T13:52:32Z	PASS	1353	verify.sh	rc ok, orph clean, 0 surviving state versions
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -90,14 +90,14 @@ cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49
 cc-rds-instance-updates	2026-12-20T16:24:00Z	PASS	1873	verify.sh	c0f0e3f91: replica tag + SQL volume removal in place, no credential reset (Sql, Src); destroy 0 errors, 0 orphans
 cc-rds-omissions	2026-12-20T15:24:50Z	PASS	1167	verify.sh	rc ok, orph clean (batch11 #8741 re-run)
 cc-read-back-empty-lists	2026-12-18T01:45:04Z	PASS	937	verify.sh	rc ok
-cc-read-back-resends	2026-12-24T18:13:38Z	PASS	591	verify.sh	PR 9189 at 3a2a222b03 (same src): rc ok, orph clean
+cc-read-back-resends	2026-12-24T19:25:56Z	PASS	642	verify.sh	PR 9189 at ddb10f2391: rc ok, orph clean
 cc-read-masked-members	2026-12-20T08:36:08Z	PASS	185	verify.sh	rc ok, orph clean; Phase 3c SSE step (#8729) passed
 cc-read-only-block-removals	2026-12-23T01:59:44Z	PASS	902	verify.sh	PR 8958 at 3d6fc6761: rc ok, orph clean incl. harness log groups
 cc-readback-omitted-removal	2026-12-22T17:46:29Z	PASS	145	verify.sh	#8874 rc ok, orph clean
-cc-refused-update-shapes	2026-12-24T18:08:55Z	PASS	416	verify.sh	PR 9189 at 3a2a222b03 (same src): rc ok, orph clean
+cc-refused-update-shapes	2026-12-24T19:15:13Z	PASS	436	verify.sh	PR 9189 at ddb10f2391: rc ok, orph clean
 cc-removal-cfn-completes	2026-12-23T02:55:49Z	PASS	921	verify.sh	rc ok, orph clean; main at cb443022c; own bucket
 cc-removal-end-states	2026-12-23T00:09:22Z	PASS	386	verify.sh	rc ok, orph clean; #8928 at 5fd89d8bb; own bucket
-cc-removal-lifted-refusals	2026-12-24T18:03:45Z	PASS	301	verify.sh	PR 9189 at 3a2a222b03 (same src): rc ok, orph clean
+cc-removal-lifted-refusals	2026-12-24T19:20:15Z	PASS	301	verify.sh	PR 9189 at ddb10f2391: rc ok, orph clean
 cc-removal-read-back-groups	2026-12-19T17:44:29Z	PASS	758	verify.sh	rc ok, orph clean (#8677)
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-required-write-only-create-only	2026-12-22T05:46:07Z	PASS	110	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
@@ -128,7 +128,7 @@ cc-write-only-kept-beside	2026-12-15T22:58:44Z	PASS	359	verify.sh	us-east-1, iso
 cc-write-only-reapplied-inputs	2026-12-15T18:33:08Z	PASS	181	verify.sh	rc ok, orph clean, us-east-1, CA 1 to 2
 cc-write-only-secret-version	2026-12-20T18:06:49Z	PASS	4900	verify.sh	phases 1-10 ok (#8743 WOS_DROP_ADMIN keeps cdkdadmin); destroy clean, 0 orphans
 cdk-cross-account-lookup-role	2026-11-29T19:17:25Z	PASS	155	verify.sh	rc ok, dedicated STATE_BUCKET, orph clean (#7308)
-cfn-managed-dependency	2026-12-24T18:39:57Z	PASS	542	verify.sh	PR 9192 at 95a34dfc21: rc ok, orph clean
+cfn-managed-dependency	2026-12-24T19:29:32Z	PASS	561	verify.sh	PR 9192 at 1ff6796f44: rc ok, orph clean
 ci-cd	2026-11-29T12:59:59Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cloudfront-function-url	2026-11-29T10:19:27Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
 cloudtrail-trail	2026-12-23T15:30:00Z	PASS	492	verify.sh	PR 9022: rc ok, orph clean
