@@ -128,8 +128,7 @@ ROLE_NAME="${USER_NAME}-fn-role"
 settle_rollback() {
   ( set +eu
     node "${LOCAL_DIST}" rollback "${STACK}" --orphan Secret \
-      --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1 )
-  return 0
+      --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1 ) || true
 }
 
 cleanup() {
