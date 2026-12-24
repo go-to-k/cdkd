@@ -254,12 +254,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
     {
       JwtConfiguration: refusedViaCc16(
         'API Gateway requires JwtConfiguration while Type is JWT',
-        'keep JwtConfiguration, or change Type in the same deploy',
+        'keep JwtConfiguration, or set Type to a value other than JWT in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['JWT'] } }
       ),
       ProviderARNs: refusedViaCc16(
         'API Gateway requires ProviderARNs while Type is COGNITO_USER_POOLS',
-        'keep ProviderARNs, or change Type in the same deploy',
+        'keep ProviderARNs, or set Type to a value other than COGNITO_USER_POOLS in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['COGNITO_USER_POOLS'] } }
       ),
       AuthType: KEPT_10,
@@ -445,7 +445,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
     {
       ProvisionedThroughputInMibps: refusedViaCc16(
         'EFS requires ProvisionedThroughputInMibps while ThroughputMode is provisioned',
-        'keep ProvisionedThroughputInMibps, or change ThroughputMode in the same deploy',
+        'keep ProvisionedThroughputInMibps, or set ThroughputMode to a value other than provisioned in the same deploy',
         { onlyWhileSiblingValue: { property: 'ThroughputMode', values: ['provisioned'] } }
       ),
       BackupPolicy: RESET_10,
@@ -540,12 +540,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
     {
       Predicate: refusedViaCc16(
         'Glue requires Predicate while Type is CONDITIONAL',
-        'keep Predicate, or change Type in the same deploy',
+        'keep Predicate, or set Type to a value other than CONDITIONAL in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['CONDITIONAL'] } }
       ),
       Schedule: refusedViaCc16(
         'Glue requires Schedule while Type is SCHEDULED',
-        'keep Schedule, or change Type in the same deploy',
+        'keep Schedule, or set Type to a value other than SCHEDULED in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['SCHEDULED'] } }
       ),
       Description: RESET_10,
@@ -675,7 +675,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
     {
       SubscriptionRoleArn: refusedViaCc16(
         'SNS requires SubscriptionRoleArn while Protocol is firehose',
-        'keep SubscriptionRoleArn, or change Protocol in the same deploy',
+        'keep SubscriptionRoleArn, or set Protocol to a value other than firehose in the same deploy',
         { onlyWhileSiblingValue: { property: 'Protocol', values: ['firehose'] } }
       ),
       DeliveryPolicy: RESET_10,

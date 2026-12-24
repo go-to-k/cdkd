@@ -122,17 +122,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
     {
       LambdaAuthorizerConfig: refusedViaCc16(
         'AppSync requires LambdaAuthorizerConfig while AuthenticationType is AWS_LAMBDA',
-        'keep LambdaAuthorizerConfig, or change AuthenticationType in the same deploy',
+        'keep LambdaAuthorizerConfig, or set AuthenticationType to a value other than AWS_LAMBDA in the same deploy',
         { onlyWhileSiblingValue: { property: 'AuthenticationType', values: ['AWS_LAMBDA'] } }
       ),
       OpenIDConnectConfig: refusedViaCc16(
         'AppSync requires OpenIDConnectConfig while AuthenticationType is OPENID_CONNECT',
-        'keep OpenIDConnectConfig, or change AuthenticationType in the same deploy',
+        'keep OpenIDConnectConfig, or set AuthenticationType to a value other than OPENID_CONNECT in the same deploy',
         { onlyWhileSiblingValue: { property: 'AuthenticationType', values: ['OPENID_CONNECT'] } }
       ),
       UserPoolConfig: refusedViaCc16(
         'AppSync requires UserPoolConfig while AuthenticationType is AMAZON_COGNITO_USER_POOLS',
-        'keep UserPoolConfig, or change AuthenticationType in the same deploy',
+        'keep UserPoolConfig, or set AuthenticationType to a value other than AMAZON_COGNITO_USER_POOLS in the same deploy',
         {
           onlyWhileSiblingValue: {
             property: 'AuthenticationType',
@@ -192,7 +192,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
     {
       ThresholdMetricId: refusedViaCc16(
         'an alarm that compares against a range needs ThresholdMetricId',
-        'keep ThresholdMetricId, or change ComparisonOperator in the same deploy',
+        'keep ThresholdMetricId, or set ComparisonOperator to a value other than LessThanLowerOrGreaterThanUpperThreshold, LessThanLowerThreshold or GreaterThanUpperThreshold in the same deploy',
         {
           onlyWhileSiblingValue: {
             property: 'ComparisonOperator',

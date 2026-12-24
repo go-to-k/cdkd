@@ -128,7 +128,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     {
       NodeProperties: refused16(
         'Batch requires NodeProperties while Type is multinode',
-        'keep NodeProperties, or change Type in the same deploy',
+        'keep NodeProperties, or set Type to a value other than multinode in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['multinode'] } }
       ),
       ConsumableResourceProperties: RESET,
@@ -311,7 +311,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
     {
       EncryptionKeyArn: refused16(
         'DataBrew requires EncryptionKeyArn while EncryptionMode is SSE-KMS',
-        'keep EncryptionKeyArn, or change EncryptionMode in the same deploy',
+        'keep EncryptionKeyArn, or set EncryptionMode to a value other than SSE-KMS in the same deploy',
         { onlyWhileSiblingValue: { property: 'EncryptionMode', values: ['SSE-KMS'] } }
       ),
       OutputLocation: refused16(

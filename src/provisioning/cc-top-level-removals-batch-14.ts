@@ -87,7 +87,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
     {
       PracticeRunConfiguration: refused16(
         'a practice run configuration cannot be deleted while zonal autoshift is enabled',
-        'keep PracticeRunConfiguration in the template'
+        'keep PracticeRunConfiguration in the template',
+        { onlyWhileDeclared: ['ZonalAutoshiftStatus'] }
       ),
       ZonalAutoshiftStatus: RESET_14,
     },
@@ -358,7 +359,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
     {
       Description: refused16(
         'AWS drops the removal of Description, and DAX rejects an update with nothing else to change',
-        'keep Description in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep Description in the template (beside a change to AvailabilityZones, NotificationTopicARN, ParameterGroupName, PreferredMaintenanceWindow, ReplicationFactor or SecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AvailabilityZones',
@@ -373,7 +374,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       NotificationTopicARN: refused16(
         'AWS drops the removal of NotificationTopicARN, and DAX rejects an update with nothing else to change',
-        'keep NotificationTopicARN in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep NotificationTopicARN in the template (beside a change to AvailabilityZones, Description, ParameterGroupName, PreferredMaintenanceWindow, ReplicationFactor or SecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AvailabilityZones',
@@ -388,7 +389,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       ParameterGroupName: refused16(
         'AWS drops the removal of ParameterGroupName, and DAX rejects an update with nothing else to change',
-        'keep ParameterGroupName in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep ParameterGroupName in the template (beside a change to AvailabilityZones, Description, NotificationTopicARN, PreferredMaintenanceWindow, ReplicationFactor or SecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AvailabilityZones',
@@ -403,7 +404,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       PreferredMaintenanceWindow: refused16(
         'AWS drops the removal of PreferredMaintenanceWindow, and DAX rejects an update with nothing else to change',
-        'keep PreferredMaintenanceWindow in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep PreferredMaintenanceWindow in the template (beside a change to AvailabilityZones, Description, NotificationTopicARN, ParameterGroupName, ReplicationFactor or SecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AvailabilityZones',
@@ -418,7 +419,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       SecurityGroupIds: refused16(
         'AWS drops the removal of SecurityGroupIds, and DAX rejects an update with nothing else to change',
-        'keep SecurityGroupIds in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep SecurityGroupIds in the template (beside a change to AvailabilityZones, Description, NotificationTopicARN, ParameterGroupName, PreferredMaintenanceWindow or ReplicationFactor the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AvailabilityZones',
@@ -568,7 +569,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
     {
       BackupRetentionPeriod: refused16(
         'AWS drops the removal of BackupRetentionPeriod, and DocumentDB Elastic rejects an update with nothing else to change',
-        'keep BackupRetentionPeriod in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep BackupRetentionPeriod in the template (beside a change to AdminUserPassword, PreferredBackupWindow, PreferredMaintenanceWindow, ShardCapacity, ShardCount, ShardInstanceCount, SubnetIds or VpcSecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AdminUserPassword',
@@ -585,7 +586,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       PreferredBackupWindow: refused16(
         'AWS drops the removal of PreferredBackupWindow, and DocumentDB Elastic rejects an update with nothing else to change',
-        'keep PreferredBackupWindow in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep PreferredBackupWindow in the template (beside a change to AdminUserPassword, BackupRetentionPeriod, PreferredMaintenanceWindow, ShardCapacity, ShardCount, ShardInstanceCount, SubnetIds or VpcSecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AdminUserPassword',
@@ -602,7 +603,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       PreferredMaintenanceWindow: refused16(
         'AWS drops the removal of PreferredMaintenanceWindow, and DocumentDB Elastic rejects an update with nothing else to change',
-        'keep PreferredMaintenanceWindow in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep PreferredMaintenanceWindow in the template (beside a change to AdminUserPassword, BackupRetentionPeriod, PreferredBackupWindow, ShardCapacity, ShardCount, ShardInstanceCount, SubnetIds or VpcSecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AdminUserPassword',
@@ -619,7 +620,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       ShardInstanceCount: refused16(
         'AWS drops the removal of ShardInstanceCount, and DocumentDB Elastic rejects an update with nothing else to change',
-        'keep ShardInstanceCount in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep ShardInstanceCount in the template (beside a change to AdminUserPassword, BackupRetentionPeriod, PreferredBackupWindow, PreferredMaintenanceWindow, ShardCapacity, ShardCount, SubnetIds or VpcSecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AdminUserPassword',
@@ -636,7 +637,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       SubnetIds: refused16(
         'AWS drops the removal of SubnetIds, and DocumentDB Elastic rejects an update with nothing else to change',
-        'keep SubnetIds in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep SubnetIds in the template (beside a change to AdminUserPassword, BackupRetentionPeriod, PreferredBackupWindow, PreferredMaintenanceWindow, ShardCapacity, ShardCount, ShardInstanceCount or VpcSecurityGroupIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AdminUserPassword',
@@ -653,7 +654,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
       VpcSecurityGroupIds: refused16(
         'AWS drops the removal of VpcSecurityGroupIds, and DocumentDB Elastic rejects an update with nothing else to change',
-        'keep VpcSecurityGroupIds in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep VpcSecurityGroupIds in the template (beside a change to AdminUserPassword, BackupRetentionPeriod, PreferredBackupWindow, PreferredMaintenanceWindow, ShardCapacity, ShardCount, ShardInstanceCount or SubnetIds the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: [
             'AdminUserPassword',

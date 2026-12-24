@@ -241,6 +241,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
         ...(measurement.onlyWhileMemberDeclared ? [measurement.onlyWhileMemberDeclared.property] : []),
         ...(measurement.onlyWhileSiblingValue ? [measurement.onlyWhileSiblingValue.property] : []),
         ...(measurement.unlessSiblingChanges ?? []),
+        ...(measurement.liftNeedsUnchanged ? [measurement.liftNeedsUnchanged] : []),
         ...(measurement.onlyWhileRecordedMember && measurement.onlyWhileRecordedMember.property !== property
           ? [measurement.onlyWhileRecordedMember.property] : [])]
         .filter((sibling) => sibling === property || !known(type).has(sibling))

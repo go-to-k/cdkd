@@ -180,7 +180,6 @@ const LIFTED_BY_A_CHANGED_SIBLING: ReadonlyArray<[string, string, readonly strin
 ];
 
 const NO_LIFT: ReadonlyArray<[string, readonly string[]]> = [
-  ['AWS::ARCZonalShift::ZonalAutoshiftConfiguration', ['PracticeRunConfiguration']],
   ['AWS::ApplicationAutoScaling::ScalingPolicy', ['PredictiveScalingPolicyConfiguration']],
   ['AWS::Cognito::UserPool', ['UsernameConfiguration']],
   ['AWS::Connect::ViewVersion', ['VersionDescription']],
@@ -215,7 +214,7 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
         .filter(([, row]) => refusesRemoval(row) && row.measuredOn === '2026-12-24' && row.evidence === '#8040')
         .map(([property]) => `${type}.${property}`)
     );
-    expect(recorded.sort()).toEqual([...pairs, ...plain, 'AWS::DataZone::Domain.SingleSignOn', 'AWS::Transfer::Server.EndpointDetails', 'AWS::Transfer::Server.EndpointType'].sort());
+    expect(recorded.sort()).toEqual([...pairs, ...plain, 'AWS::ARCZonalShift::ZonalAutoshiftConfiguration.PracticeRunConfiguration', 'AWS::DataZone::Domain.SingleSignOn', 'AWS::Transfer::Server.EndpointDetails', 'AWS::Transfer::Server.EndpointType'].sort());
   });
 
   it.each(REFUSED_BY_A_SIBLING_VALUE)('%s %s: only while %s takes it', (type, property, sibling, needs, rest, byDefault) => {
@@ -241,6 +240,42 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
       expect(refused(type, property, {}, { [sibling]: [undefined, ['x']] }), `${sibling} added`).toBe(false);
       expect(refused(type, property, {}, { [sibling]: [['x'], undefined] }), `${sibling} removed too`).toBe(true);
     }
+  });
+
+  it('keeps the checkpoint of a Glue schema whose compatibility changes, whatever else changes', () => {
+    const find = (changed: Changed) => refused('AWS::Glue::Schema', 'CheckpointVersion', {}, changed);
+    const text: [string, string] = ['d1', 'd2'];
+    expect(find({ Description: text })).toBe(false);
+    expect(find({ Compatibility: ['FULL', 'BACKWARD'] })).toBe(true);
+    expect(find({ Description: text, Compatibility: ['FULL', 'BACKWARD'] })).toBe(true);
+    expect(refused('AWS::Glue::Schema', 'CheckpointVersion', { Compatibility: 'FULL' }, { Description: text })).toBe(false);
+    // The plan cannot tell yet whether the compatibility really changes.
+    expect(planRefuses('AWS::Glue::Schema', 'CheckpointVersion', {}, {
+      Description: text, Compatibility: ['FULL', 'BACKWARD', { newValueKnownAfterDeploy: true }],
+    })).toBe(false);
+  });
+
+  it('names every row whose removed value AWS may need for another change (see liftNeedsUnchanged)', () => {
+    // Where AWS keeps the removed value, a later change still has it. Judge a new row before adding it:
+    // does any other change of the type need the value this removal drops?
+    const rows = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, properties]) =>
+      Object.entries(properties)
+        .filter(([, row]) => row.unlessSiblingChanges !== undefined && !row.keptWhenAllowed)
+        .map(([property, row]) => [`${type}.${property}`, row.liftNeedsUnchanged])
+    );
+    expect(Object.fromEntries(rows)).toEqual({
+      'AWS::EC2::NetworkInterfaceAttachment.EnaSrdSpecification': undefined,
+      'AWS::Glue::Schema.CheckpointVersion': 'Compatibility',
+      'AWS::ResilienceHubV2::TestTemplate.VersionDescription': undefined,
+    });
+  });
+
+  it('refuses the removal of a practice run only while the zonal autoshift status is declared', () => {
+    const find = (kept: Props, changed: Changed = {}) =>
+      refused('AWS::ARCZonalShift::ZonalAutoshiftConfiguration', 'PracticeRunConfiguration', kept, changed);
+    expect(find({ ZonalAutoshiftStatus: 'ENABLED' })).toBe(true);
+    expect(find({})).toBe(false);
+    expect(find({}, { ZonalAutoshiftStatus: ['ENABLED', undefined] })).toBe(false);
   });
 
   it.each(['HookDefaultVersion', 'ResourceDefaultVersion'])('%s: TypeName alone does not replace TypeVersionArn', (name) => {
@@ -322,6 +357,9 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
     const text = (type: string, property: string) => keptRemovalWarning('R', type, property);
     expect(text('AWS::Glue::Schema', 'Description')).toContain(
       'without Description is refused unless it also changes CheckpointVersion or Compatibility'
+    );
+    expect(text('AWS::Glue::Schema', 'CheckpointVersion')).toContain(
+      'is refused unless it also changes Description and leaves Compatibility unchanged'
     );
     expect(text('AWS::AutoScaling::ScalingPolicy', 'PolicyType')).toContain(
       'without PolicyType is refused while it omits ScalingAdjustment too'

@@ -347,7 +347,8 @@ function besideText(row: CcRemovalMeasurement): string {
   const others = row.unlessSiblingChanges;
   return (
     (conditions.length > 0 ? ` while ${conditions.join(' and ')}` : '') +
-    (others ? ` unless it also changes ${others.map(safe).join(' or ')}` : '')
+    (others ? ` unless it also changes ${others.map(safe).join(' or ')}` : '') +
+    (row.liftNeedsUnchanged ? ` and leaves ${safe(row.liftNeedsUnchanged)} unchanged` : '')
   );
 }
 

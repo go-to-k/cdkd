@@ -589,7 +589,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
     {
       Description: refused16(
         'AWS drops the removal of Description, and SageMaker rejects an update with nothing else to change',
-        'keep Description in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep Description in the template (beside a change to SchedulerConfig the removal deploys, but AWS keeps the value)',
         { unlessSiblingChanges: ['SchedulerConfig'], keptWhenAllowed: true }
       ),
       Tags: RESET_15,
@@ -600,7 +600,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
     {
       Description: refused16(
         'AWS drops the removal of Description, and SageMaker rejects an update with nothing else to change',
-        'keep Description in the template (beside another change the removal deploys, but AWS keeps the value)',
+        'keep Description in the template (beside a change to ActivationState, ComputeQuotaConfig or ComputeQuotaTarget the removal deploys, but AWS keeps the value)',
         {
           unlessSiblingChanges: ['ActivationState', 'ComputeQuotaConfig', 'ComputeQuotaTarget'],
           keptWhenAllowed: true,

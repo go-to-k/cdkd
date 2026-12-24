@@ -58,6 +58,8 @@ export interface CcRemovalMeasurement {
    * drops this removal, then finds nothing to change.
    */
   readonly unlessSiblingChanges?: readonly string[];
+  /** `unlessSiblingChanges` lifts nothing while this sibling changes too: AWS needs the removed value for it. */
+  readonly liftNeedsUnchanged?: string;
   readonly onlyWhileMemberDeclared?: { readonly property: string; readonly member: string };
   /** Refused only while the recorded value of this property holds this member value. */
   readonly onlyWhileRecordedMember?: {
@@ -771,7 +773,10 @@ export function refusalAppliesBeside(
     const [before, after] = values(key);
     return declaresCcProperty(after) && (planned?.(key) !== undefined || before !== after);
   };
-  if (measurement.unlessSiblingChanges?.some(changes)) return false;
+  if (measurement.unlessSiblingChanges?.some(changes)) {
+    const needs = measurement.liftNeedsUnchanged;
+    if (!needs || !changes(needs) || planned?.(needs)?.newValueKnownAfterDeploy) return false;
+  }
   const recorded = measurement.onlyWhileRecordedMember;
   if (recorded !== undefined) {
     const holder = values(recorded.property)[0];

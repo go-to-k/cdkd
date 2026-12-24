@@ -24,14 +24,14 @@ export const IN_BATCH_3_16 = {
   fleet: {
     ComputeConfiguration: refused16(
       'CodeBuild requires ComputeConfiguration while ComputeType is ATTRIBUTE_BASED_COMPUTE',
-      'keep ComputeConfiguration, or change ComputeType in the same deploy',
+      'keep ComputeConfiguration, or set ComputeType to a value other than ATTRIBUTE_BASED_COMPUTE in the same deploy',
       { onlyWhileSiblingValue: { property: 'ComputeType', values: ['ATTRIBUTE_BASED_COMPUTE'] } }
     ),
   },
   repositoryCreationTemplate: {
     ImageTagMutabilityExclusionFilters: refused16(
       'ECR requires ImageTagMutabilityExclusionFilters while ImageTagMutability is IMMUTABLE_WITH_EXCLUSION or MUTABLE_WITH_EXCLUSION',
-      'keep ImageTagMutabilityExclusionFilters, or change ImageTagMutability in the same deploy',
+      'keep ImageTagMutabilityExclusionFilters, or set ImageTagMutability to a value other than IMMUTABLE_WITH_EXCLUSION or MUTABLE_WITH_EXCLUSION in the same deploy',
       {
         onlyWhileSiblingValue: {
           property: 'ImageTagMutability',
@@ -44,11 +44,11 @@ export const IN_BATCH_3_16 = {
     CheckpointVersion: refused16(
       'without CheckpointVersion Glue has nothing to change, or no checkpoint for a Compatibility change',
       'keep CheckpointVersion, or change Description and leave Compatibility as it is in the same deploy',
-      { unlessSiblingChanges: ['Description'] }
+      { unlessSiblingChanges: ['Description'], liftNeedsUnchanged: 'Compatibility' }
     ),
     Description: refused16(
       'AWS drops the removal of Description, and Glue rejects an update with nothing else to change',
-      'keep Description in the template (beside another change the removal deploys, but AWS keeps the value)',
+      'keep Description in the template (beside a change to CheckpointVersion or Compatibility the removal deploys, but AWS keeps the value)',
       { unlessSiblingChanges: ['CheckpointVersion', 'Compatibility'], keptWhenAllowed: true }
     ),
   },
@@ -125,12 +125,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_16: ReadonlyArray<
     {
       KinesisFirehoseConfig: refused16(
         'Connect requires KinesisFirehoseConfig while StorageType is KINESIS_FIREHOSE',
-        'keep KinesisFirehoseConfig, or change StorageType in the same deploy',
+        'keep KinesisFirehoseConfig, or set StorageType to a value other than KINESIS_FIREHOSE in the same deploy',
         { onlyWhileSiblingValue: { property: 'StorageType', values: ['KINESIS_FIREHOSE'] } }
       ),
       KinesisStreamConfig: refused16(
         'Connect requires KinesisStreamConfig while StorageType is KINESIS_STREAM',
-        'keep KinesisStreamConfig, or change StorageType in the same deploy',
+        'keep KinesisStreamConfig, or set StorageType to a value other than KINESIS_STREAM in the same deploy',
         { onlyWhileSiblingValue: { property: 'StorageType', values: ['KINESIS_STREAM'] } }
       ),
       KinesisVideoStreamConfig: refused16(

@@ -67,7 +67,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
     {
       AuthorizerId: refusedViaCc16(
         'API Gateway requires AuthorizerId while AuthorizationType is CUSTOM or COGNITO_USER_POOLS',
-        'keep AuthorizerId, or change AuthorizationType in the same deploy',
+        'keep AuthorizerId, or set AuthorizationType to a value other than CUSTOM or COGNITO_USER_POOLS in the same deploy',
         {
           onlyWhileSiblingValue: {
             property: 'AuthorizationType',
@@ -146,37 +146,37 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
     {
       DynamoDBConfig: refusedViaCc16(
         'AppSync requires DynamoDBConfig while Type is AMAZON_DYNAMODB',
-        'keep DynamoDBConfig, or change Type in the same deploy',
+        'keep DynamoDBConfig, or set Type to a value other than AMAZON_DYNAMODB in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['AMAZON_DYNAMODB'] } }
       ),
       ElasticsearchConfig: refusedViaCc16(
         'AppSync requires ElasticsearchConfig while Type is AMAZON_ELASTICSEARCH',
-        'keep ElasticsearchConfig, or change Type in the same deploy',
+        'keep ElasticsearchConfig, or set Type to a value other than AMAZON_ELASTICSEARCH in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['AMAZON_ELASTICSEARCH'] } }
       ),
       EventBridgeConfig: refusedViaCc16(
         'AppSync requires EventBridgeConfig while Type is AMAZON_EVENTBRIDGE',
-        'keep EventBridgeConfig, or change Type in the same deploy',
+        'keep EventBridgeConfig, or set Type to a value other than AMAZON_EVENTBRIDGE in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['AMAZON_EVENTBRIDGE'] } }
       ),
       HttpConfig: refusedViaCc16(
         'AppSync requires HttpConfig while Type is HTTP',
-        'keep HttpConfig, or change Type in the same deploy',
+        'keep HttpConfig, or set Type to a value other than HTTP in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['HTTP'] } }
       ),
       LambdaConfig: refusedViaCc16(
         'AppSync requires LambdaConfig while Type is AWS_LAMBDA',
-        'keep LambdaConfig, or change Type in the same deploy',
+        'keep LambdaConfig, or set Type to a value other than AWS_LAMBDA in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['AWS_LAMBDA'] } }
       ),
       OpenSearchServiceConfig: refusedViaCc16(
         'AppSync requires OpenSearchServiceConfig while Type is AMAZON_OPENSEARCH_SERVICE',
-        'keep OpenSearchServiceConfig, or change Type in the same deploy',
+        'keep OpenSearchServiceConfig, or set Type to a value other than AMAZON_OPENSEARCH_SERVICE in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['AMAZON_OPENSEARCH_SERVICE'] } }
       ),
       RelationalDatabaseConfig: refusedViaCc16(
         'AppSync requires RelationalDatabaseConfig while Type is RELATIONAL_DATABASE',
-        'keep RelationalDatabaseConfig, or change Type in the same deploy',
+        'keep RelationalDatabaseConfig, or set Type to a value other than RELATIONAL_DATABASE in the same deploy',
         { onlyWhileSiblingValue: { property: 'Type', values: ['RELATIONAL_DATABASE'] } }
       ),
       Description: RESET_9,
@@ -189,12 +189,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
     {
       DataSourceName: refusedViaCc16(
         'AppSync requires DataSourceName while Kind is UNIT',
-        'keep DataSourceName, or change Kind in the same deploy',
+        'keep DataSourceName, or set Kind to a value other than UNIT in the same deploy',
         { onlyWhileSiblingValue: { property: 'Kind', values: ['UNIT'], orUndeclared: true } }
       ),
       PipelineConfig: refusedViaCc16(
         'AppSync requires PipelineConfig while Kind is PIPELINE',
-        'keep PipelineConfig, or change Kind in the same deploy',
+        'keep PipelineConfig, or set Kind to a value other than PIPELINE in the same deploy',
         { onlyWhileSiblingValue: { property: 'Kind', values: ['PIPELINE'] } }
       ),
       MetricsConfig: RESET_9,
@@ -249,7 +249,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       ),
       ProvisionedThroughput: refusedViaCc16(
         'DynamoDB requires ProvisionedThroughput while BillingMode is PROVISIONED',
-        'keep ProvisionedThroughput, or change BillingMode in the same deploy',
+        'keep ProvisionedThroughput, or set BillingMode to PAY_PER_REQUEST in the same deploy',
         {
           onlyWhileSiblingValue: {
             property: 'BillingMode',
@@ -334,7 +334,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
     {
       ImageTagMutabilityExclusionFilters: refusedViaCc16(
         'ECR requires ImageTagMutabilityExclusionFilters while ImageTagMutability is IMMUTABLE_WITH_EXCLUSION or MUTABLE_WITH_EXCLUSION',
-        'keep ImageTagMutabilityExclusionFilters, or change ImageTagMutability in the same deploy',
+        'keep ImageTagMutabilityExclusionFilters, or set ImageTagMutability to a value other than IMMUTABLE_WITH_EXCLUSION or MUTABLE_WITH_EXCLUSION in the same deploy',
         {
           onlyWhileSiblingValue: {
             property: 'ImageTagMutability',
