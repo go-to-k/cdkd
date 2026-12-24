@@ -33,6 +33,19 @@ case "${cmd}" in
       echo "usage: bughunt-track.sh add <Stack> [<Stack> ...]" >&2
       exit 2
     fi
+    # The gate cannot read `$`-expanded names from the command text, so record
+    # this session's stacks here; `+recorded` lifts its `+unreadable` hold.
+    # Before the owner file, so no merge sees a pending stack it cannot attribute.
+    if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+      SESSIONS_DIR="${REPO_ROOT}/.markgate-bughunt-sessions.d"
+      SESSION_FILE="${SESSIONS_DIR}/$(printf '%s' "${CLAUDE_CODE_SESSION_ID}" | sed 's#[^A-Za-z0-9._-]#_#g')"
+      mkdir -p "${SESSIONS_DIR}"
+      for stack in "$@"; do
+        grep -qxF -- "${stack}" "${SESSION_FILE}" 2>/dev/null || echo "${stack}" >>"${SESSION_FILE}"
+      done
+      grep -qxF -- "${CLAUDE_CODE_SESSION_ID}" "${SESSIONS_DIR}/+recorded" 2>/dev/null \
+        || echo "${CLAUDE_CODE_SESSION_ID}" >>"${SESSIONS_DIR}/+recorded"
+    fi
     mkdir -p "${PENDING_DIR}"
     for stack in "$@"; do
       if ! grep -qxF "${stack}" "${OWNER_FILE}" 2>/dev/null; then
@@ -134,7 +147,7 @@ case "${cmd}" in
     if [ -d "${PENDING_DIR}" ] && [ -z "$(ls -A "${PENDING_DIR}" 2>/dev/null)" ]; then
       rmdir "${PENDING_DIR}" 2>/dev/null || true
     fi
-    echo "cleared owner '${OWNER_KEY}'; your commit, gh pr create and gh pr merge are released (a merge still waits on this session's other trees, unattributed or stale owners)"
+    echo "cleared owner '${OWNER_KEY}'; your commit, gh pr create and gh pr merge are released (a merge still waits on this session's stacks in other trees)"
     ;;
 
   *)
