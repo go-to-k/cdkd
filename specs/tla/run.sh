@@ -199,9 +199,9 @@ BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-renamed-drop:NoRenamedCopyDropped
 # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
 CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"
-# generated-name-order/CdkdGeneratedNameOrder.tla (#9017).
+# generated-name-order/CdkdGeneratedNameOrder.tla (#9017, #9133).
 CI_CONFIGS="$CI_CONFIGS generated-name-order/N"
-BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld"
+BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld generated-name-order/N-inuse-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-prefix:FailsOnlyWhenTaken"
 # create-intent/CdkdCreateIntent.tla (#9139).
 CI_CONFIGS="$CI_CONFIGS create-intent/I"
 BUG_CONFIGS="$BUG_CONFIGS create-intent/I-prefix:NoSilentLeak create-intent/I-cause-prefix:CauseNamed create-intent/I-warn-prefix:NoSilentLeak create-intent/I-rerun-prefix:NoSilentLeak"
