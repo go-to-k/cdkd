@@ -475,6 +475,11 @@ gates:
       - "src/deployment/deploy-engine/create-over-leftover.ts"
       # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
       - "src/provisioning/cloud-control/lattice-draining-targets.ts"
+      # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).
+      - "src/cli/commands/state/destroy.ts"
+      - "src/cli/commands/state/destroy-order.ts"
+      - "src/cli/commands/destroy/helpers.ts"
+      - "src/state/active-import-consumers.ts"
       # unread-removal/CdkdUnreadRemoval.tla (#9041).
       - "src/provisioning/cc-unread-previous.ts"
       - "src/provisioning/cc-switch-removals.ts"

@@ -717,6 +717,7 @@ stage-assets	2026-12-24T02:05:15Z	PASS	160	verify.sh	#9072 us-east-1; rc 0, orph
 stale-attribute-heal	2026-11-29T13:00:45Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 state-bucket-kms	2026-12-22T09:55:29Z	PASS	125	verify.sh	306436374 us-east-1; rc ok, orph clean
 state-destroy	2026-11-29T13:02:06Z	PASS	27	standard	rc ok, orph clean; #7208 full sweep
+state-destroy-consumer-order	2026-12-24T12:05:46Z	PASS	70	verify.sh	rc ok, orph clean
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 stepfunctions	2026-12-24T03:55:10Z	PASS	195	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
 stepfunctions-logging	2026-12-02T03:05:27Z	PASS	201	verify.sh	rc ok, orph clean; #7538 removal keep
