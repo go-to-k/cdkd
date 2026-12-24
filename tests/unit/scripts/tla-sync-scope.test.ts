@@ -120,6 +120,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'replacement-holder/CdkdReplacementHolder.tla',
       'replica-scaling/CdkdReplicaScaling.tla',
       'retained-reference/CdkdRetainedReference.tla',
+      'reverted-version/CdkdRevertedVersion.tla',
       'rollback-order/CdkdRollbackOrder.tla',
       'rule-revert/CdkdRuleRevert.tla',
       'run-task-creds-teardown/CdkdRunTaskCredsTeardown.tla',

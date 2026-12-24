@@ -276,7 +276,8 @@ exit code, since only the deploy reads whether the old resource still exists.
 
 An old copy a [refused consumer](cross-stack-references.md#a-refused-deploy)
 may still use is kept by a deploy while a stack outside that deploy's run
-(the stacks named, plus the stacks they depend on) names it, so the diff of
+(the stacks named, plus the stacks they depend on, without those the deploy
+leaves [to CloudFormation](mixed-estates.md#both-stacks-in-one-cdk-app)) names it, so the diff of
 the same stacks shows it on this line, with the stacks that still use it,
 instead of on the line above. It is no
 change: `--fail` and `--fail-on=destructive` ignore it, and

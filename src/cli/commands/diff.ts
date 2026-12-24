@@ -34,6 +34,7 @@ import {
   foldRegionOption,
   legacyStateBucketFallbackRegion,
   resolveEffectiveRegion,
+  stackRegionResolver,
 } from '../region-options.js';
 import { warnDeprecatedReplacementFlags } from '../deprecated-replacement-flags.js';
 import { resolveApp, resolveSkipPrefix, resolveStateBucketWithDefault } from '../config-loader.js';
@@ -60,7 +61,8 @@ import {
 } from './diff-recursive.js';
 import { formatDestructiveChange } from '../../analyzer/destructive-changes.js';
 import { checkReplaceResourceOptions } from './deploy/replace-resource-checks.js';
-import { withDependencyStacks } from './deploy/dependency-closure.js';
+import { S3StateBackend } from '../../state/s3-state-backend.js';
+import { selectDeployStacks } from './deploy/cfn-managed-dependencies.js';
 import { createStackTreeReader, type StackTreeReader } from './diff-recursive/stack-trees.js';
 
 function treeNodes(node: DiffTreeNode): DiffTreeNode[] {
@@ -285,8 +287,30 @@ async function runDiff(
     refuseFailedLookups(targetStacks, allStacks, result.failedLookups);
 
     const replaceTargetIds = [...new Set(options.replaceResource ?? [])];
-    const deployStacks =
-      replaceTargetIds.length > 0 ? withDependencyStacks(targetStacks, allStacks) : targetStacks;
+    let deployStacks = targetStacks;
+    if (replaceTargetIds.length > 0) {
+      const stateBackend = new S3StateBackend(
+        awsClients.s3,
+        { bucket: stateBucket, prefix: options.statePrefix },
+        { region, ...(options.profile && { profile: options.profile }) }
+      );
+      const selection = await selectDeployStacks({
+        selected: targetStacks,
+        allStacks,
+        stateBackend,
+        regionFor: stackRegionResolver({
+          effective: effectiveRegion,
+          probe: stateBackend,
+          // The tree reader resolves the same regions and announces them.
+          logger: { info: () => undefined, debug: () => undefined },
+          siblings: allStacks.filter((s) => !s.region).map((s) => s.stackName),
+        }),
+        cfnFallback: options.cfnFallback !== false,
+        profile: options.profile,
+        logger,
+      });
+      deployStacks = selection.stacks;
+    }
     await synthesizer.expandMacrosForStacks(targetStacks, synthOptions);
     if (replaceTargetIds.length > 0) {
       const dependencies = deployStacks.filter((stack) => !targetStacks.includes(stack));

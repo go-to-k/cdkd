@@ -8,6 +8,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 
+/** The real selection, watched for what the command hands it. */
+const selections = vi.hoisted(() => [] as { profile?: string; cfnFallback: boolean }[]);
+vi.mock('../../../src/cli/commands/deploy/cfn-managed-dependencies.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('../../../src/cli/commands/deploy/cfn-managed-dependencies.js')
+    >();
+  return {
+    ...actual,
+    selectDeployStacks: (input: Parameters<typeof actual.selectDeployStacks>[0]) => {
+      selections.push(input as { profile?: string; cfnFallback: boolean });
+      return actual.selectDeployStacks(input);
+    },
+  };
+});
+
+const inCloudFormation = vi.hoisted(() => new Set<string>());
 const states = vi.hoisted(() => ({ byName: {} as Record<string, StackState> }));
 const getState = vi.hoisted(() =>
   vi.fn(async (name: string) => {
@@ -50,6 +67,14 @@ vi.mock('../../../src/cli/config-loader.js', () => ({
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   AwsClients: vi.fn((opts?: { region?: string }) => ({
     s3: {},
+    cloudFormation: {
+      send: async ({ input }: { input: { StackName: string } }) => {
+        if (inCloudFormation.has(input.StackName)) {
+          return { Stacks: [{ StackStatus: 'CREATE_COMPLETE' }] };
+        }
+        throw Object.assign(new Error('Stack does not exist'), { name: 'ValidationError' });
+      },
+    },
     configuredRegion: opts?.region,
     destroy: vi.fn(),
   })),
@@ -189,6 +214,37 @@ describe('cdkd diff and an old copy a consumer holds (go-to-k/cdkd#8666)', () =>
     expect(oldCopies(prod)).toEqual(['P']);
     expect(prod.keptOldCopies).toBeUndefined();
     expect(code).toBe(1);
+  }, 30_000);
+
+  it.each([
+    ['CloudFormation manages the stack between them: kept', ['Mid'], []],
+    ['nobody manages it: listed to delete', [], ['P']],
+  ])('of the producer and a stack two steps from the consumer, %s', async (_name, live, listed) => {
+    for (const name of live) inCloudFormation.add(name);
+    mockSynthesize.mockResolvedValue({
+      stacks: [
+        stack('Prod', 'v'),
+        stack('Cons', 'v'),
+        stack('Mid', 'v', ['Cons']),
+        stack('Dep', 'v', ['Mid']),
+      ],
+    });
+    try {
+      const { out } = await runDiff(['Prod', 'Dep', '--state-bucket', 'b', '--json']);
+      const prod = JSON.parse(out).find((n: { stack: string }) => n.stack === 'Prod');
+      expect(oldCopies(prod)).toEqual(listed);
+    } finally {
+      inCloudFormation.clear();
+    }
+  }, 30_000);
+
+  it.each([
+    [[], true],
+    [['--no-cfn-fallback'], false],
+  ])('picks the run with the flags of the diff: %j', async (flags, cfnFallback) => {
+    selections.length = 0;
+    await runDiff(['Prod', 'Dep', '--state-bucket', 'b', '--json', '--profile', 'dev', ...flags]);
+    expect(selections.map((s) => [s.profile, s.cfnFallback])).toEqual([['dev', cfnFallback]]);
   }, 30_000);
 
   it('reads no other stack when no entry is held', async () => {

@@ -70,6 +70,7 @@ AWS_PROFILE='<profile>' AWS_REGION='<region>' cdkd import '<stack>' --dry-run
 
 A cdkd-deployed stack can consume values from a producer stack that stays managed by CloudFormation (`cdk deploy`): when an `Fn::ImportValue` or `Fn::GetStackOutput` reference is not found in cdkd state, cdkd falls back to CloudFormation (`ListExports` / stack outputs). Use this for the common split — shared infrastructure stays on the CDK CLI while dev/test app stacks deploy via cdkd — WITHOUT migrating or re-deploying the producer. Keep these boundaries:
 
+- When producer and consumer are in the same CDK app, `cdkd deploy <consumer>` leaves a producer alone that CloudFormation manages and cdkd holds nothing of, and prints a line that says so. Naming the producer, or `--all`, deploys a second copy of it with cdkd: do neither unless the user wants that. `--no-cfn-fallback` turns the check off, so pass `-e` with it.
 - The active credentials need `cloudformation:ListExports` and `cloudformation:DescribeStacks` for the fallback. Without them cdkd logs a warning and fails with the ordinary not-found error.
 - Such references are weak: neither engine blocks deleting the CloudFormation producer while cdkd consumers reference it (CloudFormation's export-in-use protection cannot see cdkd consumers). Check downstream cdkd consumers explicitly before deleting or exporting a producer stack.
 - Pass `--no-cfn-fallback` on `cdkd deploy` / `cdkd diff` when the user wants cdkd-state-only resolution (minimal IAM, or fail-fast on export-name typos).
@@ -136,7 +137,7 @@ A replacement the diff could not show — a create-only property that moves only
 
 When the user wants to stop before a resource is lost, offer both places to check. Either works alone:
 
-- **A separate step**: `cdkd diff '<stack>' --fail-on=destructive` before the deploy (joined with `&&`), or in the pull-request check. The diff checks only the stacks it names, while `cdkd deploy '<stack>'` also deploys the stacks that one depends on: name those in the diff too, use `--all` on both, or deploy with `--exclusively`. For users who want the deploy only to deploy: leave `requireApproval` unset. It cannot show a replacement known only during the deploy, and what is deployed can change between the diff and the deploy.
+- **A separate step**: `cdkd diff '<stack>' --fail-on=destructive` before the deploy (joined with `&&`), or in the pull-request check. The diff checks only the stacks it names, while `cdkd deploy '<stack>'` also deploys the stacks that one depends on (not one CloudFormation manages): name those in the diff too, use `--all` on both, or deploy with `--exclusively`. For users who want the deploy only to deploy: leave `requireApproval` unset. It cannot show a replacement known only during the deploy, and what is deployed can change between the diff and the deploy.
 - **The deploy itself**: `"requireApproval": "destructive"` in `cdk.json`. No extra step, and it covers the terminal and CI.
 
 Both read `allowChange` from `cdk.json`, so the consent to an expected change is reviewed in the pull request:

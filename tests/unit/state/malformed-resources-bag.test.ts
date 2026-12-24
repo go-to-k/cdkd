@@ -2551,7 +2551,7 @@ describe('the orphans container guard DOMINATES each reader (go-to-k/cdkd#3379)'
       if (file === 'src/deployment/pending-key-holds.ts') return false;
       if (file === 'src/state/logical-id-rename.ts') return false;
       // Asks only whether the container is empty; a malformed one counts as not empty.
-      if (file === 'src/state/empty-consumer-record.ts') return false;
+      if (file === 'src/state/record-holds-nothing.ts') return false;
       return /[A-Za-z]*[Ss]tate\??\.orphans\b|orphansCarriedFrom\(|orphansAfterRollback\(/.test(code(file));
     });
     const importFamily = new Set(importSourceFiles());
@@ -5657,6 +5657,12 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
       '`${struct}.${member}`, a schema path looked up in the generated, read-only ' +
         'NESTED_REQUIRED table (go-to-k/cdkd#7868, moved here by go-to-k/cdkd#7880); injective, since a schema segment holds ' +
         'no `.`, and never a key anything is stored under',
+    ],
+    [
+      'src/deployment/same-content-versions.ts',
+      2,
+      '`${logicalId}.${attribute}`, the dotted `Fn::GetAtt` spelling as the key of a map built ' +
+        'for one resolve and never stored; a logical id holds no `.`, so it is injective',
     ],
     [
       'src/deployment/getatt-schema-attributes.ts',

@@ -759,6 +759,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-exclusive-filled-member",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-failed-update-revert",
       "annotated": false,
       "scenarios": []
@@ -1040,6 +1045,11 @@
     },
     {
       "name": "cdk-cross-account-lookup-role",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "cfn-managed-dependency",
       "annotated": false,
       "scenarios": []
     },
@@ -3795,6 +3805,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-launch-template-version",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-leftover-settings",
       "annotated": true,
       "scenarios": [
@@ -5437,6 +5452,7 @@
     "cc-ec2-dedicated-host-destroy",
     "cc-ec2-volume-iops",
     "cc-elbv2-attributes",
+    "cc-exclusive-filled-member",
     "cc-failed-update-revert",
     "cc-final-snapshot-handlers",
     "cc-glue-catalog-encryption",
@@ -5491,6 +5507,7 @@
     "cc-write-only-reapplied-inputs",
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
+    "cfn-managed-dependency",
     "cloudtrail-trail",
     "cloudwatch-metric-stream-default-name",
     "codebuild-drift-readback",
@@ -5823,6 +5840,7 @@
     "rollback-deferred-old-gone",
     "rollback-inplace-revert-order",
     "rollback-invalid-refusal",
+    "rollback-launch-template-version",
     "rollback-lost-copy-settle",
     "rollback-minted-id-survivor",
     "rollback-orphan-reader-keep",

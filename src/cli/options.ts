@@ -246,7 +246,8 @@ export const noCfnFallbackOption = new Option(
   '--no-cfn-fallback',
   'Do not fall back to CloudFormation (ListExports / stack outputs) when an Fn::ImportValue / ' +
     'Fn::GetStackOutput reference is not found in cdkd state (default: fall back, so producers ' +
-    'still managed by CloudFormation can be referenced)'
+    'still managed by CloudFormation can be referenced). Under this flag cdkd deploy also deploys ' +
+    'a dependency stack CloudFormation manages, instead of leaving it alone'
 );
 
 export const annotationMessageOptions = [

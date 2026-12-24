@@ -84,7 +84,7 @@ resource and create a new one, and that can cost you something:
 | [`--force-stateful-recreation`](#force-stateful-recreation) | deploy | Deprecated, removed in v1.0.0. Confirm the data loss when any replacement in the run targets a [stateful resource](#stateful-resource-guard). |
 | [`--strict-getatt`](cli-deploy-safety-ci-flags.md#strict-getatt-deploy) | deploy | Fail on any `Fn::GetAtt` that falls back to a physical ID, and on any unresolvable Output. |
 | [`--allow-unaddressed`](cli-deploy-safety-ci-flags.md#allow-unaddressed-deploy) | deploy | Exit 0 instead of 2 when the deploy left a resource alive that it no longer tracks. |
-| [`--no-cfn-fallback`](cli-deploy-safety-ci-flags.md#no-cfn-fallback-deploy-diff) | deploy, diff | Do not fall back to CloudFormation when a cross-stack reference is missing from cdkd state. |
+| [`--no-cfn-fallback`](cli-deploy-safety-ci-flags.md#no-cfn-fallback-deploy-diff) | deploy, diff | Do not fall back to CloudFormation when a cross-stack reference is missing from cdkd state, and deploy a dependency stack CloudFormation manages. |
 | [`--allow-change <selector>`](cli-diff.md#allow-change) | deploy | Pre-approve matching changes for `--require-approval`. Repeatable. |
 | [`--require-approval <level>`](cli-deploy-safety-ci-flags.md#require-approval-deploy) | deploy | Ask about unapproved changes (`any-change`), broader permissions (`broadening`), or destructive changes (`destructive`). Default `never`. |
 
@@ -346,7 +346,8 @@ only.
 shows as a replacement and its readers are promoted, as in
 `cdkd deploy --dry-run`. An id the deploy refuses as invalid fails the diff
 too, checked over the stacks that deploy runs without `-e`: the selection
-plus its dependency stacks. An id only such a dependency declares is named in a
+plus its dependency stacks, without those
+[left to CloudFormation](mixed-estates.md#both-stacks-in-one-cdk-app). An id only such a dependency declares is named in a
 warning, since the diff does not diff that stack. `cdkd diff` has no `-e`, so
 it cannot preview `cdkd deploy -e ... --replace-resource`: there an id a
 dependency also declares is refused by the diff and accepted by the deploy. A `REPLACE_RESOURCE_REFUSED` target is a blocking reason (exit `3`).
