@@ -1,3 +1,8 @@
+import {
+  BUS_POLICY_KEY,
+  addsUnrecordedDeny,
+  onlyAddsRemovableStatements,
+} from '../../../provisioning/event-bus-statements.js';
 import { isDeepStrictEqual } from 'node:util';
 import { UNREVIEWED_SIBLING_WRITERS } from '../../../provisioning/unreviewed-sibling-writers.generated.js';
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
@@ -5,7 +10,11 @@ import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
 import { SG_LIST_KEY } from '../../../provisioning/sg-sibling-rules.js';
 import { undeclaredIngressIsAttributable } from '../../../provisioning/sg-undeclared-ingress.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
-import { droppedIngressRules } from '../../../deployment/sibling-redacted-baselines.js';
+import { droppedMembers } from '../../../deployment/sibling-redacted-baselines.js';
+import {
+  ANALYZER_TYPE,
+  ARCHIVE_RULES_KEY,
+} from '../../../provisioning/undeclared-archive-rules.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
 import { reportHeading, reportResource } from './report.js';
@@ -95,7 +104,7 @@ export function siblingRecordEntries(
 ): Array<[string, WriterRecordLike]> {
   return [
     ...Object.entries(report.state.resources ?? {}).filter(([lid]) => lid !== logicalId),
-    ...Object.entries(droppedIngressRules(report.state)),
+    ...Object.entries(droppedMembers(report.state)),
     ...Object.entries(report.crossStackWriters?.siblings ?? {}),
   ] as Array<[string, WriterRecordLike]>;
 }
@@ -211,18 +220,20 @@ export function customWriterRevertRefusal(
   if (record === undefined || baseline === undefined) return undefined;
   const declared = record.properties ?? {};
   // Compared by member, so what a custom resource added since the snapshot is reported too.
-  const isIngress = (key: string): boolean =>
-    record.resourceType === SG_TYPE && key === SG_LIST_KEY.ingress;
+  const isByMember = (key: string): boolean =>
+    (record.resourceType === SG_TYPE && key === SG_LIST_KEY.ingress) ||
+    (record.resourceType === 'AWS::Events::EventBus' && key === BUS_POLICY_KEY) ||
+    (record.resourceType === ANALYZER_TYPE && key === ARCHIVE_RULES_KEY);
   const keys = [...new Set(outcome.changes.map((c) => c.path.split('.', 1)[0]!))].filter(
     (key) =>
       !hasOwnKey(declared, key) &&
-      (!hasOwnKey(baseline, key) || isCapturedEmpty(ownValue(baseline, key)) || isIngress(key))
+      (!hasOwnKey(baseline, key) || isCapturedEmpty(ownValue(baseline, key)) || isByMember(key))
   );
   if (keys.length === 0) return undefined;
   const ids = recordIds(record);
   // A group of the default VPC is addressed by its name too.
   const groupName = ownValue(baseline, 'GroupName');
-  const mayNameGroup = (properties: unknown): boolean =>
+  const mayNameIt = (properties: unknown): boolean =>
     holdsRedaction(properties) ||
     namesRecord(properties, ids, record.resourceType) ||
     (typeof groupName === 'string' && groupName !== '' && holdsName(properties, groupName));
@@ -233,15 +244,15 @@ export function customWriterRevertRefusal(
     (r) =>
       isWriterType(r.resourceType) &&
       ((Array.isArray(r.dependencies) && r.dependencies.includes(outcome.logicalId)) ||
-        (keys.some(isIngress) && mayNameGroup(r.properties)))
+        (keys.some(isByMember) && mayNameIt(r.properties)))
   );
   const crossWriter =
     writer === undefined
       ? Object.values(report.crossStackWriters?.siblings ?? {}).find(
           (r) =>
             isWriterType(r.resourceType) &&
-            (keys.some(isIngress)
-              ? mayNameGroup(r.properties)
+            (keys.some(isByMember)
+              ? mayNameIt(r.properties)
               : holdsRedaction(r.properties) ||
                 namesRecord(r.properties, ids, record?.resourceType))
         )
@@ -254,7 +265,7 @@ export function customWriterRevertRefusal(
       'Check ownership and reconcile the live value manually, or use --accept to keep it.'
     );
   }
-  const link = keys.some(isIngress) ? 'depends on or names' : 'depends on';
+  const link = keys.some(isByMember) ? 'depends on or names' : 'depends on';
   return (
     `custom resource ${writer.resourceType} in this stack ${link} this resource and may manage ` +
     `${keys.sort().join(', ')}, which the template does not declare. ` +
@@ -292,6 +303,34 @@ export function unattributableIngressRevertRefusal(
     'a separate ingress rule or an EMR cluster in the state bucket may write ' +
     'SecurityGroupIngress, and cdkd cannot tell its rules from ones added outside cdkd. ' +
     'Check ownership and reconcile the live value manually, or use --accept to keep it.'
+  );
+}
+
+/** Only a statement that can be taken off by its id is reverted on a bus that sets no policy. */
+export function busStatementRevertRefusal(
+  outcome: Pick<DriftedOutcome, 'resourceType' | 'logicalId' | 'changes'>,
+  report: Pick<StackDriftReport, 'state'>
+): string | undefined {
+  const { resources } = report.state;
+  const record = hasOwnKey(resources, outcome.logicalId) ? resources[outcome.logicalId] : undefined;
+  if (outcome.resourceType !== 'AWS::Events::EventBus') return undefined;
+  if (hasOwnKey(record?.properties ?? {}, BUS_POLICY_KEY)) return undefined;
+  const policyOf = (path: string, value: unknown): unknown =>
+    path === BUS_POLICY_KEY ? value : { Statement: value };
+  const unsafe = outcome.changes.some(
+    ({ path, stateValue, awsValue }) =>
+      path.split('.', 1)[0] === BUS_POLICY_KEY &&
+      (record?.provisionedBy === 'cc-api' ||
+        addsUnrecordedDeny(policyOf(path, stateValue), policyOf(path, awsValue)) ||
+        !onlyAddsRemovableStatements(policyOf(path, stateValue), policyOf(path, awsValue)))
+  );
+  if (!unsafe) return undefined;
+  return (
+    'cdkd can only take off an added statement by its own Sid, and not on a bus managed through ' +
+    'Cloud Control: writing the whole policy could undo what another writer puts there. A ' +
+    'statement here has no Sid, or differs from the one recorded under the same Sid, or is ' +
+    'a Deny on a bus with no recorded statement, or the bus is managed that way. ' +
+    'Correct it with `aws events put-permission` or `remove-permission`, or use --accept to keep it.'
   );
 }
 

@@ -7,7 +7,7 @@ import { injectiveKey, producerRecordKey } from '../state/record-keys.js';
 import type { S3StateBackend, StackStateRef } from '../state/s3-state-backend.js';
 import type { ReadCurrentStateContext } from '../types/resource.js';
 import type { ResourceState, StackState } from '../types/state.js';
-import { droppedIngressRules, droppedRedactedSiblings } from './sibling-redacted-baselines.js';
+import { droppedMembers, droppedRedactedSiblings } from './sibling-redacted-baselines.js';
 
 export type WriterRecord = NonNullable<ReadCurrentStateContext['siblings']>[string];
 
@@ -93,7 +93,7 @@ export function createCrossStackWriterLoader(
                 ok: true,
                 resources: resources as Record<string, unknown>,
                 dropped: {
-                  ...droppedIngressRules(result.state),
+                  ...droppedMembers(result.state),
                   ...droppedRedactedSiblings(result.state),
                 },
               }

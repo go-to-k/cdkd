@@ -137,6 +137,15 @@ things are outside its reach:
   outside the stack, does not come back. The rollback output says so for
   each such resource, and the `cdkd rollback` plan does too when the deploy
   confirmed the delete.
+
+  An AppSync resolver holds no data, so it does come back: AppSync deletes a
+  resolver when a deploy's schema change removes its field, and the rollback
+  re-creates it once the old schema is live again. If that fails, the rollback
+  names the resolver and keeps the journal, so running it again retries;
+  `--orphan <logicalId>` leaves the resolver out. A
+  resolver of that API that someone deleted outside cdkd is re-created too.
+  Only resolvers in the schema's own stack come back: one in another stack,
+  nested stacks included, stays deleted, as with CloudFormation.
 - **A change made outside cdkd.** An updated resource is set back to the
   properties cdkd recorded at the last deploy. cdkd does not read the live
   resource first. If someone edited the resource in the console before the
@@ -558,7 +567,7 @@ successfully.
 | Flag | Effect |
 | --- | --- |
 | `--force` | Skip the confirmation prompt |
-| `--orphan <logicalId>` | Leave this resource out of the rollback; repeatable |
+| `--orphan <logicalId>` | Leave this resource out of the rollback; repeatable. What a failed create left behind is still deleted, since only the journal records it |
 | `--revert-failed` | Also roll back the resource whose operation failed |
 | `--skip-final-snapshot` | Delete a `DeletionPolicy: Snapshot` resource without the snapshot |
 | `--stack-region <region>` | Pick the region when the stack name has state in several |

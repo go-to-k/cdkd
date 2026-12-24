@@ -1,3 +1,5 @@
+import { passProvenanceFor } from '../secret-redaction/reference-provenance.js';
+import type { ResourceState } from '../../types/state.js';
 import { holdsMaskLeaf, mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import {
   cdkdRemedy,
@@ -6,7 +8,12 @@ import {
   proseQuoted,
 } from '../../utils/pasteable-command.js';
 import { CdkdError } from '../../utils/error-handler.js';
-import { recordedReferenceRegions, referenceProvenanceOf } from '../reference-provenance-record.js';
+import {
+  recordedReferenceRegions,
+  referenceProvenanceOf,
+  validateReferenceProvenance,
+  withReferenceProvenance,
+} from '../reference-provenance-record.js';
 import { type ResolverContext } from '../intrinsic-function-resolver.js';
 import { isDeliberateResolutionRefusal } from '../intrinsic-resolver/context.js';
 import { resolveDynamicReferences } from '../intrinsic-resolver/dynamic-refs.js';
@@ -86,6 +93,49 @@ export async function resolveReplayProps(
   return (await walk(props, '')) as Record<string, unknown>;
 }
 
+function readsRegenerated(
+  token: string,
+  recordedRegion: string | undefined,
+  resolvers: ReplayResolvers,
+  region: string
+): boolean {
+  return (
+    leafReadsSecret(token, resolvers.regeneratedSecrets) &&
+    (secretsManagerTokenSecretId(token)?.startsWith('arn:') === true ||
+      recordedRegion === undefined ||
+      canonicalizeRegion(recordedRegion) === canonicalizeRegion(region))
+  );
+}
+
+/**
+ * A restored record must name the version the restore sent, not the one from before the deploy: a
+ * later rollback pins the version it names, and would send a value the secret no longer holds.
+ */
+export function withRegeneratedVersions(
+  record: ResourceState,
+  resolvers: ReplayResolvers,
+  secrets: RecordedSecretValues,
+  region: string
+): ResourceState {
+  const field = referenceProvenanceOf(record) ?? {};
+  const stale = Object.keys(field).filter((token) =>
+    readsRegenerated(token, field[token]!.region, resolvers, region)
+  );
+  if (stale.length === 0) return record;
+  const out = { ...field };
+  for (const token of stale) {
+    const { region: recordedRegion, readVersions } = field[token]!;
+    const versions = passProvenanceFor(secrets, token)?.versions;
+    out[token] =
+      validateReferenceProvenance(token, {
+        ...(recordedRegion !== undefined && { region: recordedRegion }),
+        ...(versions !== undefined && { versions }),
+        ...(versions !== undefined && readVersions !== undefined && { readVersions: versions }),
+      }) ?? {};
+  }
+  return withReferenceProvenance(record, out);
+}
+
 class ReplayPins {
   private readonly recorded = new Map<string, string>();
   private readonly verdicts = new Map<string, boolean>();
@@ -118,14 +168,7 @@ class ReplayPins {
       const pin = this.recorded.get(token);
       if (pin === undefined) continue;
       const foreign = recordedRegions?.get(token);
-      if (
-        leafReadsSecret(token, this.resolvers.regeneratedSecrets) &&
-        (secretsManagerTokenSecretId(token)?.startsWith('arn:') === true ||
-          foreign === undefined ||
-          canonicalizeRegion(foreign) === canonicalizeRegion(this.execCtx.region))
-      ) {
-        continue;
-      }
+      if (readsRegenerated(token, foreign, this.resolvers, this.execCtx.region)) continue;
       if (!(await this.usable(token, pin, recordedRegions))) continue;
       (out ??= new Map()).set(token, pin);
     }

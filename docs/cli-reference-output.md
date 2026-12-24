@@ -41,7 +41,7 @@ see there is unchanged. To merge the streams in a script, use `2>&1`.
 | Command | When stdout carries only the document |
 | --- | --- |
 | `cdkd synth`, `cdkd list`, `cdkd state list`, `cdkd local invoke`, `cdkd local invoke-agentcore`, `cdkd local list-tasks` | Always |
-| `cdkd state resources`, `cdkd state show`, `cdkd state info`, `cdkd drift`, `cdkd diff`, `cdkd events` | Under `--json` only |
+| `cdkd state resources`, `cdkd state show`, `cdkd state info`, `cdkd drift`, `cdkd diff`, `cdkd events`, `cdkd diagnose` | Under `--json` only |
 | `cdkd local run-task` | With `--detach --json` |
 | `cdkd deploy`, and the `cdkd local` servers (`start-api`, `start-service`, `start-agentcore`, `start-alb`, `start-cloudfront`, `start-web-function`, `start-microvm`) | Never |
 

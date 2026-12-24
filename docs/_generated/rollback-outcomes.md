@@ -67,7 +67,7 @@ runs each row through each of them against a fake AWS and asserts the cell.
 | `movedUpstreams` | failed-op re-creates of a deleted old copy that moved its id: the reader sweep re-points their readers; `cdkd rollback` keeps each such op on a kept segment so a re-run rebuilds the move |
 | `newCopyOf` | each replayed replacement orphan's verdict: a re-create replayed in a later pass (inside the completed replay) reads it, so it waits for or skips a new copy still holding the name |
 | `orphaned` | resources left in AWS under DeletionPolicy Retain: every caller saves them on `StackState.orphans` |
-| `regeneratedSecrets` | secrets whose revert regenerated their value: later failed-op reverts read the new value |
+| `regeneratedSecrets` | secrets whose revert regenerated their value: carried to the segments left in the journal |
 | `remainingFailedOps` | failed ops still pending: a failure or interrupt keeps them on the segment; after a clean automatic rollback the ones AWS still holds are re-written as a failed-only segment; a clean `cdkd rollback` pops them with the segment |
 | `revisionMoves` | revision types whose revert registered a new revision: the save moves the stack's recorded outputs |
 | `rolledBackCreates` | CREATEs taken back: the caller retires each logical id's name generation |
@@ -75,4 +75,5 @@ runs each row through each of them against a fake AWS and asserts the cell.
 | `skipped` | ops left as the failed deploy left them: the automatic rollback keeps the whole segment; `cdkd rollback` pops it after the warning |
 | `skippedOps` | the failed ops counted in `skipped`: handled, out of the journal |
 | `superseded` | the automatic rollback's renamed reversals whose new copy is still to delete: saved on `StackState.supersededResources` |
+| `unrestoredSecrets` | secrets whose regenerating revert failed: a deleted resolver reading one is not put back yet |
 | `warnings` | a skip or a survivor warning: maps to exit 2; keeps nothing on its own |

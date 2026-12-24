@@ -53,7 +53,10 @@
    left out; a provider pair rule that rewrites a named K's recorded value to
    what it derives from the template has K compared (go-to-k/cdkd#8619,
    compare-changes.ts#computeDriftChanges; no such rule names a sibling-written key), also
-   left out; the writer's value is one value. *)
+   left out; a K whose members name their writer (a security group's ingress, an
+   event bus's statements, an analyzer's archive rules) is compared unset too,
+   without the members other resources write (go-to-k/cdkd#9076,
+   sibling-owned-members.ts), also left out; the writer's value is one value. *)
 EXTENDS Naturals
 
 CONSTANTS Name, Rewrite, Rounds

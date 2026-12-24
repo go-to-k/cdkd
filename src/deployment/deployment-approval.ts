@@ -1,3 +1,4 @@
+import { recheckOnlyReplacements } from '../analyzer/recheck-only-replacements.js';
 import { formatAllowedChanges, type AllowedChange } from '../analyzer/allow-change.js';
 import {
   findDestructiveChanges,
@@ -48,6 +49,19 @@ function unlistedChanges(
   });
 }
 
+/** Possible replacements nobody was asked about before the deploy, by logical id. */
+export type UnaskedReplacements = Map<
+  string,
+  {
+    /** The other such resources it reads. */
+    reads: ReadonlySet<string>;
+    /** The question would have listed it as a possible replacement. */
+    listed: boolean;
+    /** Properties whose replacement `--allow-change` approves. */
+    allowedPaths: ReadonlySet<string>;
+  }
+>;
+
 export async function requireDeploymentApproval(args: {
   options: Pick<
     DeployEngineOptions,
@@ -64,6 +78,8 @@ export async function requireDeploymentApproval(args: {
   template: CloudFormationTemplate;
   recreateTargetIds?: Iterable<string> | undefined;
   secretMask?: (() => (text: string) => string) | undefined;
+  /** Called with the replacements left out of the question: each must be asked about if it comes. */
+  leaveForLater?: (unasked: UnaskedReplacements) => void;
   securityShown?:
     | ((
         compute: () => Promise<SecurityDiff>,
@@ -75,23 +91,26 @@ export async function requireDeploymentApproval(args: {
   const approve = args.options.approveDeployment;
   if (level === 'never' || approve === undefined) return false;
 
-  const planned = [...args.changes].filter(
-    (c) => c.changeType !== 'NO_CHANGE' && !isNoEchoPromotionOnly(c)
-  );
+  const moving = [...args.changes].filter((c) => c.changeType !== 'NO_CHANGE');
+  const planned = moving.filter((c) => !isNoEchoPromotionOnly(c));
   const recreateTargets = new Set(args.recreateTargetIds ?? []);
-  const filtered = args.options.allowChange?.appliesTo(level)
-    ? args.options.allowChange.filter({
-        stackName: args.stackName,
-        check: level,
-        changes: planned,
-        records: args.records,
-        template: args.template,
-        recreateTargets: new Set([
-          ...recreateTargets,
-          ...(replaceResourceIdsFor(args.options.replaceResources, args.stackName) ?? []),
-        ]),
-      })
-    : undefined;
+  const replaceTargets = new Set([
+    ...recreateTargets,
+    ...(replaceResourceIdsFor(args.options.replaceResources, args.stackName) ?? []),
+  ]);
+  const allowChange = args.options.allowChange;
+  const filterAllowed = (candidates: ResourceChange[]) =>
+    allowChange?.appliesTo(level)
+      ? allowChange.filter({
+          stackName: args.stackName,
+          check: level,
+          changes: candidates,
+          records: args.records,
+          template: args.template,
+          recreateTargets: replaceTargets,
+        })
+      : undefined;
+  const filtered = filterAllowed(planned);
   const changes = filtered?.changes ?? planned;
   let allowedChanges: string | undefined;
   if (filtered?.allowed.length) {
@@ -113,6 +132,42 @@ export async function requireDeploymentApproval(args: {
     ),
     ...oldCopies,
   ];
+  if (level !== 'broadening' && args.leaveForLater !== undefined) {
+    const rechecks = recheckOnlyReplacements({
+      changes: moving,
+      records: args.records,
+      template: args.template,
+      targets: replaceTargets,
+    });
+    const asked = new Set(destructiveChanges.map((c) => c.logicalId));
+    const onlyRechecksListed =
+      level === 'destructive' &&
+      asked.size > 0 &&
+      destructiveChanges.every((c) => c.impact === 'MAY_REPLACE' && rechecks.has(c.logicalId));
+    const ceilings = (c: ResourceChange | undefined): string[] =>
+      (c?.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path);
+    const open = new Map(
+      (filterAllowed(moving)?.changes ?? moving).map((c) => [c.logicalId, new Set(ceilings(c))])
+    );
+    const unasked: UnaskedReplacements = new Map();
+    for (const change of moving) {
+      const id = change.logicalId;
+      const reads = rechecks.get(id);
+      const openPaths = open.get(id);
+      if (reads === undefined || !openPaths?.size) continue;
+      if (asked.has(id) && !onlyRechecksListed) continue;
+      unasked.set(id, {
+        reads,
+        listed: onlyRechecksListed && asked.has(id),
+        allowedPaths: new Set(ceilings(change).filter((path) => !openPaths.has(path))),
+      });
+    }
+    args.leaveForLater(unasked);
+    if (onlyRechecksListed) {
+      if (allowedChanges !== undefined) args.reportAllowed?.(allowedChanges);
+      return false;
+    }
+  }
   const onlyNestedUpdates = changes.every(
     (c) =>
       c.changeType === 'UPDATE' &&

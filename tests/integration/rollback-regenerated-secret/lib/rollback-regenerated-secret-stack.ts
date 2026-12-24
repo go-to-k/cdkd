@@ -27,6 +27,10 @@ import type { Construct } from 'constructs';
  * (`MemorySize: 20000`). The rollback must revert the failed function after
  * the secret, at the secret's regenerated value.
  *
+ * v3b (`ROLLBACK_SECRET_FAIL=reader-only`): only `PLAIN` changes and the queue
+ * fails, after two rollbacks that regenerated the secret. The function must keep
+ * the secret's current password, not the version its record named before them.
+ *
  * v4 (`ROLLBACK_SECRET_FAIL=into-ref`, go-to-k/cdkd#7441): the `Hold`
  * parameter's value moves from a plain value into the secret's reference, and
  * the failing queue depends on it. The rollback puts the plain value back in
@@ -57,7 +61,7 @@ export class RollbackRegeneratedSecretStack extends cdk.Stack {
       code: lambda.Code.fromInline('exports.handler = async () => "ok";'),
       environment: {
         PW: secret.secretValueFromJson('password').unsafeUnwrap(),
-        PLAIN: fail ? 'two' : 'one',
+        PLAIN: fail ? 'two' : mode === 'reader-only' ? 'three' : 'one',
       },
     });
 
@@ -93,7 +97,7 @@ export class RollbackRegeneratedSecretStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'SecretArn', { value: secret.secretArn });
     new cdk.CfnOutput(this, 'FunctionName', { value: fn.functionName });
 
-    if (mode === 'true' || mode === 'into-ref') {
+    if (mode === 'true' || mode === 'into-ref' || mode === 'reader-only') {
       // L1, so CDK does not reject the out-of-range value at synth.
       const failing = new sqs.CfnQueue(this, 'FailingQueue', {
         queueName: 'CdkdRollbackRegeneratedSecret-failing',

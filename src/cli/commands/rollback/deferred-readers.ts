@@ -115,7 +115,7 @@ export function splitDeferredReaders(
 
 export async function replayDeferredReaders(
   deferred: readonly FailedOperation[],
-  completed: Pick<RollbackReplayResult, 'regeneratedSecrets'>,
+  completed: Pick<RollbackReplayResult, 'unrestoredSecrets'>,
   scope: {
     stateResources: Record<string, ResourceState>;
     stackName: string;
@@ -136,9 +136,7 @@ export async function replayDeferredReaders(
       replayFailedOperations([...deferred], scope.stateResources, scope.stackName, scope.ctx, {
         ...options,
         emitEnvelope: false,
-        regeneratedSecrets: new Set(
-          [...(completed.regeneratedSecrets?.values() ?? [])].flatMap((a) => [...a])
-        ),
+        unrestoredSecrets: completed.unrestoredSecrets,
       })
     )
   );
@@ -203,22 +201,29 @@ export async function firstFailedOpPass(
 }
 
 /**
- * Carry the moved ids to the older segment in the same write as the pop, so a re-run after an
- * interrupt still knows them.
+ * Carry the moved ids and regenerated secrets to the older segment in the same write as the pop,
+ * so a re-run after an interrupt still knows them.
  */
 export async function popCarryingMoves(
   backend: {
     popRollbackJournalSegment: (
       stack: string,
       region: string,
-      moves?: Record<string, Record<string, string>>
+      moves?: Record<string, Record<string, string>>,
+      regeneratedSecrets?: Iterable<string>
     ) => Promise<number>;
   },
   stackName: string,
   region: string,
-  moves: RevisionMoves
+  moves: RevisionMoves,
+  regeneratedSecrets: ReadonlySet<string>
 ): Promise<void> {
-  await backend.popRollbackJournalSegment(stackName, region, movesRecord(moves));
+  await backend.popRollbackJournalSegment(
+    stackName,
+    region,
+    movesRecord(moves),
+    regeneratedSecrets
+  );
 }
 
 export { addRestoredMoves } from '../../../deployment/rollback-executor/revision-readers.js';

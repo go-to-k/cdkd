@@ -5,6 +5,7 @@ import {
   DescribeEventBusCommand,
   ListTagsForResourceCommand,
   PutPermissionCommand,
+  RemovePermissionCommand,
   TagResourceCommand,
   UntagResourceCommand,
   ResourceNotFoundException,
@@ -61,6 +62,7 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { withRemovalDefaults } from '../update-removal.js';
+import { removedStatementIds } from '../event-bus-statements.js';
 import { declaresNoDeadLetterQueue, sanitizeDeadLetterConfig } from './eventbridge-bus-dlq.js';
 import {
   declaredMemberDocument,
@@ -69,7 +71,7 @@ import {
   settleDeclaredMember,
   warnUnsettledMember,
 } from '../settle-after-own-write.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 function policyDocument(value: unknown): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
@@ -415,7 +417,17 @@ export class EventBridgeBusProvider implements ResourceProvider {
     // A changed Policy replaces the whole document; do not re-send an unchanged one, so
     // EventBusPolicy statements survive.
     const policy = policyDocument(properties['Policy']);
-    if (policy !== undefined && policyKey(policy) !== policyKey(previousProperties['Policy'])) {
+    const changed =
+      policy !== undefined && policyKey(policy) !== policyKey(previousProperties['Policy']);
+    const removed =
+      changed && context?.desiredFromAwsReadback === true
+        ? removedStatementIds(previousProperties['Policy'], properties['Policy'])
+        : undefined;
+    if (removed !== undefined) {
+      for (const StatementId of removed) {
+        await this.removeStatement(physicalId, StatementId);
+      }
+    } else if (changed) {
       await this.eventBridgeClient.send(
         new PutPermissionCommand({ EventBusName: physicalId, Policy: policy })
       );
@@ -463,6 +475,16 @@ export class EventBridgeBusProvider implements ResourceProvider {
 
     // Return no `attributes`: `{}` would replace the recorded set.
     return { physicalId, wasReplaced: false };
+  }
+
+  private async removeStatement(EventBusName: string, StatementId: string): Promise<void> {
+    throwIfDeadlineExpired();
+    try {
+      await this.eventBridgeClient.send(new RemovePermissionCommand({ EventBusName, StatementId }));
+    } catch (err) {
+      // Gone already.
+      if (!(err instanceof ResourceNotFoundException)) throw err;
+    }
   }
 
   async delete(

@@ -675,7 +675,7 @@
     },
     {
       "field": "regeneratedSecrets",
-      "meaning": "secrets whose revert regenerated their value: later failed-op reverts read the new value"
+      "meaning": "secrets whose revert regenerated their value: carried to the segments left in the journal"
     },
     {
       "field": "remainingFailedOps",
@@ -704,6 +704,10 @@
     {
       "field": "superseded",
       "meaning": "the automatic rollback's renamed reversals whose new copy is still to delete: saved on `StackState.supersededResources`"
+    },
+    {
+      "field": "unrestoredSecrets",
+      "meaning": "secrets whose regenerating revert failed: a deleted resolver reading one is not put back yet"
     },
     {
       "field": "warnings",

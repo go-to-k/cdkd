@@ -15,6 +15,12 @@ import {
   sgRuleOwnershipIdentity,
 } from '../provisioning/sg-sibling-rules.js';
 import { undeclaredIngressIsAttributable } from '../provisioning/sg-undeclared-ingress.js';
+import {
+  unattributableArchiveRulesKeys,
+  undeclaredArchiveRulesComparedKeys,
+  withoutAddedArchiveRules,
+} from '../provisioning/undeclared-archive-rules.js';
+import { withoutAddedBusStatements } from '../provisioning/event-bus-statements.js';
 import { stripSiblingOwnedParentMembers } from '../provisioning/sibling-owned-members.js';
 import {
   isStoredExpression,
@@ -93,6 +99,35 @@ function siblingRules(
     .map(({ properties }) => properties);
 }
 
+/**
+ * `withoutOutsideMembers` for the members other resources write by id: bus statements and archive
+ * rules. A comparison skips such a key where a hidden record may own any member.
+ */
+export function withoutAddedIdMembers(
+  record: Pick<ResourceState, 'resourceType' | 'physicalId' | 'properties'>,
+  baseline: Bag,
+  earlier: Bag,
+  context: ReadCurrentStateContext | undefined
+): Bag {
+  const { resourceType, physicalId } = record;
+  const declared = record.properties ?? {};
+  if (undeclaredArchiveRulesComparedKeys(resourceType, physicalId, declared, context).length > 0) {
+    const { aws } = stripSiblingOwnedParentMembers(
+      resourceType,
+      physicalId,
+      {},
+      baseline,
+      declared,
+      context
+    );
+    return withoutAddedArchiveRules(baseline, earlier, aws);
+  }
+  if (unattributableArchiveRulesKeys(resourceType, physicalId, declared, context).length > 0) {
+    return withoutAddedArchiveRules(baseline, earlier, baseline);
+  }
+  return withoutAddedBusStatements(record, baseline, earlier, context);
+}
+
 /** `baseline` without the members no template, earlier baseline or other resource accounts for. */
 export function withoutOutsideMembers(
   record: Pick<ResourceState, 'resourceType' | 'physicalId' | 'properties'>,
@@ -102,7 +137,7 @@ export function withoutOutsideMembers(
 ): Bag {
   const { resourceType, physicalId } = record;
   const declared = record.properties ?? {};
-  let out = baseline;
+  let out = withoutAddedIdMembers(record, baseline, earlier, context);
   for (const list of memberListsOf(resourceType, declared)) {
     const { key, identityOf, direction } = list;
     const live = listAt(baseline, key);

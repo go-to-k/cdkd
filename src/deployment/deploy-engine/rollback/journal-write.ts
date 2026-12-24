@@ -30,7 +30,8 @@ export async function writeRollbackJournalSegment(
   nestedPending?: Pick<
     RollbackJournalSegment,
     'previousOutputs' | 'previousCrossStackReads' | 'previousDependencies' | 'templateDependencies'
-  >
+  >,
+  regeneratedSecrets?: ReadonlySet<string>
 ): Promise<boolean> {
   // An empty clean segment is written for a first deploy only: see `proveRolledBackFirstDeploy`.
   const proof = reason === 'auto-rollback-clean' && initialDeploy;
@@ -53,6 +54,7 @@ export async function writeRollbackJournalSegment(
       skipPrefix: getCurrentSkipPrefix(),
       operations: redactedCompleted,
       ...(redactedFailed.length > 0 && { failedOperations: redactedFailed }),
+      ...(regeneratedSecrets !== undefined && { regeneratedSecrets: [...regeneratedSecrets] }),
       ...(nestedPending?.previousOutputs && {
         previousOutputs: {
           ...nestedPending.previousOutputs,

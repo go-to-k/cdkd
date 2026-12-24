@@ -1,3 +1,8 @@
+import {
+  leafReadsSecret,
+  regeneratedSecretAddresses,
+  revertRegeneratesSecret,
+} from '../regenerated-secrets.js';
 import { idHidesMintedId } from '../../physical-id-classes.js';
 import type { ResourceState } from '../../../types/state.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
@@ -152,14 +157,15 @@ export function recreateAwaitsCompletedReversal(
   completedOps: readonly CompletedOperation[]
 ): boolean {
   if (!recreatesDeletedOld(op)) return false;
-  const deps = op.previousState!.dependencies;
-  if (!Array.isArray(deps) || deps.length === 0) return false;
+  const recorded = op.previousState!.dependencies;
+  const deps = Array.isArray(recorded) ? recorded : [];
+  const text = JSON.stringify(op.previousState!.properties ?? {});
   return completedOps.some(
     (c) =>
       c.logicalId !== op.logicalId &&
-      deps.includes(c.logicalId) &&
-      isReplacementOp(c) &&
-      c.oldResourceRetained !== true
+      ((deps.includes(c.logicalId) && isReplacementOp(c) && c.oldResourceRetained !== true) ||
+        // Its restore generates the value the re-create must send.
+        (revertRegeneratesSecret(c, {}) && leafReadsSecret(text, regeneratedSecretAddresses(c))))
   );
 }
 

@@ -270,7 +270,7 @@ cc-api AWS::CloudFront::KeyGroup 3 2829fd79b61d786b
 cc-api AWS::CloudFront::KeyValueStore 2 071d413b8856d3e8
 cc-api AWS::CloudFront::MonitoringSubscription 2 b777f0781ed84e20
 cc-api AWS::CloudFront::OriginAccessControl 5 130431304b27496f
-cc-api AWS::CloudFront::OriginRequestPolicy 11 c50af58c66043640
+cc-api AWS::CloudFront::OriginRequestPolicy 10 e4ea1c105a5f4e3f
 cc-api AWS::CloudFront::PublicKey 4 d233394ac51efccc
 cc-api AWS::CloudFront::RealtimeLogConfig 4 1963955cbd272004
 cc-api AWS::CloudFront::ResponseHeadersPolicy 43 3c74216a9c98d60e

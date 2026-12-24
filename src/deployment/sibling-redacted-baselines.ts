@@ -79,12 +79,19 @@ export function droppedRedactedSiblings(state: DroppedRecords = {}): Siblings {
   );
 }
 
-/** Separate ingress rules the stack no longer manages, whose AWS side may still be live. */
-export function droppedIngressRules(state: DroppedRecords = {}): Record<string, ResourceState> {
+/** The types whose members drift compares on a parent that declares none. */
+const MEMBER_TYPES: ReadonlySet<unknown> = new Set([
+  SG_RULE_TYPE.ingress,
+  'AWS::Events::EventBusPolicy',
+  'AWS::AccessAnalyzer::ArchiveRule',
+]);
+
+/** Such members the stack no longer manages, whose AWS side may still be live. */
+export function droppedMembers(state: DroppedRecords = {}): Record<string, ResourceState> {
   return Object.fromEntries(
     DROPPED_LISTS.flatMap((key) =>
       listed(state, key).flatMap((entry, i): Array<[string, ResourceState]> =>
-        entry?.state?.resourceType === SG_RULE_TYPE.ingress
+        entry?.state !== undefined && MEMBER_TYPES.has(entry.state?.resourceType)
           ? [[`${entry.logicalId} (${key}[${i}])`, entry.state]]
           : []
       )

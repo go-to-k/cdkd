@@ -736,7 +736,7 @@ describe('cdkd drift', () => {
       // The destructive half: the revert must never write the stale baseline
       // policy (no Condition) over the live one.
       mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
-      mockGetState.mockResolvedValueOnce(makeState({ Bus: bus() }));
+      mockGetState.mockResolvedValueOnce(makeState({ Bus: bus(), BusPolicy: busPolicy }));
       const updateMock = vi.fn<
         (
           logicalId: string,
@@ -746,10 +746,11 @@ describe('cdkd drift', () => {
           previousProperties: Record<string, unknown>
         ) => Promise<{ physicalId: string; wasReplaced: boolean }>
       >(async () => ({ physicalId: 'my-bus', wasReplaced: false }));
-      mockRegistryGetProvider.mockReturnValue({
-        readCurrentState: async () => liveBus('changed out of band'),
-        update: updateMock,
-      });
+      mockRegistryGetProvider.mockImplementation((type: string) =>
+        type === 'AWS::Events::EventBus'
+          ? { readCurrentState: async () => liveBus('changed out of band'), update: updateMock }
+          : { readCurrentState: async () => ({ ...busPolicy.properties }) }
+      );
 
       const { error } = await runDrift(['TestStack', '--revert', '--yes']);
 

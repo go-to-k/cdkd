@@ -24,6 +24,8 @@ import {
 /** Rows only a `NoEcho` parameter's re-check drives: they appear on every deploy. */
 const recheckRows = new WeakSet<PropertyChange>();
 
+export const isRecheckRow = (pc: PropertyChange): boolean => recheckRows.has(pc);
+
 function onlyRechecks(change: ResourceChange | undefined): boolean {
   const rows = change?.propertyChanges ?? [];
   return rows.length > 0 && rows.every((pc) => pc.noEchoPromoted === true || recheckRows.has(pc));

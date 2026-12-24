@@ -29,7 +29,11 @@ import {
   replayPrefixScope,
   requireRestorableBaseline,
 } from './names.js';
-import { refuseMaskedReplayBaseline, resolveReplayProps } from './replay-props.js';
+import {
+  refuseMaskedReplayBaseline,
+  resolveReplayProps,
+  withRegeneratedVersions,
+} from './replay-props.js';
 import { refuseMarkedNoEchoRecreate } from './replay-noecho.js';
 import { createWithRollbackRetry, recordedPropertiesAfterReplayCreate } from './replay-retry.js';
 import { redactRollbackRecord, type ReplayResolvers } from './replay-secrets.js';
@@ -147,7 +151,7 @@ export function skipFailedReplacedDeleted(s: ReplacedDeletedScope, keptNewCopy?:
 
 export async function recreateFailedReplacedDeleted(
   s: ReplacedDeletedScope,
-  cause: 'replacement' | 'own-update' = 'replacement'
+  cause: 'replacement' | 'own-update' | 'schema-update' = 'replacement'
 ): Promise<void> {
   const { op, stateResources, ctx, mask, secrets } = s;
   const { logger } = ctx;
@@ -168,7 +172,9 @@ export async function recreateFailedReplacedDeleted(
     safeMsg`  Rollback: re-creating ${shownLogicalId(op.logicalId)} (${refusalResourceType(oldType)}): ` +
       (cause === 'own-update'
         ? `the failed update removed it before it failed (AWS reports it gone)`
-        : `its replacement deleted the old resource before the new one's create failed`)
+        : cause === 'schema-update'
+          ? `it is gone from AWS, which deletes a resolver when a schema change removes its field`
+          : `its replacement deleted the old resource before the new one's create failed`)
   );
   const resolvedPrevProps =
     (await resolveReplayProps(prev.properties, s.resolver, secrets, ctx, op.logicalId, prev)) ?? {};
@@ -274,27 +280,33 @@ export async function recreateFailedReplacedDeleted(
   } = prev;
   const restoredProperties =
     recordedPropertiesAfterReplayCreate(prevRecord, createResult) ?? prev.properties;
-  stateResources[op.logicalId] = withoutVersionAttestation(
-    redactRollbackRecord(
-      {
-        ...withNameGenerationReached(prevRecord, op.logicalId, op.nameGeneration),
-        physicalId: createResult.physicalId,
-        attributes: createResult.attributes ?? {},
-        properties: restoredProperties,
-        // The create can leave a recorded Cloud Control route.
-        ...(prev.provisionedBy && provisionedBy && { provisionedBy }),
-        acceptedCreateOnlyDrops: acceptedCreateOnlyDropsEvidence(
-          restoredProperties,
-          oldType,
-          provisionedBy
-        ),
-      },
-      secrets,
-      new Set([ctx.region, s.stackName]),
-      prevRecord.properties,
-      prevRecord.attributes
-    )
+  stateResources[op.logicalId] = withRegeneratedVersions(
+    withoutVersionAttestation(
+      redactRollbackRecord(
+        {
+          ...withNameGenerationReached(prevRecord, op.logicalId, op.nameGeneration),
+          physicalId: createResult.physicalId,
+          attributes: createResult.attributes ?? {},
+          properties: restoredProperties,
+          // The create can leave a recorded Cloud Control route.
+          ...(prev.provisionedBy && provisionedBy && { provisionedBy }),
+          acceptedCreateOnlyDrops: acceptedCreateOnlyDropsEvidence(
+            restoredProperties,
+            oldType,
+            provisionedBy
+          ),
+        },
+        secrets,
+        new Set([ctx.region, s.stackName]),
+        prevRecord.properties,
+        prevRecord.attributes
+      )
+    ),
+    s.resolver,
+    secrets,
+    ctx.region
   );
+
   if (cause === 'own-update') {
     stateResources[op.logicalId] = withoutUnsettledProperties(stateResources[op.logicalId]!);
   }

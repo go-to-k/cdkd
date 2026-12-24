@@ -114,6 +114,7 @@ export async function updateInPlace(
     updateReplacePolicy,
     updateSecrets,
     reattach,
+    askBeforeUpdateReplaces,
   }: {
     changedProperties: ReadonlySet<string>;
     noEchoOnlyChangedProperties?: ReadonlySet<string>;
@@ -137,6 +138,7 @@ export async function updateInPlace(
     updateReplacePolicy: 'Delete' | 'Retain' | 'Snapshot' | undefined;
     updateSecrets: RecordedSecretValues;
     reattach?: boolean;
+    askBeforeUpdateReplaces?: () => Promise<void>;
   }
 ): Promise<ResourceOutcomeSignal | void> {
   // A Cloud Control record stays there unless the routing decision sets sdkMigration; an SDK
@@ -185,14 +187,16 @@ export async function updateInPlace(
           )
         )
       : resolvedProps;
-  const clearExports = () =>
-    clearExportsForReplacement(engine, {
+  const clearForReplacement = async () => {
+    await askBeforeUpdateReplaces?.();
+    return clearExportsForReplacement(engine, {
       stackName,
       logicalId,
       template,
       stateResources,
       conditions,
     });
+  };
   // In-memory only: only for paths AWS confirmed hold the NoEcho value, use the sent value, or
   // providers see *** as a create-only change and re-create or patch.
   const previousWithNoEchoHeld =
@@ -345,7 +349,7 @@ export async function updateInPlace(
               maskSecrets: createSecretMasker(updateSecrets),
               maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
               expectedRegion: engine.stackRegion,
-              beforeReplace: async () => void (await clearExports()),
+              beforeReplace: async () => void (await clearForReplacement()),
               recordedAttributes: currentResource.attributes,
               recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
               ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
@@ -432,7 +436,7 @@ export async function updateInPlace(
       );
     }
     if (ccUnsupported || replaceOptIn) {
-      const exportClearance = await clearExports();
+      const exportClearance = await clearForReplacement();
       const fallbackStackInstanceId = getCurrentStackInstanceId();
       const fallbackGeneration =
         fallbackStackInstanceId === undefined

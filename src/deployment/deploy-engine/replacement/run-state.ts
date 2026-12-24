@@ -4,6 +4,7 @@ import { abandonedRequestOf } from '../../../provisioning/wait-abandoned.js';
 import { isJournalRequestToken } from '../../../types/rollback-journal-pending-replacement.js';
 import { type RollbackRetainedCopy } from '../../kept-in-history.js';
 import { type DeployEngine } from '../../deploy-engine.js';
+import type { UnaskedReplacements } from '../../deployment-approval.js';
 import type { LateExportWatch } from '../../export-change-guard.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
 import type { ResourceChange, StackState, SupersededResourceRecord } from '../../../types/state.js';
@@ -44,6 +45,8 @@ export class ReplacementRunState {
   recreatedUnderSameId = new Set<string>();
 
   replacedFromInPlaceRow = new Set<string>();
+
+  unaskedReplacements: UnaskedReplacements = new Map();
 
   lateExports: LateExportWatch | undefined = undefined;
 

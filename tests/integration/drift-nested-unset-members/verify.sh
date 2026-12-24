@@ -94,10 +94,11 @@ REST="$(id_of RestApi)"
 GROUP="$(id_of Group)"
 STREAM="$(id_of Stream)"
 CACHE_POLICY="$(output_of CachePolicyId)"
+REQUEST_POLICY="$(output_of RequestPolicyId)"
 HEADERS_POLICY="$(output_of HeadersPolicyId)"
 CLUSTER="$(output_of ClusterName)"
 SERVICE="$(output_of ServiceName)"
-for lid in CachePolicy HeadersPolicy; do
+for lid in CachePolicy RequestPolicy HeadersPolicy; do
   jq -e --arg id "${lid}" '.resources[$id].provisionedBy == "cc-api"' "${STATE}" >/dev/null \
     || { echo "[verify] FAIL: ${lid} is not routed through Cloud Control"; exit 1; }
 done
@@ -141,6 +142,9 @@ aws ecs update-service --cluster "${CLUSTER}" --service "${SERVICE}" \
 config="$(aws cloudfront get-cache-policy --id "${CACHE_POLICY}" --output json </dev/null)"
 aws cloudfront update-cache-policy --id "${CACHE_POLICY}" --if-match "$(jq -r .ETag <<<"${config}")" \
   --cache-policy-config "$(jq -c '.CachePolicy.CachePolicyConfig + {Comment:"oob"}' <<<"${config}")" </dev/null >/dev/null
+config="$(aws cloudfront get-origin-request-policy --id "${REQUEST_POLICY}" --output json </dev/null)"
+aws cloudfront update-origin-request-policy --id "${REQUEST_POLICY}" --if-match "$(jq -r .ETag <<<"${config}")" \
+  --origin-request-policy-config "$(jq -c '.OriginRequestPolicy.OriginRequestPolicyConfig + {Comment:"oob"}' <<<"${config}")" </dev/null >/dev/null
 config="$(aws cloudfront get-response-headers-policy --id "${HEADERS_POLICY}" --output json </dev/null)"
 aws cloudfront update-response-headers-policy --id "${HEADERS_POLICY}" --if-match "$(jq -r .ETag <<<"${config}")" \
   --response-headers-policy-config "$(jq -c '.ResponseHeadersPolicy.ResponseHeadersPolicyConfig | .SecurityHeadersConfig |= with_entries(select(.value != {})) | .SecurityHeadersConfig.FrameOptions = {Override:true,FrameOption:"DENY"}' <<<"${config}")" </dev/null >/dev/null
@@ -161,7 +165,7 @@ read_stream | expect_json "the out-of-band backup mode is not live" \
 
 echo "[verify] step 5: cdkd drift reports every resource"
 expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
-for needle in "HttpApi (" "PlainApi (" "Integration (" "HttpStage (" "RestStage (" "Group (" "(AWS::ECS::Service)" "CachePolicy (" "HeadersPolicy (" "Stream ("; do
+for needle in "HttpApi (" "PlainApi (" "Integration (" "HttpStage (" "RestStage (" "Group (" "(AWS::ECS::Service)" "CachePolicy (" "RequestPolicy (" "HeadersPolicy (" "Stream ("; do
   grep -qF "${needle}" "${LOG}" || { echo "[verify] FAIL: drift did not report ${needle}"; exit 1; }
 done
 
@@ -196,6 +200,8 @@ aws ecs describe-services --cluster "${CLUSTER}" --services "${SERVICE}" --outpu
   | expect_json "deployment alarms stay" '(.services[0].deploymentConfiguration.alarms.alarmNames // []) == [] and .services[0].deploymentConfiguration.alarms.enable != true'
 aws cloudfront get-cache-policy --id "${CACHE_POLICY}" --output json </dev/null \
   | expect_json "the cache policy comment stays" '(.CachePolicy.CachePolicyConfig.Comment // "") == ""'
+aws cloudfront get-origin-request-policy --id "${REQUEST_POLICY}" --output json </dev/null \
+  | expect_json "the origin request policy comment stays" '(.OriginRequestPolicy.OriginRequestPolicyConfig.Comment // "") == ""'
 aws cloudfront get-response-headers-policy --id "${HEADERS_POLICY}" --output json </dev/null \
   | expect_json "the frame header stays" '.ResponseHeadersPolicy.ResponseHeadersPolicyConfig.SecurityHeadersConfig | (.FrameOptions // {}) == {} and .ContentTypeOptions.Override == true'
 read_stream | expect_json "the buffering interval was not restored beside the withheld backup mode" \
@@ -203,7 +209,7 @@ read_stream | expect_json "the buffering interval was not restored beside the wi
 
 echo "[verify] step 7: only the two withheld resources still drift"
 expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
-for needle in "HttpApi (" "PlainApi (" "Integration (" "HttpStage (" "RestStage (" "(AWS::ECS::Service)" "CachePolicy (" "HeadersPolicy ("; do
+for needle in "HttpApi (" "PlainApi (" "Integration (" "HttpStage (" "RestStage (" "(AWS::ECS::Service)" "CachePolicy (" "RequestPolicy (" "HeadersPolicy ("; do
   if grep -qF "${needle}" "${LOG}"; then
     echo "[verify] FAIL: ${needle} still drifts after the revert"
     exit 1

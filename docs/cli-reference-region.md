@@ -48,6 +48,9 @@ A stack with `env.region` set in your CDK app always uses that region. The
 order above applies to an env-agnostic stack, and to commands that are not
 about one stack, such as finding the state bucket.
 
+The CDK app gets the `--region` value as `AWS_REGION`, `AWS_DEFAULT_REGION` and
+`CDK_DEFAULT_REGION`.
+
 The AWS SDK for JavaScript does not read `AWS_DEFAULT_REGION`. When cdkd
 takes the region from it, cdkd copies it into `AWS_REGION` for its own AWS
 calls, so they go to the same region as the state. The CDK app does not see

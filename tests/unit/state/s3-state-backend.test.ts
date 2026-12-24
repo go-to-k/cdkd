@@ -2694,7 +2694,7 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     };
     s3Client.send.mockResolvedValueOnce({ Body: rawBody(two) }); // load
     s3Client.send.mockResolvedValueOnce({}); // put
-    await backend.popRollbackJournalSegment('S', 'us-east-1', { R0: { 'r0-b': 'r0-bprime' } });
+    await backend.popRollbackJournalSegment('S', 'us-east-1', { R0: { 'r0-b': 'r0-bprime' } }, ['s']);
     const puts = s3Client.send.mock.calls
       .map((c: unknown[]) => c[0])
       .filter((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand[];
@@ -2705,6 +2705,7 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
       R1: { 'r1-a': 'r1-x' },
       R0: { 'r0-b': 'r0-bprime' },
     });
+    expect(body.segments[0].regeneratedSecrets).toEqual(['s']);
   });
 
   // go-to-k/cdkd#4584: `cdkd destroy` strips the journaled orphans it settled
@@ -3306,12 +3307,13 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     };
     s3Client.send.mockResolvedValueOnce({ Body: rawBody(one) }); // load
     s3Client.send.mockResolvedValueOnce({}); // put
-    await backend.setRollbackJournalFailedOperations('S', 'us-east-1', [opB] as never);
+    await backend.setRollbackJournalFailedOperations('S', 'us-east-1', [opB] as never, undefined, ['s']);
     const put = s3Client.send.mock.calls
       .map((c: unknown[]) => c[0])
       .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
     const body = JSON.parse(put.input.Body as string);
     expect(body.segments[0].failedOperations).toEqual([opB]);
+    expect(body.segments[0].regeneratedSecrets).toEqual(['s']);
   });
 
   it('setRollbackJournalFailedOperations with a segmentMatch: sets a matched newest segment, field absent or not (#7528)', async () => {

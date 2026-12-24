@@ -332,11 +332,11 @@ const VERDICTS: Readonly<Record<string, string>> = Object.fromEntries([
   ...on('AWS::IAM::User', ['Groups', 'ManagedPolicyArns', 'Policies'], IAM),
   ...on('AWS::IAM::ManagedPolicy', ['Groups', 'Roles', 'Users'], UNCOMPARED),
   ...on('AWS::S3::Bucket', ['NotificationConfiguration'], UNCOMPARED),
-  ...on('AWS::Events::EventBus', ['Policy'], UNCOMPARED),
+  ...on('AWS::Events::EventBus', ['Policy'], 'compared by statement, drift-event-bus-statements-9082.test.ts'),
   ...['RDS', 'DocDB', 'Neptune'].flatMap((service) =>
     on(`AWS::${service}::GlobalCluster`, ['SourceDBClusterIdentifier'], UNCOMPARED)
   ),
-  ...on('AWS::AccessAnalyzer::Analyzer', ['ArchiveRules'], 'not measured: whether the read returns an empty list'),
+  ...on('AWS::AccessAnalyzer::Analyzer', ['ArchiveRules'], 'compared by rule name, drift-undeclared-archive-rules-9082.test.ts'),
   ...on(
     'AWS::AutoScaling::AutoScalingGroup',
     ['DesiredCapacity', 'MaxSize', 'MinSize'],

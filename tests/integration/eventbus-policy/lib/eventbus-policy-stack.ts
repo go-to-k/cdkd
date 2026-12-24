@@ -19,7 +19,14 @@ export class EventbusPolicyStack extends cdk.Stack {
     // baseline is stale.
     const bus = new events.EventBus(this, 'Bus', {
       eventBusName: 'cdkd-integ-buspolicy-bus',
-      ...(update ? { description: 'cdkd integ bus, updated' } : {}),
+      ...(update
+        ? {
+            description:
+              process.env.CDKD_TEST_BUS_DESCRIPTION === 'true'
+                ? 'cdkd integ bus, updated twice'
+                : 'cdkd integ bus, updated',
+          }
+        : {}),
     });
 
     const statementId =

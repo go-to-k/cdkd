@@ -86,6 +86,13 @@ BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
 # lost-child-readers/CdkdLostChildReaders.tla.
 CI_CONFIGS="$CI_CONFIGS lost-child-readers/L"
 BUG_CONFIGS="$BUG_CONFIGS lost-child-readers/L-prefix:ReaderOnLiveChild"
+# lost-resolvers/CdkdLostResolvers.tla.
+CI_CONFIGS="$CI_CONFIGS lost-resolvers/LR"
+BUG_CONFIGS="$BUG_CONFIGS lost-resolvers/LR-prefix:ResolverBackOrNamed"
+
+# regenerated-secret/CdkdRegeneratedSecret.tla.
+CI_CONFIGS="$CI_CONFIGS regenerated-secret/RS"
+BUG_CONFIGS="$BUG_CONFIGS regenerated-secret/RS-prefix:NoOldPassword regenerated-secret/RS-nocarry:NoOldPassword"
 CI_CONFIGS="$CI_CONFIGS band-recreate/B"
 BUG_CONFIGS="$BUG_CONFIGS band-recreate/B-prefix:NoRegrownDetector"
 # gc-scan/CdkdGcScan.tla (#8864, #8870).
@@ -231,6 +238,8 @@ module_for() {
     failed-create-recovery) echo CdkdFailedCreateRecovery.tla ;;
     topic-recreate) echo CdkdTopicRecreate.tla ;;
     lost-child-readers) echo CdkdLostChildReaders.tla ;;
+    lost-resolvers) echo CdkdLostResolvers.tla ;;
+    regenerated-secret) echo CdkdRegeneratedSecret.tla ;;
     band-recreate) echo CdkdBandRecreate.tla ;;
     gc-scan) echo CdkdGcScan.tla ;;
     failed-update-revert) echo CdkdFailedUpdateRevert.tla ;;

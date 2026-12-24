@@ -79,6 +79,14 @@ export function graphQLSchemaApiId(physicalId: string): string {
   return schema ? schema[1]! : physicalId;
 }
 
+/** `<api>|<type>|<field>` on the SDK route, the resolver's ARN on Cloud Control. */
+export function resolverApiId(physicalId: string): string {
+  const resource = /^arn:[^:]+:appsync:[^:]*:[^:]*:(.+)$/.exec(physicalId)?.[1];
+  return resource === undefined
+    ? physicalId.split('|')[0]!
+    : (CFN_APPSYNC_ARN_RESOURCE_PATHS['AWS::AppSync::Resolver']!.exec(resource)?.[1] ?? '');
+}
+
 /** A cross-region ARN is refused: the bare id would address another region's API, or none. */
 export function appSyncPhysicalIdFromCfn(
   resourceType: string,
