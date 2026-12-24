@@ -369,13 +369,20 @@ terminal:
 | A hidden value the resource takes from its own parameter | The resource is kept with a warning, and the next deploy asks again |
 
 To approve such a replacement beforehand, as a deploy without a terminal needs,
-write an `--allow-change` rule with its check, for the whole resource:
-`destructive=MyStack/MyTopic`. A rule without `destructive=`, or for one
-property, approves only what cdkd can foresee before the deploy.
+write an `--allow-change` rule for the whole resource that names the level in
+force: `destructive=MyStack/MyTopic`, or `any-change=MyStack/MyTopic` under
+`any-change`. A rule without that prefix, or for one property, approves only
+what cdkd can foresee before the deploy.
 
-Two replacements are not asked about, because cdkd learns of them too late: a
-custom resource whose handler returns a new ID, and a Route 53 record set whose
-type or set identifier changes, which one request swaps.
+A few replacements inside one update are not asked about:
+
+- a custom resource whose handler returns a new ID, which cdkd learns only
+  afterwards;
+- a Route 53 record set whose type or set identifier changes, which one request
+  swaps;
+- a Lambda permission, which is removed and added again;
+- a wait condition handle recorded by an old cdkd version, which gets a new URL
+  while nothing is deleted.
 
 The same happens at every level, without a question, when another state prefix
 also records the stack: cdkd refuses the replacement.

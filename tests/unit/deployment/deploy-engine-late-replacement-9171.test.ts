@@ -6,6 +6,7 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-engine/options.js';
 import { STATE_SCHEMA_VERSION_CURRENT, type StackState } from '../../../src/types/state.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -80,20 +81,28 @@ const ccRefusal = (): Error =>
 
 type Update = (id: string, physicalId: string, context: UpdateContext) => Promise<unknown>;
 
-const ROUTES: ReadonlyArray<{ name: string; options: Record<string, unknown>; update: Update }> = [
+const ROUTES: ReadonlyArray<{
+  name: string;
+  options: Record<string, unknown>;
+  update: Update;
+  nothingSent: boolean;
+}> = [
   {
     name: 'Cloud Control cannot update the type',
     options: {},
+    nothingSent: true,
     update: () => Promise.reject(ccRefusal()),
   },
   {
     name: '--replace after a refused update',
     options: { replace: true },
+    nothingSent: false,
     update: (id) => Promise.reject(new ResourceUpdateNotSupportedError(TYPE, id)),
   },
   {
     name: 'the provider replaces inside its update',
     options: {},
+    nothingSent: true,
     update: async (id, _physicalId, context) => {
       await context.beforeReplace?.();
       return { physicalId: `${id}-new`, wasReplaced: true };
@@ -119,7 +128,7 @@ describe('a replacement the plan did not list is asked about before it runs (go-
   function deploy(
     route: (typeof ROUTES)[number],
     options: Record<string, unknown>,
-    props: { old: Record<string, unknown>; next: Record<string, unknown> } = {
+    props: { type?: string; old: Record<string, unknown>; next: Record<string, unknown> } = {
       old: { DisplayName: 'a' },
       next: { DisplayName: 'b' },
     }
@@ -135,7 +144,7 @@ describe('a replacement the plan did not list is asked about before it runs (go-
       resources: {
         T: {
           physicalId: 't-old',
-          resourceType: TYPE,
+          resourceType: props.type ?? TYPE,
           properties: props.old,
           observedProperties: props.old,
           attributes: {},
@@ -171,7 +180,7 @@ describe('a replacement the plan did not list is asked about before it runs (go-
       } as never
     );
     return engine.deploy(STACK, {
-      Resources: { T: { Type: TYPE, Properties: props.next } },
+      Resources: { T: { Type: props.type ?? TYPE, Properties: props.next } },
     });
   }
 
@@ -199,6 +208,8 @@ describe('a replacement the plan did not list is asked about before it runs (go-
           (thrown: unknown) => thrown
         );
         expect(messages(error)).toContain('T was not replaced');
+        expect(messages(error)).toContain('approve T with "destructive=<construct path>"');
+        expect(isRefusedBeforeApplying(error, 'T')).toBe(route.nothingSent);
         expect(approve).toHaveBeenCalledTimes(1);
         expect(provider['create']).not.toHaveBeenCalled();
         expect(provider['delete']).not.toHaveBeenCalled();
@@ -255,6 +266,43 @@ describe('a replacement the plan did not list is asked about before it runs (go-
       ROUTES[0]!,
       { requireApproval: 'destructive', approveDeployment: approve },
       { old: { TopicName: 'a' }, next: { TopicName: 'b' } }
+    );
+    expect(approve).toHaveBeenCalledTimes(1);
+  });
+
+  const SUBSCRIPTION = 'AWS::SNS::Subscription';
+  const droppedRole = {
+    type: SUBSCRIPTION,
+    old: { TopicArn: 'arn:t', Protocol: 'firehose', Endpoint: 'arn:f', SubscriptionRoleArn: 'arn:r' },
+    next: { TopicArn: 'arn:t', Protocol: 'firehose', Endpoint: 'arn:f' },
+  };
+  const providerRoute = ROUTES.find((route) => route.name.startsWith('the provider'))!;
+
+  it.each([
+    SUBSCRIPTION,
+    `destructive=${SUBSCRIPTION}`,
+    `destructive=${SUBSCRIPTION}#SubscriptionRoleArn`,
+  ])('a replacement the plan showed and the rule %s approved is not asked about', async (rule) => {
+    const approve = asked(false);
+    await deploy(
+      providerRoute,
+      {
+        requireApproval: 'destructive',
+        approveDeployment: approve,
+        allowChange: new ChangeAllowance([rule]),
+      },
+      droppedRole
+    );
+    expect(approve).not.toHaveBeenCalled();
+    expect(savedIds().at(-1)).toBe('T-new');
+  });
+
+  it('the same replacement without a rule is asked about once, before the deploy', async () => {
+    const approve = asked(true);
+    await deploy(
+      providerRoute,
+      { requireApproval: 'destructive', approveDeployment: approve },
+      droppedRole
     );
     expect(approve).toHaveBeenCalledTimes(1);
   });

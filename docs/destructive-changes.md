@@ -36,7 +36,7 @@ both:
 | On a destructive change | The step exits non-zero and the pipeline stops there | On a terminal the deploy asks; in CI it fails |
 | Stacks checked | Only the stacks you name | Every stack the deploy changes, dependencies included |
 | Compared with | What cdkd had recorded when the step ran | What cdkd has recorded when the deploy starts |
-| A replacement known only during the deploy | Not shown, or shown as `may be replaced` | Asked about, with [two exceptions](cli-deploy-safety-ci-flags.md#a-question-during-the-deploy) |
+| A replacement known only during the deploy | Not shown, or shown as `may be replaced` | Asked about, with [a few exceptions](cli-deploy-safety-ci-flags.md#a-question-during-the-deploy) |
 
 Both read `allowChange`, so an expected change is let through in one place.
 
@@ -110,9 +110,10 @@ versions of the AWS CDK CLI read `allowChange` too.
 ### What the checks do not stop
 
 `cdkd diff` cannot list a replacement cdkd falls back to when AWS rejects an
-update; `requireApproval` stops before it. Neither stops a custom resource whose
-handler returns a new ID. To keep the old resource whatever happens, set
-`RemovalPolicy.RETAIN`.
+update; `requireApproval` stops before it. Neither stops a [few replacements](cli-deploy-safety-ci-flags.md#a-question-during-the-deploy)
+made inside one update, such as a custom resource whose handler returns a new
+ID. `RemovalPolicy.RETAIN` keeps the old resource through any replacement cdkd
+plans or falls back to.
 
 An allowed change can still be refused: cdkd does not delete and re-create a
 [resource that holds data](cli-deploy-safety.md#stateful-resource-guard)
