@@ -269,7 +269,9 @@ export async function forgetSettledCreates(
           const next =
             exact && recorded?.resourceType === resourceType
               ? safeMsg`Delete it in AWS if you do not need it: ${proseQuoted(cdkdRemedy('cdkd destroy'))} may delete it too. To keep it, set DeletionPolicy: Retain on ${logicalId} and deploy before any destroy; a destroy then keeps what the record names as well.`
-              : safeMsg`Delete it in AWS if this stack made it and you do not need it; until then ${proseQuoted(cdkdRemedy('cdkd destroy'))} may keep this stack's record.`;
+              : exact
+                ? safeMsg`Delete it in AWS if you do not need it: ${proseQuoted(cdkdRemedy('cdkd destroy'))} may delete it, or keep this stack's record.`
+                : safeMsg`Delete it in AWS if this stack made it and you do not need it; until then ${proseQuoted(cdkdRemedy('cdkd destroy'))} may keep this stack's record.`;
           getLogger().warn(
             safeMsg`${logicalId}: an earlier deploy may have left a resource behind: ${describeHolders(verdict.holders)}. This stack does not track it. ${next}`
           );

@@ -39,6 +39,7 @@ import {
   type RefactorMarkerMove,
 } from '../../state/refactor-marker.js';
 import { stackInstanceIdCarriedFrom } from '../../types/state.js';
+import { supersedeSentCreates } from '../../provisioning/providers/create-token-ledger.js';
 import type { ProposedMove, StackRefactorPlan } from './refactor.js';
 
 export interface MoveOverride {
@@ -334,6 +335,8 @@ type MoveBackend = Pick<
   | 'getState'
   | 'saveState'
   | 'rotateCreateTokenNonce'
+  | 'loadCreateTokenLedger'
+  | 'saveCreateTokenLedger'
   | 'loadRollbackJournal'
   | 'getRefactorMarker'
   | 'saveRefactorMarker'
@@ -437,6 +440,13 @@ export async function applyMoveGroup(input: {
       expectedEtag: string
     ): Promise<string> => {
       try {
+        await supersedeSentCreates(
+          stateBackend,
+          plan.stackName,
+          plan.region,
+          [...plan.renames, ...plan.movesIn].map((m) => m.to),
+          state.resources
+        );
         const etag = await stateBackend.saveState(plan.stackName, plan.region, state, {
           expectedEtag,
           ...(loaded.get(plan)!.migrationPending && { migrateLegacy: true }),
@@ -590,7 +600,10 @@ export async function finishPendingMoves(input: {
     logicalId: string,
     resourceType: string
   ) => boolean;
-  stateBackend: Pick<S3StateBackend, 'getState' | 'saveState'>;
+  stateBackend: Pick<
+    S3StateBackend,
+    'getState' | 'saveState' | 'loadCreateTokenLedger' | 'saveCreateTokenLedger'
+  >;
   lockManager: Pick<LockManager, 'acquireLock' | 'releaseLock'>;
   recovery: LockRecoveryContext;
   contentionMessage: (stack: { stackName: string; region: string }) => Promise<string>;
@@ -727,12 +740,18 @@ export async function finishPendingMoves(input: {
     for (const [destKey, list] of additions) {
       const dest = read.get(destKey)!;
       const s = stacks.get(destKey)!;
-      await stateBackend.saveState(
+      const next = insertMovedRecords(dest.state, list, { Resources: {} });
+      await supersedeSentCreates(
+        stateBackend,
         s.stackName,
         s.region,
-        insertMovedRecords(dest.state, list, { Resources: {} }),
-        { expectedEtag: dest.etag, ...(dest.migrationPending && { migrateLegacy: true }) }
+        list.map((m) => m.to),
+        next.resources
       );
+      await stateBackend.saveState(s.stackName, s.region, next, {
+        expectedEtag: dest.etag,
+        ...(dest.migrationPending && { migrateLegacy: true }),
+      });
     }
     if (finished.length > 0) {
       const done = new Set(finished.map((f) => f.from));
@@ -772,7 +791,13 @@ export async function finishInterruptedMoves(input: {
   dryRun: boolean;
   stateBackend: Pick<
     S3StateBackend,
-    'getState' | 'saveState' | 'getRefactorMarker' | 'saveRefactorMarker' | 'refactorMarkerKey'
+    | 'getState'
+    | 'saveState'
+    | 'loadCreateTokenLedger'
+    | 'saveCreateTokenLedger'
+    | 'getRefactorMarker'
+    | 'saveRefactorMarker'
+    | 'refactorMarkerKey'
   >;
   lockManager: Pick<LockManager, 'acquireLock' | 'releaseLock'>;
   recovery: LockRecoveryContext;

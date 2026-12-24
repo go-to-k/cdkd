@@ -22,6 +22,8 @@ import {
   ledgerOnlyCreatesKeepRecord,
   namedAtStart,
 } from '../../../src/cli/commands/destroy-runner/ledger-only-creates.js';
+import { recordImportOnRollbackJournal } from '../../../src/cli/commands/import/stack-state.js';
+import { applyStackRefactor } from '../../../src/cli/commands/refactor/apply.js';
 import { withStackScope } from '../../../src/provisioning/resource-name.js';
 import {
   parseCreateTokenLedger,
@@ -680,6 +682,80 @@ describe('a killed replacement that a later create superseded (#9145)', () => {
   });
 });
 
+describe('a record that takes on a file system no create made (#9145)', () => {
+  /** A create of `Fs` was killed; then the record names `fs-new`, made after that create was sent. */
+  const killed = () => {
+    const w = worldOf(FSX, 'killed create', 'the type', false);
+    w.live.push({ id: 'fs-new', type: FSX, token: 'x', createdAt: SENT_AT + 5 });
+    return w;
+  };
+  const fsNew = { physicalId: 'fs-new', resourceType: FSX } as ResourceState;
+  const imported = (w: World, over: object = {}, resources = { Fs: fsNew }) =>
+    recordImportOnRollbackJournal(
+      { ...w.backend, markRollbackJournalImported: async () => [], ...over } as never,
+      'S',
+      'us-east-1',
+      ['Fs'],
+      resources,
+      null,
+      logger() as never
+    );
+
+  it('an import: the killed create keeps its entry on a deploy and a destroy', async () => {
+    const w = killed();
+    await imported(w);
+    w.resources['Fs'] = fsNew;
+    expect(await run('deploy', w, FSX)).toBe(false);
+    expect(await run('state destroy', w, FSX)).toBe(false);
+    expect(w.live.map((c) => c.id)).toEqual(['mine']);
+  });
+
+  it('an import of the file system the killed create made settles its entry', async () => {
+    const w = worldOf(FSX, 'recorded', 'the type', false);
+    await imported(w, {}, { Fs: w.resources['Fs']! });
+    expect(await run('deploy', w, FSX)).toBe(true);
+  });
+
+  it('an import whose ledger cannot be written is refused; one of another type reads no ledger', async () => {
+    const fails = async (): Promise<never> => Promise.reject(new Error('SlowDown'));
+    await expect(imported(killed(), { saveCreateTokenLedger: fails })).rejects.toThrow('its state was not written');
+    const bucket = { physicalId: 'b', resourceType: 'AWS::S3::Bucket' } as ResourceState;
+    await imported(killed(), { loadCreateTokenLedger: fails }, { Fs: bucket });
+  });
+
+  it('a refactor: a rename onto the killed logical id', async () => {
+    const w = killed();
+    const state = { version: 8, stackName: 'S', region: 'us-east-1', outputs: {}, lastModified: 1 };
+    const saveState = vi.fn(async () => 'e1');
+    await applyStackRefactor({
+      plan: {
+        stackName: 'S',
+        region: 'us-east-1',
+        etag: 'e0',
+        renames: [{ from: 'Old', to: 'Fs', resourceType: FSX }],
+        template: { Resources: { Fs: { Type: FSX, Properties: {} } } },
+      } as never,
+      stateBackend: {
+        ...w.backend,
+        getState: async () => ({
+          state: { ...state, resources: { Old: { ...fsNew, properties: {}, attributes: {}, dependencies: [] } } },
+          etag: 'e0',
+        }),
+        loadRollbackJournal: async () => null,
+        rotateCreateTokenNonce: async () => undefined,
+        saveState,
+      } as never,
+      lockManager: { acquireLock: async () => true, releaseLock: async () => undefined },
+      recovery: {} as never,
+      contentionMessage: async () => '',
+    });
+    expect(saveState).toHaveBeenCalled();
+    expect(w.sent()['Fs']!.superseded).toBe(true);
+    w.resources['Fs'] = fsNew;
+    expect(await run('deploy', w, FSX)).toBe(false);
+  });
+});
+
 describe('an entry an older cdkd wrote, whose type something else names (#9145)', () => {
   const entry = { base: 'b', token: 'tok', firstSentAt: SENT_AT };
   const row = (type: string, deletionPolicy?: string) =>
@@ -772,12 +848,23 @@ describe('the warning of a deploy that leaves a resource (#9145)', () => {
     }
   });
 
+  it.each([
+    ['no record names', EFS, 'killed create'],
+    ['the record names with another type', OAI, 'killed replacement by another type'],
+  ] as const)('says that a destroy may do either for a logical id %s', async (_name, type, life) => {
+    expect(await lineOf(worldOf(type, life, 'the type', false))).toMatch(
+      /'cdkd destroy' may delete it, or keep this stack's record/
+    );
+    // The app declares it under a condition that is false.
+    const w = worldOf(type, life, 'the type', false);
+    expect(await run('destroy', w, type)).toBe(true);
+    expect(w.live).toEqual([]);
+  });
+
   it('does not say so of one no destroy deletes', async () => {
     for (const [type, life, knows] of [
-      [EFS, 'killed create', 'the type'],
       [FSX, 'killed create', 'the type'],
       [FSX, 'killed replacement', 'the type'],
-      [OAI, 'killed replacement by another type', 'the type'],
     ] as const) {
       expect(await lineOf(worldOf(type, life, knows, false))).not.toContain('may delete it');
     }

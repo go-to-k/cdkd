@@ -138,8 +138,9 @@ write:
   sent again.
 - `earlier`: the unsettled creates of the same logical id that were sent with
   other create-only properties. A changed create does not overwrite them.
-- `superseded`: another create of the logical id was sent after this one, so the
-  resource the record names may be that one's and never settles this entry.
+- `superseded`: another create of the logical id was sent after this one, or
+  `cdkd import` or `cdkd refactor` put a resource under it, so the resource the
+  record names may not be this create's and never settles this entry.
 - `holderUnknown` and `resentAt`: a successful deploy could not ask AWS about
   the entry. The next create under that token then accepts only a resource made
   after it is sent, not one as old as the entry.
@@ -219,10 +220,11 @@ The rules:
   exits 2, and the next `cdkd deploy` takes the resource back by its token
   ([#7710](https://github.com/go-to-k/cdkd/issues/7710)). This needs `elasticfilesystem:DescribeFileSystems`,
   `cloudfront:ListCloudFrontOriginAccessIdentities` /
-  `GetCloudFrontOriginAccessIdentityConfig` and `fsx:DescribeFileSystems` (for
-  an FSx entry, or one with no type) only when such an entry exists, and
-  `s3:ListBucketVersions` / `s3:GetObjectVersion` on the state bucket only when
-  a token holder is found (without them the record is kept). Residuals of that
+  `GetCloudFrontOriginAccessIdentityConfig` and `fsx:DescribeFileSystems` only when such an
+  entry exists. An entry with no type needs a type's permission only when the
+  record, the template or the journal names that type for its logical id, or when
+  they name no token type at all. `s3:ListBucketVersions` / `s3:GetObjectVersion`
+  on the state bucket are needed only when a token holder is found (without them the record is kept). Residuals of that
   history: on an unversioned bucket the earlier records are not there, so only
   the event history speaks, and `cdkd events prune` (`all` / `keep N`) empties
   it; a stack migrated from the legacy region-less key has no earlier versions

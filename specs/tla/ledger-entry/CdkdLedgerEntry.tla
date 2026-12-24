@@ -42,7 +42,8 @@
      system another stack made meanwhile, and the creation times themselves;
      a lookup that lags behind the create; DeletionPolicy Retain; an entry
      that names no type; `holderUnknown`, which only stops a later create
-     from taking an older resource. *)
+     from taking an older resource; an import or a refactor that puts a
+     resource under the logical id, which marks the entries superseded. *)
 EXTENDS Naturals
 
 CONSTANTS SettleBy, FindUndeclared, KeepEarlier, KeepRefused, ByNewest, MaxDeploys

@@ -339,6 +339,33 @@ export class CreateTokenLedger {
     });
   }
 
+  /** The record is about to name a resource under each logical id that no create of it made. */
+  supersede(logicalIds: readonly string[]): Promise<void> {
+    return this.serialized(async () => {
+      try {
+        const doc = await this.current();
+        if (doc === null) return;
+        const left = logicalIds.filter((id) =>
+          sentCreatesOf(doc.sent[id]).some((e) => isTokenCreate(e) && e.superseded !== true)
+        );
+        if (left.length === 0) return;
+        for (const id of left) {
+          setSentCreates(
+            doc.sent,
+            id,
+            sentCreatesOf(doc.sent[id]).map((e) =>
+              isTokenCreate(e) ? { ...e, superseded: true } : e
+            )
+          );
+        }
+        await this.persist(doc);
+      } catch (error) {
+        this.stale = true;
+        throw error;
+      }
+    });
+  }
+
   private drop(doc: CreateTokenLedgerDoc, refs: readonly SentCreateRef[]): boolean {
     let dropped = false;
     for (const ref of refs) {
@@ -687,6 +714,33 @@ export const LEDGER_TOKEN_RESOURCE_TYPES: ReadonlySet<string> = new Set([
   'AWS::FSx::FileSystem',
   'AWS::CloudFront::CloudFrontOriginAccessIdentity',
 ]);
+
+/**
+ * Must run BEFORE the save of a record that takes on resources without a create (an import, a
+ * refactor): else a killed create's entry is settled by a file system it did not make.
+ */
+export async function supersedeSentCreates(
+  backend: CreateTokenLedgerBackend,
+  stackName: string,
+  region: string,
+  logicalIds: readonly string[],
+  resources: Readonly<Record<string, { resourceType?: unknown }>>
+): Promise<void> {
+  const taken = logicalIds.filter(
+    (id) =>
+      Object.hasOwn(resources, id) &&
+      LEDGER_TOKEN_RESOURCE_TYPES.has(String(resources[id]?.resourceType))
+  );
+  if (taken.length === 0) return;
+  try {
+    await ledgerForStack(backend, stackName, region).supersede(taken);
+  } catch (error) {
+    throw new Error(
+      safeMsg`Could not read or write the create-token ledger of stack ${displayStackName(stackName)} (${displayIdent(region)}) (${describeAwsFailure(error).summary}), so its state was not written. Re-run once the ledger can be read and written.`,
+      { cause: error }
+    );
+  }
+}
 
 /** Every arm keeping a resource in AWS calls this, naming every id the kept resource may hold. */
 export async function noteRetainedResource(
