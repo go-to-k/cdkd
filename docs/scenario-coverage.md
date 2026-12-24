@@ -189,6 +189,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`cc-ec2-dedicated-host-destroy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-ec2-dedicated-host-destroy/)
 - [`cc-ec2-volume-iops`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-ec2-volume-iops/)
 - [`cc-elbv2-attributes`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-elbv2-attributes/)
+- [`cc-exclusive-filled-member`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-exclusive-filled-member/)
 - [`cc-failed-update-revert`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-failed-update-revert/)
 - [`cc-final-snapshot-handlers`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-final-snapshot-handlers/)
 - [`cc-glue-catalog-encryption`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-glue-catalog-encryption/)
