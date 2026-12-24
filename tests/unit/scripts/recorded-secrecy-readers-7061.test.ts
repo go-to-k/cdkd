@@ -922,6 +922,14 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/deploy-engine/update/compare-record.ts#compareWithRecord#holdsMaskLeaf(currentProps[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit keeps the unmoved value in memory for a rollback of this run; nothing is written or sent',
+  },
+  'src/deployment/nested-output-reads.ts#maskedOutputsOf#holdsMaskLeaf(attributes[name])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit only runs the nested stack again for a reader this deploy sends; a public literal costs that run',
+  },
   "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#valueMentionsDynamicReference(value)": {
     count: 1,
     why: "go-to-k/cdkd#8610: a hit EXCLUDES the key from the unapplied-write comparison (the capture names nothing, drift adds no change), so the key keeps its pre-#8610 treatment; it never unmasks or prints a value",

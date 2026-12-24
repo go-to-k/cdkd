@@ -581,6 +581,18 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: a hit keeps the old fingerprint, so the next deploy compares the key again",
   },
+  "src/deployment/rollback-executor/replay-props.ts#withHeldLeaves#isMaskLeaf(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit substitutes the value this run held for the same resource and property; without one the leaf stays and the replay refuses it",
+  },
+  "src/deployment/rollback-executor/replay-props.ts#withHeldLeaves#holdsMaskLeaf(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads a value held in memory, not a record; a hit leaves the leaf for the refusal",
+  },
+  "src/deployment/rollback-executor/replay-props.ts#withHeldLeaves#mentionsDynamicReference(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads a value held in memory, not a record; a hit leaves the leaf for the refusal",
+  },
   "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#holdsPublicText#carriesSecretMask(stored)": {
     count: 1,
     why: "go-to-k/cdkd#9160: reads the stored form this run just computed from the template source; a hit masks the reader",

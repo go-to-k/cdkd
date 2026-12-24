@@ -1625,12 +1625,12 @@ piece_assert() { # piece_assert <label> <description>
   for _ in $(seq 1 12); do
     desc="$(aws ssm describe-parameters --region "${REGION}" \
       --parameter-filters "Key=Name,Values=${PARENT_PIECE_PARAM}" \
-      --query 'Parameters[0].Description' --output text)"
+      --query 'Parameters[0].Description' --output text)" || return 1
     [ "${desc}" = "$2" ] && break
     sleep 5
   done
   assert_eq "$1: PieceReader's description" "${desc}" "$2"
-  state="$(aws s3 cp "s3://${STATE_BUCKET}/${PARENT_KEY}" - --region "${REGION}")"
+  state="$(aws s3 cp "s3://${STATE_BUCKET}/${PARENT_KEY}" - --region "${REGION}")" || return 1
   if grep -qF -e "${PIECE_HEAD_VALUE}" -e "${PIECE_TAIL_VALUE}" <<<"${state}"; then
     echo "FAIL: $1: the parent's state.json carries the resolved piece (issue #9160)" >&2
     exit 1
