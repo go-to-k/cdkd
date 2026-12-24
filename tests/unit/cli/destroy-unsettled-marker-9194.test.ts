@@ -82,13 +82,15 @@ function run(
   state: StackState,
   del: Del,
   failSave = false,
-  onDeleteState: () => void = () => undefined
+  onDeleteState: () => void = () => undefined,
+  gateSave: (body: StackState) => Promise<void> | undefined = () => undefined
 ) {
   const log: string[] = [];
   const saved: StackState[] = [];
   const saveState = vi.fn(async (_s: string, _r: string, body: StackState) => {
     if (failSave) throw new Error('SlowDown');
     const copy = structuredClone(body);
+    await gateSave(copy);
     saved.push(copy);
     log.push(`save:${copy.destroyUnsettled === undefined ? '-' : JSON.stringify(copy.destroyUnsettled.inFlight ?? 'all')}`);
     return '"e"';
@@ -371,4 +373,36 @@ describe('destroy records destroyUnsettled (go-to-k/cdkd#9194)', () => {
     expect(flushed.outputs).toEqual({});
     expect(removeStack).toHaveBeenCalled();
   });
+
+  it('a delete landing during a force-quit before any delete still ends with the outputs emptied', async () => {
+    let finishA!: () => void;
+    let releaseFlush!: () => void;
+    const flushHeld = new Promise<void>((resolve) => (releaseFlush = resolve));
+    // Hold the flush's loaded-record save (it names A in flight) until A's emptying save landed.
+    const r = run(
+      stackState({ A: rec({ dependencies: ['B'] }), B: rec() }, { outputs: { E: 'v' }, exportNames: ['E'] }),
+      (id) =>
+        id === 'A'
+          ? new Promise<undefined>((resolve) => (finishA = () => resolve(undefined)))
+          : new Promise(() => undefined),
+      false,
+      () => undefined,
+      (body) =>
+        body.destroyUnsettled?.inFlight?.includes('A') === true && Object.keys(body.outputs).length > 0
+          ? flushHeld
+          : undefined
+    );
+    await vi.waitFor(() => expect(finishA).toBeDefined());
+    signal();
+    signal();
+    finishA();
+    await vi.waitFor(() => expect(r.saved.some((s) => Object.keys(s.outputs).length === 0)).toBe(true));
+    releaseFlush();
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(130));
+    const last = r.saved.at(-1)!;
+    expect(last.outputs).toEqual({});
+    expect(Object.keys(last.resources)).toEqual(['B']);
+    expect(r.removeStack).toHaveBeenCalled();
+  });
+
 });

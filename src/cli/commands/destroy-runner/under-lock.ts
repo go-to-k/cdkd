@@ -331,7 +331,8 @@ export async function destroyStackUnderLock({
         if (nothingDeleted() && !outputsCleared) {
           forceQuitSave = ctx.stateBackend.saveState(stackName, regionForState, markedRecord());
           await forceQuitSave;
-          return undefined;
+          // A delete that landed meanwhile queued an emptying save this one may have overtaken.
+          if (nothingDeleted() && !outputsCleared) return undefined;
         }
         // The record's outputs go with the first delete, and the exports index with them.
         forceQuitSave = ctx.stateBackend.saveState(
@@ -340,6 +341,7 @@ export async function destroyStackUnderLock({
           buildDestroySnapshot()
         );
         await forceQuitSave;
+        outputsCleared = true;
         await (exportsDropped ??= ctx.exportIndexStore.removeStack(stackName, regionForState));
         return undefined;
       });
