@@ -388,6 +388,35 @@ assert_eq "Phase 4b drift exit code after --revert (clean)" "0" "${DRIFT_RC}"
 assert_pieces_masked "Phase 4b (after --revert)"
 assert_password_absent "Phase 4b (after --revert)"
 echo "    drift reported the literal, --revert restored it, drift is clean"
+# PointedParam is recorded as ***, so it is named as not compared and --revert leaves it alone: in
+# the record as written, and in one an older cdkd wrote (no list of masked positions).
+assert_pointed_not_compared() { # usage: assert_pointed_not_compared "<phase>"
+  local version json out rc=0
+  version="$(ssm_live "${POINTED_PARAM_NAME}" Version)"
+  assert_nonempty "$1 PointedParam live Version" "${version}"
+  json="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || rc=$?
+  assert_eq "$1 drift exit code" "0" "${rc}"
+  assert_eq "$1 PointedParam cause" "derivedSecret" \
+    "$(jq -r '[.[].notCompared[] | select(.logicalId == "PointedParam") | .cause] | join(" ")' <<<"${json}")"
+  out="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes 2>&1)" || {
+    printf '%s\n' "${out}" >&2; echo "FAIL: $1 drift --revert exited non-zero" >&2; exit 1; }
+  if grep -q "PointedParam.*: reverted" <<<"${out}"; then
+    printf '%s\n' "${out}" >&2
+    echo "FAIL: $1 drift --revert says it reverted PointedParam" >&2
+    exit 1
+  fi
+  assert_eq "$1 PointedParam live Version (--revert sent nothing)" "${version}" "$(ssm_live "${POINTED_PARAM_NAME}" Version)"
+}
+assert_pointed_not_compared "Phase 4b (issue #9210)"
+LISTED_STATE="$(state_json)"
+assert_eq "Phase 4b PointedParam names its masked position" '[["Value"]]' \
+  "$(jq -c '.resources.PointedParam.derivedSecretLeaves' <<<"${LISTED_STATE}")"
+jq 'del(.resources.PointedParam.derivedSecretLeaves)' <<<"${LISTED_STATE}" \
+  | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
+assert_eq "Phase 4b the list is removed" "null" "$(state_json | jq -c '.resources.PointedParam.derivedSecretLeaves')"
+assert_pointed_not_compared "Phase 4b (issue #9210, older record)"
+printf '%s\n' "${LISTED_STATE}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
+echo "    the masked parameter was named as not compared, and --revert sent nothing for it"
 
 echo "==> Phase 4c: a re-spelled observed baseline is reported and refreshed as the literal"
 seed_observed_mangled

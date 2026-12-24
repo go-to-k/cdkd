@@ -200,9 +200,10 @@ nothing you run can clear them.
   `***` until the template sets the property again. CloudFormation does not
   compare a property the template does not set either.
 - **`derivedSecret`**: state holds `***` for a value an intrinsic derived from
-  a secret (an `Fn::Split` piece, an `Fn::Base64` encoding) or imported from
-  another stack's secret output, which no
-  `{{resolve:...}}` string can stand for. See
+  a secret (an `Fn::Split` piece, an `Fn::Base64` encoding, a join of several)
+  or imported from another stack's secret output, which cdkd could not store as
+  `{{resolve:...}}` text. A mask an older cdkd wrote without naming its source
+  is listed here too. See
   [Redacted (`NoEcho`) baselines](cli-drift-secrets.md#redacted-noecho-baselines).
 
 In every case every other property of the resource is compared.

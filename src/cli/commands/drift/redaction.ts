@@ -41,7 +41,10 @@ import {
   maskAtCoordinates,
 } from '../../../deployment/secret-redaction.js';
 import type { ResourceState } from '../../../types/state.js';
-import { derivedSecretLeavesOf } from '../../../deployment/secret-redaction/derived-secret-leaves.js';
+import {
+  derivedSecretLeavesOf,
+  unlistedMaskedLeavesOf,
+} from '../../../deployment/secret-redaction/derived-secret-leaves.js';
 import type { SecretPathSet } from './secret-resolution.js';
 
 export { recordedLiteralsAt, restoreRecordedLiterals };
@@ -143,13 +146,47 @@ export function partitionDerivedSecretChanges(
   baseline: Record<string, unknown>
 ): { kept: PropertyDrift[]; derivedSecretPaths: string[] } {
   const properties = record.properties ?? {};
-  const marked = withReadBackSpelling(record, derivedSecretCoordinatesOf(record));
-  const { kept, paths } = partitionMarkedMaskChanges(changes, marked, properties, baseline);
-  return { kept, derivedSecretPaths: paths };
+  const listed = withReadBackSpelling(record, derivedSecretLeavesOf(record) ?? []);
+  const first = partitionMarkedMaskChanges(changes, listed, properties, baseline);
+  const unlisted = unlistedMaskedLeavesOf(record);
+  if (unlisted.length === 0) return { kept: first.kept, derivedSecretPaths: first.paths };
+  const uncertified = first.kept.filter((c) => masksAReference(properties, baseline, c.path));
+  const second = partitionMarkedMaskChanges(
+    first.kept.filter((change) => !uncertified.includes(change)),
+    [...listed, ...unlisted],
+    properties,
+    baseline
+  );
+  return {
+    kept: first.kept.filter((c) => uncertified.includes(c) || second.kept.includes(c)),
+    derivedSecretPaths: [...first.paths, ...second.paths],
+  };
 }
 
+/** Whether the baseline is masked where `properties` hold a readable reference at or below `path`. */
+function masksAReference(
+  properties: Record<string, unknown>,
+  baseline: Record<string, unknown>,
+  path: string
+): boolean {
+  if (pathCrossesDottedKey(properties, path) || pathCrossesDottedKey(baseline, path)) return false;
+  const coordinate = path.split('.');
+  const recorded = valueAtCoordinate(properties, coordinate);
+  return (
+    recorded !== undefined &&
+    maskedLeafCoordinatesOf(valueAtCoordinate(baseline, coordinate)).some((leaf) => {
+      const at = leaf.length === 0 ? recorded : valueAtCoordinate(recorded, leaf);
+      return typeof at === 'string' && valueMentionsDynamicReference(at);
+    })
+  );
+}
+
+/** An older cdkd masked positions without listing them, so an unlisted mask counts as listed. */
 function derivedSecretCoordinatesOf(record: ResourceState): (string | number)[][] {
-  return (derivedSecretLeavesOf(record) ?? []).map((coordinate) => [...coordinate]);
+  return [
+    ...(derivedSecretLeavesOf(record) ?? []).map((coordinate) => [...coordinate]),
+    ...unlistedMaskedLeavesOf(record),
+  ];
 }
 
 export function derivedSecretPathsClause(record: ResourceState | undefined): string {
@@ -258,7 +295,8 @@ export function partitionUncertifiedBaselineChanges(
   for (const change of changes) {
     if (
       holdsMaskLeaf(change.stateValue) &&
-      isUncertifiedBaselineMaskPosition(properties, change.path) &&
+      (isUncertifiedBaselineMaskPosition(properties, change.path) ||
+        masksAReference(properties, baseline, change.path)) &&
       // A readback-only key containing a dot is invisible to `properties`, so check the baseline
       // for dotted keys too.
       !pathCrossesDottedKey(baseline, change.path) &&

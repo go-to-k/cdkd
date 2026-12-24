@@ -2938,10 +2938,17 @@ describe('cdkd drift — a REDACTED (NoEcho custom-resource) baseline (issue #22
     };
   }
 
-  it('MASKS a live plaintext whose baseline mask sits under an ARRAY', async () => {
+  it('MASKS a live plaintext whose baseline mask sits under an ARRAY, beside a real edit', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     mockGetState.mockResolvedValueOnce(makeState({ Task: nestedMaskedResource() }));
-    mockRegistryGetProvider.mockReturnValue({ readCurrentState: async () => nestedLiveState() });
+    mockRegistryGetProvider.mockReturnValue({ 
+      readCurrentState: async () => ({
+        ...nestedLiveState(),
+        ContainerDefinitions: [
+          { Name: 'app-edited', Environment: [{ Name: 'TOKEN', Value: LIVE }] },
+        ],
+      }),
+    });
 
     const { output } = await runDrift(['TestStack', '--json']);
 
@@ -3000,7 +3007,16 @@ describe('cdkd drift — a REDACTED (NoEcho custom-resource) baseline (issue #22
 
   it('names the REASON when --accept refuses a masked baseline', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
-    mockGetState.mockResolvedValueOnce(makeState({ Param: maskedResource() }));
+    mockGetState.mockResolvedValueOnce(
+      // Masked in the snapshot only: a mask in `properties` too is not compared at all.
+      makeState({
+        Param: {
+          ...maskedResource(),
+          properties: { ...maskedResource().properties, Value: 'recorded' },
+          observedProperties: maskedResource().properties,
+        },
+      })
+    );
     mockRegistryGetProvider.mockReturnValue({
       readCurrentState: async () => ({
         Name: '/app/token',
@@ -3108,8 +3124,8 @@ describe('cdkd drift --revert — the token pass must not manufacture the mask p
         Param: {
           physicalId: 'p-1',
           resourceType: 'AWS::SSM::Parameter',
-          properties: { Name: '/app/token', Value: SECRET_MASK },
-          observedProperties: { Name: '/app/token', Value: SECRET_MASK },
+          properties: { Name: '/app/token', Value: SECRET_MASK, Description: 'd' },
+          observedProperties: { Name: '/app/token', Value: SECRET_MASK, Description: 'd' },
         },
       })
     );
@@ -3117,6 +3133,7 @@ describe('cdkd drift --revert — the token pass must not manufacture the mask p
       readCurrentState: async () => ({
         Name: '/app/token',
         Value: 'live-noecho-value-2897',
+        Description: 'edited',
         Blob: blob,
       }),
       update,

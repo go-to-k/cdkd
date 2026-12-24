@@ -218,8 +218,8 @@ describe('a secret imported from another stack', () => {
         { kept: [other], derivedSecretPaths: ['Value'] }
       );
     }
-    const literal = { ...record, derivedSecretLeaves: undefined };
-    expect(partitionDerivedSecretChanges([change], literal, properties).kept).toEqual([change]);
+    const older = { ...record, derivedSecretLeaves: undefined };
+    expect(partitionDerivedSecretChanges([change, other], older, properties).kept).toEqual([other]);
   });
 });
 

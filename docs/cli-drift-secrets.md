@@ -106,7 +106,7 @@ How drift reports it depends on where the mask came from:
 | Source of the mask | Effect on drift |
 | --- | --- |
 | A `NoEcho` custom-resource response value used in a property | Listed as `noEchoParameter` |
-| A value an intrinsic derives from a secret: an `Fn::Split` piece, a `Fn::Join` / `Fn::Sub` over one, the `Fn::Base64` encoding of a secret such as a `UserData` script, a secret imported from another stack's output | Listed as `derivedSecret` where the record names the position (`derivedSecretLeaves`), else drifted on every run |
+| A value an intrinsic derives from a secret: an `Fn::Split` piece, a `Fn::Join` / `Fn::Sub` over one, the `Fn::Base64` encoding of a secret such as a `UserData` script, a secret imported from another stack's output, a parameter or mapping entry that holds a reference followed by a second reference | Listed as `derivedSecret` |
 | A `NoEcho` template parameter | Listed as `noEchoParameter` |
 | A secret AWS returns in a property the template does not set, including one the template removed and AWS kept | Listed as `maskedEcho` |
 
@@ -122,43 +122,28 @@ refresh-observed`; until then the list is named as not compared.
 An EC2 instance's own `UserData` holding the mask is the exception to the
 second row: drift does not read it back and does not compare it.
 
-### A mask that is reported as drift on every run
+### What happens at a masked property
 
-This applies to the second row in a record whose position is not recorded as
-derived (one an older cdkd wrote, until a `cdkd deploy` saves it again). It also applies to a
-custom-resource value in a record that an older cdkd wrote, until a `cdkd
-deploy` that changes something in the stack saves the record again. State holds the mask and AWS
-holds the real value, so the two never match. The report prints `***` on both
-sides:
+`cdkd drift` cannot say whether the live value is the right one, so it names
+the property as not compared and goes on. This does not change the exit code.
+Every other property of the resource is compared.
 
-```text
-  ~ Handler (AWS::Lambda::Function)
-    - Environment.Variables.TOKEN: ***
-    + Environment.Variables.TOKEN: ***
-```
+A record an older cdkd wrote does not say where its masks came from. Such a
+mask is listed as `derivedSecret`, whatever its source. No deploy is needed
+for that.
 
-A run without `--accept` or `--revert` exits `1` every time, and no deploy
-clears it. cdkd reports the property because the live value is readable and
-cdkd cannot say whether it is the right one.
+- `--accept` leaves the masked property as it is.
+- `--revert` does nothing for it, also when someone edited the live value: the
+  recorded one is not known. To restore the value, change the property's
+  expression in the template and deploy.
+- When `--revert` updates the resource for another property, it sends the value
+  AWS has at the masked one.
 
-The two flags treat the masked property like this:
-
-- `--accept` declines it.
-- `--revert` keeps the value AWS has there.
-- `--revert` refuses the whole resource, and exits `2`, in two cases: AWS
-  reports nothing at the property, or the mask sits in a list whose elements
-  cdkd cannot match to the recorded ones.
-
-For a custom-resource value, deploy a change to the stack once: the save
-names the position, and the property is then listed as not compared. For a
-derived secret, deploy a change to the resource once: the save records the
-position (`derivedSecretLeaves`), and the property is then listed as
-`derivedSecret`.
-
-When `--revert` refused because AWS reports nothing at the property, the
-custom resource has to supply the value again. Change a property of the custom
-resource and redeploy, so that its handler runs. A nonce property is the usual
-way.
+When AWS reports nothing at a masked property, that is still drift: the run
+exits `1`, `--accept` declines the property, and `--revert` refuses the whole
+resource and exits `2`. The custom resource or the template has to supply the
+value again. For a custom resource, change one of its properties and redeploy,
+so that its handler runs. A nonce property is the usual way.
 
 A property whose real value is the string `***` is treated the same way; see
 [Secrets in state](state-management-secrets.md#custom-resource-responses-marked-noecho). How
@@ -167,14 +152,14 @@ cdkd matches list elements, and the remaining refusal cases, are in
 
 ### A mask from a `NoEcho` template parameter or custom-resource value
 
-The first and third rows behave differently. State records where the mask
+State records where such a mask
 sits, also when the value is part of a longer string such as a connection
 URL. The resource is listed as not compared, with the cause `noEchoParameter`
 and the path of the property. Every other property of the resource is
-compared, and the exit code is not affected. One case is not recorded: a list
-whose elements cdkd cannot pair with the template's (an element dropped by
-`AWS::NoValue`) and that is only partly masked. That property is reported as
-drift on every run, as in the previous section.
+compared, and the exit code is not affected. One case is not recorded as
+`NoEcho`: a list whose elements cdkd cannot pair with the template's (an
+element dropped by `AWS::NoValue`) and that is only partly masked. Its masked
+positions are listed as `derivedSecret`.
 
 ## A masked position cdkd could not certify
 

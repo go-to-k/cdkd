@@ -72,6 +72,10 @@ export function secretSplitHarness(): Harness {
       h.sent.push(`delete ${id}`);
     },
     getAttribute: async () => undefined,
+    readCurrentState: async (physicalId: string, id: string) => {
+      void physicalId;
+      return structuredClone(live.get(id));
+    },
   };
   class RecordingDiff extends DiffCalculator {
     override async calculateDiff(

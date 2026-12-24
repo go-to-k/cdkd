@@ -329,7 +329,7 @@ describe('cdkd drift detection masks a name derived from a secret (go-to-k/cdkd#
 
   it('--accept masks the path in its refusal warning', async () => {
     const { lines } = await detect('***', {
-      keyExtra: { recorded: { Meta: { [USER_ID]: '***' } }, live: { Meta: { [USER_ID]: 'b' } } },
+      keyExtra: { recorded: { Meta: { [USER_ID]: '***' } }, live: { Meta: {} } },
       args: ['--accept', '--yes'],
     });
     const refused = lines.filter((l) => l.includes('not accepting'));
