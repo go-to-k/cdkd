@@ -104,6 +104,8 @@ const ORDER_SIGNIFICANT_ID_ARRAY_PATHS: Readonly<Record<string, readonly string[
   'AWS::Lightsail::Container': ['ContainerServiceDeployment.Containers.Command[]'],
   'AWS::SageMaker::ProcessingJob': ['AppSpecification.ContainerArguments[]'],
   'AWS::SSMContacts::Plan': ['Stages[]'],
+  // AWS returns the definition text as it was sent.
+  'AWS::StepFunctions::StateMachine': ['Definition'],
   'AWS::EMR::Cluster': [
     'Steps.HadoopJarStep.Args',
     'BootstrapActions.ScriptBootstrapAction.Args',

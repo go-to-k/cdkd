@@ -360,13 +360,26 @@ describe('cdkd drift beside a secret-derived value in a list element (#9077)', (
     expect(text).not.toContain('could not pair');
   });
 
-  it('a state machine that also holds a plain reference stays incomplete', async () => {
+  it('a state machine reports ARNs of its definition in another order', async () => {
+    const arn = (name: string): string => `arn:aws:sns:us-east-1:123456789012:${name}`;
     const record = {
       resourceType: MACHINE,
-      properties: {
-        DefinitionString: `{"a":"${SECRET_EXPR}"}`,
-        DefinitionSubstitutions: { h: M },
-      },
+      properties: { DefinitionString: M },
+      observedProperties: { Definition: { Result: [M, arn('b')] } },
+      noEchoLeaves: [['DefinitionString']],
+    } as never;
+    expect((await drift(record, { Definition: { Result: [arn('z'), arn('b')] } })).code).toBe(0);
+    exitSpy.mockClear();
+    expect((await drift(record, { Definition: { Result: [arn('b'), arn('z')] } })).code).toBe(1);
+  });
+
+  it.each<[string, Bag]>([
+    ['DefinitionString', { DefinitionString: `{"a":"${SECRET_EXPR}"}` }],
+    ['Definition', { Definition: { a: SECRET_EXPR } }],
+  ])('a state machine that also holds a plain reference in %s stays incomplete', async (_l, own) => {
+    const record = {
+      resourceType: MACHINE,
+      properties: { ...own, DefinitionSubstitutions: { h: M } },
       observedProperties: { Definition: { a: M, b: M } },
       derivedSecretLeaves: [['DefinitionSubstitutions', 'h']],
     } as never;

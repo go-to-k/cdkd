@@ -64,7 +64,7 @@ function withReadBackSpelling(
     record.resourceType === 'AWS::StepFunctions::StateMachine' &&
     marked.some(([key]) => sent.includes(String(key))) &&
     // A mask may then stand for a reference cdkd failed to position, which is another cause.
-    !sent.some((key) => valueMentionsDynamicReference(record.properties?.[key]));
+    ![...sent, 'Definition'].some((key) => valueMentionsDynamicReference(record.properties?.[key]));
   return respelled ? [...marked, ['Definition']] : [...marked];
 }
 
