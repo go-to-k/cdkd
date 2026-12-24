@@ -52,7 +52,10 @@ import {
 import { writerLabel } from '../../../deployment/cross-stack-writers.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { hasOwnKey, ownValue, nullPrototypeRecord } from '../../../utils/own-keys.js';
-import { undeclaredArchiveRulesComparedKeys } from '../../../provisioning/undeclared-archive-rules.js';
+import {
+  unattributableArchiveRulesKeys,
+  undeclaredArchiveRulesComparedKeys,
+} from '../../../provisioning/undeclared-archive-rules.js';
 import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import {
   PATTERN_B_NAME_PROPERTIES,
@@ -137,6 +140,12 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     ? [
         ...undeclaredEmptyObservedKeys(observedBaseline!, resource.properties ?? {}, comparedEmpty),
         ...undeclaredWrittenDriftKeys(resource).filter((key) => !comparedEmpty.includes(key)),
+        ...unattributableArchiveRulesKeys(
+          resource.resourceType,
+          resource.physicalId,
+          resource.properties,
+          readContext
+        ),
       ].filter((key) => !grantKeys.includes(key))
     : [];
   const normalized = await canonicalizePrincipalUniqueIds(

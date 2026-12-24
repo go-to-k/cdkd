@@ -1,3 +1,4 @@
+import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import { withAwsReadRecordedKeys } from '../../../state/unsettled-properties.js';
@@ -164,7 +165,7 @@ export async function captureObservedForImportedResources(
               : withoutRedactedSiblingMembers(
                   resource.resourceType,
                   resource.physicalId,
-                  readback,
+                  withoutSiblingBusStatements(resource, readback, captureContext),
                   resource.properties,
                   captureContext.siblings,
                   { previous: resource.observedProperties, context: captureContext }

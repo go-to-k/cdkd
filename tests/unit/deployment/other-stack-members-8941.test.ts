@@ -141,8 +141,8 @@ describe.each(Object.entries(PATHS))('%s', (label, run) => {
   // A rollback keeps a declared list, and a grant, it left alone as the snapshot has it.
   const looksUp = (pair: string): boolean => {
     const [, type, key] = pair.split('|') as [string, string, string];
-    // Drift compares no `Policy` of an event bus that declares none.
-    const grant = keptUndeclaredKeys(type, {}).includes(key) && type !== 'AWS::Events::EventBus';
+    // A snapshot takes no added archive rule.
+    const grant = keptUndeclaredKeys(type, {}).includes(key) || key === 'ArchiveRules';
     const kept = CASES[pair]!.parentProperties !== undefined || grant;
     return label !== 'a rollback' || !kept;
   };
@@ -175,7 +175,7 @@ describe.each(Object.entries(PATHS))('%s', (label, run) => {
       expect(JSON.stringify(await run(s, s.clean))).not.toContain(s.secret);
     }
     // Drift does not compare a member the hidden record may own by its name, so the rollback asks.
-    const mayOwn = /AutoScalingGroup|EMR|ArchiveRules/.test(pair);
+    const mayOwn = /AutoScalingGroup|EMR|ArchiveRules|EventBus/.test(pair);
     expect(listStacks).toHaveBeenCalledTimes(looksUp(pair) || mayOwn ? 2 : 0);
   });
 

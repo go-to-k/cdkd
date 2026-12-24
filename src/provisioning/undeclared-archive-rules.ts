@@ -29,6 +29,19 @@ export function undeclaredArchiveRulesComparedKeys(
   return attributable ? [ARCHIVE_RULES_KEY] : [];
 }
 
+/** Not compared, whatever the snapshot holds: a rule there may be another resource's. */
+export function unattributableArchiveRulesKeys(
+  ...args: Parameters<typeof undeclaredArchiveRulesComparedKeys>
+): readonly string[] {
+  const [resourceType, , properties, context] = args;
+  return resourceType === ANALYZER_TYPE &&
+    context?.siblings !== undefined &&
+    !hasOwnKey(properties ?? {}, ARCHIVE_RULES_KEY) &&
+    undeclaredArchiveRulesComparedKeys(...args).length === 0
+    ? [ARCHIVE_RULES_KEY]
+    : [];
+}
+
 const rulesAt = (bag: Bag): unknown[] | undefined => {
   const rules = hasOwnKey(bag, ARCHIVE_RULES_KEY) ? bag[ARCHIVE_RULES_KEY] : [];
   return Array.isArray(rules) ? rules : undefined;

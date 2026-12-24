@@ -1,5 +1,6 @@
 import {
   BUS_POLICY_KEY,
+  addsUnrecordedDeny,
   onlyAddsRemovableStatements,
 } from '../../../provisioning/event-bus-statements.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -320,14 +321,15 @@ export function busStatementRevertRefusal(
     ({ path, stateValue, awsValue }) =>
       path.split('.', 1)[0] === BUS_POLICY_KEY &&
       (record?.provisionedBy === 'cc-api' ||
+        addsUnrecordedDeny(policyOf(path, stateValue), policyOf(path, awsValue)) ||
         !onlyAddsRemovableStatements(policyOf(path, stateValue), policyOf(path, awsValue)))
   );
   if (!unsafe) return undefined;
   return (
     'cdkd can only take off an added statement by its own Sid, and not on a bus managed through ' +
     'Cloud Control: writing the whole policy could undo what another writer puts there. A ' +
-    'statement here has no Sid, or differs from the one recorded under the same Sid, or the bus ' +
-    'is managed that way. ' +
+    'statement here has no Sid, or differs from the one recorded under the same Sid, or is ' +
+    'a Deny on a bus with no recorded statement, or the bus is managed that way. ' +
     'Correct it with `aws events put-permission` or `remove-permission`, or use --accept to keep it.'
   );
 }

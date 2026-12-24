@@ -12,6 +12,14 @@ import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-cha
 import { pruneMembersSiblingsStoppedWriting } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { withoutOutsideMembers } from '../../../src/deployment/outside-members.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
+import {
+  busStatementsStoppedWriting,
+  withoutSiblingBusStatements,
+} from '../../../src/provisioning/event-bus-statements.js';
+import {
+  withheldAcceptRefusal,
+  withholdUnexplained,
+} from '../../../src/cli/commands/drift/withheld-members.js';
 import { siblingOwnedRevertDesired } from '../../../src/provisioning/sibling-owned-members.js';
 import { EventBridgeBusProvider } from '../../../src/provisioning/providers/eventbridge-bus-provider.js';
 import {
@@ -181,6 +189,25 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
     expect(refusal('sdk')).toBeUndefined();
   });
 
+  it('a Deny is taken off only beside a recorded statement', async () => {
+    const deny = statement('deny', { Effect: 'Deny' });
+    const refusal = async (recorded: Bag | undefined): Promise<string | undefined> => {
+      const live = policy(...((recorded?.['Statement'] as Bag[]) ?? []), deny);
+      const changes = await compare(live, {}, recorded);
+      expect(changes).not.toEqual([]);
+      const desired = siblingOwnedRevertDesired(
+        TYPE, BUS, { ...bag(live), Policy: recorded ?? { Statement: [] } }, bag(live), { Name: BUS }, { siblings: {} }
+      );
+      expect(JSON.stringify(desired).includes('Deny')).toBe(recorded === undefined);
+      return busStatementRevertRefusal(
+        { resourceType: TYPE, logicalId: 'Bus', changes },
+        { state: { resources: { Bus: record(bag(recorded)) } } } as never
+      );
+    };
+    expect(await refusal(undefined)).toContain('a Deny on a bus');
+    expect(await refusal(policy(HAND))).toBeUndefined();
+  });
+
   it('never grants access again once a separate resource is gone', async () => {
     const reused = policy({ ...OWN, Principal: { AWS: 'arn:aws:iam::123456789012:role/other' } });
     // Recorded by an earlier cdkd, while the resource was there.
@@ -232,6 +259,61 @@ describe('a statement added to an event bus that sets no policy (#9082)', () => 
     const only = record(bag(policy(OWN)));
     expect(after({ Bus: only }, { Bus: only, P })).toBeUndefined();
     expect(only.observedProperties!['Policy']).toEqual(policy(OWN));
+  });
+
+  it('an unreadable writer keeps the snapshot only where it may write the statement', () => {
+    const bus = record(bag(policy(OWN, HAND)));
+    const P = { ...ownWriter.P, dependencies: [] } as never as ResourceState;
+    const kept = (properties: Bag): unknown => {
+      const next = { Bus: bus, Q: { ...P, properties } as ResourceState };
+      pruneMembersSiblingsStoppedWriting({ Bus: bus, P }, next);
+      return next.Bus.observedProperties!['Policy'];
+    };
+    expect(kept({ EventBusName: 'other', StatementId: '***' })).toEqual(policy(HAND));
+    expect(kept({ EventBusName: '***', StatementId: 'else' })).toEqual(policy(HAND));
+    const stops = (properties: Bag): number =>
+      busStatementsStoppedWriting(
+        { Bus: bus, P }, { Bus: bus, Q: { ...P, properties } as ResourceState }, () => false, undefined
+      ).size;
+    expect(stops({ EventBusName: '***', StatementId: 'own' })).toBe(0);
+    expect(stops({ EventBusName: BUS, StatementId: '***' })).toBe(0);
+  });
+
+  it('a refresh or an import records no statement of another resource', () => {
+    const bus = { resourceType: TYPE, physicalId: BUS, properties: { Name: BUS } };
+    const stored = (live: unknown, siblings: Siblings, extra: Bag = {}): unknown =>
+      withoutSiblingBusStatements({ ...bus, ...extra }, bag(live), { siblings })['Policy'];
+    expect(stored(policy(OWN, HAND), ownWriter)).toEqual(policy(HAND));
+    expect(stored(policy(OWN), ownWriter)).toBeUndefined();
+    expect(stored(policy(OWN, HAND), {})).toEqual(policy(OWN, HAND));
+    const declares = { properties: { Name: BUS, Policy: policy(OWN) } };
+    expect(stored(policy(OWN, HAND), ownWriter, declares)).toEqual(policy(OWN, HAND));
+  });
+
+  it.each([
+    ['a known writer', ownWriter],
+    ['no known writer', {}],
+  ])('hides a statement that may be of an unreadable stack, beside %s', async (_, siblings) => {
+    const live = policy(OWN, statement('theirs', { Principal: { AWS: 'secret-principal' } }));
+    const changes = await compare(live, siblings);
+    const bags = { baseline: bag(undefined), aws: bag(live) };
+    const run = (stacks: string[]) =>
+      withholdUnexplained(record(bag(undefined)), bags, changes, { siblings }, stacks);
+    expect(JSON.stringify(run([]).changes)).toContain('secret-principal');
+    const { changes: shown, withheld } = run(['Other']);
+    expect(shown).toHaveLength(changes.length);
+    expect(JSON.stringify(shown)).not.toContain('secret-principal');
+    for (const change of shown) expect(withheldAcceptRefusal(change, withheld)).toContain('Other');
+  });
+
+  it('hides nothing where every statement has a known writer or was recorded', async () => {
+    const live = { ...bag(policy(OWN)), Description: 'new' };
+    const changes = [{ path: 'Description', stateValue: 'old', awsValue: 'new' }];
+    const { changes: shown, withheld } = withholdUnexplained(
+      record(bag(undefined)), { baseline: bag(undefined), aws: live }, changes, { siblings: ownWriter }, ['Other']
+    );
+    expect(shown).toEqual(changes);
+    expect(withheld).toBeUndefined();
   });
 
   it('a revert of another setting leaves the policy as AWS holds it', () => {

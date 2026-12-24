@@ -96,6 +96,13 @@ describe('an archive rule added to an analyzer that lists none (#9082)', () => {
     expect(stored(live, siblings, recorded)).toEqual(live);
   });
 
+  it('compares nothing while the name of a separate rule is unresolved, whatever is recorded', async () => {
+    const unresolved = writer({ AnalyzerName: 'an', RuleName: { Ref: 'X' } });
+    expect(await drifted([HAND, OWN], unresolved, [HAND])).toEqual([]);
+    const elsewhere = writer({ AnalyzerName: 'x', RuleName: { Ref: 'X' } });
+    expect(await drifted([HAND, OWN], elsewhere, [HAND])).toEqual(['ArchiveRules']);
+  });
+
   it('an accepted rule that was edited is drift, and a deploy does not adopt the edit', async () => {
     expect(await drifted([named('hand', 'false')], {}, [HAND])).toEqual(['ArchiveRules']);
     expect(stored([named('hand', 'false')], {}, [HAND])).toEqual([HAND]);

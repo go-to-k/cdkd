@@ -369,14 +369,15 @@ any stack in the same state bucket and region writes is compared on that
 resource, not on the bus. Any other statement, such as one added with
 `aws events put-permission`, is drift on the bus, and `--revert` removes it by
 its `Sid`. `--revert` refuses a statement that has no `Sid`, or that differs from
-the one recorded under the same `Sid`, and any on a bus cdkd manages through
-Cloud Control: writing the whole policy could undo what
+the one recorded under the same `Sid`, any on a bus cdkd manages through
+Cloud Control, and a `Deny` on a bus with no recorded statement: writing the whole policy could undo what
 another writer puts there. A statement that a removed resource left behind
-through `DeletionPolicy: Retain` counts as added; keep it with `--accept`.
+through `DeletionPolicy: Retain` counts as added, and is shown as AWS holds it; keep it with `--accept`.
 A statement in the bus's snapshot that AWS no longer holds is not reported.
 The policy is not compared while an `AWS::Events::EventBusPolicy` of the bus
 holds a secret reference or a redacted value, or when the bus has no
-snapshot.
+snapshot. Once such a resource is gone or holds a plain value, a statement you
+accepted before can be reported again.
 
 An `AWS::AccessAnalyzer::Analyzer` whose template lists no `ArchiveRules` is
 compared by rule name in the same way: a rule no `AWS::AccessAnalyzer::ArchiveRule`

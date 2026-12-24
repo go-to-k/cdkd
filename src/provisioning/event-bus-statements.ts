@@ -115,6 +115,14 @@ export function comparedBusPolicy(
   };
 }
 
+function withoutStatements(bag: Bag, sids: ReadonlySet<string>): Bag {
+  const statements = busStatementsOf(bag[BUS_POLICY_KEY]);
+  const kept = statements?.filter((statement) => !isOwned(sids, statement));
+  if (kept === undefined || kept.length === statements!.length) return bag;
+  if (kept.length === 0) return without(bag, BUS_POLICY_KEY);
+  return { ...bag, [BUS_POLICY_KEY]: { ...(bag[BUS_POLICY_KEY] as Bag), Statement: kept } };
+}
+
 const holds = (statements: readonly unknown[], statement: unknown): boolean =>
   statements.some((other) => contentOf(other) === contentOf(statement));
 
@@ -135,6 +143,19 @@ export function onlyAddsRemovableStatements(recorded: unknown, live: unknown): b
       (sid !== undefined && sids.filter((other) => other === sid).length === 1)
     );
   });
+}
+
+/**
+ * A state write beside a resource with a redacted statement drops the recorded policy whole, so an
+ * empty record may have held an accepted Deny. Taking that off would open access.
+ */
+export function addsUnrecordedDeny(recorded: unknown, live: unknown): boolean {
+  return (
+    busStatementsOf(recorded)?.length === 0 &&
+    (busStatementsOf(live) ?? []).some(
+      (statement) => !isBag(statement) || statement['Effect'] !== 'Allow'
+    )
+  );
 }
 
 /** What a revert sends: AWS's policy, less the statements it can take off by id. */
@@ -159,6 +180,7 @@ export function busPolicyRevertDesired(
       : live.filter(
           (statement) =>
             isOwned(sids, statement) ||
+            addsUnrecordedDeny({ Statement: recorded }, { Statement: [statement] }) ||
             !onlyAddsRemovableStatements({ Statement: recorded }, { Statement: [statement] }) ||
             holds(recorded, statement)
         );
@@ -169,6 +191,19 @@ export function busPolicyRevertDesired(
         ? aws[BUS_POLICY_KEY]
         : { ...(aws[BUS_POLICY_KEY] as Bag), Statement: kept },
   };
+}
+
+/**
+ * `read` as a snapshot stores it: without the statements other resources write. Each is compared
+ * on its resource, and must not count as expected once that is gone.
+ */
+export function withoutSiblingBusStatements(
+  bus: Bus,
+  read: Bag,
+  context: ReadCurrentStateContext | undefined
+): Bag {
+  const sids = siblingSids(bus, context);
+  return sids === undefined ? read : withoutStatements(read, sids);
 }
 
 /**
@@ -217,16 +252,14 @@ export function removedStatementIds(previous: unknown, desired: unknown): string
 
 type Records = Readonly<Record<string, WriterRecord>>;
 
-/** The bus and the statement id a resource writes, `undefined` where they cannot be read. */
-function writtenSid(record: WriterRecord): { bus: string; sid: string } | undefined {
+/** The bus and the statement id a resource writes, each left out where it cannot be read. */
+function writtenSid(record: WriterRecord): { bus?: string; sid?: string } {
   const bus = record.properties?.['EventBusName'] ?? 'default';
   const sid = record.properties?.['StatementId'];
-  return typeof bus !== 'string' ||
-    typeof sid !== 'string' ||
-    isRedactedRecordedValue(bus) ||
-    isRedactedRecordedValue(sid)
-    ? undefined
-    : { bus: busNameOf(bus), sid };
+  return {
+    ...(typeof bus === 'string' && !isRedactedRecordedValue(bus) && { bus: busNameOf(bus) }),
+    ...(typeof sid === 'string' && !isRedactedRecordedValue(sid) && { sid }),
+  };
 }
 
 /** By bus, the ids of the statements whose resource this deploy removed. */
@@ -237,17 +270,20 @@ export function busStatementsStoppedWriting(
   templatePolicies: TemplatePolicies | undefined
 ): Map<string, ReadonlySet<string>> {
   const out = new Map<string, ReadonlySet<string>>();
-  const writers = Object.values(next).filter((record) => record.resourceType === STATEMENT_TYPE);
-  const still = writers.map(writtenSid);
-  if (still.includes(undefined)) return out;
+  const still = Object.values(next)
+    .filter((record) => record.resourceType === STATEMENT_TYPE)
+    .map(writtenSid);
   const stopped = Object.entries(previous).flatMap(([logicalId, record]) => {
     if (record.resourceType !== STATEMENT_TYPE) return [];
     const was = writtenSid(record);
-    if (was === undefined) return [];
-    if (still.some((now) => now!.bus === was.bus && now!.sid === was.sid)) return [];
+    if (was.bus === undefined || was.sid === undefined) return [];
+    // One that cannot be read may still write it.
+    const written = ({ bus, sid }: { bus?: string; sid?: string }): boolean =>
+      (bus ?? was.bus) === was.bus && (sid ?? was.sid) === was.sid;
+    if (still.some(written)) return [];
     return previousMaySurvive(logicalId, record, next, oldMaySurvive, templatePolicies)
       ? []
-      : [was];
+      : [{ bus: was.bus, sid: was.sid }];
   });
   if (stopped.length === 0) return out;
   for (const [logicalId, { resourceType, physicalId }] of Object.entries(next)) {
@@ -264,11 +300,7 @@ export function withoutStoppedBusStatements(
   stopped: ReadonlySet<string>,
   properties: Bag | undefined
 ): Bag {
-  const recorded = busStatementsOf(observed[BUS_POLICY_KEY]);
-  if (recorded === undefined || hasOwnKey(properties ?? {}, BUS_POLICY_KEY)) return observed;
-  const kept = recorded.filter((statement) => !isOwned(stopped, statement));
-  if (kept.length === recorded.length) return observed;
-  if (kept.length === 0) return without(observed, BUS_POLICY_KEY);
-  const document = observed[BUS_POLICY_KEY] as Bag;
-  return { ...observed, [BUS_POLICY_KEY]: { ...document, Statement: kept } };
+  return hasOwnKey(properties ?? {}, BUS_POLICY_KEY)
+    ? observed
+    : withoutStatements(observed, stopped);
 }

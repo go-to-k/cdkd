@@ -174,7 +174,10 @@ export function unexplainedKeys(
       if (live.some(isUnexplained)) out.push({ key, path, isUnexplained });
       continue;
     }
-    if (declared === undefined) {
+    // Beside a known writer, a statement id still tells whose each statement is.
+    const wholeKey =
+      first.statementId === undefined || writers.every(({ known }) => known.length === 0);
+    if (declared === undefined && wholeKey) {
       if (first.chosenByAws?.some((name) => (properties?.[name] ?? null) !== null)) continue;
       if (writers.every(({ known }) => known.length === 0)) out.push({ key, path });
       continue;
