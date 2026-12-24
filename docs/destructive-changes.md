@@ -33,8 +33,9 @@ both:
 | --- | --- | --- |
 | How | `cdkd diff --fail-on=destructive` | `"requireApproval": "destructive"` in `cdk.json` |
 | Choose it when | The deploy should only deploy, or the change should be seen before the merge | One setting should cover the terminal and CI, with no extra step |
-| On a destructive change | The step exits `1` and the pipeline stops there | On a terminal the deploy asks; in CI it fails |
-| Compared with | What was deployed when the step ran | What is deployed when the deploy starts |
+| On a destructive change | The step exits non-zero and the pipeline stops there | On a terminal the deploy asks; in CI it fails |
+| Stacks checked | Only the stacks you name | Every stack the deploy changes, dependencies included |
+| Compared with | What cdkd had recorded when the step ran | What cdkd has recorded when the deploy starts |
 | A replacement known only during the deploy | Not shown, or shown as `may be replaced` | Asked about, except after a rejected update |
 
 Both read `allowChange`, so an expected change is let through in one place.
@@ -44,11 +45,21 @@ Both read `allowChange`, so an expected change is let through in one place.
 Run the diff before the deploy, or in the pull-request check:
 
 ```bash
-cdkd diff MyStack --fail-on=destructive
-cdkd deploy MyStack
+cdkd diff --all --fail-on=destructive && cdkd deploy --all
 ```
 
-Leave `requireApproval` unset, and the deploy never stops for a replacement.
+Check the same stacks as you deploy. `cdkd deploy MyStack` also deploys the
+stacks `MyStack` depends on, and `cdkd diff MyStack` does not show them. For a
+single stack, name its dependencies in the diff too, or deploy it alone:
+
+```bash
+cdkd diff MyStack --fail-on=destructive && cdkd deploy MyStack --exclusively
+```
+
+Leave `requireApproval` unset, and the deploy does not ask about a replacement.
+It still refuses to replace some
+[resources that hold data](cli-deploy-safety.md#stateful-resource-guard).
+
 When the diff runs only in the pull-request check, another deploy can land in
 between. Run it again right before the deploy to check against what is deployed
 by then.
