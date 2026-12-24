@@ -1062,7 +1062,7 @@ fi
 # The analyzer files first, because the hook's own header calls them "small
 # high-stakes analyzer files": a PR touching only the deletion-order DAG merged
 # with a stale or absent marker and nothing said so.
-for analyzer_file in dag-builder implicit-delete-deps connect-campaign-delete-edges anomaly-band-delete-edges ecs-service-runtime-edges lambda-vpc-deps; do
+for analyzer_file in dag-builder implicit-delete-deps implicit-delete-retained-tables connect-campaign-delete-edges anomaly-band-delete-edges ecs-service-runtime-edges lambda-vpc-deps; do
   stage_filter_change "src/analyzer/$analyzer_file.ts" "const ORDER_SEED = 7;"
   run_case "diff filter: $analyzer_file.ts is strict" 2 stale "$filter_repo" \
     "$(printf '{"cwd":"%s","tool_input":{"command":"gh pr merge 42 --squash"}}' "$filter_repo")"

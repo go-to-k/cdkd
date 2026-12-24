@@ -1,3 +1,9 @@
+import {
+  RETAINED_ARN_PATHS,
+  RETAINED_ID_LISTS,
+  RETAINED_ID_MEMBERS,
+  RETAINED_OTHER_KEYS,
+} from './implicit-delete-retained-tables.js';
 import * as cc from '../provisioning/cc-top-level-removals.js';
 import { anomalyBandDeleteEdges } from './anomaly-band-delete-edges.js';
 import { apiGatewayTargetId, retainedApiGatewayChild } from './api-gateway-retained-references.js';
@@ -435,132 +441,18 @@ export function namesRetainedTarget(
   return references.size > 0 && targetReferenceKeys(target).some((key) => references.has(key));
 }
 
-const SG: readonly [string, RegExp] = ['AWS::EC2::SecurityGroup', /^sg-[a-f0-9]+$/];
-const SUBNET: readonly [string, RegExp] = ['AWS::EC2::Subnet', /^subnet-[a-f0-9]+$/];
-const CERT: readonly [string, RegExp] = ['AWS::Transfer::Certificate', /^cert-[a-f0-9]+$/];
-const DOMAIN: readonly [string, RegExp] = ['AWS::SecurityAgent::TargetDomain', /^td-[a-f0-9-]+$/];
-const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, RegExp]>>([
-  ['AWS::AmazonMQ::Broker', new Map([['SecurityGroups', SG]])],
-  ['AWS::DocDB::DBCluster', new Map([['VpcSecurityGroupIds', SG]])],
-  ['AWS::DMS::ReplicationInstance', new Map([['VpcSecurityGroupIds', SG]])],
-  ['AWS::EC2::ClientVpnEndpoint', new Map([['SecurityGroupIds', SG]])],
-  ['AWS::ElastiCache::CacheCluster', new Map([['VpcSecurityGroupIds', SG]])],
-  ['AWS::ElastiCache::ServerlessCache', new Map([['SecurityGroupIds', SG]])],
-  ['AWS::MemoryDB::Cluster', new Map([['SecurityGroupIds', SG]])],
-  ['AWS::RDS::DBProxy', new Map([['VpcSecurityGroupIds', SG]])],
-  ['AWS::RDS::DBProxyEndpoint', new Map([['VpcSecurityGroupIds', SG]])],
-  ['AWS::Redshift::Cluster', new Map([['VpcSecurityGroupIds', SG]])],
-  ['AWS::SageMaker::Domain', new Map([['SubnetIds', SUBNET]])],
-  ['AWS::SecurityAgent::AgentSpace', new Map([['TargetDomainIds', DOMAIN]])],
-  ['AWS::Transfer::Profile', new Map([['CertificateIds', CERT]])],
-]);
-
-type ArnPath = readonly [targetType: string, ...members: string[]];
-/** Kept properties that hold the ARNs of one type in members, or (no member) in the value itself. */
-const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly ArnPath[]>>([
-  [
-    'AWS::ElasticLoadBalancingV2::Listener',
-    new Map<string, readonly ArnPath[]>([
-      ['MutualAuthentication', [['AWS::ElasticLoadBalancingV2::TrustStore', 'TrustStoreArn']]],
-    ]),
-  ],
-  [
-    'AWS::Elasticsearch::Domain',
-    new Map<string, readonly ArnPath[]>([
-      [
-        'DomainEndpointOptions',
-        [['AWS::CertificateManager::Certificate', 'CustomEndpointCertificateArn']],
-      ],
-    ]),
-  ],
-  [
-    'AWS::OpenSearchService::Domain',
-    new Map<string, readonly ArnPath[]>([
-      [
-        'DomainEndpointOptions',
-        [['AWS::CertificateManager::Certificate', 'CustomEndpointCertificateArn']],
-      ],
-    ]),
-  ],
-  [
-    'AWS::IVSChat::Room',
-    new Map<string, readonly ArnPath[]>([
-      ['LoggingConfigurationIdentifiers', [['AWS::IVSChat::LoggingConfiguration']]],
-    ]),
-  ],
-  [
-    'AWS::MediaConnect::FlowSource',
-    new Map<string, readonly ArnPath[]>([
-      ['GatewayBridgeSource', [['AWS::MediaConnect::Bridge', 'BridgeArn']]],
-    ]),
-  ],
-  [
-    'AWS::MSK::Cluster',
-    new Map<string, readonly ArnPath[]>([
-      ['ConfigurationInfo', [['AWS::MSK::Configuration', 'Arn']]],
-    ]),
-  ],
-  [
-    'AWS::NetworkSecurityManager::Deployment',
-    new Map<string, readonly ArnPath[]>([
-      ['AssociatedPolicyList', [['AWS::NetworkSecurityManager::Policy', 'PolicyArn']]],
-      ['AssociatedScopeList', [['AWS::NetworkSecurityManager::Scope', 'ScopeArn']]],
-    ]),
-  ],
-  [
-    'AWS::NetworkSecurityManager::Policy',
-    new Map<string, readonly ArnPath[]>([
-      [
-        'AssociatedTemplateAndRuleList',
-        [
-          ['AWS::NetworkSecurityManager::Template', 'TemplateArn'],
-          ['AWS::NetworkSecurityManager::Rule', 'RuleArn'],
-        ],
-      ],
-    ]),
-  ],
-  [
-    'AWS::NetworkSecurityManager::Template',
-    new Map<string, readonly ArnPath[]>([
-      ['AssociatedRuleList', [['AWS::NetworkSecurityManager::Rule', 'RuleArn']]],
-    ]),
-  ],
-  [
-    'AWS::Transfer::Connector',
-    new Map<string, readonly ArnPath[]>([
-      [
-        'EgressConfig',
-        [['AWS::VpcLattice::ResourceConfiguration', 'VpcLattice', 'ResourceConfigurationArn']],
-      ],
-    ]),
-  ],
-]);
-
-/** Kept references whose name does not end in Id(s) or Arn(s). */
-const RETAINED_OTHER_KEYS: ReadonlyMap<string, string> = new Map([
-  ['AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier'],
-  ['AWS::Redshift::Cluster', 'ElasticIp'],
-  ['AWS::WorkSpaces::Workspace', 'VolumeEncryptionKey'],
-]);
-
-/** Kept objects that hold a bare id in one member. */
-const RETAINED_ID_MEMBERS: ReadonlyMap<
-  string,
-  { readonly key: string; readonly type: string; readonly member: string }
-> = new Map([
-  [
-    'AWS::AppStream::Fleet',
-    { key: 'DomainJoinInfo', type: 'AWS::AppStream::DirectoryConfig', member: 'DirectoryName' },
-  ],
-  [
-    'AWS::WorkSpaces::Directory',
-    {
-      key: 'WorkspaceCreationProperties',
-      type: 'AWS::EC2::SecurityGroup',
-      member: 'CustomSecurityGroupId',
-    },
-  ],
-]);
+function addKmsKey(result: Set<string>, value: string): void {
+  if (
+    /^(?:arn:[^:]+:kms:[^:]+:[^:]+:key\/)?(?:mrk-[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(
+      value
+    )
+  ) {
+    result.add(typedId('AWS::KMS::Key', value));
+    result.add(typedId('AWS::KMS::ReplicaKey', value));
+  } else if (/^(?:arn:[^:]+:kms:[^:]+:[^:]+:)?alias\/[a-zA-Z0-9/_-]+$/.test(value)) {
+    result.add(typedId('AWS::KMS::Alias', value));
+  }
+}
 
 function addArnsAt(
   result: Set<string>,
@@ -600,8 +492,17 @@ function addRetainedId(
   }
   const nested = RETAINED_ID_MEMBERS.get(resource.resourceType);
   if (nested?.key === key) {
-    const id = (value as Record<string, unknown> | null)?.[nested.member];
-    if (typeof id === 'string' && id !== '') result.add(typedId(nested.type, id));
+    for (const [member, type, pattern] of nested.members) {
+      const held = (value as Record<string, unknown> | null)?.[member];
+      for (const id of Array.isArray(held) ? held : [held]) {
+        if (typeof id === 'string' && pattern.test(id)) result.add(typedId(type, id));
+      }
+    }
+    return;
+  }
+  if (`${resource.resourceType}.${key}` === 'AWS::SecurityLake::DataLake.EncryptionConfiguration') {
+    const id = (value as Record<string, unknown> | null)?.['KmsKeyId'];
+    if (typeof id === 'string') addKmsKey(result, id);
     return;
   }
   if (typeof value !== 'string') return;
@@ -617,6 +518,9 @@ function addRetainedId(
       }
       break;
     }
+    case 'AWS::DAX::Cluster.ParameterGroupName':
+      if (/^[a-z][a-z0-9-]*$/i.test(value)) result.add(typedId('AWS::DAX::ParameterGroup', value));
+      break;
     case 'AWS::DMS::InstanceProfile.SubnetGroupIdentifier':
       if (/^[a-z0-9._-]+$/i.test(value)) {
         result.add(typedId('AWS::DMS::ReplicationSubnetGroup', value.toLowerCase()));
@@ -682,17 +586,9 @@ function addRetainedId(
     case 'AWS::Redshift::Cluster.KmsKeyId':
     case 'AWS::RedshiftServerless::Namespace.KmsKeyId':
     case 'AWS::SecretsManager::Secret.KmsKeyId':
+    case 'AWS::SecurityAgent::Application.DefaultKmsKeyId':
     case 'AWS::WorkSpaces::Workspace.VolumeEncryptionKey':
-      if (
-        /^(?:arn:[^:]+:kms:[^:]+:[^:]+:key\/)?(?:mrk-[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(
-          value
-        )
-      ) {
-        result.add(typedId('AWS::KMS::Key', value));
-        result.add(typedId('AWS::KMS::ReplicaKey', value));
-      } else if (/^(?:arn:[^:]+:kms:[^:]+:[^:]+:)?alias\/[a-zA-Z0-9/_-]+$/.test(value)) {
-        result.add(typedId('AWS::KMS::Alias', value));
-      }
+      addKmsKey(result, value);
       break;
   }
 }
