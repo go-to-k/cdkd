@@ -148,30 +148,39 @@ interface Shape {
   type?: string;
   /** What AWS is sent, given what the reference stands for. */
   sent: (value: string) => Bag;
+  /** Built by Fn::Sub or Fn::Join: an earlier cdkd refused a secret there, and resolved the rest. */
+  built?: true;
+  /** What an earlier cdkd recorded, where it is not the mask. */
+  recorded?: (token: string) => Bag;
 }
 const variables = (X: unknown): Bag => ({ Environment: { Variables: { X, Y: 'plain' } } });
 const SHAPES: Record<string, Shape> = {
   whole: { properties: { Description: { Ref: 'P' } }, sent: (v) => ({ Description: v }) },
   member: { properties: variables({ Ref: 'P' }), sent: (v) => variables(v) },
   list: { properties: { Layers: ['first', { Ref: 'P' }] }, sent: (v) => ({ Layers: ['first', v] }) },
-  sub: { properties: variables({ 'Fn::Sub': 'a-${P}-b' }), sent: (v) => variables(`a-${v}-b`) },
+  sub: { properties: variables({ 'Fn::Sub': 'a-${P}-b' }), built: true,
+    sent: (v) => variables(`a-${v}-b`) },
   'sub map': {
     properties: variables({ 'Fn::Sub': ['a-${L}', { L: { Ref: 'P' } }] }),
+    built: true,
     sent: (v) => variables(`a-${v}`),
   },
   join: {
     properties: variables({ 'Fn::Join': ['-', ['a', { Ref: 'P' }]] }),
+    built: true,
     sent: (v) => variables(`a-${v}`),
   },
   'join of a list': {
     properties: variables({ 'Fn::Join': ['-', { Ref: 'P' }] }),
     type: 'CommaDelimitedList',
     text: (token) => `x,${token}`,
+    built: true,
     sent: (v) => variables(`x-${v}`),
   },
   'join of a split': {
     properties: variables({ 'Fn::Join': ['-', { 'Fn::Split': ['|', { Ref: 'P' }] }] }),
     text: (token) => `x|${token}`,
+    built: true,
     sent: (v) => variables(`x-${v}`),
   },
   'select of a list': {
@@ -183,11 +192,13 @@ const SHAPES: Record<string, Shape> = {
   'select of a split': {
     properties: variables({ 'Fn::Select': [1, { 'Fn::Split': ['|', { Ref: 'P' }] }] }),
     text: (token) => `x|${token}`,
+    recorded: (token) => variables(token),
     sent: (v) => variables(v),
   },
   split: {
     properties: { Layers: { 'Fn::Split': ['|', { Ref: 'P' }] } },
     text: (token) => `x|${token}`,
+    recorded: (token) => ({ Layers: ['***', token] }),
     sent: (v) => ({ Layers: ['x', v] }),
   },
   'part of the text': {
@@ -239,9 +250,14 @@ class World {
   }
 
   /** As an earlier cdkd left it: AWS holds the text, and the MAC, where it wrote one, is of it. */
-  sentTheText(text: string, properties: Bag, mac: boolean): void {
+  sentTheText(text: string, properties: Bag, mac: boolean, recorded?: Bag): void {
     this.live.set('R', properties);
     const record = this.state!.resources['R']! as unknown as Bag;
+    if (recorded !== undefined) {
+      record['properties'] = { ...(record['properties'] as Bag), ...recorded };
+      const token = /\{\{resolve:[^}]+\}\}/.exec(text)![0];
+      record['referenceProvenance'] = { [token]: {} };
+    }
     if (!mac) {
       delete record['noEchoValueMacs'];
       return;
@@ -289,10 +305,12 @@ const cases = Object.keys(WRITERS).flatMap((writer) =>
 
 function caseOf({ writer, shape, service }: (typeof cases)[number]) {
   const token = TOKENS[service];
-  const { properties, text = (t: string) => t, type = 'String', sent } = SHAPES[shape]!;
+  const { properties, text = (t: string) => t, type = 'String', sent, ...rest } = SHAPES[shape]!;
   const held = WRITERS[writer]!(text(token), type);
   return {
     token,
+    built: rest.built === true,
+    recorded: rest.recorded?.(token),
     value: VALUE_OF[token]!,
     text: text(token),
     template: { ...resource(properties), ...held.template },
@@ -326,13 +344,16 @@ describe('a NoEcho parameter that holds a reference', () => {
   )(
     '$shape of $service ($writer): a text an earlier cdkd sent is corrected once (reported $reported, MAC $mac)',
     async (c) => {
-      const { template, options, value, text, sentWith, sentText } = caseOf(c);
+      const { template, options, value, text, sentWith, sentText, built, recorded } = caseOf(c);
+      if (built && c.service !== 'public') return;
       const world = new World(c.reported ? [] : ['Description', 'Environment', 'Layers']);
       await world.deploy(template, options);
-      world.sentTheText(text, sentText(), c.mac);
+      world.sentTheText(text, built ? sentWith(value) : sentText(), c.mac, recorded);
       const healed = await world.deploy(template, options);
       expect(healed.thrown).toBeUndefined();
-      expect(updates(healed)).toEqual([sentWith(value)]);
+      const wasRight = built && (c.reported || c.mac);
+      expect(updates(healed)).toEqual(wasRight ? [] : [sentWith(value)]);
+      expect(JSON.stringify(healed.after)).not.toContain('{{resolve:');
       expectHidden(healed, value, c.writer === 'given' ? text : undefined);
       const again = await world.deploy(template, options);
       expect(again.sent).toEqual([]);
@@ -422,6 +443,20 @@ describe('a create-only property', () => {
     expect(run.sent).toEqual([]);
     expect(warnings()).toHaveLength(1);
     expect(warnings()[0]).toContain('--recreate-via-sdk-provider R');
+  });
+
+  it.each(cell)('is not replaced where the record holds the text (reported $reported, MAC $mac)', async (c) => {
+    const template = {
+      ...resource({ FunctionName: { 'Fn::Select': [1, { 'Fn::Split': ['|', { Ref: 'P' }] }] } }),
+      Parameters: { P: { Type: 'String', NoEcho: true, Default: `x|${SECRET}` } },
+    };
+    const world = new World(c.reported ? [] : ['FunctionName']);
+    await world.deploy(template);
+    world.sentTheText(`x|${SECRET}`, { Role: 'r', FunctionName: SECRET }, c.mac, { FunctionName: SECRET });
+    const run = await world.deploy(template);
+    expect(run.thrown).toBeUndefined();
+    expect(run.sent).toEqual([]);
+    expect(warnings()).toHaveLength(1);
   });
 
   it.each([true, false])('is not replaced or warned about after a rotation (reported %s)', async (reported) => {

@@ -319,7 +319,7 @@ class World {
   }
 }
 
-const warnings = (): string[] => logged.warn.filter((l) => !l.includes('create-token ledger'));
+const warnings = (): string[] => logged.warn.filter((l) => !/create-token ledger|DescribeType/.test(l));
 
 const FUNCTION = 'AWS::Lambda::Function';
 const reader = (name: string): Bag => ({

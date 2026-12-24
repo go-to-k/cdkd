@@ -113,6 +113,20 @@ export function secureHeldKeys(
     .map(([key]) => key);
 }
 
+/**
+ * Whether an earlier cdkd could have sent the text at `node`: it refused a secret that `Fn::Sub`
+ * or `Fn::Join` builds in, and resolved a plain reference there.
+ */
+export function readsHeldTextAlone(node: unknown, held: ReadonlyMap<string, unknown>): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some((item) => readsHeldTextAlone(item, held));
+  const record = node as Record<string, unknown>;
+  if (typeof record['Ref'] === 'string' && held.has(record['Ref'])) return true;
+  return Object.entries(record).some(
+    ([key, child]) => key !== 'Fn::Sub' && key !== 'Fn::Join' && readsHeldTextAlone(child, held)
+  );
+}
+
 /** Whether the plan changes the resource itself, not only re-checks what a NoEcho value feeds. */
 export function changesMoreThanNoEcho(change: ResourceChange): boolean {
   return (

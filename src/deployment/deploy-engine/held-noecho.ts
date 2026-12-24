@@ -5,6 +5,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import {
   heldNoEchoReadBy,
+  readsHeldTextAlone,
   recordPassedHeldTexts,
   secureHeldKeys,
 } from '../held-noecho-references.js';
@@ -82,7 +83,7 @@ export function heldKeyVerdicts(
       continue;
     }
     if (heldTextWasSent(recorded.get(key), read, current)) {
-      verdicts.set(key, 'text');
+      verdicts.set(key, readsHeldTextAlone(node, texts) ? 'text' : 'sent');
       continue;
     }
     const { confirmed, changed } = noEchoMacVerdicts({

@@ -8,7 +8,7 @@ import type { IntrinsicFunctionResolver } from './intrinsic-function-resolver.js
 import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
 import { childTemplateLoader } from './nested-output-templates.js';
 import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-check.js';
-import { heldNoEchoReadBy, heldNoEchoTexts } from './held-noecho-references.js';
+import { heldNoEchoReadBy, heldNoEchoTexts, readsHeldTextAlone } from './held-noecho-references.js';
 import { createNoEchoValueMacs, heldTextWasSent, noEchoValueMacsOf } from './noecho-value-macs.js';
 import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
@@ -183,8 +183,11 @@ async function holdsSentNoEchoText(
     if (record?.resourceType !== resource?.Type || isCustomResourceType(resource?.Type)) continue;
     const properties = (record?.properties ?? {}) as Record<string, unknown>;
     const read = Object.entries(resource?.Properties ?? {})
-      .map(([key, node]) => ({ key, reads: heldNoEchoReadBy(node, texts, undefined) }))
-      .filter(({ key, reads }) => reads.length > 0 && holdsMaskLeaf(properties[key]));
+      .map(([key, node]) => ({ key, node, reads: heldNoEchoReadBy(node, texts, undefined) }))
+      .filter(
+        ({ key, node, reads }) =>
+          reads.length > 0 && holdsMaskLeaf(properties[key]) && readsHeldTextAlone(node, texts)
+      );
     if (read.length === 0) continue;
     const createOnly = await getCreateOnlyPropertyPaths(resource.Type).catch(
       () => [] as ReadonlyArray<readonly string[]>

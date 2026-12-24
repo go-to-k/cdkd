@@ -21,7 +21,11 @@ import {
   type NoEchoMac,
   type NoEchoMacClient,
 } from '../../../deployment/noecho-value-macs.js';
-import { heldNoEchoReadBy, heldNoEchoTexts } from '../../../deployment/held-noecho-references.js';
+import {
+  heldNoEchoReadBy,
+  heldNoEchoTexts,
+  readsHeldTextAlone,
+} from '../../../deployment/held-noecho-references.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import type { NoEchoPositionSources } from '../../../deployment/secret-redaction.js';
 import { getCreateOnlyPropertyPaths } from '../../../provisioning/create-only-properties.js';
@@ -132,6 +136,7 @@ export async function previewNoEchoMacChanges(args: {
     const unsettled = new Set(record.unsettledProperties ?? []);
     const writeOnly = await macWriteOnlyKeys(change.resourceType, writeOnlyLookups);
     const keys: string[] = [];
+    const texts = new Set<string>();
     for (const [key, entry] of recorded) {
       if (!Object.hasOwn(templateProps, key)) continue;
       const readsHeld =
@@ -142,6 +147,9 @@ export async function previewNoEchoMacChanges(args: {
       if ((change.propertyChanges ?? []).some((pc) => pc.path === key)) continue;
       const parameters = noEchoMacParametersOf(templateProps[key], args.sources);
       if (noEchoMacVerdict(entry, parameters, current) !== 'changed') continue;
+      const sentText = heldTextWasSent(entry, parameters, current);
+      if (sentText && !readsHeldTextAlone(templateProps[key], held)) continue;
+      if (sentText) texts.add(key);
       if (
         readsOnlyNoEchoParameters(templateProps[key], args.sources.parameters) ||
         (await resolvesWithoutEcho(templateProps[key], parameters, args))
@@ -165,9 +173,7 @@ export async function previewNoEchoMacChanges(args: {
         },
       ];
       if (change.changeType === 'NO_CHANGE') change.changeType = 'UPDATE';
-      const read = noEchoMacParametersOf(templateProps[key], args.sources);
-      const sentText = heldTextWasSent(recorded.get(key), read, current);
-      (sentText ? (args.heldText ?? moved) : moved).push(`${logicalId}.${key}`);
+      (texts.has(key) ? (args.heldText ?? moved) : moved).push(`${logicalId}.${key}`);
     }
   }
   return moved;
