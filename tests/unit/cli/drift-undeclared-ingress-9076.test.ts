@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import {
+  customWriterRevertRefusal,
+  unattributableIngressRevertRefusal,
+} from '../../../src/cli/commands/drift/revert-sibling.js';
+import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { withoutOutsideMembers } from '../../../src/deployment/outside-members.js';
 import { siblingWrittenKeys } from '../../../src/provisioning/cc-unset-at-capture.js';
+import { SIBLING_WRITE_PAIRS } from '../../../src/provisioning/sibling-owned-members/pairs.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import type { ReadCurrentStateContext } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -112,6 +118,21 @@ const QUIET: Array<[string, unknown[], Siblings]> = [
     [OWN],
     { R: rule({ GroupId: GROUP, ...OWN, FromPort: 'x' }) },
   ],
+  [
+    'a rule with two sources, which AWS holds as two rules',
+    [OWN, { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIpv6: '::/0' }],
+    { R: rule({ GroupId: GROUP, ...OWN, CidrIpv6: '::/0' }) },
+  ],
+  [
+    'a rule of all traffic sent with ports, which AWS drops',
+    [{ IpProtocol: '-1', CidrIp: '10.0.0.0/16' }],
+    { R: rule({ GroupId: GROUP, IpProtocol: '-1', FromPort: 0, ToPort: 65535, CidrIp: '10.0.0.0/16' }) },
+  ],
+  [
+    'a rule of another protocol sent with ports',
+    [{ IpProtocol: '50', CidrIp: '10.0.0.0/16' }],
+    { R: rule({ GroupId: GROUP, IpProtocol: '50', FromPort: 0, ToPort: 0, CidrIp: '10.0.0.0/16' }) },
+  ],
   ...(
     ['EmrManagedMasterSecurityGroup', 'EmrManagedSlaveSecurityGroup', 'ServiceAccessSecurityGroup'] as const
   ).map((key): [string, unknown[], Siblings] => [
@@ -168,6 +189,55 @@ describe('a rule cdkd cannot tell from another writer’s stays quiet (#9076)', 
   });
 });
 
+describe('--revert never removes a rule something else may own (#9076)', () => {
+  const report = (
+    resources: Record<string, Partial<ResourceState>>,
+    recorded: unknown[] = [OWN],
+    state: Bag = {}
+  ): Parameters<typeof customWriterRevertRefusal>[1] =>
+    ({
+      state: {
+        resources: {
+          Sg: record({}, { GroupName: NAME, SecurityGroupIngress: recorded }),
+          ...resources,
+        },
+        ...state,
+      },
+    }) as never;
+  const outcome = {
+    logicalId: 'Sg',
+    changes: [{ path: 'SecurityGroupIngress', stateValue: [OWN], awsValue: [OWN, HAND] }],
+  };
+
+  it.each([
+    ['depends on the group', { dependencies: ['Sg'], properties: {} }],
+    ['names the group', { dependencies: [], properties: { Create: `{"GroupId":"${GROUP}"}` } }],
+  ])('a custom resource that %s, over a recorded rule', (_label, extra) => {
+    const writer = { resourceType: 'Custom::AWS', physicalId: 'c', ...extra };
+    expect(customWriterRevertRefusal(outcome, report({ C: writer }))).toContain('Custom::AWS');
+    expect(customWriterRevertRefusal(outcome, report({}))).toBeUndefined();
+  });
+
+  it('a writer cdkd cannot tell apart that appeared after a rule was recorded', () => {
+    for (const [label, , siblings] of QUIET.slice(1)) {
+      expect(unattributableIngressRevertRefusal(outcome, report(siblings)) ?? '', label).toContain(
+        label.includes('all traffic') ? '' : 'cannot tell'
+      );
+    }
+    for (const [label, , siblings] of REPORTED) {
+      expect(unattributableIngressRevertRefusal(outcome, report(siblings)), label).toBeUndefined();
+    }
+  });
+
+  it.each(['orphans', 'supersededResources'])('a separate rule left in AWS under %s', async (key) => {
+    const kept = { logicalId: 'R', state: { ...rule({ GroupId: GROUP, ...OWN }), dependencies: [] } };
+    const state = { resources: { Sg: record({}, {}) }, [key]: [kept] };
+    const { siblings } = buildReadCurrentStateContext(state as never, 'Sg');
+    expect(await drifted([OWN], siblings)).toEqual([]);
+    expect(await drifted([OWN, HAND], siblings)).toEqual(['SecurityGroupIngress']);
+  });
+});
+
 /**
  * Every whole top-level key another resource type writes is skipped while undeclared and recorded
  * empty. Each needs a decision here: `compared`, or why an addition stays unreported.
@@ -220,5 +290,16 @@ describe('every undeclared key another resource type writes has a verdict (#9076
 
   it('and no verdict is stale', () => {
     expect(population.sort()).toEqual(Object.keys(VERDICTS).sort());
+  });
+
+  it('and each writer of the compared list is one the attribution knows', () => {
+    const writers = SIBLING_WRITE_PAIRS.filter(
+      (pair) =>
+        pair.parent === 'AWS::EC2::SecurityGroup' &&
+        pair.verdict !== 'none' &&
+        pair.key.split('/').some((part) => part.trim() === 'SecurityGroupIngress')
+    ).map((pair) => pair.child);
+    // EMR writes its rules itself, so it has no row.
+    expect(writers).toEqual(['AWS::EC2::SecurityGroupIngress']);
   });
 });

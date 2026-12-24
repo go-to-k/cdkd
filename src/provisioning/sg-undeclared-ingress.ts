@@ -1,7 +1,8 @@
 import type { ReadCurrentStateContext } from '../types/resource.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { isRedactedRecordedValue } from './redacted-delete-address.js';
-import { SG_RULE_TYPE, sgRuleOwnershipIdentity } from './sg-sibling-rules.js';
+import { cfnIngressPortValue, sgProtocolKey } from './sg-rule-identity.js';
+import { SG_PEER_KEYS, SG_RULE_TYPE, sgRuleOwnershipIdentity } from './sg-sibling-rules.js';
 
 const SG_TYPE = 'AWS::EC2::SecurityGroup';
 const INGRESS_KEY = 'SecurityGroupIngress';
@@ -27,6 +28,17 @@ const mayName = (value: unknown, name: unknown): boolean =>
     typeof name !== 'string' ||
     value === name);
 
+const PORT_PROTOCOLS: ReadonlySet<unknown> = new Set(['tcp', 'udp', 'icmp', 'icmpv6', '-1']);
+
+/** Whether AWS may hold this rule as several, or with other ports than it was sent. */
+function isReadBackOtherwise(props: Record<string, unknown>): boolean {
+  if (SG_PEER_KEYS.ingress.filter((key) => props[key] != null).length > 1) return true;
+  return (
+    !PORT_PROTOCOLS.has(sgProtocolKey(props['IpProtocol'])) &&
+    (cfnIngressPortValue(props['FromPort']) !== -1 || cfnIngressPortValue(props['ToPort']) !== -1)
+  );
+}
+
 function hidesItsRule(props: unknown, groupId: string, groupName: unknown): boolean {
   if (!isPlainRecord(props)) return true;
   if (props['GroupId'] !== groupId) {
@@ -35,6 +47,7 @@ function hidesItsRule(props: unknown, groupId: string, groupName: unknown): bool
       ? props['GroupName'] == null || mayName(props['GroupName'], groupName)
       : mayName(props['GroupId'], groupId);
   }
+  if (isReadBackOtherwise(props)) return true;
   // AWS reads the peer back by id.
   if (props['SourceSecurityGroupName'] != null && props['SourceSecurityGroupId'] == null) {
     return true;

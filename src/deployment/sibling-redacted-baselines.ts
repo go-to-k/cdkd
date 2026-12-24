@@ -2,6 +2,7 @@ import {
   redactedSiblingsAmong,
   storedBaselineWithoutRedactedSiblings,
 } from '../provisioning/sibling-owned-members/redacted-siblings.js';
+import { SG_RULE_TYPE } from '../provisioning/sg-sibling-rules.js';
 import type { ResourceState, StackState } from '../types/state.js';
 import { leavesInOrderOf } from './secret-redaction/off-template-echo.js';
 import { carryRedactionMarks } from './secret-redaction/pairs.js';
@@ -74,6 +75,19 @@ export function droppedRedactedSiblings(state: DroppedRecords = {}): Siblings {
         `${entry?.logicalId} (${key}[${i}])`,
         entry?.state,
       ])
+    )
+  );
+}
+
+/** Separate ingress rules the stack no longer manages, whose AWS side may still be live. */
+export function droppedIngressRules(state: DroppedRecords = {}): Record<string, ResourceState> {
+  return Object.fromEntries(
+    DROPPED_LISTS.flatMap((key) =>
+      listed(state, key).flatMap((entry, i): Array<[string, ResourceState]> =>
+        entry?.state?.resourceType === SG_RULE_TYPE.ingress
+          ? [[`${entry.logicalId} (${key}[${i}])`, entry.state]]
+          : []
+      )
     )
   );
 }

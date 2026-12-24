@@ -53,11 +53,14 @@ export function sgRuleOwnershipIdentity(rule: unknown, direction: SgDirection): 
   if (!isPlainRecord(rule)) return undefined;
   const keys = ['IpProtocol', 'FromPort', 'ToPort', ...SG_PEER_KEYS[direction]];
   if (keys.some((key) => isRedactedRecordedValue(rule[key]))) return undefined;
-  const from = cfnIngressPortValue(rule['FromPort']);
-  const to = cfnIngressPortValue(rule['ToPort']);
+  const protocol = sgProtocolKey(rule['IpProtocol']);
+  // AWS drops the ports of an all-traffic rule.
+  const port = (value: unknown): number => (protocol === '-1' ? -1 : cfnIngressPortValue(value));
+  const from = port(rule['FromPort']);
+  const to = port(rule['ToPort']);
   if (!Number.isFinite(from) || !Number.isFinite(to)) return undefined;
   return JSON.stringify([
-    sgProtocolKey(rule['IpProtocol']),
+    protocol,
     from,
     to,
     ...SG_PEER_KEYS[direction].map((key) =>
