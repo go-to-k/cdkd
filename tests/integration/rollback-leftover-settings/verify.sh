@@ -185,7 +185,7 @@ cleanup() {
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   # Anything but a clear "not there" keeps the state: it names what is left.
   if head="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY:-}" 2>&1)"; then
-    kept="the state destroy left the state record"
+    kept="the state record is still there after the cleanup"
   elif ! grep -q '(404)' <<<"${head}"; then
     kept="the state record could not be checked (${head})"
   fi
