@@ -473,7 +473,7 @@ local-invoke-provided	2026-11-05T06:47:49Z	PASS	20	verify.sh	rc ok, docker sweep
 local-invoke-python	2026-11-12T09:17:14Z	PASS	23	verify.sh	rc ok, orph clean (PR 6136)
 local-invoke-ruby	2026-11-05T06:47:04Z	PASS	20	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 invokes passed
 local-invoke-stage	2026-11-05T07:06:46Z	PASS	24	verify.sh	rc ok, docker sweep clean, orph clean (no CFn/state/log-group leftovers); run on own temp state bucket (deleted)
-local-run-task	2026-12-25T03:12:30Z	PASS	65	verify.sh	#9248 rc ok, orph clean, docker clean
+local-run-task	2026-12-25T04:42:30Z	PASS	56	verify.sh	rc ok, docker sweep clean, orph clean
 local-run-task-awsvpc	2026-12-14T09:23:30Z	PASS	17	verify.sh	rc ok, Docker clean, awsvpc warning and bridge fallback verified
 local-run-task-cdkd-assets	2026-12-14T09:24:12Z	PASS	14	verify.sh	rc ok, Docker clean, local custom-qualifier asset built and run
 local-run-task-from-state	2026-12-16T16:12:42Z	PASS	276	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; 10c/10d at 9cb515827
@@ -483,7 +483,7 @@ local-start-agentcore	2026-12-16T08:13:59Z	PASS	20	verify.sh	rc ok, orph clean, 
 local-start-alb	2026-12-23T07:13:15Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-start-alb-cognito-from-state	2026-11-29T12:44:30Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 local-start-alb-from-state	2026-12-23T07:05:49Z	PASS	366	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
-local-start-api	2026-12-23T06:58:43Z	PASS	28	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
+local-start-api	2026-12-25T04:42:30Z	PASS	30	verify.sh	rc ok, docker sweep clean, route table prints
 local-start-api-container	2026-11-07T15:32:43Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6020 4e09ba1
 local-start-api-rest-v1-non-proxy	2026-11-12T11:22:31Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6140
 local-start-api-user-pool-authorizer	2026-11-29T12:35:41Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep

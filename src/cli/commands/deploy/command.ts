@@ -87,6 +87,7 @@ import { dependenciesInPool } from './dependency-closure.js';
 import { startReadAhead } from './read-ahead.js';
 import { warnDeprecatedReplacementFlags } from '../../deprecated-replacement-flags.js';
 import { confirmAutoAssetStorageCreate, createDeploySigintHandler } from './helpers.js';
+import { writeStdout } from '../../../utils/terminal-write.js';
 
 export async function deployCommand(
   stacks: string[],
@@ -447,7 +448,7 @@ export async function deployCommand(
     const heldStacks: Promise<StackRunOutcome>[] = [];
     const flushStackRun = (outcome: StackRunOutcome): void => {
       if (outcome.lines.length > 0) {
-        process.stdout.write(outcome.lines.join('\n') + '\n');
+        writeStdout(outcome.lines.join('\n') + '\n');
       }
       if (!outcome.ok) throw outcome.error;
     };
