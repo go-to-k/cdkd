@@ -16,8 +16,10 @@
      Write     local-profile-credentials-file.ts#writeProfileCredentialsFile
                (with Guard, #armRemovalGuard runs right after `mkdtemp`)
      Install   the command's `onShutdownSignals` call
-     Signal    a signal with no command handler: Node's default exit, or with
-               Guard the guard's listener (#armRemovalGuard's `onSignal`)
+     Signal    a signal with no command handler (SIGINT / SIGTERM before
+               Install, SIGHUP in any phase: no command handles it): Node's
+               default exit, or with Guard the guard's listener
+               (#armRemovalGuard's `onSignal`)
      Teardown  a signal with the command handler: its cleanup begins
      Dispose   the cleanup's `profileCredsFile.dispose()`, then its exit
      Force     the second signal's `process.exit`
@@ -51,7 +53,7 @@ Install == /\ alive /\ phase = "written"
            /\ phase' = "handled"
            /\ UNCHANGED <<file, alive>>
 
-Signal == /\ Signals /\ alive /\ phase \in {"pre", "written"}
+Signal == /\ Signals /\ alive
           /\ alive' = FALSE /\ file' = Leftover
           /\ UNCHANGED phase
 

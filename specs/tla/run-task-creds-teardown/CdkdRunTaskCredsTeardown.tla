@@ -37,7 +37,9 @@
 
    The --detach health wait (#8403) runs after the runner returned, with the
    signal handlers removed and the file handed to the task record for
-   `stop-task`: past this model's end.
+   `stop-task`: past this model's end. A --keep-running task retained at the
+   teardown hands its file over the same way (#retainTask's `release()`), so
+   Dispose models the unretained teardown only.
 
    Assumptions: a rejected resolution removes its own directory (the writer's
    `onDirRemoved`), so only the success path is modelled; one signal (the
