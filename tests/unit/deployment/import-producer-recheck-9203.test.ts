@@ -303,6 +303,20 @@ describe('a consumer deploy re-checks its cdkd producer after the save (#9203)',
     }
   });
 
+  it('a nested child refused on its no-change path says it is handled as a failed deploy', async () => {
+    const w = world({ afterSave: { record: null } });
+    const { engine } = makeEngine(w, provider(), {
+      parentStackInfo: { parentStack: 'Parent', parentLogicalId: 'Child', parentRegion: REGION },
+    });
+    const template = {
+      Resources: { Keep: { Type: SSM, Properties: { Type: 'String', Value: 'k' } } },
+      Outputs: { Imported: { Value: { 'Fn::ImportValue': 'Shared' } } },
+    } as unknown as CloudFormationTemplate;
+    const error = await engine.deploy(STACK, template).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ImportedProducerRetiredError);
+    expect((error as Error).message).toContain('handled as any failed deploy');
+  });
+
   it('a nested child refused after its final save says it is handled as a failed deploy', async () => {
     const w = world({ afterSave: { lock: destroyLock() } });
     const { engine } = makeEngine(w, provider(), {

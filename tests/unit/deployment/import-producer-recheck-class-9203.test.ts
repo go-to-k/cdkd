@@ -153,6 +153,21 @@ describe('ImportProducerRecheck over its input space (#9203)', () => {
     }
   });
 
+  it('shows the export name as the record stores it', async () => {
+    const recheck = new ImportProducerRecheck({
+      stackRegion: REGION,
+      lockManager: { getLockInfo: async () => null, isLockExpired: () => false },
+      stateBackend: { getState: (async () => null) as never },
+    });
+    recheck.afterSave(
+      [{ exportName: 'exp-secret', sourceStack: 'P', sourceRegion: REGION }],
+      (n) => n.replace('secret', '***')
+    );
+    const error = await recheck.settle('Consumer', false).catch((e: unknown) => e);
+    expect((error as ImportedProducerRetiredError).imports[0]!.exportName).toBe('exp-***');
+    expect((error as Error).message).not.toContain('exp-secret');
+  });
+
   it('checks each producer once over repeated saves, and a new import on a later save', async () => {
     const reads: string[] = [];
     const recheck = new ImportProducerRecheck({
