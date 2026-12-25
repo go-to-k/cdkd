@@ -434,6 +434,7 @@ gates:
       - "src/utils/interrupt-signals.ts"
       - "src/provisioning/cloud-control/unapplied-update.ts"
       - "src/provisioning/cloud-control/late-apply-settle.ts"
+      - "src/provisioning/cloud-control/late-service-defaults.ts"
       - "src/provisioning/cloud-control/create.ts"
       - "src/provisioning/cloud-control/create-slot.ts"
       - "src/provisioning/cloud-control/delete.ts"

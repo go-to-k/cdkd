@@ -306,16 +306,18 @@ aws cognito-idp set-user-pool-mfa-config --user-pool-id "${POOL}" --region "${RE
 aws ssm put-parameter --name "${PARAM}" --type String --value v --tier Advanced --overwrite --region "${REGION}" \
   --policies '[{"Type":"Expiration","Version":"1.0","Attributes":{"Timestamp":"2099-01-01T00:00:00.000Z"}}]' </dev/null >/dev/null
 aws lambda update-event-source-mapping --uuid "${ESM}" --region "${REGION}" \
-  --filter-criteria '{"Filters":[{"Pattern":"{\"body\":[\"cdkd-9286\"]}"}]}' </dev/null >/dev/null
-aws pipes update-pipe --name "${PIPE}" --role-arn "$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query RoleArn --output text)" \
+  --cli-input-json '{"FilterCriteria":{"Filters":[{"Pattern":"{\"body\":[\"cdkd-9286\"]}"}]}}' </dev/null >/dev/null
+PIPE_ROLE_ARN="$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query RoleArn --output text)"
+aws pipes update-pipe --name "${PIPE}" --cli-input-json "{\"RoleArn\":\"${PIPE_ROLE_ARN}\"}" \
   --desired-state STOPPED --target-parameters InputTemplate=cdkd-9286 --region "${REGION}" </dev/null >/dev/null
 aws apigateway update-method --rest-api-id "${REST}" --resource-id "${ROOT_ID}" --http-method GET --region "${REGION}" \
   --patch-operations op=add,path=/authorizationScopes,value=cdkd-9286 </dev/null >/dev/null
 aws apigateway update-stage --rest-api-id "${REST}" --stage-name v1 --region "${REGION}" \
   --patch-operations op=replace,path=/~1/GET/throttling/rateLimit,value=1 </dev/null >/dev/null
+WORKER_ROLE_ARN="$(aws iam get-role --role-name "${WORKER_ROLE}" --query Role.Arn --output text)"
 aws apigatewayv2 update-authorizer --api-id "${HTTP_API}" --authorizer-id "${HTTP_AUTH}" --region "${REGION}" \
-  --authorizer-credentials-arn "$(aws iam get-role --role-name "${WORKER_ROLE}" --query Role.Arn --output text)" \
-  --authorizer-result-ttl-in-seconds 60 --enable-simple-responses </dev/null >/dev/null
+  --cli-input-json "{\"AuthorizerCredentialsArn\":\"${WORKER_ROLE_ARN}\",\"EnableSimpleResponses\":true}" \
+  --authorizer-result-ttl-in-seconds 60 </dev/null >/dev/null
 wait_value Enabled esm_state
 wait_value STOPPED pipe_state
 expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"

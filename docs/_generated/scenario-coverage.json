@@ -545,6 +545,11 @@
       "scenarios": []
     },
     {
+      "name": "aps-workspace-late-default",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "asg-destroy-running-instances",
       "annotated": false,
       "scenarios": []
@@ -5474,6 +5479,7 @@
     "appconfig",
     "appconfig-environment-delete-protection",
     "appsync-schema-update-drift",
+    "aps-workspace-late-default",
     "asg-destroy-running-instances",
     "asg-ecs-capacity-removal",
     "asg-rolling-signals",
