@@ -53,7 +53,14 @@ export function runCli(main: () => Promise<void>): void {
         writeStderr(`${usage.message}\n`);
         process.exit(usage.exitCode);
       }
-      console.error('Fatal error:', terminalSafe(inspect(error)));
+      console.error(
+        'Fatal error:',
+        terminalSafe(
+          typeof error === 'string'
+            ? error
+            : inspect(error, { colors: process.stderr.isTTY === true })
+        )
+      );
       process.exit(1);
     }
   );

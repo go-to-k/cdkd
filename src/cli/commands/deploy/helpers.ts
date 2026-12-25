@@ -1,6 +1,6 @@
 import { getLogger } from '../../../utils/logger.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
-import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import type { DeployResult } from '../../../deployment/deploy-engine.js';
 import { promptYesNo } from '../confirm-prompt.js';
@@ -56,8 +56,8 @@ export async function confirmAutoAssetStorageCreate(args: {
     return true;
   }
   return promptYesNo(
-    `Region ${displayIdent(assetRegion)} has no cdkd asset storage yet. Create it now ` +
-      `(S3 bucket ${displayIdent(`cdkd-assets-${accountId}-${assetRegion}`)} + container-asset ECR repo, ` +
+    safeMsg`Region '${assetRegion}' has no cdkd asset storage yet. Create it now ` +
+      safeMsg`(S3 bucket cdkd-assets-${accountId}-${assetRegion} + container-asset ECR repo, ` +
       `out of 'cdk gc' reach)?`
   );
 }

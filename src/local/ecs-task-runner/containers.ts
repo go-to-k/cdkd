@@ -10,6 +10,7 @@ import {
 } from '../docker-runner.js';
 import type { ResolvedEcsContainer } from '../ecs-task-resolver.js';
 import { EcsTaskRunnerError } from './types.js';
+import { displaySafe } from '../../utils/display-safe.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -180,7 +181,7 @@ export function streamContainerLogs(
   containerName: string,
   containerId: string
 ): ContainerLogStream {
-  const prefix = `[${containerName}] `;
+  const prefix = containerLogPrefix(containerName);
   let stdoutBuf = '';
   let stderrBuf = '';
   const flushPartialLines = (): void => {
@@ -208,6 +209,11 @@ export function streamContainerLogs(
       return drained;
     },
   };
+}
+
+/** The name is a template value; the line after it is the container's own output. */
+export function containerLogPrefix(containerName: string): string {
+  return `[${displaySafe(containerName)}] `;
 }
 
 function writePrefixed(prefix: string, buffer: string, out: NodeJS.WritableStream): string {

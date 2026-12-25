@@ -7,15 +7,57 @@ import { dirname, join, relative, sep } from 'node:path';
  * Every direct terminal write in src/ that bypasses the logger. Human text goes through
  * `writeStdout` / `writeStderr` (or `terminalSafe(...)` inline), a --json payload through
  * `stringifyJsonPayload` / `stringifyJsonLine`; anything else is listed here with its reason.
- * An aliased stream (`const out = process.stdout`) is invisible to this scan.
+ * Invisible to this scan: an aliased stream (`const out = process.stdout`) and a write through an
+ * injected stream parameter (`out.write`).
  */
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SRC_ROOT = join(REPO_ROOT, 'src');
 
 const SINK =
-  /^(?![ \t]*(?:\*|\/\/)).*?(?<![\w.$])(?:process\.(?:stdout|stderr)\.write|console\.(?:log|info|warn|error|debug)|[\w$]+\.question)\s*\(\s*/gm;
-const SANITIZED_ARGUMENT = /^(?:terminalSafe\(|`\$\{stringifyJson(?:Payload|Line)\()/;
+  /^(?![ \t]*(?:\*|\/\/)).*?(?<![\w.$])(?:[\w$]+\.)*?(?:process\.(?:stdout|stderr)\.write|console\.(?:log|info|warn|error|debug|trace|table|dir)|[\w$]+\.question)\s*\(/gm;
+const JSON_PAYLOAD_OPEN = /^`\$\{stringifyJson(?:Payload|Line)\(/;
+
+/** Index of the `)` closing the `(` just before `from`; quotes and template literals are skipped. */
+function closeParen(text: string, from: number): number {
+  const stack: string[] = ['('];
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]!;
+    const top = stack[stack.length - 1];
+    if (top === "'" || top === '"' || top === '`') {
+      if (c === '\\') i++;
+      else if (c === top) stack.pop();
+      else if (top === '`' && c === '$' && text[i + 1] === '{') {
+        stack.push('{');
+        i++;
+      }
+      continue;
+    }
+    if (c === "'" || c === '"' || c === '`' || c === '(' || c === '{' || c === '[') stack.push(c);
+    else if (c === ')' || c === '}' || c === ']') {
+      stack.pop();
+      if (stack.length === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/** Sanitized only when ONE sanitizer call is the whole argument list. */
+function isSanitizedCall(text: string, argStart: number): boolean {
+  const end = closeParen(text, argStart);
+  if (end < 0) return false;
+  const args = text.slice(argStart, end).trim();
+  if (args.startsWith('terminalSafe(')) {
+    const close = closeParen(args, 'terminalSafe('.length);
+    return close === args.length - 1;
+  }
+  const open = JSON_PAYLOAD_OPEN.exec(args);
+  if (open) {
+    const close = closeParen(args, open[0].length);
+    return close >= 0 && /^\}(?:\\n)?`$/.test(args.slice(close + 1));
+  }
+  return false;
+}
 
 const RAW: Readonly<Record<string, { readonly sites: number; readonly why: string }>> = {
   'src/utils/logger.ts': {
@@ -36,7 +78,7 @@ const RAW: Readonly<Record<string, { readonly sites: number; readonly why: strin
   },
   'src/local/ecs-task-runner/containers.ts': {
     sites: 2,
-    why: "Container output bytes (the operator's code), each line behind a container-name prefix.",
+    why: "Container output bytes (the operator's code) behind containerLogPrefix, which sanitizes the name.",
   },
   'src/cli/commands/local-invoke/command.ts': {
     sites: 1,
@@ -88,8 +130,8 @@ const RAW: Readonly<Record<string, { readonly sites: number; readonly why: strin
   'src/cli/commands/stack-lock-guard.ts': {
     sites: 2,
     why:
-      'forceQuitRecoveryClause renders every value itself and must see the RAW one to decide ' +
-      'whether the command can be shown.',
+      'Constant text around forceQuitRecoveryClause, which sanitizes each value it renders and ' +
+      'withholds the command when sanitizing altered one.',
   },
   'src/cli/commands/destroy-runner/preflight.ts': {
     sites: 3,
@@ -120,7 +162,7 @@ function scan(): { raw: Record<string, number>; sanitized: number } {
   for (const file of walkTsFiles(SRC_ROOT)) {
     const text = readFileSync(file, 'utf-8');
     for (const match of text.matchAll(SINK)) {
-      if (SANITIZED_ARGUMENT.test(text.slice(match.index + match[0].length))) {
+      if (isSanitizedCall(text, match.index + match[0].length)) {
         sanitized++;
         continue;
       }
@@ -141,22 +183,29 @@ describe('direct terminal sinks in src/', () => {
     const { raw, sanitized } = scan();
     expect(Object.values(raw).reduce((a, b) => a + b, 0)).toBe(56);
     expect(Object.keys(RAW)).toHaveLength(28);
-    expect(sanitized).toBeGreaterThanOrEqual(19);
+    expect(sanitized).toBe(19);
   });
 
-  it('the scan sees each sink shape', () => {
-    const sample = [
-      'process.stdout.write(`${x}`);',
-      'process.stderr.write(terminalSafe(x));',
-      "console.error('x', y);",
-      'await rl.question(prompt);',
-      '  // process.stdout.write(x);',
-      'process.stdout.write(`${stringifyJsonPayload(x)}\\n`);',
-    ].join('\n');
-    const hits = [...sample.matchAll(SINK)].map((m) =>
-      SANITIZED_ARGUMENT.test(sample.slice(m.index + m[0].length))
-    );
-    expect(hits).toEqual([false, true, false, false, true]);
+  it('the scan sees each sink shape, and a sanitizer only counts when it is the whole argument', () => {
+    const cases: ReadonlyArray<readonly [string, boolean]> = [
+      ['process.stdout.write(`${x}`);', false],
+      ['process.stderr.write(terminalSafe(x));', true],
+      ['process.stderr.write(terminalSafe(`a)${b}`));', true],
+      ['process.stdout.write(terminalSafe(a) + b);', false],
+      ["console.error('x', y);", false],
+      ['globalThis.console.log(y);', false],
+      ['console.table(rows);', false],
+      ['await rl.question(prompt);', false],
+      ['await this.rl.question(prompt);', false],
+      ['process.stdout.write(`${stringifyJsonPayload(x)}\\n`);', true],
+      ['process.stdout.write(`${stringifyJsonLine(x)}${raw}\\n`);', false],
+    ];
+    for (const [line, sanitized] of cases) {
+      const hits = [...line.matchAll(SINK)];
+      expect(hits, line).toHaveLength(1);
+      expect(isSanitizedCall(line, hits[0]!.index + hits[0]![0].length), line).toBe(sanitized);
+    }
+    expect([...'  // process.stdout.write(x);'.matchAll(SINK)]).toHaveLength(0);
   });
 
 });
