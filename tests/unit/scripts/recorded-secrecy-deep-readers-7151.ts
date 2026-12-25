@@ -20,6 +20,10 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/secret-redaction/moved-secret.ts#publicTextsMaskedIn#recordedTexts.some(isMaskLeaf)': {
+    count: 1,
+    why: 'the snapshot holds a mask at the member, so a new text there may be the secret (go-to-k/cdkd#9228); a wrong yes withholds more',
+  },
   "src/analyzer/diff-calculator/resolved-create-only-move.ts#hidesValue#mentionsMask(value)": {
     count: 1,
     why: "go-to-k/cdkd#9079: a hit makes the value uncomparable, so neither the diff announces nor the deploy performs a replacement for it; it never unmasks, stores or prints a value",

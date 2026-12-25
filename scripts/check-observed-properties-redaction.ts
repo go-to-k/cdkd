@@ -154,6 +154,14 @@ export const EXEMPTIONS: readonly Exemption[] = [
       'secret in clear, and adds no text',
   },
   {
+    file: 'src/deployment/secret-redaction/off-template-echo.ts',
+    fn: 'snapshotForDrift',
+    count: 1,
+    reason:
+      'the stored bag as cdkd drift compares it (go-to-k/cdkd#9228): masks places of it, adds no text, ' +
+      'and tells which of the texts left in clear the report withholds',
+  },
+  {
     file: 'src/provisioning/providers/apigateway/method-cfn-shape.ts',
     fn: 'withCfnShapedMethodBaselines',
     count: 1,
