@@ -11,9 +11,13 @@ export class DestroyForceQuitInflightStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
+    // CDKD_TEST_TABLE_KEY=pk2 changes the create-only key schema (the replacement arms).
     new ddb.Table(this, 'Table', {
       tableName: `${this.stackName}-table`,
-      partitionKey: { name: 'pk', type: ddb.AttributeType.STRING },
+      partitionKey: {
+        name: process.env.CDKD_TEST_TABLE_KEY ?? 'pk',
+        type: ddb.AttributeType.STRING,
+      },
       billingMode: ddb.BillingMode.PAY_PER_REQUEST,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });

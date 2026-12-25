@@ -1921,6 +1921,17 @@ A v15 document is read unchanged.
 
 ## Fields added without a version bump
 
+`sdkRemovalShownKeys` and `sentUnshownKeys` (issue
+[#9108](https://github.com/go-to-k/cdkd/issues/9108)) need no bump. Each only
+makes `drift --revert` refuse a key, never send one. An older binary ignores
+them: its revert behaves as it did before. An older binary's deploy rebuilds the
+record of a resource it updates, so the field is dropped there; on a record it
+does not rewrite, the field stays as the last capture by a newer binary left it,
+and a stale entry can only refuse a revert (marking the key for the next deploy
+to send the template's value again). The next capture by a newer binary rewrites
+both, and `--accept` of every change under the key clears its entry in
+`sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
+
 
 
 ### `version: 17` adds `noEchoValueMacs` (written only with a MAC)
@@ -3029,6 +3040,8 @@ interface ResourceState {
   lateReadPathsUnsetAtCapture?: string[] // optional, no bump: the provider's late-read paths (blocks its read returns since a later release) a capture's read, or an --accept, found unset; drift compares a baseline lacking an unlisted one with the live block (issue #8456)
   unreadKeysAtCapture?: string[]              // optional, no bump: keys a failed AWS call kept the capture's read from returning, so `observedProperties` says nothing about them; drift compares a declared one with `properties` and reports an undeclared one as not compared (`propertyNotRead`), and an older binary ignores it (issue #9150)
   ccRemovalShownKeys?: string[]               // optional, no bump: keys an in-place Cloud Control update removed that the read right after still showed; a deploy re-adding one confirms it (issue #8509)
+  sdkRemovalShownKeys?: string[]              // optional, no bump: the same for an in-place SDK update; only `drift --revert` reads it (issue #9108)
+  sentUnshownKeys?: string[]                  // optional, no bump: changed or added keys whose read right after an in-place update did not show the sent value (every changed key when that comparison or read failed); `drift --revert` refuses one and marks it unsettled, `--accept` of the key and the next capture clear it (issue #9108)
   awsReadRecordedKeys?: string[]              // optional, no bump: keys whose `properties` value was copied from AWS's read (`cdkd import`'s pending changes, a rollback keeping a live value); a Cloud Control re-send of an unsettled key removes no nested member on its strength, and a successful deploy's rebuilt record drops it unless the key stays unsettled (issue #8724); an import that refuses the baseline it read writes at least an empty list, so no deploy takes one from before it (issue #9001)
   observedCaptureMissed?: true                // optional, no bump: the read right after cdkd's own create / update (or a rollback re-create) found the resource missing or failed, or the deploy failed before its drain installed the baseline (set when the record is built, issue #8575), so there is no observedProperties; drift reports the record as not compared (`captureMissed`) while it has no baseline, and an older binary ignores it (issue #8569)
   attributes?: Record<string, unknown>         // Attributes for Fn::GetAtt

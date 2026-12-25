@@ -14,6 +14,7 @@ import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
 import { toSdkGlobalSecondaryIndexes, retainUnsendableCapacityMembers } from './gsi.js';
 import { deepEqual, type RawCeiling } from './gsi-diff.js';
 import { applyRegionalTarget } from './scaling-leftovers.js';
+import { sendOwnRegionLimits } from './replica-limit-updates.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
@@ -26,6 +27,7 @@ export async function updatePhaseTable(
     UpdateInScopeLocals,
     | 'previousProperties'
     | 'currentRegion'
+    | 'context'
     | 'maskSecrets'
     | 'properties'
     | 'physicalId'
@@ -160,7 +162,10 @@ export async function updatePhaseTable(
   };
   const nextMaxRead = resolveCeiling(desiredCeilings.read, awsOnDemand?.MaxReadRequestUnits);
   const nextMaxWrite = resolveCeiling(desiredCeilings.write, awsOnDemand?.MaxWriteRequestUnits);
-  if (nextMaxRead !== undefined) onDemandPayload.MaxReadRequestUnits = nextMaxRead;
+  const ownRegionRead = staysReplicated && newBilling !== 'PROVISIONED' ? nextMaxRead : undefined;
+  if (nextMaxRead !== undefined && ownRegionRead === undefined) {
+    onDemandPayload.MaxReadRequestUnits = nextMaxRead;
+  }
   if (nextMaxWrite !== undefined) onDemandPayload.MaxWriteRequestUnits = nextMaxWrite;
   // Step 3 runs before the billing flip: on PROVISIONED -> PAY_PER_REQUEST, ceilings must wait
   // until after it.
@@ -384,6 +389,12 @@ export async function updatePhaseTable(
       undefined,
       maskSecrets
     );
+  }
+  if (ownRegionRead !== undefined) {
+    markUnsettled('ReadOnDemandThroughputSettings');
+    await sendOwnRegionLimits.call(this, scope, {
+      OnDemandThroughputOverride: { MaxReadRequestUnits: ownRegionRead },
+    });
   }
   // Must run after the BillingMode flip; a flip to PAY_PER_REQUEST forces autoscaling teardown.
   const writeAutoScalingOld = (

@@ -1,3 +1,11 @@
+import {
+  mergeSsmWrites,
+  NO_SSM_WRITES,
+  precedingLogicalIds,
+  type SsmWrites,
+  ssmWriteLookup,
+  withoutSsmRemovals,
+} from '../../../analyzer/run-ssm-writes.js';
 import { ownNameHolderWarnings } from '../../../deployment/own-name-holder.js';
 import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
 import { deletedRowRecordTainted, maskDeletedSubtree } from './deleted-subtree-taint.js';
@@ -84,8 +92,8 @@ import { computeStackDiff } from './compute-stack-diff.js';
 import {
   type CrossStackPreview,
   orderProducersFirst,
+  templatesMayExport,
 } from '../../../analyzer/cross-stack-preview.js';
-import { TemplateParser } from '../../../analyzer/template-parser.js';
 import {
   noEchoFedChildParameters,
   changedChildParameters,
@@ -124,6 +132,9 @@ export async function buildDiffTree(args: {
   onMovedOutputs?: (names: ReadonlySet<string>) => void;
   parentRow?: ParentRowInputs;
   mayWriteSsm?: MayWriteSsm;
+  ssmWritesBefore?: SsmWrites;
+  /** Receives what this stack's deploy writes to SSM, once its subtree is walked. */
+  onSsmWrites?: (writes: SsmWrites) => void;
   canonicalizeProperties?: CanonicalizePropertiesFn;
   ccRouteUnavailableReason?: CcRouteUnavailableReason;
   /**
@@ -185,6 +196,8 @@ export async function buildDiffTree(args: {
     onMovedOutputs,
     parentRow,
     mayWriteSsm,
+    ssmWritesBefore = NO_SSM_WRITES,
+    onSsmWrites,
     canonicalizeProperties,
     ccRouteUnavailableReason,
     assetRedirect,
@@ -261,6 +274,8 @@ export async function buildDiffTree(args: {
   for (const value of readsTaintedCrossStack ? (crossStackPreview?.taintedValues() ?? []) : []) {
     recordLogOnlyValue(passedSecretRecordNeedles, value);
   }
+  // The deploy skips an unchanged row's stack, so its template publishes and writes nothing.
+  const nodeRuns = !isNestedChild || ssmNameHeal === 'apply';
   const underPassedSecretNeedles = <T>(run: () => Promise<T>): Promise<T> =>
     hasMaskableValues(passedSecretRecordNeedles)
       ? withPrintingSecrets(passedSecretRecordNeedles, run)
@@ -282,6 +297,7 @@ export async function buildDiffTree(args: {
           ...(parentMovedParameters && { parentMovedParameters }),
           ...(parentSecretParameters && { parentSecretParameters }),
           ...(mayWriteSsm && { mayWriteSsm }),
+          ssmWritesBefore,
           ...(canonicalizeProperties && { canonicalizeProperties }),
           ...(ccRouteUnavailableReason && { ccRouteUnavailableReason }),
           ...(cfnFallback !== undefined && { cfnFallback }),
@@ -293,7 +309,7 @@ export async function buildDiffTree(args: {
           ...(consumerAccount && { consumerAccount }),
           ...(crossStackPreview && {
             crossStackPreview,
-            recordCrossStackPreview: !isNestedChild,
+            recordCrossStackPreview: nodeRuns,
             secretFedNames: passedSecretNames,
           }),
           ...(previewOrphanAdoption && { previewOrphanAdoption }),
@@ -413,7 +429,23 @@ export async function buildDiffTree(args: {
       stateAfterAdoption.resources
     );
   }
-  if (!recursive) return node;
+  if (!recursive) {
+    if (onSsmWrites) {
+      const unwalked = Object.entries(nestedTemplates)
+        .filter(([logicalId]) => childRowRunsEngine(changes.get(logicalId)))
+        .map(([logicalId, file]) => nestedTemplatesUnder({ [logicalId]: file }));
+      const templates = unwalked.flatMap((under) => [...under]);
+      const own = mergeSsmWrites((await stackDiff.ssmWrites(new Map())).values());
+      onSsmWrites(
+        withoutSsmRemovals(
+          own,
+          templatesMayWriteSsm(() => templates)
+        )
+      );
+      crossStackPreview?.dropRemovedExports(stackName, templatesMayExport(templates));
+    }
+    return node;
+  }
 
   const templateRows = Object.entries(effectiveTemplate.Resources ?? {}).filter(
     ([, resource]) => resource?.Type === NESTED_STACK_RESOURCE_TYPE
@@ -421,7 +453,8 @@ export async function buildDiffTree(args: {
   const templateChildIds = new Set(templateRows.map(([logicalId]) => logicalId));
   const childNodes = new Map<string, DiffTreeNode>();
   const movedNestedOutputs = new Map<string, ReadonlySet<string>>();
-  for (const [logicalId, resource] of producersFirst(templateRows)) {
+  const nestedSsmWrites = new Map<string, SsmWrites>();
+  for (const [logicalId, resource] of producersFirst(templateRows, effectiveTemplate)) {
     const childTemplatePath = nestedTemplates[logicalId];
     if (!childTemplatePath) {
       throw new Error(
@@ -506,7 +539,8 @@ export async function buildDiffTree(args: {
         consumerAccount,
         { inherited: inheritedSecretTokens, child: childSecretTokens },
         crossStackPreview,
-        childMovedParameters
+        childMovedParameters,
+        ssmWriteLookup({ region, account: consumerAccount }, ssmWritesBefore)
       )
     );
     unbindUnreadPieces(
@@ -553,6 +587,18 @@ export async function buildDiffTree(args: {
       template,
       ...nestedTemplatesUnder(nestedTemplates, logicalId),
     ]);
+    const childRuns = childRowRunsEngine(changes.get(logicalId));
+    const preceding = childRuns
+      ? precedingLogicalIds(effectiveTemplate, logicalId)
+      : new Set<string>();
+    const writtenBefore = (writes: ReadonlyMap<string, SsmWrites>): SsmWrites[] =>
+      [...writes].filter(([id]) => preceding.has(id)).map(([, write]) => write);
+    const ownSsmWrites =
+      childRuns && preceding.size > 0
+        ? await stackDiff.ssmWrites(movedNestedOutputs)
+        : new Map<string, SsmWrites>();
+    const precedingStacks = [...preceding].map((id) => `${stackName}~${id}`);
+    const childPreview = crossStackPreview?.seenAfter(precedingStacks);
     const buildChild = (): Promise<DiffTreeNode> =>
       buildDiffTree({
         stackName: childStackName,
@@ -584,9 +630,17 @@ export async function buildDiffTree(args: {
         ...(preflight && {
           preflight: childPreflight(preflight, effectiveTemplate, logicalId, settledConditions),
         }),
+        ...(childRuns && {
+          ssmWritesBefore: mergeSsmWrites([
+            ssmWritesBefore,
+            ...writtenBefore(ownSsmWrites).map((writes) => withoutSsmRemovals(writes)),
+            ...writtenBefore(nestedSsmWrites),
+          ]),
+          onSsmWrites: (writes: SsmWrites) => nestedSsmWrites.set(logicalId, writes),
+        }),
         ...(producerLookup && { producerLookup }),
         ...(consumerAccount && { consumerAccount }),
-        ...(crossStackPreview && { crossStackPreview }),
+        ...(childPreview && { crossStackPreview: childPreview }),
         ...(previewOrphanAdoption && { previewOrphanAdoption }),
         ...(attributeHealerFor && { attributeHealerFor }),
         ...(liveDbInstanceZoneReaderFor && { liveDbInstanceZoneReaderFor }),
@@ -646,25 +700,33 @@ export async function buildDiffTree(args: {
       secretBearingAbove,
       printingSecrets,
       refusalRecovery,
-      diffPrintingSecrets([nodeDerivedNames, nodeStateNames])
+      diffPrintingSecrets([nodeDerivedNames, nodeStateNames]),
+      nodeRuns && !(resource.deletionPolicy ?? '').startsWith('Retain')
+        ? {
+            ...(crossStackPreview && { crossStackPreview }),
+            onSsmWrites: (writes) => nestedSsmWrites.set(`${logicalId}~`, writes),
+          }
+        : undefined
     );
     if (deletedRowRecordTainted(resource, crossStackPreview)) maskDeletedSubtree(deleted);
     node.children.push(deleted);
+  }
+  if (onSsmWrites) {
+    const own = await stackDiff.ssmWrites(movedNestedOutputs);
+    onSsmWrites(mergeSsmWrites([...nestedSsmWrites.values(), ...own.values()]));
   }
 
   return node;
 }
 
-/** A nested stack whose parameters read another's outputs is previewed after it. */
+/** A nested stack is previewed after each one the deploy finishes before it. */
 function producersFirst(
-  rows: ReadonlyArray<[string, TemplateResource]>
+  rows: ReadonlyArray<[string, TemplateResource]>,
+  template: CloudFormationTemplate
 ): Array<[string, TemplateResource]> {
-  const parser = new TemplateParser();
-  const readIds = ([, resource]: [string, TemplateResource]): Set<string> =>
-    parser.extractReferences(resource.Properties?.['Parameters']);
-  return orderProducersFirst(rows, (row) => {
-    const read = readIds(row);
-    return rows.filter(([id]) => read.has(id));
+  return orderProducersFirst(rows, ([logicalId]) => {
+    const preceding = precedingLogicalIds(template, logicalId);
+    return rows.filter(([id]) => preceding.has(id));
   });
 }
 
@@ -676,7 +738,10 @@ async function buildDeletedSubtree(
   parentHasSecretReference: boolean,
   inheritedSecrets: RecordedSecretValues,
   refusalRecovery: LockRecoveryContext | undefined,
-  inheritedDerivedNames: RecordedSecretValues
+  inheritedDerivedNames: RecordedSecretValues,
+  removals:
+    | { crossStackPreview?: CrossStackPreview; onSsmWrites: (writes: SsmWrites) => void }
+    | undefined
 ): Promise<DiffTreeNode> {
   const { state, unreadable, unreadableContainers } = await loadStateOrEmpty(
     stackName,
@@ -688,13 +753,18 @@ async function buildDeletedSubtree(
     inheritedDerivedNames,
     stateDerivedNames(state.resources ?? {}),
   ]);
-  const { changes, securityDiff, outputChanges, constructPath, checkChanges } =
+  const { changes, securityDiff, outputChanges, constructPath, checkChanges, ssmWrites } =
     await computeStackDiff(state, EMPTY_TEMPLATE, region, stackName, stateBackend, diffCalculator, {
       inheritSecretBearingTemplate: parentHasSecretReference,
       inheritedSecrets,
       ...(hasMaskableValues(derivedNames) && { inheritedDerivedNames: derivedNames }),
       ...(refusalRecovery && { refusalRecovery }),
+      ...(removals?.crossStackPreview && {
+        crossStackPreview: removals.crossStackPreview,
+        recordCrossStackPreview: true,
+      }),
     });
+  const removed = removals ? [...(await ssmWrites(new Map())).values()] : [];
   const node: DiffTreeNode = {
     stackName,
     displayName: stackName,
@@ -727,10 +797,14 @@ async function buildDeletedSubtree(
         parentHasSecretReference,
         inheritedSecrets,
         refusalRecovery,
-        derivedNames
+        derivedNames,
+        removals && !(resource.deletionPolicy ?? '').startsWith('Retain')
+          ? { ...removals, onSsmWrites: (writes) => removed.push(writes) }
+          : undefined
       )
     );
   }
+  removals?.onSsmWrites(mergeSsmWrites(removed));
   return node;
 }
 

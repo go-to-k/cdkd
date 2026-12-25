@@ -13,6 +13,7 @@ import type { ResourceChange, StackState, SupersededResourceRecord } from '../..
 import type { ResourceDeleteResult, ResourceUpdateResult } from '../../../types/resource.js';
 import { deleteHandedOver } from '../../delete-outcome.js';
 import type { DeferredReplacedDelete } from './deferred-deletes.js';
+import { ReplacementDeleteMarking } from './delete-marker.js';
 
 /**
  * deploy() replaces this object rather than clearing it, so a reused engine never sees old
@@ -78,6 +79,13 @@ export class ReplacementRunState {
     this.replacementAttempts.set(logicalId, 'old-untouched');
   }
 
+  readonly deleteMarking = new ReplacementDeleteMarking();
+
+  /** Before the old resource's delete is sent; after its pre-delete refusals and snapshot. */
+  markBeforeOldDelete(logicalId: string): Promise<void> {
+    return this.deleteMarking.beforeOldDelete(logicalId);
+  }
+
   /** Before the old resource's delete is sent: a failed one may have removed or stripped it. */
   noteOldDeleteSent(logicalId: string): void {
     if (this.replacementAttempts.has(logicalId)) {
@@ -86,7 +94,9 @@ export class ReplacementRunState {
   }
 
   noteOldDeleteFailed(logicalId: string, error: unknown): void {
-    if (this.replacementAttempts.has(logicalId) && deleteChangedNothing(error)) {
+    if (!deleteChangedNothing(error)) return;
+    this.deleteMarking.settle(logicalId);
+    if (this.replacementAttempts.has(logicalId)) {
       this.replacementAttempts.set(logicalId, 'old-untouched');
     }
   }
@@ -117,6 +127,7 @@ export class ReplacementRunState {
   noteOldDeleted(logicalId: string, result: void | ResourceDeleteResult): boolean {
     const gone = !deleteHandedOver(result);
     (gone ? this.oldDeletedBeforeCreate : this.retainedOldOnReplacement).add(logicalId);
+    if (!gone) this.deleteMarking.settle(logicalId);
     return gone;
   }
 

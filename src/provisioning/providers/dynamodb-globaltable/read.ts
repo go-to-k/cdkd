@@ -10,7 +10,7 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import { WARM_THROUGHPUT_MEMBERS, coerceWarmThroughput } from '../../dynamodb-warm-throughput.js';
-import { desiredIndexEntriesByName } from '../dynamodb-table/indexes.js';
+import { desiredIndexEntriesByName, reverseMapSecondaryIndex } from '../dynamodb-table/indexes.js';
 import { readbackWarmThroughput } from '../dynamodb-table/warm-throughput.js';
 import { readbackVectorIndexes } from '../../dynamodb-vector-indexes.js';
 import {
@@ -43,7 +43,12 @@ import {
   TABLE_READ_PROVISIONED_KEY,
 } from './replica-shape.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
-import { readDeclaredReplicaIndexInsights, writtenReplicaTags } from './read-support.js';
+import { writtenReplicaTags } from './read-support.js';
+import {
+  attachDeclaredReplicaIndexInsights,
+  replicaIndexInsightSides,
+} from './replica-index-insights.js';
+import { attachDeclaredReplicaReadLimits } from './replica-read-limits.js';
 import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
 
 /**
@@ -154,26 +159,17 @@ export async function readUnsettled(
   desiredProperties?: Record<string, unknown>,
   attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-  const declaredIndexes = declaredReplicaIndexNames([
-    desiredProperties?.['Replicas'],
-    recordedProperties?.['Replicas'],
-  ]);
-  const live = await declaredReplicaIndexScope.run(declaredIndexes, () =>
-    strictReadScope.run(names, () =>
-      this.readCurrentState(physicalId, logicalId, resourceType, recordedProperties)
+  const replicaSides = [desiredProperties?.['Replicas'], recordedProperties?.['Replicas']];
+  const live = await declaredReplicaIndexScope.run(declaredReplicaIndexNames(replicaSides), () =>
+    replicaIndexInsightSides.run(names.has('Replicas') ? replicaSides : [], () =>
+      strictReadScope.run(names, () =>
+        this.readCurrentState(physicalId, logicalId, resourceType, recordedProperties)
+      )
     )
   );
   if (typeof live !== 'object' || live === null) return live;
   const out: Record<string, unknown> = { ...live };
   if (out['BillingMode'] === 'PAY_PER_REQUEST') delete out['WriteProvisionedThroughputSettings'];
-  if (names.has('Replicas') && Array.isArray(out['Replicas'])) {
-    out['Replicas'] = await readDeclaredReplicaIndexInsights.call(
-      this,
-      physicalId,
-      out['Replicas'],
-      [desiredProperties?.['Replicas'], recordedProperties?.['Replicas']]
-    );
-  }
   const unnamed: UnnamedLiveEntry[] = [];
   for (const name of names) {
     if (!Object.hasOwn(out, name)) continue;
@@ -233,7 +229,9 @@ export async function readCurrentState(
     result['BillingMode'] = billingMode || 'PROVISIONED';
 
     if (table.LocalSecondaryIndexes && table.LocalSecondaryIndexes.length > 0) {
-      result['LocalSecondaryIndexes'] = table.LocalSecondaryIndexes;
+      result['LocalSecondaryIndexes'] = table.LocalSecondaryIndexes.map((lsi) =>
+        reverseMapSecondaryIndex(lsi, undefined, true)
+      );
     }
 
     if (table.StreamSpecification?.StreamEnabled && table.StreamSpecification.StreamViewType) {
@@ -326,6 +324,16 @@ export async function readCurrentState(
               );
               regionalRead = regional.Table?.ProvisionedThroughput?.ReadCapacityUnits;
               regionalIndexes = regional.Table?.GlobalSecondaryIndexes;
+              if (!provisioned) {
+                attachDeclaredReplicaReadLimits.call(
+                  this,
+                  entry,
+                  regional.Table,
+                  properties,
+                  context,
+                  { served, notRead }
+                );
+              }
               protection = regional.Table?.DeletionProtectionEnabled;
               disassociationProtection = regional.Table?.DisassociationProtectionEnabled;
               streamArn = regional.Table?.LatestStreamArn;
@@ -519,6 +527,14 @@ export async function readCurrentState(
       if (localReplica && replicaIndexEntries.length > 0) {
         localReplica['GlobalSecondaryIndexes'] = replicaIndexEntries;
       }
+      await attachDeclaredReplicaIndexInsights.call(this, {
+        tableName: tableNameForSubs,
+        currentRegion,
+        replicas,
+        indexNames: new Set(cfnIndexes.map((index) => index['IndexName'])),
+        properties,
+        context,
+      });
     }
 
     // -1 is the reset sentinel; read right after the update that sent it, it means no ceiling.

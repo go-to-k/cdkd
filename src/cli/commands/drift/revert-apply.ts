@@ -79,7 +79,7 @@ import {
   revertBagWithoutOffFeatureSettings,
 } from './revert-off-feature-settings.js';
 import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
-import { withUnappliedMarksKept } from './revert-unapplied-mark.js';
+import { refusedChangePaths, withUnappliedMarksKept } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
   stackResourceTypes,
@@ -272,6 +272,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
                 ConnectionInput: stateResource.properties?.['ConnectionInput'],
               },
             }),
+            ...(outcome.resourceType === 'AWS::DynamoDB::GlobalTable' &&
+              unsettledPropertiesOf(stateResource).size === 0 && {
+                revertTemplateProperties: { Replicas: stateResource.properties?.['Replicas'] },
+              }),
             ...(outcome.resourceType === 'AWS::KinesisFirehose::DeliveryStream' && {
               revertTemplateProperties: stateResource.properties ?? {},
             }),
@@ -452,7 +456,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       logicalId: outcome.logicalId,
       resourceType: outcome.resourceType,
       paths: verifiedPaths,
-      driftedBefore: outcome.changes.map((change) => change.path),
+      driftedBefore: [
+        ...outcome.changes.map((change) => change.path),
+        ...refusedChangePaths(outcome),
+      ],
       ...(withheld.length > 0 && { withheld }),
       // A kept member was sent back as it is, so only its path can show it still differs.
       differsFromSent: (live) => [

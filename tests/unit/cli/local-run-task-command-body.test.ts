@@ -279,6 +279,12 @@ let mountedBytes: string | undefined;
  */
 const createdCredsDirs = new Set<string>();
 
+/** The command's own handler: the credentials writer's guard listener may be registered after it. */
+function commandListener(signal: 'SIGINT' | 'SIGTERM'): (() => void) | undefined {
+  const own = process.listeners(signal).filter((l) => l.name !== 'cdkdProfileCredentialsGuard');
+  return own[own.length - 1] as (() => void) | undefined;
+}
+
 beforeEach(() => {
   runEcsTaskMock.mockReset();
   cleanupEcsRunMock.mockReset();
@@ -631,9 +637,15 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     setEnv('HOME', credsDir);
     const { getLogger } = await import('../../../src/utils/logger.js');
     const info = vi.spyOn(getLogger(), 'info');
+    const guards = (): number =>
+      process.listeners('exit').length +
+      process.listeners('SIGINT').filter((l) => l.name === 'cdkdProfileCredentialsGuard').length;
+    const guardsBefore = guards();
     let output: string;
     try {
       await runTask(['--detach']);
+      // Released to the task record: this process's exit must not remove it.
+      expect(guards(), 'the detached file is still removed at exit').toBe(guardsBefore);
       output = info.mock.calls.map(([message]) => message).join('\n');
     } finally {
       info.mockRestore();
@@ -657,6 +669,54 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     // NOT cleaned up here: `afterEach` sweeps every tmpdir the subject created,
     // so this case's deliberate survivor is removed on the failure path too.
   });
+
+  it.each([
+    { retained: true, started: [{ name: 'app', id: 'c'.repeat(64) }] },
+    { retained: false, started: [] },
+  ])(
+    '--keep-running: a retained task keeps the credentials file for stop-task, an unretained one removes it (retained: $retained)',
+    async ({ retained, started }) => {
+      setEnv('HOME', credsDir);
+      const { createEcsRunState } = await import('../../../src/local/ecs-task-runner.js');
+      vi.mocked(createEcsRunState).mockReturnValueOnce({
+        network: { networkName: 'n', networkId: 'a'.repeat(64), sidecarContainerId: 'b'.repeat(64) },
+        forwarders: [],
+        startedContainers: started,
+        dockerVolumeNames: [],
+      } as never);
+      // The runner's retain branch: it consults the hook and stops nothing.
+      cleanupEcsRunMock.mockImplementationOnce(
+        async (_state: unknown, opts: { retainTask: () => boolean }) => {
+          opts.retainTask();
+        }
+      );
+      const guards = (): number =>
+        process.listeners('exit').length +
+        process.listeners('SIGINT').filter((l) => l.name === 'cdkdProfileCredentialsGuard').length;
+      const guardsBefore = guards();
+      const { getLogger } = await import('../../../src/utils/logger.js');
+      const info = vi.spyOn(getLogger(), 'info');
+      let output: string;
+      try {
+        await runTask(['--keep-running']);
+        output = info.mock.calls.map(([message]) => message).join('\n');
+      } finally {
+        info.mockRestore();
+      }
+      const mounted = (
+        runEcsTaskMock.mock.calls[0]?.[1] as { profileCredentialsFile?: { hostPath: string } }
+      ).profileCredentialsFile!;
+      expect(existsSync(mounted.hostPath)).toBe(retained);
+      expect(guards(), 'a guard is left behind').toBe(guardsBefore);
+      if (retained) {
+        const { readTask, taskIds } = await import(
+          '../../../src/local/ecs-task-runner/detached-record.js'
+        );
+        expect(readTask(taskIds()[0]!)!.profileDir).toBe(path.dirname(mounted.hostPath));
+        expect(output).toContain(`stays at ${mounted.hostPath} until stop-task`);
+      }
+    }
+  );
 
   it.each(['--detach', '--keep-running'])(
     'KEEPS the wiring files the containers mount under %s, and records them (go-to-k/cdkd#8401)',
@@ -771,7 +831,7 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     expect(output).not.toContain(dir);
   });
 
-  it('NAMES the credentials file on the double-^C force-exit', async () => {
+  it('the double-^C force-exit leaves the credentials file to its exit listener', async () => {
     // Issue [#3410](https://github.com/go-to-k/cdkd/issues/3410). The second ^C
     // calls `process.exit(130)`, which runs no `finally` and awaits nothing --
     // so `cleanup()` never fires and the mode-0600 tmpdir survives with live
@@ -807,8 +867,7 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
         (_task: unknown, runOpts: { profileCredentialsFile?: { hostPath: string } }) => {
           hostPath = runOpts.profileCredentialsFile?.hostPath;
           if (hostPath) createdCredsDirs.add(path.dirname(hostPath));
-          const listeners = process.listeners('SIGINT');
-          const handler = listeners[listeners.length - 1] as (() => void) | undefined;
+          const handler = commandListener('SIGINT');
           expect(handler, 'the command body registered no SIGINT handler').toBeDefined();
           handler!();
           handler!();
@@ -832,14 +891,9 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     const forceExit = stderrChunks.find((c) => c.includes('Force-exit on second ^C'));
     expect(forceExit, `no force-exit line in ${JSON.stringify(stderrChunks)}`).toBeDefined();
 
-    // THE DEFECT, stated as the assertion: the path is in the line.
-    expect(
-      forceExit,
-      'the force-exit message does not name the stranded credentials tmpdir, so an operator ' +
-        'is not even told one exists'
-    ).toContain(hostPath!);
-    // ...and the sentence says what to DO with it, not merely that it exists.
-    expect(forceExit).toContain('delete');
+    // `process.exit` runs the writer's exit listener, which removes the file or names it itself.
+    expect(forceExit).not.toContain(hostPath!);
+    expect(forceExit).not.toContain('NOT removed');
     expect(exitCodes).toContain(130);
   });
 
@@ -867,8 +921,7 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
       runEcsTaskMock.mockImplementation(
         (_task: unknown, runOpts: { profileCredentialsFile?: { hostPath: string } }) => {
           expect(runOpts.profileCredentialsFile).toBeUndefined();
-          const listeners = process.listeners('SIGINT');
-          const handler = listeners[listeners.length - 1] as (() => void) | undefined;
+          const handler = commandListener('SIGINT');
           handler!();
           handler!();
           return Promise.resolve({
@@ -981,7 +1034,7 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
   it.each([
     { when: 'after the credentials were disposed', afterDispose: true },
     { when: 'before the credentials were disposed', afterDispose: false },
-  ])('a second ^C $when names the file only if it still exists', async ({ afterDispose }) => {
+  ])('a second ^C $when does not name the file', async ({ afterDispose }) => {
     const stderrChunks: string[] = [];
     const realExit = process.exit;
     const realWrite = process.stderr.write;
@@ -1006,8 +1059,7 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     };
     let hostPath: string | undefined;
     const sigint = (): void => {
-      const listeners = process.listeners('SIGINT');
-      (listeners[listeners.length - 1] as () => void)();
+      commandListener('SIGINT')!();
     };
     cleanupEcsRunMock.mockImplementation(
       async (_state: unknown, opts: { afterContainersStopped?: () => Promise<void> }) => {
@@ -1046,13 +1098,8 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     expect(hostPath, 'no credentials file was mounted').toBeDefined();
     const forceExit = stderrChunks.find((c) => c.includes('Force-exit on second ^C'));
     expect(forceExit, `no force-exit line in ${JSON.stringify(stderrChunks)}`).toBeDefined();
-    if (afterDispose) {
-      expect(forceExit).not.toContain('NOT removed');
-      expect(forceExit).not.toContain(hostPath!);
-    } else {
-      expect(forceExit).toContain('NOT removed');
-      expect(forceExit).toContain(hostPath!);
-    }
+    expect(forceExit).not.toContain('NOT removed');
+    expect(forceExit).not.toContain(hostPath!);
   });
 
   it('flushes stdout and stderr after the cleanup and before the single-^C exit', async () => {
@@ -1087,8 +1134,7 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
 
     try {
       runEcsTaskMock.mockImplementation(async () => {
-        const listeners = process.listeners('SIGINT');
-        const handler = listeners[listeners.length - 1] as (() => void) | undefined;
+        const handler = commandListener('SIGINT');
         expect(handler, 'the command body registered no SIGINT handler').toBeDefined();
         handler!();
         await exitCalled;
@@ -1154,8 +1200,7 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     try {
       runEcsTaskMock.mockImplementation(async (_task: unknown, _opts: unknown, state) => {
         if (interrupted) {
-          const listeners = process.listeners('SIGINT');
-          (listeners[listeners.length - 1] as () => void)();
+          commandListener('SIGINT')!();
           await new Promise((r) => setImmediate(r));
           if (closingError) throw new EcsTaskRunnerError('cdkd-unit-network-gone');
           throw new EcsTaskInterruptedError();
@@ -1252,8 +1297,7 @@ describe('localRunTaskCommand body: SIGTERM tears down what SIGINT does (go-to-k
   // The handler is taken off `process` rather than re-emitted, so no unrelated
   // listener in the vitest worker runs (see the double-^C case above).
   function fire(signal: 'SIGINT' | 'SIGTERM'): void {
-    const listeners = process.listeners(signal);
-    const handler = listeners[listeners.length - 1] as (() => void) | undefined;
+    const handler = commandListener(signal);
     expect(handler, `the command body registered no ${signal} handler`).toBeDefined();
     handler!();
   }
@@ -1355,9 +1399,8 @@ describe('localRunTaskCommand body: SIGTERM tears down what SIGINT does (go-to-k
 
       const forceExit = io.stderr.find((c) => c.includes(`Force-exit on ${label}`));
       expect(forceExit, `no force-exit line in ${JSON.stringify(io.stderr)}`).toBeDefined();
-      // The stranded-credentials notice rides the SIGTERM arm too.
       expect(hostPath).toBeDefined();
-      expect(forceExit).toContain(hostPath!);
+      expect(forceExit).not.toContain(hostPath!);
       // The force-exit is the FIRST exit: it does not wait for the teardown.
       expect(io.exits[0]).toBe(code);
     }
@@ -1448,7 +1491,9 @@ describe('localRunTaskCommand body: SIGTERM tears down what SIGINT does (go-to-k
     const before = process.listeners('SIGTERM').length;
     let during: number | undefined;
     runEcsTaskMock.mockImplementation(async () => {
-      during = process.listeners('SIGTERM').length;
+      during = process.listeners('SIGTERM').filter(
+        (l) => l.name !== 'cdkdProfileCredentialsGuard'
+      ).length;
       return RESULT;
     });
     await runTask();

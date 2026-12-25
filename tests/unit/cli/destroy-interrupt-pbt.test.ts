@@ -4,9 +4,9 @@
  * `reconcileDestroyUnsettled`, the twin of the TLA+ model
  * `specs/tla/destroy-interrupt/CdkdDestroyInterrupt.tla` (go-to-k/cdkd#9194):
  *
- *   GoneRecordSuspect (CdkdDestroyInterrupt.tla:160) -> every record the
+ *   GoneRecordSuspect (CdkdDestroyInterrupt.tla:225) -> every record the
  *     stopped destroy left whose resource AWS deleted is a suspect.
- *   DeployConverges (CdkdDestroyInterrupt.tla:164) -> after the deploy's read,
+ *   DeployConverges (CdkdDestroyInterrupt.tla:230) -> after the deploy's read,
  *     every record it keeps names a resource AWS still holds.
  *
  * Replay a failure with the `{ seed, path, endOnFailure: true }` fast-check

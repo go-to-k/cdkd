@@ -469,7 +469,7 @@ including `ResolverContext`, live in
 `intrinsic-resolver/support.ts` and the `ref-values.ts`, `context.ts` and
 `account-drain.ts` it re-exports; the method groups live beside them in
 `intrinsic-resolver/` (`getatt.ts` with `getatt-heal.ts`, `getatt-refusals.ts` and
-the `getatt-construct-*.ts` per-type handlers, `cross-stack.ts`, `cfn-fallback.ts`,
+the `getatt-construct-*.ts` per-type handlers, `cross-stack.ts`, `cfn-fallback.ts` with `cfn-record-name.ts`,
 `stack-output.ts`, `stack-state.ts`, `dynamic-refs.ts` with `dynamic-ref-lookups.ts`,
 `string-functions.ts` with `sub.ts`, `functions.ts`, `masking.ts` with
 `masking-display.ts`, `params-conditions.ts`, `parameter-secrets.ts`,
@@ -745,6 +745,10 @@ leaves the removed ones, which it has no operation for, alive and recorded.
 Before its first removal delete a pass records those removals in the stack's
 state, so a deploy killed mid-delete leaves their records marked for the next
 deploy's existence reads (issue [#9207](https://github.com/go-to-k/cdkd/issues/9207)).
+A replacement that deletes the old resource while its record still names it
+saves the same marker first, batching replacements whose deletes are ready
+together, and the save holding the new record drops it
+(`replacement/delete-marker.ts`, issue [#9227](https://github.com/go-to-k/cdkd/issues/9227)).
 A child's queued pass deletes its removals in the child's name scope and
 nested-stack context, and its one conditional write also drops each deleted
 removal's record (while the fresh read still records it as deleted) and

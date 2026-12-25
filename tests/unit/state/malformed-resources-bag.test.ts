@@ -3135,7 +3135,7 @@ describe('write-capable commands refuse; read-only ones repair', () => {
   const FIRST_DEREF: Record<string, string> = {
     'src/cli/commands/scrub.ts': 'Object.entries(state.resources',
     'src/cli/commands/import.ts': 'hasOwnProperty.call(existingState.resources',
-    'src/cli/commands/orphan.ts': 'Object.hasOwn(state.resources, id)',
+    'src/cli/commands/orphan.ts': 'orphanableIds(state)',
     'src/cli/commands/rollback.ts': 'recordsToReplay(baseState)',
     'src/deployment/deploy-engine/deploy-flow.ts': 'Object.keys(currentState.resources).length',
     'src/cli/commands/destroy-runner.ts': 'Object.keys(state.resources).length',

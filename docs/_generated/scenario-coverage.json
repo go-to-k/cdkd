@@ -1059,6 +1059,11 @@
       "scenarios": []
     },
     {
+      "name": "cloudfront-continuous-deployment",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cloudfront-function-url",
       "annotated": true,
       "scenarios": [
@@ -1465,6 +1470,11 @@
     },
     {
       "name": "diagnose-failed-deploy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "diff-cross-stack-ssm",
       "annotated": false,
       "scenarios": []
     },
@@ -3248,6 +3258,11 @@
       "scenarios": []
     },
     {
+      "name": "nested-retained-child",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nested-stack",
       "annotated": false,
       "scenarios": []
@@ -3385,6 +3400,11 @@
     },
     {
       "name": "orphan-getatt-takeover",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "orphan-replaced-resource",
       "annotated": false,
       "scenarios": []
     },
@@ -3940,6 +3960,11 @@
     },
     {
       "name": "route53resolver-rule",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "s3-acl-cc-move-diff",
       "annotated": false,
       "scenarios": []
     },
@@ -5539,6 +5564,7 @@
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
     "cfn-managed-dependency",
+    "cloudfront-continuous-deployment",
     "cloudtrail-trail",
     "cloudwatch-metric-stream-default-name",
     "codebuild-drift-readback",
@@ -5579,6 +5605,7 @@
     "destroy-network-gaps",
     "detective-graph-tags",
     "diagnose-failed-deploy",
+    "diff-cross-stack-ssm",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
     "diff-prefix-migration",
@@ -5786,6 +5813,7 @@
     "nested-cleanup-at-root",
     "nested-old-copy-retry",
     "nested-required-preflight",
+    "nested-retained-child",
     "nested-stack",
     "nested-stack-deep",
     "nested-stack-replace-guard",
@@ -5809,6 +5837,7 @@
     "opensearch-domain-aiml",
     "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
+    "orphan-replaced-resource",
     "partial-create-handback",
     "pcs-cluster-serial-create",
     "perf-cross-backend-check",
@@ -5886,6 +5915,7 @@
     "rollback-stacked-renames",
     "rollback-type-change-same-id",
     "route53resolver-rule",
+    "s3-acl-cc-move-diff",
     "s3-analytics-inventory",
     "s3-bucket-policy-existing",
     "s3-event-notification",

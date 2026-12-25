@@ -123,6 +123,7 @@ export async function rollbackFailedDeploy(
   let autoRollbackClean = false;
   forgetRevertRefusals(stackName, engine.stackRegion);
   let autoRollbackJournaled = false;
+  let replayedClean = false;
   let rollbackOrphans: StackOrphanRecord[] = [];
   let rollbackCreates: RolledBackCreate[] = [];
   let rollbackSuperseded: SupersededResourceRecord[] = [];
@@ -249,6 +250,8 @@ export async function rollbackFailedDeploy(
       },
       autoRollbackJournaled
     );
+    replayedClean =
+      rollbackResult.failures === 0 && rollbackResult.skipped === 0 && !rollbackResult.interrupted;
     for (const id of restoredProducers(
       completedOperations,
       beforeRollback,
@@ -348,6 +351,7 @@ export async function rollbackFailedDeploy(
   if (autoRollbackClean) {
     Object.assign(newResources, withoutUnheldVersions(newResources, currentState));
   }
+  if (replayedClean) settleRevertedReplacements(engine, rollbackRemainingFailedOps);
 
   // If rollback deleted resources, state must reflect it, or the next deploy thinks they still
   // exist.
@@ -501,5 +505,17 @@ export async function rollbackFailedDeploy(
         );
       }
     }
+  }
+}
+
+/** A failed replacement a clean rollback reverted no longer leaves a record of a deleted resource. */
+function settleRevertedReplacements(
+  engine: DeployRun['engine'],
+  remaining: readonly FailedOperation[]
+): void {
+  const unreverted = new Set(remaining.map((op) => op.logicalId));
+  const marking = engine.replacementRun.deleteMarking;
+  for (const logicalId of [...marking.marked]) {
+    if (!unreverted.has(logicalId)) marking.settle(logicalId);
   }
 }

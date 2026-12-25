@@ -32,6 +32,12 @@ A deploy that finds the lock held does not queue behind the other run. It
 tries again three times, two seconds apart, and then fails. The error names
 the holder when cdkd can read the lock.
 
+When the holder ran on the same machine, cdkd also checks its process. A
+process that is gone is named in the error, which then reads as a run that
+was killed or crashed. A holder on another machine cannot be checked, so the
+error says neither. cdkd never releases a lock on this check: two containers
+can share a host name and still not see each other's processes.
+
 If the lock disappears between two attempts, the deploy tries again at once,
 up to three extra times.
 

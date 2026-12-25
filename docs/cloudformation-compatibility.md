@@ -112,6 +112,7 @@ otherwise resets it the same way.
 | Resource and property | cdkd (SDK provider) | CloudFormation and Cloud Control |
 | --- | --- | --- |
 | `AWS::SQS::Queue` `MaximumMessageSize` | 1048576 bytes, as on a new queue | 262144 bytes |
+| `AWS::CloudFront::Distribution` `ContinuousDeploymentPolicyId` | no policy, so the policy and its staging distribution can be deleted | keeps the policy attached, then leaves both in AWS when their deletes are refused |
 
 A queue updated through Cloud Control, for example one pinned with
 `--pin-cc-api`, gets the Cloud Control handler's value.

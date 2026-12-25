@@ -262,6 +262,7 @@ export async function replaceFallbackFor(
       secretNameBagFor(engine.secretsRun, logicalId),
     ]);
     let fallbackDeleteResult: void | ResourceDeleteResult = undefined;
+    await engine.replacementRun.markBeforeOldDelete(logicalId);
     engine.replacementRun.noteOldDeleteSent(logicalId);
     try {
       fallbackDeleteResult = await withPrintingSecrets(updateSecrets, () =>
@@ -325,6 +326,7 @@ export async function replaceFallbackFor(
     });
     const fallbackSkipReason = deleteSkipReason(fallbackDeleteResult);
     if (fallbackSkipReason !== undefined) {
+      engine.replacementRun.deleteMarking.settle(logicalId);
       throw new Error(
         deleteSkippedMessage(
           logicalId,

@@ -1,0 +1,19 @@
+{
+  "name": "cdkd-example-nested-retained-child",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A Retain-kept nested row becomes a stack of its own; a re-added row starts an empty child whose rollback deletes only it (issue #9241)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

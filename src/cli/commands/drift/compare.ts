@@ -274,7 +274,9 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
                 ? 'maskedEcho'
                 : derivedPartitioned.derivedSecretPaths.length > 0
                   ? 'derivedSecret'
-                  : undefined;
+                  : (readContext?.secretKeys?.size ?? 0) > 0
+                    ? 'secretInRecord'
+                    : undefined;
   if (reported.changes.length === 0) {
     if (notComparedCause !== undefined) {
       outcomes.push({

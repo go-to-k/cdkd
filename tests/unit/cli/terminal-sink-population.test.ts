@@ -7,8 +7,11 @@ import { dirname, join, relative, sep } from 'node:path';
  * Every direct terminal write in src/ that bypasses the logger. Human text goes through
  * `writeStdout` / `writeStderr` (or `terminalSafe(...)` inline), a --json payload through
  * `stringifyJsonPayload` / `stringifyJsonLine`; anything else is listed here with its reason.
- * Invisible to this scan: an aliased stream (`const out = process.stdout`) and a write through an
- * injected stream parameter (`out.write`); a regex literal holding a paren can mislead the paren match.
+ * `writeSync` to fd 1 / 2 (a literal or `process.stdout.fd` / `process.stderr.fd`) is a sink too,
+ * sanitized under the same rule for the argument after the fd. Invisible to this scan: an aliased
+ * stream (`const out = process.stdout`), a write through an injected stream parameter
+ * (`out.write`), a `writeSync` whose fd is a variable or that is imported under an alias; a regex literal holding a paren can mislead
+ * the paren match.
  */
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -16,6 +19,9 @@ const SRC_ROOT = join(REPO_ROOT, 'src');
 
 const SINK =
   /^(?![ \t]*(?:\*|\/\/)).*?(?<![\w.$])(?:[\w$]+\.)*?(?:process\.(?:stdout|stderr)\.write|console\.(?:log|info|warn|error|debug|trace|table|dir)|[\w$]+\.question)\s*\(/gm;
+/** Ends after the fd's comma, so the sanitizer rule applies to the data argument alone. */
+const WRITE_SYNC =
+  /^(?![ \t]*(?:\*|\/\/)).*?(?<![\w$])(?:fs\.)?writeSync\s*\(\s*(?:[12]|process\.(?:stdout|stderr)\.fd)\s*,/gm;
 const JSON_PAYLOAD_OPEN = /^`\$\{stringifyJson(?:Payload|Line)\(/;
 
 /** Index of the `)` closing the `(` just before `from`; quotes and template literals are skipped. */
@@ -135,6 +141,12 @@ const RAW: Readonly<Record<string, { readonly sites: number; readonly why: strin
       'Every interpolated value is displayStackName / describeStack output; the file is in the ' +
       'integ-destroy gate scope.',
   },
+  'src/cli/commands/local-profile-credentials-file.ts': {
+    sites: 1,
+    why:
+      'The exit-time notice that a credentials file survived: a constant sentence around a ' +
+      'displayIdent-ed path, written with writeSync because it runs in an exit listener.',
+  },
   'src/cli/commands/local-start-api/command.ts': {
     sites: 3,
     why:
@@ -157,7 +169,7 @@ function scan(): { raw: Record<string, number>; sanitized: number } {
   let sanitized = 0;
   for (const file of walkTsFiles(SRC_ROOT)) {
     const text = readFileSync(file, 'utf-8');
-    for (const match of text.matchAll(SINK)) {
+    for (const match of [...text.matchAll(SINK), ...text.matchAll(WRITE_SYNC)]) {
       if (isSanitizedCall(text, match.index + match[0].length)) {
         sanitized++;
         continue;
@@ -177,8 +189,8 @@ describe('direct terminal sinks in src/', () => {
 
   it('holds LITERAL totals, so the table shrinking is visible on its own', () => {
     const { raw, sanitized } = scan();
-    expect(Object.values(raw).reduce((a, b) => a + b, 0)).toBe(54);
-    expect(Object.keys(RAW)).toHaveLength(27);
+    expect(Object.values(raw).reduce((a, b) => a + b, 0)).toBe(55);
+    expect(Object.keys(RAW)).toHaveLength(28);
     expect(sanitized).toBe(19);
   });
 
@@ -202,6 +214,23 @@ describe('direct terminal sinks in src/', () => {
       expect(isSanitizedCall(line, hits[0]!.index + hits[0]![0].length), line).toBe(sanitized);
     }
     expect([...'  // process.stdout.write(x);'.matchAll(SINK)]).toHaveLength(0);
+  });
+
+  it('sees writeSync to a terminal fd, and applies the same rule to its data argument', () => {
+    const cases: ReadonlyArray<readonly [string, boolean]> = [
+      ['writeSync(2, `${x}\\n`);', false],
+      ['fs.writeSync(1, x);', false],
+      ['writeSync(\n  process.stderr.fd,\n  terminalSafe(x)\n);', true],
+      ['writeSync(process.stdout.fd, terminalSafe(a) + b);', false],
+      ['writeSync(2, `${stringifyJsonLine(x)}\\n`);', true],
+    ];
+    for (const [line, sanitized] of cases) {
+      const hits = [...line.matchAll(WRITE_SYNC)];
+      expect(hits, line).toHaveLength(1);
+      expect(isSanitizedCall(line, hits[0]!.index + hits[0]![0].length), line).toBe(sanitized);
+    }
+    expect([...'writeSync(fd, x);'.matchAll(WRITE_SYNC)]).toHaveLength(0);
+    expect([...'  // writeSync(2, x);'.matchAll(WRITE_SYNC)]).toHaveLength(0);
   });
 
 });

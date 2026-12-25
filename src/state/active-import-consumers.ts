@@ -1,6 +1,11 @@
 import { canonicalizeRegion } from '../utils/aws-partition.js';
-import type { ActiveImportConsumer } from '../utils/error-handler.js';
+import {
+  StackHasActiveImportsError,
+  type ActiveImportConsumer,
+  type UnreadableConsumer,
+} from '../utils/error-handler.js';
 import { consumerHoldsNothing, type EmptyConsumerReader } from './empty-consumer-record.js';
+import { producerRecordKey } from './record-keys.js';
 
 /**
  * Never trust the persistent exports index: a stale one can miss a consumer and let a destroy
@@ -10,7 +15,7 @@ export async function scanActiveConsumers(
   producerStack: string,
   producerRegion: string,
   ctx: { stateBackend: EmptyConsumerReader; baseRegion: string },
-  onUnreadable?: (stackName: string, region: string) => void
+  onUnreadable: (stackName: string, region: string) => void
 ): Promise<ActiveImportConsumer[]> {
   const refs = await ctx.stateBackend.listStacks();
   const results = await Promise.all(
@@ -22,7 +27,8 @@ export async function scanActiveConsumers(
       try {
         const got = await ctx.stateBackend.getState(ref.stackName, region, { readOnly: true });
         const imports = got?.state.imports;
-        if (!got || !imports || imports.length === 0) return null;
+        if (!got || imports === undefined) return null;
+        if (!Array.isArray(imports)) throw new TypeError('malformed imports');
         // Compare regions canonicalized, as the deploy side dedups them; a strict `===` lets a
         // destroy through.
         const matches = imports.filter(
@@ -40,10 +46,30 @@ export async function scanActiveConsumers(
           exportName: entry.exportName,
         }));
       } catch {
-        onUnreadable?.(ref.stackName, region);
+        onUnreadable(ref.stackName, region);
         return null;
       }
     })
   );
   return results.filter((r) => r !== null).flat();
+}
+
+/** An unreadable record may hold an importer, so the destroy refuses rather than guess. */
+export async function refuseDestroyOfImportedProducer(
+  producerStack: string,
+  producerRegion: string,
+  ctx: { stateBackend: EmptyConsumerReader; baseRegion: string }
+): Promise<void> {
+  const unreadable: UnreadableConsumer[] = [];
+  const consumers = await scanActiveConsumers(
+    producerStack,
+    producerRegion,
+    ctx,
+    (stackName, region) => unreadable.push({ stackName, region })
+  );
+  if (consumers.length > 0 || unreadable.length > 0) {
+    const key = (u: UnreadableConsumer): string => producerRecordKey(u.stackName, u.region);
+    unreadable.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+    throw new StackHasActiveImportsError(producerStack, producerRegion, consumers, { unreadable });
+  }
 }

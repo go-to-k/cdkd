@@ -86,6 +86,12 @@ export const UNCOMPARED_REASONS: Record<
       'only PARTIALLY compared: their state holds a secret value, or one built from a secret (an ' +
       'Fn::Split piece, an Fn::Base64 encoding, a join of several, an import from another stack) only as the redaction mask, which no re-run can clear',
   },
+  secretInRecord: {
+    kind: 'unknown',
+    phrase:
+      'only PARTIALLY compared: their state holds a name or a value the comparison needs only ' +
+      'as a secret reference or the redaction mask, which no re-run can clear',
+  },
   skipped: {
     kind: 'byDesign',
     phrase: 'not compared AT ALL: cdkd does not drift-check the type',
@@ -99,6 +105,7 @@ export const ANY_OF_IT_COMPARED: Record<NotComparedCause, boolean> = {
   noEchoParameter: true,
   maskedEcho: true,
   derivedSecret: true,
+  secretInRecord: true,
   captureMissed: true,
   propertyNotRead: true,
   readFailed: false,

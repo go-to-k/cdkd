@@ -9,23 +9,23 @@ paths:
 
 - **state-prefix.ts** — `DEFAULT_STATE_PREFIX` (`'cdkd'`) and
   `CUSTOM_RESOURCE_RESPONSE_PREFIX`, homed in the STATE layer and RE-EXPORTED by
-  `src/cli/commands/state-file-keys.ts` (the reverse import inverts layers).
-  It is only the DEFAULT — commands
-  accept `--state-prefix`, so whole-bucket listings do NOT scope to it.
+  `src/cli/commands/state-file-keys.ts` (the reverse inverts layers).
+  Only the DEFAULT: commands take `--state-prefix`, so whole-bucket listings
+  do NOT scope to it.
 - **s3-noncurrent-version-purge.ts** / **s3-replication-purge-gap.ts**:
   [state-version-purge.md](state-version-purge.md).
-  **lock-contention-message.ts**:
+  **lock-contention-message.ts**, **lock-holder-liveness.ts**:
   [lock-contention-message.md](lock-contention-message.md).
   **malformed-resources-bag.ts**:
   [state-malformed-containers.md](state-malformed-containers.md).
 - **state-bucket-lifecycle.ts** — merges the response expiry rule (#2353),
-  never PUTting an unread config. **token-free-state.ts**: [state-schema.md](state-schema.md).
+  never PUTs an unread config. **token-free-state.ts**: [state-schema.md](state-schema.md).
 - **state-save-conflict.ts** — the only retry a failed conditional `state.json`
   save may make: it writes only over a body this process sent
   (`readOwnStateWrite`), never re-PUTs under a freshly read ETag (#7523).
 - **earlier-state-versions.ts** — READ-only noncurrent `state.json` versions.
-  `stateVersionsBefore` leaves no gap: a caller reads "never changed since"
-  from it (#9001).
+  `stateVersionsBefore` leaves no gap: callers read "never changed since"
+  (#9001).
 - **stack-registry.ts** — `_cdkd-registry/<region>/<stack>.json` names a
   top-level stack's ONE prefix (#4705).
   Every write is conditional (`If-None-Match` / `If-Match`, the release

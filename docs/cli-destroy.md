@@ -125,6 +125,17 @@ A destroy that exits `0` can still leave these behind:
 
 - **Resources with `DeletionPolicy: Retain`.** The policy asks cdkd to keep
   them. cdkd no longer tracks them, so delete them in AWS when you are done.
+- **A nested stack with `DeletionPolicy: Retain`.** Like CloudFormation, cdkd
+  keeps it as a stack of its own, named `<parent>-<id>-retained-<hash>`, and
+  prints that name. The same holds for a deploy that removes the row, or a
+  rollback of the row's create. Delete its resources with
+  `cdkd state destroy <that name>`. A row added back under the same id gets a
+  new, empty nested stack. A nested stack that exports values, whose rollback journal
+  still records failed operations, or whose create-token ledger names creates
+  no record holds yet, is not kept. The destroy
+  or deploy fails, and the row stays. If the move is interrupted, re-run the
+  same command to finish it; until then cdkd refuses to deploy, delete,
+  export or import that nested stack, and to delete the kept one.
 - **Final snapshots of `DeletionPolicy: Snapshot` resources.** AWS bills for
   them. Delete them in AWS, or pass `--skip-final-snapshot` next time. See
   [final snapshots](cli-destroy-guards.md#deletionpolicy-snapshot-final-snapshots-on-delete-skip-final-snapshot).
@@ -166,7 +177,7 @@ says what to do.
 | A nested stack named directly | Refused, exit `2` | [Nested stacks](#nested-stacks) |
 | Another `--state-prefix` records the same stack | Refused before any prompt or delete | [The same stack name under another state prefix](#the-same-stack-name-under-another-state-prefix) |
 | A damaged state record | `STATE_RESOURCES_MALFORMED`, exit `1` | [A damaged state record](cli-destroy-edge-cases.md#a-damaged-state-record-refuses-the-destroy) |
-| Another command wrote the stack's state while the confirmation prompt waited | `STATE_CHANGED`, exit `1`, nothing deleted; re-run the destroy | — |
+| Another command changed the stack's resources, superseded copies or rollback orphans, or deleted its record, after the destroy read its state and before it took the stack lock | `STATE_CHANGED`, exit `1`, nothing deleted; re-run the destroy | — |
 | An unfinished `cdkd refactor` move involves the stack | `REFACTOR_UNFINISHED`, exit `1` | [If a refactor is interrupted](cli-refactor.md#if-a-refactor-is-interrupted) |
 | The resource under a recorded name is not the one cdkd created | That resource is refused, exit `2` | [Resources deleted by name](#resources-deleted-by-name) |
 
@@ -229,14 +240,14 @@ cdkd state orphan MyStack --stack-region us-east-1 --state-prefix team-a
 
 Then run the destroy again.
 
-A successful destroy removes the marker with the record. A resource the
-destroy keeps (`RemovalPolicy.RETAIN`) is printed with the physical id it is
-left in AWS as, and listed in `retained.json` beside the record's key. The next
-deploy starts a new lifetime of the stack, whose generated names differ, so it
-creates new resources beside the kept ones without a warning, as CloudFormation
-does. To manage a kept resource again, adopt it with
-[`cdkd import`](import.md) before that deploy. `cdkd state orphan` empties
-that list.
+A successful destroy removes the marker with the record. A resource the destroy
+keeps (`RemovalPolicy.RETAIN`) is printed with the physical id it is left in
+AWS as. It is also listed in `retained.json` beside the record's key, unless
+its template sets its name. The next deploy starts a new lifetime of the stack,
+whose generated names differ, so it creates new resources beside the kept ones
+without a warning, as CloudFormation does. To manage a kept resource again,
+adopt it with [`cdkd import`](import.md) before that deploy.
+`cdkd state orphan` empties that list.
 
 A destroy that keeps nothing still leaves a `retained.json`: when the stack
 had none, it writes one holding an empty list

@@ -180,7 +180,8 @@ the probe lane or the parent breaks them.
   case REACHES the line by EVERY arm, degenerate ones too (empty map, shape
   divergence; #5049), licensing a case per arm, never a fence change nor
   DELETING a guard as "implied"; and the command ran where you think
-  (gotchas.md). Read the TALLY.
+  (gotchas.md), over EVERY test file the PR adds or changes, not only the TSV's
+  named one (a guess). Read the TALLY.
 
 ### 5-f'. Scanner/fence calibration (when the fix ships a repo-wide check)
 
@@ -236,22 +237,20 @@ reply (#6512).
 
 - **Name the §5-8 stage files and `/check` minus step 4's full suite, never your own
   command list** — fix rounds too (#4561). **Forbid the FULL SUITE (a
-  bare `tests` / `tests/unit` directory included), to the lane AND to every
-  reviewer it dispatches — the lane copies the ban verbatim into each reviewer
-  prompt; run it yourself, serially, and start ANY vitest of yours only while
+  bare `tests` / `tests/unit` directory included), to the lane AND, verbatim,
+  to every reviewer it dispatches; run it yourself, serially, and start ANY vitest of yours only while
   no lane's is running** — concurrent suites trip the 600s watchdog (#6871).
   rx takes only the full suite before a push,
-  once per SHA (#8176), and once it refuses, push and read the PR's CI (`gh pr checks <N> --watch`). **ONE rx per lane at a
+  once per SHA (#8176); once it refuses, push and read `gh pr checks <N> --watch`. **ONE rx per lane at a
   time**: stop the previous sha's run before starting the next; never pass
   `--allow-local` (#7006). **Stop a hung test by its process GROUP**, then check
-  `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers in the lane's
-  tree.
+  `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers.
   Each runs `vp test run <its own suite>` in gotchas.md's guarded form: quote
   that EMPTY-or-UNSPLIT bullet VERBATIM into the prompt and
   each reviewer's (#7683). `--changed` misses fences that READ files
-  (#7538): run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061}.test.ts`
-  and `tests/unit/deployment/deadline-loop-population.test.ts`
-  before the first rx (#8568). Before
+  (#7538): before the first rx, or that push, run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061}.test.ts`,
+  `tests/unit/{deployment/deadline-loop-population,state/malformed-resources-bag}.test.ts`
+  (#8568) and every test naming a function it changes (`grep -rl`, #9294). Before
   EVERY push the lane runs `vp run gen:all-matrices` plus
   `vp run integ-ledger-normalize`, committing until `git status --porcelain`
   is empty, then `gates-and-pr.md` §6's `:check` one-liner — fix rounds and
@@ -260,8 +259,8 @@ reply (#6512).
   none of its cases is reason (a) (#7462).
 - A lane is killed at 600s of silence inside a tool call: background long runs
   via `run_in_background` with a log redirect and wake on ITS exit, never a per-line watcher (`tail -F`, a line-emitting `Monitor`).
-  A turn ended with nothing in the background is final, so a lane's last
-  message is its push or a blocker, never "waiting", and leaves nothing
+  A turn ended with nothing in the background is final: a lane's last
+  message is its push or a blocker, never "waiting", leaving nothing
   there, CI watchers included: the parent's integ takes that tree (#5114).
 - **Every ad hoc `aws` call, probes included, carries
   `AWS_CLI_AUTO_PROMPT=off AWS_PAGER=`**: the profile's auto-prompt hangs on a
@@ -280,7 +279,7 @@ reply (#6512).
   probes an extract in its own scratch dir (`.claude/agents/pr-code-reviewer.md`
   holds the recipe). Leave the tree alone until the round ends: a dirty END
   `git status --porcelain` stops a reviewer.
-- Give each agent a unique scratch dir IN ITS PROMPT, one per AGENT, the
+- Give each agent a unique scratch dir IN ITS PROMPT, the
   parent's reviewers too (`$SCRATCHPAD/lane<issue><slice>-<role>/`): same-named
   files overwrite, helper scripts too (#5268).
   A lane's OWN files take the issue number too (`pr<issue>-body.md`,

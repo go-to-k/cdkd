@@ -1337,6 +1337,7 @@
         "custom-resource-resolved-secret",
         "depends-on-flip",
         "destroy-nested-cross-region",
+        "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
         "export-nested-stack",
         "generated-name-lifecycle",
@@ -1346,6 +1347,7 @@
         "list-parameters",
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
+        "nested-retained-child",
         "nested-stack",
         "nested-stack-3level",
         "nested-stack-deep",
@@ -1378,6 +1380,9 @@
         "destroy-nested-cross-region": [
           "literal"
         ],
+        "diff-cross-stack-ssm": [
+          "literal"
+        ],
         "diff-fail-on-destructive": [
           "literal"
         ],
@@ -1403,6 +1408,9 @@
           "literal"
         ],
         "local-invoke-nested-stack-from-state": [
+          "literal"
+        ],
+        "nested-retained-child": [
           "literal"
         ],
         "nested-stack": [
@@ -1494,6 +1502,7 @@
         "bench-cdk-sample",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-update-read-back-defaults",
+        "cloudfront-continuous-deployment",
         "cloudfront-function-url",
         "drift-revert-cloudfront-dependents",
         "local-engine-role-identity",
@@ -1513,6 +1522,9 @@
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
+        ],
+        "cloudfront-continuous-deployment": [
+          "l1"
         ],
         "cloudfront-function-url": [
           "l2"
@@ -2115,6 +2127,7 @@
         "local-run-task-from-state",
         "multi-resource",
         "multi-stack-deps",
+        "orphan-replaced-resource",
         "perf-cross-backend-check",
         "refactor-command",
         "refactor-move",
@@ -2246,6 +2259,9 @@
           "l2"
         ],
         "multi-stack-deps": [
+          "l2"
+        ],
+        "orphan-replaced-resource": [
           "l2"
         ],
         "perf-cross-backend-check": [
@@ -4716,6 +4732,7 @@
         "codebuild-project",
         "deletion-ordering-complex",
         "destroy-interrupt",
+        "diff-cross-stack-ssm",
         "docdb-neptune",
         "drift-cross-stack-writers",
         "drift-no-snapshot-spellings",
@@ -4853,6 +4870,10 @@
         ],
         "destroy-interrupt": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
         ],
         "docdb-neptune": [
           "l2"
@@ -6477,6 +6498,7 @@
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
+        "diff-cross-stack-ssm",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -6754,6 +6776,10 @@
         ],
         "diagnose-failed-deploy": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -11315,6 +11341,7 @@
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "nodejs-function",
+        "orphan-replaced-resource",
         "orphan-resource",
         "pipes-input-template-removal",
         "propagation-races-2",
@@ -11812,6 +11839,9 @@
         ],
         "nodejs-function": [
           "literal"
+        ],
+        "orphan-replaced-resource": [
+          "l2"
         ],
         "orphan-resource": [
           "l2"
@@ -13192,6 +13222,7 @@
         "rollback-leftover-settings",
         "rollback-observed-baseline-refresh",
         "rollback-replay-effective-props",
+        "s3-acl-cc-move-diff",
         "s3-analytics-inventory",
         "s3-autodelete-objects-disable",
         "s3-bucket-policy-existing",
@@ -13472,6 +13503,9 @@
         ],
         "rollback-replay-effective-props": [
           "l1"
+        ],
+        "s3-acl-cc-move-diff": [
+          "l2"
         ],
         "s3-analytics-inventory": [
           "l1"
@@ -13832,6 +13866,7 @@
         "cross-region-concurrent-stacks",
         "deep-getatt-chains",
         "deployment-events",
+        "diff-cross-stack-ssm",
         "drift-cc-unset-keys",
         "drift-no-snapshot-spellings",
         "drift-revert",
@@ -13863,6 +13898,7 @@
         "nested-stack-3level",
         "noecho-named-producer",
         "noecho-parameter-masking",
+        "orphan-replaced-resource",
         "partial-create-handback",
         "perf-cross-backend-check",
         "recreate-sns-topic-subscriptions",
@@ -13979,6 +14015,10 @@
         "deployment-events": [
           "l2"
         ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
+        ],
         "drift-cc-unset-keys": [
           "l1"
         ],
@@ -14078,6 +14118,9 @@
         "noecho-parameter-masking": [
           "l1",
           "literal"
+        ],
+        "orphan-replaced-resource": [
+          "l2"
         ],
         "partial-create-handback": [
           "l1",
@@ -14292,6 +14335,7 @@
         "appsync",
         "appsync-schema-update-drift",
         "asg-update-policy",
+        "athena-workgroup-update",
         "basic",
         "batch-jobdefinition-ref",
         "bench-cdk-sample",
@@ -14310,6 +14354,7 @@
         "cc-write-only-create-only",
         "cc-write-only-secret-version",
         "cfn-managed-dependency",
+        "cloudfront-continuous-deployment",
         "cloudwatch-anomaly-detector",
         "cloudwatch-metric-stream-default-name",
         "codedeploy-lambda-deployment-group",
@@ -14328,6 +14373,7 @@
         "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "destroy-force-quit-inflight",
+        "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
@@ -14392,11 +14438,13 @@
         "nested-child-first-deploy-failure",
         "nested-cleanup-at-root",
         "nested-required-preflight",
+        "nested-retained-child",
         "nested-stack-rollback",
         "nested-stack-secret",
         "noecho-named-producer",
         "noecho-parameter-masking",
         "noecho-restapi-body-mac",
+        "orphan-replaced-resource",
         "perf-cross-backend-check",
         "pipes-fix-forward-orphan",
         "pipes-input-template-removal",
@@ -14483,6 +14531,10 @@
         "asg-update-policy": [
           "l1"
         ],
+        "athena-workgroup-update": [
+          "l1",
+          "literal"
+        ],
         "basic": [
           "l1"
         ],
@@ -14539,6 +14591,9 @@
         ],
         "cfn-managed-dependency": [
           "l2"
+        ],
+        "cloudfront-continuous-deployment": [
+          "l1"
         ],
         "cloudwatch-anomaly-detector": [
           "l2"
@@ -14599,6 +14654,10 @@
         ],
         "destroy-force-quit-inflight": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
         ],
         "diff-fail-on-destructive": [
           "l1",
@@ -14814,6 +14873,9 @@
         "nested-required-preflight": [
           "l1"
         ],
+        "nested-retained-child": [
+          "l1"
+        ],
         "nested-stack-rollback": [
           "l1"
         ],
@@ -14828,6 +14890,10 @@
           "l1"
         ],
         "noecho-restapi-body-mac": [
+          "l2"
+        ],
+        "orphan-replaced-resource": [
+          "l1",
           "l2"
         ],
         "perf-cross-backend-check": [
@@ -15232,6 +15298,7 @@
         "destroy-interrupt",
         "destroy-manifest-deps",
         "destroy-targeted-region",
+        "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
         "docdb-neptune",
         "drift-cc-read-only-props",
@@ -15495,6 +15562,11 @@
         ],
         "destroy-targeted-region": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "l2",
+          "literal"
         ],
         "diff-fail-on-destructive": [
           "l1",
@@ -16035,6 +16107,7 @@
         "local-invoke-from-state",
         "local-run-task-from-state",
         "nested-stack-transform",
+        "orphan-replaced-resource",
         "output-never-resolved-diff",
         "remote-nested-stack-refusal",
         "replacement-immutable-name",
@@ -16166,6 +16239,9 @@
           "l2"
         ],
         "nested-stack-transform": [
+          "l2"
+        ],
+        "orphan-replaced-resource": [
           "l2"
         ],
         "output-never-resolved-diff": [
@@ -16505,6 +16581,7 @@
     "AWS::CloudFormation::HookTypeConfig",
     "AWS::CloudFormation::StackSet",
     "AWS::CloudFront::CachePolicy",
+    "AWS::CloudFront::ContinuousDeploymentPolicy",
     "AWS::CloudFront::Function",
     "AWS::CloudFront::KeyValueStore",
     "AWS::CloudFront::OriginRequestPolicy",
@@ -16598,6 +16675,7 @@
     "AWS::EKS::Addon",
     "AWS::EKS::Cluster",
     "AWS::EKS::Nodegroup",
+    "AWS::EMRServerless::Application",
     "AWS::ElastiCache::ParameterGroup",
     "AWS::ElastiCache::ReplicationGroup",
     "AWS::ElastiCache::ServerlessCache",

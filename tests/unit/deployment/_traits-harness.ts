@@ -29,7 +29,7 @@ import { CloudControlOperationFailedError } from '../../../src/provisioning/clou
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { AgentCoreEvaluatorProvider } from '../../../src/provisioning/providers/agentcore-evaluator-provider.js';
 import { GlueConnectionProvider } from '../../../src/provisioning/providers/glue-provider.js';
-import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import { RESOURCE_NOT_FOUND, type CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { JournalS3, type Proc } from '../state/_journal-s3.js';
 import { awsSdkError } from '../_aws-sdk-error.js';
@@ -819,7 +819,14 @@ function registryFor(world: World) {
       provisionedBy: 'sdk',
     })),
     getRegisteredTypes: vi.fn(() => [GENERIC, DELETE_FIRST, EVALUATOR]),
-    getCloudControlProvider: vi.fn(() => providerOf(GENERIC)),
+    // The existence read a deploy's reconcile falls back to: a copy still deleting reads present.
+    getCloudControlProvider: vi.fn(() => ({
+      ...providerOf(GENERIC),
+      readCurrentState: async (physicalId: string) => {
+        const held = world.aws.live.get(physicalId);
+        return held !== undefined && world.aws.status(held) !== 'gone' ? {} : RESOURCE_NOT_FOUND;
+      },
+    })),
     validateResourceTypes: vi.fn(),
     validateResourceProperties: vi.fn(),
     ccRouteUnavailableReason: vi.fn(() => undefined),

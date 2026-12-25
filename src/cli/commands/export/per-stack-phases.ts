@@ -691,15 +691,16 @@ export async function runPerStackImportPhases(
   const stateDeletionFailures: Array<{ stackName: string; region: string; reason: string }> = [];
   for (const node of leafFirst) {
     try {
+      const exported = perStackPlans.find((p) => p.cdkdName === node.stackName)?.state;
       await removeExportedStackRecord(
         deps.stateBackend,
         deps.exportIndexStore,
         node.stackName,
         node.region,
+        exported,
         logger
       );
-      const receiverId = perStackPlans.find((p) => p.cdkdName === node.stackName)?.state
-        .signalReceiverStackId;
+      const receiverId = exported?.signalReceiverStackId;
       if (typeof receiverId === 'string') {
         await deleteSignalReceiver(deps.cfnClient, receiverId, logger);
       }

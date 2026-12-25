@@ -7,7 +7,7 @@ import {
   NoSuchResource,
   type DistributionConfig,
 } from '@aws-sdk/client-cloudfront';
-import { DISTRIBUTION_LIST_ORDER } from './shared.js';
+import { DISTRIBUTION_LIST_ORDER, isStagingConfig } from './shared.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import {
@@ -74,7 +74,26 @@ export function canonicalizeDriftProperties(
   resourceType: string,
   properties: Record<string, unknown>
 ): Record<string, unknown> {
-  return withoutCallerReference(resourceType, properties);
+  return withoutStagingPolicyId(resourceType, withoutCallerReference(resourceType, properties));
+}
+
+function withoutStagingPolicyId(
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  if (resourceType !== 'AWS::CloudFront::Distribution') return properties;
+  const config = properties['DistributionConfig'];
+  if (
+    typeof config !== 'object' ||
+    config === null ||
+    Array.isArray(config) ||
+    !hasOwnKey(config, 'ContinuousDeploymentPolicyId') ||
+    !isStagingConfig(config as Record<string, unknown>)
+  ) {
+    return properties;
+  }
+  const { ContinuousDeploymentPolicyId: _owned, ...rest } = config as Record<string, unknown>;
+  return { ...properties, DistributionConfig: rest };
 }
 
 /**

@@ -34,6 +34,7 @@ import { keyMayHaveVersions, listVersionedSubdirectories } from '../earlier-stat
 import { StateError, normalizeAwsError } from '../../utils/error-handler.js';
 import { keepKeyEntries, keptKeysOfFiles } from './kept-keys.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
+import { withoutVersionObjects } from '../../provisioning/cloud-control/versioned-read-members.js';
 import { missingStateBucketRemedy } from '../../utils/missing-state-bucket-remedy.js';
 import { bodyMayCarryReferences, markTokenFreeState } from '../token-free-state.js';
 import {
@@ -299,6 +300,8 @@ export async function saveState(
   state: StackState,
   options: {
     expectedEtag?: string;
+    /** If-None-Match: refuse to write over a record another writer created. */
+    mustNotExist?: boolean;
     migrateLegacy?: boolean;
     /** Await the promise before releasing the stack lock: it deletes a sibling key. */
     deferCleanup?: (cleanup: Promise<void>) => void;
@@ -327,7 +330,9 @@ export async function saveState(
     region,
   };
   const body = noteAndMaskCreateOnlyCredentials(
-    withoutSeenRedactedSiblings(this.redactedSiblingsSeen, stackName, region, unmasked)
+    withoutVersionObjects(
+      withoutSeenRedactedSiblings(this.redactedSiblingsSeen, stackName, region, unmasked)
+    )
   );
   const ownWriteSlot = ownStateWriteSlot(this.config.bucket, newKey);
   let bodySent: string | undefined;
@@ -352,6 +357,7 @@ export async function saveState(
           ContentType: 'application/json',
           // The legacy ETag belongs to a different key.
           ...(!migrateLegacy && expectedEtag && { IfMatch: expectedEtag }),
+          ...(options.mustNotExist === true && !expectedEtag && { IfNoneMatch: '*' }),
         })
       )
     );

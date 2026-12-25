@@ -127,6 +127,21 @@ over one you took with `--accept`. For a resource deployed through Cloud Control
 the deploy warns that AWS has not applied the value yet. If drift reports your own
 deploy, use `--accept`, not `--revert`.
 
+`--revert` refuses a property while AWS holds the value your app declares for it,
+since a revert would undo the deploy: it names the property, exits 2, and still
+tries the other drifted properties. That includes a value you took with `--accept`
+that AWS has since changed back to your app's value. It also refuses a property your
+app no longer declares when the deploy's read still showed it and AWS no longer holds it.
+Values are compared the way drift compares them, including the spellings a resource
+type folds itself; a load balancer, listener or target group attribute list is compared
+per attribute. A masked value is never compared; the other members of its property still are.
+
+When the read right after a deploy did not show what the deploy sent (AWS spells the
+value another way, or had not applied it yet), or still showed a property the deploy
+removed, `--revert` refuses that property once drift reports it, and marks it so the
+next `cdkd deploy` sends your app's value again. `--accept` keeps AWS's value instead.
+`--revert --dry-run` names the refusal and marks nothing.
+
 A deploy or a rollback that changes a list of managed policies, inline policies,
 groups or security group rules sends only its own changes, so a member added
 outside cdkd is still attached afterwards. Such a member stays out of the
@@ -174,6 +189,10 @@ what the omission means, so drift does not report that either. A live
 `2012-10-17` against a template without `Version` is reported. EFS adds the file
 system's own ARN as `Resource` to a statement without one, and drift does not
 report that.
+
+Without a snapshot, an empty list AWS adds to a list element is not drift on any
+type, such as `Configurations: []` on an EMR Serverless application's
+`RuntimeConfiguration`.
 
 For the types cdkd has measured, a value AWS only writes differently is not
 drift either, with or without a snapshot:
@@ -414,6 +433,13 @@ primary when a DB cluster joins it. Drift compares `SourceDBClusterIdentifier`
 only if the template sets it on the global cluster. Otherwise, a change of
 primary is not reported and `--revert` leaves the membership alone.
 
+An `AWS::CodeDeploy::DeploymentGroup`'s `Deployment` is compared only if the
+template sets it. AWS reports the group's last deployment there, so every
+CodeDeploy deployment, including the one `--update-policy` starts for a Lambda
+alias, would otherwise read as drift. CloudFormation's drift detection does not
+report it either. An IoT Wireless device's or gateway's `LastUplinkReceivedAt`,
+which AWS sets when the device sends data, is skipped the same way.
+
 An ECR repository's `RepositoryPolicyText` is compared only when your template
 sets it on the `AWS::ECR::Repository`. Lambda can write a repository policy
 itself when a function pulls its image from the repository, so drift does not
@@ -428,6 +454,11 @@ or `cdkd state refresh-observed` records one. After such an update, a policy tha
 was already there is reported as added. The statement AWS adds to a log group's
 policy when a service delivers logs to it (`AWSLogDeliveryWrite…`) is not drift,
 and a revert keeps it.
+
+An on-demand read limit (`ReadOnDemandThroughputSettings`) of a global table
+replica outside the deploy Region, or of its index, is compared only when your
+template declares it. A declared limit that was removed in AWS shows as
+`MaxReadRequestUnits: -1`, which means no limit.
 
 A role, user or group whose template does not set `ManagedPolicyArns` or
 `Policies` (or, on a role or user, `PermissionsBoundary`; on a user,
@@ -578,6 +609,7 @@ property:
 | `AWS::EC2::VolumeAttachment`, `NetworkInterfaceAttachment` | an `AWS::EC2::Instance`'s `Volumes` / `NetworkInterfaces`, where cdkd reads the instance through Cloud Control | that volume or interface (matched by id) |
 | `AWS::AutoScaling::LifecycleHook` | `AWS::AutoScaling::AutoScalingGroup` `LifecycleHookSpecificationList` | that hook (matched by name) |
 | `AWS::EMR::InstanceGroupConfig`, `InstanceFleetConfig` | `AWS::EMR::Cluster` `Instances` task groups and fleets | that group (matched by name and instance type) or fleet (by name) |
+| `AWS::CloudFront::ContinuousDeploymentPolicy` | the staging `AWS::CloudFront::Distribution`'s `ContinuousDeploymentPolicyId` (CloudFront writes it) | the id of every distribution with `Staging: true`; the primary's is compared |
 | `AWS::Route53::QueryLoggingConfig` | `AWS::Route53::HostedZone` `QueryLoggingConfig` | the config, unless the zone's template sets it |
 | `AWS::AccessAnalyzer::ArchiveRule` | `AWS::AccessAnalyzer::Analyzer` `ArchiveRules` | that rule (matched by name) |
 

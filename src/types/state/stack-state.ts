@@ -121,7 +121,7 @@ export interface StackState {
   supersededJournalSegments?: SupersededJournalSegment[];
 
   /**
-   * A destroy, or a deploy's removal deletes, that has not finished: its records may name resources it deleted. Malformed = every
+   * A destroy, or a deploy's removal or replacement deletes, that has not finished: its records may name resources it deleted. Malformed = every
    * record suspect; only a deploy whose reads settle every suspect clears it.
    */
   destroyUnsettled?: DestroyUnsettledMarker;

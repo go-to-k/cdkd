@@ -12,6 +12,7 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
 import { createPhaseCommit } from './create-commit.js';
 import { createPreflight } from './create-preflight.js';
 import { createRequestPlan } from './create-request.js';
+import { readLimitsOf, type DeployRegionReadLimits } from './replica-limit-updates.js';
 import type { VectorIndex } from '@aws-sdk/client-dynamodb';
 import type { CfnTagEntry } from '../../tag-list.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
@@ -35,6 +36,7 @@ export interface CreateLocals {
   properties: Record<string, unknown>;
   effectiveProperties: Record<string, unknown> | undefined;
   createdTableId: string | undefined;
+  deployReadLimits: DeployRegionReadLimits;
 }
 
 export async function create(
@@ -119,6 +121,7 @@ export async function create(
     properties,
     effectiveProperties,
     createdTableId,
+    deployReadLimits: readLimitsOf(createParams),
   });
 }
 

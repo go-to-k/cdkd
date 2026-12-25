@@ -187,6 +187,7 @@ describe('buildProfileCredentialsDockerArgs', () => {
       containerPath: '/cdkd-aws/credentials',
       profileName: 'dev',
       dispose: async () => undefined,
+      release: () => undefined,
     });
     expect(args).toEqual([
       '-v',
@@ -204,6 +205,7 @@ describe('buildProfileCredentialsDockerArgs', () => {
       containerPath: '/container/path',
       profileName: 'p',
       dispose: async () => undefined,
+      release: () => undefined,
     });
     expect(args[1]).toMatch(/:ro$/);
   });

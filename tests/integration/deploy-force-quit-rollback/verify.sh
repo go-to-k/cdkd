@@ -322,6 +322,25 @@ interrupt_arm() {
   fi
   echo "    OK: ${arm}: an interrupted journal segment with the completed updates"
 
+  echo "==> Arm ${arm}: cdkd rollback before force-unlock names the killed deploy as gone"
+  local locked_log="${LOG_DIR}/${arm}-rollback-locked.log"
+  if node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --stack-region "${REGION}" --force >"${locked_log}" 2>&1; then
+    echo "FAIL: ${arm}: cdkd rollback ran while the killed deploy's lock was still held" >&2
+    cat "${locked_log}" >&2
+    exit 1
+  fi
+  if ! grep -q "No process ${node_pid} is running on this machine" "${locked_log}"; then
+    if grep -q "cdkd force-unlock ${STACK}" "${locked_log}"; then
+      echo "FAIL: ${arm}: the lock refusal does not say process ${node_pid} is gone (wording drifted?):" >&2
+    else
+      echo "FAIL: ${arm}: cdkd rollback did not refuse on the lock:" >&2
+    fi
+    cat "${locked_log}" >&2
+    exit 1
+  fi
+  echo "    OK: ${arm}: the lock refusal says process ${node_pid} no longer runs"
+
   echo "==> Arm ${arm}: force-unlock, then cdkd rollback --force"
   node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --stack-region "${REGION}" --yes
@@ -341,6 +360,72 @@ interrupt_arm() {
 
 interrupt_arm int2 int2 130
 interrupt_arm hup hup -
+
+newest_run_id() {
+  local keys
+  keys="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "${PREFIX}/deployments/" \
+    --region "${REGION}" --query 'Contents[].Key' --output json)" || return 1
+  jq -r '[(. // [])[] | select(endswith(".jsonl")) | split("/") | last | rtrimstr(".jsonl")] | sort | last // ""' \
+    <<<"${keys:-null}"
+}
+
+echo "==> Arm kill (#9293): SIGKILL the deploy, then cdkd events lists the run as UNKNOWN"
+BEFORE_RUN="$(newest_run_id)"
+KILL_LOG="${LOG_DIR}/kill-deploy.log"
+KILL_SINCE="$(now_ms)"
+FIXTURE_VERSION=v2 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes >"${KILL_LOG}" 2>&1 &
+DEPLOY_PID=$!
+DEPLOY_NODE_PID="${DEPLOY_PID}"
+waited=0
+until first_updates_recorded && gate_update_started "${KILL_SINCE}"; do
+  if ! kill -0 "${DEPLOY_PID}" 2>/dev/null; then
+    echo "FAIL: kill: the deploy exited before the custom resource's update started" >&2
+    cat "${KILL_LOG}" >&2
+    exit 1
+  fi
+  if [ "${waited}" -ge 240 ]; then
+    echo "FAIL: kill: the first updates and the custom resource's start were not seen within 240 s" >&2
+    cat "${KILL_LOG}" >&2
+    exit 1
+  fi
+  sleep 2
+  waited=$((waited + 2))
+done
+LAST_GATE_UPDATE_MS="$(now_ms)"
+kill -KILL "${DEPLOY_PID}"
+wait "${DEPLOY_PID}" 2>/dev/null || true
+DEPLOY_PID=""
+DEPLOY_NODE_PID=""
+
+KILLED_RUN="$(newest_run_id)"
+if [ -z "${KILLED_RUN}" ] || [ "${KILLED_RUN}" = "${BEFORE_RUN}" ]; then
+  echo "FAIL: kill: the killed deploy left no run file (newest before: '${BEFORE_RUN}', after: '${KILLED_RUN}')" >&2
+  exit 1
+fi
+INDEX_RUNS="$(aws s3 cp "s3://${STATE_BUCKET}/${PREFIX}/deployments/index.json" - --region "${REGION}" \
+  | jq -r '.runs[].runId')"
+if grep -qxF "${KILLED_RUN}" <<<"${INDEX_RUNS}"; then
+  echo "FAIL: kill: index.json names the killed run ${KILLED_RUN}, so this arm does not test an unindexed run" >&2
+  exit 1
+fi
+[ -n "${INDEX_RUNS}" ] || { echo "FAIL: kill: index.json lists no run" >&2; exit 1; }
+EVENTS_JSON="$(node "${LOCAL_DIST}" events "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --stack-region "${REGION}" --json)"
+KILLED_RESULT="$(jq -r --arg id "${KILLED_RUN}" '[.runs[] | select(.runId == $id) | .result] | first // "missing"' \
+  <<<"${EVENTS_JSON}")"
+if [ "${KILLED_RESULT}" != "UNKNOWN" ]; then
+  echo "FAIL: kill: cdkd events lists the killed run ${KILLED_RUN} as '${KILLED_RESULT}', expected UNKNOWN" >&2
+  jq '.runs | map({runId, result})' <<<"${EVENTS_JSON}" >&2
+  exit 1
+fi
+if [ "$(jq -r '.runs[0].runId' <<<"${EVENTS_JSON}")" != "${KILLED_RUN}" ]; then
+  echo "FAIL: kill: the killed run is not the newest one cdkd events lists" >&2
+  exit 1
+fi
+echo "    OK: kill: run ${KILLED_RUN} is not in index.json and cdkd events lists it, newest, as UNKNOWN"
+node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --stack-region "${REGION}" --yes
 
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

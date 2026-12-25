@@ -469,6 +469,54 @@ describe('cdkd state destroy', () => {
     });
   });
 
+  describe('a kept nested stack whose move did not complete (go-to-k/cdkd#9241)', () => {
+    const copy = (complete: boolean) => ({
+      state: {
+        ...makeStackState('P-A-retained-0123456789ab', 'us-east-1'),
+        detachedFrom: { stackName: 'P~A', region: 'us-east-1', ...(complete && { complete: true }) },
+      },
+      etag: '"abc"',
+    });
+
+    it('is refused before the runner and exits 2', async () => {
+      mockListStacks.mockResolvedValue([{ stackName: 'P-A-retained-0123456789ab', region: 'us-east-1' }]);
+      mockGetState.mockImplementation(async (name: string) =>
+        name === 'P~A' ? null : copy(false)
+      );
+      await expect(
+        runStateDestroy(['destroy', 'P-A-retained-0123456789ab', '--yes'])
+      ).rejects.toThrow();
+      expect(exitSpy).toHaveBeenCalledWith(2);
+      expect(mockRunDestroyForStack).not.toHaveBeenCalled();
+      expect(errorSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n')).toContain(
+        'has not finished keeping'
+      );
+    });
+
+    it('a source a move marked is refused before the runner', async () => {
+      mockListStacks.mockResolvedValue([{ stackName: 'P~A', region: 'us-east-1' }]);
+      mockGetState.mockResolvedValue({
+        state: {
+          ...makeStackState('P~A', 'us-east-1'),
+          detachingTo: 'P-A-retained-0123456789ab',
+        } as never,
+        etag: '"abc"',
+      });
+      await expect(runStateDestroy(['destroy', 'P~A', '--yes'])).rejects.toThrow();
+      expect(mockRunDestroyForStack).not.toHaveBeenCalled();
+      expect(errorSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n')).toContain(
+        'Re-run the removal with Retain'
+      );
+    });
+
+    it('CONTROL: a completed one destroys', async () => {
+      mockListStacks.mockResolvedValue([{ stackName: 'P-A-retained-0123456789ab', region: 'us-east-1' }]);
+      mockGetState.mockResolvedValue(copy(true));
+      await runStateDestroy(['destroy', 'P-A-retained-0123456789ab', '--yes']);
+      expect(mockRunDestroyForStack).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('passes --remove-protection through to the runner', async () => {
     mockListStacks.mockResolvedValue([{ stackName: 'MyStack', region: 'us-east-1' }]);
     mockGetState.mockResolvedValue({

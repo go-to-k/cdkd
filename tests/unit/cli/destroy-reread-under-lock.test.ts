@@ -193,9 +193,10 @@ describe('holdsSameResourcesAs', () => {
     expect(holdsSameResourcesAs(snap, stateWith({ A: RES_A, B: null }))).toBe(false);
   });
 
-  it('compares supersededResources too, and ignores fields the delete does not act on', () => {
+  it('compares supersededResources and orphans too, and ignores fields the delete does not act on', () => {
     const snap = stateWith({ A: RES_A });
     expect(holdsSameResourcesAs(snap, stateWith({ A: RES_A }, { supersededResources: [] }))).toBe(false);
+    expect(holdsSameResourcesAs(snap, stateWith({ A: RES_A }, { orphans: [{ logicalId: 'K', state: RES_A }] }))).toBe(false);
     expect(holdsSameResourcesAs(snap, stateWith({ A: RES_A }, { lastModified: 9, outputs: { O: 'v' } }))).toBe(true);
   });
 });

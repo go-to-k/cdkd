@@ -59,40 +59,17 @@ describe('strandedProfileCredentialsNotice (go-to-k/cdkd#3410)', () => {
   });
 });
 
-describe('forceExitShutdownWarning — the start-api arm, made testable (go-to-k/cdkd#3435)', () => {
-  it('names the containers AND the credentials file', () => {
-    const line = forceExitShutdownWarning(
-      'SIGINT',
-      '/tmp/cdkd-profile-creds-abc123/credentials'
-    );
+describe('forceExitShutdownWarning — the start-api arm', () => {
+  it('names the containers and leaves the credentials file to its exit listener', () => {
+    const line = forceExitShutdownWarning('SIGINT');
 
     expect(line).toContain('Received second SIGINT');
     expect(line).toContain('docker ps --filter name=cdkd-local-');
-    expect(line).toContain('/tmp/cdkd-profile-creds-abc123/credentials');
-    expect(line).toContain('delete');
-  });
-
-  it('says nothing about a credentials file when none was written', () => {
-    const line = forceExitShutdownWarning('SIGTERM', undefined);
-
-    expect(line).toContain('Received second SIGTERM');
-    expect(line).toContain('docker ps --filter name=cdkd-local-');
     expect(line).not.toContain('credentials');
-    expect(line).not.toContain('undefined');
-    expect(line.endsWith('clean up.')).toBe(true);
-  });
-
-  it('sanitizes a hostile path, like every other site on this surface', () => {
-    const ESC = String.fromCharCode(0x1b);
-    const line = forceExitShutdownWarning('SIGINT', `/tmp/x${ESC}[2K\rEvil/credentials`);
-
-    expect(line).not.toContain(ESC);
-    expect(line).not.toContain('\r');
-    expect(line).toContain('Evil');
   });
 });
 
-describe('every force-exit arm that can strand the file consults the builder', () => {
+describe('the commands that write a profile credentials file', () => {
   function credentialsHoldingCommands(): string[] {
     return readdirSync(COMMANDS_DIR)
       .filter((name) => name.endsWith('.ts'))
@@ -123,45 +100,6 @@ describe('every force-exit arm that can strand the file consults the builder', (
   it('both known force-exit arms are found, and nothing else is', () => {
     const forceExit = forceExitCommands();
     expect([...forceExit].sort()).toEqual(['local-run-task.ts', 'local-start-api.ts']);
-  });
-
-  it('each of them CALLS the shared notice builder', () => {
-    const forceExit = forceExitCommands();
-    expect(forceExit.length).toBeGreaterThanOrEqual(2);
-    for (const name of forceExit) {
-      // Strip imports so only a call matches; `^` keeps a dynamic `import()` from swallowing the
-      // call site.
-      const withoutImports = fileAt(name).replace(/^import\s[\s\S]*?from '[^']*';/gm, '');
-      expect(
-        /strandedProfileCredentialsNotice\(/.test(withoutImports),
-        `${name} has a force-exit arm but never builds the stranded-credentials notice. ` +
-          'process.exit runs no finally, so the mode-0600 credentials tmpdir survives with live ' +
-          'AWS credentials in it and nothing tells the operator where it is (go-to-k/cdkd#3410).'
-      ).toBe(true);
-    }
-  });
-
-  it("run-task's force-exit reads the EARLY binding, not the resolved file", () => {
-    // Source check: tests cannot tell this from the resolved hostPath; they differ only mid-write.
-    expect(
-      fileAt('local-run-task.ts').includes(
-        'strandedProfileCredentialsNotice(credsHostPath)'
-      ),
-      "local-run-task.ts's force-exit arm no longer reads the binding onDirCreated sets. " +
-        'Reading it off `channels` instead is silent: it renders identically once the write ' +
-        'has resolved, and names NOTHING for a ^C delivered during it (go-to-k/cdkd#3435).'
-    ).toBe(true);
-  });
-
-  it("start-api's force-exit arm is WIRED to the builder, not to an inline string", () => {
-    expect(
-      fileAt('local-start-api.ts').includes(
-        'logger.warn(forceExitShutdownWarning(signal, credsHostPath));'
-      ),
-      "local-start-api.ts's force-exit arm no longer renders through " +
-        'forceExitShutdownWarning. If the line was merely reformatted, update this needle; if ' +
-        'the composition was inlined, the arm is unfenced again (go-to-k/cdkd#3435).'
-    ).toBe(true);
   });
 
   it('the commands with NO force-exit arm are the ones whose second ^C re-enters cleanup', () => {

@@ -3,7 +3,9 @@
 Integration test for a `cdkd destroy` stopped while deletes are in flight
 (issue [#9194](https://github.com/go-to-k/cdkd/issues/9194)), and for a
 `cdkd deploy` stopped while its cleanup deletes a resource removed from the
-template (issue [#9207](https://github.com/go-to-k/cdkd/issues/9207)).
+template (issue [#9207](https://github.com/go-to-k/cdkd/issues/9207)), or
+while a replacement deletes the old resource before the new one is recorded
+(issue [#9227](https://github.com/go-to-k/cdkd/issues/9227)).
 
 ## Setup
 
@@ -50,6 +52,24 @@ reports no changes and the stream stays missing.
 `none` for either variable skips that group, so
 `CDKD_INTEG_DESTROY_STOP_MODES=none CDKD_INTEG_REMOVAL_STOP_MODES=kill` runs the
 removal kill arm by itself.
+
+Then two replacement arms each deploy with `CDKD_TEST_TABLE_KEY=pk2` (the
+table's create-only partition key changed) under `--replace
+--force-stateful-recreation` in the background: the create-first attempt
+collides with the table's explicit name, so cdkd deletes the old table first.
+Each waits for `Create-first collided with the existing resource's name` and
+for AWS to report the table no longer `ACTIVE`, and stops the deploy (`kill
+-KILL`: exit `137`; force-quit: exit `130`). A table keyed `pk2` at that point
+fails the arm (the stop missed the window). `state.json` must keep the table's
+record named by a `destroyUnsettled` marker with `by: "deploy"`. After the
+delete settles, a deploy with the key change reverted must print exactly one
+`was deleted by an earlier cdkd deploy; re-creating it.` line, the table must
+exist keyed `pk`, and `state.json` must carry no marker. The marker verdict is
+checked last, so a pre-fix run fails on its symptom: the deploy reports no
+changes and the table stays missing. `CDKD_INTEG_REPLACE_STOP_MODES` (`kill`,
+`force-quit`, `none`) selects them, so
+`CDKD_INTEG_DESTROY_STOP_MODES=none CDKD_INTEG_REMOVAL_STOP_MODES=none CDKD_INTEG_REPLACE_STOP_MODES=kill`
+runs the replacement kill arm by itself.
 
 Finally a destroy runs to completion and every resource and `state.json` are
 asserted gone.

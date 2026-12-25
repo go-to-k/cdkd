@@ -100,14 +100,20 @@ export function crossStackReadsAdded(
   );
 }
 
+export function crossStackImportKey(
+  normalizeName: (name: string) => string
+): (e: StateImportEntry) => string {
+  // Never normalize the stack name: imports[].sourceStack is stored verbatim, and normalizing it
+  // can drop distinct imports.
+  return (e) =>
+    injectiveKey(e.sourceStack, canonicalizeRegion(e.sourceRegion), normalizeName(e.exportName));
+}
+
 function crossStackReadKeys(normalizeName: (name: string) => string): {
   importKey: (e: StateImportEntry) => string;
   outputReadKey: (e: StateOutputReadEntry) => string;
 } {
-  // Normalize the stack name only for outputReads: imports[].sourceStack is stored verbatim, and
-  // normalizing it can drop distinct imports.
-  const importKey = (e: StateImportEntry): string =>
-    injectiveKey(e.sourceStack, canonicalizeRegion(e.sourceRegion), normalizeName(e.exportName));
+  const importKey = crossStackImportKey(normalizeName);
   const outputReadKey = (e: StateOutputReadEntry): string =>
     injectiveKey(
       normalizeName(e.sourceStack),

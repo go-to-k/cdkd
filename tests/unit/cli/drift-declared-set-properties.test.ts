@@ -182,7 +182,8 @@ describe('cdkd drift --revert threads declaredSetProperties to update() (go-to-k
   });
 
   it.each([
-    ['declares a DLQ', { DeadLetterConfig: { Arn: DLQ } }, ['Name', 'DeadLetterConfig']],
+    // Not the DLQ AWS holds: that one is the deploy's own value (go-to-k/cdkd#9108).
+    ['declares a DLQ', { DeadLetterConfig: { Arn: `${DLQ}-template` } }, ['Name', 'DeadLetterConfig']],
     ['declares DeadLetterConfig: {}', { DeadLetterConfig: {} }, ['Name']],
     ['does not declare one', {}, ['Name']],
   ])('a template that %s', async (_label, templateDeclares, expected) => {

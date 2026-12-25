@@ -365,10 +365,15 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
       },
       {
         property: 'LocalSecondaryIndexes',
-        judge: (desired, recorded) =>
-          same(desired['LocalSecondaryIndexes'] ?? [], recorded['LocalSecondaryIndexes'] ?? [])
+        judge: async (desired, recorded) => {
+          const sides = [desired, recorded].map((side) => side['LocalSecondaryIndexes'] ?? []);
+          if (same(sides[0], sides[1])) return undefined;
+          const { canonicalizeStaleIndexList } =
+            await import('../provisioning/providers/dynamodb-table/indexes.js');
+          return same(canonicalizeStaleIndexList(sides[0]), canonicalizeStaleIndexList(sides[1]))
             ? undefined
-            : { member: 'LocalSecondaryIndexes' },
+            : { member: 'LocalSecondaryIndexes' };
+        },
         nameHeld: true,
       },
     ],

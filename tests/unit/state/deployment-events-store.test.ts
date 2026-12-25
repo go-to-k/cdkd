@@ -519,6 +519,45 @@ describe('DeploymentEventsReader', () => {
     expect(runs.map((r) => r.runId)).toEqual(['b', 'a']);
   });
 
+  it('adds a run file the index does not name, as UNKNOWN in run-id order (#9293)', async () => {
+    const { backend, objects } = makeFakeBackend();
+    seedRuns(objects, 'us-east-1', [id(1), id(3)]);
+    objects.set(
+      `cdkd/S/us-east-1/deployments/${id(2)}.jsonl`,
+      JSON.stringify({
+        timestamp: '2026-01-01T00:00:00.002Z',
+        eventType: 'RUN_STARTED',
+        stackName: 'S',
+        command: 'deploy',
+        cdkdVersion: '3.0.0',
+      }) + '\n'
+    );
+    const runs = await new DeploymentEventsReader(backend).listRuns('S', 'us-east-1');
+    expect(runs.map((r) => [r.runId, r.result])).toEqual([
+      [id(3), 'SUCCEEDED'],
+      [id(2), 'UNKNOWN'],
+      [id(1), 'SUCCEEDED'],
+    ]);
+    expect(runs[1]!.cdkdVersion).toBe('3.0.0');
+    expect(backend.getRawObject).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the index answer when the run-file listing fails', async () => {
+    const { backend, objects } = makeFakeBackend();
+    seedRuns(objects, 'us-east-1', [id(1), id(2)]);
+    vi.mocked(backend.listRawKeys).mockRejectedValueOnce(new Error('AccessDenied: list'));
+    const runs = await new DeploymentEventsReader(backend).listRuns('S', 'us-east-1');
+    expect(runs.map((r) => r.runId)).toEqual([id(2), id(1)]);
+  });
+
+  it('throws when neither the index nor the run-file listing can be read', async () => {
+    const { backend } = makeFakeBackend();
+    vi.mocked(backend.listRawKeys).mockRejectedValueOnce(new Error('AccessDenied: list'));
+    await expect(new DeploymentEventsReader(backend).listRuns('S', 'us-east-1')).rejects.toThrow(
+      'AccessDenied: list'
+    );
+  });
+
   it('falls back to JSONL key enumeration when the index is missing', async () => {
     const { backend, objects } = makeFakeBackend();
     objects.set('cdkd/S/us-east-1/deployments/20260101T000000000Z-aaa.jsonl', '{}\n');

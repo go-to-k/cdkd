@@ -166,7 +166,7 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   Once every other pre-merge step is done
   and the post-rebase push leaves `git status --porcelain` empty, arm
   `gh pr merge <n> --squash --delete-branch --auto --match-head-commit <sha>`
-  (`<sha>` = the pushed `HEAD`) AT ONCE
+  (`<sha>` = pushed `HEAD`) AT ONCE
   (#4966). With several PRs queued, each merge re-conflicts the rest (#8040):
   save ledger rows in the scratchpad for one last PR (a row a test or
   changelog entry reads stays in its PR), and prep and arm only the NEXT one,
@@ -203,7 +203,7 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
         && { gh pr checks $N -R $R --watch; rc=$?   # a network error ends it early
              [ "$(gh pr checks $N -R $R --json bucket -q 'map(select(.bucket=="pending"))|length' 2>/dev/null || echo 1)" = 0 ] \
                && break; rc=1; } ;;
-      'OPEN CONFLICTING') echo 'CONFLICTING: CI never fires; rebase (above), push, re-run'; break ;;
+      'OPEN CONFLICTING') echo 'CONFLICTING: CI never fires; rebase (above), push, arm --auto'; break ;;
       'OPEN UNKNOWN'|ERR) ;;   # ERR to the end: a wrong N/R or dead auth
       *) echo "$m: not open"; break ;;
     esac; sleep 15
@@ -248,8 +248,8 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   onto it. A RED check may be a peer's just-merged content: fetch,
   rebase, re-run. A GREEN one may predate a peer's new ratchet or behaviour (no
   up-to-date branch is required): before EVERY merge, trial-merge `origin/main`
-  locally, regenerate, require `git status --porcelain` empty, `vp test run` the
-  PR's test files (and, over a schema refresh, those reading its snapshots,
+  locally, regenerate, require `git status --porcelain` empty, `vp test run`
+  the PR's test files (`gotchas.md`'s EMPTY-list form only; and, over a schema refresh, those reading its snapshots,
   #8202), then reset (#5685).
 
 - **Merge the release PR from `<MAIN_CHECKOUT>`**, or any tree whose branch

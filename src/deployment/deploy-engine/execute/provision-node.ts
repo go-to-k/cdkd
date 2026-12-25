@@ -503,6 +503,8 @@ export async function provisionCreateUpdateNode(
     change.changeType as 'CREATE' | 'UPDATE',
     readinessScope.deferred
   );
+  // The successor's record rides this save; until then the marker names the replaced one.
+  if (change.changeType === 'UPDATE') engine.replacementRun.deleteMarking.settle(logicalId, true);
   // An update found to send nothing leaves the records as they are: the save would only cost time.
   const sent = engine.secretsRun.sentVerdicts.get(logicalId)?.sent !== false;
   if (sent || recordsChanged(recordsBefore, newResources)) saveStateAfterResource(logicalId);

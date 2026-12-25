@@ -114,7 +114,10 @@ export async function cleanupEcsRun(
   options: {
     keepRunning: boolean;
     retainTask?: () => boolean;
-    /** Must run before the bounded log drain, so a second ^C cannot strand it. */
+    /**
+     * Must run before the bounded log drain, so a second ^C cannot strand it. Not run when the task
+     * is retained: its containers keep running.
+     */
     afterContainersStopped?: () => Promise<void>;
   }
 ): Promise<void> {
@@ -132,7 +135,6 @@ export async function cleanupEcsRun(
         logger.debug(`log stream stop failed: ${describeAwsFailure(err).detail}`);
       }
     }
-    await runAfterContainersStopped(options.afterContainersStopped, logger);
     await removeForwarders(
       state.forwarders.filter((f) => !f.joined),
       logger

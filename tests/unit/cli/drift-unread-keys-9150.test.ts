@@ -291,7 +291,7 @@ describe('beside a drift of another property', () => {
 
   it('a revert sends that property alone', async () => {
     live.denied = true;
-    job(DECLARED, { observedProperties: { ...moved, Tags: TEAM } });
+    job({ ...DECLARED, Role: moved.Role }, { observedProperties: { ...moved, Tags: TEAM } });
     await runDrift(['--revert', '--yes']);
     expect(sent('UpdateJobCommand')).toHaveLength(1);
     expect(tagWrites()).toEqual([]);

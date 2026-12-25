@@ -130,11 +130,15 @@ export async function releaseRegistryMarkerAfterDestroy(
 export function holdsSameResourcesAs(snapshot: StackState, current: StackState): boolean {
   return (
     isDeepStrictEqual(snapshot.resources, current.resources) &&
-    isDeepStrictEqual(snapshot.supersededResources, current.supersededResources)
+    isDeepStrictEqual(snapshot.supersededResources, current.supersededResources) &&
+    isDeepStrictEqual(snapshot.orphans, current.orphans)
   );
 }
 
-export { scanActiveConsumers } from '../../../state/active-import-consumers.js';
+export {
+  refuseDestroyOfImportedProducer,
+  scanActiveConsumers,
+} from '../../../state/active-import-consumers.js';
 
 /** Fail closed: an unknown or malformed export set may still be imported by a consumer. */
 export function mayPublishImportedExports(

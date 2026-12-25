@@ -327,6 +327,8 @@ export async function deployWithoutChanges(
     ) {
       await resolveStackInstanceId();
       try {
+        const persistedImports = [...engine.recordedImports];
+        const normalizeName = engine.crossStackReadKeyNormalizer();
         const refreshedState: StackState = {
           version: STATE_SCHEMA_VERSION_CURRENT,
           region: engine.stackRegion,
@@ -346,9 +348,9 @@ export async function deployWithoutChanges(
           // Union with this session's reads, or the refresh can strip the strong-reference record.
           ...crossStackReadsForPartialSave(
             currentState,
-            engine.recordedImports,
+            persistedImports,
             engine.recordedOutputReads,
-            engine.crossStackReadKeyNormalizer()
+            normalizeName
           ),
           ...(conditionVerdicts && { conditionVerdicts }),
           lastModified: Date.now(),
@@ -362,6 +364,7 @@ export async function deployWithoutChanges(
           engine.withParentInfo(refreshedState),
           saveOptions
         );
+        engine.importRecheck.afterSave(persistedImports, normalizeName);
         const outputsHoldCredential = containsCreateOnlyCredential(
           JSON.stringify(persistedOutputs ?? {})
         );
@@ -415,6 +418,11 @@ export async function deployWithoutChanges(
 
   // A clean no-change deploy also deletes the rollback journal (e.g. after the failed resource was
   // removed from the template).
+  const recheck = engine.importRecheck.settle(
+    stackName,
+    engine.options.parentStackInfo === undefined
+  );
+  recheck.catch(() => undefined);
   if (!engine.options.dryRun)
     await warnOfUnrecordedCreates(engine, currentState.resources, () => false);
   const [journaledOrphansLeft] = engine.options.dryRun
@@ -431,6 +439,7 @@ export async function deployWithoutChanges(
         ),
         forgetSettledCreates(currentState, sdkProviders(engine.providerRegistry)),
       ]);
+  await recheck;
   clock.lap('no-change path');
 
   return {

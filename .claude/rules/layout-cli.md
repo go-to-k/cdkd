@@ -105,15 +105,15 @@ Index of every area: [code-layout.md](code-layout.md).
   a best-effort async flush that NEVER blocks the run; the reader discovers
   regions by raw key listing so it survives a destroy. S3 layout
   `cdkd/{stack}/{region}/deployments/{runId}.jsonl` + `deployments/index.json`
-  (last N runs, last-writer-wins) — a SEPARATE key family from `state.json`, so
+  (last N runs) — a SEPARATE key family from `state.json`, so
   no state-schema bump. **Events carry error + metadata only, never resource
   properties.** Per-resource and rollback events come from `DeployEngine` /
   `rollback-executor.ts` / `destroy-runner.ts`; the run-level RUN_STARTED /
   RUN_FINISHED bracket lives in `deployment-events-run.ts` (`startRunRecorder`
-  returns `undefined` under `--dry-run`, so a dry run records nothing). When
-  `index.json` is missing or corrupt the reader derives each run's result from
-  its own JSONL's last `RUN_FINISHED` and reports `UNKNOWN` for a stream with
-  none — never fabricating `FAILED`. Retention has three arms
+  returns `undefined` under `--dry-run`, so a dry run records nothing). Only
+  `finalize()` indexes a run, so `listRuns` also lists the JSONL files and
+  summarizes each the index lacks (a killed run, #9293) from its last
+  `RUN_FINISHED`, `UNKNOWN` without one — never `FAILED`. Retention has three arms
   ([#885](https://github.com/go-to-k/cdkd/issues/885)): the writer self-bounds at
   `finalize()`, `cdkd events prune <stack>` is the explicit purge, and
   `cdkd destroy --purge-events` runs only after a CLEAN, non-interrupted destroy

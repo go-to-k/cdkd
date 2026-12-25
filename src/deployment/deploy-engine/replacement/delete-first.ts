@@ -124,6 +124,13 @@ export async function replaceDeleteFirstAndRecreate(
   ]);
   // The final snapshot can take minutes.
   stopIfAsked();
+  await run.markBeforeOldDelete(logicalId);
+  try {
+    stopIfAsked();
+  } catch (stopped) {
+    run.deleteMarking.settle(logicalId);
+    throw stopped;
+  }
   let deleteResult: void | ResourceDeleteResult;
   run.noteOldDeleteSent(logicalId);
   try {
@@ -188,6 +195,7 @@ export async function replaceDeleteFirstAndRecreate(
   });
   const replaceSkipReason = deleteSkipReason(deleteResult);
   if (replaceSkipReason !== undefined) {
+    run.deleteMarking.settle(logicalId);
     throw new Error(
       deleteSkippedMessage(
         logicalId,

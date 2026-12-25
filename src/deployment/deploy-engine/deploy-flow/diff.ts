@@ -164,7 +164,11 @@ export async function calculateDeployDiff(
       ...(engine.noEchoRun.noEchoConditions !== undefined && {
         conditions: engine.noEchoRun.noEchoConditions,
       }),
-    }
+    },
+    undefined,
+    engine.options.pinCcApi?.stackName === stackName
+      ? engine.options.pinCcApi.logicalIds
+      : undefined
   );
   const expectedChildTags = await settleStackTagChildRuns({
     changes,

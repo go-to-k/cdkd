@@ -135,6 +135,7 @@ export async function recreateDestroyThenCreate(
       [updateSecrets, secretNameBagFor(engine.secretsRun, logicalId)]
     );
     let recreateDeleteResult: void | ResourceDeleteResult;
+    await engine.replacementRun.markBeforeOldDelete(logicalId);
     engine.replacementRun.noteOldDeleteSent(logicalId);
     try {
       recreateDeleteResult = await withPrintingSecrets(updateSecrets, () =>
@@ -225,6 +226,7 @@ export async function recreateDestroyThenCreate(
     });
     const recreateSkipReason = deleteSkipReason(recreateDeleteResult);
     if (recreateSkipReason !== undefined) {
+      engine.replacementRun.deleteMarking.settle(logicalId);
       throw new Error(
         deleteSkippedMessage(
           logicalId,
