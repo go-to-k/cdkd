@@ -318,23 +318,43 @@ describe('cdkd bootstrap', () => {
   });
 
   it('rejects --adopt-existing-asset-storage with --destroy or --no-assets before any AWS call', async () => {
-    for (const other of ['--destroy', '--no-assets']) {
-      await expect(
-        runBootstrap(['--region', 'us-east-1', other, '--adopt-existing-asset-storage'])
-      ).rejects.toMatchObject({ code: 'INVALID_OPTIONS' });
-    }
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--destroy', '--adopt-existing-asset-storage'])
+    ).rejects.toMatchObject({ code: 'INVALID_OPTIONS' });
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--no-assets', '--adopt-existing-asset-storage'])
+    ).rejects.toMatchObject({ code: 'INVALID_OPTIONS' });
     expect(mockS3Send).not.toHaveBeenCalled();
     expect(mockStsSend).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['--asset-bucket', 'cdk-hnb659fds-assets-123456789012-us-east-1'],
-    ['--container-repo', 'cdk-hnb659fds-container-assets-123456789012-us-east-1'],
-    ['--state-bucket', 'cdk-hnb659fds-assets-123456789012-us-east-1'],
-  ])('refuses a CDK bootstrap name for %s before any AWS call', async (flag, name) => {
+  it('refuses a CDK bootstrap name for each storage flag before any AWS call, flag or not', async () => {
+    const refused = { code: 'ASSET_STORAGE_CDK_BOOTSTRAP_NAME' };
     await expect(
-      runBootstrap(['--region', 'us-east-1', flag, name, '--adopt-existing-asset-storage'])
-    ).rejects.toMatchObject({ code: 'ASSET_STORAGE_CDK_BOOTSTRAP_NAME' });
+      runBootstrap([
+        '--region',
+        'us-east-1',
+        '--asset-bucket',
+        'cdk-hnb659fds-assets-123456789012-us-east-1',
+        '--adopt-existing-asset-storage',
+      ])
+    ).rejects.toMatchObject(refused);
+    await expect(
+      runBootstrap([
+        '--region',
+        'us-east-1',
+        '--container-repo',
+        'cdk-hnb659fds-container-assets-123456789012-us-east-1',
+      ])
+    ).rejects.toMatchObject(refused);
+    await expect(
+      runBootstrap([
+        '--region',
+        'us-east-1',
+        '--state-bucket',
+        'cdk-hnb659fds-assets-123456789012-us-east-1',
+      ])
+    ).rejects.toMatchObject(refused);
     expect(mockS3Send).not.toHaveBeenCalled();
     expect(mockStsSend).not.toHaveBeenCalled();
   });
