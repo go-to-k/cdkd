@@ -262,6 +262,7 @@ export async function replaceFallbackFor(
       secretNameBagFor(engine.secretsRun, logicalId),
     ]);
     let fallbackDeleteResult: void | ResourceDeleteResult = undefined;
+    await engine.replacementRun.markBeforeOldDelete(logicalId);
     engine.replacementRun.noteOldDeleteSent(logicalId);
     try {
       fallbackDeleteResult = await withPrintingSecrets(updateSecrets, () =>

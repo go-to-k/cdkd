@@ -124,6 +124,8 @@ export async function replaceDeleteFirstAndRecreate(
   ]);
   // The final snapshot can take minutes.
   stopIfAsked();
+  await run.markBeforeOldDelete(logicalId);
+  stopIfAsked();
   let deleteResult: void | ResourceDeleteResult;
   run.noteOldDeleteSent(logicalId);
   try {

@@ -77,6 +77,16 @@ above and names the earlier deploy in its messages:
 | Added back to the template, and gone from AWS | Re-creates it, printing `<id> (<type>) was deleted by an earlier cdkd deploy; re-creating it.` |
 | Still left out of the template | Plans its delete again. |
 
+A replacement that deletes the old resource before it creates the new one
+(a type AWS links one at a time, `--replace` over a held name,
+`--recreate-via-*`, or a type that cannot be updated in place) keeps the old
+record until the new resource is recorded. Before that delete the deploy
+records the resource in the state: one state write, shared by such deletes
+that start together.
+A deploy killed in between leaves the next deploy, the change reverted or not,
+re-creating the resource when AWS reports the old one gone, with the same
+`was deleted by an earlier cdkd deploy; re-creating it.` line.
+
 ### Edge cases
 
 - **A signal just after a stack is picked up.** For a short time after cdkd

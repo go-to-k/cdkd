@@ -360,8 +360,14 @@ export async function updateInPlace(
                 if (order === 'create-first' && attempts === 1) {
                   engine.replacementRun.noteReplacementAttempt(logicalId);
                 }
+                if (order === 'delete-first') {
+                  await engine.replacementRun.markBeforeOldDelete(logicalId);
+                }
               },
-              beforeOldDelete: () => engine.replacementRun.noteOldDeleteSent(logicalId),
+              beforeOldDelete: async () => {
+                await engine.replacementRun.markBeforeOldDelete(logicalId);
+                engine.replacementRun.noteOldDeleteSent(logicalId);
+              },
               recordedAttributes: currentResource.attributes,
               recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
               ...(inlinePolicyClaimed && { inlinePolicyClaimed }),

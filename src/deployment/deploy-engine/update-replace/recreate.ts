@@ -135,6 +135,7 @@ export async function recreateDestroyThenCreate(
       [updateSecrets, secretNameBagFor(engine.secretsRun, logicalId)]
     );
     let recreateDeleteResult: void | ResourceDeleteResult;
+    await engine.replacementRun.markBeforeOldDelete(logicalId);
     engine.replacementRun.noteOldDeleteSent(logicalId);
     try {
       recreateDeleteResult = await withPrintingSecrets(updateSecrets, () =>
