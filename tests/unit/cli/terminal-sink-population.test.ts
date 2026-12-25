@@ -8,7 +8,7 @@ import { dirname, join, relative, sep } from 'node:path';
  * `writeStdout` / `writeStderr` (or `terminalSafe(...)` inline), a --json payload through
  * `stringifyJsonPayload` / `stringifyJsonLine`; anything else is listed here with its reason.
  * Invisible to this scan: an aliased stream (`const out = process.stdout`) and a write through an
- * injected stream parameter (`out.write`).
+ * injected stream parameter (`out.write`); a regex literal holding a paren can mislead the paren match.
  */
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');

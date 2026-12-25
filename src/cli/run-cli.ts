@@ -58,7 +58,7 @@ export function runCli(main: () => Promise<void>): void {
         terminalSafe(
           typeof error === 'string'
             ? error
-            : inspect(error, { colors: process.stderr.isTTY === true })
+            : inspect(error, { colors: process.stderr.hasColors?.() === true })
         )
       );
       process.exit(1);
