@@ -1,3 +1,5 @@
+import type { ResourceState } from '../types/state.js';
+
 /** Must be an object under a name no parameter can spell, so older cdkd never reads it as a MAC. */
 export const PASSED_SECRET_MACS = 'cdkd:passed';
 
@@ -21,6 +23,19 @@ export function resendPassedSecretMacs(producers?: readonly string[]): {
     ...RESEND_PASSED_SECRET_MACS,
     ...(producers !== undefined && { producers: [...producers].sort() }),
   };
+}
+
+/** `record` with `keys` marked, so that the next deploy sends them or names them. */
+export function withResendMarks(record: ResourceState, keys: Iterable<string>): ResourceState {
+  const macs: Record<string, Record<string, unknown>> = { ...record.noEchoValueMacs };
+  for (const key of keys) {
+    const marked = passedSecretSendFailed(record, key) && !owedPassedSecret(record, key);
+    macs[key] = {
+      ...(Object.hasOwn(macs, key) && macs[key]),
+      [PASSED_SECRET_MACS]: resendPassedSecretMacs(marked ? undefined : []),
+    };
+  }
+  return { ...record, noEchoValueMacs: macs } as ResourceState;
 }
 
 /** `record` without the marks whose producers are all in `restored`. */

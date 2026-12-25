@@ -91,6 +91,8 @@ export class SecretsRunState {
   /** Updates that sent nothing, though no record shows whether the value AWS holds is a new one. */
   unsentUnknown = new Set<string>();
   owedReaders: OwedReaders = new Map();
+  /** Per resource, the masked keys a rollback of this run could not put back. */
+  unrevertedReaders = new Map<string, readonly string[]>();
   /** Nested stacks whose run changed nothing. */
   unchangedChildRuns = new Set<string>();
   /**

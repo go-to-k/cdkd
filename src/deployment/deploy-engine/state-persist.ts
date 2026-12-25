@@ -43,6 +43,7 @@ import { injectiveKey } from '../../state/record-keys.js';
 import { absorbOutputsPassSecrets, allRecordedSecrets, redactOutputs } from './masking.js';
 import { applyNoEchoPersist, noEchoPositionSources, withNoEchoExactEchoes } from './noecho.js';
 import { withOwedReadsMarked } from './owed-readers.js';
+import { withResendMarks } from '../passed-secret-marks.js';
 import { withNoEchoValueMacs } from '../noecho-value-macs.js';
 import {
   isSupersededHeldBySameType,
@@ -246,7 +247,9 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       ),
       this.referenceProvenanceToPersist(logicalId, record, noEchoScrubbed, secrets)
     );
-    resources[logicalId] = withOwedReadsMarked(this.secretsRun.owedReaders, logicalId, stamped);
+    const owed = withOwedReadsMarked(this.secretsRun.owedReaders, logicalId, stamped);
+    const unreverted = this.secretsRun.unrevertedReaders.get(logicalId);
+    resources[logicalId] = unreverted === undefined ? owed : withResendMarks(owed, unreverted);
   }
   // `orphans` hold secrets too; use this deploy's secrets for a dropped record only if both
   // logical id and type match.

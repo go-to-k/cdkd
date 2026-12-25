@@ -12,6 +12,7 @@ import { type ResourceChange, type ResourceState } from '../../../types/state.js
 import { DagExecutor } from '../../dag-executor.js';
 import { recordAfterMovedFailure } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { extractTemplateAttributes } from '../record-shape.js';
+import type { CompletedOperation } from '../../rollback-executor/types.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import {
   isRefusedBeforeApplying,
@@ -506,13 +507,17 @@ function movedKeysField(
   engine: DeployRun['engine'],
   logicalId: string,
   change: ResourceChange
-): { movedKeys?: string[]; producerMovedKeys?: string[] } {
+): Pick<CompletedOperation, 'movedKeys' | 'producerMovedKeys' | 'sentUnprovenMask'> {
   if (change.changeType !== 'UPDATE') return {};
+  const unproven = engine.secretsRun.sentUnprovenMask.has(logicalId)
+    ? { sentUnprovenMask: true as const }
+    : {};
   const movedKeys = engine.secretsRun.movedKeys.get(logicalId);
-  if (movedKeys === undefined) return {};
+  if (movedKeys === undefined) return unproven;
   const byProducer = engine.secretsRun.producerMovedKeys.get(logicalId) ?? [];
-  if (byProducer.length === 0) return { movedKeys };
+  if (byProducer.length === 0) return { ...unproven, movedKeys };
   return {
+    ...unproven,
     movedKeys: [...new Set([...movedKeys, ...byProducer])],
     producerMovedKeys: byProducer,
   };

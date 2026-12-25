@@ -34,6 +34,8 @@ export interface ValueText {
   closed: boolean;
   /** Holds both arms of a condition only a `NoEcho` value decides: another text may be unused. */
   undecided?: true;
+  /** Reads a property through a resource, which may hold an earlier value of it. */
+  held?: true;
   /** Digest of what the parent stack passed for it. */
   passed?: string;
   /** Whether its secrets are at the versions the parent stack last sent; absent where unknown. */
@@ -49,7 +51,7 @@ interface Scope {
   own(node: unknown): ValueText;
   chain: readonly string[];
   steps: { left: number };
-  seen: { undecided?: true };
+  seen: { undecided?: true; held?: true };
 }
 
 const MAX_STEPS = 10_000;
@@ -88,6 +90,7 @@ function attributeText(
   const step = `${target}.${attribute}`;
   if (source === undefined || walk.inProgress.has(step)) return undefined;
   walk.inProgress.add(step);
+  scope.seen.held = true;
   try {
     return expand(source.value, scope);
   } finally {
@@ -378,6 +381,7 @@ export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueT
     return {
       ...text,
       ...(seen.undecided && { undecided: true }),
+      ...(seen.held && { held: true }),
       ...(passed.size > 0 && { passed: passedDigest(passed) }),
       ...withVersions(versions),
     };
@@ -389,7 +393,8 @@ export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueT
 
 /**
  * What an output of a nested stack resolves from without a run of that stack, where it is built of
- * references and public text only.
+ * references and public text only. Not where it goes through a resource: a create-only property
+ * keeps the value of before a rotation.
  */
 export function referenceTextOfOutput(
   row: string,
@@ -397,7 +402,7 @@ export function referenceTextOfOutput(
   sources: MaskedInputSources
 ): unknown {
   const found = valueTextOf({ 'Fn::GetAtt': [row, attribute] }, sources);
-  if (found?.closed !== true || !mentionsDynamicReference(canonicalJson(found.text))) {
+  if (found?.closed !== true || found.held || !mentionsDynamicReference(canonicalJson(found.text))) {
     return undefined;
   }
   return holdsSpelledText(found.text) ? undefined : found.text;

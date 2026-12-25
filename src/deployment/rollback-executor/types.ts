@@ -50,6 +50,8 @@ export interface CompletedOperation {
   movedKeys?: string[] | undefined;
   /** Those of them written as before: a resource they read returned another value. */
   producerMovedKeys?: string[] | undefined;
+  /** This update sent a masked value that may have moved: a restore sends the one AWS holds now. */
+  sentUnprovenMask?: true | undefined;
   /** The nested stack ran only for its outputs, so its own journal may hold nothing for this run. */
   nestedOutputsRead?: true | undefined;
   /**

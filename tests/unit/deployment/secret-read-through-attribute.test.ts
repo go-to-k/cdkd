@@ -3120,14 +3120,30 @@ describe('a piece of a secret an attribute returns', () => {
           expect(String(again)).not.toMatch(/^ERR/);
         });
 
-        it(`${refused} refused and rolled back: the old template deploys again: ${title}`, async () => {
+        it(`${refused} refused and rolled back: what was not put back is named, the rest is quiet: ${title}`, async () => {
           const { e, template, run, move, refuse } = start(kind, shape);
           await run(template());
           move(MOVED);
           expect(String(await refuse(refused))).toMatch(/^ERR/);
+          const holds = (id: string): boolean => {
+            const text = JSON.stringify(e.sent.get(id) ?? {});
+            return text.includes(real(MOVED)) || spellings(MOVED).some((spelling) => text.includes(spelling));
+          };
+          const behind = ['P', 'R', 'Z'].filter(holds);
           const result = await run(template());
-          expect(String(result)).not.toMatch(/^ERR/);
           expect(leaks(e, spellings(HELD, MOVED), result)).toEqual([]);
+          if (!String(result).startsWith('ERR')) {
+            const value = real(behind.length > 0 ? MOVED : HELD);
+            for (const id of ['R', 'Z']) expect(e.sent.get(id)!['Value'], id).toBe(value);
+            return;
+          }
+          // Only a custom resource cannot supply its value again.
+          expect(String(result)).toContain(`Cannot resolve C.Secret for ${behind[0]}`);
+          const supplied = await run(template('c'));
+          expect(String(supplied)).not.toMatch(/^ERR/);
+          for (const id of ['R', 'Z']) expect(e.sent.get(id)!['Value'], id).toBe(real(MOVED));
+          await run(template('c'));
+          expect(e.ops).toEqual([]);
         });
       }
 

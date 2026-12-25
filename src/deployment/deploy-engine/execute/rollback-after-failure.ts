@@ -31,6 +31,7 @@ import { deleteKeptKeyCommand } from '../../stack-access-keys.js';
 import type { SettledNestedRows } from '../../nested-child-journal.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import { retiredAfterRollback, type RolledBackCreate } from '../../../state/name-generation.js';
+import { passedSecretSendFailed } from '../../passed-secret-marks.js';
 import { restoredProducers } from '../../rollback-executor/restored-producers.js';
 import { dropUnsettledMarks, recordUnsettledMarks } from './helpers.js';
 import {
@@ -225,6 +226,7 @@ export async function rollbackFailedDeploy(
           failedOperations
         )
       : failedOperations;
+    const beforeRollback = { ...newResources };
     const rollbackResult = await performRollback(
       engine.rollbackDeps(),
       completedOperations,
@@ -244,8 +246,14 @@ export async function rollbackFailedDeploy(
       },
       autoRollbackJournaled
     );
-    for (const id of restoredProducers(completedOperations, newResources)) {
+    for (const id of restoredProducers(completedOperations, beforeRollback, newResources)) {
       engine.secretsRun.owedReaders.delete(id);
+    }
+    for (const { logicalId, producerMovedKeys = [] } of completedOperations) {
+      const left = producerMovedKeys.filter((key) =>
+        passedSecretSendFailed(newResources[logicalId], key)
+      );
+      if (left.length > 0) engine.secretsRun.unrevertedReaders.set(logicalId, left);
     }
     // A skipped op was not reverted, so its journal segment must be kept.
     autoRollbackClean =
