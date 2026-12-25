@@ -45,6 +45,7 @@ import {
   keyOrderFreeJson,
   liveHoldsFreshLeaves,
 } from '../../deploy-value-equality.js';
+import { textForm } from '../../encoded-reference-text.js';
 import { noEchoLeavesOf, valueAtCoordinate } from '../../secret-redaction.js';
 import {
   unrecordedReferencesNote,
@@ -338,6 +339,40 @@ export async function provisionUpdate(
   // Never sent, so keep the previous NoEcho MAC: each MAC must describe what was last sent.
   const keepMac = keptNoEchoMacSink(engine, logicalId, parameterCreateOnlyPaths);
   for (const key of parameterCreateOnlyPaths) keepMac(key);
+  const earlierText = new Map<string, Promise<unknown>>();
+  /** Whether AWS holds what an earlier cdkd sent for today's template: a reference as text. */
+  const liveHoldsReferenceText = async (
+    live: Record<string, unknown>,
+    key: string,
+    leaves: Parameters<typeof liveHoldsFreshLeaves>[3]
+  ): Promise<boolean> => {
+    if (template === undefined) return false;
+    if (!earlierText.has(key)) {
+      const passed = engine.options.passedParameterTexts;
+      const sent = textForm(desiredProps[key], {
+        template,
+        conditions,
+        parameter: (name) =>
+          passed?.has(name) === true ? passed.get(name) : parameterValues?.[name],
+        resolve: (node) => engine.resolver.resolve(node, context),
+        asSent: true,
+      });
+      earlierText.set(
+        key,
+        sent.then(({ value }) => value).catch(() => undefined)
+      );
+    }
+    const sent = await earlierText.get(key);
+    return (
+      sent !== undefined &&
+      liveHoldsFreshLeaves(
+        live,
+        resolved,
+        key,
+        leaves.map((leaf) => ({ ...leaf, plaintext: valueAtCoordinate(sent, leaf.path) }))
+      )
+    );
+  };
   const createOnlyInputs = {
     engine,
     logicalId,
@@ -426,9 +461,11 @@ export async function provisionUpdate(
         } else if (!Object.prototype.hasOwnProperty.call(read.live, pc.path)) {
           verdict = 'not-readable';
         } else {
-          verdict = liveHoldsFreshLeaves(read.live, resolved, pc.path, freshLeaves)
-            ? 'held'
-            : 'differs';
+          verdict =
+            liveHoldsFreshLeaves(read.live, resolved, pc.path, freshLeaves) ||
+            (await liveHoldsReferenceText(read.live, pc.path, freshLeaves))
+              ? 'held'
+              : 'differs';
         }
         const parameterLeaves = pendingParameterLeaves.get(pc.path) ?? [];
         if (
@@ -520,8 +557,21 @@ export async function provisionUpdate(
         lowered.push(pc);
         continue;
       }
-      const verdict = verdictAt(pc.path);
+      let verdict = verdictAt(pc.path);
       const held = heldKeys.get(pc.path);
+      if (
+        verdict === 'differs' &&
+        held === undefined &&
+        read !== undefined &&
+        !('failure' in read) &&
+        (await liveHoldsReferenceText(
+          read.live,
+          pc.path,
+          pendingParameterLeaves.get(pc.path) ?? []
+        ))
+      ) {
+        verdict = 'held';
+      }
       if (held !== undefined && held !== 'changed' && verdict !== 'held') {
         if (held === 'sent') {
           if (verdict === 'differs') rotatedKeys.push(pc.path);

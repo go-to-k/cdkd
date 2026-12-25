@@ -4716,20 +4716,18 @@ describe('buildCdkdStateStackTree (issue #464 PR B1)', () => {
     // name renders through `quotedOrNotShown`, `plainOrNotShown` or `rowIdent`
     // (both of which DESCRIBE a value that is not plain and inert)
     // (which shell-bounds the JSON form). G2 of the go-to-k/cdkd#4245 review.
-    // AWS-derived values are exempt by NAME: an SSM-reported `got.type`.
-    const AWS_DERIVED = new Set(['got.type']);
     const bareDisplay = identifiers
-      .filter((id) => !AWS_DERIVED.has(id))
       .flatMap((id) =>
         [...source.matchAll(new RegExp(`displayIdent\\(${escaped(id)}\\b`, 'g'))].map(
           (m) => `${id} at offset ${m.index ?? 0}`
         )
       );
-    // Non-vacuity: the SAME pattern finds the one exempt site, so a regex that
-    // stopped matching fails here instead of passing over nothing.
+    // Non-vacuity: the SAME pattern finds the type AWS reported in the refusal export shares with
+    // deploy, so a regex that stopped matching fails here instead of passing over nothing.
+    const { readFileSync } = await import('node:fs');
+    const shared = readFileSync('src/utils/parameter-types.ts', 'utf8');
     expect(
-      [...source.matchAll(new RegExp(`displayIdent\\(${escaped('got.type')}\\b`, 'g'))]
-        .length
+      [...shared.matchAll(new RegExp(`displayIdent\\(${escaped('type')}\\b`, 'g'))].length
     ).toBeGreaterThanOrEqual(1);
     expect(bareDisplay, 'a derived name is rendered through a bare displayIdent').toEqual([]);
     // And the retired renderer does not come back under another spelling.

@@ -17,10 +17,10 @@ export function ssmResolvedValueType(type: string): string | undefined {
   return inner.length > 0 ? inner : undefined;
 }
 
-/** Why CloudFormation refuses what an SSM-typed parameter names, or undefined where it does not. */
+/** Why an SSM-typed parameter cannot stand for what it names, or undefined where it can. */
 export function ssmTypeRefusal(type: string | undefined): string | undefined {
   if (type === 'String' || type === 'StringList') return undefined;
   return type === 'SecureString'
-    ? 'It is a SecureString, which CloudFormation does not accept for an SSM-typed Parameter'
+    ? 'It is a SecureString, which an SSM-typed Parameter cannot name'
     : `Its type is ${type === undefined ? 'not reported' : displayIdent(type)}, not String or StringList`;
 }

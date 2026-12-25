@@ -5,6 +5,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { DiffCalculator } from '../analyzer/diff-calculator.js';
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
+import { injectiveKey } from '../state/record-keys.js';
 import { withUnsettledProperties } from '../state/unsettled-properties.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import {
@@ -299,7 +300,7 @@ export async function healUnsentReferences(
         if (outcome.record !== at || outcome.reported.size > 0 || outcome.sent === true) {
           found.add(logicalId);
         }
-        if (outcome.warned === true) reportedKeys.add(`${logicalId}.${key}`);
+        if (outcome.warned === true) reportedKeys.add(injectiveKey(logicalId, key));
         for (const token of outcome.reported) reported.add(token);
       } catch {
         // Unresolvable here: the deploy reports it where it sends the property.
@@ -457,42 +458,53 @@ async function healProperty(
         : input.parameters?.[name],
     resolve: input.resolve,
   });
-  if (encodedAt.length > 0) {
+  const unsent = [...certain, ...doubted];
+  const { value: shown, values } = await withPublicValues(input, stored, secret);
+  if (encodedAt.length > 0 || values.size > 0) {
     const desired = await input.resolve(structuredClone(node));
-    let moved = (await withPublicValues(input, stored, secret)).value;
-    for (const path of encodedAt) moved = withLeaf(moved, path, valueAtCoordinate(desired, path));
-    // Something else differs too: the ordinary comparison decides.
-    if (!isDeepStrictEqual(moved, desired) || !(await replacing(desired))) {
-      return { ...unchanged, sent: true };
+    let whole = shown;
+    for (const path of encodedAt) whole = withLeaf(whole, path, valueAtCoordinate(desired, path));
+    const moved = settledLeaves(stored, whole, desired);
+    if (!isDeepStrictEqual(moved, stored) && (await replacing(moved))) {
+      const settled = { ...unchanged, record: { ...record } };
+      const awsHolds = encodedAt.length > 0 || awsHoldsText(values.keys());
+      const holdsText = awsHolds || (certain.size > 0 && awsHoldsText(unsent));
+      // Another leaf that changed replaces the resource, which sends every value.
+      const replaced = (
+        await input.compareProperties(
+          record.resourceType,
+          { ...properties, [key]: moved },
+          { ...properties, [key]: withMasksOf(moved, desired) }
+        )
+      ).some((change) => change.requiresReplacement);
+      if (holdsText && !replaced) {
+        report();
+        settled.warned = true;
+      }
+      // Masked whole, as a deploy records it: a part of a text is not compared by its inputs.
+      let recorded = moved;
+      for (const path of encodedAt) {
+        const leaf = valueAtCoordinate(recorded, path);
+        if (typeof leaf === 'string' && mentionsMask(leaf)) {
+          recorded = withLeaf(recorded, path, SECRET_MASK);
+        }
+      }
+      Object.assign(settled.record, { properties: { ...properties, [key]: recorded } });
+      // Moved to what AWS does not hold, so that `cdkd drift` still reports the text there.
+      if (awsHolds && observed !== undefined && Object.hasOwn(observed, key)) {
+        let seen = withTokensReplaced(observed[key], values);
+        const [reference] = referenceTokensIn(texts);
+        for (const path of encodedAt) seen = withLeaf(seen, path, reference);
+        settled.record.observedProperties = { ...observed, [key]: seen };
+      }
+      if (encodedAt.length > 0 && record.maskedPropertyFingerprints?.[key] === undefined) {
+        Object.assign(settled.record, await fingerprintsOfMoved(record, key, node, secret));
+      }
+      return { ...settled, reported: holdsText ? new Set(unsent) : none };
     }
-    report();
-    // Masked whole, as a deploy records it: a part of a text is not compared by its inputs.
-    for (const path of encodedAt) {
-      const leaf = valueAtCoordinate(moved, path);
-      if (typeof leaf === 'string' && mentionsMask(leaf))
-        moved = withLeaf(moved, path, SECRET_MASK);
-    }
-    let seen: unknown = observed?.[key];
-    const [reference] = referenceTokensIn(texts);
-    for (const path of encodedAt) seen = withLeaf(seen, path, reference);
-    return {
-      ...unchanged,
-      warned: true,
-      record: {
-        ...record,
-        properties: { ...properties, [key]: moved },
-        // The reference itself, whose value differs from the encoded text AWS holds, so that
-        // `cdkd drift` still reports it.
-        ...(observed !== undefined &&
-          Object.hasOwn(observed, key) && {
-            observedProperties: { ...observed, [key]: seen },
-          }),
-        ...(await fingerprintsOfMoved(record, key, node, secret)),
-      },
-    };
+    if (encodedAt.length > 0) return { ...unchanged, sent: true };
   }
 
-  const unsent = [...certain, ...doubted];
   if (unsent.length > 0 && awsHoldsText(unsent)) {
     const tokens = new Set(unsent);
     const other = withTokensReplaced(stored, new Map(unsent.map((token) => [token, 'changed'])));
@@ -511,29 +523,47 @@ async function healProperty(
     return { ...unchanged, reported: tokens };
   }
 
-  const { value: moved, values } = await withPublicValues(input, stored, secret);
   if (values.size === 0) return unchanged;
   const desired = await input.resolve(structuredClone(node));
-  if (!isDeepStrictEqual(moved, desired)) return unchanged;
-  const awsRight = !awsHoldsText(values.keys());
-  if (!awsRight) {
-    if (!(await replacing(desired))) return resent(record, key);
-    report();
-  }
-  return {
-    ...unchanged,
-    record: {
-      ...record,
-      properties: { ...properties, [key]: moved },
-      // Moved as well, so that `cdkd drift` reports the text AWS holds.
-      ...(observed !== undefined &&
-        Object.hasOwn(observed, key) &&
-        !awsRight && {
-          observedProperties: { ...observed, [key]: withTokensReplaced(observed[key], values) },
-        }),
-    },
-  };
+  if (!isDeepStrictEqual(shown, desired)) return unchanged;
+  if (awsHoldsText(values.keys())) return resent(record, key);
+  return { ...unchanged, record: { ...record, properties: { ...properties, [key]: shown } } };
 }
+
+/** `stored` with each leaf of `moved` that is what the template gives today. */
+function settledLeaves(stored: unknown, moved: unknown, desired: unknown): unknown {
+  if (isDeepStrictEqual(moved, desired)) return moved;
+  if (Array.isArray(stored) && Array.isArray(moved) && Array.isArray(desired)) {
+    if (stored.length !== desired.length) return stored;
+    return stored.map((item, i) => settledLeaves(item, moved[i], desired[i]));
+  }
+  if (isPlainBag(stored) && isPlainBag(moved) && isPlainBag(desired)) {
+    return Object.fromEntries(
+      Object.entries(stored).map(([key, child]) => [
+        key,
+        Object.hasOwn(desired, key) ? settledLeaves(child, moved[key], desired[key]) : child,
+      ])
+    );
+  }
+  return stored;
+}
+
+/** `desired` with the masks of `recorded`, whose values a record cannot be compared by. */
+function withMasksOf(recorded: unknown, desired: unknown): unknown {
+  if (typeof recorded === 'string' && mentionsMask(recorded)) return recorded;
+  if (Array.isArray(recorded) && Array.isArray(desired) && recorded.length === desired.length) {
+    return desired.map((item, i) => withMasksOf(recorded[i], item));
+  }
+  if (isPlainBag(recorded) && isPlainBag(desired)) {
+    return Object.fromEntries(
+      Object.entries(desired).map(([key, child]) => [key, withMasksOf(recorded[key], child)])
+    );
+  }
+  return desired;
+}
+
+const isPlainBag = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Without them the next diff reads the mask as an edited expression, and replaces. */
 async function fingerprintsOfMoved(

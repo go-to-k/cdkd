@@ -210,7 +210,7 @@ describe('the warnings of the deploy checks', () => {
     expect(notes).toEqual({
       'allow-change.ts': 2,
       'build-tree.ts': 1,
-      'compute-stack-diff.ts': 1,
+      'compute-stack-diff.ts': 2,
       'load-state.ts': 1,
       'outputs-failure.ts': 2,
       'parameters-conditions.ts': 3,

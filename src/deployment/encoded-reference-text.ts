@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { selectIndexPosition } from './intrinsic-resolver/context/refusals.js';
+import { dynamicReferenceTokens } from './secret-redaction.js';
 import { mentionsDynamicReference } from './secret-redaction/recorded-secrecy.js';
 
 export interface ReferenceTextSources {
@@ -135,7 +136,8 @@ export async function textForm(node: unknown, from: ReferenceTextSources): Promi
 async function sentText(joined: string, from: ReferenceTextSources): Promise<string> {
   let out = joined;
   if (from.asSent !== true) return out;
-  for (const token of new Set(joined.match(/\{\{resolve:ssm:[^{}]+\}\}/g))) {
+  for (const token of new Set(dynamicReferenceTokens(joined))) {
+    if (!token.startsWith('{{resolve:ssm:')) continue;
     out = out.split(token).join(text(await from.resolve(token)));
   }
   return out;
@@ -210,8 +212,10 @@ export async function encodedReferenceLeaves(
   }
   try {
     if (readsReference(node, from)) {
-      const form = await textForm(node, from);
-      if (form.encoded && isDeepStrictEqual(form.value, stored)) return [[...path]];
+      for (const as of [from, { ...from, asSent: true as const }]) {
+        const form = await textForm(node, as);
+        if (form.encoded && isDeepStrictEqual(form.value, stored)) return [[...path]];
+      }
     }
     // A parent hands a public reference down as its value, so only `stored` tells the text.
     if (typeof stored !== 'string' || !holdsEncodedReference(stored)) return [];
@@ -233,7 +237,7 @@ async function withEncodedValues(stored: string, from: ReferenceTextSources): Pr
   const run = /^[A-Za-z0-9+/]+={0,2}/.exec(stored.slice(start))![0];
   const bytes = Buffer.from(run, 'base64').toString('latin1');
   let out = bytes;
-  for (const token of new Set(bytes.match(/\{\{resolve:[^{}]+\}\}/g))) {
+  for (const token of new Set(dynamicReferenceTokens(bytes))) {
     const value = await from.resolve(Buffer.from(token, 'latin1').toString('utf8'));
     if (typeof value !== 'string') return stored;
     out = out.split(token).join(Buffer.from(value).toString('latin1'));

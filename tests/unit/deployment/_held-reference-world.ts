@@ -21,6 +21,7 @@ import {
 } from '../../../src/deployment/noecho-value-macs.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction.js';
 import { withNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import type { StackState } from '../../../src/types/state.js';
 import { aws, KEY_ARN, logged } from './_held-reference-doubles.js';
@@ -97,17 +98,23 @@ export class World {
       this.sent.push({ op, id, props: structuredClone(props) });
       this.live.set(id, structuredClone(props));
     };
+    /** A custom resource whose handler answers its own input, with `NoEcho`. */
+    const answered = (id: string, props: Bag): Bag =>
+      id.startsWith('Source')
+        ? { attributes: { Secret: props['Secret'] }, noEchoAttributes: true }
+        : {};
     const leaf = {
       create: async (id: string, _t: string, props: Bag) => {
         note('create', id, props);
         return {
           physicalId: `${id}-${randomUUID()}`,
           attributes: id === 'Role' ? { Arn: `arn:aws:iam::123456789012:role/${id}` } : {},
+          ...answered(id, props),
         };
       },
       update: async (id: string, physicalId: string, _t: string, props: Bag) => {
         note('update', id, props);
-        return { physicalId, wasReplaced: false, attributes: {} };
+        return { physicalId, wasReplaced: false, attributes: {}, ...answered(id, props) };
       },
       delete: async () => undefined,
       getAttribute: async () => undefined,
@@ -237,7 +244,8 @@ export class World {
     return out;
   }
 
-  async diff(template: Bag) {
+  /** `refusals`: with what the deploy refuses before it changes anything, as `cdkd diff` shows it. */
+  async diff(template: Bag, { refusals = false } = {}) {
     logged.all.length = 0;
     const reads = aws.secretReads;
     const root = await buildDiffTree({
@@ -250,6 +258,7 @@ export class World {
       stateBackend: this.backend as never,
       diffCalculator: new DiffCalculator(),
       isNestedChild: false,
+      ...(refusals && { preflight: { registry: new ProviderRegistry() } }),
     });
     const changed: string[] = [];
     const lines: string[] = [];

@@ -120,8 +120,8 @@ export async function resolveParameters(
         let resolved: string;
         try {
           const read = await resolver.resolveSSMParameter(ssmPath);
-          const refused = options?.asDeployed === true ? undefined : ssmTypeRefusal(read.type);
-          if (refused !== undefined) {
+          const refused = ssmTypeRefusal(read.type);
+          if (refused !== undefined && options?.asDeployed !== true) {
             throw markNonRetryable(
               new Error(
                 `SSM parameter ${maskInherited(ssmPath)} (the value of template parameter ` +

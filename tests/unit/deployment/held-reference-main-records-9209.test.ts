@@ -69,6 +69,15 @@ const holdsText = (live: unknown): boolean => {
 /** What only the first deploy says. */
 const UPGRADE = /did not record which|AWS (?:may hold|holds) the text/;
 
+function worldOf(row: Writer, record: MainRecord): World {
+  const w = new World(unreported(row));
+  for (const [stackName, own] of Object.entries(structuredClone(record.states))) {
+    w.states.set(stackName, { ...structuredClone(common), stackName, ...own } as never);
+  }
+  for (const [id, props] of Object.entries(structuredClone(record.live))) w.live.set(id, props);
+  return w;
+}
+
 beforeEach(resetDoubles);
 
 it('has a record for each writer', () => {
@@ -93,11 +102,7 @@ describe.each(LEVELS)('%s', (level) => {
     expect(await fresh.deploy(templateOf(fresh, row, to))).toBeUndefined();
     const right = fresh.live.get('F');
 
-    const w = new World(unreported(row));
-    for (const [stackName, own] of Object.entries(structuredClone(record.states))) {
-      w.states.set(stackName, { ...structuredClone(common), stackName, ...own } as never);
-    }
-    for (const [id, props] of Object.entries(structuredClone(record.live))) w.live.set(id, props);
+    const w = worldOf(row, record);
     const before = structuredClone(w.live.get('F'));
     const wasRight = JSON.stringify(before) === JSON.stringify(right);
     const run = async (): Promise<string> => {
@@ -158,5 +163,37 @@ describe.each(LEVELS)('%s', (level) => {
       expect(logged.warn.join('\n')).toContain('did not record which');
       expect(await send(to === PUBLIC ? SHORT : to)).toBe(true);
     }
+  });
+});
+
+/** Nothing tells whether the public reference moved: its text was joined to a masked value. */
+describe('a public reference an older record cannot tell apart', () => {
+  const unknown = 'which reference its inputs held';
+  it.each([
+    ['the stack', 'mutable', 'join(NoEcho)', 'beside a NoEcho value'],
+    ['the stack', 'mutable', 'b64(join(NoEcho))', 'encoded beside a NoEcho value'],
+    ['a child given it', 'create-only', 'b64(if)', 'passed by the parent'],
+    ['a child given the string', 'create-only', 'b64(sub)', 'encoded in a string passed by the parent'],
+  ])('%s, %s, %s: %s, is warned of once and not sent', async (level, kind, shape) => {
+    const at = WRITERS.findIndex(
+      (row) =>
+        row.level === level &&
+        row.kind === kind &&
+        row.shape === shape &&
+        row.from === 'public' &&
+        row.reported &&
+        row.usable
+    );
+    const row = WRITERS[at]!;
+    kms.usable = true;
+    aws.secret = { ...SECRETS };
+    const w = worldOf(row, records[at]!);
+    const warned = async (): Promise<number> => {
+      expect(await w.deploy(templateOf(w, row, PUBLIC))).toBeUndefined();
+      expect(w.sent).toEqual([]);
+      return logged.warn.filter((line) => line.includes(unknown)).length;
+    };
+    expect(await warned()).toBe(1);
+    expect(await warned()).toBe(0);
   });
 });

@@ -243,11 +243,7 @@ const WHERE = ['map', 'list'] as const;
 /** What the comparison of the whole property already showed, and no proof of a leaf takes back. */
 const staysShown = (leaf: string, beside: string, inputs: false | undefined): boolean => {
   if (leaf === 'a piece of a parameter that holds a secret') {
-    if (beside === 'the whole secret' || beside === 'a piece') return false;
-    // Without the entry of its reference, the parameter is warned of and counts as unchanged.
-    return (
-      inputs === false || beside === 'a NoEcho parameter' || beside === 'an attribute recorded masked'
-    );
+    return beside !== 'the whole secret' && beside !== 'a piece';
   }
   if (beside !== 'a NoEcho parameter') return false;
   return (
@@ -419,10 +415,12 @@ it.each(WHERE)('a piece of a parameter that holds a secret, beside every mix of 
         const at = `${beside} ${index}`;
         // A record of this cdkd tells the reference the parameter held; an older one does not.
         expect(await verdict({ spelled: true, fed: moved }), at).toBe(shownIn(where));
-        const unchanged = unprovable(index) ? shownIn(where) : 'NO_CHANGE';
-        expect(await verdict({ spelled: true }), at).toBe(unchanged);
-        expect(await verdict({}), at).toBe(unchanged);
-        expect(await verdict({ fed: moved }), at).toBe(unchanged);
+        expect(await verdict({ spelled: true }), at).toBe(
+          unprovable(index) ? shownIn(where) : 'NO_CHANGE'
+        );
+        const older = unprovable(index) || !has('secret', 'piece') ? shownIn(where) : 'NO_CHANGE';
+        expect(await verdict({}), at).toBe(older);
+        expect(await verdict({ fed: moved }), at).toBe(older);
       }
     }
   }

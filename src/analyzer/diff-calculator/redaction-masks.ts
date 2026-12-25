@@ -152,7 +152,7 @@ export async function maskUnmovedRedactionMasks(
 export interface MaskedDiffInputs {
   sources?: MaskedInputSources | undefined;
   rebaselined?: Map<string, Record<string, string>>;
-  /** Masked keys already reported to hold the text of a reference, as `logicalId.key`. */
+  /** Masked keys already reported to hold the text of a reference, as `injectiveKey(logicalId, key)`. */
   reportedKeys?: ReadonlySet<string>;
   /**
    * Takes the notes on keys of an updated resource, by whether the plan shows the key: only the

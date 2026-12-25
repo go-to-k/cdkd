@@ -260,6 +260,8 @@ export async function bindParametersAndConditions({
         {
           ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
           ...(hiddenParameters && { hidden: hiddenParameters }),
+          // Its deploy does not run, so nothing refuses the value its resources were given.
+          ...(!deployBinds && { asDeployed: true as const }),
         }
       );
       if (Object.hasOwn(bound, name)) templateParameters[name] = bound[name];

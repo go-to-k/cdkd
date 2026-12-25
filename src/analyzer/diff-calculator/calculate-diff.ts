@@ -44,6 +44,7 @@ import {
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { displayStackName, safeMsg } from '../../utils/display-safe.js';
 import type { LockRecoveryContext } from '../../state/lock-contention-message.js';
+import { injectiveKey } from '../../state/record-keys.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import type { ReadProvenanceSources } from '../read-provenance-promotion.js';
 import { DiffCalculator } from '../diff-calculator.js';
@@ -433,7 +434,7 @@ export async function calculateDiff(
             rebaselined.push([key, fingerprint]);
           }),
         (key, verdict) => {
-          if (maskedInputs?.reportedKeys?.has(`${logicalId}.${key}`) === true) return;
+          if (maskedInputs?.reportedKeys?.has(injectiveKey(logicalId, key)) === true) return;
           unverified.push([key, verdict]);
         }
       );
@@ -705,7 +706,7 @@ export async function calculateDiff(
       change?.nestedChildHeal === true;
     for (const key of keys) {
       if (passed.has(key)) continue;
-      if (maskedInputs?.reportedKeys?.has(`${logicalId}.${key}`) === true) continue;
+      if (maskedInputs?.reportedKeys?.has(injectiveKey(logicalId, key)) === true) continue;
       const pending = updated ? maskedInputs?.pendingNotes : undefined;
       pending?.set(logicalId, new Map(pending.get(logicalId)).set(key, shown.has(key)));
       if (shown.has(key) || pending !== undefined) continue;

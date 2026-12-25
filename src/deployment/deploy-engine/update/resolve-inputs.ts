@@ -305,13 +305,15 @@ export async function resolveUpdateInputs(
   }
   if (fingerprints !== undefined) {
     const keys = maskableKeysOf(desiredProps, resolvedProps, updateSecrets, corpora);
+    const maskedBefore = [...recordedText.keys()].filter((key) => Object.hasOwn(desiredProps, key));
     engine.secretsRun.perResourceInputFingerprints.set(
       logicalId,
       await maskedInputFingerprintsFor(keys, fingerprints)
     );
     engine.secretsRun.perResourceSpelledFingerprints.set(
       logicalId,
-      await maskedSpelledFingerprintsFor(keys, fingerprints)
+      // A key held for a value AWS did not return holds no secret of this run to mask.
+      await maskedSpelledFingerprintsFor([...new Set([...keys, ...maskedBefore])], fingerprints)
     );
     engine.secretsRun.perResourceReferenceFingerprints.set(
       logicalId,
