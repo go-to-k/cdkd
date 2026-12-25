@@ -37,8 +37,13 @@ export function withForwardRemovals<C extends UnsettledContext>(
   context: C,
   restored: ResourceState,
   forward: ResourceState['properties'] | undefined,
-  revertVia: string | undefined
-): C & { unsettledProperties?: ReadonlySet<string>; restoredReadModelKeys?: ReadonlySet<string> } {
+  revertVia: string | undefined,
+  attemptKnown: (name: string) => boolean = () => false
+): C & {
+  unsettledProperties?: ReadonlySet<string>;
+  restoredReadModelKeys?: ReadonlySet<string>;
+  attemptsKnown?: ReadonlySet<string>;
+} {
   const declared = restored.properties;
   if (revertVia !== 'cc-api' || declared == null || forward == null) return context;
   const type = restored.resourceType;
@@ -51,11 +56,17 @@ export function withForwardRemovals<C extends UnsettledContext>(
       declared[name] != null &&
       forward[name] == null
   );
-  if (removed.length === 0) return context;
+  const unsettled = new Set([...(context.unsettledProperties ?? []), ...removed]);
+  // A name the restored record already marks may hold the leftover of an earlier update.
+  const earlier = unsettledPropertiesOf(restored);
+  const known = [...unsettled].filter((name) => !earlier.has(name) && attemptKnown(name));
+  const attempts = known.length > 0 ? { attemptsKnown: new Set(known) } : {};
+  if (removed.length === 0) return known.length > 0 ? { ...context, ...attempts } : context;
   const readKeys = snapshotReadModelKeys(restored);
   return {
     ...context,
-    unsettledProperties: new Set([...(context.unsettledProperties ?? []), ...removed]),
+    ...attempts,
+    unsettledProperties: unsettled,
     ...(readKeys.size > 0 && { restoredReadModelKeys: readKeys }),
   };
 }

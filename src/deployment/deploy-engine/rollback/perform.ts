@@ -72,6 +72,20 @@ export interface PerformRollbackResult {
   regeneratedSecrets?: ReadonlySet<string>;
 }
 
+/** Whether no earlier deploy's journal, read when this one started, still names the resource. */
+export function noEarlierAttempt(
+  logicalId: string,
+  segmentsAtStart: RollbackDeps['ccCreateSegments']
+): boolean {
+  const segments = segmentsAtStart?.();
+  if (segmentsAtStart === undefined || segments === null) return false;
+  return !(segments ?? []).some((segment) =>
+    [...(segment.operations ?? []), ...(segment.failedOperations ?? [])].some(
+      (op) => op.logicalId === logicalId
+    )
+  );
+}
+
 export async function performRollback(
   ...args: Parameters<typeof performRollbackBody>
 ): Promise<PerformRollbackResult> {
@@ -127,6 +141,7 @@ async function performRollbackBody(
       { orphans: mintedOrphans },
     ]),
     liveRecordsInMemory: true as const,
+    ownsEveryAttempt: (logicalId: string) => noEarlierAttempt(logicalId, deps.ccCreateSegments),
     ccCreateHistory: {
       state: previousState,
       segments: deps.ccCreateSegments?.(),

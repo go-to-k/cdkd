@@ -648,7 +648,7 @@ export async function replayFailedOperationsUnbound(
             keptWarnings.push(message);
           });
           prev = withoutValues(sending, earlier);
-          const converge = withForwardRemovals(revertUnsettled, prev, attemptedBag ?? current.properties, revertVia); // prettier-ignore
+          const converge = withForwardRemovals(revertUnsettled, prev, attemptedBag ?? current.properties, revertVia, () => ctx.ownsEveryAttempt?.(op.logicalId) === true && op.attemptedProperties !== undefined && !ownMarksLost(op, current)); // prettier-ignore
           // The provider's previous side is the ATTEMPTED properties, not `prev`, so a patch-based
           // provider generates ops that undo what was partially applied.
           const sentNow = new Set<string>();

@@ -90,6 +90,7 @@ import {
   recordedUnsettledValues,
   unsettledContextOf,
   owedDeleteContext,
+  unsettledPropertiesOf,
 } from '../../state/unsettled-properties.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { namesToConfirm } from '../confirmed-lists.js';
@@ -491,7 +492,11 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     unsettledContextOf(current, restored),
     restored,
     current.properties,
-    revertVia
+    revertVia,
+    (name) =>
+      ctx.ownsEveryAttempt?.(op.logicalId) === true &&
+      (!unsettledPropertiesOf(current).has(name) ||
+        Object.hasOwn(op.forwardUnsettledValues ?? {}, name))
   );
   const sentNow = new Set<string>();
   const noEcho = await substituteMarkedNoEchoLeaves({
