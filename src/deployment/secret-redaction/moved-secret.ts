@@ -283,16 +283,23 @@ export function movedSecretTest(
     });
     // Without names a snapshot masks each item that may be the secret one: the template tells them.
     const ownOf = new Map<number, unknown>();
-    for (const isAtIndex of [true, false]) {
-      for (const [i, own] of template.entries()) {
-        if ([...ownOf.values()].includes(own)) continue;
-        const isIt = items.find(
-          ({ index, item }) =>
-            !ownOf.has(index) && (!isAtIndex || index === i) && mayDeclare(own, item, isSecretText)
-        );
-        if (isIt) ownOf.set(isIt.index, own);
-      }
-    }
+    const assigned = new Set<number>();
+    const assign = (i: number, own: unknown, isAtIndex: boolean): void => {
+      const isIt = ({ index, item }: (typeof items)[number]): boolean =>
+        !ownOf.has(index) && mayDeclare(own, item, isSecretText);
+      const it = items.find((item) => item.index === i && isIt(item));
+      const found = it ?? (isAtIndex ? undefined : items.find(isIt));
+      if (found === undefined) return;
+      ownOf.set(found.index, own);
+      assigned.add(i);
+    };
+    const rest = [...template.entries()];
+    const isReturned = (own: unknown): boolean =>
+      secretLeavesOf(own).length === 0 && live.some((other) => mayBeItem(own, other));
+    for (const [i, own] of rest) if (isReturned(own)) assign(i, own, false);
+    const others = rest.filter(([, own]) => !isReturned(own));
+    for (const [i, own] of others) assign(i, own, true);
+    for (const [i, own] of others) if (!assigned.has(i)) assign(i, own, false);
     const isPublic = ({ index, leaves }: (typeof items)[number]): boolean =>
       leaves.length === 0 || (ownOf.has(index) && secretLeavesOf(ownOf.get(index)).length === 0);
     const open = new Set(live.keys());
