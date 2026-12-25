@@ -246,3 +246,38 @@ describe('nested delete of a source a move marked (go-to-k/cdkd#9241)', () => {
     expect(b.read('P~A', REGION)).toBeDefined();
   });
 });
+
+describe('a nested UPDATE or CREATE over a source a move marked (go-to-k/cdkd#9241)', () => {
+  beforeEach(() => {
+    engineBackends.length = 0;
+    deployMock.mockResolvedValue({ stackName: 'P~A', created: 0, updated: 0, deleted: 0 });
+  });
+
+  it('refuses on the child engine load, before the child deploys and rewrites the record', async () => {
+    const b = new FakeDetachBackend();
+    b.put(childRecord('P~A', { ...TABLE }, { detachingTo: 'P-A-retained-0123456789ab' } as never));
+    const update = await withNestedStackContext(ctxFor(b), () =>
+      new NestedStackProvider().update(
+        'A',
+        'arn',
+        TYPE,
+        { TemplateURL: 'https://example.com/c.json' },
+        { TemplateURL: 'https://example.com/c.json' }
+      )
+    ).then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+    expect(update?.message).toMatch(/being kept as the stack/);
+    expect(deployMock).not.toHaveBeenCalled();
+    // A failed create of the row in the journal does not license a create over a marked source.
+    b.setJournal('P', REGION, failedCreateJournal({ attemptedProperties: {} }));
+    expect(((await create(b)) as Error).message).toMatch(/being kept as the stack/);
+    expect(deployMock).not.toHaveBeenCalled();
+    expect(detachingToOfRecord(b)).toBe('P-A-retained-0123456789ab');
+  });
+});
+
+function detachingToOfRecord(b: FakeDetachBackend): unknown {
+  return (b.read('P~A', REGION) as unknown as { detachingTo?: unknown }).detachingTo;
+}

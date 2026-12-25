@@ -210,7 +210,8 @@ describe('detachKeptNestedChild', () => {
 
   it('judges a record with no exportNames by the exports index', async () => {
     b.put(childRecord('P~A', { ...TABLE }, { outputs: { X: 'v' }, exportNames: undefined, stackInstanceId: ID }));
-    const index = (producer: string | undefined) => ({
+    const index = (producer: string | undefined): never =>
+      ({
       ...NO_EXPORTS,
       readPersistedEntries: async () =>
         new Map(
@@ -220,9 +221,9 @@ describe('detachKeptNestedChild', () => {
             ...(producer === undefined
               ? []
               : [['X', { value: 'v', producerStack: producer, producerRegion: REGION }]]),
-          ] as never
+          ] as Array<[string, unknown]>
         ),
-    });
+      }) as never;
     await expect(detachKeptNestedChild(asBackend(b), index('P~A'), 'P', 'A', REGION)).rejects.toThrow(
       /may export values/
     );

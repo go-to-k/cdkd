@@ -54,7 +54,8 @@ export function refuseDetachingSource(stackName: string, state: unknown): void {
   throw refusal(
     safeMsg`Nested stack ${displayStackName(stackName)} is being kept as the stack ${displayStackName(copy)} ` +
       `(DeletionPolicy: Retain), and that move did not finish. Re-run the removal with Retain ` +
-      safeMsg`to finish the move, then ${cdkdRemedy('cdkd state destroy')} on that stack deletes its resources.`
+      safeMsg`to finish the move (a row to keep can be added back after it, as a new nested stack); ` +
+      safeMsg`${cdkdRemedy('cdkd state destroy')} on the kept stack then deletes its resources.`
   );
 }
 

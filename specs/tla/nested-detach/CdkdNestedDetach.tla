@@ -38,6 +38,10 @@
                    refuses (retained-nested-child.ts#refuseDetachingSource).
                    With G already moved, G's delete finds no record and
                    reports success, leaving its resources to the copy.
+     UpdateRow     instead of re-running, the row stays and a deploy UPDATEs it:
+                   its child engine's save rebuilds the source without the
+                   `detachingTo` mark; the child's own load refuses a marked
+                   source (kept-child-create.ts#withKeptChildGuard).
      ReAddFails    a re-added row's CREATE fails before its child writes a
                    record, and its rollback keeps the row (Retain): the Retain
                    arm runs with no child record.
@@ -64,7 +68,8 @@
    once its sources are gone, marked complete or not; "deleteFirst" deletes the
    sources before writing the copy; "noRefuse" omits the ReAdd refusal;
    "noMark" lets the Retain arm with no child record complete a copy never
-   marked removing; "noSourceMark" writes no `detachingTo` on the sources. *)
+   marked removing; "noSourceMark" writes no `detachingTo` on the sources;
+   "noUpdateRefusal" lets a child UPDATE rewrite a marked source. *)
 EXTENDS Naturals
 
 CONSTANTS Mode, Legacy, PartialOnly
@@ -182,6 +187,12 @@ DeleteOld ==
   /\ keptT' = FALSE /\ keptG' = (keptG /\ srcG = "none")
   /\ UNCHANGED <<markT, markG, copy, newLive, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
 
+UpdateRow ==
+  /\ row = "old" /\ srcT = "old" /\ pc = "idle"
+  /\ (Mode \notin {"noUpdateRefusal", "none", "deleteFirst"}) => (~markT /\ ~markG)
+  /\ markT' = FALSE /\ markG' = FALSE
+  /\ UNCHANGED <<row, srcT, srcG, copy, keptT, keptG, newLive, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
+
 ReAddFails ==
   /\ row = "dropped" /\ srcT = "none"
   /\ row' = "new"
@@ -204,7 +215,7 @@ Rollback ==
   /\ UNCHANGED <<markT, markG, copy, forgotten, pc, deletedInUse, foreignDeleted>>
 
 CopyDestroyable ==
-  CASE Mode \in {"fixed", "noRefuse", "deleteFirst", "noMark", "noSourceMark"} -> copy = "complete"
+  CASE Mode \in {"fixed", "noRefuse", "deleteFirst", "noMark", "noSourceMark", "noUpdateRefusal"} -> copy = "complete"
     [] Mode = "noComplete" -> copy # "none" /\ srcT # "old"
     [] OTHER -> copy # "none"
 
@@ -230,7 +241,7 @@ DestroySource ==
 Next ==
   \/ Copy \/ MarkSourceT \/ MarkSourceG \/ SkipSourceMarks \/ MarkRemoving
   \/ DeleteG \/ DeleteT \/ DeleteFirst \/ CopyAfterDelete \/ Complete \/ DropRow
-  \/ Crash \/ DeleteOld \/ ReAddFails \/ ReAdd \/ Rollback \/ DestroyCopy
+  \/ Crash \/ DeleteOld \/ UpdateRow \/ ReAddFails \/ ReAdd \/ Rollback \/ DestroyCopy
   \/ Forget \/ DestroySource
 
 Spec == Init /\ [][Next]_vars

@@ -169,7 +169,7 @@ export async function update(
   );
 
   const pendingChildDeletes = await this.runChildDeploy(
-    ctx,
+    withKeptChildGuard(ctx, logicalId, childStackName, false, 'update'),
     logicalId,
     childStackName,
     childRegion,

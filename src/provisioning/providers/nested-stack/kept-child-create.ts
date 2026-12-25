@@ -11,6 +11,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
+import { refuseDetachingSource } from '../../../deployment/retained-nested-child.js';
 
 /**
  * The child engine's own load is checked, so a nested CREATE pays no extra read. Every other
@@ -20,7 +21,8 @@ export function withKeptChildGuard(
   ctx: NestedStackProviderContext,
   logicalId: string,
   childStackName: string,
-  replayingState: boolean
+  replayingState: boolean,
+  op: 'create' | 'update' = 'create'
 ): NestedStackProviderContext {
   if (replayingState) return ctx;
   const backend = ctx.stateBackend;
@@ -29,7 +31,9 @@ export function withKeptChildGuard(
     const read = await backend.getState(stackName, region, options);
     if (!checked && stackName === childStackName && region === ctx.parentRegion) {
       checked = true;
-      await refuseKeptChildRecord(ctx, logicalId, childStackName, read?.state);
+      // A child deploy's save rebuilds the record without the move's mark: only the move writes it.
+      refuseDetachingSource(childStackName, read?.state);
+      if (op === 'create') await refuseKeptChildRecord(ctx, logicalId, childStackName, read?.state);
     }
     return read;
   };

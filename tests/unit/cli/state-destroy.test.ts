@@ -499,7 +499,7 @@ describe('cdkd state destroy', () => {
         state: {
           ...makeStackState('P~A', 'us-east-1'),
           detachingTo: 'P-A-retained-0123456789ab',
-        },
+        } as never,
         etag: '"abc"',
       });
       await expect(runStateDestroy(['destroy', 'P~A', '--yes'])).rejects.toThrow();

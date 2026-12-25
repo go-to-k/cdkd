@@ -134,8 +134,8 @@ A destroy that exits `0` can still leave these behind:
   still records failed operations, or whose create-token ledger names creates
   no record holds yet, is not kept. The destroy
   or deploy fails, and the row stays. If the move is interrupted, re-run the
-  same command to finish it; until then cdkd refuses to delete the nested
-  stack, or the kept one, any other way.
+  same command to finish it; until then cdkd refuses to deploy, delete,
+  export or import that nested stack, and to delete the kept one.
 - **Final snapshots of `DeletionPolicy: Snapshot` resources.** AWS bills for
   them. Delete them in AWS, or pass `--skip-final-snapshot` next time. See
   [final snapshots](cli-destroy-guards.md#deletionpolicy-snapshot-final-snapshots-on-delete-skip-final-snapshot).
