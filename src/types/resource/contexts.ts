@@ -32,7 +32,8 @@ export interface UpdateContext extends SecretMaskingContext {
    */
   beforeReplace?: ((order: 'create-first' | 'delete-first') => Promise<void>) | undefined;
 
-  beforeOldDelete?: (() => void) | undefined;
+  /** Awaited before the old resource's delete is sent; a throw means send none. */
+  beforeOldDelete?: (() => Promise<void>) | undefined;
 
   declaredEmptyProperties?: ReadonlySet<string> | undefined;
 

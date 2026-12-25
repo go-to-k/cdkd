@@ -174,6 +174,9 @@ function chainProse(node: ts.Node): ts.Expression[] | undefined {
   return undefined;
 }
 
+/** src/utils/terminal-write.ts: process.stdout / stderr writes under another name. */
+const TERMINAL_WRITERS = new Set(['writeStdout', 'writeStderr']);
+
 export function isSink(node: ts.Node): node is ts.CallExpression | ts.NewExpression {
   if (ts.isNewExpression(node)) {
     const c = node.expression;
@@ -183,6 +186,7 @@ export function isSink(node: ts.Node): node is ts.CallExpression | ts.NewExpress
   if (!ts.isCallExpression(node)) return false;
   const call = node;
   const callee = call.expression;
+  if (ts.isIdentifier(callee)) return TERMINAL_WRITERS.has(callee.text);
   if (!ts.isPropertyAccessExpression(callee)) return false;
   const method = callee.name.text;
   const recv = callee.expression;
@@ -689,6 +693,7 @@ function siteOf(reading: ParsedFile, f: Found, shape?: SiteShape): Site {
 }
 
 function sinkKind(call: ts.CallExpression): SiteShape {
+  if (ts.isIdentifier(call.expression)) return 'stdout';
   const callee = call.expression as ts.PropertyAccessExpression;
   if (callee.name.text === 'write') return 'stdout';
   return ts.isIdentifier(callee.expression) && callee.expression.text === 'console' ? 'console' : 'logger';

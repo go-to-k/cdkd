@@ -80,7 +80,8 @@ export function sdkRevertWriteOnlyNames(
   properties: Record<string, unknown> | undefined,
   aws: Record<string, unknown>,
   paths: Paths,
-  baseline: Record<string, unknown> = {}
+  baseline: Record<string, unknown> = {},
+  sendOnly: readonly string[] = []
 ): string[] {
   if (!isPlainRecord(properties)) return [];
   const blocked = blockedContainers(properties, paths, sendable);
@@ -93,12 +94,13 @@ export function sdkRevertWriteOnlyNames(
     if (declared.length === 0 || !declared.every(sendable)) continue;
     if (valuesAt(aws, path).length > 0) continue;
     const parent = path.slice(0, -1);
-    // Count the baseline container only inside a list: filling a deleted whole object would CREATE
-    // it around the credential.
+    // Count the baseline container only inside a list or for a send-only path: filling a deleted
+    // whole object would CREATE it around the credential.
     if (
       path.length > 1 &&
       valuesAt(aws, parent).length === 0 &&
-      (!path.includes('*') || valuesAt(baseline, parent).length === 0)
+      ((!path.includes('*') && !sendOnly.includes(path.join('.'))) ||
+        valuesAt(baseline, parent).length === 0)
     ) {
       continue;
     }

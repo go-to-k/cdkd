@@ -3,12 +3,13 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { connect } from 'node:net';
 import { promisify } from 'node:util';
-import { safeMsg, terminalSafe } from '../utils/display-safe.js';
+import { safeMsg } from '../utils/display-safe.js';
 import { describeDockerFailure, getDockerCmd } from '../utils/docker-cmd.js';
 import { getLogger } from '../utils/logger.js';
 import { coerceCfnBoolean } from '../provisioning/config-shape.js';
 import type { ResolvedEcsContainer, ResolvedEcsTask } from './ecs-task-resolver.js';
 import { readContainerState, type ContainerState } from './ecs-task-runner/containers.js';
+import { writeStderr } from '../utils/terminal-write.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -493,10 +494,10 @@ export async function waitForDetachedTask(
   if (id) {
     const logs = await lastLogLines(id);
     if (logs) {
-      process.stderr.write(
+      writeStderr(
         logs
           .split('\n')
-          .map((line) => terminalSafe(`[${result.container}] ${line}`))
+          .map((line) => `[${result.container}] ${line}`)
           .join('\n') + '\n'
       );
     }

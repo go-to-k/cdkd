@@ -251,4 +251,18 @@ describe('AgentCoreRuntimeProvider.readCurrentState', () => {
     )) as Record<string, unknown> | undefined;
     expect(result?.Description).toBe('');
   });
+
+  it('leaves out of the comparison the endpoint overrides AWS never returns, and nothing beside', () => {
+    const authorizer = (jwt: object) => ({
+      AuthorizerConfiguration: { CustomJWTAuthorizer: { DiscoveryUrl: 'https://a', ...jwt } },
+    });
+    const state = authorizer({ PrivateEndpointOverrides: [{ Domain: 'd' }] });
+    const drift = (aws: Record<string, unknown>) =>
+      calculateResourceDrift(state, aws, {
+        resourceType: 'AWS::BedrockAgentCore::Runtime',
+        ignorePaths: provider.getDriftUnknownPaths(),
+      });
+    expect(drift(authorizer({}))).toEqual([]);
+    expect(drift(authorizer({ DiscoveryUrl: 'https://b' }))).not.toEqual([]);
+  });
 });

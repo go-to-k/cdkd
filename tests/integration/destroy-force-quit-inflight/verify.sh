@@ -120,13 +120,16 @@ wait_deletes_settle() {
   while true; do
     table="gone"
     if ! gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}"; then
+      # The delete can finish between the probe and this read: a second gone-probe settles it.
       table="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
-        --query Table.TableStatus --output text)" || return 1
+        --query Table.TableStatus --output text)" \
+        || { gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" || return 1; table="gone"; }
     fi
     stream="gone"
     if ! gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}"; then
       stream="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" \
-        --query StreamDescriptionSummary.StreamStatus --output text)" || return 1
+        --query StreamDescriptionSummary.StreamStatus --output text)" \
+        || { gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" || return 1; stream="gone"; }
     fi
     if [ "${table}" != "DELETING" ] && [ "${stream}" != "DELETING" ]; then
       echo "    table: ${table}, stream: ${stream}"
@@ -285,7 +288,8 @@ run_interrupted_removal() { # usage: run_interrupted_removal kill|force-quit
       status="gone"
       if ! gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}"; then
         status="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" \
-          --query StreamDescriptionSummary.StreamStatus --output text)" || return 1
+          --query StreamDescriptionSummary.StreamStatus --output text)" \
+          || { gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" || return 1; status="gone"; }
       fi
       [ "${status}" = "ACTIVE" ] || break
     fi
@@ -371,6 +375,125 @@ redeploy_after_removal() { # usage: redeploy_after_removal kill|force-quit
   fi
 }
 
+# A deploy moving the table to partition key pk2 under --replace: its create-first attempt collides
+# with the table's name, so the old table is deleted first. Stopped once AWS reports it DELETING,
+# before the new table exists (#9227).
+run_interrupted_replacement() { # usage: run_interrupted_replacement kill|force-quit
+  local mode="$1" log="${LOG_DIR}/replace-$1.log" rc waited=0 status=""
+  CDKD_TEST_TABLE_KEY=pk2 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes --replace --force-stateful-recreation >"${log}" 2>&1 &
+  DESTROY_PID=$!
+  while true; do
+    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
+      echo "FAIL: replace-${mode}: the deploy exited before the old table's delete could be interrupted" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    if grep -qF "Create-first collided with the existing resource's name" <<<"$(strip_ansi "${log}")"; then
+      status="gone"
+      if ! gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}"; then
+        status="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
+          --query Table.TableStatus --output text)" \
+          || { gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" || return 1; status="gone"; }
+      fi
+      [ "${status}" = "ACTIVE" ] || break
+    fi
+    if [ "${waited}" -ge 600 ]; then
+      echo "FAIL: replace-${mode}: the old table's delete did not start within 600 polls" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    sleep 0.5
+    waited=$((waited + 1))
+  done
+  if [ "${mode}" = "kill" ]; then
+    kill -KILL "${DESTROY_PID}"
+  else
+    kill -INT "${DESTROY_PID}"
+    sleep 0.2
+    kill -INT "${DESTROY_PID}"
+  fi
+  rc=0
+  wait "${DESTROY_PID}" || rc=$?
+  DESTROY_PID=""
+  echo "    deploy output (rc ${rc}, table ${status} at the stop):"
+  sed 's/^/      | /' "${log}"
+  if [ "${mode}" = "kill" ] && [ "${rc}" -ne 137 ]; then
+    echo "FAIL: replace-kill: the deploy exited ${rc}, expected 137" >&2
+    exit 1
+  fi
+  if [ "${mode}" = "force-quit" ] && [ "${rc}" -ne 130 ]; then
+    echo "FAIL: replace-force-quit: the deploy exited ${rc}, expected 130" >&2
+    exit 1
+  fi
+}
+
+# The stop must land before the new table exists: a table keyed pk2 means the window was missed.
+assert_stopped_before_recreate() { # usage: assert_stopped_before_recreate kill|force-quit
+  local key
+  if gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}"; then
+    return 0
+  fi
+  key="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
+    --query 'Table.KeySchema[?KeyType==`HASH`].AttributeName | [0]' --output text)" || return 1
+  if [ "${key}" = "pk2" ]; then
+    echo "FAIL: replace-$1: the stop landed after the new table was created, so nothing was interrupted" >&2
+    exit 1
+  fi
+}
+
+# Before the redeploy clears it: the table's record names the deleted table, under a deploy marker.
+# Prints the verdict line; the arm fails on it after the symptom check.
+replacement_marker_verdict() { # usage: replacement_marker_verdict kill|force-quit
+  local body id
+  body="$(state_body)" || { echo "FAIL: replace-$1: no state.json after the interrupted deploy"; return 0; }
+  id="TableCD117FA1"
+  if ! jq -e --arg id "${id}" '.resources | has($id)' <<<"${body}" >/dev/null; then
+    echo "FAIL: replace-$1: state.json holds no record of ${id}"
+    return 0
+  fi
+  if ! jq -e --arg id "${id}" '.destroyUnsettled.by == "deploy" and ((.destroyUnsettled.inFlight // []) | index($id)) != null' <<<"${body}" >/dev/null; then
+    echo "FAIL: replace-$1: state.json keeps ${id} with no deploy marker naming it: $(jq -c '.destroyUnsettled // null' <<<"${body}")"
+    return 0
+  fi
+  echo "OK: replace-$1: state.json keeps ${id}, marked $(jq -c '.destroyUnsettled | del(.since)' <<<"${body}")"
+}
+
+# The template change reverted (partition key pk again): the deploy must re-create the table.
+redeploy_reverted_replacement() { # usage: redeploy_reverted_replacement kill|force-quit
+  local log="${LOG_DIR}/revert-$1.log" n key body
+  if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}" >/dev/null 2>&1; then
+    node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
+      --stack-region "${REGION}" --yes
+  fi
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes >"${log}" 2>&1 || {
+    echo "FAIL: replace-$1: the deploy with the key change reverted failed:" >&2
+    cat "${log}" >&2
+    exit 1
+  }
+  sed 's/^/      | /' "${log}"
+  if gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}"; then
+    echo "FAIL: replace-$1: the deploy with the key change reverted left the table missing from AWS" >&2
+    exit 1
+  fi
+  key="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
+    --query 'Table.KeySchema[?KeyType==`HASH`].AttributeName | [0]' --output text)" || return 1
+  [ "${key}" = "pk" ] || { echo "FAIL: replace-$1: the table's partition key is ${key}, expected pk" >&2; exit 1; }
+  n="$(grep -cF 'was deleted by an earlier cdkd deploy; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
+  if [ "${n}" -ne 1 ]; then
+    echo "FAIL: replace-$1: expected 1 re-created line naming the interrupted deploy, got ${n}" >&2
+    exit 1
+  fi
+  echo "    OK: replace-$1: the deploy re-created the table the interrupted replacement deleted"
+  assert_all_live "replace-$1" || { echo "FAIL: replace-$1: an AWS read failed while checking the resources" >&2; exit 1; }
+  body="$(state_body)" || { echo "FAIL: replace-$1: state.json unreadable" >&2; exit 1; }
+  if jq -e 'has("destroyUnsettled")' <<<"${body}" >/dev/null; then
+    echo "FAIL: replace-$1: state.json still carries a marker after the deploy settled it" >&2
+    exit 1
+  fi
+}
+
 if [ -z "${STATE_BUCKET:-}" ]; then
   echo "FAIL: STATE_BUCKET env var is required" >&2
   exit 1
@@ -417,6 +540,21 @@ for mode in ${CDKD_INTEG_REMOVAL_STOP_MODES:-force-quit kill}; do
   wait_deletes_settle
   echo "==> Phase: deploy adding the stream back after the ${mode}"
   redeploy_after_removal "${mode}"
+  case "${verdict}" in FAIL:*) echo "${verdict}" >&2; exit 1 ;; esac
+done
+
+# CDKD_INTEG_REPLACE_STOP_MODES likewise for the delete-first replacement arms (#9227).
+for mode in ${CDKD_INTEG_REPLACE_STOP_MODES:-kill force-quit}; do
+  [ "${mode}" = "none" ] && continue
+  case "${mode}" in kill|force-quit) ;; *) echo "FAIL: unknown replace stop mode '${mode}'" >&2; exit 1 ;; esac
+  echo "==> Phase: deploy replacing the table delete-first, interrupted by ${mode} while AWS deletes it"
+  run_interrupted_replacement "${mode}"
+  assert_stopped_before_recreate "${mode}" || { echo "FAIL: replace-${mode}: an AWS read failed" >&2; exit 1; }
+  verdict="$(replacement_marker_verdict "${mode}")"
+  echo "    ${verdict}"
+  wait_deletes_settle
+  echo "==> Phase: deploy with the key change reverted after the ${mode}"
+  redeploy_reverted_replacement "${mode}"
   case "${verdict}" in FAIL:*) echo "${verdict}" >&2; exit 1 ;; esac
 done
 
