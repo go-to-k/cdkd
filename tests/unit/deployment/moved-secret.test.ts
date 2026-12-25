@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   movedSecretTest,
   propertiesWithMovedSecrets,
+  listedSecretsIn,
   recordedProperty,
   type MovedSecretRecord,
 } from '../../../src/deployment/secret-redaction/moved-secret.js';
@@ -157,6 +158,48 @@ describe('movedSecretTest', () => {
         false
       );
       expect(testOf(baseline, { L: [{ N: 'a' }, { N: 'b', T: 'v' }] }).name('L', 'v')).toBe(true);
+    });
+
+    it('reads an item by its name, though another one could be it', () => {
+      for (const id of ['Name', 'Key', 'Id']) {
+        const baseline = { L: [{ [id]: 'a', S: 'b' }, { [id]: 'c', S: '***' }] };
+        const live = { L: [{ [id]: 'a', S: 'new' }, { [id]: 'c', T: 1 }] };
+        expect(testOf(baseline, live).isLost('L'), id).toBe(true);
+      }
+    });
+
+    it('takes a public text for no secret after a reorder and an edit of each item', () => {
+      const baseline = { L: [{ S: 'b', T: 1 }, { S: '***', T: 1 }] };
+      const live = { L: [{ S: 'v', T: 2 }, { S: 'b', T: 2 }] };
+      expect(testOf(baseline, live).isLost('L')).toBe(false);
+      expect(testOf(baseline, live).value(['M'], 'v')).toBe(true);
+    });
+
+    it('prefers an item with the same members to one at the same index', () => {
+      const baseline = { L: [{ P: 'p' }, { P: 'q', S: '***' }] };
+      const live = { L: [{ P: 'p' }, { P: 'new', S: 'z' }, { P: 'q', S: 'v' }] };
+      expect(testOf(baseline, live).value(['M'], 'v')).toBe(true);
+      expect(testOf(baseline, live).value(['M'], 'z')).toBe(false);
+    });
+
+    it('learns each item that may be the secret, and masks only what AWS returned there', () => {
+      const moved = testOf({ L: ['b', '***'] }, { L: ['new', 'b', 'v'] });
+      expect(moved.value(['M'], 'v')).toBe(true);
+      expect(listedSecretsIn({ L: ['new', 'b', 'v'] }, moved)).toEqual([['L', 0], ['L', 2]]);
+      expect(listedSecretsIn({ L: ['b', '***'], M: 'v' }, moved)).toEqual([]);
+      const known = testOf({ L: ['b', REF] }, { L: ['b', 'v'] });
+      expect(listedSecretsIn({ L: ['b', 'v'] }, known)).toEqual([]);
+    });
+
+    it('knows a public member the snapshot masks beside a member AWS filled in', () => {
+      const properties = { L: [{ S: 'b' }, { S: '***', P: 'p' }] };
+      const baseline = { L: [{ S: '***', D: 1 }, { S: '***', P: '***', D: 1 }] };
+      const live = { L: [{ S: 'b', D: 2 }, { S: 'v', P: 'p', D: 1 }] };
+      expect(testOf(baseline, live, { properties }).isLost('L')).toBe(false);
+      const same = { L: [{ S: '***', D: 1 }, { S: '***', D: 1 }] };
+      const own = { L: [{ S: 'b' }, { S: '***' }] };
+      const edited = { L: [{ S: 'b', D: 2 }, { S: 'v', D: 2 }] };
+      expect(testOf(same, edited, { properties: own }).isLost('L')).toBe(false);
     });
 
     it('counts a public item the snapshot masks as public', () => {

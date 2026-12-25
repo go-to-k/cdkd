@@ -799,12 +799,15 @@ describe('a secret that left its key in AWS', () => {
       for (const saver of SAVERS) saves.push([saver, await savedBy(saver, h, state)]);
       const own = saves.map(([saver, saved]) => {
         const { observedProperties } = saved.resources['R']!;
-        return [saver, observedProperties!['Own'].Comment, shows(observedProperties, secret)];
+        return [saver, (observedProperties!['Own'] as Bag)['Comment'], shows(observedProperties, secret)];
       });
       expect(own).toEqual(saves.map(([saver]) => [saver, 'comment by hand', false]));
       for (const [saver, saved] of saves) {
         // Against a snapshot an accept declines the list that holds the secret.
-        if (saver !== 'accept' || !capture) expect((await verdictOf(h, saved)).exit, saver).not.toBe(1);
+        const { exit: after } = await verdictOf(h, saved);
+        if (saver !== 'accept' || !capture) expect(after, saver).not.toBe(1);
+        // cdkd cannot certify where a list without names puts the value of a reference.
+        if (kindName === 'reference' && name !== 'none' && !['accept', 'import, rebuilt'].includes(saver)) expect(after, saver).toBe(2);
       }
     });
   });

@@ -283,23 +283,16 @@ export function movedSecretTest(
     });
     // Without names a snapshot masks each item that may be the secret one: the template tells them.
     const ownOf = new Map<number, unknown>();
-    const assigned = new Set<number>();
-    const assign = (i: number, own: unknown, isAtIndex: boolean): void => {
+    const assign = (i: number, own: unknown): void => {
       const isIt = ({ index, item }: (typeof items)[number]): boolean =>
         !ownOf.has(index) && mayDeclare(own, item, isSecretText);
-      const it = items.find((item) => item.index === i && isIt(item));
-      const found = it ?? (isAtIndex ? undefined : items.find(isIt));
-      if (found === undefined) return;
-      ownOf.set(found.index, own);
-      assigned.add(i);
+      const found = items.find((item) => item.index === i && isIt(item)) ?? items.find(isIt);
+      if (found) ownOf.set(found.index, own);
     };
-    const rest = [...template.entries()];
     const isReturned = (own: unknown): boolean =>
       secretLeavesOf(own).length === 0 && live.some((other) => mayBeItem(own, other));
-    for (const [i, own] of rest) if (isReturned(own)) assign(i, own, false);
-    const others = rest.filter(([, own]) => !isReturned(own));
-    for (const [i, own] of others) assign(i, own, true);
-    for (const [i, own] of others) if (!assigned.has(i)) assign(i, own, false);
+    for (const [i, own] of template.entries()) if (isReturned(own)) assign(i, own);
+    for (const [i, own] of template.entries()) if (!isReturned(own)) assign(i, own);
     const isPublic = ({ index, leaves }: (typeof items)[number]): boolean =>
       leaves.length === 0 || (ownOf.has(index) && secretLeavesOf(ownOf.get(index)).length === 0);
     const open = new Set(live.keys());
@@ -309,7 +302,7 @@ export function movedSecretTest(
     };
     const find = (isIt: (own: unknown) => boolean): number | undefined =>
       [...open].find((at) => isIt(live[at]));
-    const id = identityKeyFor(live, held);
+    const id = identityKeyFor(live, held, ['Id']);
     if (id !== undefined) {
       for (const { index, item } of items) {
         const name = childAt(item, id);
@@ -334,7 +327,15 @@ export function movedSecretTest(
         if (nested >= 0) return Array.isArray(at);
         return at !== undefined && at !== null && !textsOf(key).has(String(at as string));
       });
-    const secretItems = items.filter((own) => !isPublic(own));
+    const secretItems = items
+      .filter((own) => !isPublic(own))
+      .map((own) => ({
+        ...own,
+        leaves: own.leaves.filter((leaf) => {
+          const text = valueAt(ownOf.get(own.index), leaf);
+          return typeof text !== 'string' || isSecretText(text);
+        }),
+      }));
     const candidates = new Map<number, number[]>();
     for (const isWhole of [true, false]) {
       for (const { index, item, leaves } of secretItems) {
