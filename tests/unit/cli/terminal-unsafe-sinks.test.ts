@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { Command } from 'commander';
 
 const rl = vi.hoisted(() => ({
   question: vi.fn(async (_text: string) => 'n'),
@@ -19,7 +18,7 @@ const { confirmOrRefuse, promptYesNo } = await import(
 const { printPerServerRouteTables } = await import(
   '../../../src/cli/commands/local-start-api/servers.js'
 );
-const { registerTaskCommands } = await import('../../../src/cli/commands/local-detached-tasks.js');
+const { createLocalCommand } = await import('../../../src/cli/commands/local-invoke.js');
 const { writeStdout, writeStderr } = await import('../../../src/utils/terminal-write.js');
 const { releaseStdoutForPayload } = await import('../../../src/utils/logger.js');
 
@@ -123,9 +122,9 @@ describe('local start-api route table', () => {
       expect(text).toBe(
         '\nApi  (http://127.0.0.1:3000)\n' +
           'Discovered routes:\n' +
-          "  GET     /a            to Fn  (REST v1, stage 'prod')\n" +
+          '  GET     /a            to Fn  (REST v1, stage "prod")\n' +
           '  GET     /b            to Fn2  (HTTP API)\n' +
-          "  POST    /longer-path  to [HTTP https://example.com]  (REST v1, stage 'prod')\n" +
+          "  POST    /longer-path  to [HTTP https://example.com]  (REST v1, stage prod)\n" +
           '\n'
       );
     } finally {
@@ -138,8 +137,8 @@ describe('local list-tasks', () => {
   afterEach(() => releaseStdoutForPayload());
 
   async function run(args: string[]): Promise<string> {
-    const local = new Command('local').exitOverride();
-    registerTaskCommands(local);
+    const local = createLocalCommand();
+    local.exitOverride();
     const out = stdoutWrites();
     try {
       await local.parseAsync(args, { from: 'user' });

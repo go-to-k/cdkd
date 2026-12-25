@@ -1,4 +1,4 @@
-import { displaySafe } from '../../../utils/display-safe.js';
+import { displayIdent, displaySafe } from '../../../utils/display-safe.js';
 import { getLogger } from '../../../utils/logger.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import type { DiscoveredRoute } from '../../../local/route-discovery.js';
@@ -40,7 +40,7 @@ function printRouteTable(routes: readonly RouteWithAuth[]): void {
         r.source === 'http-api'
           ? 'HTTP API'
           : r.source === 'rest-v1'
-            ? `REST v1, stage '${displaySafe(r.stage)}'`
+            ? `REST v1, stage ${displayIdent(r.stage)}`
             : 'Function URL',
     }))
     .sort((a, b) => {
@@ -242,6 +242,7 @@ export function corsConfigForGroup(
 export function printPerServerRouteTables(servers: readonly BootedApiServer[]): void {
   for (const { group, server } of servers) {
     writeStdout(
+      // cdkd-raw-beside-safe: the authority is the operator's --host and the bound port
       `\n${displaySafe(group.displayName)}  (http://${formatAuthority(server.host, server.port)})\n`
     );
     printRouteTable(group.routes);

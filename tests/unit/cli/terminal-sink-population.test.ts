@@ -36,7 +36,7 @@ const RAW: Readonly<Record<string, { readonly sites: number; readonly why: strin
   },
   'src/local/ecs-task-runner/containers.ts': {
     sites: 2,
-    why: "Container output bytes (the operator's code); the container-name prefix is displaySafe-d.",
+    why: "Container output bytes (the operator's code), each line behind a container-name prefix.",
   },
   'src/cli/commands/local-invoke/command.ts': {
     sites: 1,
