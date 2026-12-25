@@ -747,7 +747,7 @@ subnet-mappublicip-removal	2026-11-29T12:51:34Z	PASS	77	verify.sh	rc ok, orph cl
 superseded-sg-destroy-order	2026-12-23T18:16:36Z	PASS	617	verify.sh	rc ok, orph clean, own bucket (#9055)
 superseded-stage-equal-id	2026-12-23T05:55:04Z	PASS	230	verify.sh	PR 8979 at c74010bd; rc ok, orph clean; own bucket
 synthetics-canary	2026-12-15T20:07:09Z	PASS	201	verify.sh	8e474f075 rc ok, orph clean, #8375 verified in us-east-1 and us-west-2
-tags-propagation	2026-12-24T10:47:50Z	PASS	442	verify.sh	#9081: rc ok, orph clean
+tags-propagation	2026-12-25T08:07:36Z	PASS	351	verify.sh	#9296: rc ok, orph clean
 template-rules	2026-12-22T15:50:29Z	PASS	100	verify.sh	rc ok, orph clean, #8903
 termination-protection	2026-12-24T16:58:54Z	PASS	60	verify.sh	rc ok, orph clean; PR #9177 refusal summary arms
 throttle-wide-dag	2026-11-28T18:09:29Z	PASS	267	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)

@@ -1044,6 +1044,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'CreateStack with Tags [{Key: "a", Value: ""}]; expect "Member must have length greater than or equal to 1"',
   },
   {
+    id: 'stack-tags-cfn-limits',
+    file: 'src/cli/options/stack-tags.ts',
+    subject: 'stack tags: more than 50, an `aws:` key in any case, a key over 128 or a value outside 1-256 characters',
+    kind: 'plan-time',
+    measuredOn: '2026-12-25',
+    evidence: '#9296',
+    remeasure: '`cdk deploy` of a one-queue stack per shape (51 tags, `aws:bad`, `AWS:x`, a 129-character key, a 257-character or empty value); expect each CreateChangeSet refused',
+  },
+  {
     id: 'sdk-create-defaults-cfn-refuses',
     file: 'scripts/gen-sdk-create-defaults.ts',
     subject: 'the `cfn-refuses` create-default sites: an omitted property the provider refuses before any call because CloudFormation refuses the omission',

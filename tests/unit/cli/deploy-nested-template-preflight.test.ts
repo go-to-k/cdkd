@@ -827,3 +827,55 @@ describe('cdkd deploy refuses a malformed nested-template tree pre-flight (issue
     }
   });
 });
+
+describe('cdkd deploy refuses a stack tag CloudFormation refuses pre-flight (go-to-k/cdkd#9296)', () => {
+  beforeEach(() => {
+    process.env['CDKD_NO_LIVE'] = '1';
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    delete process.env['CDKD_NO_LIVE'];
+  });
+
+  const expectNothingStarted = (): void => {
+    expect(expandMacrosSpy).not.toHaveBeenCalled();
+    expect(assetPublisherCtorSpy).not.toHaveBeenCalled();
+    expect(lockManagerCtorSpy).not.toHaveBeenCalled();
+    expect(engineCtorSpy).not.toHaveBeenCalled();
+    expect(engineDeploySpy).not.toHaveBeenCalled();
+  };
+
+  it("refuses the stack's own aws: tag before assets, the lock and the engine", async () => {
+    synthStacks.value = [makeStack('Root', { tags: { 'aws:bad': '1' } })];
+
+    const code = await runDeploy(['--yes']);
+
+    expect(code).toBe(1);
+    const message = errorSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(message).toContain('starts with "aws:"');
+    expect(message).toContain('StackProps.tags');
+    expectNothingStarted();
+  });
+
+  it('refuses a --tags override over the limit, under --dry-run too', async () => {
+    synthStacks.value = [makeStack('Root', { tags: { ok: '1' } })];
+    const flags = Array.from({ length: 51 }, (_, i) => ['-t', `k${i}=v`]).flat();
+
+    const code = await runDeploy(['--yes', '--dry-run', ...flags]);
+
+    expect(code).toBe(1);
+    const message = errorSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(message).toContain("51 stack tags, over CloudFormation's limit of 50");
+    expectNothingStarted();
+  });
+
+  it('lets a --tags override replace a refused stack tag', async () => {
+    synthStacks.value = [makeStack('Root', { tags: { 'aws:bad': '1' } })];
+
+    const code = await runDeploy(['--yes', '-t', 'team=a']);
+
+    expect(code).toBeUndefined();
+    expect(engineDeploySpy).toHaveBeenCalledTimes(1);
+  });
+});

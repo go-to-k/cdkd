@@ -18,7 +18,7 @@ import {
   stateOptions,
   useCdkBootstrapAssetsOption,
 } from '../options.js';
-import { resolveStackTagsOverride } from '../options/stack-tags.js';
+import { refuseInvalidStackTags, resolveStackTagsOverride } from '../options/stack-tags.js';
 import { resolveApp, resolveSkipPrefix, resolveStateBucketWithDefault } from '../config-loader.js';
 import {
   exportInferredRegionForSdk,
@@ -320,6 +320,16 @@ async function deployCheckFindings(
   };
   const checkable = new Set<StackInfo>();
   for (const stack of stacks) {
+    findings.push(
+      ...refusalFindings(
+        () =>
+          refuseInvalidStackTags(
+            [stack],
+            resolveStackTagsOverride(undefined, () => undefined)
+          ),
+        stack.displayName
+      )
+    );
     // Expanding a macro needs a CloudFormation change set, and this command creates nothing.
     if (containsMacro(stack.template) || macroCarryingNestedTemplates(stack).length > 0) {
       findings.push({
