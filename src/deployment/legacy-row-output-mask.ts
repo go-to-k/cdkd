@@ -73,7 +73,8 @@ export function maskLegacyTaintedRowOutputs(
       const name = key.slice(OUTPUT_PREFIX.length);
       if (derived !== ALL_OUTPUTS && !derived.has(name)) continue;
       // The output is a parameter as recorded, its reference still in it.
-      if (mentionsDynamicReference(attributes[key] as string) && passed.includes(attributes[key])) continue;
+      if (mentionsDynamicReference(attributes[key] as string) && passed.includes(attributes[key]))
+        continue;
       let reads = masked.get(logicalId);
       if (reads === undefined) masked.set(logicalId, (reads = new Map()));
       reads.set(key, attributes[key] as string);

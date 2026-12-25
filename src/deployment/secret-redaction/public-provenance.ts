@@ -50,10 +50,7 @@ export function composedOfTemplateText(
   return COMPOSING_INTRINSICS.has(key) && composed(args);
 }
 
-function subComposedOfTemplateText(
-  args: unknown,
-  composed: (part: unknown) => boolean
-): boolean {
+function subComposedOfTemplateText(args: unknown, composed: (part: unknown) => boolean): boolean {
   const [text, variables] = Array.isArray(args) ? args : [args, undefined];
   if (typeof text !== 'string' || dynamicReferenceTokens(text).length > 0) return false;
   const bound =

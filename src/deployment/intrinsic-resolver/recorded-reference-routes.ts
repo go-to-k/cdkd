@@ -54,12 +54,15 @@ export function provenanceTokenRoutes(
   bag: Readonly<Record<string, ReferenceProvenance>> | undefined
 ): Map<string, RecordedTokenRoute> | undefined {
   if (bag === undefined) return undefined;
-  return routesOf(tokensOf(value), (token) => asGivenNow(Object.hasOwn(bag, token) ? bag[token] : undefined)
+  return routesOf(tokensOf(value), (token) =>
+    asGivenNow(Object.hasOwn(bag, token) ? bag[token] : undefined)
   );
 }
 
 /** An output of a reference that a parameter holds is the value the reference has now. */
-export function asGivenNow(entry: ReferenceProvenance | undefined): ReferenceProvenance | undefined {
+export function asGivenNow(
+  entry: ReferenceProvenance | undefined
+): ReferenceProvenance | undefined {
   if (entry?.throughParameter !== true) return entry;
   return entry.region === undefined ? {} : { region: entry.region };
 }
