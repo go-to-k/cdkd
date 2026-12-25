@@ -343,6 +343,10 @@ describe('two detaches of one service in a run (go-to-k/cdkd#9349)', () => {
     'ignores a sent list once': { ignores: 1 },
     'ignores a sent list every time': { ignores: Infinity },
     'refuses the update': { refuses: true },
+    'answers with the older lists and refuses the correction': {
+      answersOlder: true,
+      refusesCorrection: true,
+    },
   } as const;
   const DETACHES = {
     'the registry alone': [deleteSd],
@@ -366,7 +370,13 @@ describe('two detaches of one service in a run (go-to-k/cdkd#9349)', () => {
     between = async () => {},
     then: Array<() => Promise<unknown>> = []
   ) => {
-    const behavior: { older?: true; answersOlder?: true; ignores?: number; refuses?: true } = ECS[how];
+    const behavior: {
+      older?: true;
+      answersOlder?: true;
+      ignores?: number;
+      refuses?: true;
+      refusesCorrection?: true;
+    } = ECS[how];
     let current = START;
     let older = START;
     let ignores = behavior.ignores ?? 0;
@@ -377,7 +387,9 @@ describe('two detaches of one service in a run (go-to-k/cdkd#9349)', () => {
       }
       const { loadBalancers, serviceRegistries } = (command as UpdateServiceCommand).input;
       const later = sent++ > 0;
-      if (later && behavior.refuses) throw Object.assign(new Error('x'), { name: 'ServerException' });
+      if ((later && behavior.refuses) || (sent === 3 && behavior.refusesCorrection)) {
+        throw Object.assign(new Error('x'), { name: 'ServerException' });
+      }
       const before = current;
       current = {
         ...(later && behavior.older ? older : current),
@@ -396,7 +408,7 @@ describe('two detaches of one service in a run (go-to-k/cdkd#9349)', () => {
       if (i > 0) await between();
       await withStackRecords(view, detach);
     }
-    return { current, inputs: updates().map((c) => c.input) };
+    return { records, current, inputs: updates().map((c) => c.input) };
   };
   const targetGroups = (lists: Lists) =>
     lists.loadBalancers.map((l) => (l as { targetGroupArn: string }).targetGroupArn);
@@ -404,22 +416,45 @@ describe('two detaches of one service in a run (go-to-k/cdkd#9349)', () => {
   const rows = (Object.keys(ECS) as Array<keyof typeof ECS>).flatMap((how) =>
     (Object.keys(DETACHES) as Array<keyof typeof DETACHES>).map((what) => [how, what] as const)
   );
-  it('covers the whole table', () => expect(rows).toHaveLength(30));
+  it('covers the whole table', () => expect(rows).toHaveLength(35));
 
   it.each(rows)('ECS %s: %s', async (how, what) => {
-    const { current, inputs } = await run(how, what);
+    const { records, current, inputs } = await run(how, what);
     const two = DETACHES[what].length === 2;
-    const showsItAgain = two && (how === 'answers with the older lists' || how.startsWith('ignores'));
+    const showsItAgain = two && (how.startsWith('answers') || how.startsWith('ignores'));
     // One request per detach, and one correction only when an answer shows a detached entry.
     expect(inputs).toHaveLength(DETACHES[what].length + (showsItAgain ? 1 : 0));
     const stuck = two && how === 'ignores a sent list every time';
-    expect(warn.mock.calls.some(([m]) => /ECS still shows/.test(String(m)))).toBe(stuck);
-    if (stuck) return;
+    const uncorrected = two && how.endsWith('refuses the correction');
+    expect(warn.mock.calls.some(([m]) => /ECS still shows/.test(String(m)))).toBe(stuck || uncorrected);
     const lastRefused = two && how === 'refuses the update';
     const done = lastRefused ? DETACHED[what].slice(0, -1) : DETACHED[what];
+    // Every detach ECS accepted is recorded, whatever happened to its correction.
+    expect(records.Svc.observedProperties).toMatchObject({
+      LoadBalancers: [LB(TG), LB(TG2, 81)].filter((lb) => !done.includes(lb.TargetGroupArn)),
+      ServiceRegistries: done.includes(SD) ? [] : [{ RegistryArn: SD }],
+    });
+    if (stuck) return;
     expect(targetGroups(current)).toEqual([TG, TG2, TG_OOB].filter((arn) => !done.includes(arn)));
     expect(current.serviceRegistries).toHaveLength(done.includes(SD) ? 0 : 1);
     expect(warn.mock.calls.some(([m]) => /Could not detach/.test(String(m)))).toBe(lastRefused);
+  });
+
+  it('sends a single detach once more when its own answer still shows the entry', async () => {
+    const base = ecsSend.getMockImplementation()!;
+    live['svc'] = { status: 'ACTIVE', serviceRegistries: [{ registryArn: SD }] };
+    let first = true;
+    ecsSend.mockImplementation(async (command: unknown) => {
+      await base(command);
+      if (!(command instanceof UpdateServiceCommand)) return base(command);
+      const shown = first ? [{ registryArn: SD }] : [];
+      first = false;
+      return { service: { serviceRegistries: shown } };
+    });
+    const records = { Svc: service('svc', {}, { ServiceRegistries: [{ RegistryArn: SD }] }) };
+    await withStackRecords(deployView(records), () => deleteSd());
+    expect(updates().map((c) => c.input.serviceRegistries)).toEqual([[], []]);
+    expect(warn.mock.calls.some(([m]) => /ECS still shows/.test(String(m)))).toBe(false);
   });
 
   it('never sends back an entry ECS kept showing', async () => {

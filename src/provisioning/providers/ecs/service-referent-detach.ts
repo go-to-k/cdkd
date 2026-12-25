@@ -15,7 +15,10 @@ import {
   type ServiceReferent,
 } from './service-removal-keep.js';
 import { isEcsErrorNamed, recordedServiceNames } from './shared.js';
-import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import {
+  rethrowIfDeadlineStopped,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 export async function detachStackServices(
   referent: ServiceReferent,
@@ -91,6 +94,9 @@ const without = (list: readonly ListEntry[], detached: SentList['detached']): Li
       !detached.some((gone) => gone(camelToPascalCaseKeys(entry) as Record<string, unknown>))
   );
 
+const isServiceGone = (error: unknown): boolean =>
+  isEcsErrorNamed(error, ['ServiceNotFoundException', 'ServiceNotActiveException']);
+
 const listOf = (service: Service | undefined, key: ListKey): ListEntry[] | undefined =>
   key === 'LoadBalancers' ? service?.loadBalancers : service?.serviceRegistries;
 
@@ -161,13 +167,21 @@ async function detachOne(
       for (const [key, entry] of sent) {
         again.set(key, without(listOf(answer, key) ?? entry.list, entry.detached));
       }
-      answer = await update(again);
+      let failure = '';
+      try {
+        answer = await update(again);
+      } catch (error) {
+        rethrowIfDeadlineStopped(error);
+        if (isServiceGone(error)) throw error;
+        // ECS accepted the detach itself, so the drop is still recorded below.
+        failure = ` (sending it again failed: ${error instanceof Error ? error.name : 'unknown error'})`;
+      }
       const still = cameBack();
       if (still.length > 0) {
         log.warn(
           `${service.logicalId} (AWS::ECS::Service): ECS still shows a ${still.join(' and a ')} ` +
-            `entry that cdkd detached twice. Remove it from the service (aws ecs update-service) ` +
-            `if it stays there.`
+            `entry that cdkd detached${failure}. Remove it from the service ` +
+            `(aws ecs update-service) if it stays there.`
         );
       }
     }
@@ -178,9 +192,7 @@ async function detachOne(
       entry.at = Date.now();
     }
   } catch (error) {
-    if (isEcsErrorNamed(error, ['ServiceNotFoundException', 'ServiceNotActiveException'])) {
-      return false;
-    }
+    if (isServiceGone(error)) return false;
     throw error;
   }
   getStackRecords()?.recordObservedEntriesDropped?.(service.logicalId, service.key, (entry) =>

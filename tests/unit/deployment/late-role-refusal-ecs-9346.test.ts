@@ -543,6 +543,8 @@ describe('a service deployment ECS fails because it could not assume a role (#93
     ecs.assumableAt = T0 + 20_000;
     await run();
     expect(ecs.calls.filter((c) => c.startsWith('update'))).toEqual(['update', 'update']);
+    // The waiter's read, the verdict's, which already holds the event, and the one before the resend.
+    expect(ecs.calls.lastIndexOf('update') - ecs.calls.indexOf('update') - 1).toBe(3);
   });
 
   it('reads the service again when the event comes after the verdict', async () => {
