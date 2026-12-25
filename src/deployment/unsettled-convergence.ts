@@ -30,7 +30,7 @@ import {
   withoutKeptHeldBefore,
   withStickinessReadUnderPolicies,
 } from '../provisioning/cloud-control/elb-classic-held-before.js';
-import { withoutForeignMembers, withSentMembers } from './sent-members.js';
+import { withDeclaredShells, withoutForeignMembers, withSentMembers } from './sent-members.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import { deadlineSleep } from './resource-deadline.js';
 
@@ -140,9 +140,10 @@ export async function settleUnsettledPrevious(
   const attemptedTags = [...(args.attemptedItems?.get('Tags') ?? [])].filter(isUsableAttemptedName);
   const mergeNeedsLive = names.has('Tags') && attemptedTags.length > 0;
   if (substituted.size === 0 && !mergeNeedsLive) return previous;
+  const known = withDeclaredShells(args.recordedProperties, args.desired, sent, substituted);
   let live: Awaited<ReturnType<typeof readLive>>;
   try {
-    const recordedProperties = withSentMembers(args.recordedProperties, sent, substituted, hides);
+    const recordedProperties = withSentMembers(known, sent, substituted, hides);
     live = await readLive(
       { ...args, recordedProperties },
       substituted.size > 0 ? substituted : new Set(['Tags'])
@@ -162,7 +163,7 @@ export async function settleUnsettledPrevious(
   if (sent.length > 0) {
     const own = withoutForeignMembers({
       live,
-      recorded: args.recordedProperties,
+      recorded: known,
       desired: args.desired,
       sent,
       names: substituted,

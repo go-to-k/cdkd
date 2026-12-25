@@ -246,4 +246,28 @@ describe('replica index insights only a failed update declared (go-to-k/cdkd#932
       expect.objectContaining({ Region: 'us-east-1', GlobalSecondaryIndexes: insights }),
     ]);
   });
+
+  it('are turned off in a replica the failed update made and the template keeps', async () => {
+    serve({ 'eu-west-1/byG': 'ENABLED', 'us-east-1/byG': 'ENABLED' });
+    const recorded = { ...desired(false), Replicas: [replica('us-east-1', false)] };
+    const previous = await settleUnsettledPrevious({
+      provider: new DynamoDBGlobalTableProvider(),
+      logicalId: 'T',
+      physicalId: TABLE,
+      resourceType: TYPE,
+      recordedProperties: recorded,
+      names: new Set(['Replicas']),
+      previous: recorded,
+      desired: desired(false),
+      sent: [desired(true)],
+    });
+    expect(previous['Replicas']).toContainEqual(
+      expect.objectContaining({
+        Region: 'eu-west-1',
+        GlobalSecondaryIndexes: [
+          { IndexName: 'byG', ContributorInsightsSpecification: { Enabled: true } },
+        ],
+      })
+    );
+  });
 });

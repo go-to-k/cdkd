@@ -243,6 +243,16 @@ describe('GlobalTable attempted items (go-to-k/cdkd#5498)', () => {
     expect(await tagsWith([])).toEqual([{ Key: 'a', Value: '1' }]);
   });
 
+  it('a replica tag key named as attempted joins a replica whose record and template have no tags', async () => {
+    serve({ tags: [{ Key: 'b', Value: '2' }, { Key: 'op', Value: 'x' }] });
+    const recorded = props();
+    const items = new Map([['Replicas[us-east-1].Tags', new Set(['b'])]]);
+    const live = await read(provider, ['Replicas'], recorded, recorded, items);
+    expect(live['Replicas'][0]['Tags']).toEqual([{ Key: 'b', Value: '2' }]);
+    const none = await read(provider, ['Replicas'], recorded, recorded, new Map());
+    expect(none['Replicas'][0]['Tags']).toBeUndefined();
+  });
+
   it('records the tag keys an accepted TagResource added that the record lacked, after the call', async () => {
     serve({});
     const s = sink();

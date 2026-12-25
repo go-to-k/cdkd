@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { previousHeldByAws, undoSent } from '../../../src/deployment/refused-undo.js';
-import { withoutForeignMembers, withSentMembers } from '../../../src/deployment/sent-members.js';
+import {
+  withDeclaredShells,
+  withoutForeignMembers,
+  withSentMembers,
+} from '../../../src/deployment/sent-members.js';
 import {
   deployedBaseline,
   restoredBaseline,
@@ -635,6 +639,19 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       foreign: [],
       unsure: [],
       ...expected,
+    });
+  });
+
+  it('takes back what a failed update sent into a map or an entry it made itself', () => {
+    const sent = [{ S: { View: 'a', Open: true }, I: [{ IndexName: 'n', Max: 1 }] }];
+    const known = (desired: object) =>
+      withDeclaredShells({ I: [{ IndexName: 'old' }] }, desired as never, sent, ['S', 'I', 'X']);
+    const desired = { S: { View: 'a' }, I: [{ IndexName: 'n' }, { IndexName: 'new' }], X: {} };
+    expect(known(desired)).toEqual({ S: {}, I: [{ IndexName: 'old' }, { IndexName: 'n' }] });
+    expect(known({})).toEqual({ I: [{ IndexName: 'old' }] });
+    expect(withSentMembers(known(desired), sent, ['S', 'I'], (path) => path !== 'S.View')).toEqual({
+      S: { Open: true },
+      I: [{ IndexName: 'old' }, { IndexName: 'n', Max: 1 }],
     });
   });
 

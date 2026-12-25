@@ -16,6 +16,36 @@ const entryName = (entry: unknown): string | undefined => {
 type Hides = (path: string) => boolean;
 
 /**
+ * The record with an empty map or a bare named entry for each one it lacks and both the template
+ * and a failed update have: the update made it, so what it sent there is undone like the rest.
+ */
+export function withDeclaredShells(
+  recorded: Bag,
+  desired: Bag | undefined,
+  sent: readonly Bag[],
+  names: Iterable<string>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...recorded };
+  for (const name of names) {
+    const wanted = desired?.[name];
+    const held = out[name];
+    const tried = sent.map((bag) => bag[name]);
+    if (held === undefined && isBag(wanted) && tried.some(isBag)) out[name] = {};
+    if (!Array.isArray(wanted) || (held !== undefined && !Array.isArray(held))) continue;
+    const list = (held ?? []) as unknown[];
+    const shells = (wanted as unknown[]).flatMap((entry) => {
+      const id = entryName(entry);
+      if (id === undefined || entryOf(list, id) !== undefined) return [];
+      if (tried.every((other) => entryOf(other, id) === undefined)) return [];
+      const key = id.slice(0, id.indexOf('='));
+      return [{ [key]: (entry as Bag)[key] }];
+    });
+    if (shells.length > 0) out[name] = [...list, ...shells];
+  }
+  return out;
+}
+
+/**
  * The record with the hidden members failed updates added to its maps and named entries, so the
  * read shows them. A top-level entry only an update named stays out: another tool may own it.
  */
