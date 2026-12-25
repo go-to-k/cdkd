@@ -90,7 +90,8 @@ const mockRegistryGetProviderFor = vi.fn<(input: { resourceType: string }) => un
     provider: mockRegistryGetProvider(input.resourceType),
     provisionedBy: 'sdk',
   }));
-vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+vi.mock('../../../src/provisioning/provider-registry.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/provisioning/provider-registry.js')>()),
   ProviderRegistry: vi.fn(() => ({
     getProvider: mockRegistryGetProvider,
     getProviderFor: mockRegistryGetProviderFor,
