@@ -1179,19 +1179,129 @@ describe('a secret that left its key in AWS', () => {
       }
     });
 
-    it('two secrets: withholds the value of a reference inside a function as a key beside the list', async () => {
-      const { secret } = KINDS['reference']!;
-      const h = await movedReadbackHarness(PLAIN_ROUTE);
-      const joined = { 'Fn::Join': ['', ['x-', ref('long'), '-y']] };
-      await h.deploy({ Own: { Origins: ['public', joined, KINDS['NoEcho parameter']!.value], Labels: { open: 'x' } } }, { extra: EXTRA });
+    it.each([
+      ['the value of the reference as a key', 'reference', (own: string) => own],
+      ['the text around a short value', 'short reference', (own: string) => `x-${own}-y`],
+    ] as const)('withholds %s of a new map, where a function in a list holds the reference', async (_name, kind, keyOf) => {
+      const { value, secret } = KINDS[kind]!;
+      const joined = { 'Fn::Join': ['', ['x-', value, '-y']] };
+      for (const others of [[], [KINDS['NoEcho parameter']!.value]]) {
+        const h = await movedReadbackHarness(PLAIN_ROUTE);
+        await h.deploy({ Own: { Origins: ['public', joined, ...others], Comment: 'as-is' } }, { extra: EXTRA });
+        const state = h.states.get(STACK)!;
+        edit(h, (live) => void (live['Own'].Labels = { [keyOf(secret)]: 'x' }));
+        const { output, exit } = await verdictOf(h, state);
+        expect([exit, shows(output, secret)]).toEqual([1, false]);
+        const accepted = await drift(h, state, ['--accept', '--yes']);
+        const written = mockSaveState.mock.calls.at(-1)?.[2]?.resources['R'];
+        expect(shows([accepted, log.lines, written], secret)).toBe(false);
+      }
+    });
+
+    it.each(['reference', 'NoEcho parameter', 'piece', 'base64'])('%s: compares an item AWS added with an old snapshot in clear, and withholds its texts', async (kind) => {
+      const added = { Key: 'auto', Value: 'by-policy' };
+      const h = await movedReadbackHarness({
+        ...PLAIN_ROUTE,
+        render: ({ Own, ...rest }) => ({ ...rest, Own: { ...Own, Origins: [...Own.Origins, structuredClone(added)] } }),
+      });
+      const items = [{ Key: 'web', Value: 'public' }, { Key: 'api', Value: KINDS[kind]!.value }];
+      await h.deploy({ Own: { Origins: items, Comment: 'as-is' } }, { extra: EXTRA });
       const state = h.states.get(STACK)!;
       const record = state.resources['R']!;
       (record.observedProperties!['Own'] as Bag)['Origins'] = structuredClone(h.live.model!['Own'].Origins);
       delete record.observedMaskedLeaves;
-      edit(h, (live) => void (live['Own'].Labels[secret] = 'x'));
-      expect(shows((await verdictOf(h, state)).output, secret)).toBe(false);
-      const accepted = await drift(h, state, ['--accept', '--yes']);
-      expect(shows([accepted, log.lines, mockSaveState.mock.calls.at(-1)?.[2]?.resources['R']], secret)).toBe(false);
+      expect((await verdictOf(h, state)).exit).not.toBe(1);
+      const before = structuredClone(h.live);
+      // The item can be the one of the secret under another name, so neither text is shown.
+      const edits: Record<string, (items: any[]) => void> = {
+        'its value edited': (own) => void (own[2].Value = 'by-hand'),
+        'its item removed': (own) => void own.splice(2, 1),
+        'another item edited': (own) => void (own[0].Value = 'edited'),
+        'moved out of the list': (own) => void own.splice(2, 1),
+        'the secret moved out of the list': (own) => void own.splice(1, 1),
+      };
+      for (const [what, change] of Object.entries(edits)) {
+        // Drift knows the value of a reference, so it knows that this text is another one.
+        if (kind === 'reference' && what === 'moved out of the list') continue;
+        h.live = structuredClone(before);
+        edit(h, (live) => {
+          change(live['Own'].Origins);
+          if (what === 'moved out of the list') live['Own'].Note = 'by-policy';
+          if (what === 'the secret moved out of the list') live['Own'].Note = KINDS[kind]!.secret;
+        });
+        const { output, exit } = await verdictOf(h, state);
+        expect([exit, shows(output, KINDS[kind]!.secret), output.includes('by-policy')], what).toEqual([1, false, false]);
+      }
+    });
+
+    it('shows no text of a list whose secret only a recorded place names', async () => {
+      const { value, secret } = KINDS['NoEcho parameter']!;
+      const h = await movedReadbackHarness(PLAIN_ROUTE);
+      await h.deploy({ Own: { Origins: [{ Key: 'web', Value: 'public' }, { Key: 'api', Value: value }] } }, { extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      const record = state.resources['R']!;
+      record.properties = structuredClone(h.live.model!);
+      record.observedProperties = structuredClone(h.live.model!);
+      expect(record.noEchoLeaves).toEqual([['Own', 'Origins', 1, 'Value']]);
+      edit(h, (live) => void (live['Own'].Origins[0].Value = 'by-hand'));
+      const { output, exit } = await verdictOf(h, state);
+      expect([exit, shows(output, secret)]).toEqual([1, false]);
+    });
+
+    it('keeps the text of an item AWS added in a property left as recorded, where the snapshot masks the secret', async () => {
+      const h = await movedReadbackHarness({
+        ...PLAIN_ROUTE,
+        render: ({ Own, ...rest }) => ({ ...rest, Own: { ...Own, Origins: [...Own.Origins, { Key: 'auto', Value: 'by-policy' }] } }),
+      });
+      const items = [{ Key: 'web', Value: 'public' }, { Key: 'api', Value: KINDS['NoEcho parameter']!.value }];
+      await h.deploy({ Own: { Origins: items } }, { extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      const { observedProperties } = state.resources['R']!;
+      expect(JSON.stringify(observedProperties)).toContain('by-policy');
+      edit(h, (live) => void live['Own'].Origins.splice(1, 1));
+      for (const saver of SAVERS.filter((own) => own !== 'import, rebuilt')) {
+        const saved = await savedBy(saver, h, state);
+        expect(log.lines.filter((line) => line.includes('Own left as recorded')), saver).toHaveLength(1);
+        expect(saved.resources['R']!.observedProperties, saver).toEqual(observedProperties);
+      }
+    });
+
+    it('keeps a value of three digits masked at a new member, also at the next save', async () => {
+      const extra = { ...EXTRA, Parameters: { ...EXTRA.Parameters, Common: { Type: 'String', NoEcho: true, Default: '739' } } };
+      const h = await movedReadbackHarness(PLAIN_ROUTE);
+      const items = [{ Id: 'a', Value: 'public' }, { Id: 'b', Value: { Ref: 'Common' } }];
+      await h.deploy({ Own: { Origins: items, Comment: 'as-is' } }, { capture: false, extra });
+      edit(h, (live) => void Object.assign(live['Own'].Origins[1], { Value: 'rotated-by-hand', Deep: { Text: '739' } }));
+      const edited = structuredClone(h.live);
+      for (const saver of SAVERS) {
+        h.live = structuredClone(edited);
+        let own = h.states.get(STACK)!;
+        for (const text of ['one', 'two']) {
+          own = await savedBy(saver, h, own);
+          expect(JSON.stringify(own.resources['R']!.observedProperties), `${saver}, ${text}`).not.toContain('739');
+          edit(h, (live) => void (live['Own'].Comment = text));
+        }
+      }
+    });
+
+    it('saves a declared text that AWS spells anew in a list whose items it cannot pair, and reports a later edit', async () => {
+      const h = await movedReadbackHarness({
+        ...PLAIN_ROUTE,
+        render: ({ Own, ...rest }) => ({ ...rest, Own: { ...Own, Origins: Own.Origins.map((own: any) => ({ ...own, DomainName: `${own.DomainName.toLowerCase()}.`, Headers: [{ ...own.Headers[0], HeaderValue: 'b.example.com' }, own.Headers[1]], Path: '/by-aws' })) } }),
+      });
+      const headers = [{ HeaderName: 'X-Host', HeaderValue: 'B.Example.com' }, { HeaderName: 'X-Auth', HeaderValue: KINDS['NoEcho parameter']!.value }];
+      const items = [{ Id: 'o1', DomainName: 'A.Example.com', Headers: headers }];
+      await h.deploy({ Own: { Origins: items } }, { capture: false, extra: EXTRA });
+      const before = structuredClone(h.live);
+      for (const saver of SAVERS) {
+        h.live = structuredClone(before);
+        const saved = await savedBy(saver, h, h.states.get(STACK)!);
+        const [own] = (saved.resources['R']!.observedProperties!['Own'] as Bag)['Origins'] as any[];
+        expect([own.DomainName, own.Headers[0].HeaderValue, own.Path], saver).toEqual(['a.example.com.', 'b.example.com', '***']);
+        expect((await verdictOf(h, saved)).exit, saver).toBe(0);
+        edit(h, (live) => void (live['Own'].Origins[0].DomainName = 'evil.example.com'));
+        expect((await verdictOf(h, saved)).exit, `${saver}, edited`).toBe(1);
+      }
     });
 
     it.each(['Id', 'HeaderName', 'unnamed'].flatMap((list) => Object.keys(KINDS).map((kind) => [list, kind] as const)))(

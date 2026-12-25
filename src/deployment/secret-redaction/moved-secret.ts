@@ -34,8 +34,6 @@ export interface MovedSecretRecord {
   readonly maskedLeaves?: ReadonlyArray<Path> | undefined;
   /** Whether `baseline` is the template, which lacks the members AWS adds. */
   readonly isTemplate?: boolean;
-  /** Whether the secrets at a member of a list are known, so no other text there can be one. */
-  readonly isSettled?: (list: Path, member: string) => boolean;
 }
 
 export interface MovedSecretTest {
@@ -206,7 +204,6 @@ export function movedSecretTest(
     placed,
     maskedLeaves = [],
     isTemplate = false,
-    isSettled,
   } = record;
   const holdsReference = (text: string): boolean =>
     dynamicReferenceSpans(text).some(({ start, end }) => isSecretReference(text.slice(start, end)));
@@ -362,10 +359,6 @@ export function movedSecretTest(
           mentionsMask(text) && isRecorded.has(JSON.stringify([key, ...at, ...path]))
       ).length;
       if (count > (secrets.get(member) ?? 0) && !isWhole) secrets.set(member, count);
-    }
-    if (secrets.size === 0 && !isWhole) return;
-    for (const member of secrets.keys()) {
-      if (isSettled?.([key, ...at], member) === true) secrets.delete(member);
     }
     if (secrets.size === 0 && !isWhole) return;
     const liveTexts = new Set(live.filter(({ isKey }) => !isKey).map(memberAndText));
@@ -627,7 +620,7 @@ export function clearSecretsIn(
     );
   const isListed = (path: Path): boolean => path.some((own) => typeof own === 'number');
   const test = movedSecretTest(
-    { ...rest, baseline: properties, properties, isSettled },
+    { ...rest, baseline: properties, properties },
     snapshot,
     isSecretReference
   );
