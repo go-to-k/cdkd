@@ -255,24 +255,34 @@ function sharesFloorRun(text: string, secret: string): boolean {
   return false;
 }
 
+interface RenderedLeaf {
+  text: string;
+  /** Where in `text` a whole reference stood: the record names what it holds. */
+  references: Array<[start: number, end: number]>;
+}
+
 /**
  * Value arms run first, so an echo may already hold tokens: this renders them back to plaintext
  * for a comparison.
  */
-function tokenRenderer(secrets: RecordedSecretValues): (leaf: string) => string {
+function tokenRenderer(secrets: RecordedSecretValues): (leaf: string) => RenderedLeaf {
   const plaintextOf = new Map<string, string>();
   for (const [plaintext, expression] of secrets) {
     if (expression !== SECRET_MASK) plaintextOf.set(expression, plaintext);
   }
   return (leaf) => {
-    let out = '';
+    const references: RenderedLeaf['references'] = [];
+    let text = '';
     let cursor = 0;
     for (const span of dynamicReferenceSpans(leaf)) {
       const token = leaf.slice(span.start, span.end);
-      out += leaf.slice(cursor, span.start) + (plaintextOf.get(token) ?? token);
+      text += leaf.slice(cursor, span.start);
+      const start = text.length;
+      text += plaintextOf.get(token) ?? token;
+      references.push([start, text.length]);
       cursor = span.end;
     }
-    return out + leaf.slice(cursor);
+    return { text: text + leaf.slice(cursor), references };
   };
 }
 
@@ -283,7 +293,7 @@ export function flattenDerivedSecretText<T>(value: T, secrets: RecordedSecretVal
   const holds = (leaf: string): boolean =>
     leaf !== SECRET_MASK &&
     !isSingleDynamicReferenceToken(leaf) &&
-    (texts.has(leaf) || texts.has(rendered(leaf)));
+    (texts.has(leaf) || texts.has(rendered(leaf).text));
   const walk = (node: unknown): unknown => {
     if (typeof node === 'string') return holds(node) ? SECRET_MASK : node;
     if (node === null || typeof node !== 'object') return node;
@@ -313,16 +323,23 @@ const ARN_FRAME = /^arn:[^:]*:[^:]*:[^:]*:[^:]*:/;
 export function holdsDerivedPiece(
   text: string,
   secrets: RecordedSecretValues,
-  physicalIds: readonly unknown[]
+  physicalIds: readonly unknown[],
+  references: RenderedLeaf['references'] = []
 ): boolean {
   const texts = derivedSecretTextOf(secrets);
   if (texts.size === 0 || text === SECRET_MASK) return false;
   const ids = physicalIds.flatMap((id) => (typeof id === 'string' ? [id.toLowerCase()] : []));
-  const composed = text.replace(ARN_FRAME, '');
+  const frame = ARN_FRAME.exec(text)?.[0].length ?? 0;
+  const outsideReferences = (piece: string): boolean => {
+    for (let at = text.indexOf(piece, frame); at >= 0; at = text.indexOf(piece, at + 1)) {
+      if (!references.some(([start, end]) => start <= at && at + piece.length <= end)) return true;
+    }
+    return false;
+  };
   return [...texts].some(
     (piece) =>
       piece.length >= MIN_NEEDLE_LENGTH &&
-      composed.includes(piece) &&
+      outsideReferences(piece) &&
       !ids.some((id) => id.includes(piece.toLowerCase()))
   );
 }
@@ -337,7 +354,9 @@ export function flattenComposedSecretText<T>(
   const rendered = tokenRenderer(secrets);
   const walk = (node: unknown): unknown => {
     if (typeof node === 'string') {
-      return [node, rendered(node)].some((text) => holdsDerivedPiece(text, secrets, physicalIds))
+      const { text, references } = rendered(node);
+      return holdsDerivedPiece(node, secrets, physicalIds) ||
+        (references.length > 0 && holdsDerivedPiece(text, secrets, physicalIds, references))
         ? SECRET_MASK
         : node;
     }
