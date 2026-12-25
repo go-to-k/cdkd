@@ -239,7 +239,7 @@ drift-revert-storage-lens	2026-12-18T01:45:04Z	PASS	70	verify.sh	rc ok
 drift-revert-vpc	2026-12-25T08:49:23Z	PASS	457	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-s3-fresh-bucket-baseline	2026-12-22T22:19:02Z	PASS	133	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
-drift-sdk-unset-keys	2026-12-25T08:21:30Z	PASS	1013	verify.sh	PR 9292 at bce241319f; rc ok, orph clean
+drift-sdk-unset-keys	2026-12-25T14:38:39Z	PASS	1036	verify.sh	PR 9292 at c04ad7cf4f; rc ok, orph clean
 drift-sg-sibling-rules	2026-12-24T06:36:43Z	PASS	858	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 drift-sibling-query-logging-archive-rule	2026-12-24T06:28:05Z	PASS	337	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
@@ -392,7 +392,7 @@ import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph cl
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-cfn-drift	2026-12-23T16:42:39Z	PASS	290	verify.sh	rc ok, orph clean, #9034 #9045
-import-migrate-cross-stack-protect	2026-12-25T08:49:23Z	PASS	719	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
+import-migrate-cross-stack-protect	2026-12-25T10:47:49Z	PASS	1634	verify.sh	rc ok, orph clean; pairs D/E/F
 import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#7478 PR #7485 at 2b7a87916 (adds the plain-import arm); own state bucket; rc ok, orph clean
 import-migrate-pending-change	2026-12-15T22:15:58Z	PASS	160	verify.sh	rc ok, orph clean; role and policy identity preserved
 import-migrate-removed-resource	2026-12-23T16:46:56Z	PASS	251	verify.sh	rc ok, orph clean, #9034 #9045
