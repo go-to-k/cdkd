@@ -1,8 +1,8 @@
 {
   "summary": {
-    "types": 353,
+    "types": 354,
     "clean": 259,
-    "refuses": 41,
+    "refuses": 42,
     "no-mutable-property": 43,
     "not-measured": 0,
     "excluded": 10
@@ -1727,6 +1727,15 @@
       "measured": "2026-12-15"
     },
     {
+      "type": "AWS::KinesisAnalyticsV2::Application",
+      "probe": "ApplicationConfiguration.ApplicationSnapshotConfiguration.SnapshotsEnabled (UpdateApplication)",
+      "result": "refuses",
+      "fix": "cc-read-back-default-paths",
+      "issue": 9304,
+      "measured": "2026-12-25",
+      "note": "the read-back spells out the values beside ConfigurationType: DEFAULT, which AWS refuses in an update; the same patch without them succeeds"
+    },
+    {
       "type": "AWS::KinesisFirehose::DeliveryStream",
       "probe": "Tags beside the legacy S3DestinationConfiguration (UpdateDestination)",
       "result": "refuses",
@@ -2607,7 +2616,7 @@
   ],
   "population": {
     "types": 1864,
-    "measured": 343,
+    "measured": 344,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
       "AWS::ACMPCA::Permission",
@@ -2952,6 +2961,6 @@
       "AWS::WorkspacesInstances::WorkspaceInstance"
     ],
     "notYetMeasured": [],
-    "unmeasuredBaseline": 1170
+    "unmeasuredBaseline": 1169
   }
 }

@@ -12,8 +12,6 @@ import { siblingWrittenKeys } from '../../../src/provisioning/cc-unset-at-captur
 const ACCESS = /Polic|Public|Access|Permission|Grant|Auth|Cors|Principal|SecurityGroup|InternetAccess/;
 
 const NOT_READ_BACK: Readonly<Record<string, string>> = {
-  'AWS::ApiGateway::Method AuthorizationScopes':
-    'read when AuthorizationType uses an authorizer; the type itself is always compared',
   'AWS::ApiGateway::Method AuthorizerId':
     'read when AuthorizationType uses an authorizer; the type itself is always compared',
   'AWS::Cognito::UserPool EmailAuthenticationMessage':

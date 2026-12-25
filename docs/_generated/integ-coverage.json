@@ -194,6 +194,7 @@
         "apigateway",
         "cc-failed-update-revert",
         "cc-to-sdk-reroute-common-types-7",
+        "drift-sdk-unset-keys",
         "local-start-api",
         "local-start-api-user-pool-authorizer",
         "sdk-unmodelled-nested-route"
@@ -212,6 +213,9 @@
         "cc-to-sdk-reroute-common-types-7": [
           "l1",
           "literal"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "local-start-api": [
           "l2"
@@ -241,6 +245,7 @@
         "apigw-vpclink-integration-target",
         "cc-to-sdk-reroute-common-types-7",
         "drift-nested-unset-members",
+        "drift-sdk-unset-keys",
         "sdk-to-cc-identifier",
         "superseded-stage-equal-id"
       ],
@@ -289,6 +294,9 @@
         "drift-nested-unset-members": [
           "l1"
         ],
+        "drift-sdk-unset-keys": [
+          "l1"
+        ],
         "sdk-to-cc-identifier": [
           "l1",
           "literal"
@@ -316,6 +324,7 @@
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
         "drift-nested-unset-members",
+        "drift-sdk-unset-keys",
         "local-start-api-user-pool-authorizer",
         "sdk-to-cc-identifier",
         "superseded-stage-equal-id"
@@ -367,6 +376,9 @@
           "l1"
         ],
         "drift-nested-unset-members": [
+          "l1"
+        ],
+        "drift-sdk-unset-keys": [
           "l1"
         ],
         "local-start-api-user-pool-authorizer": [
@@ -429,6 +441,7 @@
         "cc-to-sdk-reroute-rest-api",
         "destroy-nested-cross-region",
         "drift-nested-unset-members",
+        "drift-sdk-unset-keys",
         "drift-unread-properties",
         "local-invoke-nested-stack-from-state",
         "local-start-api-user-pool-authorizer",
@@ -492,6 +505,9 @@
         "drift-nested-unset-members": [
           "l1"
         ],
+        "drift-sdk-unset-keys": [
+          "l1"
+        ],
         "drift-unread-properties": [
           "l1"
         ],
@@ -541,6 +557,7 @@
         "apigw-vpclink-integration-target",
         "cc-to-sdk-reroute-common-types-7",
         "drift-nested-unset-members",
+        "drift-sdk-unset-keys",
         "superseded-stage-equal-id"
       ],
       "signals": {
@@ -584,6 +601,9 @@
         "drift-nested-unset-members": [
           "l1",
           "literal"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "superseded-stage-equal-id": [
           "l1",
@@ -702,6 +722,7 @@
       "integs": [
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-sdk-unset-keys",
         "export-common-shapes",
         "local-start-api-user-pool-authorizer",
         "serverless-api"
@@ -713,6 +734,9 @@
         "cc-to-sdk-reroute-common-types-8": [
           "l1",
           "literal"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "export-common-shapes": [
           "literal"
@@ -1757,6 +1781,7 @@
         "cognito-schema-rollback",
         "cognito-userpool-user-ref",
         "drift-no-snapshot-spellings",
+        "drift-sdk-unset-keys",
         "drift-unread-properties",
         "export-common-shapes",
         "import-attribute-readback-final",
@@ -1829,6 +1854,9 @@
         ],
         "drift-no-snapshot-spellings": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "drift-unread-properties": [
           "l2"
@@ -2319,6 +2347,7 @@
         "export",
         "inline-parent-move",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "vpc-nat-gateway"
       ],
       "signals": {
@@ -2343,6 +2372,10 @@
           "l1"
         ],
         "network-firewall-keep-nat-gateways": [
+          "l1",
+          "literal"
+        ],
+        "nlb-eip-destroy": [
           "l1",
           "literal"
         ],
@@ -2538,6 +2571,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -2875,6 +2909,9 @@
           "l1",
           "literal"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -3102,6 +3139,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -3417,6 +3455,9 @@
         "neptune-restore": [
           "l2"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -3705,6 +3746,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -4027,6 +4069,9 @@
           "l1",
           "literal"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -4250,6 +4295,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -4575,6 +4621,9 @@
         "network-firewall-keep-nat-gateways": [
           "l1",
           "literal"
+        ],
+        "nlb-eip-destroy": [
+          "l2"
         ],
         "nlb-private-link-enforcement-drift": [
           "l2"
@@ -5304,6 +5353,7 @@
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
         "networkmanager-nat-gateway-removal",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -5720,6 +5770,9 @@
         "networkmanager-nat-gateway-removal": [
           "literal"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -6002,6 +6055,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -6316,6 +6370,9 @@
           "l1",
           "literal"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -6587,6 +6644,7 @@
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
         "networkmanager-nat-gateway-removal",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -7071,6 +7129,9 @@
         "networkmanager-nat-gateway-removal": [
           "literal"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -7382,6 +7443,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -7719,6 +7781,9 @@
         "network-firewall-keep-nat-gateways": [
           "l1",
           "literal"
+        ],
+        "nlb-eip-destroy": [
+          "l2"
         ],
         "nlb-private-link-enforcement-drift": [
           "l2"
@@ -8682,6 +8747,7 @@
         "local-start-alb",
         "local-start-alb-cognito-from-state",
         "local-start-alb-from-state",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -8758,6 +8824,10 @@
         ],
         "local-start-alb-from-state": [
           "l2",
+          "literal"
+        ],
+        "nlb-eip-destroy": [
+          "l1",
           "literal"
         ],
         "nlb-private-link-enforcement-drift": [
@@ -9728,6 +9798,7 @@
         "cc-cleared-sibling-resend",
         "cc-cognito-removals",
         "cc-datasync-object-storage-subdirectory",
+        "cc-flink-emr-settle",
         "cc-getatt-readback",
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
@@ -9974,6 +10045,9 @@
         ],
         "cc-datasync-object-storage-subdirectory": [
           "literal"
+        ],
+        "cc-flink-emr-settle": [
+          "l2"
         ],
         "cc-getatt-readback": [
           "l2"
@@ -11154,6 +11228,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types",
         "cross-stack-replace-consumer-rollback",
+        "drift-sdk-unset-keys",
         "dynamodb-stream-filter",
         "dynamodb-streams",
         "eventsourcemapping-race",
@@ -11171,6 +11246,9 @@
         ],
         "cross-stack-replace-consumer-rollback": [
           "literal"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "dynamodb-stream-filter": [
           "literal"
@@ -14355,6 +14433,7 @@
         "budgets",
         "cc-datasync-object-storage-subdirectory",
         "cc-failed-update-revert",
+        "cc-flink-emr-settle",
         "cc-getatt-readback",
         "cc-kept-removal-omission",
         "cc-late-apply-rollback",
@@ -14565,6 +14644,9 @@
           "literal"
         ],
         "cc-failed-update-revert": [
+          "l1"
+        ],
+        "cc-flink-emr-settle": [
           "l1"
         ],
         "cc-getatt-readback": [
@@ -15311,6 +15393,7 @@
         "docdb-neptune",
         "drift-cc-read-only-props",
         "drift-revert",
+        "drift-sdk-unset-keys",
         "dynamic-ref-cross-region",
         "ec2-instance",
         "ec2-route-targets",
@@ -15588,6 +15671,9 @@
           "l1"
         ],
         "drift-revert": [
+          "l1"
+        ],
+        "drift-sdk-unset-keys": [
           "l1"
         ],
         "dynamic-ref-cross-region": [
@@ -16729,6 +16815,7 @@
     "AWS::IoTTwinMaker::ComponentType",
     "AWS::IoTTwinMaker::Workspace",
     "AWS::KMS::ReplicaKey",
+    "AWS::KinesisAnalyticsV2::Application",
     "AWS::KinesisVideo::SignalingChannel",
     "AWS::KinesisVideo::Stream",
     "AWS::LakeFormation::Resource",
