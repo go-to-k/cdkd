@@ -1917,8 +1917,8 @@ record of a resource it updates, so the field is dropped there; on a record it
 does not rewrite, the field stays as the last capture by a newer binary left it,
 and a stale entry can only refuse a revert (marking the key for the next deploy
 to send the template's value again). The next capture by a newer binary rewrites
-both; `--accept` of the key clears a `sentUnshownKeys` entry, while a
-`sdkRemovalShownKeys` entry stays until that capture, as `ccRemovalShownKeys` does.
+both, and `--accept` of every change under the key clears its entry in
+`sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
 
 
 
