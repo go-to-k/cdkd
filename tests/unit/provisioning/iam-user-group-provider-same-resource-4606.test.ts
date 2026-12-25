@@ -561,7 +561,14 @@ describe.each(KINDS)(
             return provider.create('Orphan', K.type, K.props);
           },
           'Orphan',
-          { sleep: async () => {}, maxRetries: 2, initialDelayMs: 1, maxDelayMs: 1 }
+          {
+            sleep: async () => {},
+            maxRetries: 2,
+            initialDelayMs: 1,
+            maxDelayMs: 1,
+            // A resuming type (resumingCreateTypes): the engine replays it.
+            replayCreatedResource: true,
+          }
         )
       );
       expect(createdBeforeFailure(error, 'Orphan', K.type)).toBe('name-a');

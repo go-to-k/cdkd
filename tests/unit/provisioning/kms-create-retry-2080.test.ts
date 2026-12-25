@@ -262,7 +262,7 @@ describe('KMSProvider CreateKey retry safety (issue #2080)', () => {
 
   const createWithRetry = (props: Record<string, unknown> = KEY_PROPS, logicalId = 'Key') =>
     withRetry(() => provider.create(logicalId, 'AWS::KMS::Key', props), logicalId, {
-      sleep: advancingSleep,
+      sleep: advancingSleep, replayCreatedResource: true,
     });
 
   describe('a follow-up call failing after CreateKey succeeded', () => {
@@ -598,7 +598,7 @@ describe('KMSProvider CreateKey retry safety (issue #2080)', () => {
       aws.loseNextCreateResponse = transient500();
 
       await withRetry(() => provider.create('Key', 'AWS::KMS::Key', KEY_PROPS), 'Key', {
-        sleep: longSleep,
+        sleep: longSleep, replayCreatedResource: true,
       });
 
       const line = warnSpy.mock.calls
@@ -730,7 +730,7 @@ describe('KMSProvider CreateKey retry safety (issue #2080)', () => {
       const result = await withRetry(
         () => provider.create('Key', 'AWS::KMS::Key', KEY_PROPS),
         'Key',
-        { sleep: longSleep }
+        { sleep: longSleep, replayCreatedResource: true }
       );
 
       expect(result.physicalId).toBe('key-003');

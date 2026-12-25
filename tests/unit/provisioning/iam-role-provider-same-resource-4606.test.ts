@@ -422,7 +422,14 @@ describe("the created-before-failure mark carries CreateRole's RoleId (go-to-k/c
           return provider.create('Orphan', TYPE, PROPS);
         },
         'Orphan',
-        { sleep: async () => {}, maxRetries: 2, initialDelayMs: 1, maxDelayMs: 1 }
+        {
+            sleep: async () => {},
+            maxRetries: 2,
+            initialDelayMs: 1,
+            maxDelayMs: 1,
+            // A resuming type (resumingCreateTypes): the engine replays it.
+            replayCreatedResource: true,
+          }
       )
     );
     expect(createdBeforeFailure(error, 'Orphan', TYPE)).toBe('role-a');

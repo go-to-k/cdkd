@@ -86,6 +86,7 @@ function instanceProfileIdentityToken(id: string | undefined): string | undefine
 }
 
 export class IAMInstanceProfileProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::IAM::InstanceProfile']);
   private iamClient: IAMClient;
   /** CreateInstanceProfile must use this client, which does not SDK-retry a 5xx. */
   private readonly createClient = new IamCreateClientCache(() => this.iamClient);

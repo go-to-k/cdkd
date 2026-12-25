@@ -195,7 +195,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
     const result = await withRetry(
       () => provider.create('Zone', 'AWS::Route53::HostedZone', { Name: 'example.com' }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: true }
     );
 
     expect(aws.zones.size).toBe(1);
@@ -208,7 +208,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
     const result = await withRetry(
       () => provider.create('Zone', 'AWS::Route53::HostedZone', { Name: 'example.com' }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: true }
     );
 
     // The NameServers assertion alone is NOT a discriminator: a per-attempt
@@ -255,7 +255,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
           HostedZoneFeatures: { EnableAcceleratedRecovery: true },
         }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: true }
     );
 
     // One zone alive, and it is the SECOND one: the first was rolled back.
@@ -296,7 +296,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
           HostedZoneFeatures: { EnableAcceleratedRecovery: true },
         }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: true }
     );
 
     expect(aws.zones.size).toBe(1);
@@ -324,7 +324,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
     const result = await withRetry(
       () => provider.create('Zone', 'AWS::Route53::HostedZone', { Name: 'example.com' }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: true }
     );
 
     expect(result.physicalId).toBe('Z0001');
@@ -406,7 +406,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
     const result = await withRetry(
       () => provider.create('Zone', 'AWS::Route53::HostedZone', { Name: 'example.com' }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: true }
     );
 
     expect(result.physicalId).toBe('Z0001');

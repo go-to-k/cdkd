@@ -173,7 +173,7 @@ describe('EC2Provider create idempotency tokens (issue #2039)', () => {
           SubnetId: 'subnet-1',
         }),
       'Instance',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: true }
     );
 
     expect(aws.clientTokens).toHaveLength(2);
@@ -191,7 +191,7 @@ describe('EC2Provider create idempotency tokens (issue #2039)', () => {
           InstanceType: 't3.micro',
         }),
       'Instance',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: true }
     );
 
     const [first, second] = aws.clientTokens;
@@ -228,7 +228,7 @@ describe('EC2Provider create idempotency tokens (issue #2039)', () => {
           InstanceType: 't3.micro',
         }),
       'Instance',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: true }
     );
 
     expect(aws.clientTokens).toHaveLength(2);
@@ -256,7 +256,7 @@ describe('EC2Provider create idempotency tokens (issue #2039)', () => {
           InstanceType: 't3.micro',
         }),
       'Instance',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: true }
     );
 
     expect(aws.clientTokens[1]).toBe(aws.clientTokens[0]);
@@ -281,7 +281,7 @@ describe('EC2Provider create idempotency tokens (issue #2039)', () => {
       const result = await withRetry(
         () => provider.create('Res', resourceType, properties),
         'Res',
-        { sleep: advancingSleep }
+        { sleep: advancingSleep, replayCreatedResource: true }
       );
 
       expect(aws.clientTokens).toHaveLength(2);

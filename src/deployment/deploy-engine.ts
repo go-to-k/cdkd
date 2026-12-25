@@ -35,7 +35,7 @@ import type { DiffCalculator } from '../analyzer/diff-calculator.js';
 import { ProviderRegistry } from '../provisioning/provider-registry.js';
 import { TemplateParser } from '../analyzer/template-parser.js';
 import { withRetry, type RetryLogger } from './retry.js';
-import { replaysAmbiguousCreate } from './idempotent-create.js';
+import { replaysAmbiguousCreate, replaysCreatedResource } from './idempotent-create.js';
 import { maskingRetryLogger } from './masking-retry-logger.js';
 import {
   DEFAULT_RESOURCE_TIMEOUT_MS,
@@ -563,6 +563,7 @@ export class DeployEngine {
         ),
       ...(initialDelayMs !== undefined && { initialDelayMs }),
       ...(replaysAmbiguousCreate(provider, createOfType) && { replayAmbiguousSocketError: true }),
+      ...(replaysCreatedResource(provider, createOfType) && { replayCreatedResource: true }),
       logger: this.maskingRetryLogger(logicalId),
       isInterrupted: () => (interruptOnlyByUser === true ? this.userInterrupted : this.interrupted),
       onInterrupted: () =>
