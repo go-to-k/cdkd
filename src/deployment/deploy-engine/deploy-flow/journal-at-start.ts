@@ -10,7 +10,7 @@ import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackScope } from '../../../provisioning/resource-name.js';
 import { revertFailedHasNothingToDo } from '../rollback/applied-nothing.js';
-import { updatesToResend } from '../../resent-updates.js';
+import { sentByFailedUpdates, updatesToResend } from '../../resent-updates.js';
 import { previousRunOutcome } from '../../previous-run-outcome.js';
 import {
   isSegmentSupersededBySuccess,
@@ -122,6 +122,7 @@ export async function settleJournalAtStart(
     noteJournalKeptAccessKeys(loaded);
     engine.replacementRun.ccCreateSegments = loaded?.segments;
     engine.replacementRun.resentUpdates = updatesToResend(currentState, loaded?.segments);
+    engine.replacementRun.sentByFailedUpdates = sentByFailedUpdates(currentState, loaded?.segments);
     engine.journalSegmentsAtStart =
       engine.options.parentStackInfo !== undefined
         ? undefined

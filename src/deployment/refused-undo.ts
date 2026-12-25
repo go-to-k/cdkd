@@ -1,7 +1,8 @@
 import { isAccessDeniedError } from '../provisioning/name-lookup.js';
+import { sgRuleKey } from '../provisioning/providers/ec2/sg-support.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { safeMsg } from '../utils/display-safe.js';
-import { sharesIdentity } from './resent-updates.js';
+import { identityKeysOf, sharesIdentity } from './resent-updates.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import {
   isRetryableTransientError,
@@ -64,18 +65,34 @@ function membersHeld(before: unknown, wanted: unknown, held: Bag): Bag {
     const inWanted = isBag(wanted) ? wanted[name] : undefined;
     if (out[name] === undefined && inWanted === undefined) continue;
     if (isBag(value)) out[name] = membersHeld(out[name], inWanted, value);
-    else if (!Array.isArray(value) || out[name] === undefined) out[name] = value;
+    else if (!Array.isArray(value)) out[name] = value;
   }
   return out;
 }
 
+const ruleKey = (entry: unknown): string | undefined => {
+  if (!isBag(entry) || entry['IpProtocol'] === undefined) return undefined;
+  const direction = Object.keys(entry).some((key) => key.startsWith('Destination'))
+    ? 'egress'
+    : 'ingress';
+  return sgRuleKey(entry, direction);
+};
+
+const sameRule = (live: unknown, entry: unknown): boolean =>
+  ruleKey(entry) !== undefined && ruleKey(live) === ruleKey(entry);
+
 const matches = (live: unknown, entry: unknown): boolean =>
-  saysAll(live, entry) || sharesIdentity(live, entry);
+  saysAll(live, entry) || sharesIdentity(live, entry) || sameRule(live, entry);
+
+/** Whether an entry only AWS names could be `entry` in AWS's own spelling. */
+const mayBe = (live: unknown, entry: unknown): boolean =>
+  !(ruleKey(live) !== undefined && ruleKey(entry) !== undefined) &&
+  !identityKeysOf(live).some((key) => identityKeysOf(entry).includes(key));
 
 /**
  * The previous side with what AWS does not hold taken out. Entries only AWS names stay out: they
- * belong to a sibling resource or a person. One of those may also be a sent entry AWS spells its
- * own way, so where both exist the key is `unsure`, as is one the read does not return.
+ * belong to a sibling resource or a person. Where one of those may be a sent entry AWS spells its
+ * own way, the key is `unsure`, as is one the read does not return.
  */
 export function previousHeldByAws(
   previous: Bag,
@@ -91,17 +108,17 @@ export function previousHeldByAws(
     const wanted = desired[key];
     if (held === undefined) {
       delete out[key];
-      if (before !== undefined) unsure.push(key);
+      // Reads leave out the tags of a resource that has none.
+      if (before !== undefined && key !== 'Tags') unsure.push(key);
     } else if (Array.isArray(held)) {
       const known = [
         ...(Array.isArray(before) ? (before as unknown[]) : []),
         ...(Array.isArray(wanted) ? (wanted as unknown[]) : []),
       ];
       const kept = known.filter((entry) => held.some((other) => matches(other, entry)));
-      if (
-        kept.length < known.length &&
-        held.some((other) => !known.some((entry) => matches(other, entry)))
-      ) {
+      const absent = known.filter((entry) => !kept.includes(entry));
+      const unexplained = held.filter((other) => !known.some((entry) => matches(other, entry)));
+      if (unexplained.some((other) => absent.some((entry) => mayBe(other, entry)))) {
         unsure.push(key);
       }
       out[key] = kept.filter(
@@ -113,6 +130,36 @@ export function previousHeldByAws(
     } else out[key] = isBag(held) ? membersHeld(before, wanted, held) : held;
   }
   return { previous: out, unsure };
+}
+
+const isUnsupported = (error: unknown): boolean =>
+  (error as { name?: unknown } | null)?.name === 'ResourceUpdateNotSupportedError';
+
+/** Undoes all but the one key the provider cannot undo in place. */
+async function undoneInPlace<T>(
+  args: {
+    logicalId: string;
+    resourceType: string;
+    previous: Bag;
+    asRecorded: Bag;
+    keys: ReadonlySet<string>;
+    warn: (message: string) => void;
+  },
+  send: (previous: Bag) => Promise<T>,
+  refusal: unknown
+): Promise<T> {
+  for (const key of [...args.keys].sort()) {
+    try {
+      const result = await send({ ...args.previous, [key]: args.asRecorded[key] });
+      args.warn(
+        safeMsg`${args.logicalId} (${args.resourceType}): AWS may still hold what an earlier failed update sent in ${key}, and it cannot be undone in place, so cdkd left it there. Check it with cdkd drift.`
+      );
+      return result;
+    } catch (error) {
+      if (!isUnsupported(error)) throw error;
+    }
+  }
+  throw refusal;
 }
 
 /**
@@ -143,15 +190,8 @@ export async function undoSent<T>(
   } catch (error) {
     if (args.keys.size === 0 || !args.mayResend()) throw error;
     const names = (keys: Iterable<string>): string => [...keys].sort().join(', ');
-    if (
-      args.asRecorded !== undefined &&
-      (error as { name?: unknown } | null)?.name === 'ResourceUpdateNotSupportedError'
-    ) {
-      const result = await send(args.asRecorded);
-      args.warn(
-        safeMsg`${args.logicalId} (${args.resourceType}): AWS may still hold what an earlier failed update sent in ${names(args.keys)}, and it cannot be undone in place, so cdkd left it there. Check it with cdkd drift.`
-      );
-      return result;
+    if (args.asRecorded !== undefined && isUnsupported(error)) {
+      return undoneInPlace({ ...args, asRecorded: args.asRecorded }, send, error);
     }
     const refusal = refusalOf(error);
     if (refusal === undefined) throw error;

@@ -1329,6 +1329,61 @@ describe('an update that fails after AWS accepted a write, in a provider that ma
     expect(warned('AWS refused to undo all')).toBe(true);
   });
 
+  const rejected = () =>
+    Object.assign(failure('bad is malformed'), { $metadata: { httpStatusCode: 400 } });
+  const openedThenFailed = () =>
+    deploy({
+      record: { properties: { DeliveryStreamName: 'stream', Cidrs: ['a'] } },
+      template: templateOf({ DeliveryStreamName: 'stream', Cidrs: ['a', 'open', 'bad'] }),
+      update: writesThenFails('AuthorizeSecurityGroupIngressCommand'),
+      options: { noRollback: true },
+    });
+
+  it.each([
+    ['is undone from what AWS holds by the next deploy too', false, 2],
+    ['is not sent again once a replacement has begun', true, 1],
+  ])('%s', async (_title, replaces, sends) => {
+    const record = { properties: { DeliveryStreamName: 'stream', Cidrs: ['a'] } };
+    const run = await deploy({
+      record,
+      template: templateOf(record.properties),
+      journal: (await openedThenFailed()).segments,
+      update: async (call, context) => {
+        if (call > 0) return;
+        if (replaces) await context?.beforeReplace?.('create-first');
+        throw rejected();
+      },
+      read: async () => ({ Cidrs: ['a', 'open'] }),
+      options: { noRollback: true },
+    });
+    expect(run.calls).toHaveLength(sends);
+    expect(run.calls.at(-1)!.prev['Cidrs']).toContain('open');
+    expect(run.thrown === undefined).toBe(!replaces);
+  });
+
+  it('warns of an entry it cannot remove because it holds a secret', async () => {
+    const record = { properties: { DeliveryStreamName: 'stream', Keys: ['a'] } };
+    const first = await deploy({
+      record,
+      template: templateOf({ DeliveryStreamName: 'stream', Keys: ['a', 'b'] }),
+      update: writesThenFails('UpdateServiceCommand'),
+      options: { noRollback: true },
+    });
+    const [segment] = first.segments;
+    const ops = segment!['failedOperations'] as FailedOperation[];
+    const masked = ops.map((op) => ({
+      ...op,
+      attemptedProperties: { ...op.attemptedProperties, Keys: ['a', '***'] },
+    }));
+    await deploy({
+      record,
+      template: templateOf(record.properties),
+      journal: [{ ...segment, failedOperations: masked }],
+      update: async () => undefined,
+    });
+    expect(warned('may have added an entry to Keys that holds a secret')).toBe(true);
+  });
+
   it('stays journaled when AWS denies the undo, whatever the read shows', async () => {
     const run = await deploy({
       record: { properties: { DeliveryStreamName: 'stream', Users: ['u1'] } },

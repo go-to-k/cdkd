@@ -33,6 +33,46 @@ function startedFromRecord(op: FailedOperation, record: ResourceState): boolean 
   );
 }
 
+/** The failed attempts an unchanged record still starts from, newest first. */
+function failedAttempts(
+  state: Pick<StackState, 'resources' | 'supersededJournalSegments'>,
+  segments: readonly RollbackJournalSegment[] | null | undefined
+): Map<string, FailedOperation[]> {
+  const out = new Map<string, FailedOperation[]>();
+  if (!Array.isArray(segments)) return out;
+  const stamp = supersededJournalSegmentsOf(state);
+  const closed = new Set<string>();
+  for (const segment of [...(segments as readonly RollbackJournalSegment[])].reverse()) {
+    if (isSegmentSupersededBySuccess(stamp, segment)) continue;
+    for (const op of [...(segment.failedOperations ?? [])].reverse()) {
+      if (closed.has(op.logicalId)) continue;
+      const record = Object.hasOwn(state.resources, op.logicalId)
+        ? state.resources[op.logicalId]
+        : undefined;
+      if (record === undefined || !startedFromRecord(op, record)) closed.add(op.logicalId);
+      else out.set(op.logicalId, [...(out.get(op.logicalId) ?? []), op]);
+    }
+    for (const op of segment.operations ?? []) closed.add(op.logicalId);
+  }
+  return out;
+}
+
+/** What each failed update of a resource sent, newest first, for the keys its record names unsettled. */
+export function sentByFailedUpdates(
+  state: Pick<StackState, 'resources' | 'supersededJournalSegments'>,
+  segments: readonly RollbackJournalSegment[] | null | undefined
+): Map<string, Bag[]> {
+  const out = new Map<string, Bag[]>();
+  for (const [logicalId, ops] of failedAttempts(state, segments)) {
+    if (unsettledPropertiesOf(state.resources[logicalId]!).size === 0) continue;
+    out.set(logicalId, sentOf(ops));
+  }
+  return out;
+}
+
+const sentOf = (ops: readonly FailedOperation[]): Bag[] =>
+  ops.flatMap((op) => (op.attemptedProperties === undefined ? [] : [op.attemptedProperties]));
+
 /**
  * The updates earlier deploys left failed after AWS accepted a write of them. The record still
  * holds the values before, so a template equal to it would look unchanged. An older one counts
@@ -43,27 +83,8 @@ export function updatesToResend(
   segments: readonly RollbackJournalSegment[] | null | undefined
 ): Map<string, ResentUpdate> {
   const out = new Map<string, ResentUpdate>();
-  if (!Array.isArray(segments)) return out;
-  const stamp = supersededJournalSegmentsOf(state);
-  const attempts = new Map<string, Bag[]>();
-  const closed = new Set<string>();
-  for (const segment of [...(segments as readonly RollbackJournalSegment[])].reverse()) {
-    if (isSegmentSupersededBySuccess(stamp, segment)) continue;
-    for (const op of [...(segment.failedOperations ?? [])].reverse()) {
-      if (closed.has(op.logicalId)) continue;
-      const record = Object.hasOwn(state.resources, op.logicalId)
-        ? state.resources[op.logicalId]
-        : undefined;
-      if (record === undefined || !startedFromRecord(op, record)) closed.add(op.logicalId);
-      else if (op.acceptedWrite === true && op.attemptedProperties !== undefined) {
-        const sent = attempts.get(op.logicalId) ?? [];
-        sent.push(op.attemptedProperties);
-        attempts.set(op.logicalId, sent);
-      }
-    }
-    for (const op of segment.operations ?? []) closed.add(op.logicalId);
-  }
-  for (const [logicalId, sent] of attempts) {
+  for (const [logicalId, ops] of failedAttempts(state, segments)) {
+    const sent = sentOf(ops.filter((op) => op.acceptedWrite === true));
     const record = state.resources[logicalId]!;
     const recorded = record.properties ?? {};
     // Those converge from what AWS holds.
@@ -116,6 +137,9 @@ const isMaskedEntry = (entry: unknown): boolean =>
       (key) => typeof entry[key] === 'string' && !isRedactedRecordedValue(entry[key])
     )
   );
+
+export const identityKeysOf = (entry: unknown): string[] =>
+  isBag(entry) ? IDENTITY_KEYS.filter((key) => entry[key] !== undefined) : [];
 
 export const sharesIdentity = (a: unknown, b: unknown): boolean =>
   isBag(a) && isBag(b) && IDENTITY_KEYS.some((key) => a[key] !== undefined && a[key] === b[key]);
@@ -212,6 +236,49 @@ export function previousAsSent(
     );
     if (value === undefined) delete out[key];
     else out[key] = value;
+  }
+  return out;
+}
+
+const ENTRY_NAMES = ['IndexName', 'Region'] as const;
+const entryName = (entry: unknown): string | undefined => {
+  if (!isBag(entry)) return undefined;
+  const key = ENTRY_NAMES.find((name) => typeof entry[name] === 'string');
+  return key === undefined ? undefined : `${key}=${String(entry[key])}`;
+};
+
+/**
+ * The record with the members failed updates added to its named entries, for a read that shows only
+ * declared members. A top-level entry only an update named stays out: another tool may own it.
+ */
+export function withSentMembers(
+  recorded: Bag,
+  sent: readonly Bag[],
+  names: Iterable<string>
+): Record<string, unknown> {
+  const merge = (held: unknown, other: unknown, top: boolean): unknown => {
+    if (Array.isArray(held) && Array.isArray(other)) {
+      const list = held as unknown[];
+      const added = other as unknown[];
+      if (![...list, ...added].every((entry) => entryName(entry) !== undefined)) return held;
+      const merged = list.map((entry) => {
+        const match = added.find((o) => entryName(o) === entryName(entry));
+        return match === undefined ? entry : merge(entry, match, false);
+      });
+      const known = new Set(list.map(entryName));
+      return top ? merged : [...merged, ...added.filter((o) => !known.has(entryName(o)))];
+    }
+    if (!isBag(held) || !isBag(other)) return held;
+    const out: Record<string, unknown> = { ...held };
+    for (const [key, value] of Object.entries(other)) {
+      out[key] = out[key] === undefined ? value : merge(out[key], value, false);
+    }
+    return out;
+  };
+  const out: Record<string, unknown> = { ...recorded };
+  for (const name of names) {
+    if (!Array.isArray(out[name])) continue;
+    for (const bag of sent) out[name] = merge(out[name], bag[name], true);
   }
   return out;
 }

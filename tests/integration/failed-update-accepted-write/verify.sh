@@ -58,11 +58,12 @@ deploy() { # usage: deploy <mode> [args...]
 }
 
 deploy_failing() { # usage: deploy_failing <mode> [args...]
-  local rc=0
+  local rc=0 needle='Failed to update IAM role Role: NoSuchEntity'
+  [ "$1" = rules ] && needle='10.0.0.0/33'
   deploy "$@" >"${LOG}" 2>&1 || rc=$?
   cat "${LOG}"
-  if [ "${rc}" = "0" ] || ! grep -q 'Failed to update IAM role Role: NoSuchEntity' "${LOG}"; then
-    echo "FAIL: the update did not fail on the policy that does not exist (rc=${rc}); the arm was not exercised" >&2
+  if [ "${rc}" = "0" ] || ! grep -q "${needle}" "${LOG}"; then
+    echo "FAIL: the update did not fail on '${needle}' (rc=${rc}); the arm was not exercised" >&2
     exit 1
   fi
 }
@@ -81,9 +82,21 @@ expect_policies() { # usage: expect_policies <when> <AWS managed policy>...
   echo "    ${when}: ${have}"
 }
 
+expect_ports() { # usage: expect_ports <when> <port>...
+  local when="$1" have want
+  shift
+  want="$(printf '%s\n' "$@" | sort -n | tr '\n' ' ')"
+  have="$(aws ec2 describe-security-groups --region "${REGION}" --group-ids "${GROUP}" \
+    --query 'SecurityGroups[0].IpPermissions[].FromPort' --output text | tr '\t' '\n' | sort -n | tr '\n' ' ')"
+  [ "${have}" = "${want}" ] || { echo "FAIL: ${when}, ports [${have}] are open, expected [${want}]" >&2; exit 1; }
+  echo "    ${when}: ports ${have}"
+}
+
 echo "==> Phase 1: base deploy"
 deploy base
 ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}/state.json" - --region "${REGION}" | jq -r '.resources.Role.physicalId')"
+GROUP="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}/state.json" - --region "${REGION}" | jq -r '.resources.Group.physicalId')"
+expect_ports "after the first deploy" 443
 expect_policies "after the first deploy" AmazonS3ReadOnlyAccess
 
 echo "==> Phase 2: the update fails after one attach (automatic rollback)"
@@ -107,11 +120,22 @@ expect_policies "after the third template" AmazonS3ReadOnlyAccess AmazonSNSReadO
 echo "==> Phase 5: two failures in a row under --no-rollback, then the first template"
 deploy_failing fail --no-rollback
 deploy_failing failAgain --no-rollback
+expect_policies "after both failures" AmazonS3ReadOnlyAccess AmazonSNSReadOnlyAccess AmazonSQSReadOnlyAccess
 deploy base
 expect_policies "after the first template again" AmazonS3ReadOnlyAccess
 
-echo "==> Phase 6: destroy"
+echo "==> Phase 6: AWS also refuses to undo the failed rule, beside a rule someone else added"
+deploy_failing rules
+expect_ports "after the automatic rollback" 443
+deploy_failing rules --no-rollback
+expect_ports "after the failed deploy" 22 443
+aws ec2 authorize-security-group-ingress --region "${REGION}" --group-id "${GROUP}" --protocol tcp --port 8443 --cidr 172.16.0.0/12 >/dev/null
+deploy base
+expect_ports "after the old template" 443 8443
+
+echo "==> Phase 7: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "the role is still there after destroy" aws iam get-role --role-name "${ROLE}"
+assert_gone "the security group is still there after destroy" aws ec2 describe-security-groups --region "${REGION}" --group-ids "${GROUP}"
 assert_gone "the state is still there after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/state.json"
 echo "PASS: ${STACK}"

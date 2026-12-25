@@ -1,5 +1,5 @@
 import { deleteChangedNothing } from '../../../provisioning/delete-started.js';
-import type { ResentUpdate } from '../../resent-updates.js';
+import type { ResentUpdate, sentByFailedUpdates } from '../../resent-updates.js';
 import type { CompletedOperation } from '../../rollback-executor.js';
 import type { ReplacementAttempt } from '../../../types/rollback-journal.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
@@ -68,6 +68,9 @@ export class ReplacementRunState {
 
   /** What an earlier deploy's failed update sent, for the resources this deploy sends again. */
   resentUpdates: ReadonlyMap<string, ResentUpdate> = new Map();
+
+  /** What failed updates sent, for the resources whose record names keys unsettled. */
+  sentByFailedUpdates: ReturnType<typeof sentByFailedUpdates> = new Map();
 
   updateWasReplaced = new Map<string, boolean>();
 

@@ -9,5 +9,8 @@ deploy of the old template said `No changes detected`.
 
 `verify.sh` checks that the automatic rollback detaches it, that after
 `--no-rollback` the old template detaches it, that a third template detaches it
-too, and that two failures in a row leave nothing of either. Each time, the policies two sibling resources put on the same role must
+too, and that two failures in a row leave nothing of either. A security group update
+that opens one port and then fails on a rule AWS cannot parse checks that the
+port is closed again although AWS refuses to undo the rule, and that a rule
+added by hand stays. Each time, the policies two sibling resources put on the same role must
 still be there. It then destroys the stack and asserts the role is gone.

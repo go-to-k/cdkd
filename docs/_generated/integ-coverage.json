@@ -4755,6 +4755,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "failed-update-accepted-write",
         "firehose-msk-source",
         "fsx-lustre",
         "generated-name-security-group",
@@ -4953,6 +4954,9 @@
           "literal"
         ],
         "export": [
+          "l1"
+        ],
+        "failed-update-accepted-write": [
           "l1"
         ],
         "firehose-msk-source": [
@@ -6551,6 +6555,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "failed-update-accepted-write",
         "firehose-msk-source",
         "fsx-lustre",
         "fsx-ontap",
@@ -6948,6 +6953,9 @@
           "literal"
         ],
         "export": [
+          "l1"
+        ],
+        "failed-update-accepted-write": [
           "l1"
         ],
         "firehose-msk-source": [

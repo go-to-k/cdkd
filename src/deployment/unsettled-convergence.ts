@@ -30,6 +30,7 @@ import {
   withoutKeptHeldBefore,
   withStickinessReadUnderPolicies,
 } from '../provisioning/cloud-control/elb-classic-held-before.js';
+import { withSentMembers } from './resent-updates.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import { deadlineSleep } from './resource-deadline.js';
 
@@ -103,6 +104,8 @@ function refusal(args: Identity, names: Iterable<string>, why: string): Provisio
 export async function settleUnsettledPrevious(
   args: Identity & {
     names: ReadonlySet<string>;
+    /** What failed updates sent, newest first. */
+    sent?: ReadonlyArray<Readonly<Record<string, unknown>>>;
     previous: Record<string, unknown>;
     desired?: Record<string, unknown>;
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
@@ -136,7 +139,15 @@ export async function settleUnsettledPrevious(
   if (substituted.size === 0 && !mergeNeedsLive) return previous;
   let live: Awaited<ReturnType<typeof readLive>>;
   try {
-    live = await readLive(args, substituted.size > 0 ? substituted : new Set(['Tags']));
+    const recordedProperties = withSentMembers(
+      args.recordedProperties,
+      args.sent ?? [],
+      substituted
+    );
+    live = await readLive(
+      { ...args, recordedProperties },
+      substituted.size > 0 ? substituted : new Set(['Tags'])
+    );
   } catch (error) {
     if (substituted.size === 0) return previous;
     if (error instanceof ProvisioningError) throw error;

@@ -34,7 +34,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { ResourceNotFoundException } from '@aws-sdk/client-dynamodb';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
-import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
+import { settleUnsettledPrevious, unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
 
 const TYPE = 'AWS::DynamoDB::GlobalTable';
 const TABLE = 'gt';
@@ -218,5 +218,32 @@ describe('GlobalTable replica index insights on the unsettled proof (#7453)', ()
     await stillUnsettled(['Replicas', 'TimeToLiveSpecification']);
 
     expect(indexInsightReads()).toEqual(['eu-west-1/byG', 'us-east-1/byG']);
+  });
+});
+
+describe('replica index insights only a failed update declared (go-to-k/cdkd#9327)', () => {
+  it('are turned off by the revert', async () => {
+    serve({ 'eu-west-1/byG': 'ENABLED', 'us-east-1/byG': 'ENABLED' });
+    const provider = new DynamoDBGlobalTableProvider();
+    const recorded = desired(false);
+    const converge = (sent: Array<Record<string, unknown>>) =>
+      settleUnsettledPrevious({
+        provider,
+        logicalId: 'T',
+        physicalId: TABLE,
+        resourceType: TYPE,
+        recordedProperties: recorded,
+        names: new Set(['Replicas']),
+        previous: recorded,
+        desired: recorded,
+        sent,
+      });
+    const insights = [
+      { IndexName: 'byG', ContributorInsightsSpecification: { Enabled: true } },
+    ];
+    expect((await converge([desired(true)]))['Replicas']).toEqual([
+      expect.objectContaining({ Region: 'eu-west-1', GlobalSecondaryIndexes: insights }),
+      expect.objectContaining({ Region: 'us-east-1', GlobalSecondaryIndexes: insights }),
+    ]);
   });
 });

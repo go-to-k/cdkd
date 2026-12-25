@@ -4697,6 +4697,7 @@
     "--channel-arn",
     "--channel-group-name",
     "--channel-name",
+    "--cidr",
     "--cidr-block",
     "--cli-binary-format",
     "--cli-input-json",

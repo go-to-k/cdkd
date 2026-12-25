@@ -106,7 +106,8 @@ index, is removed; an item only another resource or a person added stays.
 The update may have stopped before some of it. So when AWS rejects the undo,
 other than for missing permissions or a passing conflict, cdkd reads the
 resource and undoes what AWS holds. When that read cannot show that nothing is
-left, cdkd names the properties to check and counts the undo as failed.
+left, cdkd names the properties to check and counts the undo as failed. A
+property that cannot be set back in place is named and left as it is.
 
 An update AWS refused outright changed nothing, so nothing is reverted. A
 custom resource's failed update is not reverted either: do that with

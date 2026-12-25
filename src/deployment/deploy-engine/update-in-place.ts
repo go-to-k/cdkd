@@ -297,6 +297,7 @@ export async function updateInPlace(
   const previousSettled = await settleUnsettledPrevious({
     ...unsettledIdentity,
     names: unsettled,
+    sent: engine.replacementRun.sentByFailedUpdates.get(logicalId) ?? [],
     previous: previousForUpdate,
     desired: updateProps,
     attemptedItems: unsettledItems,

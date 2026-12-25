@@ -1,9 +1,15 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { previousHeldByAws, undoSent } from '../../../src/deployment/refused-undo.js';
+import {
+  deployedBaseline,
+  restoredBaseline,
+} from '../../../src/deployment/unsettled-convergence.js';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 import { planResentUpdates,
   previousAsSent,
+  sentByFailedUpdates,
   updatesToResend,
+  withSentMembers,
 } from '../../../src/deployment/resent-updates.js';
 
 const bagOf = (value: unknown): Record<string, unknown> => (value === undefined ? {} : { P: value });
@@ -330,29 +336,87 @@ describe('an undo AWS refuses (go-to-k/cdkd#9326)', () => {
     expect(held.previous).toEqual({ Login: { Password: 'p2', Reset: false } });
   });
 
-  it('goes on from the record when the provider cannot undo it in place', async () => {
+  it('undoes the rest when the provider cannot undo one key in place', async () => {
     const unsupported = new ResourceUpdateNotSupportedError('T', 'R', 'removed attribute');
-    const sent: unknown[] = [];
-    const send = async (side: Record<string, unknown>): Promise<void> => {
-      sent.push(side['P']);
-      if (side['P'] === 2) throw unsupported;
+    const attempt = async (blocked: string[], asRecorded?: Record<string, unknown>) => {
+      const sent: unknown[] = [];
+      const warn = vi.fn();
+      const outcome = await undoSent(
+        {
+          provider: {} as never,
+          logicalId: 'R',
+          physicalId: 'r',
+          resourceType: 'T',
+          recordedProperties: {},
+          previous: { Grant: 2, Schema: 2, Tags: 2 },
+          desired: { Grant: 1, Schema: 1, Tags: 1 },
+          keys: new Set(['Tags', 'Schema', 'Grant']),
+          mayResend: () => true,
+          warn,
+          ...(asRecorded && { asRecorded }),
+        },
+        async (side) => {
+          sent.push(side);
+          if (blocked.some((key) => side[key] === 2)) throw unsupported;
+          return 'done';
+        }
+      ).catch((error: unknown) => error);
+      return { last: sent.at(-1), outcome, warnings: warn.mock.calls.map(([text]) => text) };
     };
-    const args = {
-      provider: {} as never,
-      logicalId: 'R',
-      physicalId: 'r',
-      resourceType: 'T',
-      recordedProperties: {},
-      previous: { P: 2 },
-      desired: { P: 1 },
-      keys: new Set(['P']),
-      mayResend: () => true,
-      warn: vi.fn(),
-    };
-    await undoSent({ ...args, asRecorded: { P: 1 } }, send);
-    expect(sent).toEqual([2, 1]);
-    expect(args.warn).toHaveBeenCalledTimes(1);
-    await expect(undoSent(args, send)).rejects.toBe(unsupported);
+    const recorded = { Grant: 1, Schema: 1, Tags: 1 };
+    const one = await attempt(['Schema'], recorded);
+    expect(one).toMatchObject({ last: { Grant: 2, Schema: 1, Tags: 2 }, outcome: 'done' });
+    expect(one.warnings).toEqual([expect.stringContaining('sent in Schema,')]);
+    // Leaving an undoable grant behind silently is worse than failing.
+    expect(await attempt(['Schema', 'Tags'], recorded)).toMatchObject({ outcome: unsupported });
+    expect(await attempt(['Schema'])).toMatchObject({ outcome: unsupported, warnings: [] });
+  });
+
+  const rule = (CidrIp: string, more = {}) => ({ IpProtocol: 'tcp', FromPort: 22, ToPort: 22, CidrIp, ...more });
+  it.each<[string, unknown[], unknown[], unknown[], string[]]>([
+    [
+      'finds a rule AWS spells its own way',
+      [rule('203.0.113.7/24')],
+      [rule('203.0.113.0/24')],
+      [rule('203.0.113.7/24')],
+      [],
+    ],
+    [
+      "is sure a person's rule is another one",
+      [rule('10.0.0.0/33')],
+      [rule('172.16.0.0/12')],
+      [],
+      [],
+    ],
+    ['is sure an entry with another identity is', [{ Id: 'm2', V: 1 }], [{ Id: 'person', V: 1 }], [], []],
+    ['takes the sent spelling of one identity', [{ Id: 'm', V: 1 }], [{ Id: 'm', V: 2 }], [{ Id: 'm', V: 1 }], []],
+    ['cannot tell where neither has one', [{ V: 'A' }], [{ V: 'a' }], [], ['P']],
+  ])('%s', (_title, sent, live, kept, unsure) => {
+    expect(previousHeldByAws({ P: sent }, {}, { P: live }, ['P'])).toEqual({
+      previous: { P: kept },
+      unsure,
+    });
+  });
+
+  it('reads missing tags as none, and leaves nested lists as sent', () => {
+    expect(
+      previousHeldByAws(
+        { Tags: [{ Key: 'a' }], C: { L: ['sent'] } },
+        { C: { New: ['x'] } },
+        { C: { L: ['sent', 'person'], New: ['person'] } },
+        ['Tags', 'C']
+      )
+    ).toEqual({ previous: { C: { L: ['sent'] } }, unsure: [] });
+  });
+
+  it('stays a failure when the read throws', async () => {
+    const provider = {
+      readCurrentState: async () => {
+        throw new Error('unreadable');
+      },
+    } as never;
+    const { sent, outcome } = await run(undefined, refusal, { provider });
+    expect([sent.length, outcome]).toEqual([1, 'wrapped']);
   });
 
   it("leaves a map's entries only AWS names out", () => {
@@ -364,5 +428,70 @@ describe('an undo AWS refuses (go-to-k/cdkd#9326)', () => {
         ['M']
       )
     ).toEqual({ previous: { M: { a: '1', failed: '2' } }, unsure: [] });
+  });
+});
+
+describe('when a key counts as restored to its baseline (go-to-k/cdkd#9327)', () => {
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+  const record = {
+    physicalId: 'r',
+    resourceType: 'T',
+    properties: { P: 'declared', U: 'declared' },
+    observedProperties: { P: 'spelled', U: 'spelled' },
+    unsettledProperties: ['U'],
+  } as never;
+
+  it('trusts a restored record only for a key it does not mark, sent as recorded', () => {
+    const trusts = (name: string, sent: Record<string, unknown>): boolean =>
+      restoredBaseline(record, sent).trusts(name, same);
+    expect(trusts('P', { P: 'declared' })).toBe(true);
+    expect(trusts('P', { P: 'other' })).toBe(false);
+    expect(trusts('P', {})).toBe(false);
+    expect(trusts('U', { U: 'declared' })).toBe(false);
+  });
+
+  it('trusts a deployed record only where the update moved AWS to it', () => {
+    const trusts = (sent: unknown, before: unknown): boolean =>
+      deployedBaseline(record, { P: sent }, { P: before }).trusts('P', same);
+    expect(trusts('declared', 'attempted')).toBe(true);
+    expect(trusts('declared', 'spelled')).toBe(false);
+    expect(trusts('other', 'attempted')).toBe(false);
+  });
+});
+
+describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
+  it('adds what failed updates sent to an entry the record holds, never an entry of its own', () => {
+    const recorded = { I: [{ IndexName: 'a', K: 1 }], R: [{ Region: 'r' }], L: [{ V: 1 }], S: 's' };
+    const newest = { I: [{ IndexName: 'a', K: 2, C: { Max: 10 } }, { IndexName: 'theirs' }] };
+    const older = {
+      I: [{ IndexName: 'a', C: { Max: 5, W: 1 } }],
+      R: [{ Region: 'r', I: [{ IndexName: 'a', On: true }] }],
+      L: [{ V: 1, X: 1 }],
+      S: 't',
+    };
+    expect(withSentMembers(recorded, [newest, older], ['I', 'R', 'L', 'S'])).toEqual({
+      I: [{ IndexName: 'a', K: 1, C: { Max: 10, W: 1 } }],
+      R: [{ Region: 'r', I: [{ IndexName: 'a', On: true }] }],
+      L: [{ V: 1 }],
+      S: 's',
+    });
+    expect(withSentMembers(recorded, [newest], ['R'])).toEqual(recorded);
+  });
+
+  it('collects them only for a record with unsettled keys', () => {
+    const op = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: 'T',
+      attemptedProperties: { P: 2 },
+      previousState: { physicalId: 'r', resourceType: 'T', properties: { P: 1 } },
+    };
+    const sent = (more: object): unknown =>
+      sentByFailedUpdates(
+        { resources: { R: { ...op.previousState, ...more } } } as never,
+        [{ timestamp: 1, failedOperations: [op], operations: [] }] as never
+      ).get('R');
+    expect(sent({ unsettledProperties: ['P'] })).toEqual([{ P: 2 }]);
+    expect(sent({})).toBeUndefined();
   });
 });

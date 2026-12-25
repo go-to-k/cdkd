@@ -107,6 +107,9 @@ export async function updateWithRollbackRetry(
     resourceType,
     recordedProperties: recordedPrevious,
     names: context?.unsettledProperties ?? new Set(),
+    ...(context?.unsettledForwardValues !== undefined && {
+      sent: [context.unsettledForwardValues],
+    }),
     previous: recordedPrevious,
     desired,
     ...(context?.unsettledItems !== undefined && { attemptedItems: context.unsettledItems }),
