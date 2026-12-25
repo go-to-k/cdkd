@@ -17,11 +17,13 @@
                the follow-up call, which fails or succeeds
      Retry     retry.ts#withRetry after a retryable failure: an error marked
                created-before-failure is replayed only when the provider
-               declares the type (idempotent-create.ts#replaysAmbiguousCreate,
+               declares the type (idempotent-create.ts#replaysCreatedResource,
                `replayCreatedResource`); StopOnCreated = FALSE is main before
                #9344, which replayed it like any other
-     resumes   the provider declares the type (idempotentCreateTypes):
-               its replay converges on what the earlier attempt made
+     resumes   the provider declares the type (resumingCreateTypes or
+               idempotentCreateTypes): its replay converges on what the
+               earlier attempt made; which types do is fenced by
+               created-replay-class-9344.test.ts, not checked here
 
    Limits (not modelled): the retry budget beyond MaxFails failures, the
    rollback that later deletes the stream, the SDK's own in-call retries. *)
