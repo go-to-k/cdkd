@@ -72,10 +72,16 @@ describe('detachKeptNestedChild', () => {
     expect(top.parentStack).toBeUndefined();
     expect(top.parentLogicalId).toBeUndefined();
     expect(top.stackInstanceId).toBe(ID);
-    expect(detachedFromOf(top)).toEqual({ stackName: 'P~A', region: REGION, complete: true });
+    expect(detachedFromOf(top)).toEqual({
+      stackName: 'P~A',
+      region: REGION,
+      removing: true,
+      complete: true,
+    });
     expect(detachedFromOf(b.read(`${target}~G`, REGION))).toEqual({
       stackName: 'P~A~G',
       region: REGION,
+      removing: true,
       complete: true,
     });
     const grand = b.read(`${target}~G`, REGION)!;
@@ -89,6 +95,8 @@ describe('detachKeptNestedChild', () => {
     // Deepest source first, every copy before any source goes.
     const order = b.calls.filter((c) => c.startsWith('saveState') || c.startsWith('deleteState'));
     expect(order).toEqual([
+      `saveState ${target}`,
+      `saveState ${target}~G`,
       `saveState ${target}`,
       `saveState ${target}~G`,
       'deleteState P~A~G',
@@ -112,6 +120,8 @@ describe('detachKeptNestedChild', () => {
     'deleteState#2',
     'saveState#3',
     'saveState#4',
+    'saveState#5',
+    'saveState#6',
   ] as const;
   for (const step of steps) {
     it(`converges when re-run after an interrupt at ${step}`, async () => {
@@ -136,12 +146,18 @@ describe('detachKeptNestedChild', () => {
     });
   }
 
-  it("a re-run with no source completes only this row's pending copies", async () => {
-    b.put(childRecord('P-A-retained-0123456789ab', { ...TABLE }, {
-      detachedFrom: { stackName: 'P~B', region: REGION },
-    } as never));
+  it("a re-run with no source completes only this row's copies whose sources it was removing", async () => {
+    const put = (name: string, from: Record<string, unknown>) =>
+      b.put(childRecord(name, { ...TABLE }, { detachedFrom: { region: REGION, ...from } } as never));
+    put('P-A-retained-0123456789ab', { stackName: 'P~B', removing: true });
+    // Its source went some other way (a Delete removal) before the move reached its sources.
+    put('P-A-retained-0123456789ac', { stackName: 'P~A' });
+    put('P-A-retained-0123456789ad', { stackName: 'P~A', removing: true });
     await detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION);
-    expect(detachedFromOf(b.read('P-A-retained-0123456789ab', REGION))?.complete).toBeUndefined();
+    const complete = (n: string) => detachedFromOf(b.read(n, REGION))?.complete;
+    expect(complete('P-A-retained-0123456789ab')).toBeUndefined();
+    expect(complete('P-A-retained-0123456789ac')).toBeUndefined();
+    expect(complete('P-A-retained-0123456789ad')).toBe(true);
   });
 
   it('carries a kept access key the source names into the copy', async () => {
@@ -193,9 +209,13 @@ describe('detachKeptNestedChild', () => {
       ...NO_EXPORTS,
       readPersistedEntries: async () =>
         new Map(
-          producer === undefined
-            ? []
-            : [['X', { value: 'v', producerStack: producer, producerRegion: REGION }]]
+          [
+            // The same stack name in another region is another producer.
+            ['Y', { value: 'v', producerStack: 'P~A', producerRegion: 'eu-west-1' }],
+            ...(producer === undefined
+              ? []
+              : [['X', { value: 'v', producerStack: producer, producerRegion: REGION }]]),
+          ] as never
         ),
     });
     await expect(detachKeptNestedChild(asBackend(b), index('P~A'), 'P', 'A', REGION)).rejects.toThrow(
@@ -212,7 +232,16 @@ describe('detachKeptNestedChild', () => {
     await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
       /create-token ledger/
     );
+    b.setLedger('P~A', REGION, { T: { token: 't', createdId: 'not-recorded' } });
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
+      /create-token ledger/
+    );
     expect(b.read('P~A', REGION)).toBeDefined();
+    // A file system's token stays for its whole life: an entry its record holds is settled.
+    b.setLedger('P~A', REGION, { T: { token: 't', createdId: 'kept-table' } });
+    await expect(
+      detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)
+    ).resolves.toBeDefined();
   });
 
   it('refuses, writing nothing, when the new name holds a record that is not its copy', async () => {

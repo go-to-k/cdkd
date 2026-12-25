@@ -58,6 +58,8 @@ const arms: Record<string, Arm> = {
     );
   },
   'destroy (Retain)': async (b, resources, logicalId) => {
+    const persisted = vi.fn();
+    const nested = resources[logicalId]!.resourceType === NESTED;
     await deleteStackResource(
       {
         lock: { interrupted: false },
@@ -74,11 +76,13 @@ const arms: Record<string, Arm> = {
         failedStateTargets: new Set(),
         stateTargetFor: (id: string) => id,
         remainingResources: resources,
-        persistStateAfterDelete: vi.fn(),
+        persistStateAfterDelete: persisted,
       } as never,
       logicalId,
       REGION
     );
+    // A kept nested row leaves the surviving state at once.
+    expect(persisted.mock.calls).toEqual(nested ? [[logicalId]] : []);
     // A row of another type is retained in place: only its record's persisted drop is elsewhere.
     if (resources[logicalId]?.resourceType !== NESTED) delete resources[logicalId];
   },

@@ -1,4 +1,5 @@
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
+import { refuseInertDetachedCopy } from '../../../deployment/retained-nested-child.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { validateResourceTimeouts, type ResourceTimeoutOption } from '../../options.js';
 import { getLogger } from '../../../utils/logger.js';
@@ -436,6 +437,14 @@ export async function destroyCommand(
           stateCommandAccount
         );
         logger.error(`  ✗ ${err.message}`);
+        notDestroyed.add(target);
+        totalRefused++;
+        continue;
+      }
+      try {
+        await refuseInertDetachedCopy(stateBackend, stackName, stateResult.state);
+      } catch (err) {
+        logger.error(safeMsg`  ✗ ${asIsMessage(err instanceof Error ? err.message : String(err))}`);
         notDestroyed.add(target);
         totalRefused++;
         continue;

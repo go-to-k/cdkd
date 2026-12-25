@@ -35,7 +35,8 @@ type Step =
   | { kind: 'run'; killAt: number | undefined }
   | { kind: 'destroyCopy' }
   | { kind: 'reAdd' }
-  | { kind: 'deleteOld' };
+  | { kind: 'deleteOld' }
+  | { kind: 'newLifetime' };
 
 const step: fc.Arbitrary<Step> = fc.oneof(
   fc.record({
@@ -44,7 +45,8 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   }),
   fc.constant({ kind: 'destroyCopy' as const }),
   fc.constant({ kind: 'reAdd' as const }),
-  fc.constant({ kind: 'deleteOld' as const })
+  fc.constant({ kind: 'deleteOld' as const }),
+  fc.constant({ kind: 'newLifetime' as const })
 );
 
 function namesTable(b: FakeDetachBackend): string[] {
@@ -79,10 +81,20 @@ describe('nested-detach property (CdkdNestedDetach.tla)', () => {
           } else if (s.kind === 'deleteOld' && !rowDropped) {
             // Instead of a re-run, the row is removed with a Delete policy: the nested delete
             // destroys the source and every resource it names.
-            if (b.read('P~A', REGION) === undefined) continue;
+            const source = b.read('P~A', REGION);
+            if (source === undefined) continue;
             for (const name of ['P~A~G', 'P~A']) await b.deleteState(name, REGION);
-            keptLive = false;
+            if (source.resources['T'] !== undefined) keptLive = false;
             rowDropped = true;
+          } else if (s.kind === 'newLifetime' && rowDropped && b.read('P~A', REGION) === undefined) {
+            // A row re-added with Retain: a new child lifetime under the same id, whose own
+            // move may later run (and be killed) beside the first lifetime's stale copy.
+            b.put(
+              childRecord('P~A', { R: { physicalId: 'new-queue', resourceType: 'AWS::SQS::Queue', properties: {} } }, {
+                stackInstanceId: '11111111-2222-4333-8444-555555555555',
+              })
+            );
+            rowDropped = false;
           } else if (s.kind === 'destroyCopy') {
             const read = b.read(copy, REGION);
             if (read === undefined) continue;

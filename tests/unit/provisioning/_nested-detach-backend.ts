@@ -7,7 +7,7 @@ export class FakeDetachBackend {
   states = new Map<string, { state: StackState; etag: string }>();
   journals = new Map<string, RollbackJournal>();
   retained = new Map<string, RetainedResource[]>();
-  ledgers = new Map<string, { sent: Record<string, unknown> }>();
+  ledgers = new Map<string, { sent: Record<string, Record<string, unknown>> }>();
   calls: string[] = [];
   failOn: ((op: string, stackName: string) => boolean) | undefined;
   private n = 0;
@@ -76,11 +76,11 @@ export class FakeDetachBackend {
     this.states.delete(this.key(stackName, region));
   }
 
-  async loadCreateTokenLedger(stackName: string, region: string): Promise<{ sent: Record<string, unknown> } | null> {
+  async loadCreateTokenLedger(stackName: string, region: string): Promise<{ sent: Record<string, Record<string, unknown>> } | null> {
     return this.ledgers.get(this.key(stackName, region)) ?? null;
   }
 
-  setLedger(stackName: string, region: string, sent: Record<string, unknown>): void {
+  setLedger(stackName: string, region: string, sent: Record<string, Record<string, unknown>>): void {
     this.ledgers.set(this.key(stackName, region), { sent });
   }
 

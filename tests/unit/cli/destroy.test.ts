@@ -1240,6 +1240,30 @@ describe('cdkd destroy: nested-stack child-only direct destroy refusal (#555 A2)
     expect(messages).toMatch(/parent's logical id: Child/);
   });
 
+  it('refuses a kept nested stack whose move did not complete, with no app (go-to-k/cdkd#9241)', async () => {
+    mockSynthesize.mockRejectedValue(new Error('synth unavailable'));
+    mockListStacks.mockResolvedValue([{ stackName: 'P-A-retained-0123456789ab', region: 'us-east-1' }]);
+    const copy = (complete: boolean) => ({
+      state: {
+        ...makeStackState('P-A-retained-0123456789ab'),
+        detachedFrom: { stackName: 'P~A', region: 'us-east-1', ...(complete && { complete: true }) },
+      },
+      etag: '"x"',
+    });
+    mockGetState.mockImplementation(async (name: string) => (name === 'P~A' ? null : copy(false)));
+    await expect(runDestroy(['P-A-retained-0123456789ab', '--yes'])).rejects.toThrow();
+    expect(exitSpy).toHaveBeenCalledWith(2);
+    expect(mockRunDestroyForStack).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n')).toContain(
+      'has not finished keeping'
+    );
+
+    exitSpy.mockClear();
+    mockGetState.mockResolvedValue(copy(true));
+    await runDestroy(['P-A-retained-0123456789ab', '--yes']);
+    expect(mockRunDestroyForStack).toHaveBeenCalledTimes(1);
+  });
+
   it('proceeds to destroy a top-level stack with no parentStack field set', async () => {
     // A normal top-level stack — v6 schema, but no nested-stack metadata —
     // must NOT trigger the guard.

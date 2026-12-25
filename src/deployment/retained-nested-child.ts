@@ -31,6 +31,8 @@ type DetachBackend = Pick<
 export interface DetachedFrom {
   stackName: string;
   region: string;
+  /** Set just before the sources go: only such a copy is completed by a re-run with no source. */
+  removing?: true;
   complete?: true;
 }
 
@@ -61,9 +63,14 @@ export function retainedChildStackName(
 export function detachedFromOf(state: unknown): DetachedFrom | undefined {
   const from: unknown = (state as { detachedFrom?: unknown } | null)?.detachedFrom;
   if (from === null || typeof from !== 'object') return undefined;
-  const { stackName, region, complete } = from as Record<string, unknown>;
+  const { stackName, region, removing, complete } = from as Record<string, unknown>;
   if (typeof stackName !== 'string' || typeof region !== 'string') return undefined;
-  return { stackName, region, ...(complete === true && { complete: true as const }) };
+  return {
+    stackName,
+    region,
+    ...(removing === true && { removing: true as const }),
+    ...(complete === true && { complete: true as const }),
+  };
 }
 
 interface Entry {
@@ -139,7 +146,16 @@ async function collect(
     );
   }
   const ledger = await backend.loadCreateTokenLedger(source, region);
-  if (ledger !== null && Object.keys(ledger.sent ?? {}).length > 0) {
+  const recorded = new Set(Object.values(state.resources).map((r) => r?.physicalId));
+  // A settled entry names a resource the record holds; any other may name an unrecorded create.
+  const unsettled = Object.values(ledger?.sent ?? {}).some(
+    (e) =>
+      e.createdId === undefined ||
+      !recorded.has(e.createdId) ||
+      e.holderUnknown === true ||
+      (e.earlier?.length ?? 0) > 0
+  );
+  if (unsettled) {
     throw refusal(
       kept +
         `: its create-token ledger names creates no record may hold yet. Re-run the deploy ` +
@@ -198,6 +214,26 @@ type FinishBackend = Pick<
   'getState' | 'saveState' | 'loadRetainedRecord' | 'saveRetainedResources'
 >;
 
+/** Re-reads under If-Match, so a copy that changed since fails the move. */
+async function markRemoving(
+  backend: FinishBackend,
+  source: string,
+  target: string,
+  region: string
+): Promise<void> {
+  const read = await backend.getState(target, region);
+  const from = detachedFromOf(read?.state);
+  if (!read || from?.stackName !== source || from.complete === true || from.removing === true) {
+    return;
+  }
+  await backend.saveState(
+    target,
+    region,
+    { ...read.state, detachedFrom: { ...from, removing: true } } as DetachedRecord,
+    { expectedEtag: read.etag }
+  );
+}
+
 /** Re-reads under If-Match: a copy that changed since is left for the next run. */
 async function markComplete(
   backend: FinishBackend,
@@ -231,6 +267,8 @@ async function completeBelow(
   for (const child of below) {
     const at = child.stackName.slice(target.length);
     if ((await backend.getState(`${source}${at}`, region)) !== null) continue;
+    const copy = await backend.getState(child.stackName, region);
+    if (detachedFromOf(copy?.state)?.removing !== true) continue;
     await markComplete(backend, `${source}${at}`, child.stackName, region);
   }
 }
@@ -251,7 +289,9 @@ async function finishInterruptedMove(
     if (ref.region !== region || !ref.stackName.startsWith(prefix)) continue;
     if (ref.stackName.slice(prefix.length).includes('~')) continue;
     const top = await backend.getState(ref.stackName, region);
-    if (detachedFromOf(top?.state)?.stackName !== source) continue;
+    const from = detachedFromOf(top?.state);
+    // A copy never marked `removing` lost its source some other way (a Delete removal).
+    if (from?.stackName !== source || (from.removing !== true && from.complete !== true)) continue;
     await completeBelow(backend, source, ref.stackName, region);
     await markComplete(backend, source, ref.stackName, region);
   }
@@ -304,6 +344,7 @@ export async function detachKeptNestedChild(
     });
     await moveRetainedEntries(backend, entry.source, entry.target, region);
   }
+  for (const entry of entries) await markRemoving(backend, entry.source, entry.target, region);
   // Deepest first: a grandchild source outliving its parent's would be adopted by a re-added row.
   for (const entry of [...entries].reverse()) {
     const { indexSettled } = await removeStackRecord(backend, exportIndex, {
