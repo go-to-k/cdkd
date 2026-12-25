@@ -76,7 +76,7 @@ cc-exclusive-filled-member	2026-12-24T22:52:30Z	PASS	191	verify.sh	PR 9192: rc o
 cc-failed-update-revert	2026-12-25T16:08:14Z	PASS	362	verify.sh	us-east-1, PR 9321 2cf79d47e; rc ok, orph clean
 cc-final-snapshot-handlers	2026-12-20T13:52:32Z	PASS	1353	verify.sh	rc ok, orph clean, 0 surviving state versions
 cc-flink-emr-settle	2026-12-25T10:27:45Z	PASS	266	verify.sh	us-east-1, PR #9306 at 0bc816815e; rc ok, orph clean
-cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-getatt-readback	2026-12-25T18:10:14Z	PASS	190	verify.sh	rc ok, orph clean; #9334 access point rename replaces on a plain deploy
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clean
 cc-kept-removal-omission	2026-12-24T14:34:39Z	PASS	513	verify.sh	PR 9116 (#9131, #9134): rc ok, orph clean

@@ -16,7 +16,8 @@ export class CcGetattReadbackStack extends cdk.Stack {
     });
     const ap = new s3.CfnAccessPoint(this, 'Ap', {
       bucket: bucket.bucketName,
-      name: 'cdkd-ccgar-ap',
+      // A rename replaces the access point on a plain deploy: it holds no data.
+      name: process.env.CDKD_TEST_UPDATE === 'rename' ? 'cdkd-ccgar-ap2' : 'cdkd-ccgar-ap',
     });
 
     const src = new sqs.Queue(this, 'Src');
