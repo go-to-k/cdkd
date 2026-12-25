@@ -424,6 +424,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a text the snapshot masks in part already (go-to-k/cdkd#9221); any other document text there is hidden whole',
   },
+  'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#withDocumentsMasked#isMaskLeaf(current)': {
+    count: 1,
+    why: 'asks for the mask KIND (go-to-k/cdkd#9228): a respelled text an earlier walk of this save masked is listed at its place, and nothing is shown or unmasked by the answer',
+  },
   'src/deployment/secret-redaction/moved-secret.ts#mayBeItem#isMaskLeaf(item)': {
     count: 1,
     why: 'pairs a list item with the one AWS returned, the mask standing for any value (go-to-k/cdkd#9228); an item it cannot pair counts as lost, which withholds more',

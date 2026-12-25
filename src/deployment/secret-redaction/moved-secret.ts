@@ -158,7 +158,7 @@ export function movedSecretTest(
       }
       const listed = path.findIndex((segment) => typeof segment === 'number');
       if (listed < 0) {
-        const isUnread = neverRead.some((own) => [key, ...path].join('\0') === own.join('\0'));
+        const isUnread = neverRead.some((own) => isDeepStrictEqual([key, ...path], own));
         places.add(JSON.stringify([key, ...path]));
         if (!learn(key, valueAt(live[key], path), leaf) && !isUnread) lost.add(key);
         continue;
