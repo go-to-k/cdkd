@@ -92,6 +92,12 @@ export interface BootstrapMarker {
   createdAt: string;
   /** Additive field: older binaries ignore it. */
   noEchoMacKeyChecked?: true;
+  /**
+   * Set when this bucket / repo carries cdkd's ownership tag because cdkd created it or was told to
+   * adopt it: gc and destroy then read the tag. Absent = a record bootstrap made, trusted as is.
+   */
+  assetBucketTagged?: true;
+  containerRepoTagged?: true;
 }
 
 export type AssetMode =
@@ -223,5 +229,7 @@ export function parseBootstrapMarker(body: string, markerKey: string): Bootstrap
     assetSupportVersion: marker.assetSupportVersion,
     createdAt: typeof marker.createdAt === 'string' ? marker.createdAt : '',
     ...(marker.noEchoMacKeyChecked === true && { noEchoMacKeyChecked: true }),
+    ...(marker.assetBucketTagged === true && { assetBucketTagged: true }),
+    ...(marker.containerRepoTagged === true && { containerRepoTagged: true }),
   };
 }
