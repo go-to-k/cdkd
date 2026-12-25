@@ -70,6 +70,41 @@ describe('a document read back in another form', () => {
     );
   });
 
+  it.each([
+    ['its texts, in order', `a-${REF}-b-${REF}-c`, 'a-1-b-2-c', true],
+    ['another start', `a-${REF}-b`, 'z-1-b', false],
+    ['another end', `a-${REF}-b`, 'a-1-z', false],
+    ['a middle text missing', `a-${REF}-b-${REF}-c`, 'a-1-c', false],
+    ['two texts that share a letter', `ab${REF}ba`, 'aba', false],
+    ['a text the template spells', `x-${REF}`, 'x-public', false],
+  ])('masks an item of a list that has %s', (_name, text, held, isMasked) => {
+    const properties = { L: [{ T: 'x-public' }, { T: text }] };
+    // The added item keeps the list from being paired.
+    const bag = { L: [{ T: held }, { T: 'As-Is' }, { T: 'made' }] };
+    // Unsent, the whole property is hidden.
+    expect(withDocumentsMasked(bag, properties, { isSecretReference })).toEqual(
+      isMasked ? { L: '***' } : bag
+    );
+  });
+
+  it('masks the item a recorded mask names, even where another one declares its text', () => {
+    const properties = {
+      L: [
+        { Name: 'A', T: '***' },
+        { Name: 'B', T: 'as-is' },
+      ],
+    };
+    const bag = {
+      L: [
+        { Name: 'A', T: 'as-is' },
+        { Name: 'B', T: 'as-is' },
+      ],
+    };
+    expect(withDocumentsMasked(bag, properties, { isSecretReference, sent: properties })).toEqual(
+      properties
+    );
+  });
+
   it('masks a text of a list only while no item shows the reference or a mask', () => {
     const properties = { L: [{ T: 'as-is' }, { T: `x-${REF}` }] };
     const masked = (texts: string[], sent: Record<string, unknown> = properties): unknown[] =>
