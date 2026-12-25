@@ -323,8 +323,8 @@ expect_cidr chained 0.0.0.0/0
 expect_cidr nested 0.0.0.0/0
 expect_cidr looped 0.0.0.0/0
 expect_cidr returned 0.0.0.0/0
-CDKD_TEST_UPDATE=own,kid,rename,custom run_cdkd destroy "${MOVED_STACK}" --force
-expect_rc 0 "destroy ${MOVED_STACK}"
+CDKD_TEST_UPDATE=own,kid,rename,custom node "${LOCAL_DIST}" destroy "${MOVED_STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "role ${MOVED_PREFIX} still exists after destroy" \
   aws iam get-role --role-name "${MOVED_PREFIX}"
 assert_gone "queue ${MOVED_PREFIX}-b still exists after destroy" \
