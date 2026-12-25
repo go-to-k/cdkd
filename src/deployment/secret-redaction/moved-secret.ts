@@ -325,9 +325,7 @@ export function movedSecretTest(
       if (!isSecretText(text) && !isShared(text)) needles.add(text);
     };
     if (isWhole) {
-      if (!fresh.some(({ text }) => isSecretText(text))) {
-        for (const leaves of values.values()) leaves.forEach(find);
-      }
+      for (const leaves of values.values()) leaves.forEach(find);
       if (values.size === 0) {
         lost.add(key);
         unsure.add(key);
@@ -508,8 +506,6 @@ export function clearSecretsIn(
   eachText(snapshot, (text, path, isName) => {
     const key = String(path[0]);
     if (isName || rest.placed?.has(key) === true || mentionsMask(text) || isReference(text)) return;
-    // A document that a read returns parsed belongs to the pass that places its secrets.
-    if (typeof properties[key] === 'string' && typeof snapshot[key] === 'object') return;
     if (
       test.isPlace(path) ||
       test.isFoundInList(path, text) ||

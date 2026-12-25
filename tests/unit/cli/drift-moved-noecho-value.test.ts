@@ -1163,6 +1163,22 @@ describe('a secret that left its key in AWS', () => {
       expect((await verdictOf(h, h.states.get(STACK)!)).exit, 'declared and deployed').toBe(0);
     });
 
+    it('counts no accepted change of a property it left as recorded', async () => {
+      const list = AGAIN['unnamed']!;
+      const h = await movedReadbackHarness(PLAIN_ROUTE);
+      await h.deploy({ Own: { Origins: list.items(KINDS['NoEcho parameter']!.value), Comment: 'as-is' } }, { capture: false, extra: EXTRA });
+      edit(h, (live) => {
+        live['Own'].Origins = FIRST['one added last']!(live['Own'].Origins, list);
+        live['Own'].Comment = 'comment by hand';
+      });
+      const state = h.states.get(STACK)!;
+      state.resources['R']!.ccRemovalShownKeys = ['Own'];
+      await drift(h, state, ['--accept', '--yes']);
+      expect(log.lines.filter((line) => line.includes('Own left as recorded'))).toHaveLength(1);
+      expect(log.lines.filter((line) => line.includes('0 resource(s) accepted'))).toHaveLength(1);
+      expect(mockSaveState.mock.calls.at(-1)![2].resources['R'].ccRemovalShownKeys).toEqual(['Own']);
+    });
+
     it.each(['the public one edited', 'none'])('says nothing after an accept that saved each property: %s', async (name) => {
       const list = AGAIN['unnamed']!;
       const h = await movedReadbackHarness(PLAIN_ROUTE);
@@ -1205,6 +1221,29 @@ describe('a secret that left its key in AWS', () => {
         expect(shows(observedProperties, secret), saver).toBe(false);
       }
     });
+  });
+
+  it.each(Object.keys(KINDS))('%s: shows no value that an old snapshot holds in clear', async (kindName) => {
+    const { value, secret } = KINDS[kindName]!;
+    const h = await movedReadbackHarness(PLAIN_ROUTE);
+    await h.deploy({ Own: { TOKEN: value, PLAIN: 'as-is' }, Description: 'd' }, { extra: EXTRA });
+    const state = h.states.get(STACK)!;
+    const { observedProperties } = state.resources['R']!;
+    observedProperties!['Own'] = { TOKEN: secret, COPY: secret, PLAIN: 'as-is' };
+    observedProperties!['Description'] = secret;
+    expect((await verdictOf(h, state)).exit).toBe(1);
+    for (const change of [
+      (live: Bag) => void (live['Own'].PLAIN = 'put by hand'),
+      (live: Bag) => void (live['Own'].TOKEN = 'rotated-by-hand'),
+      (live: Bag) => void delete live['Own'].TOKEN,
+    ]) {
+      edit(h, change);
+      for (const mode of MODES.filter((own) => !own.includes('--revert'))) {
+        const output = await drift(h, state, mode);
+        const written = mockSaveState.mock.calls.at(-1)?.[2]?.resources['R'];
+        expect(shows([output, log.lines, written], secret), `${mode.join(' ')} ${JSON.stringify(h.live.model)}`).toBe(false);
+      }
+    }
   });
 
   it.each(['gone', 'null', 'changed'])('a recorded place beside a declared one that is %s: a rename is neither shown nor saved', async (declared) => {

@@ -571,6 +571,7 @@ export function maskOffTemplateEchoes(given: OffTemplateEchoInput): {
     ...removedHits.filter((coordinate) => valueAtCoordinate(bag, coordinate) !== undefined),
     ...definition.hidden,
     ...hiddenDocuments,
+    ...clearPlacesKept(given, input),
   ];
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
   // Recorded entries never lapse on a changed leaf: nothing proves AWS dropped the secret, and its
@@ -693,6 +694,20 @@ function withMovedSnapshotMasked(input: OffTemplateEchoInput): OffTemplateEchoIn
     secretReferenceTest(provenPublic)
   );
   return { ...input, moved: { ...moved, snapshot, maskedLeaves } };
+}
+
+/** The secrets in clear that an accepted bag keeps from the snapshot, which `input` masks. */
+function clearPlacesKept(
+  { bag, moved }: OffTemplateEchoInput,
+  input: OffTemplateEchoInput
+): NoEchoCoordinate[] {
+  if (moved?.isAccepted !== true || moved.snapshot === input.moved?.snapshot) return [];
+  return maskedStringLeaves(input.moved?.snapshot, isMaskLeaf).filter((at) => {
+    const own = valueAtCoordinate(moved.snapshot, at);
+    return (
+      own !== valueAtCoordinate(input.moved?.snapshot, at) && own === valueAtCoordinate(bag, at)
+    );
+  });
 }
 
 /** Finds what may be a secret that left its place, if a caller asks for it. */

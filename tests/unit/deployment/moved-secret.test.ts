@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
+  clearSecretsIn,
   movedSecretTest,
   propertiesWithMovedSecrets,
   listedSecretsIn,
@@ -262,6 +263,50 @@ describe('movedSecretTest', () => {
       const items = { L: [{ Id: 'a', S: '***' }, { Id: 'n', S: '***' }] };
       // An item the template does not declare may show the secret.
       expect(saved(own, live, items, []).bag).toEqual(own);
+    });
+
+    it.each<[string, Bag, Bag, Partial<MovedSecretRecord>, string[], string[]]>([
+      ['its secret removed', { L: [{ S: '***' }, { S: 'b' }] }, { L: [{ S: 'b' }] }, {}, ['L'], []],
+      ['one of two equal texts new', { L: ['***', 'a', 'a'] }, { L: ['v', 'a', 'w'] }, {}, ['L'], []],
+      [
+        'an item more, at members the snapshot masks',
+        { L: [{ S: '***', A: '***' }, { A: '***' }] },
+        { L: [{ S: 'v', A: 'x' }, { A: 'y' }, { A: 5 }] },
+        { properties: { L: [{ S: '***' }] } },
+        ['L'],
+        [],
+      ],
+      [
+        'as many items, at members the snapshot masks',
+        { L: [{ S: '***', A: '***' }, { A: '***' }] },
+        { L: [{ S: 'v', A: 'x' }, { A: 'y' }] },
+        { properties: { L: [{ S: '***' }] } },
+        [],
+        ['L'],
+      ],
+      [
+        'a secret only the record names',
+        { L: [{ S: '***', N: 'n' }] },
+        { L: [{ S: 'v', N: 'w' }] },
+        { properties: { M: 'm' }, maskedLeaves: [['L', 0, 'S']] },
+        ['L'],
+        [],
+      ],
+      ['declared as one secret, empty', { L: ['***'] }, { L: [] }, { properties: { L: '***' } }, ['L'], []],
+      ['a resolved reference beside a mask', { L: [REF, '***'] }, { L: ['v', 'm'] }, { resolved: { L: ['v', '***'] } }, [], []],
+    ])('judges a list with %s', (_name, baseline, live, more, unsure, filled) => {
+      const moved = testOf(baseline, live, more);
+      expect([moved.unsureKeys(), moved.filledKeys()]).toEqual([unsure, filled]);
+    });
+
+    it.each<[string, Bag, Bag, (string | number)[][], (string | number)[][]]>([
+      ['its place', { M: { T: '***', B: 'b' } }, { M: { T: '42', B: 'b' } }, [], [['M', 'T']]],
+      ['its place in a list', { L: ['***', 'b'] }, { L: ['42', 'b'] }, [], [['L', 0]]],
+      ['a copy', { T: '***', N: 'n' }, { T: 'old-secret', N: 'x-old-secret' }, [], [['T'], ['N']]],
+      ['a recorded place', { M: 'm' }, { M: 'm', R: { T: 'old', B: 'b' } }, [['R', 'T']], [['R', 'T']]],
+      ['nothing', { T: '***', N: 'n' }, { T: '***', N: 'by hand' }, [], []],
+    ])('finds a secret an old snapshot holds in clear: %s', (_name, properties, snapshot, maskedLeaves, found) => {
+      expect(clearSecretsIn(snapshot, { properties, maskedLeaves }, secretReferenceTest())).toEqual(found);
     });
 
     it('names a property only where a changed list has several candidates', () => {
