@@ -105,7 +105,9 @@ const started = (row: { kms: boolean; readsBack: boolean }): Harness => {
   const h = secretSplitHarness();
   h.readsBack = row.readsBack;
   h.echo = (properties) =>
-    'Value' in properties ? { ...properties, Alias: properties['Value'] } : properties;
+    'Value' in properties
+      ? { ...properties, Alias: properties['Value'], Url: `https://h/${String(properties['Value'])}` }
+      : properties;
   h.noEchoData = (properties) => ({ Secret: VALUES[String(properties['Which'])] });
   KMS.down = !row.kms;
   return h;

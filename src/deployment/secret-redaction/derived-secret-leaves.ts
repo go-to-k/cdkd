@@ -255,16 +255,16 @@ function sharesFloorRun(text: string, secret: string): boolean {
   return false;
 }
 
-export function flattenDerivedSecretText<T>(value: T, secrets: RecordedSecretValues): T {
-  const texts = derivedSecretTextOf(secrets);
-  if (texts.size === 0) return value;
-  // Value arms run first, so the echo may already hold tokens: render them back to plaintext
-  // before comparing.
+/**
+ * Value arms run first, so an echo may already hold tokens: this renders them back to plaintext
+ * for a comparison.
+ */
+function tokenRenderer(secrets: RecordedSecretValues): (leaf: string) => string {
   const plaintextOf = new Map<string, string>();
   for (const [plaintext, expression] of secrets) {
     if (expression !== SECRET_MASK) plaintextOf.set(expression, plaintext);
   }
-  const rendered = (leaf: string): string => {
+  return (leaf) => {
     let out = '';
     let cursor = 0;
     for (const span of dynamicReferenceSpans(leaf)) {
@@ -274,6 +274,12 @@ export function flattenDerivedSecretText<T>(value: T, secrets: RecordedSecretVal
     }
     return out + leaf.slice(cursor);
   };
+}
+
+export function flattenDerivedSecretText<T>(value: T, secrets: RecordedSecretValues): T {
+  const texts = derivedSecretTextOf(secrets);
+  if (texts.size === 0) return value;
+  const rendered = tokenRenderer(secrets);
   const holds = (leaf: string): boolean =>
     leaf !== SECRET_MASK &&
     !isSingleDynamicReferenceToken(leaf) &&
@@ -328,9 +334,12 @@ export function flattenComposedSecretText<T>(
   physicalIds: readonly unknown[]
 ): T {
   if (derivedSecretTextOf(secrets).size === 0) return value;
+  const rendered = tokenRenderer(secrets);
   const walk = (node: unknown): unknown => {
     if (typeof node === 'string') {
-      return holdsDerivedPiece(node, secrets, physicalIds) ? SECRET_MASK : node;
+      return [node, rendered(node)].some((text) => holdsDerivedPiece(text, secrets, physicalIds))
+        ? SECRET_MASK
+        : node;
     }
     if (node === null || typeof node !== 'object') return node;
     if (Array.isArray(node)) {
