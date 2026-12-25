@@ -61,6 +61,8 @@ describe('runDestroyForStack - #808 deployment events', () => {
     state: StackState;
   }) {
     const stateBackend = {
+      // Every destroy that deletes something saves the state first (go-to-k/cdkd#9194).
+      saveState: vi.fn(async () => '"e"'),
       deleteState: vi.fn().mockResolvedValue(undefined),
       // Under-lock re-read (#5220): the same record this run was handed, so
       // it must not pre-empt the delete/event behavior each case is about.
@@ -542,11 +544,8 @@ describe('runDestroyForStack - #808 deployment events', () => {
     expect(failed.error?.name).toBe('UnknownError');
     expect(failed.error?.message).toBe('a value that could not be converted to text');
 
-    // 3. A resource failed, so the record is NOT dropped. Stated as what this
-    //    harness proves: the stub has no `saveState`, so the preserve write is
-    //    attempted and swallowed -- it is the absence of `deleteState` that is
-    //    asserted, and the suite's first case reaches `deleteState`, so this is
-    //    not vacuous.
+    // 3. A resource failed, so the record is NOT dropped: `deleteState` is never called, and the
+    //    suite's first case reaches it, so this is not vacuous.
     expect(ctx.stateBackend.deleteState).not.toHaveBeenCalled();
   });
 });

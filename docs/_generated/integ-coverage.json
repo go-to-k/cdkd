@@ -2086,6 +2086,7 @@
         "cc-protection-flip",
         "composite-stack",
         "data-pipeline",
+        "destroy-force-quit-inflight",
         "drift-revert",
         "drift-revert-autoscaling",
         "drift-unread-properties",
@@ -2147,6 +2148,9 @@
           "l2"
         ],
         "data-pipeline": [
+          "l2"
+        ],
+        "destroy-force-quit-inflight": [
           "l2"
         ],
         "drift-revert": [
@@ -9730,6 +9734,7 @@
         "custom-resource-payload-types",
         "datasync-location-role",
         "deep-getatt-chains",
+        "destroy-force-quit-inflight",
         "destroy-interrupt",
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
@@ -10045,6 +10050,9 @@
         ],
         "deep-getatt-chains": [
           "l1"
+        ],
+        "destroy-force-quit-inflight": [
+          "l2"
         ],
         "destroy-interrupt": [
           "l2"
@@ -10936,6 +10944,7 @@
         "cc-removal-end-states",
         "cc-write-only-create-only",
         "create-only-resolved-move",
+        "destroy-force-quit-inflight",
         "destroy-nested-cross-region",
         "drift-revert-firehose",
         "dynamodb-globaltable-replica-settings",
@@ -10965,6 +10974,9 @@
           "l2"
         ],
         "create-only-resolved-move": [
+          "l2"
+        ],
+        "destroy-force-quit-inflight": [
           "l2"
         ],
         "destroy-nested-cross-region": [
@@ -14320,6 +14332,7 @@
         "depends-on-flip",
         "deploy-first-force-quit",
         "deploy-force-quit-rollback",
+        "destroy-force-quit-inflight",
         "diff-fail-on-destructive",
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
@@ -14586,6 +14599,9 @@
           "l2"
         ],
         "deploy-force-quit-rollback": [
+          "l2"
+        ],
+        "destroy-force-quit-inflight": [
           "l2"
         ],
         "diff-fail-on-destructive": [

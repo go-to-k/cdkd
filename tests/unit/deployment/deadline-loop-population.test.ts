@@ -88,6 +88,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'a timer raced against a running read; sends nothing',
   },
+  'src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts': {
+    count: 1,
+    reason: 'a timer raced against an existence read; sends nothing',
+  },
   'src/deployment/deploy-engine/masking.ts': {
     count: 1,
     reason: 'a timer raced against a running read; sends nothing',
