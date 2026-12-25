@@ -26,7 +26,8 @@ export async function scanActiveConsumers(
       try {
         const got = await ctx.stateBackend.getState(ref.stackName, region, { readOnly: true });
         const imports = got?.state.imports;
-        if (!got || !imports || imports.length === 0) return null;
+        if (!got || imports === undefined) return null;
+        if (!Array.isArray(imports)) throw new TypeError('malformed imports');
         // Compare regions canonicalized, as the deploy side dedups them; a strict `===` lets a
         // destroy through.
         const matches = imports.filter(
@@ -66,9 +67,8 @@ export async function refuseDestroyOfImportedProducer(
     (stackName, region) => unreadable.push({ stackName, region })
   );
   if (consumers.length > 0 || unreadable.length > 0) {
-    unreadable.sort((a, b) =>
-      `${a.stackName}\0${a.region}`.localeCompare(`${b.stackName}\0${b.region}`)
-    );
+    const key = (u: UnreadableConsumer): string => `${u.stackName}\0${u.region}`;
+    unreadable.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
     throw new StackHasActiveImportsError(producerStack, producerRegion, consumers, { unreadable });
   }
 }

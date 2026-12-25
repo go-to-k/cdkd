@@ -36,6 +36,7 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 }));
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { refuseDestroyOfImportedProducer } from '../../../src/state/active-import-consumers.js';
 import { StackHasActiveImportsError, StateError } from '../../../src/utils/error-handler.js';
 import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
 import { resetRefactorMarkerReadsForTest } from '../../../src/state/refactor-marker.js';
@@ -154,6 +155,53 @@ describe('a destroy refuses while a consumer record cannot be read (#9243)', () 
     }
   }
 
+  it('gives only the read check as the next step when no importer is named', () => {
+    const err = new StackHasActiveImportsError('Prod', REGION, [], {
+      unreadable: [{ stackName: 'Cons', region: CONSUMER_REGION }],
+    });
+    expect(err.message).toContain('other stacks may still import its outputs');
+    expect(err.message).not.toContain('Destroy the consumer first');
+  });
+
+  it('counts a record whose imports is not a list as unreadable', async () => {
+    const backend = {
+      listStacks: vi.fn(async () => [{ stackName: 'Cons', region: REGION }]),
+      getState: vi.fn(async () => ({
+        state: { ...producer(QUEUE), stackName: 'Cons', imports: { length: 0 } },
+        etag: 'e',
+      })),
+    } as unknown as S3StateBackend;
+    const refusal = await refuseDestroyOfImportedProducer('Prod', REGION, {
+      stateBackend: backend,
+      baseRegion: REGION,
+    }).catch((e: unknown) => e);
+    expect((refusal as StackHasActiveImportsError).unreadable).toEqual([
+      { stackName: 'Cons', region: REGION },
+    ]);
+  });
+
+  it('lists unreadable records in a fixed order', async () => {
+    const backend = {
+      listStacks: vi.fn(async () => [
+        { stackName: 'b', region: REGION },
+        { stackName: 'B', region: REGION },
+        { stackName: 'a', region: REGION },
+      ]),
+      getState: vi.fn(async () => {
+        throw new Error('read failed');
+      }),
+    } as unknown as S3StateBackend;
+    const refusal = await refuseDestroyOfImportedProducer('Prod', REGION, {
+      stateBackend: backend,
+      baseRegion: REGION,
+    }).catch((e: unknown) => e);
+    expect((refusal as StackHasActiveImportsError).unreadable.map((u) => u.stackName)).toEqual([
+      'B',
+      'a',
+      'b',
+    ]);
+  });
+
   it('names both the importer and the unreadable record when both are found', async () => {
     const err = new StackHasActiveImportsError(
       'Prod',
@@ -171,10 +219,19 @@ const SRC = join(import.meta.dirname, '../../../src');
 
 function callers(callee: string): Map<string, number> {
   const found = new Map<string, number>();
-  const call = new RegExp(`(?<!function |typeof )\\b${callee}\\(`, 'g');
   for (const file of readdirSync(SRC, { recursive: true, encoding: 'utf8' })) {
     if (!file.endsWith('.ts')) continue;
-    const hits = readFileSync(join(SRC, file), 'utf8').match(call)?.length ?? 0;
+    const text = readFileSync(join(SRC, file), 'utf8');
+    // An import or re-export may rename the function: count calls under every local name.
+    const names = [
+      callee,
+      ...[...text.matchAll(new RegExp(`\\b${callee}\\s+as\\s+(\\w+)`, 'g'))].map((m) => m[1]!),
+    ];
+    const hits = names.reduce(
+      (n, name) =>
+        n + (text.match(new RegExp(`(?<!function |typeof )\\b${name}\\s*\\(`, 'g'))?.length ?? 0),
+      0
+    );
     if (hits > 0) found.set(relative(SRC, join(SRC, file)).split('\\').join('/'), hits);
   }
   return found;

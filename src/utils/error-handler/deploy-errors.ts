@@ -257,11 +257,13 @@ export class StackHasActiveImportsError extends CdkdError {
         unreadableConsumersBlock(unreadable, 'its outputs') +
         `This matches CloudFormation's strong-reference semantics — exports are\n` +
         `protected as long as a consumer references them.\n\n` +
-        `To proceed:\n` +
-        `  1. Destroy the consumer first: ${pasteableCommand('cdkd destroy', [{ hole: 'consumer-stack' }]).command}\n` +
-        `  2. Or remove the Fn::ImportValue from the consumer's template\n` +
-        `     (e.g. inline the value, or refactor) and re-deploy the consumer,\n` +
-        `     then retry this destroy.\n\n` +
+        (lines.length > 0
+          ? `To proceed:\n` +
+            `  1. Destroy the consumer first: ${pasteableCommand('cdkd destroy', [{ hole: 'consumer-stack' }]).command}\n` +
+            `  2. Or remove the Fn::ImportValue from the consumer's template\n` +
+            `     (e.g. inline the value, or refactor) and re-deploy the consumer,\n` +
+            `     then retry this destroy.\n\n`
+          : '') +
         `Note: cdkd's Fn::GetStackOutput intrinsic is a weak alternative that\n` +
         `does NOT protect the producer — use it when you intentionally want\n` +
         `the producer to be deletable independently of consumers.`,
