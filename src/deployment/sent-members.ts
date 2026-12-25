@@ -49,14 +49,26 @@ export function withSentMembers(
   return out;
 }
 
-/** Whether AWS holds what was sent; what it adds beside does not count. */
-function holds(live: unknown, sent: unknown): boolean {
-  if (policyContentKey(live) === policyContentKey(sent)) return true;
+const KMS_KEY_ARN = /^arn:[^:]+:kms:[^:]*:[^:]*:key\/(.+)$/;
+
+/**
+ * Whether AWS may hold what was sent. What it adds beside, a member its read leaves out, another
+ * order, or the key ARN it shows for an alias proves nothing.
+ */
+function mayHold(live: unknown, sent: unknown): boolean {
+  if (live === undefined || policyContentKey(live) === policyContentKey(sent)) return true;
   if (Array.isArray(live) && Array.isArray(sent)) {
-    return live.length === sent.length && sent.every((entry, i) => holds(live[i], entry));
+    return (
+      live.length === sent.length &&
+      sent.every((entry) => (live as unknown[]).some((other) => mayHold(other, entry)))
+    );
+  }
+  if (typeof live === 'string' && typeof sent === 'string') {
+    const keyId = KMS_KEY_ARN.exec(live)?.[1];
+    return keyId !== undefined && (sent === keyId || /(^|:)alias\//.test(sent));
   }
   if (!isBag(live) || !isBag(sent)) return false;
-  return Object.keys(sent).every((key) => holds(live[key], sent[key]));
+  return Object.keys(sent).every((key) => mayHold(live[key], sent[key]));
 }
 
 const undefinedless = (values: readonly unknown[]): unknown[] =>
@@ -85,7 +97,7 @@ export function withoutForeignMembers(args: {
     wanted: unknown,
     path: string
   ): boolean => {
-    if (wanted !== undefined || tried.length === 0 || tried.some((sent) => holds(held, sent))) {
+    if (wanted !== undefined || tried.length === 0 || tried.some((sent) => mayHold(held, sent))) {
       return true;
     }
     (tried.some(isRedactedRecordedValue) ? unsure : foreign).push(path);

@@ -558,6 +558,34 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
     ['undoes a whole map AWS holds as sent', { D: 'mine' }, { D: 'mine', W: 1 }, undefined, { kept: true }],
     ["leaves another tool's whole map", { D: 'mine' }, { D: 'theirs' }, undefined, { foreign: ['P.D'] }],
     ['cannot tell where a secret was sent', { D: '***' }, { D: 'x' }, undefined, { unsure: ['P.D'] }],
+    [
+      'takes a key ARN for the alias that was sent',
+      { K: 'alias/mine' },
+      { K: 'arn:aws:kms:us-east-1:<ACCOUNT_ID>:key/k-1' },
+      undefined,
+      { kept: true },
+    ],
+    [
+      'takes a key ARN for the id that was sent',
+      { K: 'k-1' },
+      { K: 'arn:aws:kms:us-east-1:<ACCOUNT_ID>:key/k-1' },
+      undefined,
+      { kept: true },
+    ],
+    [
+      'knows another key id',
+      { K: 'k-2' },
+      { K: 'arn:aws:kms:us-east-1:<ACCOUNT_ID>:key/k-1' },
+      undefined,
+      { foreign: ['P.K'] },
+    ],
+    [
+      'ignores order and what the read leaves out',
+      { L: ['a', 'b'], M: { Seed: 1, Max: 2 } },
+      { L: ['b', 'a'], M: { Max: 2 } },
+      undefined,
+      { kept: true },
+    ],
     ['keeps what the template declares', { D: '***' }, { D: 'x' }, { D: 'y' }, { kept: true }],
   ])('%s', (_title, sent, held, declared, expected) => {
     const { live, foreign, unsure } = withoutForeignMembers({
