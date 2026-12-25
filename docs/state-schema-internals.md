@@ -341,10 +341,16 @@ added to `startedReaders` (names only, never a value). The mark is in memory
 until the failure-time journal write, which records it. The rotation itself
 writes `readerStarted: false` with `readersPresent`. The mark sits on the
 rotation op, so filtering or dropping the reader's own entry loses nothing.
-An UPDATE whose `previousState` holds `***` records `movedKeys`, the names of the
-masked properties it changed (empty when none). A rollback refuses those, because
-reading AWS back returns the new value. Without the field, the saved property
-fingerprints of the two records decide.
+An UPDATE, completed or failed, whose `previousState` holds `***` records
+`secretMoves`: per masked property it may have changed, `written` (the
+property's own text changed), `producer` (the text is the same and a resource it
+reads gave another value) or `unknown` (it was sent and nothing proves the value
+unchanged). The object is empty when none may have changed, and it holds names
+only. A rollback refuses those, because reading AWS back returns the new value.
+The one exception is a failed update with `producer`: AWS may never have taken
+it, so the rollback sends back what AWS holds and marks the property in
+`secretResends`. Without the field, the saved property fingerprints of the two
+records decide.
 The rollback keeps the new copy when the mark is set, or when either field is
 absent, malformed or contradicts `startedReaders` (an older binary's
 journal). All additive, no `journalVersion` bump: a bump makes an older binary
@@ -2153,6 +2159,37 @@ the condition's FALSE branch, as before
   scrub, orphan rewrite, `state refresh-observed`) may carry it, since none of
   them changes a definition or an input the fingerprint covers.
 
+### `secretResends` and the output marks (no version bump)
+
+`ResourceState.secretResends` names the properties held as `***` whose secret AWS
+may not hold: their update failed after AWS may have taken it, or a resource they
+read was sent another secret and they were not. Each entry holds a `move`
+(`moved`: the secret is proven another one; `unknown`: nothing proves it equal)
+and optionally `producers`, the resources that were sent. The next deploy sends
+such a property, or refuses the resource by name where the value cannot be read
+again. A create-only property is replaced only on `moved`; on `unknown` it is
+kept and warned of. A send removes the entry. A rollback that restores every
+resource in `producers` removes it too; without `producers` only a send does.
+
+`StackState.outputGenerations` belongs to a nested stack's own state: per output
+that reads a secret, a random mark, optionally followed by a hash of the output's
+template text. The save that records a resource the output reads, whose secret
+may have moved, replaces the mark (prefixed `unproven:` where the move is not
+proven). The nested stack's row in the parent keeps the marks it last took in
+`nestedOutputGenerations`. Where the two differ, the parent's readers of that
+output are treated like an entry in `secretResends`. This is what tells a parent
+that a run of the nested stack moved a secret the parent never took, also when
+the process was killed in between. An unchanged nested stack keeps its marks, so
+it does not run and nothing is saved.
+
+None of the three holds a value or a hash of one. They are written only for a
+stack that has a property, or a nested output, held as `***`; any other state is
+byte-identical. They are not part of `noEchoValueMacs`, so they do not make a
+state `version: 17`: a state written without the KMS key stays `version: 16`. No
+bump, because an older cdkd that ignores them reports such a reader as unchanged,
+which is what it did before the fields existed. A record without them means
+"unknown" and keeps the earlier rules.
+
 ### `noEchoValueMacs` (version 17, conditional)
 
 Per top-level property that reads a `NoEcho` parameter, per such parameter,
@@ -2241,14 +2278,9 @@ stack with no instance id.
   stamps today's member, bound to the input fingerprint the record holds or
   the plan re-baselines, and the key is compared from then on. With no KMS
   this run, or in a dry run, nothing is stamped, and the warning repeats on
-  every deploy. A failed update replaces the members of the keys it sent with
-  `cdkd:resend`, which counts as a move until the key is sent again, whether
-  KMS answers or not: AWS may hold either value. A deploy that sends a
-  producer and not its reader marks the reader's masked keys the same way, with
-  a `producers` list: a rollback that restores them all removes the mark, an
-  empty list means that only a send does, and a create-only key is warned of,
-  never replaced, on such a mark. A member that exists but
-  proves nothing (malformed, `cdkd:dropped`, under
+  every deploy. A failed update removes the members of the keys it sent and
+  marks those keys in [`secretResends`](#secretresends-and-the-output-marks-no-version-bump).
+  A member that exists but proves nothing (malformed, `cdkd:dropped`, under
   another key, bound to another input fingerprint, or no KMS this run) is
   never backfilled. It warns on every deploy until the key is sent again. A
   key whose other inputs are not all proven (kept as written, or unknown
@@ -2413,7 +2445,8 @@ CloudFormation does.
   differing MAC shows only that the value was cut elsewhere, or that a secret
   was rotated, which the versions in the parent's `referenceProvenance` tell.
   A create-only property is never replaced over a move that is not proven: the
-  plan warns and names `--replace-resource`. A record without the `v` hash
+  plan warns and names `--recreate-via-cc-api` and `--recreate-via-sdk-provider`.
+  A record without the `v` hash
   gets it on a deploy that changes nothing.
 
 Secrets stay in their template form and never reach the hash, decided by
@@ -2566,6 +2599,7 @@ interface StackState {
   imports?: StateImportEntry[]             // v4+: Fn::ImportValue refs (strong reference — blocks the producer's destroy)
   outputReads?: StateOutputReadEntry[]     // v8+: Fn::GetStackOutput refs (informational — weak reference, never destroy-blocking)
   exportNames?: string[]                   // v9+: which `outputs` keys are Export.Name aliases — the ONLY names Fn::ImportValue may bind to (undefined = pre-v9 record, every key importable until its next deploy; [] = exports nothing)
+  outputGenerations?: Record<string, string> // optional, no bump: nested stacks only, per output that reads a secret, a random mark replaced when that secret may have moved (issue #9160)
   skippedOutputs?: Record<string, string>  // informational, no version bump: Outputs keys the last deploy could not resolve and skipped → digest of their template inputs (issue #2740); absent = nothing skipped, or a record older than the field
   orphans?: StackOrphanRecord[]            // no version bump: resources a rollback retained under `Retain` and moved out of `resources`; on a legacy stack (no stackInstanceId) kept so a later deploy can re-adopt one instead of colliding with the name it holds, on an id stack only warned about (never re-adopted); absent = none
   conditionVerdicts?: Record<string, { verdict: boolean; fingerprint: string }> // no version bump: the deployed verdict of each condition `cdkd diff` reads that depends on a secret-fed parameter, with a fingerprint of its definitions and inputs (issue #4479); absent = no record
@@ -3017,6 +3051,8 @@ interface ResourceState {
   maskedPropertyReferenceFingerprints?: Record<string, string> // optional, no bump: per such property spelling (or assembling) a plain `ssm` reference, a hash of each with its public value, bound to the input fingerprint or else the text hash (issue #7050)
   maskedPropertySpelledFingerprints?: Record<string, string> // optional, no bump: per such property, one hash per input kept as written, of the reference text it stands for, bound to the input fingerprint (issue #9182)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string; macs?: Record<string, string> }>> // v17+, written only with a MAC: per property reading a NoEcho parameter, per parameter, a KMS HMAC of the value last sent (issue #6146); `cdkd:inputs` binds it to the input fingerprint it was sent with (no bump, issue #6209); `cdkd:passed` holds the MACs of passed-secret nested-child parameters a masked key reads (issue #7050; an entry holding only it still writes v17)
+  secretResends?: Record<string, { move: 'moved' | 'unknown'; producers?: string[] }> // optional, no bump: masked properties whose secret AWS may not hold (issue #9176)
+  nestedOutputGenerations?: Record<string, string> // optional, no bump: on a nested-stack row, the nested stack's `outputGenerations` when the row last took its outputs (issue #9160)
   secretNamedAttributes?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes holding a child resource's name taken from a secret; keys only, read only to mask log lines (issue #3869)
   nameGeneration?: number                      // v13+, id stacks only: the generation its generated name was derived at; absent = 0
   nameGenerationHigh?: number                  // v13+, id stacks only: the highest generation a replacement created, when above nameGeneration (a rollback restored this record); absent = none

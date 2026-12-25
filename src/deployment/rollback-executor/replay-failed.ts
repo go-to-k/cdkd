@@ -857,7 +857,8 @@ export async function replayFailedOperationsUnbound(
               prev.attributes
             ),
             prev,
-            noEcho.substituted
+            noEcho.substituted,
+            op.secretMoves
           );
           stateResources[op.logicalId] = await withUnprovenUnsettled(
             stateResources[op.logicalId]!,

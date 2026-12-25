@@ -82,8 +82,8 @@ resource gets, such as a cut that moves from a nested stack to its parent,
 cdkd sends nothing where the text of the references proves the value equal. A
 create-only property (one CloudFormation replaces the resource for) is never
 replaced over a change that cdkd cannot prove. The deploy warns instead and
-names the `--replace-resource` option that applies the value. This happens
-where a secret was rotated and moved in the same deploy, or where an older
+names the options that apply the value (`--recreate-via-cc-api` and
+`--recreate-via-sdk-provider`). This happens where a secret was rotated and moved in the same deploy, or where an older
 cdkd wrote the record.
 
 If a deploy fails after it sent a piece to a reader, its automatic rollback

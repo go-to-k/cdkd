@@ -1,7 +1,9 @@
 import type { DeployEngine } from '../../deploy-engine.js';
+import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
+import { hasMaskedReader, suppliesSentReader } from '../owed-readers.js';
 import { secretResendOf, withoutSecretResends } from '../../secret-resends.js';
-import { secretMoveReadBy } from '../sent-verdicts.js';
+import { secretMoveReadBy, worstMove, type SecretMove } from '../sent-verdicts.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { withSplitTextRecorded } from './settle-split-pieces.js';
 
@@ -64,4 +66,36 @@ export function noteUnmovedReads(
     (key) => secretMoveReadBy(engine, desired[key], conditions) === 'same'
   );
   if (unmoved.length > 0) noteProvenHeld(engine, record, logicalId, new Set(unmoved), []);
+}
+
+/** The failed update may have reached AWS with other properties than the record's. */
+function leftByFailedRun(engine: Pick<DeployEngine, 'replacementRun'>, logicalId: string): boolean {
+  return (engine.replacementRun.ccCreateSegments ?? []).some((segment) =>
+    (segment.failedOperations ?? []).some(
+      (op) => op.logicalId === logicalId && op.changeType === 'UPDATE'
+    )
+  );
+}
+
+/**
+ * AWS holds the secrets this deploy would send. Its readers may still hold what it held before, and
+ * a failed update may have left its other properties.
+ */
+export function mustSendHeld(
+  engine: Pick<DeployEngine, 'replacementRun'>,
+  logicalId: string,
+  held: {
+    moves: readonly SecretMove[];
+    byMac: boolean;
+    resources: Record<string, ResourceState>;
+    template: CloudFormationTemplate | undefined;
+    conditions: Record<string, boolean> | undefined;
+  }
+): boolean {
+  const { byMac, resources, template, conditions } = held;
+  if (leftByFailedRun(engine, logicalId)) return true;
+  if (worstMove(held.moves) === 'moved')
+    return hasMaskedReader(logicalId, resources, template, conditions);
+  // What AWS reports back is served without a send.
+  return byMac && suppliesSentReader(logicalId, engine.replacementRun.plan, template, conditions);
 }

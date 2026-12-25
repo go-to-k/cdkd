@@ -222,14 +222,20 @@ export function keptNoEchoMacSink(
 }
 
 export function noEchoUpdateContext(
-  engine: Pick<DeployEngine, 'noEchoRun'>,
+  engine: Pick<DeployEngine, 'noEchoRun' | 'secretsRun'>,
   logicalId: string,
   noEchoOnly: ReadonlySet<string>,
   sent: ReadonlySet<string>
 ): Pick<UpdateContext, 'noEchoOnlyChangedProperties' | 'keptNoEchoOnlyProperty'> {
   return {
     noEchoOnlyChangedProperties: noEchoOnly,
-    keptNoEchoOnlyProperty: keptNoEchoMacSink(engine, logicalId, noEchoOnly, sent),
+    keptNoEchoOnlyProperty: keptNoEchoMacSink(
+      engine,
+      logicalId,
+      noEchoOnly,
+      // A whole-resource write sends each secret, whatever the update changes.
+      new Set([...sent, ...(engine.secretsRun.sentVerdicts.get(logicalId)?.keys.keys() ?? [])])
+    ),
   };
 }
 

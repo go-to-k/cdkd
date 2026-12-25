@@ -1,3 +1,5 @@
+import type { SecretResend } from '../../types/state/resource-state.js';
+import { withSecretResends } from '../secret-resends.js';
 import { movedKeysOf, type JournaledSecretMove } from './secret-moves.js';
 import { holdsMaskLeaf, isMaskRun } from '../secret-redaction/recorded-secrecy.js';
 import { underDeclaredKeys } from '../../provisioning/readback-key-aliases.js';
@@ -480,10 +482,18 @@ function declaredNoEchoAttributeNames(record: ResourceState): string[] {
  * what AWS holds.
  */
 export function maskRestoredNoEchoRecord(
-  record: ResourceState,
+  restored: ResourceState,
   baseline: ResourceState,
-  substituted: readonly SubstitutedLeaf[] = []
+  substituted: readonly SubstitutedLeaf[] = [],
+  /** Of a failed update: AWS may have applied it, so the next deploy sends what it held here. */
+  failedMoves: Readonly<Record<string, JournaledSecretMove>> = {}
 ): ResourceState {
+  const record = withSecretResends(
+    restored,
+    [...new Set(substituted.map(({ coordinate }) => String(coordinate[0])))]
+      .filter((key) => Object.hasOwn(failedMoves, key))
+      .map((key): [string, SecretResend] => [key, { move: 'unknown' }])
+  );
   const marked = noEchoLeavesOf(baseline) ?? [];
   const names = declaredNoEchoAttributeNames(baseline);
   if (marked.length === 0 && names.length === 0 && substituted.length === 0) return record;

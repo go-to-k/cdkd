@@ -22,6 +22,7 @@ interface StackState {
   outputReads?: StateOutputReadEntry[]; // v8+: Fn::GetStackOutput refs; see below
   exportNames?: string[]; // v9+: see below
   skippedOutputs?: Record<string, string>; // no bump
+  outputGenerations?: Record<string, string>; // no bump: nested stack: per secret output, a random mark (#9160)
   orphans?: StackOrphanRecord[]; // no bump: rollback-orphaned Retain records, verbatim; re-adopted on legacy stacks only
   supersededResources?: SupersededResourceRecord[]; // no bump: a replaced old copy to delete (scrubbed like orphans); retried at cleanup, deleted by destroy, dropped for good once a record holds it (#5111; `dropHeldSuperseded` before a record goes or moves, #8842); `heldForConsumers`: kept while an importer names it (#7017); `heldForCredentialReaders` (v19): a rotated key a started reader may hold, never deleted by a deploy, dropped unsent once IAM reports it gone (`credential-held-superseded.ts`, #8841); diff / `--require-approval` count each other entry as an `oldCopy` destructive change (#7235) unless an outside importer names it (#8666)
   conditionVerdicts?: Record<string, { verdict: boolean; fingerprint: string }>; // no bump: see below
@@ -80,6 +81,8 @@ interface ResourceState {
   maskedPropertyInputFingerprints?: Record<string, string>; // no bump: non-secret inputs resolved, bound to that hash (#4543)
   maskedPropertySpelledFingerprints?: Record<string, string>; // no bump: reference TEXT of inputs kept as written, never a value, bound to the input hash (#9182)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string }>>; // v17+: key -> param -> KMS HMAC; `cdkd:inputs` (no bump, #6209)
+  secretResends?: Record<string, { move: 'moved' | 'unknown'; producers?: string[] }>; // no bump: masked keys whose secret AWS may not hold; a send clears them (#9176)
+  nestedOutputGenerations?: Record<string, string>; // no bump: nested row's copy of the child's `outputGenerations` (random marks, no value) (#9160)
   nameGeneration?: number; // v13+: absent = 0
   nameGenerationHigh?: number; // v13+: set by a rollback
   unsettledProperties?: string[]; // v14+: names a failed update had started changing (#5380)

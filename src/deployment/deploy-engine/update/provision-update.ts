@@ -1,5 +1,4 @@
-import { type DeployEngine } from '../../deploy-engine.js';
-import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
+import type { DeployEngine, ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
@@ -23,11 +22,7 @@ import { recordedProtectionEvidence } from '../../../provisioning/recorded-prote
 import { convertScalars } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import {
-  type PropertyChange,
-  type ResourceChange,
-  type ResourceState,
-} from '../../../types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { awaitPendingLambdaFunctionsReferencedBy } from '../../../provisioning/lambda-pending-functions.js';
 import {
@@ -54,7 +49,7 @@ import {
 } from '../sent-verdicts.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
 import { readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
-import { hasMaskedReader, suppliesSentReader } from '../owed-readers.js';
+import { suppliesSentReader } from '../owed-readers.js';
 import { secretResendOf } from '../../secret-resends.js';
 import { readsProducerReplacedThisRun } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
@@ -78,7 +73,12 @@ import {
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts, withStaleHeldValues } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
-import { noteProvenHeld, noteUnmovedReads, recordUnsentUpdate } from './record-unsent.js';
+import {
+  mustSendHeld,
+  noteProvenHeld,
+  noteUnmovedReads,
+  recordUnsentUpdate,
+} from './record-unsent.js';
 import { updatePolicyReplacementRefusal } from '../update-policy.js';
 import {
   generatedNameInScope,
@@ -752,20 +752,19 @@ export async function provisionUpdate(
   });
   noteSentVerdict(engine, logicalId, secretMoves, true);
   for (const key of parameterHeldKeys) engine.noEchoRun.noEchoMacKept.get(logicalId)?.delete(key);
-  // AWS holds what this deploy would send. Its readers may still hold what it held before.
-  const heldMove = mayTakeNoChangeSkip
-    ? worstMove([...confirmedPaths].map((key) => secretMoves.get(key) ?? 'same'))
-    : 'same';
-  const sentForReaders =
-    heldMove === 'moved'
-      ? hasMaskedReader(logicalId, stateResources, template, conditions)
-      : // What AWS reports back is served without a send.
-        macConfirmedPaths.size > 0 &&
-        suppliesSentReader(logicalId, engine.replacementRun.plan, template, conditions);
+  const sentThoughHeld =
+    mayTakeNoChangeSkip &&
+    mustSendHeld(engine, logicalId, {
+      moves: [...confirmedPaths].map((key) => secretMoves.get(key) ?? 'same'),
+      byMac: macConfirmedPaths.size > 0,
+      resources: stateResources,
+      template,
+      conditions,
+    });
   if (
     confirmedPaths.size > 0 &&
     mayTakeNoChangeSkip &&
-    !sentForReaders &&
+    !sentThoughHeld &&
     Object.keys(resolvedProps).every(
       (key) =>
         confirmedPaths.has(key) ||
