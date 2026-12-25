@@ -31,6 +31,7 @@ import {
   ssmResolvedValueType,
 } from '../utils/parameter-types.js';
 import { containsMacro, enumerateMacros } from './macro-detector.js';
+import { declaresNoEcho } from '../deployment/noecho-declared.js';
 import {
   newSentinelToken,
   numberSentinel,
@@ -444,8 +445,12 @@ function buildParameterValues(
       sentinels.push({ sentinel, ref: key, ...(jsonUnsafe && { jsonUnsafe: true }) });
     }
     const value = sentinel ?? stringifyParamDefault(defDefault, defType, key, logger);
-    const noEcho = defObj['NoEcho'] === true || defObj['NoEcho'] === 'true';
-    if (sentinel === undefined && noEcho && defDefault !== undefined && defDefault !== null) {
+    if (
+      sentinel === undefined &&
+      declaresNoEcho(defObj) &&
+      defDefault !== undefined &&
+      defDefault !== null
+    ) {
       literalNoEcho.push({ key, value });
     }
     parameters.push({ ParameterKey: key, ParameterValue: value });
@@ -467,7 +472,7 @@ function sentinelFor(
   index: number
 ): string | undefined {
   const hasDefault = def['Default'] !== undefined && def['Default'] !== null;
-  const noEcho = def['NoEcho'] === true || def['NoEcho'] === 'true';
+  const noEcho = declaresNoEcho(def);
   if (hasDefault && !noEcho && !passed) return undefined;
   if (def['AllowedValues'] !== undefined) return undefined;
   if (type === 'String') {
