@@ -1,6 +1,15 @@
 import type { CloudFrontDistributionProvider } from '../cloudfront-distribution-provider.js';
-import { TOP_LEVEL_CFN_TO_SDK, REMOVAL_RESET_DEFAULTS } from './shared.js';
+import {
+  isStagingConfig,
+  REMOVAL_OMITTED_MEMBERS,
+  REMOVAL_RESET_DEFAULTS,
+  TOP_LEVEL_CFN_TO_SDK,
+} from './shared.js';
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+
+/** They name origins, which come from the template, so an earlier value can name a missing one. */
+const NAMES_ORIGINS: ReadonlySet<string> = new Set(['CacheBehaviors', 'OriginGroups']);
 
 export function mergeUpdateConfig(
   this: CloudFrontDistributionProvider,
@@ -17,17 +26,35 @@ export function mergeUpdateConfig(
   const merged: Record<string, unknown> = { ...currentConfig };
 
   const liveShape = tenantOnlyLiveShape(currentConfig);
+  const cfnNameOf = (sdkKey: string): string =>
+    Object.entries(TOP_LEVEL_CFN_TO_SDK).find(([, sdk]) => sdk === sdkKey)?.[0] ?? sdkKey;
+  const observedConfig =
+    replayingState === true ? restoredObserved?.['DistributionConfig'] : undefined;
 
   for (const key of Object.keys(previousSdk)) {
     // Use `Object.hasOwn`, not `in`, in both tests: `in` matches inherited keys such as
     // `constructor`.
     if (Object.hasOwn(templateSdk, key) || key === 'CallerReference') continue;
     if (!mayFill(liveShape?.topLevel, key)) continue;
-    if (Object.hasOwn(REMOVAL_RESET_DEFAULTS, key)) {
+    const cfnKey = cfnNameOf(key);
+    const restorable =
+      (Object.hasOwn(REMOVAL_RESET_DEFAULTS, key) || REMOVAL_OMITTED_MEMBERS.has(key)) &&
+      !NAMES_ORIGINS.has(key);
+    // A rollback puts back a value set outside the template before the undone deploy.
+    if (restorable && isRecord(observedConfig) && observedConfig[cfnKey] != null) {
+      const observed = observedConfig[cfnKey];
+      if (isRedactedRecordedValue(observed)) {
+        this.logger.warn(
+          safeMsg`CloudFront Distribution ${logicalId}: the rollback cannot restore '${cfnKey}', because cdkd recorded its earlier value masked; the value the failed deploy applied stays. Set it in the template to control it.`
+        );
+      } else {
+        Object.assign(merged, this.convertToSdkFormat({ [cfnKey]: structuredClone(observed) }));
+      }
+    } else if (Object.hasOwn(REMOVAL_RESET_DEFAULTS, key)) {
       merged[key] = structuredClone(REMOVAL_RESET_DEFAULTS[key]);
+    } else if (REMOVAL_OMITTED_MEMBERS.has(key)) {
+      delete merged[key];
     } else {
-      const cfnKey =
-        Object.entries(TOP_LEVEL_CFN_TO_SDK).find(([, sdkKey]) => sdkKey === key)?.[0] ?? key;
       this.logger.warn(
         `CloudFront Distribution ${logicalId}: '${cfnKey}' was removed from the template but has ` +
           `no known CloudFormation default; keeping the live value. Set the property explicitly ` +
@@ -38,6 +65,11 @@ export function mergeUpdateConfig(
 
   Object.assign(merged, templateSdk);
   merged['CallerReference'] = currentConfig['CallerReference'];
+  if (isStagingConfig(currentConfig)) {
+    const live = currentConfig['ContinuousDeploymentPolicyId'];
+    if (live === undefined) delete merged['ContinuousDeploymentPolicyId'];
+    else merged['ContinuousDeploymentPolicyId'] = live;
+  }
   const restoredProtocols =
     replayingState === true ? snapshotOriginSslProtocols(restoredObserved) : () => undefined;
   fillOriginSslProtocols(merged, currentConfig, previousSdk, restoredProtocols, (originId) =>

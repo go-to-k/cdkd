@@ -1059,6 +1059,11 @@
       "scenarios": []
     },
     {
+      "name": "cloudfront-continuous-deployment",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cloudfront-function-url",
       "annotated": true,
       "scenarios": [
@@ -5531,6 +5536,7 @@
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
     "cfn-managed-dependency",
+    "cloudfront-continuous-deployment",
     "cloudtrail-trail",
     "cloudwatch-metric-stream-default-name",
     "codebuild-drift-readback",
