@@ -259,6 +259,9 @@ describe('movedSecretTest', () => {
       const items = { L: [{ Id: 'a', S: '***' }, { Id: 'n', S: '***' }] };
       expect(saved(own, live, items, []).bag).toEqual({ L: [items.L[0], live.L[1]] });
       expect(saved(own, live, items, [['L', 1, 'S']]).bag).toEqual(items);
+      // The template declares the secret item at that index.
+      const more = { L: [{ Id: 'b', S: 'b' }, ...own.L] };
+      expect(saved(more, live, items, [['L', 1, 'S']]).bag).toEqual(items);
     });
 
     it('names a property only where a changed list has several candidates', () => {
