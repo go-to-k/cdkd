@@ -323,11 +323,19 @@ export async function resolveGetStackOutput(
           `OutputName=${loggedOutputName} ` +
           `(from CloudFormation stack outputs; weak reference — producer is not cdkd-managed)`
       );
-      // Recorded by stack NAME so the producer is protected once it moves to cdkd; not re-resolved.
+      // Recorded under the record name the producer takes once migrated to cdkd (#9170); not
+      // re-resolved.
+      const recordName = context.recordedOutputReads
+        ? await resolver.cfnFallbackCache.recordNameOfReadStack(
+            stackName,
+            region,
+            `Fn::GetStackOutput ${loggedStackName}`
+          )
+        : undefined;
       recordOutputRead(
         resolver,
         context,
-        cfnStackNameOfStackId(stackName) ?? stackName,
+        recordName ?? cfnStackNameOfStackId(stackName) ?? stackName,
         region,
         outputName
       );

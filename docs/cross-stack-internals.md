@@ -976,11 +976,17 @@ The design points behind it:
   recorded.** cdkd cannot stop CloudFormation deleting the producer, but the
   read is written to `state.imports` (`Fn::ImportValue`) or
   `state.outputReads` (`Fn::GetStackOutput`) like a cdkd-sourced one. The
-  entry names the CloudFormation stack: the stack name in the export's
-  `ExportingStackId`, or the `StackName` the template passed (its stack name
-  when it is an ARN), in the region of
-  the lookup. An export whose `ExportingStackId` is missing or is not a stack
-  ARN records nothing. Once that stack moves to cdkd under the same name, the
+  entry names the cdkd record the CloudFormation stack takes when
+  `cdkd import --migrate-from-cloudformation` migrates it: its own stack name
+  at the root (from the export's `ExportingStackId`, or the `StackName` the
+  template passed), or `<root>~<logicalId>` for a nested stack, in the region
+  of the lookup. `cfn-record-name.ts` derives it: a `DescribeStacks` of the
+  stack (for `Fn::ImportValue` an extra call per exporting stack, cached per
+  resolver; `Fn::GetStackOutput` reuses its outputs read) and, only when it has
+  a `ParentId`, a `DescribeStackResources` of each parent. A failed walk warns
+  and records the stack's own name. An export whose `ExportingStackId` is
+  missing or is not a stack ARN records nothing. Once that stack moves to
+  cdkd under the same name, the
   destroy-time scan below finds an `Fn::ImportValue` consumer
   (`state.outputReads` stays informational: it never blocks a destroy). No
   state schema change is involved.
