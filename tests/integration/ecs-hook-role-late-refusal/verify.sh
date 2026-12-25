@@ -67,9 +67,18 @@ fail() {
   exit 1
 }
 count() { grep -cF -- "$1" "${LOG}" || true; }
-service_status() {
-  aws ecs describe-services --cluster "${CLUSTER}" --services "${SERVICE}" --region "${REGION}" \
-    --query 'services[0].status' --output text 2>/dev/null || echo None
+# Sets SERVICE_STATUS: what ECS shows, or None once the service or its cluster is gone.
+read_service_status() {
+  local out
+  if out=$(aws ecs describe-services --cluster "${CLUSTER}" --services "${SERVICE}" --region "${REGION}" \
+    --query 'services[0].status' --output text 2>&1); then
+    SERVICE_STATUS="${out}"
+  elif grep -q ClusterNotFoundException <<<"${out}"; then
+    SERVICE_STATUS=None
+  else
+    echo "FAIL: could not read the service: ${out}" >&2
+    exit 1
+  fi
 }
 
 cleanup
@@ -83,7 +92,8 @@ made=$(count "${DELETED}")
 [ "${made}" -ge 2 ] && [ "${made}" -le 4 ] || fail "the service was created and deleted ${made} times, expected 2 to 4"
 [ "$(count "${AGAIN}")" = "$((made - 1))" ] || fail "expected $((made - 1)) announced retries"
 grep -qE 'The IAM role that ECS did not assume: [A-Za-z0-9_+=,.@-]*HookRole' "${LOG}" || fail "the error does not name the role"
-case "$(service_status)" in
+read_service_status
+case "${SERVICE_STATUS}" in
   None | INACTIVE | DRAINING) ;;
   *) fail "a service is left after the failed deploy" ;;
 esac
@@ -98,11 +108,13 @@ echo "    OK: one create"
 echo "==> A new role that works"
 deploy good || fail "the deploy failed"
 echo "    creates repeated because the role was not ready: $(count "${AGAIN}")"
-[ "$(service_status)" = ACTIVE ] || fail "the service is not ACTIVE"
+read_service_status
+[ "${SERVICE_STATUS}" = ACTIVE ] || fail "the service is not ACTIVE"
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
-case "$(service_status)" in
+read_service_status
+case "${SERVICE_STATUS}" in
   None | INACTIVE) ;;
   *) echo "FAIL: the service is still there after destroy" >&2; exit 1 ;;
 esac
