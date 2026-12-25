@@ -5,17 +5,19 @@ import { isMaskLeaf } from './recorded-secrecy.js';
 import {
   MARK,
   hasSameShape,
-  hasOnlyPlacesOf,
   parsedJson,
-  placed,
-  placesOfMarked,
   render,
   spansOfRecorded,
+  type MarkedDefinition,
+} from './rendered-definition/marked-text.js';
+import {
+  hasOnlyPlacesOf,
+  placed,
+  placesOfMarked,
   strayTextTest,
   valueAt,
-  type MarkedDefinition,
   type Placing,
-} from './rendered-definition.js';
+} from './rendered-definition/places.js';
 
 /**
  * A service that takes a document as text may read it back parsed or spelled anew, so the
@@ -110,8 +112,7 @@ export function placedDocument(
     const leaf = valueAt(held, path);
     return isMaskLeaf(leaf) || (typeof leaf === 'string' && harmless.includes(leaf));
   });
-  const holdsMarkedKey = places.some(({ path }) => String(path.at(-1)).includes(MARK));
-  if (isClean && !holdsMarkedKey) return held;
+  if (isClean) return held;
   const isWithin = sent !== undefined && hasSameShape(marked.parsed, parsedDocument(sent));
   if (sent !== undefined && !isWithin) return SECRET_MASK;
   const placing: Placing = {

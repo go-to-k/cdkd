@@ -46,9 +46,10 @@ import { derivedSecretLeavesOf } from '../../../deployment/secret-redaction/deri
 import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
 import {
   documentKeysOf,
-  maskReadbackDocuments,
+  withDocumentsMasked,
   secretReferenceTest,
 } from '../../../deployment/secret-redaction/off-template-echo.js';
+import { maskRenderedDefinition } from '../../../deployment/secret-redaction/rendered-definition.js';
 import type { SecretPathSet } from './secret-resolution.js';
 
 export { recordedLiteralsAt, restoreRecordedLiterals };
@@ -489,10 +490,15 @@ function withDeclaredForUnread(record: ResourceState): Record<string, unknown> {
  */
 export function driftBaselineOf(record: ResourceState): Record<string, unknown> {
   if (record.observedProperties === undefined) return record.properties ?? {};
-  const { bag: observed } = maskReadbackDocuments(
-    withDeclaredForUnread(record),
-    record.properties ?? {},
-    { isSecretReference: secretReferenceTest(), proof: record.provenDefinitionHash }
+  const properties = record.properties ?? {};
+  const evidence = {
+    isSecretReference: secretReferenceTest(),
+    proof: record.provenDefinitionHash,
+  };
+  const { bag: observed } = maskRenderedDefinition(
+    withDocumentsMasked(withDeclaredForUnread(record), properties, evidence),
+    properties,
+    evidence
   );
   if (record.resourceType !== 'AWS::ApiGateway::Method') return observed;
   const marked = noEchoLeavesOf(record);

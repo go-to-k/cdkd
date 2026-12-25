@@ -832,6 +832,7 @@ describe('a secret in a definition the service reads back rendered', () => {
       const read = await (h.provider as ResourceProvider).readCurrentState!('d', 'R', shape.route.type);
       record.observedProperties = structuredClone(read) as Bag;
       delete record.observedMaskedLeaves;
+      expect((await verdictOf(h, shape.route, state)).isDrifted).toBe(false);
       expect(await leaksOfDrift(h, shape, kind, state)).toEqual([]);
       await h.deploy(shape.declare(kind.value), { extra: EXTRA, other: 'two' });
       expect(shows(h.states.get(STACK), kind.secret)).toBe(false);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { secretReferenceTest } from '../../../src/deployment/secret-redaction/off-template-echo.js';
-import { maskReadbackDocuments } from '../../../src/deployment/secret-redaction/off-template-echo.js';
+import { secretReferenceTest, withDefinitionsMasked } from '../../../src/deployment/secret-redaction/off-template-echo.js';
+import { withDocumentsMasked } from '../../../src/deployment/secret-redaction/off-template-echo/readback-documents.js';
 import { placedDocument } from '../../../src/deployment/secret-redaction/reshaped-document.js';
 
 const isSecretReference = secretReferenceTest();
@@ -44,6 +44,18 @@ describe('a document read back in another form', () => {
     expect(place(`{"${REF}":1}`, { q7Z: 1 }, '{"q7Z":1}')).toBe('***');
   });
 
+  it('hides a document that may hold the secret at another place', () => {
+    const json = `{"plain":"p","a":"x-${REF}"}`;
+    // The value itself names a member the text already has.
+    expect(place(json, { plain: 't', a: 'x-q' }, '{"plain":"p","a":"x-q","plain":"t"}')).toBe(
+      '***'
+    );
+    expect(place(json, { plain: 'p', b: 'x-q7Z' }, '{"plain":"p","a":"x-q7Z"}')).toBe('***');
+    expect(place(json, { plain: 'x-q7Z', a: 'other' })).toBe('***');
+    // No document without the value.
+    expect(place(`{"a":1${REF}`, { a: 1, b: 2 }, '{"a":1,"b":2}')).toBe('***');
+  });
+
   it('hides a text spelled anew only while it does not show each reference', () => {
     const json = `{"a":"${REF}","b":"${REF}"}`;
     expect(place(json, `{ "a": "${REF}", "b": "${REF}" }`)).toBe(
@@ -57,13 +69,22 @@ describe('a document read back in another form', () => {
     const properties = { Docs: [{ Name: 'n', Doc: `{"a":"x-${REF}"}` }] };
     const sent = { Docs: [{ Name: 'n', Doc: '{"a":"x-q","b":"t"}' }] };
     const bag = { Docs: [{ Name: 'n', Doc: { a: 'x-q', b: 't' } }] };
-    expect(maskReadbackDocuments(bag, properties, { isSecretReference, sent })).toMatchObject({
-      bag: { Docs: [{ Name: 'n', Doc: '***' }] },
-      hidden: [['Docs', 0, 'Doc']],
+    const hidden: unknown[] = [];
+    const masked = (own?: Record<string, unknown>): unknown =>
+      withDocumentsMasked(bag, properties, { isSecretReference, sent: own }, (path) =>
+        hidden.push(path)
+      );
+    expect(masked(sent)).toEqual({ Docs: [{ Name: 'n', Doc: '***' }] });
+    expect(hidden).toEqual([['Docs', 0, 'Doc']]);
+    expect(masked()).toEqual({ Docs: '***' });
+    expect(hidden).toHaveLength(1);
+  });
+
+  it('cleans each record a save of drift writes back', () => {
+    const properties = { Doc: `{"a":"x-${REF}"}` };
+    const saved = withDefinitionsMasked({
+      R: { properties, observedProperties: { Doc: { a: 'x-q7Z' } } },
     });
-    expect(maskReadbackDocuments(bag, properties, { isSecretReference })).toMatchObject({
-      bag: { Docs: '***' },
-      hidden: [],
-    });
+    expect(saved['R']!.observedProperties).toEqual({ Doc: { a: `x-${REF}` } });
   });
 });

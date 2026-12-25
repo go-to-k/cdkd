@@ -32,6 +32,7 @@ import {
   maskReadbackAtCoordinates,
   redactForState,
 } from '../../../src/deployment/secret-redaction.js';
+import { withDocumentsMasked } from '../../../src/deployment/secret-redaction/off-template-echo/readback-documents.js';
 import { placedLeaf } from '../../../src/deployment/secret-redaction/rendered-definition.js';
 import { redactAtProvenance } from '../../../src/deployment/secret-redaction/context.js';
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
@@ -715,6 +716,17 @@ export async function f(rec: any, provider: any, ok: boolean) {
           `x-${PLAIN}-y`,
           [{ text: EXPR, placeholder: undefined, inString: true }],
           [PLAIN]
+        ),
+      withDocumentsMasked: () =>
+        withDocumentsMasked(
+          { Doc: { a: `x-${PLAIN}`, b: 1 } },
+          { Doc: `{"a":"x-${EXPR}","b":1}` },
+          {
+            isSecretReference: () => true,
+            sent: { Doc: `{"a":"x-${PLAIN}","b":1}` },
+            secretTexts: [PLAIN],
+          },
+          () => undefined
         ),
       // The record holds the reference: the stored plaintext is put back on it.
       storedReferenceLeavesPutBack: () => storedReferenceLeavesPutBack({ Auth: PLAIN }, { Auth: EXPR }),
