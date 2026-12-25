@@ -472,7 +472,9 @@ describe('runDestroyForStack: proven failed-CREATE orphans in the journal (go-to
       { stackName: 'TestStack', region: REGION },
       { stackName: 'B', region: REGION },
     ]);
+    // A producer that may publish exports refuses on the unreadable record first (#9243).
     const state = makeState({ R: res() });
+    state.exportNames = [];
     mockGetState.mockImplementation(async (name: string) => {
       if (name === 'B') throw new Error('AccessDenied');
       return name === 'TestStack' ? { state, etag: 'e' } : null;

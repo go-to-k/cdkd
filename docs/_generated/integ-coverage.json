@@ -1370,6 +1370,7 @@
         "list-parameters",
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
+        "nested-retained-child",
         "nested-stack",
         "nested-stack-3level",
         "nested-stack-deep",
@@ -1427,6 +1428,9 @@
           "literal"
         ],
         "local-invoke-nested-stack-from-state": [
+          "literal"
+        ],
+        "nested-retained-child": [
           "literal"
         ],
         "nested-stack": [
@@ -14446,6 +14450,7 @@
         "nested-child-first-deploy-failure",
         "nested-cleanup-at-root",
         "nested-required-preflight",
+        "nested-retained-child",
         "nested-stack-rollback",
         "noecho-named-producer",
         "noecho-parameter-masking",
@@ -14873,6 +14878,9 @@
           "l2"
         ],
         "nested-required-preflight": [
+          "l1"
+        ],
+        "nested-retained-child": [
           "l1"
         ],
         "nested-stack-rollback": [
