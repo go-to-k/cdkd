@@ -183,6 +183,7 @@ verify, clean up.
    wait "$WPID"   # at most 5s more
    grep -c WATCHDOG_FIRED "$LOG" || echo "watchdog did not fire"
    echo "verify.sh rc=$RC duration_s=$(( $(date +%s) - S ))"   # the verdict steps 6-11 read
+   exit "$RC"   # else a background FAIL reads as exit 0 (a SET: read each file's rc line)
    ```
 
    The `grep` and `rc` lines are load-bearing: a grep of 1 is a FIRE whatever

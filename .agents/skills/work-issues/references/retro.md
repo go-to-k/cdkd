@@ -50,19 +50,19 @@ its closed count says so, and names which filed items §5-f's bar admitted.
 
 Collect, each with its instance: user corrections (two on one theme is a defect
 in this text); text WRONG as written; steps you had to invent; right
-instruction, wrong place. Which shape RECURRED is a COUNT. No evidence, no edit.
+instruction, wrong place. No evidence, no edit.
 
 ### 10-b. Where the fix belongs — pick ONE
 
-- **A row in `docs/tooling-backlog.md`** — the DEFAULT for tooling (hook, rule,
-  skill, CI fence, integ harness), and where an already-stated rule violated
-  anyway goes on its FIRST occurrence.
-- **A hook, or a `tests/unit/**` test for a committed file** — only on the
-  SECOND occurrence, only when mechanically detectable, BLOCKING only under
+- **The text or command that misled** — the DEFAULT, on the first occurrence:
+  the stage file where the lesson fires (never SKILL.md unless the stage list
+  changed), another skill, `AGENTS.md` or `.claude/rules/**`.
+- **A row in `docs/tooling-backlog.md`** — a tooling failure not fixed now, and
+  an already-clear rule violated anyway (more prose does not help).
+- **A hook, or a `tests/unit/**` test for a committed file** — only when no
+  edit can fix it and it is mechanically detectable, BLOCKING only under
   `.claude/rules/hooks.md`'s third-party-harm rule.
-- Otherwise the stage file where the lesson fires (never SKILL.md unless the
-  stage list changed), `AGENTS.md` / `.claude/rules/**`, or Memory.
-
+- Memory, for what only this maintainer's sessions need.
 
 ### 10-c. How to edit: amend, do not append
 
@@ -71,7 +71,7 @@ instruction, wrong place. Which shape RECURRED is a COUNT. No evidence, no edit.
   line, paid for by cutting a stale one.
 - A lesson is NOT mirrored into `../cdk-local` or `../cdk-real-drift`. Each repo
   keeps its own skill text; a sibling learns a lesson when it hits the failure
-  itself (Tooling Policy, second occurrence).
+  itself.
 
 ### 10-d. Ship it like any other change
 
