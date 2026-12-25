@@ -521,6 +521,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9031: the producer's desired output, not a record: a hit beside a masked stored value reads as unchanged and prints nothing",
   },
+  "src/analyzer/run-ssm-writes.ts#previewedWrite#mentionsDynamicReference(String(value))": {
+    count: 1,
+    why: "go-to-k/cdkd#9284: the value the writer's template gives an SSM parameter, not a record: a hit previews it as unknown, which prints nothing of it",
+  },
+  "src/analyzer/run-ssm-writes.ts#previewedWrite#mentionsMask(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9284: the value the writer's template gives an SSM parameter, not a record: a hit previews it as unknown, which prints nothing of it",
+  },
   "src/cli/commands/diff-recursive/child-parameters.ts#changedChildParameters#holdsMaskLeaf(after[name])": {
     count: 1,
     why: "go-to-k/cdkd#9031: the parent diff's masked new side, not a record: a hit only counts the parameter as changed, and only its name leaves",
