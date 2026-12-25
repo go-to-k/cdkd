@@ -527,13 +527,18 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       R: [{ Region: 'r', I: [{ IndexName: 'b', On: true }] }],
     };
     const read = (S: unknown, Max: number, On: boolean) => {
-      const foreign: string[] = [];
       const live = {
         S: { View: 'NEW', Policy: S },
         I: [{ IndexName: 'a', C: { Max, W: -1 } }, { IndexName: 'theirs' }],
         R: [{ Region: 'r', I: [{ IndexName: 'b', On }] }],
       };
-      const left = withoutForeignMembers(live, recorded, [newest, older], ['S', 'I', 'R'], foreign);
+      const { live: left, foreign } = withoutForeignMembers({
+        live,
+        recorded,
+        desired: recorded,
+        sent: [newest, older],
+        names: ['S', 'I', 'R'],
+      });
       return { same: JSON.stringify(left) === JSON.stringify(live), left, foreign };
     };
     const root = policy(`arn:aws:iam::${account}:root`);
@@ -547,6 +552,45 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       },
       foreign: ['S.Policy', 'I[IndexName=a].C', 'R[Region=r].I[IndexName=b]'],
     });
+  });
+
+  it.each<[string, unknown, unknown, unknown, object]>([
+    ['undoes a whole map AWS holds as sent', { D: 'mine' }, { D: 'mine', W: 1 }, undefined, { kept: true }],
+    ["leaves another tool's whole map", { D: 'mine' }, { D: 'theirs' }, undefined, { foreign: ['P.D'] }],
+    ['cannot tell where a secret was sent', { D: '***' }, { D: 'x' }, undefined, { unsure: ['P.D'] }],
+    ['keeps what the template declares', { D: '***' }, { D: 'x' }, { D: 'y' }, { kept: true }],
+  ])('%s', (_title, sent, held, declared, expected) => {
+    const { live, foreign, unsure } = withoutForeignMembers({
+      live: { P: held },
+      recorded: {},
+      desired: declared === undefined ? {} : { P: declared },
+      sent: [{ P: sent }],
+      names: ['P'],
+    });
+    expect({ kept: live['P'] !== undefined, foreign, unsure }).toEqual({
+      kept: false,
+      foreign: [],
+      unsure: [],
+      ...expected,
+    });
+  });
+
+  it('refuses to go on where a secret hides whose value AWS holds', async () => {
+    const converge = settleUnsettledPrevious({
+      provider: {
+        unsettledReadHidesUndeclared: true,
+        readUnsettled: async () => ({ A: { B: 'x' } }),
+      } as never,
+      logicalId: 'R',
+      physicalId: 'r',
+      resourceType: 'T',
+      recordedProperties: { A: {} },
+      names: new Set(['A']),
+      previous: { A: {} },
+      desired: { A: {} },
+      sent: [{ A: { B: '***' } }],
+    });
+    await expect(converge).rejects.toThrow(/left A\.B unsettled, and what it sent there holds a secret/);
   });
 
   it('tells only a provider whose reads hide them, and names what it leaves', async () => {

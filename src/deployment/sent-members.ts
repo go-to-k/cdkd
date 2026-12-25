@@ -1,3 +1,4 @@
+import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address.js';
 import { policyContentKey } from '../provisioning/policy-document-content.js';
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -58,58 +59,84 @@ function holds(live: unknown, sent: unknown): boolean {
   return Object.keys(sent).every((key) => holds(live[key], sent[key]));
 }
 
+const undefinedless = (values: readonly unknown[]): unknown[] =>
+  values.filter((value) => value !== undefined);
+const memberOf = (bag: unknown, key: string): unknown => (isBag(bag) ? bag[key] : undefined);
+const entryOf = (list: unknown, name: string): unknown =>
+  Array.isArray(list) ? (list as unknown[]).find((entry) => entryName(entry) === name) : undefined;
+
 /**
  * The read without the members only a failed update named and AWS holds at another value: AWS may
- * have refused that update's write, so another tool may have set them. `foreign` gets their paths.
+ * have refused that update's write, so another tool may have set them. `foreign` has their paths,
+ * `unsure` those of members sent with a secret. What `desired` declares stays: the update writes it.
  */
-export function withoutForeignMembers(
-  live: Bag,
-  recorded: Bag,
-  sent: readonly Bag[],
-  names: Iterable<string>,
-  foreign: string[]
-): Record<string, unknown> {
+export function withoutForeignMembers(args: {
+  live: Bag;
+  recorded: Bag;
+  desired: Bag | undefined;
+  sent: readonly Bag[];
+  names: Iterable<string>;
+}): { live: Record<string, unknown>; foreign: string[]; unsure: string[] } {
+  const foreign: string[] = [];
+  const unsure: string[] = [];
+  const isOwn = (
+    held: unknown,
+    tried: readonly unknown[],
+    wanted: unknown,
+    path: string
+  ): boolean => {
+    if (wanted !== undefined || tried.length === 0 || tried.some((sent) => holds(held, sent))) {
+      return true;
+    }
+    (tried.some(isRedactedRecordedValue) ? unsure : foreign).push(path);
+    return false;
+  };
   const walk = (
     held: unknown,
     known: unknown,
+    wanted: unknown,
     attempts: readonly unknown[],
     path: string,
     top: boolean
   ): unknown => {
     if (Array.isArray(held) && Array.isArray(known)) {
-      const find = (list: unknown, name: string): unknown =>
-        Array.isArray(list)
-          ? (list as unknown[]).find((entry) => entryName(entry) === name)
-          : undefined;
       return (held as unknown[]).flatMap((entry) => {
         const name = entryName(entry);
         if (name === undefined) return [entry];
-        const own = find(known, name);
-        const tried = attempts.map((list) => find(list, name)).filter((e) => e !== undefined);
-        if (own !== undefined) return [walk(entry, own, tried, `${path}[${name}]`, false)];
-        if (top || tried.length === 0 || tried.some((e) => holds(entry, e))) return [entry];
-        foreign.push(`${path}[${name}]`);
-        return [];
+        const own = entryOf(known, name);
+        const tried = undefinedless(attempts.map((list) => entryOf(list, name)));
+        const at = `${path}[${name}]`;
+        if (own !== undefined) {
+          return [walk(entry, own, entryOf(wanted, name), tried, at, false)];
+        }
+        return top || isOwn(entry, tried, entryOf(wanted, name), at) ? [entry] : [];
       });
     }
     if (!isBag(held) || !isBag(known)) return held;
     const out: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(held)) {
-      const tried = attempts.flatMap((bag) =>
-        isBag(bag) && bag[key] !== undefined ? [bag[key]] : []
-      );
+      const tried = undefinedless(attempts.map((bag) => memberOf(bag, key)));
       const at = `${path}.${key}`;
-      if (known[key] !== undefined) out[key] = walk(value, known[key], tried, at, false);
-      else if (tried.length === 0 || tried.some((e) => holds(value, e))) out[key] = value;
-      else foreign.push(at);
+      const want = memberOf(wanted, key);
+      if (known[key] !== undefined) out[key] = walk(value, known[key], want, tried, at, false);
+      else if (isOwn(value, tried, want, at)) out[key] = value;
     }
     return out;
   };
-  const out: Record<string, unknown> = { ...live };
-  for (const name of names) {
-    if (out[name] === undefined || recorded[name] === undefined) continue;
-    const attempts = sent.flatMap((bag) => (bag[name] === undefined ? [] : [bag[name]]));
-    out[name] = walk(out[name], recorded[name], attempts, name, true);
+  const live: Record<string, unknown> = { ...args.live };
+  for (const name of args.names) {
+    const held = live[name];
+    const wanted = args.desired?.[name];
+    const tried = undefinedless(args.sent.map((bag) => bag[name]));
+    if (args.recorded[name] !== undefined) {
+      live[name] = walk(held, args.recorded[name], wanted, tried, name, true);
+    } else if (isBag(held) && wanted === undefined && tried.some(isBag)) {
+      const own = walk(held, {}, undefined, tried, name, true) as Bag;
+      // With no member left that was sent, nothing here is the failed update's.
+      if (tried.some((sent) => Object.keys(own).some((key) => memberOf(sent, key) !== undefined))) {
+        live[name] = own;
+      } else delete live[name];
+    }
   }
-  return out;
+  return { live, foreign, unsure };
 }

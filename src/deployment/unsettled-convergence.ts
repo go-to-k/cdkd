@@ -159,8 +159,22 @@ export async function settleUnsettledPrevious(
     throw refusal(args, substituted, 'the resource could not be read to converge it');
   }
   if (sent.length > 0) {
-    const foreign: string[] = [];
-    live = withoutForeignMembers(live, args.recordedProperties, sent, substituted, foreign);
+    const own = withoutForeignMembers({
+      live,
+      recorded: args.recordedProperties,
+      desired: args.desired,
+      sent,
+      names: substituted,
+    });
+    if (own.unsure.length > 0) {
+      throw refusal(
+        args,
+        own.unsure,
+        'what it sent there holds a secret, so cdkd cannot tell whether AWS still holds it'
+      );
+    }
+    live = own.live;
+    const { foreign } = own;
     if (foreign.length > 0) {
       args.warn?.(
         safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update set ${foreign.join(', ')}, and AWS holds another value there, so cdkd left it as it is. Check it with cdkd drift.`
