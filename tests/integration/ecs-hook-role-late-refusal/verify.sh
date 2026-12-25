@@ -41,7 +41,7 @@ cleanup() {
       node "${LOCAL_DIST}" state destroy "${STACK}" \
         --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
     fi
-    rm -f "${LOG}"
+    rm -f "${LOG}" "${LOG}.stop"
     :
   )
 }
@@ -66,6 +66,9 @@ fail() {
   cat "${LOG}" >&2
   exit 1
 }
+names_role() { # <logical id part>
+  grep -qE "The IAM role that ECS did not assume: [A-Za-z0-9_+=,.@-]*$1" "${LOG}" || fail "the error does not name the role $1"
+}
 count() { grep -cF -- "$1" "${LOG}" || true; }
 # Sets SERVICE_STATUS: what ECS shows, or None once the service or its cluster is gone.
 read_service_status() {
@@ -84,14 +87,14 @@ read_service_status() {
 cleanup
 CLEANED_UP=0
 DELETED="Deleted partially-created ECS service"
-AGAIN="AWS could not use an IAM role this deploy had just written; trying again in"
+AGAIN="AWS could not use an IAM role this deploy had just written ("
 
 echo "==> A new role ECS can never assume: a few creates, then the error that names it"
 if deploy never; then fail "the deploy succeeded with a role ECS cannot assume"; fi
 made=$(count "${DELETED}")
 [ "${made}" -ge 2 ] && [ "${made}" -le 4 ] || fail "the service was created and deleted ${made} times, expected 2 to 4"
 [ "$(count "${AGAIN}")" = "$((made - 1))" ] || fail "expected $((made - 1)) announced retries"
-grep -qE 'The IAM role that ECS did not assume: [A-Za-z0-9_+=,.@-]*HookRole' "${LOG}" || fail "the error does not name the role"
+names_role HookRole
 read_service_status
 case "${SERVICE_STATUS}" in
   None | INACTIVE | DRAINING) ;;
@@ -103,6 +106,7 @@ echo "==> A new role that does not trust ECS: one create"
 if deploy other-service; then fail "the deploy succeeded with a role that does not trust ECS"; fi
 [ "$(count "${DELETED}")" = 1 ] || fail "the service was created and deleted $(count "${DELETED}") times, expected once"
 [ "$(count "${AGAIN}")" = 0 ] || fail "a role that does not trust ECS was retried"
+names_role HookRole
 echo "    OK: one create"
 
 echo "==> A new role that works"
@@ -110,6 +114,34 @@ deploy good || fail "the deploy failed"
 echo "    creates repeated because the role was not ready: $(count "${AGAIN}")"
 read_service_status
 [ "${SERVICE_STATUS}" = ACTIVE ] || fail "the service is not ACTIVE"
+
+echo "==> An update to a new role ECS can never assume: sent again, the service stays"
+(
+  # Shows which deployment ECS returns the service to; ends with the arm.
+  last=""
+  while [ -f "${LOG}" ] && [ ! -f "${LOG}.stop" ]; do
+    now=$(aws ecs describe-services --cluster "${CLUSTER}" --services "${SERVICE}" --region "${REGION}" --output json \
+      --query 'services[0].{status:status,deployments:deployments[].{id:id,status:status,rollout:rolloutState,reason:rolloutStateReason,task:taskDefinition,created:createdAt},event:events[0].message}' 2>&1 |
+      jq -c . 2>&1 | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g')
+    [ "${now}" = "${last}" ] || echo "    [ecs $(date -u +%H:%M:%S)] ${now}"
+    last="${now}"
+    sleep 3
+  done
+) &
+WATCH=$!
+rc=0
+deploy moved || rc=$?
+touch "${LOG}.stop"
+wait "${WATCH}" || true
+rm -f "${LOG}.stop"
+[ "${rc}" -ne 0 ] || fail "the deploy succeeded with a role ECS cannot assume"
+again=$(count "${AGAIN}")
+[ "${again}" -ge 1 ] && [ "${again}" -le 3 ] || fail "the update was announced as sent again ${again} times, expected 1 to 3"
+names_role MovedRole
+[ "$(count "${DELETED}")" = 0 ] || fail "an update deleted the service"
+read_service_status
+[ "${SERVICE_STATUS}" = ACTIVE ] || fail "the service is ${SERVICE_STATUS} after the failed update"
+echo "    OK: sent again ${again} times, the service is ACTIVE"
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
@@ -125,4 +157,4 @@ assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}
 CLEANED_UP=1
 rm -f "${LOG}"
 trap - EXIT INT TERM
-echo "[verify] PASS: a service whose new hook role ECS cannot assume is created again within the bound, once for a role that does not trust ECS, and a working one deploys (#9346)"
+echo "[verify] PASS: a service whose new hook role ECS cannot assume is created again within the bound, once for a role that does not trust ECS, a working one deploys, and an update is sent again without deleting the service (#9346)"

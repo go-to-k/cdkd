@@ -8,7 +8,9 @@ import type { Construct } from 'constructs';
 /**
  * `HOOK_TRUST`: `never` trusts ECS under a condition no request meets, so a
  * new role is refused on every deployment exactly as one that is still
- * propagating; `other-service` does not trust ECS at all.
+ * propagating; `other-service` does not trust ECS at all. `moved` keeps the
+ * good role, moves the hook to a second new role of the `never` kind and
+ * changes the task definition, so the service starts a deployment.
  *
  * covers: AWS::ECS::Service
  */
@@ -18,9 +20,12 @@ export class EcsHookRoleLateRefusalStack extends cdk.Stack {
 
     const mode = process.env.HOOK_TRUST ?? 'good';
     const ecsPrincipal = new iam.ServicePrincipal('ecs.amazonaws.com');
+    const neverAssumed = ecsPrincipal.withConditions({
+      StringEquals: { 'aws:SourceAccount': '000000000000' },
+    });
     const assumedBy =
       mode === 'never'
-        ? ecsPrincipal.withConditions({ StringEquals: { 'aws:SourceAccount': '000000000000' } })
+        ? neverAssumed
         : mode === 'other-service'
           ? new iam.ServicePrincipal('lambda.amazonaws.com')
           : ecsPrincipal;
@@ -38,19 +43,22 @@ export class EcsHookRoleLateRefusalStack extends cdk.Stack {
       role: fnRole.roleArn,
       code: { zipFile: "exports.handler = async () => ({ hookStatus: 'SUCCEEDED' });" },
     });
-    const hookRole = new iam.Role(this, 'HookRole', {
-      assumedBy,
-      inlinePolicies: {
-        invoke: new iam.PolicyDocument({
-          statements: [
-            new iam.PolicyStatement({
-              actions: ['lambda:InvokeFunction'],
-              resources: [fn.attrArn, `${fn.attrArn}:*`],
-            }),
-          ],
-        }),
-      },
-    });
+    const roleFor = (roleId: string, trusted: iam.IPrincipal) =>
+      new iam.Role(this, roleId, {
+        assumedBy: trusted,
+        inlinePolicies: {
+          invoke: new iam.PolicyDocument({
+            statements: [
+              new iam.PolicyStatement({
+                actions: ['lambda:InvokeFunction'],
+                resources: [fn.attrArn, `${fn.attrArn}:*`],
+              }),
+            ],
+          }),
+        },
+      });
+    const goodRole = roleFor('HookRole', assumedBy);
+    const hookRole = mode === 'moved' ? roleFor('MovedRole', neverAssumed) : goodRole;
 
     const cluster = new ecs.CfnCluster(this, 'Cluster', { clusterName: `${this.stackName}-c` });
     const task = new ecs.CfnTaskDefinition(this, 'Task', {
@@ -58,7 +66,7 @@ export class EcsHookRoleLateRefusalStack extends cdk.Stack {
       requiresCompatibilities: ['FARGATE'],
       networkMode: 'awsvpc',
       cpu: '256',
-      memory: '512',
+      memory: mode === 'moved' ? '1024' : '512',
       containerDefinitions: [{ name: 'app', image: 'public.ecr.aws/docker/library/busybox:latest' }],
     });
     new ecs.CfnService(this, 'Service', {
