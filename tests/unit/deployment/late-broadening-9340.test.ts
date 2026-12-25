@@ -302,10 +302,20 @@ describe('--require-approval=broadening over a value the deploy moves (#9340)', 
         ],
       },
     ];
-    update.mockImplementation(async (logicalId: string) => ({
-      physicalId: logicalId === 'Sg' ? 'sg-1' : 'source',
-      attributes: logicalId === 'Sg' ? {} : { [attribute]: after },
-    }));
+    let throttled = options['throttleReaderOnce'] === true;
+    update.mockImplementation(async (logicalId: string) => {
+      if (logicalId === 'Sg' && throttled) {
+        throttled = false;
+        throw Object.assign(new Error('Rate exceeded'), {
+          name: 'ThrottlingException',
+          $metadata: { httpStatusCode: 429 },
+        });
+      }
+      return {
+        physicalId: logicalId === 'Sg' ? 'sg-1' : 'source',
+        attributes: logicalId === 'Sg' ? {} : { [attribute]: after },
+      };
+    });
     const provider = { create: vi.fn(), update, delete: vi.fn(), getAttribute: vi.fn() };
     const engine = new DeployEngine(
       {
@@ -393,6 +403,14 @@ describe('--require-approval=broadening over a value the deploy moves (#9340)', 
     await deploy(kind, OPEN, { allowChange: new ChangeAllowance(['broadening=S/Sg']) });
     expect(updated()).toEqual(['Source', 'Sg']);
     expect(approve).not.toHaveBeenCalled();
+  });
+
+  it('does not ask again when the approved update is retried', async () => {
+    approve.mockResolvedValue(true);
+    await deploy('custom', OPEN, { throttleReaderOnce: true });
+    expect(updated()).toEqual(['Source', 'Sg', 'Sg']);
+    const late = approve.mock.calls.filter(([request]) => request.securityChanges?.includes('Sg'));
+    expect(late).toHaveLength(1);
   });
 
   it.each(['never', 'destructive'])('asks nothing at level %s', async (requireApproval) => {
