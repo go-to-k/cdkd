@@ -14,7 +14,8 @@ import {
 
 export type ParameterInput =
   | { kind: 'value'; value: unknown }
-  | { kind: 'secret' }
+  /** `heldReference`: this template's own text, not a value a parent passed. */
+  | { kind: 'secret'; heldReference?: true }
   | { kind: 'unknown' };
 
 export interface MaskedInputSources {
@@ -107,18 +108,21 @@ export function parameterInputsFor(args: {
     const value = values[name];
     const noEcho = isPlainObject(definition) && declaresNoEcho(definition);
     let secret = noEcho || carriesSecretValue(value, []);
-    if (!secret && args.nestedChild === true && args.supplied !== undefined) {
-      if (Object.hasOwn(args.supplied, name)) {
-        const passed = args.passedClasses?.get(name);
-        if (passed === 'unknown') {
-          inputs.set(name, { kind: 'unknown' });
-          continue;
-        }
-        if (passed !== 'clean') secret = true;
+    const fromParent =
+      args.nestedChild === true &&
+      args.supplied !== undefined &&
+      Object.hasOwn(args.supplied, name);
+    if (!secret && fromParent) {
+      const passed = args.passedClasses?.get(name);
+      if (passed === 'unknown') {
+        inputs.set(name, { kind: 'unknown' });
+        continue;
       }
+      if (passed !== 'clean') secret = true;
     }
     if (secret) {
-      inputs.set(name, { kind: 'secret' });
+      const heldReference = !noEcho && !fromParent && !holdsMaskLeaf(value);
+      inputs.set(name, { kind: 'secret', ...(heldReference && { heldReference }) });
     } else {
       inputs.set(name, { kind: 'value', value });
       bound[name] = value;
@@ -166,6 +170,8 @@ export interface Walk {
   stackChain: ReadonlySet<string>;
   shared: NestedShared;
   covered?: ReadonlySet<string> | undefined;
+  /** Inside a function that builds a string: state can mask the whole of it. */
+  joined?: true;
 }
 
 export interface NestedShared {
@@ -427,6 +433,13 @@ async function inputForms(values: readonly unknown[], walk: Walk): Promise<Input
   return parts;
 }
 
+/** A reference that is a whole leaf is compared by its text, which state shows. */
+function provesHeldReference(name: string, walk: Walk): boolean {
+  if (walk.joined === true || !Object.hasOwn(walk.parameters, name)) return false;
+  const input = walk.sources.parameterInput(name);
+  return input.kind === 'secret' && input.heldReference === true;
+}
+
 export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> {
   if (typeof value === 'string') {
     return mentionsDynamicReference(value) && walk.tokensConcrete !== true
@@ -457,10 +470,13 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
   }
   const operand = value[key];
   switch (key) {
-    case 'Ref':
-      return typeof operand === 'string'
-        ? nameInput(operand, value, walk)
-        : { form: value, concrete: false };
+    case 'Ref': {
+      if (typeof operand !== 'string') return { form: value, concrete: false };
+      const input = await nameInput(operand, value, walk);
+      return walk.covered !== undefined && provesHeldReference(operand, walk)
+        ? { ...input, proven: true }
+        : input;
+    }
     case 'Fn::GetAtt': {
       const target = getAttTarget(operand);
       if (target !== undefined && isNestedStackRow(target, walk)) {
@@ -501,7 +517,7 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
         return { form: { [key]: args.form }, concrete: false };
       }
       const explicit = Array.isArray(operand) && isPlainObject(operand[1]) ? operand[1] : {};
-      const vars = await inputForm(explicit, walk);
+      const vars = await inputForm(explicit, { ...walk, joined: true });
       const placeholders: Array<[string, unknown]> = [];
       let concrete =
         vars.concrete && (walk.tokensConcrete === true || !mentionsDynamicReference(text));
@@ -547,10 +563,19 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
       const args = await inputForm(operand, walk);
       if (!args.concrete) return { form: { [key]: args.form }, concrete: false };
       const resolved = await resolvedInput(value, walk);
-      return resolved.concrete ? resolved : { form: { [key]: args.form }, concrete: false };
+      if (resolved.concrete) return resolved;
+      const held =
+        key === 'Fn::FindInMap' &&
+        walk.joined !== true &&
+        mapReadClass(operand, walk.sources.template) === 'secret';
+      return {
+        form: { [key]: args.form },
+        concrete: false,
+        ...(held && proof(walk, () => true)),
+      };
     }
     default: {
-      const args = await inputForm(operand, walk);
+      const args = await inputForm(operand, { ...walk, joined: true });
       return {
         form: { [key]: args.form },
         concrete: args.concrete,

@@ -41,10 +41,12 @@ const isText = (value: unknown): value is string =>
 export const holdsReferenceText = (value: unknown): boolean =>
   Array.isArray(value) ? value.some(isText) : isText(value);
 
-const SECURE_REFERENCE = /\{\{resolve:(?:secretsmanager|ssm-secure):/;
+const SECURE_SERVICES = new Set(['secretsmanager', 'ssm-secure']);
 
 export const holdsSecureReference = (text: unknown): boolean =>
-  SECURE_REFERENCE.test(JSON.stringify(text) ?? '');
+  dynamicReferenceTokens(JSON.stringify(text) ?? '').some((token) =>
+    SECURE_SERVICES.has(token.split(':')[1]!)
+  );
 
 /** The NoEcho parameters that hold a reference in their text, without those a parent supplied. */
 export function heldNoEchoTexts(

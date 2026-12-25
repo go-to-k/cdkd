@@ -30,7 +30,9 @@ const aws = vi.hoisted(() => ({
   secretReads: 0,
   secret: { long: 'plain-secret-value', short: 'q7' },
   missing: false,
-  sm: async (): Promise<unknown> => {
+  /** Every value the secret has had; the index makes its VersionId. */
+  versions: [] as string[],
+  sm: async (command?: { input?: { VersionId?: string } }): Promise<unknown> => {
     aws.calls++;
     aws.secretReads++;
     if (aws.missing) {
@@ -38,10 +40,15 @@ const aws = vi.hoisted(() => ({
         name: 'ResourceNotFoundException',
       });
     }
-    return {
-      SecretString: JSON.stringify(aws.secret),
-      VersionId: '11111111-2222-3333-4444-555555555555',
-    };
+    const now = JSON.stringify(aws.secret);
+    if (!aws.versions.includes(now)) aws.versions.push(now);
+    const idOf = (index: number): string => `${index + 1}`.repeat(8) + '-2222-3333-4444-555555555555';
+    const pin = command?.input?.VersionId;
+    const at =
+      pin === undefined
+        ? aws.versions.indexOf(now)
+        : aws.versions.findIndex((_, index) => idOf(index) === pin);
+    return { SecretString: aws.versions[at], VersionId: idOf(at) };
   },
   ssm: async (command: { input?: { Name?: string } }): Promise<unknown> => {
     aws.calls++;
@@ -194,7 +201,10 @@ class World {
     const leaf = {
       create: async (id: string, _t: string, props: Bag) => {
         note('create', id, props);
-        return { physicalId: `${id}-1`, attributes: {} };
+        return {
+          physicalId: `${id}-1`,
+          attributes: id === 'Role' ? { Arn: `arn:aws:iam::123456789012:role/${id}-1` } : {},
+        };
       },
       update: async (id: string, physicalId: string, _t: string, props: Bag) => {
         note('update', id, props);
@@ -904,4 +914,114 @@ describe.each([true, false])('a reference that cannot be read, in a nested stack
     expect(w.live.has('F')).toBe(false);
     expect(JSON.stringify(w.written)).not.toContain('${P}');
   });
+});
+
+describe('a rotation alone, beside a NoEcho value', () => {
+  const OTHER = '{{resolve:secretsmanager:app:SecretString:short::}}';
+  const env = (name: string) => ({
+    Type: FUNCTION,
+    Properties: { Role: { Ref: 'Src' }, Environment: { Variables: { X: { Ref: name } } } },
+  });
+  const child = {
+    Parameters: { Q: { Type: 'String' }, N: { Type: 'String' }, Src: { Type: 'String' } },
+    Resources: { F: env('N'), H: env('Q') },
+  };
+  const OTHERS: Record<string, (text: string) => unknown> = {
+    inline: (text) => text,
+    parameter: () => ({ Ref: 'O' }),
+    mapping: () => ({ 'Fn::FindInMap': ['M', 'a', 'b'] }),
+    condition: () => ({ 'Fn::If': ['Yes', { Ref: 'O' }, 'no'] }),
+  };
+  const SOURCES: Record<string, unknown> = {
+    id: { Ref: 'Role' },
+    attribute: { 'Fn::GetAtt': ['Role', 'Arn'] },
+    literal: 'x',
+  };
+  const templateOf = (w: World, other: string, source: string, text = SECRET): Bag => ({
+    Parameters: {
+      P: { Type: 'String', NoEcho: true, Default: 'hidden-literal-x' },
+      O: { Type: 'String', Default: text },
+    },
+    Mappings: { M: { a: { b: text } } },
+    Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+    Resources: {
+      Role: { Type: 'AWS::IAM::Role', Properties: { RoleName: 'r1' } },
+      C: w.nested(child, { Q: { Ref: 'P' }, N: OTHERS[other]!(text), Src: SOURCES[source] }),
+      Own: {
+        Type: FUNCTION,
+        Properties: {
+          Role: SOURCES[source],
+          Environment: { Variables: { A: { Ref: 'P' }, B: OTHERS[other]!(text) } },
+        },
+      },
+    },
+  });
+  const sentIds = (w: World): string[] => w.sent.map((call) => call.id).sort();
+  const rotate = (): void => {
+    aws.secret = { ...aws.secret, long: 'rotated-secret-value' };
+  };
+  const rows = Object.keys(OTHERS).flatMap((other) =>
+    Object.keys(SOURCES).flatMap((source) =>
+      [true, false].map((reported) => [other, source, reported] as const)
+    )
+  );
+
+  it.each(rows)('%s, source %s, reported %s: nothing is sent', async (other, source, reported) => {
+    const w = new World(reported ? [] : ['Environment']);
+    const template = templateOf(w, other, source);
+    expect(await w.deploy(template)).toBeUndefined();
+    await w.deploy(template);
+    expect(sentIds(w)).toEqual([]);
+    expect(logged.all.join('\n')).not.toMatch(/Updating nested stack/);
+    rotate();
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(sentIds(w)).toEqual([]);
+  });
+
+  it.each(rows)(
+    '%s, source %s, reported %s: another text is sent',
+    async (other, source, reported) => {
+      const w = new World(reported ? [] : ['Environment']);
+      await w.deploy(templateOf(w, other, source));
+      expect(await w.deploy(templateOf(w, other, source, OTHER))).toBeUndefined();
+      expect(sentIds(w)).toEqual(['F', 'Own']);
+      expect(JSON.stringify(w.sent)).not.toContain('plain-secret-value');
+    }
+  );
+
+  it.each(['Fn::Sub', 'Fn::Join'])('another text joined to it by %s is sent', async (join) => {
+    const node =
+      join === 'Fn::Sub' ? { [join]: '${P}-${O}' } : { [join]: ['-', [{ Ref: 'P' }, { Ref: 'O' }]] };
+    const w = new World(['Environment']);
+    const of = (text: string): Bag => ({
+      Parameters: {
+        P: { Type: 'String', NoEcho: true, Default: 'hidden-literal-x' },
+        O: { Type: 'String', Default: text },
+      },
+      Resources: {
+        Own: { Type: FUNCTION, Properties: { Environment: { Variables: { A: node } } } },
+      },
+    });
+    await w.deploy(of(SECRET));
+    expect(await w.deploy(of(OTHER))).toBeUndefined();
+    expect(sentIds(w)).toEqual(['Own']);
+  });
+
+  it.each(rows)(
+    'without the key, %s, source %s, reported %s: as an inline reference',
+    async (other, source, reported) => {
+      kms.usable = false;
+      const sentWith = async (spelling: string): Promise<string[]> => {
+        aws.secret = { long: 'plain-secret-value', short: 'q7' };
+        const w = new World(reported ? [] : ['Environment']);
+        const template = templateOf(w, spelling, source);
+        await w.deploy(template);
+        await w.deploy(template);
+        rotate();
+        expect(await w.deploy(template)).toBeUndefined();
+        return sentIds(w);
+      };
+      expect(await sentWith(other)).toEqual(await sentWith('inline'));
+    }
+  );
 });
