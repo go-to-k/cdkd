@@ -2319,6 +2319,7 @@
         "export",
         "inline-parent-move",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "vpc-nat-gateway"
       ],
       "signals": {
@@ -2343,6 +2344,10 @@
           "l1"
         ],
         "network-firewall-keep-nat-gateways": [
+          "l1",
+          "literal"
+        ],
+        "nlb-eip-destroy": [
           "l1",
           "literal"
         ],
@@ -2538,6 +2543,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -2875,6 +2881,9 @@
           "l1",
           "literal"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -3102,6 +3111,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -3417,6 +3427,9 @@
         "neptune-restore": [
           "l2"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -3705,6 +3718,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -4027,6 +4041,9 @@
           "l1",
           "literal"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -4250,6 +4267,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -4575,6 +4593,9 @@
         "network-firewall-keep-nat-gateways": [
           "l1",
           "literal"
+        ],
+        "nlb-eip-destroy": [
+          "l2"
         ],
         "nlb-private-link-enforcement-drift": [
           "l2"
@@ -5304,6 +5325,7 @@
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
         "networkmanager-nat-gateway-removal",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -5720,6 +5742,9 @@
         "networkmanager-nat-gateway-removal": [
           "literal"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -6002,6 +6027,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -6316,6 +6342,9 @@
           "l1",
           "literal"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -6587,6 +6616,7 @@
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
         "networkmanager-nat-gateway-removal",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -7071,6 +7101,9 @@
         "networkmanager-nat-gateway-removal": [
           "literal"
         ],
+        "nlb-eip-destroy": [
+          "l2"
+        ],
         "nlb-private-link-enforcement-drift": [
           "l2"
         ],
@@ -7382,6 +7415,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -7719,6 +7753,9 @@
         "network-firewall-keep-nat-gateways": [
           "l1",
           "literal"
+        ],
+        "nlb-eip-destroy": [
+          "l2"
         ],
         "nlb-private-link-enforcement-drift": [
           "l2"
@@ -8682,6 +8719,7 @@
         "local-start-alb",
         "local-start-alb-cognito-from-state",
         "local-start-alb-from-state",
+        "nlb-eip-destroy",
         "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
@@ -8758,6 +8796,10 @@
         ],
         "local-start-alb-from-state": [
           "l2",
+          "literal"
+        ],
+        "nlb-eip-destroy": [
+          "l1",
           "literal"
         ],
         "nlb-private-link-enforcement-drift": [
@@ -9728,6 +9770,7 @@
         "cc-cleared-sibling-resend",
         "cc-cognito-removals",
         "cc-datasync-object-storage-subdirectory",
+        "cc-flink-emr-settle",
         "cc-getatt-readback",
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
@@ -9974,6 +10017,9 @@
         ],
         "cc-datasync-object-storage-subdirectory": [
           "literal"
+        ],
+        "cc-flink-emr-settle": [
+          "l2"
         ],
         "cc-getatt-readback": [
           "l2"
@@ -14347,6 +14393,7 @@
         "budgets",
         "cc-datasync-object-storage-subdirectory",
         "cc-failed-update-revert",
+        "cc-flink-emr-settle",
         "cc-getatt-readback",
         "cc-kept-removal-omission",
         "cc-late-apply-rollback",
@@ -14557,6 +14604,9 @@
           "literal"
         ],
         "cc-failed-update-revert": [
+          "l1"
+        ],
+        "cc-flink-emr-settle": [
           "l1"
         ],
         "cc-getatt-readback": [
@@ -16721,6 +16771,7 @@
     "AWS::IoTTwinMaker::ComponentType",
     "AWS::IoTTwinMaker::Workspace",
     "AWS::KMS::ReplicaKey",
+    "AWS::KinesisAnalyticsV2::Application",
     "AWS::KinesisVideo::SignalingChannel",
     "AWS::KinesisVideo::Stream",
     "AWS::LakeFormation::Resource",
