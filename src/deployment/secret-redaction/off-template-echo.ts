@@ -22,7 +22,6 @@ import {
 } from './off-template-echo/pairing.js';
 import {
   isRenderedKey,
-  documentKeysOf,
   documentProofOf,
   withDocumentsMasked,
 } from './off-template-echo/readback-documents.js';
@@ -621,10 +620,7 @@ function movedTestOf(
       baseline: snapshot ?? properties,
       properties,
       ...(snapshot === undefined && { neverRead }),
-      placed: new Set([
-        ...(isRenderedElsewhere(properties) ? RENDERED_DEFINITION_KEYS : []),
-        ...documentKeysOf(properties, isSecretReference),
-      ]),
+      placed: new Set([...(isRenderedElsewhere(properties) ? RENDERED_DEFINITION_KEYS : [])]),
     },
     readback,
     isSecretReference

@@ -119,7 +119,6 @@ export function movedSecretTest(
     const isKnown = typeof leaf === 'string' && !mentionsMask(leaf);
     if (typeof held === 'object') return isKnown;
     const text = String(held as string | number | boolean);
-    if (isMaskLeaf(text)) return true;
     if (text === '' || textsOf(key).has(text)) return false;
     (isKnown ? known : needles).add(text);
     return true;
@@ -189,10 +188,7 @@ export function movedSecretTest(
       const found = secretItems.map(({ item }) => same(item));
       for (const [i, { leaves, stored }] of secretItems.entries()) {
         const pair =
-          found[i] ??
-          take((own) =>
-            leaves.every((leaf) => leaf.length > 0 && valueAt(own, leaf) !== undefined)
-          );
+          found[i] ?? take((own) => leaves.every((leaf) => valueAt(own, leaf) !== undefined));
         if (!leaves.every((at) => learn(key, valueAt(pair?.own, at), valueAt(stored, at)))) {
           lost.add(key);
         }

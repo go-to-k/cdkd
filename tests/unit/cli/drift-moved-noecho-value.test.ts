@@ -437,11 +437,45 @@ describe('a secret that left its key in AWS', () => {
           if (shows(saved.resources['R'], kind.secret)) wrong.push(`${at}: state`);
           if (log.lines.some((line) => shows(line, kind.secret))) wrong.push(`${at}: log`);
           const { exit, isDrifted } = await verdictOf(h, saved);
-          if (name === 'unchanged' && (exit === 1 || isDrifted)) wrong.push(`${at}: drift`);
+          // After a swap, another value stands where the template puts a reference.
+          if (!name.startsWith('swapped') && (exit === 1 || isDrifted)) wrong.push(`${at}: drift`);
         }
       }
     }
     expect(wrong).toEqual([]);
+  });
+
+  it('shows an edit beside a value AWS never returns', async () => {
+    const h = await movedReadbackHarness({
+      type: 'AWS::AppStream::DirectoryConfig',
+      provisionedBy: 'cc-api',
+      render: ({ ServiceAccountCredentials, ...sent }) => ({
+        ...sent,
+        ServiceAccountCredentials: { AccountName: (ServiceAccountCredentials as Bag)['AccountName'] },
+      }),
+    });
+    const credentials = { AccountName: 'as-is', AccountPassword: { Ref: 'Pw' } };
+    await h.deploy({ ServiceAccountCredentials: credentials }, { capture: false, extra: EXTRA });
+    const state = h.states.get(STACK)!;
+    edit(h, (live) => void (live['ServiceAccountCredentials'].AccountName = 'put by hand'));
+    expect((await verdictOf(h, state)).output).toContain('put by hand');
+    const saved = await savedBy('refresh-observed', h, state);
+    expect(saved.resources['R']!.observedProperties).toMatchObject({
+      ServiceAccountCredentials: { AccountName: 'put by hand' },
+    });
+  });
+
+  it('leaves a definition to the pass that places its secrets', async () => {
+    const { value, secret } = KINDS['reference']!;
+    const h = await movedReadbackHarness(ROUTES.sfn);
+    const body = '{"StartAt":"A","States":{"A":{"Type":"Pass","Result":{"token":"@","plain":"as-is"},"End":true}}}';
+    const [before, after] = body.split('@');
+    await h.deploy({ DefinitionString: { 'Fn::Join': ['', [before, value, after]] } }, { extra: EXTRA });
+    h.live.definition = h.live.definition!.replace('as-is', secret);
+    const saved = await savedBy('refresh-observed', h, h.states.get(STACK)!);
+    expect(shows(saved, secret)).toBe(false);
+    // Recorded there, the loss would read as permanent.
+    expect(saved.resources['R']!.observedMaskedLeaves).toBeUndefined();
   });
 
   it.each(ROWS)('%s, %s: an edit beside it is still shown', async (...row) => {

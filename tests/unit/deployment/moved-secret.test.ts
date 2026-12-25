@@ -79,7 +79,22 @@ describe('movedSecretTest', () => {
     expect(moved.name('D', 'v')).toBe(false);
   });
 
+  it('takes a mask AWS returns for no new text', () => {
+    expect(testOf({ Env: { A: REF } }, { Env: { B: '***' } }).value(['Env', 'B'], '***')).toBe(false);
+  });
+
   describe('in a list', () => {
+    it('pairs only an item of the same members, so it learns the right value', () => {
+      const added = { L: [{ S: 'x', T: 't' }, { S: 'q7Z' }] };
+      expect(testOf({ L: [{ S: '***' }] }, added).value(['M'], 'q7Z')).toBe(true);
+      expect(testOf({ L: [['***']] }, { L: [['x', 't'], ['q7Z']] }).value(['M'], 'q7Z')).toBe(true);
+    });
+
+    it('takes an unchanged public item for no secret', () => {
+      const baseline = { L: [{ S: 'b' }, { S: '***' }] };
+      expect(testOf(baseline, { L: [{ S: 'b' }, { S: 'v' }] }).name('L', 'new')).toBe(false);
+    });
+
     it('finds the item after a reorder, and after an edit beside the secret', () => {
       const baseline = { L: [{ N: 'a' }, { N: 'b', S: '***' }] };
       expect(testOf(baseline, { L: [{ N: 'b', S: 'v' }, { N: 'a' }] }).name('L', 'new')).toBe(false);
