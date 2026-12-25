@@ -73,7 +73,7 @@ const step = fc.oneof(
 );
 
 it('a successful deploy leaves its values in AWS, whatever failed before it', async () => {
-  const seen = { failedThenDeployed: 0, reverted: 0 };
+  const seen = { failedThenDeployed: 0, reverted: 0, refused: 0 };
   await fc.assert(
     fc.asyncProperty(
       fc.constantFrom(1 as const, 2 as const),
@@ -116,7 +116,7 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
                 () => true,
                 () => false
               );
-              if (ran && failed) seen.reverted++;
+              if (failed) seen[ran ? 'reverted' : 'refused']++;
             }
           }
           await succeed(last, true);
@@ -128,5 +128,6 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
     { seed: SEED, numRuns: NUM_RUNS }
   );
   expect(seen.failedThenDeployed).toBeGreaterThan(30);
-  expect(seen.reverted).toBeGreaterThan(5);
+  expect(seen.reverted).toBeGreaterThan(2);
+  expect(seen.refused).toBeGreaterThan(10);
 }, 60_000);

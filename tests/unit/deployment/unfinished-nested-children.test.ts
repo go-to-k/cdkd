@@ -230,6 +230,22 @@ describe.each(ROWS)('an automatic rollback after a nested $failure failure at de
   });
 });
 
+it('fails, and keeps the journals, when the unfinished nested stack reads a value cdkd stores masked', async () => {
+  const shape: Shape = { depth: 1, through: 'template', value: 'one', x: 'one', secret: 'first' };
+  await world.deploy(shape);
+  world.fault = 'refused';
+  await expect(
+    world.deploy({ ...shape, value: 'two', x: 'bad', secret: 'second' }, { noRollback: true })
+  ).rejects.toThrow();
+  world.fault = undefined;
+  expect(live()['/a'], 'premise').toBe('two');
+  await expect(world.deploy({ ...shape, secret: 'second' }, { noRollback: true })).rejects.toThrow();
+  expect(world.journals()).toContain(`${PARENT}~Child`);
+  expect(printed.join('\n')).not.toContain('hidden-');
+  await world.deploy({ ...shape, secret: 'third' });
+  expect(live()).toEqual({ '/a': 'one', '/x': 'one', '/s': 'third' });
+});
+
 it('a deploy with no journal reads the journals below the root only to settle them', async () => {
   const shape: Shape = { depth: 2, through: 'parameter', value: 'one', x: 'one' };
   await world.deploy(shape);
@@ -301,6 +317,14 @@ describe('unfinishedNestedChildren', () => {
         parent: [...failedParent, seg({ runId: 'r2', operations: [row({ properties: { TemplateURL: 'old' }, previousState: { properties: { TemplateURL: 'older' } } })] })],
         unfinished: false,
         reads: 0,
+      },
+    ],
+    [
+      'a later update of the row that changed none of its properties',
+      {
+        parent: [...failedParent, seg({ runId: 'r2', operations: [row({ properties: { TemplateURL: 'old' }, previousState: { properties: { TemplateURL: 'old' } } })] })],
+        child: [seg({ operations: [op()] })],
+        unfinished: true,
       },
     ],
     [

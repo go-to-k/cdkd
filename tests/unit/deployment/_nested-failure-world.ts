@@ -33,6 +33,8 @@ export interface Shape {
   value: string;
   /** The value of `/x`, written after `/a`; undefined leaves `/x` out. */
   x?: string;
+  /** The value of `/s`, a resource of the parent whose secret attribute the nested stack reads. */
+  secret?: string;
 }
 
 let worlds = 0;
@@ -73,7 +75,7 @@ export class World {
     create: vi.fn((_id: string, _type: string, props: Record<string, unknown>) => {
       const name = String(props['Name']);
       this.write(name, String(props['Value']), 'refused');
-      return Promise.resolve({ physicalId: name, attributes: {} });
+      return Promise.resolve({ physicalId: name, ...secretOf(name, props) });
     }),
     update: vi.fn(
       (
@@ -86,7 +88,7 @@ export class World {
       ) => {
         if (this.fault === 'applied') context?.markUnsettled?.('Value');
         this.write(physicalId, String(props['Value']), this.fault);
-        return Promise.resolve({ physicalId, wasReplaced: false });
+        return Promise.resolve({ physicalId, wasReplaced: false, ...secretOf(physicalId, props) });
       }
     ),
     delete: vi.fn((_id: string, physicalId: string) => {
@@ -144,6 +146,7 @@ export class World {
     const named = shape.through === 'parameter';
     const inner = {
       ...(named && { Parameters: { V: { Type: 'String' }, XV: { Type: 'String' } } }),
+      ...(shape.secret !== undefined && { Parameters: { Secret: { Type: 'String', NoEcho: true } } }),
       Resources: {
         A: parameter('/a', named ? { Ref: 'V' } : shape.value),
         ...(shape.x !== undefined && {
@@ -198,6 +201,11 @@ export class World {
 
   async deploy(shape: Shape, options: Record<string, unknown> = {}) {
     const { parent, nested } = this.templates(shape);
+    if (shape.secret !== undefined) {
+      const child = parent.Resources['Child']!;
+      parent.Resources = { S: parameter('/s', shape.secret), Child: child };
+      child.Properties!['Parameters'] = { Secret: { 'Fn::GetAtt': ['S', 'Secret'] } };
+    }
     const dagBuilder = new DagBuilder();
     const diffCalculator = new DiffCalculator();
     const all = {
@@ -252,4 +260,9 @@ export class World {
 
 function parameter(name: string, value: unknown) {
   return { Type: 'AWS::SSM::Parameter', Properties: { Name: name, Type: 'String', Value: value } };
+}
+
+function secretOf(name: string, props: Record<string, unknown>) {
+  if (name !== '/s') return { attributes: {} };
+  return { attributes: { Secret: `hidden-${String(props['Value'])}` }, noEchoAttributeNames: ['Secret'] };
 }
