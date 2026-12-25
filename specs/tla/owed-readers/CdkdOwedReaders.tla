@@ -30,8 +30,8 @@
                       The save that records C marks the readers this run has
                       not sent: owed-readers.ts#noteOwedReaders and
                       owed-readers.ts#withOwedReadsMarked (Mark, main). A mark
-                      an earlier run left becomes one no rollback removes
-                      (KeepEarlier, main). A producer that AWS already holds is
+                      an earlier run left becomes one no rollback removes,
+                      marked again by this run or not (KeepEarlier, main). A producer that AWS already holds is
                       not sent, but its record still owes its readers
                       (HeldMoved, main). Whether a reader's producer moved is
                       sent-verdicts.ts#secretMoveOf, which
