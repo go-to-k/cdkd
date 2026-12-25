@@ -944,7 +944,7 @@ export async function applyUpdateInIdLogScope(
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
         replayLeftOut: context?.replayingState === true ? readable : undefined,
         budget: clearedSiblingBudgetOf(idLog),
-        heldBeforeSend: preSendLive,
+        heldBeforeSend: context?.replayingState === true ? undefined : preSendLive,
         reread: () =>
           updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog).read(),
         createOnlyKeys: async () =>

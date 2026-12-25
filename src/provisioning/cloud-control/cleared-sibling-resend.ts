@@ -19,6 +19,7 @@ export interface ClearedSiblingInput {
   sent: Iterable<string>;
   writeOnly: ReadonlySet<string>;
   readModelOmitted?: readonly string[] | undefined;
+  /** Unset on a rollback, where the update being undone may be what emptied a key. */
   heldBeforeSend?: Readonly<Record<string, unknown>> | undefined;
   createOnly?: ReadonlySet<string> | undefined;
 }

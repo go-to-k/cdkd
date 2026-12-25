@@ -100,7 +100,7 @@ export function unreadDeclaredWarnings(logicalId: string, input: UnreadDeclaredI
     lines.push(
       `${id}: this update goes out without the declared ${names}, which Cloud Control does not ` +
         `report for this resource, so AWS may drop or ignore ${unread.length === 1 ? 'it' : 'them'}. ` +
-        `After the deploy, check ${names} on the resource in AWS (go-to-k/cdkd#9007).`
+        `Afterwards, check ${names} on the resource in AWS (go-to-k/cdkd#9007).`
     );
   }
   return lines;

@@ -39,7 +39,8 @@ import type { ResourceState } from '../../../src/types/state.js';
 const TYPE = 'AWS::S3Express::DirectoryBucket';
 const SCHEMA = JSON.stringify({
   primaryIdentifier: ['/properties/BucketName'],
-  properties: { BucketName: {}, Tags: {}, LifecycleConfiguration: {} },
+  properties: { BucketName: {}, Tags: {}, LifecycleConfiguration: {}, Other: {} },
+  readOnlyProperties: ['/properties/Other/Status'],
   writeOnlyProperties: ['/properties/LifecycleConfiguration/Rules/*/ExpiredObjectDeleteMarker'],
 });
 const RULES = { Rules: [{ Id: 'r', Status: 'Enabled', ExpirationInDays: 30 }] };
@@ -106,7 +107,11 @@ const record = (properties: Bag, extra: Partial<ResourceState> = {}): ResourceSt
   ...extra,
 });
 
-async function rollBack(arm: 'completed' | 'failed', restored: ResourceState): Promise<void> {
+async function rollBack(
+  arm: 'completed' | 'failed',
+  restored: ResourceState,
+  moved: Bag = {}
+): Promise<void> {
   const provider = new CloudControlProvider();
   vi.spyOn(provider, 'sleep').mockResolvedValue(undefined);
   const ctx: RollbackExecutorContext = {
@@ -117,7 +122,7 @@ async function rollBack(arm: 'completed' | 'failed', restored: ResourceState): P
     } as unknown as RollbackExecutorContext['providerRegistry'],
     recordEvent: vi.fn(),
   };
-  const forward = { ...restored.properties, Tags: tags('new') };
+  const forward = { ...restored.properties, Tags: tags('new'), ...moved };
   const op = {
     logicalId: 'B',
     changeType: 'UPDATE',
@@ -183,6 +188,21 @@ describe.each(['completed', 'failed'] as const)(
       ]);
       expect(live['LifecycleConfiguration']).toEqual(RULES);
     });
+
+    it('sends the left-out key back when the update being undone had cleared it', async () => {
+      const other = (Mode: string): Bag => ({ Other: { Mode, Status: 's' } });
+      live = { ...bag('new'), ...other('new') };
+      delete live['LifecycleConfiguration'];
+      const before = { ...bag('old'), Other: { Mode: 'old' } };
+      await rollBack(
+        arm,
+        record(before, { observedProperties: { ...OBSERVED, ...other('old') } }),
+        { Other: { Mode: 'new' } }
+      );
+      // Carrying the read-only member read the live model before the send.
+      expect(patches[0]).toContainEqual(expect.objectContaining({ path: '/Other' }));
+      expect(live['LifecycleConfiguration']).toEqual(RULES);
+    });
   }
 );
 
@@ -203,6 +223,13 @@ describe('every rollback call that updates a resource passes the restored snapsh
       'replay-put-back.ts',
       'replay-revert.ts',
     ]);
+  });
+
+  it('has no other call that updates through a provider', () => {
+    const direct = files.filter((file) =>
+      /\bprovider\.update\(/.test(readFileSync(join(dir, file), 'utf8'))
+    );
+    expect(direct).toEqual(['replay-retry.ts']);
   });
 
   it.each(calls)('$file', ({ body }) => {
