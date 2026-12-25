@@ -65,8 +65,10 @@ export class ReplacementDeleteMarking {
     try {
       await (this.queued ?? this.startSave());
     } catch (error) {
-      // Another wait for this id, or a save that named it, still stands behind its delete.
-      if (this.waiting.get(logicalId) === 1 && !this.durable.has(logicalId)) {
+      // A save that named the id already landed: the delete may go.
+      if (this.durable.has(logicalId)) return;
+      // Another wait for this id still stands behind its delete.
+      if (this.waiting.get(logicalId) === 1) {
         this.pending.delete(logicalId);
         this.apply();
       }

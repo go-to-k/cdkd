@@ -8,6 +8,7 @@ import { vi } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import type {
   CloudFormationTemplate,
   ResourceProvider,
@@ -44,6 +45,8 @@ export interface Harness {
   /** Throws from the delete of the named physical id. */
   deleteFails: Map<string, () => Error>;
   createFails: boolean;
+  /** The rollback's revert of `Other` fails. */
+  otherRevertFails: boolean;
   /** `Other` runs after the replaced ids and its update fails. */
   otherFailsAfter: boolean;
   /** Each rollback journal the deploy saved. */
@@ -52,6 +55,8 @@ export interface Harness {
   skip: Set<string>;
   /** Physical ids whose delete hands the resource over to its parent, leaving it alive. */
   handOver: Set<string>;
+  /** The next create makes the resource and then fails, marked as having created it. */
+  createLeavesCopyOnce: boolean;
   /** Fails only the next create. */
   createFailsOnce: boolean;
   provider: ResourceProvider;
@@ -76,9 +81,11 @@ export function replacementHarness(): Harness {
     deleteFails: new Map<string, () => Error>(),
     createFails: false,
     createFailsOnce: false,
+    createLeavesCopyOnce: false,
     handOver: new Set<string>(),
     skip: new Set<string>(),
     otherFailsAfter: false,
+    otherRevertFails: false,
     journals: [],
   } as unknown as Harness;
   let entry: Entry = 'delete-first-type';
@@ -89,6 +96,16 @@ export function replacementHarness(): Harness {
   const create = async (logicalId: string, _type: string, props: Record<string, unknown>) => {
     const id = `${logicalId}-${String(props['Side'])}`;
     h.order.push(`create ${id}`);
+    if (h.createLeavesCopyOnce) {
+      h.createLeavesCopyOnce = false;
+      h.live.set(id, { ...props });
+      throw markCreatedBeforeFailure(
+        new Error('InternalFailure: the create failed after making the resource'),
+        logicalId,
+        _type,
+        id
+      );
+    }
     if (h.createFails || h.createFailsOnce) {
       h.createFailsOnce = false;
       throw new Error('InvalidParameterValue: the create was refused');
@@ -120,6 +137,9 @@ export function replacementHarness(): Harness {
         context?: UpdateContext
       ) => {
         h.order.push(`update ${physicalId}`);
+        if (h.otherRevertFails && logicalId === 'Other' && props['Tag'] === 'v1') {
+          throw new Error('ValidationException: the revert was refused');
+        }
         if (h.otherFailsAfter && logicalId === 'Other') {
           throw new Error('ValidationException: the update was refused');
         }

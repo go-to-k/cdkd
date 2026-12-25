@@ -281,6 +281,24 @@ describe('a replacement deleting its old resource marks it first (go-to-k/cdkd#9
     expect(h.store.state!.destroyUnsettled).toMatchObject({ inFlight: ['Link'] });
   });
 
+  it('a rollback that failed elsewhere keeps the mark of the replacement it took back', async () => {
+    h.createFailsOnce = true;
+    h.otherRevertFails = true;
+    await expect(h.deploy({ noRollback: false })).rejects.toThrow();
+    expect(h.order).toContain('create Link-a');
+    expect(h.store.state!.destroyUnsettled).toMatchObject({ inFlight: ['Link'] });
+  });
+
+  it('a rollback that leaves the replacement unreverted, its old resource gone, keeps the mark', async () => {
+    h.createLeavesCopyOnce = true;
+    h.deleteFails.set('Link-b', () => new Error('AccessDenied: not allowed to delete'));
+    await expect(h.deploy({ noRollback: false })).rejects.toThrow();
+    expect(h.order).toEqual(['update other-1', 'delete Link-a', 'create Link-b', 'delete Link-b', 'update other-1']);
+    expect(h.live.has('Link-a')).toBe(false);
+    expect(h.store.state!.resources['Link']!.physicalId).toBe('Link-a');
+    expect(h.store.state!.destroyUnsettled).toMatchObject({ inFlight: ['Link'] });
+  });
+
   it('a clean automatic rollback of the failed replacement clears the mark', async () => {
     h.createFailsOnce = true;
     await expect(h.deploy({ noRollback: false })).rejects.toThrow();
@@ -375,7 +393,8 @@ describe('ReplacementDeleteMarking batches its writes', () => {
     gates[0]!();
     await first;
     gates[1]!();
-    await expect(second).rejects.toThrow();
+    // An earlier save already named A, so its delete may go.
+    await second;
     expect([...marking.marked]).toEqual(['A']);
     expect(host.destroyUnsettled).toMatchObject({ inFlight: ['A'] });
   });

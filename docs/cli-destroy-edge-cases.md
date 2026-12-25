@@ -82,8 +82,8 @@ A replacement can delete the old resource while its record still names it:
 - before creating the new one (a type AWS links one at a time, `--replace`
   over a held name, `--recreate-via-*`, a type that cannot be updated in place);
 - after creating the new one, when its delete cannot wait for the end of the
-  deploy (an IAM inline policy, `UpdateReplacePolicy: Snapshot` on a type
-  snapshotted before its delete);
+  deploy (an IAM inline policy, a new copy keeping the old physical id, or a
+  record holding `NoEcho` values);
 - inside the resource's own update (an IAM role or managed policy, an ACM
   certificate, an API Gateway resource).
 

@@ -119,6 +119,7 @@ export async function rollbackFailedDeploy(
   let autoRollbackClean = false;
   forgetRevertRefusals(stackName, engine.stackRegion);
   let autoRollbackJournaled = false;
+  let replayedClean = false;
   let rollbackOrphans: StackOrphanRecord[] = [];
   let rollbackCreates: RolledBackCreate[] = [];
   let rollbackSuperseded: SupersededResourceRecord[] = [];
@@ -243,6 +244,8 @@ export async function rollbackFailedDeploy(
       },
       autoRollbackJournaled
     );
+    replayedClean =
+      rollbackResult.failures === 0 && rollbackResult.skipped === 0 && !rollbackResult.interrupted;
     // A skipped op was not reverted, so its journal segment must be kept.
     autoRollbackClean =
       autoRollbackJournaled &&
@@ -327,7 +330,7 @@ export async function rollbackFailedDeploy(
   if (autoRollbackClean) {
     Object.assign(newResources, withoutUnheldVersions(newResources, currentState));
   }
-  settleRevertedReplacements(engine, rollbackRemainingFailedOps);
+  if (replayedClean) settleRevertedReplacements(engine, rollbackRemainingFailedOps);
 
   // If rollback deleted resources, state must reflect it, or the next deploy thinks they still
   // exist.
@@ -484,7 +487,7 @@ export async function rollbackFailedDeploy(
   }
 }
 
-/** A failed replacement the rollback reverted no longer leaves a record of a deleted resource. */
+/** A failed replacement a clean rollback reverted no longer leaves a record of a deleted resource. */
 function settleRevertedReplacements(
   engine: DeployRun['engine'],
   remaining: readonly FailedOperation[]
