@@ -316,6 +316,7 @@ export function secretSplitHarness(): Harness {
       };
       const lockManager = {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        getLockInfo: async () => null,
         releaseLock: vi.fn().mockResolvedValue(undefined),
       };
       const dagBuilder = new DagBuilder();
@@ -383,6 +384,7 @@ export function secretSplitHarness(): Harness {
         stateBackend: backend,
         lockManager: {
           acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+          getLockInfo: async () => null,
           releaseLock: vi.fn().mockResolvedValue(undefined),
         },
         exportIndexStore,
