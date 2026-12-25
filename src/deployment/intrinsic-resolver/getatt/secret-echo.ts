@@ -327,7 +327,7 @@ function holdsProducerName(
   const ids = physicalIds.flatMap((id) => (typeof id === 'string' ? [id.toLowerCase()] : []));
   return [...wholeStringLeavesOf(stored)].some((leaf) =>
     dynamicReferenceTokens(leaf).some((token) => {
-      const plaintext = resolvedPlaintextOf(producer, token);
+      const plaintext = plaintextIn(value, token, producer);
       return plaintext !== undefined && ids.some((id) => id.includes(plaintext.toLowerCase()));
     })
   );

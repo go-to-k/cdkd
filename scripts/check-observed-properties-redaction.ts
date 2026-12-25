@@ -254,6 +254,29 @@ export const EXEMPTIONS: readonly Exemption[] = [
       'leaf exactly and the text outside the tokens holds no recorded plaintext ' +
       '(`provenTemplateText`); every other leaf is the redacted one. The unit test reads that wiring',
   },
+  {
+    file: 'src/deployment/deploy-engine/update/compare-record.ts',
+    fn: 'compareWithRecord',
+    count: 2,
+    reason:
+      'a legacy leaf is replaced by the redacted template value (`redactForState`, then the mask at ' +
+      'each NoEcho position); `withUnreadComposedLeaves` only puts the recorded mask in its place',
+  },
+  {
+    file: 'src/deployment/deploy-engine/update/repeated-secret-repair.ts',
+    fn: 'repairRepeatedSecretReads',
+    count: 1,
+    reason:
+      'a leaf already on the record stays, or becomes the redacted template value `compareWithRecord` ' +
+      'passes in (its entry above)',
+  },
+  {
+    file: 'src/deployment/secret-redaction/off-template-echo.ts',
+    fn: 'withOffTemplateEchoesMasked',
+    count: 1,
+    reason:
+      'the bag already on the record, with more leaves masked (`maskOffTemplateEchoes`); it adds no value',
+  },
 ];
 
 /**
