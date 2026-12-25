@@ -178,6 +178,7 @@ export async function updateWithRollbackRetry(
     shownId,
     {
       ...UNSETTLED_REVERT_RETRY_SCHEDULE,
+      ...(replaysCreatedResource(provider, resourceType) && { replayCreatedResource: true }),
       logger: maskedLogger,
       ...interrupt('Rollback interrupted while waiting for a resource to settle'),
       isRetryable: (_text, error) => {

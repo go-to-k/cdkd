@@ -501,6 +501,28 @@ describe('every retry loop around a create forwards the declaration (go-to-k/cdk
       });
     });
 
+  /** The call's text with every nested `withRetry(...)` cut out, so each loop answers for itself. */
+  const ownText = (text: string): string => {
+    let out = text.slice(1);
+    for (let at = out.search(/withRetry\(/); at !== -1; at = out.search(/withRetry\(/)) {
+      const open = at + 'withRetry'.length;
+      out = out.slice(0, at) + out.slice(open + callText(out, open).length);
+    }
+    return out;
+  };
+
+  /** Top-level arguments of a call's text, `(a, b(c, d), e)` -> 3. */
+  const argumentCount = (text: string): number => {
+    let depth = 0;
+    let count = 1;
+    for (const ch of text.slice(1, -1)) {
+      if ('([{'.includes(ch)) depth++;
+      else if (')]}'.includes(ch)) depth--;
+      else if (ch === ',' && depth === 0) count++;
+    }
+    return text.slice(1, -1).trim().endsWith(',') ? count - 1 : count;
+  };
+
   it('a bare withRetry wrapping a create passes replayCreatedResource', () => {
     // `drift --revert` never replaces, so its update() re-creates nothing.
     const sites = calls(/(?<![.\w])withRetry\(/g).filter(
@@ -509,14 +531,22 @@ describe('every retry loop around a create forwards the declaration (go-to-k/cdk
     // The rollback re-create (both loops) and revert (both loops), and the two delete-then-create
     // replacement loops.
     expect(sites.length).toBeGreaterThanOrEqual(6);
-    for (const site of sites) expect({ at: site.at, forwards: /replayCreatedResource/.test(site.text) }).toEqual({ at: site.at, forwards: true });
+    for (const site of sites) {
+      const forwards = /replayCreatedResource/.test(ownText(site.text));
+      expect({ at: site.at, forwards }).toEqual({ at: site.at, forwards: true });
+    }
   });
 
   it("the engine's withRetry around a create or an update is told the type", () => {
     const sites = calls(/(?<=\b(?:engine|deps))\.withRetry\(/g);
     expect(sites.length).toBeGreaterThanOrEqual(7);
+    // A create passes the type as `createOfType` (7th), an update as `updateOfType` (8th): the
+    // 7th also turns on the socket-reset replay, which an update must not get.
     for (const site of sites) {
-      expect({ at: site.at, typed: /,\s*resourceType\s*\)$/.test(site.text) }).toEqual({ at: site.at, typed: true });
+      const slot = /\.create\(/.test(site.text) ? 7 : 8;
+      const typed =
+        /,\s*resourceType\s*,?\s*\)$/.test(site.text) && argumentCount(site.text) === slot;
+      expect({ at: site.at, typed }).toEqual({ at: site.at, typed: true });
     }
   });
 });
