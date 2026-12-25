@@ -139,6 +139,7 @@ const DIFF_RECURSIVE_ORDER = [
   'preview-record-heals.ts',
   'replace-resource-preview.ts',
   'allow-change.ts',
+  'naming-judges.ts',
   'compute-stack-diff.ts',
   'producer-states-from.ts',
   'secret-readers.ts',

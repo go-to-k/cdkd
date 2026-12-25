@@ -210,7 +210,11 @@ function withOtherSecretsMasked(held: unknown, stored: unknown): unknown {
   if (held === null || typeof held !== 'object') return held;
   if (Array.isArray(stored)) {
     if (!Array.isArray(held) || held.length !== stored.length) return held;
-    const items = held.map((item, i) => withOtherSecretsMasked(item, stored[i]));
+    // AWS may reorder the list: an element the record itself holds stays as it is.
+    const recorded = new Set(stored.map(canonicalJson));
+    const items = held.map((item, i) =>
+      recorded.has(canonicalJson(item)) ? item : withOtherSecretsMasked(item, stored[i])
+    );
     return items.some((item, i) => item !== held[i]) ? items : held;
   }
   let out: Record<string, unknown> | undefined;
