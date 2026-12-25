@@ -103,6 +103,7 @@ export async function bootServers({
         }
       }
     }
+    const sigV4Region = canonicalizeRegion(options.region);
     const defaultRegion = canonicalizeRegion(
       options.region ?? process.env['AWS_REGION'] ?? process.env['AWS_DEFAULT_REGION'] ?? undefined
     );
@@ -123,7 +124,7 @@ export async function bootServers({
       sigV4WarnedForeignIds,
       sigV4Strict: options.strictSigv4 === true,
       ...(defaultRegion && { defaultRegion }),
-      ...(options.region !== undefined && { sigV4Region: options.region }),
+      ...(sigV4Region !== undefined && { sigV4Region }),
     });
     servers.push({ group, server: started });
     if (basePort !== 0) nextPort += 1;

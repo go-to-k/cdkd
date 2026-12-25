@@ -1,5 +1,5 @@
 import { getLogger } from '../../../utils/logger.js';
-import { displayStackName } from '../../../utils/display-safe.js';
+import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import type { RouteWithAuth } from '../../../local/authorizer-resolver.js';
 import { buildCognitoJwksUrl, buildJwksUrlFromIssuer } from '../../../local/cognito-jwt.js';
@@ -79,7 +79,7 @@ export function warnUnenforcedMutualTls(stacks: readonly StackInfo[]): void {
       }
       if ((resource.Properties ?? {})['MutualTlsAuthentication'] === undefined) continue;
       getLogger().warn(
-        `${displayStackName(`${stack.stackName}/${logicalId}`)} requires mutual TLS on its custom domain; cdkd local start-api serves without client certificates unless --mtls-truststore / --mtls-cert / --mtls-key are set.`
+        safeMsg`${displayStackName(`${stack.stackName}/${logicalId}`)} requires mutual TLS on its custom domain; cdkd local start-api serves without client certificates unless --mtls-truststore / --mtls-cert / --mtls-key are set.`
       );
     }
   }
