@@ -178,7 +178,7 @@ function subText(operand: unknown, scope: Scope): ValueText {
   return joinText('', parts, closed);
 }
 
-/** The text of a parameter that holds a reference: a `Fn::Join` resolves it, a cut does not. */
+/** The text of a parameter or mapping that holds a reference: `Fn::Join` resolves it, a cut does not. */
 function spelledTextOf(text: unknown): string | undefined {
   return isPlainObject(text) &&
     Object.keys(text).length === 1 &&
@@ -261,7 +261,10 @@ function expand(value: unknown, scope: Scope): ValueText {
             ? found[String(name)]
             : undefined;
       }
-      return found === undefined ? { text: { [key]: texts }, closed: false } : closedText(found);
+      if (found === undefined) return { text: { [key]: texts }, closed: false };
+      return typeof found === 'string' && mentionsDynamicReference(found)
+        ? closedText({ parameter: found })
+        : closedText(found);
     }
     case 'Fn::Join': {
       if (Array.isArray(operand) && typeof operand[0] === 'string' && Array.isArray(operand[1])) {
@@ -365,7 +368,6 @@ export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueT
         const input = sources.parameterInput(name);
         if (input.kind === 'unknown') throw new UnknownText();
         if (input.kind === 'value') return closedText(input.value);
-        // A parameter gives the text of the reference, which a cut splits before it is resolved.
         if (input.spelled !== undefined) return closedText({ parameter: input.spelled });
         const given = input.passed ?? own({ Ref: name });
         passed.set(name, valueTextDigest(given));

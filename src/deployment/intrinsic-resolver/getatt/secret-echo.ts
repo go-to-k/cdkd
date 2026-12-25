@@ -104,6 +104,21 @@ function hideFromLines(
   }
 }
 
+/** The text `token` stands for. A nested stack's parameter reaches its pass without a pair. */
+function plaintextIn(
+  value: unknown,
+  token: string,
+  from: RecordedSecretValues
+): string | undefined {
+  const resolved = resolvedPlaintextOf(from, token);
+  if (resolved !== undefined) return resolved;
+  const leaves = scalarLeaves(value);
+  return [...from].find(
+    ([plaintext, form]) =>
+      form === token && plaintext !== '' && leaves.some((leaf) => leaf.includes(plaintext))
+  )?.[0];
+}
+
 /**
  * Give the reader's pass what the producer's record will say about `value`, so both records agree
  * and an unchanged redeploy compares equal.
@@ -125,12 +140,7 @@ function carryStoredForm(
   const whole: string[] = [];
   for (const leaf of wholeStringLeavesOf(stored)) {
     for (const token of dynamicReferenceTokens(leaf)) {
-      // A nested stack's parameter reaches its pass without a pair.
-      const inherited =
-        stored === token && typeof value === 'string' && from.get(value) === token
-          ? value
-          : undefined;
-      const plaintext = resolvedPlaintextOf(from, token) ?? inherited;
+      const plaintext = plaintextIn(value, token, from);
       // The producer was sent the text of the reference, which holds no secret.
       if (plaintext === undefined && scalarLeaves(value).some((text) => text.includes(token))) {
         continue;
@@ -271,7 +281,7 @@ function mayCarryPairs(value: unknown, stored: unknown, from: RecordedSecretValu
   let found = false;
   for (const leaf of wholeStringLeavesOf(stored)) {
     for (const token of dynamicReferenceTokens(leaf)) {
-      const plaintext = resolvedPlaintextOf(from, token);
+      const plaintext = plaintextIn(value, token, from);
       if (plaintext === undefined) continue;
       if (!text.some((part) => part.includes(plaintext))) return false;
       found = true;

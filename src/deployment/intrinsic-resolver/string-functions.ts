@@ -289,8 +289,10 @@ export async function resolveSelect(
 
   const result: unknown = resolvedList[position];
   if (context.recordedSecretValues) {
+    const found = publicPieces.get(resolvedList);
     // allow-template-keyed-bag-read: a bounds-checked array index
-    notePublicPiece(context.recordedSecretValues, publicPieces.get(resolvedList)?.[position]);
+    const taken = found?.pieces[position] === true;
+    notePublicPiece(context.recordedSecretValues, taken, found?.besideReference === true);
   }
   listReads.settleItem(resolvedList, position);
   resolver.logger.debug(
@@ -424,8 +426,11 @@ function noteCutInheritedSecrets(
  */
 const piecesOfMasked = new WeakMap<readonly unknown[], readonly string[]>();
 
-/** For a split over a value an attribute returned, whether each piece is public text. */
-const publicPieces = new WeakMap<readonly unknown[], readonly boolean[]>();
+/** For a split over text that holds a secret, whether each piece is public. */
+const publicPieces = new WeakMap<
+  readonly unknown[],
+  { pieces: readonly boolean[]; besideReference: boolean }
+>();
 
 /**
  * A piece beside the value of an attribute is public. After a value that holds the delimiter none
@@ -452,15 +457,15 @@ function notePublicPieces(
     }
   }
   let start = 0;
-  publicPieces.set(
-    pieces,
-    pieces.map((piece) => {
+  publicPieces.set(pieces, {
+    pieces: pieces.map((piece) => {
       const from = start;
       const to = from + piece.length;
       start = to + delimiter.length;
       return !spans.some((span) => span.start < to && (span.end > from || span.cut));
-    })
-  );
+    }),
+    besideReference: read.length > 0,
+  });
 }
 
 /** What the refused split still gives: the text before the first reference, whatever it holds. */

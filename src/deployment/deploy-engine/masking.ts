@@ -84,6 +84,8 @@ export class SecretsRunState {
   maskedMoves = new Map<string, MaskedMove>();
   /** Updates that sent nothing, as their resources hold every value already. */
   unsentUpdates = new Set<string>();
+  /** Updates that sent nothing, though no record shows whether the value AWS holds is a new one. */
+  unsentUnknown = new Set<string>();
   owedReaders: OwedReaders = new Map();
   /** Nested stacks whose run changed nothing. */
   unchangedChildRuns = new Set<string>();

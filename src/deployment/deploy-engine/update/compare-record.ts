@@ -83,6 +83,7 @@ import {
   readsRepeatedSecret,
   repairRepeatedSecretReads,
 } from './repeated-secret-repair.js';
+import { readsPropertyOf } from '../producer-moves.js';
 import { settleSplitPieces } from './settle-split-pieces.js';
 import { maskedReferenceTokens } from '../../secret-redaction/derived-secret-leaves.js';
 import { referenceProvenanceOf } from '../../reference-provenance-record.js';
@@ -508,17 +509,26 @@ export async function compareWithRecord(
     rewrittenPaths.size === 0 &&
     keyOrderFreeJson(desiredForSkipCheckAsWritten) === keyOrderFreeJson(currentPropsAsWritten);
   // The value is known in this run only because an unchanged child ran: it is what was sent before.
-  let unsentProducers: ReadonlySet<string> | undefined;
+  let suppliesSent: boolean | undefined;
   // A resource that is not sent leaves only the mask to a reader that is.
-  const unsentProducersOf = (): ReadonlySet<string> =>
-    (unsentProducers ??= suppliesSentReader(
+  const unsentProducersOf = (key: string): ReadonlySet<string> => {
+    const { unchangedChildRuns, unsentUpdates, unsentUnknown } = engine.secretsRun;
+    suppliesSent ??= suppliesSentReader(
       logicalId,
       engine.replacementRun.plan,
       template,
       noEchoSources?.conditions
-    )
-      ? engine.secretsRun.unchangedChildRuns
-      : new Set([...engine.secretsRun.unchangedChildRuns, ...engine.secretsRun.unsentUpdates]));
+    );
+    return suppliesSent
+      ? unchangedChildRuns
+      : new Set([
+          ...unchangedChildRuns,
+          ...unsentUpdates,
+          ...[...unsentUnknown].filter(
+            (id) => !readsPropertyOf(desiredProps[key], id, stateResources[id]?.properties)
+          ),
+        ]);
+  };
   const suppliesFreshMaskOnlyValue =
     pendingParameterLeaves.size > 0 ||
     Object.keys(resolvedProps).some(
@@ -528,7 +538,7 @@ export async function compareWithRecord(
           recordMatchesDesired &&
           readsOnlyUnchangedChildren(
             takenFnIfArms(desiredProps[key], noEchoSources?.conditions ?? {}),
-            unsentProducersOf(),
+            unsentProducersOf(key),
             engine.replacementRun.plan
           )
         )

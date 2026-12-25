@@ -1,3 +1,4 @@
+import { readsMovedNestedOutput } from '../producer-moves.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { coerceResolvedProperties } from '../coerce-resolved.js';
 import { childLostWithRecreatedParent } from '../../child-of-recreated-parent.js';
@@ -273,6 +274,15 @@ export async function resolveUpdateInputs(
         )) === true
     )
   );
+  for (const key of Object.keys(desiredProps)) {
+    if (
+      !movedMasked.has(key) &&
+      holdsMaskLeaf(currentProps[key]) &&
+      readsMovedNestedOutput(engine, desiredProps[key], stateResources, conditions)
+    ) {
+      movedMasked.add(key);
+    }
+  }
   const corpora = [
     updateSecrets,
     engine.secretsRun.fingerprintNoEchoValues,

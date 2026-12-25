@@ -43,9 +43,17 @@ import {
   maskedPropertyFingerprintsOf,
   withRebaselinedFingerprints,
 } from '../../masked-property-fingerprints.js';
-import { isPublicPiece } from '../../secret-redaction/consumed-references.js';
+import { holdsNoSecretText } from '../../secret-redaction/consumed-references.js';
 import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redaction-masks.js';
-import { maskedMoveReadBy, noteMaskedMoves } from '../producer-moves.js';
+import {
+  maskedMoveReadBy,
+  noteMaskedMoves,
+  readsOnlyReferenceParameters,
+} from '../producer-moves.js';
+import { takenFnIfArms } from '../../recreate-target-readers.js';
+import { readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
+import { hasMaskedReader, suppliesSentReader } from '../owed-readers.js';
+import { passedSecretSendFailed } from '../../passed-secret-marks.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { readsProducerReplacedThisRun, setAtCoordinate } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
@@ -309,13 +317,14 @@ export async function provisionUpdate(
       splitPieces.proven
     );
   }
-  /** Text beside the secret of another resource, written as before: it cannot have moved. */
+  /** Public text beside a secret, written as before: only the secret can have moved. */
   const readsPublicPiece = (key: string): boolean => {
     const source = desiredProps[key];
     return (
       typeof source === 'object' &&
       source !== null &&
-      isPublicPiece(updateSecrets, source) &&
+      holdsNoSecretText(updateSecrets, source) &&
+      (!movedAsWritten(key) || readsOnlyReferenceParameters(source, context.parameters)) &&
       maskedPropertyFingerprintsOf(currentResource).get(key) === maskedPropertyFingerprint(source)
     );
   };
@@ -352,6 +361,11 @@ export async function provisionUpdate(
         ...otherFreshAt(pc.path),
         ...(pendingParameterLeaves.get(pc.path) ?? []),
       ];
+      if (!forced && !typeChanged && readsPublicPiece(pc.path)) {
+        noEchoHeldPaths.add(pc.path);
+        lowered.push({ ...pc, requiresReplacement: false });
+        continue;
+      }
       if (!isReplacementCeiling(pc) && freshLeaves.length === 0) {
         lowered.push(pc);
         continue;
@@ -380,11 +394,6 @@ export async function provisionUpdate(
       if (moved && conditionalVerdict !== false) {
         warnWitnessReplacement(pc.path);
         lowered.push(pc);
-        continue;
-      }
-      if (freshLeaves.length > 0 && !nested && !forced && readsPublicPiece(pc.path)) {
-        noEchoHeldPaths.add(pc.path);
-        lowered.push({ ...pc, requiresReplacement: false });
         continue;
       }
       if (freshLeaves.length > 0 && !nested) {
@@ -462,6 +471,27 @@ export async function provisionUpdate(
         noEchoHeldPaths.add(pc.path);
         keptNoEchoMacSink(engine, logicalId, noEchoHeldPaths)(pc.path);
       }
+    }
+  }
+
+  // No record shows whether such a producer moved, so only AWS can prove that this one holds it.
+  if (
+    mayTakeNoChangeSkip &&
+    engine.secretsRun.unsentUnknown.size > 0 &&
+    !suppliesSentReader(logicalId, engine.replacementRun.plan, template, conditions)
+  ) {
+    const { unchangedChildRuns, unsentUpdates, unsentUnknown } = engine.secretsRun;
+    const unsent = new Set([...unchangedChildRuns, ...unsentUpdates, ...unsentUnknown]);
+    for (const key of Object.keys(resolvedProps)) {
+      const leaves = otherFreshAt(key);
+      if (leaves.length === 0 || noEchoHeldPaths.has(key) || pendingParameterLeaves.has(key)) {
+        continue;
+      }
+      const source = takenFnIfArms(desiredProps[key], conditions ?? {});
+      if (!readsOnlyUnchangedChildren(source, unsent, engine.replacementRun.plan)) continue;
+      const read = await readOnce();
+      if ('failure' in read || !Object.hasOwn(read.live, key)) continue;
+      if (liveHoldsFreshLeaves(read.live, resolved, key, leaves)) noEchoHeldPaths.add(key);
     }
   }
 
@@ -583,12 +613,7 @@ export async function provisionUpdate(
     }
   }
 
-  const {
-    confirmed: macConfirmedPaths,
-    changed: macChangedPaths,
-    readsOther: macReadsOther,
-  } = noEchoMacVerdicts({
-    candidates: parameterUnreportedPaths,
+  const macInputs = {
     record: currentResource,
     templateProperties: desiredProps,
     sources: noEchoSources,
@@ -599,7 +624,12 @@ export async function provisionUpdate(
     unsettledNames,
     current: engine.noEchoRun.noEchoMacs?.settled(),
     inputBindings: engine.noEchoRun.noEchoMacInputBindings.get(logicalId),
-  });
+  };
+  const {
+    confirmed: macConfirmedPaths,
+    changed: macChangedPaths,
+    readsOther: macReadsOther,
+  } = noEchoMacVerdicts({ ...macInputs, candidates: parameterUnreportedPaths });
   for (const key of macConfirmedPaths) parameterSettledPaths.add(key);
   if (macConfirmedPaths.size > 0 || macChangedPaths.size > 0) {
     const decided = parameterUnreadablePaths.filter(
@@ -627,20 +657,48 @@ export async function provisionUpdate(
   // recreate target.
   const confirmedPaths = new Set([...noEchoHeldPaths, ...parameterSettledPaths]);
   if (!sendsUnproven(confirmedPaths)) engine.secretsRun.sentUnprovenMask.delete(logicalId);
+  // AWS holds what this deploy would send. Its readers may still hold what it held before.
+  const recordedSame = new Set(macConfirmedPaths);
+  const heldMoved = new Set<string>();
+  let heldMove: 'moved' | 'unknown' | undefined;
+  if (confirmedPaths.size > 0 && mayTakeNoChangeSkip) {
+    const held = noEchoMacVerdicts({
+      ...macInputs,
+      candidates: new Set([...confirmedPaths].filter((key) => !macConfirmedPaths.has(key))),
+    });
+    for (const key of held.confirmed) recordedSame.add(key);
+    for (const key of held.readsOther) {
+      if (await resolved.inputsUnmoved(key)) recordedSame.add(key);
+    }
+    for (const key of confirmedPaths) {
+      if (held.changed.has(key) || passedSecretSendFailed(currentResource, key)) heldMoved.add(key);
+      else if (!recordedSame.has(key)) heldMove = 'unknown';
+    }
+    if (heldMoved.size > 0) heldMove = 'moved';
+  }
   noteMaskedMoves(
     engine,
     logicalId,
-    unprovenKeys.filter((key) => !confirmedPaths.has(key)),
+    unprovenKeys.filter((key) => !recordedSame.has(key)),
     (key) =>
       movedAsWritten(key) ||
+      heldMoved.has(key) ||
       macChangedPaths.has(key) ||
       readBackOther.has(key) ||
       producerReplaced(key) ||
       maskedMoveReadBy(engine, desiredProps[key], conditions) === 'moved'
   );
+  const sentForReaders =
+    heldMove === 'moved'
+      ? hasMaskedReader(logicalId, stateResources, template, conditions)
+      : // What AWS reports back is served without a send.
+        macConfirmedPaths.size > 0 &&
+        suppliesSentReader(logicalId, engine.replacementRun.plan, template, conditions);
+  if (heldMove === 'moved' && sentForReaders) engine.secretsRun.sentUnprovenMask.add(logicalId);
   if (
     confirmedPaths.size > 0 &&
     mayTakeNoChangeSkip &&
+    !sentForReaders &&
     Object.keys(resolvedProps).every(
       (key) =>
         confirmedPaths.has(key) ||
@@ -688,7 +746,16 @@ export async function provisionUpdate(
       );
     }
     recordUnsent();
-    engine.secretsRun.unsentUpdates.add(logicalId);
+    // AWS holds these values, so its answer serves a reader of this resource.
+    const positioned = engine.noEchoRun.noEchoPositionedValues;
+    positioned.set(
+      logicalId,
+      new Set([
+        ...(positioned.get(logicalId) ?? []),
+        ...[...confirmedPaths].map((key) => keyOrderFreeJson(resolvedProps[key])),
+      ])
+    );
+    engine.secretsRun[heldMove === 'unknown' ? 'unsentUnknown' : 'unsentUpdates'].add(logicalId);
     engine.attemptedResolvedProps.delete(logicalId);
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);

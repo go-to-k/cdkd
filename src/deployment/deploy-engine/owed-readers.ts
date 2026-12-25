@@ -37,18 +37,39 @@ export function noteOwedReaders(
   const moved =
     replaced || isCustomResourceType(change.resourceType) || run.sentUnprovenMask.has(logicalId);
   if (!moved) return;
-  const owed = new Map<string, Set<string>>();
+  const owed = maskedReadersOf(logicalId, resources, template, conditions);
+  if (owed.size > 0) run.owedReaders.set(logicalId, owed);
+}
+
+function maskedReadersOf(
+  logicalId: string,
+  resources: Readonly<Record<string, ResourceState>>,
+  template: CloudFormationTemplate,
+  conditions: Record<string, boolean> | undefined
+): Map<string, Set<string>> {
+  const found = new Map<string, Set<string>>();
   for (const [reader, record] of Object.entries(resources)) {
     if (reader === logicalId || !Object.hasOwn(template.Resources, reader)) continue;
     const desired = template.Resources[reader]?.Properties ?? {};
     for (const [key, value] of Object.entries(record.properties ?? {})) {
       if (!holdsMaskLeaf(value) || !Object.hasOwn(desired, key)) continue;
       eachAttributeRead(takenFnIfArms(desired[key], conditions ?? {}), (target) => {
-        if (target === logicalId) owed.set(reader, (owed.get(reader) ?? new Set()).add(key));
+        if (target === logicalId) found.set(reader, (found.get(reader) ?? new Set()).add(key));
       });
     }
   }
-  if (owed.size > 0) run.owedReaders.set(logicalId, owed);
+  return found;
+}
+
+export function hasMaskedReader(
+  logicalId: string,
+  resources: Readonly<Record<string, ResourceState>>,
+  template: CloudFormationTemplate | undefined,
+  conditions: Record<string, boolean> | undefined
+): boolean {
+  return (
+    template !== undefined && maskedReadersOf(logicalId, resources, template, conditions).size > 0
+  );
 }
 
 /** Whether an update of more than a possible move, or a create, reads `logicalId`, also through others. */
@@ -68,7 +89,8 @@ export function suppliesSentReader(
       const desired = takenFnIfArms(template?.Resources[id]?.Properties, conditions ?? {});
       eachAttributeRead(desired, (target) => (reads ||= target === producer));
       if (!reads) continue;
-      if (change.changeType === 'CREATE' || !onlyRechecks(change)) return true;
+      const own = (change.propertyChanges ?? []).some((pc) => pc.inPlacePropagated !== true);
+      if (change.changeType === 'CREATE' || (own && !onlyRechecks(change))) return true;
       seen.add(id);
     }
   }

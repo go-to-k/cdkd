@@ -48,6 +48,10 @@ export interface Harness {
   saves: number;
   /** Logical ids whose create and update AWS refuses. */
   refused: Set<string>;
+  /** Logical ids whose create or update AWS applies and then reports as failed. */
+  appliedThenFailed: Set<string>;
+  /** The run is killed once AWS applied the update of this one: nothing is sent or saved after. */
+  killedAfter?: string;
   /** Lets a deploy read a resource back from AWS. */
   readsBack: boolean;
   /** Attributes repeat the properties sent, as an SSM parameter's `Value` does. */
@@ -76,10 +80,19 @@ function templateFile(
 export function secretSplitHarness(): Harness {
   let created = 0;
   const live = new Map<string, Record<string, unknown>>();
+  let killed = false;
   const refuse = (id: string): void => {
+    if (killed) throw new Error('the run was killed');
     if (h.refused.has(id)) {
       throw Object.assign(new Error('refused by AWS'), { name: 'ValidationException' });
     }
+  };
+  const applied = (id: string): void => {
+    if (h.killedAfter === id) {
+      killed = true;
+      throw new Error('the run was killed');
+    }
+    if (h.appliedThenFailed.has(id)) throw new Error('timed out waiting for the resource');
   };
   const attributesOf = (properties: Record<string, unknown>): Record<string, unknown> =>
     structuredClone(h.echo?.(properties) ?? (h.repeats ? properties : {}));
@@ -92,6 +105,7 @@ export function secretSplitHarness(): Harness {
       refuse(id);
       h.sent.push(`create ${id}`);
       live.set(id, structuredClone(properties));
+      applied(id);
       created += 1;
       return { physicalId: `p-${created}`, ...returned(type, properties) };
     },
@@ -99,6 +113,7 @@ export function secretSplitHarness(): Harness {
       refuse(id);
       h.sent.push(`update ${id}`);
       live.set(id, structuredClone(properties));
+      applied(id);
       return {
         physicalId,
         wasReplaced: false,
@@ -142,6 +157,7 @@ export function secretSplitHarness(): Harness {
     },
     listStacks: async () => [...h.states.keys()].map((stackName) => ({ stackName, region: REGION })),
     saveState: async (name: string, _r: string, next: StackState) => {
+      if (killed) throw new Error('the run was killed');
       h.states.set(name, JSON.parse(JSON.stringify(next)) as StackState);
       h.saves += 1;
       return 'etag';
@@ -174,12 +190,14 @@ export function secretSplitHarness(): Harness {
     live,
     saves: 0,
     refused: new Set(),
+    appliedThenFailed: new Set(),
     readsBack: false,
     repeats: false,
     journal: [],
     deploy: async (template, extra = {}, child, grandchild) => {
       clearRecordedSecretExpressions();
       h.sent.length = 0;
+      killed = false;
       h.journal.length = 0;
       h.plan.clear();
       const nested = new NestedStackProvider();

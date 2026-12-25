@@ -140,11 +140,11 @@ describe('an attribute that holds the secret its producer was sent', () => {
     const before = valueOf(h, row);
     vi.mocked(getLogger().warn).mockClear();
     await h.deploy(templateOf(row, 'other'));
-    // Whether a `NoEcho` value moved is not known at the plan, and nothing is replaced for that.
+    // Without the key nothing proves that a `NoEcho` value moved, and nothing is replaced for that.
     const kept =
       row.source === 'a NoEcho parameter' &&
       row.property === 'Endpoint' &&
-      row.attribute !== 'Value';
+      !row.kms;
     if (kept) {
       expect(valueOf(h, row)).toBe(before);
       expect(warned()).toContain('--replace-resource R');
