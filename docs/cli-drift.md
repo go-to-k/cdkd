@@ -439,6 +439,11 @@ was already there is reported as added. The statement AWS adds to a log group's
 policy when a service delivers logs to it (`AWSLogDeliveryWrite…`) is not drift,
 and a revert keeps it.
 
+An on-demand read limit (`ReadOnDemandThroughputSettings`) of a global table
+replica outside the deploy Region, or of its index, is compared only when your
+template declares it. A declared limit that was removed in AWS shows as
+`MaxReadRequestUnits: -1`, which means no limit.
+
 A role, user or group whose template does not set `ManagedPolicyArns` or
 `Policies` (or, on a role or user, `PermissionsBoundary`; on a user,
 `Groups`) holds none in AWS either, so drift compares each of them anyway, on either baseline. A

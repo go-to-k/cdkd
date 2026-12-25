@@ -43,6 +43,7 @@ entry has a `cause` field holding one of the names below.
 | [`noEchoParameter`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
 | [`maskedEcho`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
 | [`derivedSecret`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
+| [`secretInRecord`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
 
 The last column applies to a run without `--accept` or `--revert`, and only
 when nothing drifted. A run that found drift exits `1` whatever else it
@@ -206,7 +207,7 @@ cdkd state show MyStack --json
 
 ### `unresolvedToken`, `noEchoParameter` and `maskedEcho`: permanent causes
 
-These four (with `derivedSecret`) do not change the exit code, because
+These five (with `derivedSecret` and `secretInRecord`) do not change the exit code, because
 nothing you run can clear them.
 
 - **`unresolvedToken`**: state holds `{{resolve:...}}` text that cdkd does not
@@ -226,6 +227,9 @@ nothing you run can clear them.
   another stack's secret output, which no
   `{{resolve:...}}` string can stand for. See
   [Redacted (`NoEcho`) baselines](cli-drift-secrets.md#redacted-noecho-baselines).
+- **`secretInRecord`**: state holds a name or a value that the comparison needs
+  only as a secret reference or `***`, such as the name of a global table
+  replica's index. A warning names the property.
 
 In every case every other property of the resource is compared.
 

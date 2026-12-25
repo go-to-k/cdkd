@@ -577,4 +577,8 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9067: a hit only withholds: the setting is not sent, and drift does not compare it",
   },
+  "src/provisioning/providers/dynamodb-globaltable/replica-secret-members.ts#recordHides#valueMentionsDynamicReference(text)": {
+    count: 1,
+    why: "go-to-k/cdkd#9263: a hit only withholds: drift does not compare the member, and a revert does not send or clear it",
+  },
 };

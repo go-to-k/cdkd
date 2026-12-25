@@ -1,5 +1,6 @@
 import {
   UpdateTableCommand,
+  type ReplicaGlobalSecondaryIndex,
   type UpdateReplicationGroupMemberAction,
 } from '@aws-sdk/client-dynamodb';
 import type { ReplicaSetting } from '../../dynamodb-replica-settings.js';
@@ -18,8 +19,16 @@ import {
   toSdkReplicaGlobalSecondaryIndexes,
   toSdkReplicaThroughputOverrides,
   diffReplicas,
+  collectTableOnDemandCeilings,
   deepEqual,
 } from './gsi-diff.js';
+import {
+  declaresReadLimit,
+  droppedIndexLimits,
+  readLimitsOf,
+  sendOwnRegionLimits,
+  revertMayHideLimit,
+} from './replica-limit-updates.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
@@ -159,7 +168,17 @@ export async function updatePhaseReplicas(
       logicalId,
       newBilling,
       undefined,
-      maskSecrets
+      maskSecrets,
+      {
+        table:
+          collectTableOnDemandCeilings(properties, currentRegion).read.value !== undefined &&
+          !revertMayHideLimit(context, region),
+        indexes: new Set(
+          [...readLimitsOf(describeResp.Table).indexes].filter(
+            (name) => !revertMayHideLimit(context, region, name)
+          )
+        ),
+      }
     );
 
     const newReplicaTags: unknown = replica['Tags'];
@@ -194,6 +213,7 @@ export async function updatePhaseReplicas(
       );
     }
   }
+  const desiredIndexes = new Set(indexNamesOf(properties));
   for (const replica of replicaDiff.modified) {
     throwIfDeadlineExpired();
     const region = replica['Region'] as string | undefined;
@@ -257,8 +277,19 @@ export async function updatePhaseReplicas(
       undefined,
       maskSecrets
     );
-    if (replicaIndexes) {
-      updateAction.GlobalSecondaryIndexes = replicaIndexes;
+    const indexResets =
+      oldBilling === newBilling && newBilling !== 'PROVISIONED'
+        ? droppedIndexLimits(
+            oldReplica,
+            replica,
+            (name) =>
+              liveIndexNames.has(name) &&
+              desiredIndexes.has(name) &&
+              !revertMayHideLimit(context, region, name)
+          )
+        : [];
+    if (replicaIndexes || indexResets.length > 0) {
+      updateAction.GlobalSecondaryIndexes = [...(replicaIndexes ?? []), ...indexResets];
     }
     // A dropped on-demand ceiling is reset with -1; never send an empty `{}` block, which wedges
     // the table in UPDATING.
@@ -286,7 +317,7 @@ export async function updatePhaseReplicas(
       if (
         oldReplicaOverrides.OnDemandThroughputOverride?.MaxReadRequestUnits !== undefined &&
         updateAction.OnDemandThroughputOverride === undefined &&
-        !declaresReplicaMember(replica, 'ReadOnDemandThroughputSettings')
+        !declaresReadLimit(replica)
       ) {
         updateAction.OnDemandThroughputOverride = {
           MaxReadRequestUnits: REPLICA_ON_DEMAND_OVERRIDE_RESET,
@@ -468,9 +499,17 @@ export async function sendNewIndexReads(
   this: DynamoDBGlobalTableProvider,
   scope: Pick<
     UpdateInScopeLocals,
-    'properties' | 'physicalId' | 'logicalId' | 'maskSecrets' | 'currentRegion'
+    | 'properties'
+    | 'previousProperties'
+    | 'physicalId'
+    | 'logicalId'
+    | 'maskSecrets'
+    | 'currentRegion'
+    | 'context'
   > &
-    Pick<UpdatePhasePlanResult, 'newBilling'> & {
+    Pick<UpdatePhasePlanResult, 'newBilling' | 'describeResp'> & {
+      /** The deploy Region's index read limits, held back from the table-wide update. */
+      ownReads: readonly ReplicaGlobalSecondaryIndex[];
       /** Only the indexes this update created: one deleted by hand is not made again. */
       created: ReadonlySet<string>;
       unlistedRegions: readonly string[];
@@ -478,6 +517,20 @@ export async function sendNewIndexReads(
 ): Promise<boolean> {
   const { properties, physicalId, logicalId, maskSecrets, currentRegion, newBilling } = scope;
   let indexesReady = false;
+  const waitForCreated = async (): Promise<void> => {
+    if (indexesReady) return;
+    await this.waitForIndexesActive(physicalId, logicalId, {
+      maskSecrets,
+      proceedNote: 'AWS may refuse the replica reads and auto-scaling of a still-building index.',
+    });
+    indexesReady = true;
+  };
+  if (scope.ownReads.length > 0) {
+    if (scope.ownReads.some((index) => scope.created.has(index.IndexName ?? ''))) {
+      await waitForCreated();
+    }
+    await sendOwnRegionLimits.call(this, scope, { GlobalSecondaryIndexes: [...scope.ownReads] });
+  }
   for (const entry of (properties['Replicas'] ?? []) as Array<Record<string, unknown>>) {
     const region = entry['Region'] as string | undefined;
     if (!region || region === currentRegion || scope.unlistedRegions.includes(region)) continue;
@@ -490,13 +543,7 @@ export async function sendNewIndexReads(
     );
     if (!indexes) continue;
     const update = { RegionName: region, GlobalSecondaryIndexes: indexes };
-    if (!indexesReady) {
-      await this.waitForIndexesActive(physicalId, logicalId, {
-        maskSecrets,
-        proceedNote: 'AWS may refuse the replica reads and auto-scaling of a still-building index.',
-      });
-    }
-    indexesReady = true;
+    await waitForCreated();
     await this.waitForGlobalTableSettled(physicalId, logicalId, maskSecrets, { region });
     markUnsettled('Replicas');
     throwIfDeadlineExpired();
@@ -515,11 +562,3 @@ export async function sendNewIndexReads(
 }
 
 export const REPLICA_ON_DEMAND_OVERRIDE_RESET = -1;
-
-function declaresReplicaMember(replica: unknown, member: string): boolean {
-  return (
-    replica !== null &&
-    typeof replica === 'object' &&
-    (replica as Record<string, unknown>)[member] !== undefined
-  );
-}
