@@ -181,9 +181,7 @@ export async function loadEverRecordedPhysicalIds(
     sources.listRuns(runsOf, region),
   ]);
   const window = recentRunWindow(listed);
-  const read = await Promise.all(
-    window.map((r) => sources.readRunEvents(runsOf, region, r.runId))
-  );
+  const read = await Promise.all(window.map((r) => sources.readRunEvents(runsOf, region, r.runId)));
   const runs = read.filter((events, i) => countsAsHistory(window[i]!, events));
   const ids = new Set<string>();
   for (const record of records) {
