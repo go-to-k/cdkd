@@ -5431,6 +5431,7 @@
     "--state-machine-alias-arn",
     "--state-machine-arn",
     "--statement-id",
+    "--states",
     "--statistic",
     "--status",
     "--status-code",

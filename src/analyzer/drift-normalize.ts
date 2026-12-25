@@ -219,14 +219,15 @@ export function canonicalizeUnorderedArraysAtPaths(
   return walkUnordered(v, '', paths, scalarTypes);
 }
 
-function canonicalJson(v: unknown, textScalars: boolean): string {
-  if (Array.isArray(v)) return `[${v.map((el) => canonicalJson(el, textScalars)).join(',')}]`;
+function canonicalJson(v: unknown, textScalars: boolean, emptyLists = true): string {
+  if (Array.isArray(v))
+    return `[${v.map((el) => canonicalJson(el, textScalars, emptyLists)).join(',')}]`;
   if (v && typeof v === 'object') {
     const bag = v as Record<string, unknown>;
     const entries = Object.keys(bag)
-      .filter((k) => bag[k] !== undefined)
+      .filter((k) => bag[k] !== undefined && (emptyLists || !isEmptyList(bag[k])))
       .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(bag[k], textScalars)}`);
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(bag[k], textScalars, emptyLists)}`);
     return `{${entries.join(',')}}`;
   }
   if (textScalars && (typeof v === 'number' || typeof v === 'boolean')) {
@@ -234,6 +235,8 @@ function canonicalJson(v: unknown, textScalars: boolean): string {
   }
   return JSON.stringify(v) ?? 'null';
 }
+
+const isEmptyList = (v: unknown): boolean => Array.isArray(v) && v.length === 0;
 
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -354,10 +357,17 @@ function walkUnorderedAt(
       if (mapped.every(isPlainObjectElement) || mapped.every((el) => Array.isArray(el))) {
         const keyed = mapped.map((el) => ({
           el,
+          // First without the empty lists AWS fills into some elements, so both sides pair up.
+          filled: canonicalJson(el, true, false),
           key: canonicalJson(el, true),
           tie: canonicalJson(el, false),
         }));
-        keyed.sort((a, b) => compareText(a.key, b.key) || compareText(a.tie, b.tie));
+        keyed.sort(
+          (a, b) =>
+            compareText(a.filled, b.filled) ||
+            compareText(a.key, b.key) ||
+            compareText(a.tie, b.tie)
+        );
         return keyed.map((k) => k.el);
       }
     }

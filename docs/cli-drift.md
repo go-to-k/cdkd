@@ -185,6 +185,10 @@ what the omission means, so drift does not report that either. A live
 system's own ARN as `Resource` to a statement without one, and drift does not
 report that.
 
+Without a snapshot, an empty list AWS adds to a list element is not drift on any
+type, such as `Configurations: []` on an EMR Serverless application's
+`RuntimeConfiguration`.
+
 For the types cdkd has measured, a value AWS only writes differently is not
 drift either, with or without a snapshot:
 
