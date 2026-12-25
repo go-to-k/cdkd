@@ -517,6 +517,11 @@ gates:
       - "src/cli/commands/state/destroy-order.ts"
       - "src/cli/commands/destroy/helpers.ts"
       - "src/state/active-import-consumers.ts"
+      # destroy-consumer-recheck/CdkdDestroyConsumerRecheck.tla (#9169).
+      - "src/cli/commands/destroy-runner/run.ts"
+      - "src/cli/commands/destroy-runner/under-lock-steps.ts"
+      - "src/cli/commands/destroy-runner/helpers.ts"
+      - "src/cli/commands/destroy-runner/preflight.ts"
       # unread-removal/CdkdUnreadRemoval.tla (#9041).
       - "src/provisioning/cc-unread-previous.ts"
       - "src/provisioning/cc-switch-removals.ts"
