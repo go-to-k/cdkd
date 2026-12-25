@@ -155,8 +155,8 @@ export async function warnOnLiveForeignLock(
             ? `No process ${liveness.pid} is running on this machine, so that run was probably ` +
               `killed or crashed; if it is still writing after all, its next state write `
             : expiryKnown
-            ? `The lock has not expired, so a process may still be writing; its next state write `
-            : `The lock records no readable expiry, so a process may still be writing; its next state write `) +
+              ? `The lock has not expired, so a process may still be writing; its next state write `
+              : `The lock records no readable expiry, so a process may still be writing; its next state write `) +
         `may recreate the record being removed here.`
     );
   } catch {
