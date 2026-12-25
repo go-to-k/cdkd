@@ -194,18 +194,30 @@ describe('maskRenderedDefinition', () => {
     });
   });
 
-  it('proves a definition held as text only where it is what was sent', () => {
+  it('tells a definition the service held as sent from one it added to', () => {
     const properties = {
-      DefinitionString: '{"a":"x-${T}"}',
+      DefinitionString: '{"a":"x-${T}","l":[{"n":1}]}',
       DefinitionSubstitutions: { T: '***' },
     };
     const sent = { ...properties, DefinitionSubstitutions: { T: 'q7Z' } };
-    const isProven = (held: string): boolean =>
-      maskRenderedDefinition({ DefinitionString: held }, properties, { isSecretReference, sent })
-        .isProven;
-    expect(isProven('{"a":"x-q7Z"}')).toBe(true);
-    expect(isProven('{ "a": "x-q7Z" }')).toBe(true);
-    expect(isProven('{"b":"x-q7Z"}')).toBe(false);
+    const proofOf = (key: string, held: unknown): unknown => {
+      const { isProven, isAsSent } = maskRenderedDefinition({ [key]: held }, properties, {
+        isSecretReference,
+        sent,
+      });
+      return { isProven, isAsSent };
+    };
+    const body = { a: 'x-q7Z', l: [{ n: 1 }] };
+    const asSent = { isProven: true, isAsSent: true };
+    const added = { isProven: true, isAsSent: false };
+    expect(proofOf('DefinitionString', JSON.stringify(body))).toEqual(asSent);
+    expect(proofOf('DefinitionString', JSON.stringify(body, null, 1))).toEqual(asSent);
+    expect(proofOf('DefinitionString', '{"b":"x-q7Z"}')).toEqual(added);
+    expect(proofOf('Definition', body)).toEqual(asSent);
+    expect(proofOf('Definition', { ...body, Inputs: [] })).toEqual(asSent);
+    for (const l of [[{ n: 1, t: 'TEXT' }], [{ n: 1, o: {} }], [{ n: 1 }, {}], [{ n: '1' }], []]) {
+      expect(proofOf('Definition', { ...body, l }), JSON.stringify(l)).toEqual(added);
+    }
   });
 
   it('keeps a text the value scan already spelled as the record does', () => {
@@ -349,7 +361,7 @@ describe('editedDefinitionTest', () => {
   };
   const isEdited = (key: string, held: unknown, path: string[] = [], isProven = true): boolean => {
     const observed = { [key]: '***' };
-    const proof = isProven ? provenDefinitionHashOf(observed) : 'other';
+    const proof = isProven ? provenDefinitionHashOf(observed, true) : provenDefinitionHashOf(observed);
     const test = editedDefinitionTest(
       { properties, observed, proof },
       { [key]: held },
@@ -387,7 +399,7 @@ describe('editedDefinitionTest', () => {
       {
         properties: { DefinitionString: `{"o":{"${REF}":1}}` },
         observed,
-        proof: provenDefinitionHashOf(observed),
+        proof: provenDefinitionHashOf(observed, true),
       },
       { Definition: { o: { q7Z: 1 } } },
       isSecretReference

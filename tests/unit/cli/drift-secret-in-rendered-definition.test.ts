@@ -800,6 +800,64 @@ describe('a secret in a definition the service reads back rendered', () => {
     }
   });
 
+  const ADDED: Record<string, (item: Bag) => void> = {
+    'a text': (item) => (item['TemplateType'] = 'TEXT'),
+    'an empty object': (item) => (item['Configuration'] = { Output: {} }),
+    'a list item': (item) => (item['Inputs'] = [{ Name: 'topic' }]),
+    'an empty list': (item) => (item['Outputs'] = []),
+    'a number': (item) => (item['Max'] = 5),
+    'a number as a text': (item) => (item['Count'] = '1'),
+    'an item': (item) => (item['Items'] as unknown[]).push('more'),
+  };
+  const ADDING = [ROUTES.sfn, ROUTES.sfnCc, ROUTES.flow].flatMap((route) =>
+    Object.keys(ADDED).flatMap((name) =>
+      ['NoEcho parameter', 'short NoEcho parameter', 'piece', 'whole', 'short'].flatMap((kind) =>
+        [true, false].map(
+          (isListed) => [route.type, route.provisionedBy, name, kind, isListed, route] as const
+        )
+      )
+    )
+  );
+  it.each(ADDING)(
+    '%s on %s: %s that the service adds beside a %s (in a list: %s) is no drift',
+    async (_type, _by, name, kindName, isListed, route) => {
+      const add = (body: string): string => {
+        const parsed = JSON.parse(body) as Bag;
+        ADDED[name]!(isListed ? parsed['Nodes'][0] : parsed['Node']);
+        return JSON.stringify(parsed);
+      };
+      const item = { Token: 'x-${T}-y', Count: 1, Items: ['a'] };
+      const properties = {
+        DefinitionString: JSON.stringify(isListed ? { Nodes: [item] } : { Node: item }),
+        DefinitionSubstitutions: { T: KINDS[kindName]!.value },
+      };
+      const own = 'render' in route ? (route.render as (sent: Bag) => Bag) : undefined;
+      const h = await movedReadbackHarness({
+        ...route,
+        ...(own && {
+          render: (sent: Bag): Bag => {
+            const model = own(sent);
+            return typeof model['DefinitionString'] === 'string'
+              ? { ...model, DefinitionString: add(model['DefinitionString']) }
+              : { ...model, Definition: JSON.parse(add(JSON.stringify(model['Definition']))) };
+          },
+        }),
+      });
+      if (!own) {
+        let held: string | undefined;
+        Object.defineProperty(h.live, 'definition', {
+          get: () => held,
+          set: (sent: string) => (held = add(sent)),
+        });
+      }
+      for (const other of ['one', 'two', 'three']) {
+        await h.deploy(properties, { extra: EXTRA, other });
+        const { exit, output } = await verdictOf(h, route, h.states.get(STACK)!);
+        expect(exit, `${other} ${output}`).not.toBe(1);
+      }
+    }
+  );
+
   // The other two hold it at a place of the template, as any property does.
   const RENDERED = Object.entries(SHAPES).filter(
     ([name, { route }]) =>

@@ -865,6 +865,7 @@ function fits(marked: string, text: string): boolean {
 /** Whether `held` may be `marked` as the service renders it. */
 function mayBe(marked: unknown, held: unknown): boolean {
   if (typeof marked === 'string' && marked.includes(MARK)) {
+    if (isMaskLeaf(held)) return true;
     if (held === null || typeof held !== 'object') return fits(marked, String(held));
     // Outside quotes a value may be any JSON.
     return marked.replace(MARKS, '') === '';
@@ -896,8 +897,8 @@ function mayBeText(marked: MarkedDefinition, held: string): boolean {
 
 /**
  * Tells at which paths of a definition AWS holds what no value of its secrets explains, though
- * the snapshot shows only the mask there. Only a snapshot proven to hold each secret at its place
- * tells: a value that ends its text looks like an edit.
+ * the snapshot shows only the mask there. Only a snapshot that was the template when it was saved
+ * tells: what a service adds, or a value that ends its text, looks like an edit.
  */
 export function editedDefinitionTest(
   record: {
@@ -912,7 +913,7 @@ export function editedDefinitionTest(
   const marked =
     isRenderedElsewhere(properties) &&
     proof !== undefined &&
-    proof === provenDefinitionHashOf(observed)
+    proof === provenDefinitionHashOf(observed, true)
       ? markedDefinitionOf(properties, { isSecretReference })
       : undefined;
   if (typeof marked !== 'object') return () => false;
@@ -926,15 +927,19 @@ export function editedDefinitionTest(
 }
 
 /** Of a definition that holds its masks already, so it tells nothing of a secret. */
-export function provenDefinitionHashOf(bag: Bag): string {
+export function provenDefinitionHashOf(bag: Bag, isAsSent = false): string {
   const held = [...RENDERED_DEFINITION_KEYS].map((key) => bag[key] ?? null);
-  return createHash('sha256').update(JSON.stringify(held)).digest('hex');
+  return createHash('sha256')
+    .update(JSON.stringify(isAsSent ? ['as sent', ...held] : held))
+    .digest('hex');
 }
 
 export interface MaskedDefinition {
   readonly bag: Bag;
   /** Whether every secret in it was seen at its place, which a later reader cannot repeat. */
   readonly isProven: boolean;
+  /** Whether the service then held what the template renders, and nothing it added. */
+  readonly isAsSent: boolean;
   /** Whether each place that shows no mask was seen to hold no secret. */
   readonly isSettled: boolean;
   /** What only this pass masked, from the properties as sent: no later deploy can show it. */
@@ -960,14 +965,23 @@ export function maskRenderedDefinition(
   properties: Bag,
   evidence: DefinitionEvidence
 ): MaskedDefinition {
-  const asIs: MaskedDefinition = { bag, isProven: false, isSettled: false, hidden: [] };
+  const asIs: MaskedDefinition = {
+    bag,
+    isProven: false,
+    isAsSent: false,
+    isSettled: false,
+    hidden: [],
+  };
   if (!isRenderedElsewhere(properties)) return asIs;
   const keys = [...RENDERED_DEFINITION_KEYS].filter(
     (key) => bag[key] !== undefined && bag[key] !== null && !isMaskLeaf(bag[key])
   );
   const { isSecretReference, sent, secretTexts, proof } = evidence;
-  const wasProven = proof !== undefined && proof === provenDefinitionHashOf(bag);
-  if (keys.length === 0) return { ...asIs, isProven: wasProven };
+  const wasAsSent = proof !== undefined && proof === provenDefinitionHashOf(bag, true);
+  const isProvenBefore =
+    wasAsSent || (proof !== undefined && proof === provenDefinitionHashOf(bag));
+  const before = { ...asIs, isProven: isProvenBefore, isAsSent: wasAsSent };
+  if (keys.length === 0) return before;
   const key = declaredBodyKey(properties);
   const isReadable =
     !(key !== undefined && isMaskLeaf(properties[key])) &&
@@ -975,11 +989,12 @@ export function maskRenderedDefinition(
     !(key !== undefined && holdsSecretAnywhere(properties[key], isSecretReference));
   if (isReadable) return { ...asIs, isSettled: sent !== undefined };
   const isSent = isSentInFull(properties, sent, isSecretReference);
-  if (!isSent && wasProven) return { ...asIs, isProven: true };
+  if (!isSent && isProvenBefore) return before;
   const marked = markedDefinitionOf(properties, evidence);
   if (marked === undefined) return { ...asIs, isProven: isSent, isSettled: isSent };
   let out = bag;
   let isProven = isSent;
+  let isAsSent = isSent;
   const hidden: Path[] = [];
   for (const definitionKey of keys) {
     const held = bag[definitionKey];
@@ -990,6 +1005,7 @@ export function maskRenderedDefinition(
       if (!texts.some((text) => held.includes(text))) next = held;
     } else if (marked === 'unplaced') {
       const texts = key === undefined && isSent ? sentSecretsOf(properties, sent) : undefined;
+      isAsSent = false;
       if (texts === undefined) isProven = false;
       else next = maskLeavesHolding(held, texts);
     } else {
@@ -999,7 +1015,10 @@ export function maskRenderedDefinition(
         (typeof held === 'string' ||
           !breaksOut(marked, sent, secretTexts) ||
           isUnfilled(marked, held));
-      isProven &&= isWithin && (typeof held !== 'string' || mayBeText(marked, held));
+      isProven &&= isWithin;
+      isAsSent &&=
+        isWithin &&
+        (typeof held === 'string' ? mayBeText(marked, held) : mayBe(marked.parsed, held));
       if (body !== undefined && (isWithin || !isSent)) {
         const placing: Placing = {
           secrets: marked.secrets,
@@ -1020,7 +1039,7 @@ export function maskRenderedDefinition(
     out = { ...out, [definitionKey]: next };
     if (isSent) hidden.push(...newlyMasked(held, next, [definitionKey]));
   }
-  return { bag: out, isProven, isSettled: isSent, hidden };
+  return { bag: out, isProven, isAsSent: isProven && isAsSent, isSettled: isSent, hidden };
 }
 
 /** Whether a secret of `properties` ends the text it stands in, so that its rest stands anywhere. */

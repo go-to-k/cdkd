@@ -438,6 +438,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   bag: Record<string, unknown>;
   leaves: (string | number)[][];
   isDefinitionProven: boolean;
+  isDefinitionAsSent: boolean;
 } {
   const { properties, publicTokens } = input;
   const readback = input.readback ?? input.bag;
@@ -726,6 +727,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     bag: remasked,
     leaves: canonicalCoordinates([...kept, ...hits]),
     isDefinitionProven: definition.isProven,
+    isDefinitionAsSent: definition.isAsSent,
   };
 }
 
@@ -887,7 +889,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     else delete next.observedMaskedLeaves;
     return next;
   }
-  const { bag, leaves, isDefinitionProven } = maskOffTemplateEchoes({
+  const { bag, leaves, isDefinitionProven, isDefinitionAsSent } = maskOffTemplateEchoes({
     bag: observed,
     ...(raw.readback !== undefined && { readback: raw.readback }),
     properties: record.properties ?? {},
@@ -903,7 +905,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     unsent,
   });
   const previous = JSON.stringify(observedMaskedLeavesOf(record) ?? []);
-  const proof = isDefinitionProven ? provenDefinitionHashOf(bag) : undefined;
+  const proof = isDefinitionProven ? provenDefinitionHashOf(bag, isDefinitionAsSent) : undefined;
   if (
     bag === observed &&
     JSON.stringify(leaves) === previous &&

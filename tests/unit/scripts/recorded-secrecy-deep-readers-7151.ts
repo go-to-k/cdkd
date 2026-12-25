@@ -444,6 +444,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a readback that holds a reference of its own is masked, not spelled (go-to-k/cdkd#9221); a wider check hides MORE, never less',
   },
+  'src/deployment/secret-redaction/rendered-definition.ts#mayBe#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a leaf an earlier pass masked at the place of a secret is as sent (go-to-k/cdkd#9221); it only decides whether drift reports an edit it hides',
+  },
   'src/deployment/secret-redaction/rendered-definition.ts#strayTextTest#isMaskLeaf(held)': {
     count: 1,
     why: 'a place that holds only the mask shows no secret, so it is accounted for (go-to-k/cdkd#9221)',
