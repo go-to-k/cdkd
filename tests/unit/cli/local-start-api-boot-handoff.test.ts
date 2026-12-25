@@ -76,6 +76,7 @@ const h = vi.hoisted(() => {
     pools: [] as Array<{ dispose: ReturnType<typeof vi.fn> }>,
     attached: [] as Array<{ close: ReturnType<typeof vi.fn> }>,
     routeTables: [] as unknown[],
+    stateLoads: [] as unknown[],
   };
 });
 
@@ -110,6 +111,13 @@ vi.mock('../../../src/local/authorizer-resolver.js', async (importOriginal) => (
   attachAuthorizers: vi.fn((_stacks: unknown, routes: unknown[]) =>
     routes.map((route) => ({ route, authorizer: undefined }))
   ),
+}));
+vi.mock('../../../src/cli/commands/local-start-api/state.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  loadStateForRoutedStacks: vi.fn(async (...args: unknown[]) => {
+    h.stateLoads.push(args);
+    return new Map();
+  }),
 }));
 vi.mock('../../../src/local/api-server-grouping.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -268,6 +276,12 @@ afterAll(() => {
 });
 
 describe('local start-api: the handler -> bootServers hand-off (go-to-k/cdkd#5835)', () => {
+  it('reads no state without a state flag (cdk-local#1086)', () => {
+    // The handler reached the servers, so a load would have been recorded by now.
+    expect(h.startCalls.length).toBeGreaterThan(0);
+    expect(h.stateLoads).toEqual([]);
+  });
+
   it('boots one HTTP server and one WebSocket server', () => {
     expect(h.startCalls).toHaveLength(2);
     expect(h.startCalls[0]!['state']).toMatchObject({ routes: h.group.routes });

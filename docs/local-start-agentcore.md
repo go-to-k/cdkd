@@ -78,7 +78,7 @@ requirements.
 | `--host <ip>` | `127.0.0.1` | Address the local server binds to. |
 | `--session-id <id>` | new UUID per request | One AgentCore session ID for every request. |
 | `--bearer-token <jwt>` | — | Token for a request with no `Authorization` header. |
-| `--no-verify-auth` | off | Skip inbound verification: the JWT check, or the SigV4 check. |
+| `--no-verify-auth` | off | Skip inbound verification on the served port: the JWT check, or the SigV4 check. |
 | `--sigv4` | off | Sign each forwarded request with AWS SigV4. |
 | `--timeout <ms>` | `120000` | How long the container has to become ready. |
 | `--watch` | off | Reload the container when the source changes. |
@@ -228,11 +228,13 @@ Two flags change this:
 ### Runtimes with no `customJwtAuthorizer`
 
 A deployed runtime with no `customJwtAuthorizer` authenticates callers with
-IAM, so the server checks each request's SigV4 signature. A request reaches
-the agent only when it is signed with your local AWS credentials for service
+IAM, so the server checks each request's SigV4 signature. Through the served
+port, a request reaches the agent only when it is signed with your local AWS credentials for service
 `bedrock-agentcore` and, when one is known, for the stack's literal region or
 `--region`. This covers every path, `GET /ping` and the `/ws` upgrade
-included. Anything else gets 403 `{"Message":"Forbidden"}`.
+included. Anything else gets 403 `{"Message":"Forbidden"}`. The agent
+container's own port, published on loopback, still answers any local process
+without the check.
 
 ```bash
 curl --aws-sigv4 "aws:amz:us-east-1:bedrock-agentcore" \

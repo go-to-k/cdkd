@@ -51,7 +51,10 @@ an `Allow` from `event.methodArn`: one that names the deployed region or
 account does not grant locally. A `Deny` that names them still applies. Its
 API id is the deployed one when `--from-state` or `--from-cfn-stack` records
 the API, and `local` otherwise; without it, a `Deny` applies whatever API id
-it names.
+it names. `--from-state` uses the id cdkd recorded, so after the API is
+replaced outside cdkd, a `Deny` that names the new id does not apply locally.
+Redeploy with cdkd, or use `--from-cfn-stack` for a stack CloudFormation
+manages.
 
 - **Allowed:** the authorizer's context is passed to the handler under
   `event.requestContext.authorizer`.

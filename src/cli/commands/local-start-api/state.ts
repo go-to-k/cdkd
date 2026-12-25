@@ -46,6 +46,9 @@ export function stateBundleKey(stackName: string, workload: AwsEmulatorWorkload)
   return real === undefined ? stackName : JSON.stringify([stackName, real]);
 }
 
+/** An API Gateway REST / HTTP API id; anything else keeps the unknown-id over-deny. */
+const API_GATEWAY_ID = /^[a-z0-9]{10}$/;
+
 /**
  * Carry each Lambda-authorized route's deployed API id from the loaded state, so the method ARN
  * the authorizer's policy is matched against names the deployed API (cdk-local `withDeployedApiIds`).
@@ -61,7 +64,7 @@ export function withDeployedApiIds(
     if (apiStackName === undefined || apiLogicalId === undefined) return entry;
     const physicalId = stateByStack.get(stateBundleKey(apiStackName, UNNAMED_WORKLOAD))?.state
       .resources[apiLogicalId]?.physicalId;
-    if (typeof physicalId !== 'string' || physicalId.length === 0) return entry;
+    if (typeof physicalId !== 'string' || !API_GATEWAY_ID.test(physicalId)) return entry;
     return { ...entry, route: { ...entry.route, deployedApiId: physicalId } };
   });
 }
@@ -131,6 +134,17 @@ export async function loadStateForRoutedStacks(
       addAuthorizerStack(authorizer.identityValidation.stackName);
     }
   }
+  // The deployed API id of a Lambda-authorized route lives in the API's own stack, which may own no
+  // reached Lambda. An explicit `--from-cfn-stack <name>` names one stack only, so a stack outside
+  // it is not read (its routes keep the unknown-id over-deny).
+  const apiIdStacks = new Set<string>();
+  for (const { route, authorizer } of routesWithAuth) {
+    if (authorizer?.kind !== 'lambda-token' && authorizer?.kind !== 'lambda-request') continue;
+    const stackName = route.apiStackName;
+    if (stackName === undefined) continue;
+    if (typeof options.fromCfnStack === 'string' && !reachableStackNames.has(stackName)) continue;
+    apiIdStacks.add(stackName);
+  }
   const stackHasIntrinsicEnv = (stackName: string): boolean => intrinsicEnvStacks.has(stackName);
 
   // A nested stack (`<top>~<child>`) counts as its top-level stack.
@@ -155,6 +169,7 @@ export async function loadStateForRoutedStacks(
   for (const { stackName } of [
     ...lambdas,
     ...[...jwtAuthorizerStacks].map((n) => ({ stackName: n })),
+    ...[...apiIdStacks].map((n) => ({ stackName: n })),
   ]) {
     const key = stateBundleKey(stackName, UNNAMED_WORKLOAD);
     if (!loads.has(key)) loads.set(key, { stackName, workload: UNNAMED_WORKLOAD });
