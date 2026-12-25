@@ -100,7 +100,7 @@ export function stackTagsProblem(tags: Readonly<Record<string, string>>): string
       return `the stack tag key ${displayIdent(key)} starts with "aws:", which AWS reserves`;
     }
     if (keyLength === 0 || keyLength > CFN_STACK_TAG_LIMITS.maxKeyLength) {
-      return `a stack tag key is ${keyLength} characters long (CloudFormation takes 1 to ${CFN_STACK_TAG_LIMITS.maxKeyLength}): ${displayIdent(key.slice(0, 40))}`;
+      return `a stack tag key is ${keyLength} characters long (CloudFormation takes 1 to ${CFN_STACK_TAG_LIMITS.maxKeyLength}): ${displayIdent([...key].slice(0, 40).join(''))}`;
     }
     if (valueLength === 0 || valueLength > CFN_STACK_TAG_LIMITS.maxValueLength) {
       return `the value of stack tag ${displayIdent(key)} is ${valueLength} characters long (CloudFormation takes 1 to ${CFN_STACK_TAG_LIMITS.maxValueLength})`;
@@ -127,7 +127,7 @@ export function refuseInvalidStackTags(
     throw markNonRetryable(
       invalid(
         `Stack ${displayStackName(stack.stackName)}: ${problem}, in ${source}. CloudFormation refuses such a stack; ` +
-          'fix the tags and deploy again. Nothing has been published or provisioned.'
+          'fix the tags and run the command again. Nothing has been published or provisioned.'
       )
     );
   }

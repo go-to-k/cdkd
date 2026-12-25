@@ -1,9 +1,3 @@
-/**
- * go-to-k/cdkd#9296: stack tags CloudFormation refuses at CreateChangeSet (an `aws:` key in any
- * case, more than 50 tags, a key outside 1-128 or a value outside 1-256 characters) are refused
- * before the deploy, from the manifest's StackProps.tags or the --tags / cdk.json override.
- */
-
 import { describe, it, expect } from 'vite-plus/test';
 import {
   CFN_STACK_TAG_LIMITS,
