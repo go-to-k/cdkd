@@ -101,13 +101,20 @@ delete. Two cases wait in memory only, and are never written to state:
 | Case | Why it is not written to state |
 | --- | --- |
 | A custom resource or nested stack whose delete needs a NoEcho value | cdkd never writes that value to state. |
-| An old physical id another resource of the stack also records, such as a queue whose queue policy is recorded under the queue URL | A later run would delete the other record's resource. |
+| An old resource another resource of the stack, of the same type, still records | A later run would delete the resource that record names. |
 
 A deploy killed before its end (SIGKILL, a power loss) leaves such an old
 resource in AWS, untracked; a deploy that fails or is stopped with Ctrl-C says
 so in its output. After a failed deploy run with `--no-rollback`, `cdkd rollback`
 adopts the old resource again; a later `cdkd deploy` does not track it, so
 delete it by hand if you deploy forward instead.
+
+A resource of another type recorded under the same physical id does not keep
+the old resource out of state: a bucket policy recorded under its bucket's
+name, or a queue policy under the queue URL, names another resource. The
+next deploy deletes the old resource once that record names another id, as a
+renamed bucket's policy does; if a record still names the old id, the deploy
+warns and stops tracking the old resource.
 
 Under `UpdateReplacePolicy: Snapshot`, that later delete takes the promised
 snapshot first:

@@ -26,7 +26,7 @@ import {
   warnUnretriedReplacedDeletes,
 } from '../../../src/deployment/deploy-engine/replacement.js';
 import type { NoEchoDeleteValues } from '../../../src/deployment/noecho-delete-reresolution.js';
-import { deleteSupersededEntry } from '../../../src/deployment/superseded-resources.js';
+import { deleteSupersededEntry, supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -406,7 +406,7 @@ describe('which replaced deletes wait for the cleanup phase (go-to-k/cdkd#6445)'
     }
   );
 
-  it('case 4: a queue held by its QueuePolicy record is not deleted when the deploy fails, and an interrupt names it (go-to-k/cdkd#6712)', async () => {
+  it('case 4: a queue held by its QueuePolicy record is not deleted when the deploy fails, and stays in state for the next deploy (go-to-k/cdkd#6712, #9244)', async () => {
     const { engine, run, host } = inDeploy();
     const url = 'https://sqs.us-east-1.amazonaws.com/123456789012/q-a';
     const old = { physicalId: url, resourceType: 'AWS::SQS::Queue', properties: { QueueName: 'q-a' } } as unknown as ResourceState;
@@ -420,7 +420,12 @@ describe('which replaced deletes wait for the cleanup phase (go-to-k/cdkd#6445)'
     warnUnretriedReplacedDeletes(run, engine.replacementDeps(), 'interrupted');
 
     expect(provider.delete).not.toHaveBeenCalled();
-    expect(host.supersededResources).toBeUndefined();
-    expect(printed.warn.some((l) => l.includes(`Old Q (${url}) was not deleted`))).toBe(true);
+    expect(supersededResourcesOf(host).map((e) => `${e.logicalId}:${e.state.physicalId}`)).toEqual([`Q:${url}`]);
+    expect(
+      printed.info.some(
+        (l) => l.includes(`Old Q (${url}) was not deleted`) && l.includes('cdkd keeps it in state, and the next deploy deletes it')
+      )
+    ).toBe(true);
+    expect(printed.warn.some((l) => l.includes(`Old Q (${url})`))).toBe(false);
   });
 });

@@ -854,6 +854,7 @@
         "destroy-force-quit-inflight",
         "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
+        "diff-superseded-old-copy",
         "drift-cc-unset-keys",
         "drift-revert",
         "dynamodb-autoscaling",
