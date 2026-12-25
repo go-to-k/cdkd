@@ -41,7 +41,7 @@ asset-bootstrap	2026-12-23T14:25:31Z	PASS	228	verify.sh	#9026 eu-west-2; rc 0, o
 asset-bucket-kms	2026-12-22T09:52:38Z	PASS	105	verify.sh	306436374 us-east-1; rc ok, orph clean
 asset-migration	2026-12-24T02:11:56Z	PASS	561	verify.sh	#9072 eu-west-2; rc 0, orph clean
 athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok, orph clean
-athena-workgroup-update	2026-12-23T09:03:47Z	PASS	195	verify.sh	PR 8995 at 77aa84cc76; rc ok, orph clean; own bucket
+athena-workgroup-update	2026-12-25T08:09:40Z	PASS	285	verify.sh	PR 9298 at fd1ea027d3; rc ok, orph clean
 aws-custom-resource	2026-12-03T15:38:23Z	PASS	126	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 backup	2026-12-17T05:34:19Z	PASS	155	verify.sh	rc ok, orph clean; #8485 1g LockDate arm; at 2ad2845
 basic	2026-12-11T14:52:55Z	PASS	30	standard	rc ok, orph clean; #8061 SSM::Document SDK provider
