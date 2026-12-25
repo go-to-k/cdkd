@@ -265,6 +265,19 @@ describe('ownStateRecordHolding over every state container (#8751)', () => {
     expect(ownStateRecordHolding(host, QUEUE, () => true)).toBeUndefined();
   });
 
+  it('names the command that keeps an old copy whose newer copy left the state (#9266)', () => {
+    const row = copyOf({ QueueName: 'app-qa' }).supersededResources![0]!;
+    const record = { container: 'supersededResources' as const, logicalId: row.logicalId, state: row.state };
+    const gone = ownStateRecordRemedy(record, 'App', {});
+    expect(gone).toContain('cdkd state orphan App --resource NamedQ');
+    expect(gone).not.toContain('cdkd rollback');
+    expect(gone).toContain('cdkd import');
+    expect(ownStateRecordRemedy(record, 'App~Child', {})).not.toContain('cdkd import');
+    for (const resources of [{ NamedQ: row.state }, undefined]) {
+      expect(ownStateRecordRemedy(record, 'App', resources)).toContain('cdkd rollback App');
+    }
+  });
+
   it('words an orphan record conditionally: it may have been kept on purpose', () => {
     const remedy = ownStateRecordRemedy(
       { container: 'orphans', logicalId: 'Other', state: record(QUEUE, OLD) },

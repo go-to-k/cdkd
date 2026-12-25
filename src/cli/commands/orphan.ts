@@ -58,6 +58,7 @@ import {
   displayIdent,
   displaySafe,
   displayStackName,
+  safeMsg,
   STACK_REF_MAX_CODE_POINTS,
 } from '../../utils/display-safe.js';
 import {
@@ -66,7 +67,9 @@ import {
   plainOrDescribed,
   proseQuoted,
 } from '../../utils/pasteable-command.js';
-import type { StackState } from '../../types/state.js';
+import type { StackState, SupersededResourceRecord } from '../../types/state.js';
+import { orphanableIds, supersededResourcesOf } from '../../deployment/superseded-resources.js';
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import type { RecordedSecretValues } from '../../deployment/secret-redaction.js';
 import { secretNamedRecordNeedles } from '../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../deployment/resource-secrets-scope.js';
@@ -264,9 +267,10 @@ async function orphanCommand(pathArgs: string[], options: OrphanOptions): Promis
       );
       refuseMalformedOrphansForOrphan(state, stackInfo.stackName, recordRegion, recovery);
 
-      const missing = orphanLogicalIds.filter((id) => !Object.hasOwn(state.resources, id));
+      const orphanable = orphanableIds(state);
+      const missing = orphanLogicalIds.filter((id) => !orphanable.has(id));
       if (missing.length > 0) {
-        const have = displayIdentList(Object.keys(state.resources), ', ');
+        const have = displayIdentList([...orphanable], ', ');
         throw new Error(
           `Resource(s) not in state for stack ${displayStackName(stackInfo.stackName)} ` +
             `(${displaySafe(targetRegion, { asciiOnly: true })}): ` +
@@ -313,6 +317,8 @@ async function orphanCommand(pathArgs: string[], options: OrphanOptions): Promis
               `the original intrinsic was left in place where the cache also lacked the value.`
           );
         }
+        printReleasedOldCopies(result.releasedOldCopies);
+        printKeptOldKeys(result.state, orphanLogicalIds);
         return result;
       });
 
@@ -487,8 +493,36 @@ async function pickStackRegion(
   );
 }
 
-export function orphanPrintingBag(state: StackState): RecordedSecretValues {
-  return secretNamedRecordNeedles(state.resources, undefined);
+export function orphanPrintingBag(
+  state: Pick<StackState, 'resources' | 'supersededResources'>
+): RecordedSecretValues {
+  const bag = secretNamedRecordNeedles(state.resources, undefined);
+  for (const { logicalId, state: oldCopy } of supersededResourcesOf(state)) {
+    secretNamedRecordNeedles({ [logicalId]: oldCopy }, undefined, bag);
+  }
+  return bag;
+}
+
+export function printReleasedOldCopies(released: readonly SupersededResourceRecord[]): void {
+  for (const { logicalId, state } of released) {
+    const id = String(displayPhysicalId(state.resourceType, state.physicalId));
+    getLogger().info(
+      safeMsg`  An earlier deploy replaced ${logicalId}: its old copy ${id} (${state.resourceType}) ` +
+        safeMsg`stays in AWS, and cdkd will not delete it.`
+    );
+  }
+}
+
+/** An orphan leaves these entries: each protects a key a resource may still use. */
+export function printKeptOldKeys(state: StackState, logicalIds: readonly string[]): void {
+  for (const { logicalId, state: key } of supersededResourcesOf(state)) {
+    if (!logicalIds.includes(logicalId)) continue;
+    const id = String(displayPhysicalId(key.resourceType, key.physicalId));
+    getLogger().info(
+      safeMsg`  An earlier deploy replaced ${logicalId}: its old copy ${id} (${key.resourceType}) ` +
+        safeMsg`stays recorded because a resource may still use it, and cdkd destroy deletes it.`
+    );
+  }
 }
 
 export function printRewriteSummary(rewrites: OrphanRewrite[], orphanLogicalIds: string[]): void {
