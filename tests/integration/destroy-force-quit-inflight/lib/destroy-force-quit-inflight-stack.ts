@@ -24,7 +24,7 @@ export class DestroyForceQuitInflightStack extends cdk.Stack {
     // CDKD_TEST_DROP_STREAM=true removes the stream from the template (the removal-cleanup arms).
     if (process.env.CDKD_TEST_DROP_STREAM !== 'true') {
       new kinesis.Stream(this, 'Stream', {
-        streamName: `${this.stackName}-stream`,
+        streamName: process.env.CDKD_TEST_STREAM_NAME ?? `${this.stackName}-stream`,
         shardCount: 1,
         removalPolicy: cdk.RemovalPolicy.DESTROY,
       });

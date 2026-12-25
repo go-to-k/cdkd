@@ -34,7 +34,9 @@ STATE_KEY="${PREFIX}/state.json"
 LOCK_KEY="${PREFIX}/lock.json"
 
 TABLE_NAME="${STACK}-table"
-STREAM_NAME="${STACK}-stream"
+# Per run: Kinesis applies a stream's KMS key at most 25 times a rolling day, per stream name.
+STREAM_NAME="${STACK}-stream-$(date +%s)"
+export CDKD_TEST_STREAM_NAME="${STREAM_NAME}"
 QUEUE_NAME="${STACK}-queue"
 ROLE_NAME="${STACK}-role"
 GROUP_NAME="${STACK}-grp"
