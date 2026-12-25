@@ -147,7 +147,7 @@ Without `--run`, `--json` prints one object:
 | --- | --- | --- |
 | `stackName` | string | The stack name you passed, or the app's only stack. |
 | `region` | string | The region whose history was read: `--stack-region` in its lowercase form, or the region cdkd found. |
-| `runs` | array | One summary per run, newest first, or an empty array when the region holds no run files. At most the newest 20 runs when cdkd reads them from `index.json`. |
+| `runs` | array | One summary per run, newest first, or an empty array when the region holds no run files. With `index.json` readable: its newest 20 runs, plus each run it does not name. |
 
 Every run summary has these fields:
 
@@ -162,9 +162,11 @@ Every run summary has these fields:
 | `eventCount` | number | The number of events the run holds. |
 
 For an index cdkd wrote, all seven fields are present in every summary. cdkd
-normally reads the list from `index.json`. When that file is missing,
-unreadable, or has no `runs` array, it rebuilds each
-summary from the run's own file, which changes what a field holds:
+normally reads the list from `index.json`, and also lists the run files: a run that
+was killed before it finished never reached the index, so its summary comes from its
+own file. When `index.json` is missing, unreadable, or has no `runs` array,
+every summary comes from the run's own file. A summary built that way
+differs in what its fields hold:
 `startedAt` and `finishedAt` are empty strings when the run lacks the
 `RUN_STARTED` or `RUN_FINISHED` event that carries them, `cdkdVersion` is
 `unknown` and `command` is `deploy` when `RUN_STARTED` is missing or lacks

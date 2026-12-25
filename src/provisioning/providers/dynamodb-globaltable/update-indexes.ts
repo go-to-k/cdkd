@@ -9,6 +9,7 @@ import {
   type GlobalSecondaryIndexDescription,
   type GlobalSecondaryIndexUpdate,
   type OnDemandThroughput,
+  type ReplicaGlobalSecondaryIndex,
   type TimeToLiveDescription,
   type UpdateGlobalSecondaryIndexAction,
 } from '@aws-sdk/client-dynamodb';
@@ -30,6 +31,7 @@ import {
   STREAM_SPECIFICATION_KEY,
   replicationImpliedStreamSpecification,
 } from './capacity.js';
+import { sameLimit } from './replica-limit-updates.js';
 import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
 import { liveCapacityAlreadyMatches } from '../dynamodb-table/capacity.js';
 import { toSdkGlobalSecondaryIndexes, collectRawOnDemandDeclarations } from './gsi.js';
@@ -85,6 +87,7 @@ export async function updatePhaseIndexes(
       | 'autoScalingApplied'
       | 'effectiveProperties'
     > &
+    Pick<UpdatePhasePlanResult, 'staysReplicated'> &
     Pick<UpdatePhaseReplicasResult, 'addedReplicaRegions' | 'replicaKeepOnRemoval'>
 ) {
   const {
@@ -114,6 +117,7 @@ export async function updatePhaseIndexes(
     context,
     log,
     resourceType,
+    staysReplicated,
   } = scope;
   let { previousGsiUnusable, effectiveProperties } = scope;
   // The earlier phase's closure sets its own copy of previousGsiUnusable, so set this phase's copy
@@ -202,6 +206,28 @@ export async function updatePhaseIndexes(
       maskSecrets
     );
   }
+  const byRegion =
+    newBilling !== 'PROVISIONED' &&
+    (staysReplicated || [...addedReplicaRegions].some((region) => region !== currentRegion));
+  const ownReads: ReplicaGlobalSecondaryIndex[] = [];
+  const holdRead = (
+    name: string,
+    limits: OnDemandThroughput,
+    live: OnDemandThroughput | undefined
+  ): OnDemandThroughput => {
+    if (!byRegion) return limits;
+    const { MaxReadRequestUnits: read, MaxWriteRequestUnits: write } = limits;
+    if (read !== undefined && !sameLimit(read, live?.MaxReadRequestUnits)) {
+      markUnsettled('GlobalSecondaryIndexes');
+      ownReads.push({
+        IndexName: name,
+        OnDemandThroughputOverride: { MaxReadRequestUnits: read },
+      });
+    }
+    return write !== undefined && !sameLimit(write, live?.MaxWriteRequestUnits)
+      ? { MaxWriteRequestUnits: write }
+      : {};
+  };
   for (const gsi of gsiDiff.added) {
     throwIfDeadlineExpired();
     if (!gsi.IndexName || !gsi.KeySchema || !gsi.Projection) continue;
@@ -213,6 +239,7 @@ export async function updatePhaseIndexes(
       physicalId,
       maskSecrets
     );
+    const createLimits = holdRead(gsi.IndexName, gsi.OnDemandThroughput ?? {}, undefined);
     const gsiUpdate: GlobalSecondaryIndexUpdate = {
       Create: {
         IndexName: gsi.IndexName,
@@ -221,7 +248,7 @@ export async function updatePhaseIndexes(
         ...(gsi.ProvisionedThroughput && {
           ProvisionedThroughput: gsi.ProvisionedThroughput,
         }),
-        ...(gsi.OnDemandThroughput && { OnDemandThroughput: gsi.OnDemandThroughput }),
+        ...(Object.keys(createLimits).length > 0 && { OnDemandThroughput: createLimits }),
         ...(addedWarmToSend && { WarmThroughput: addedWarmToSend }),
       },
     };
@@ -276,7 +303,13 @@ export async function updatePhaseIndexes(
         onDemand.MaxWriteRequestUnits = ON_DEMAND_LIMIT_RESET;
       }
     }
-    if (Object.keys(onDemand).length > 0) update.OnDemandThroughput = onDemand;
+    const tableWide = holdRead(
+      gsi.IndexName,
+      onDemand,
+      liveIndexDescription(describeResp.Table?.GlobalSecondaryIndexes, gsi.IndexName)
+        ?.OnDemandThroughput
+    );
+    if (Object.keys(tableWide).length > 0) update.OnDemandThroughput = tableWide;
     // DynamoDB refuses an index throughput Update equal to the current value, so send only what
     // differs from live.
     const capacityAlreadyLive =
@@ -398,12 +431,16 @@ export async function updatePhaseIndexes(
     !desiredGsiUnusable &&
     (await sendNewIndexReads.call(this, {
       properties,
+      previousProperties,
       physicalId,
       logicalId,
       maskSecrets,
       currentRegion,
       newBilling,
       unlistedRegions: unlisted,
+      context,
+      describeResp,
+      ownReads,
       created: new Set(gsiDiff.added.flatMap((index) => index.IndexName ?? [])),
     }));
   if (autoScalingMeaningfulForIndexes) {

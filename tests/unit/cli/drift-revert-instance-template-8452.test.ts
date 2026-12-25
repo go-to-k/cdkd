@@ -83,11 +83,14 @@ const INSTANCE = 'AWS::EC2::Instance';
 const LT = { LaunchTemplateId: 'lt-0123456789abcdef0', Version: '1' };
 const TEMPLATE_BDM = [{ DeviceName: '/dev/xvda', Ebs: { VolumeSize: 16, DeleteOnTermination: true } }];
 
-function record(resourceType: string): ResourceState {
+const REPLICAS = [{ Region: 'eu-west-1', ReadOnDemandThroughputSettings: { MaxReadRequestUnits: '***' } }];
+
+function record(resourceType: string, unsettled?: string[]): ResourceState {
   return {
+    ...(unsettled && { unsettledProperties: unsettled }),
     physicalId: 'i-1',
     resourceType,
-    properties: { ImageId: 'ami-1', BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT, UserData: 'secret-ish' },
+    properties: { ImageId: 'ami-1', BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT, UserData: 'secret-ish', Replicas: REPLICAS },
     observedProperties: {
       ImageId: 'ami-1',
       BlockDeviceMappings: [{ DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true } }],
@@ -127,8 +130,10 @@ describe('cdkd drift --revert threads the instance template to update() (go-to-k
   it.each([
     [INSTANCE, { BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT }, 'ami-1'],
     ['AWS::KinesisFirehose::DeliveryStream', record('').properties, undefined],
+    ['AWS::DynamoDB::GlobalTable', { Replicas: REPLICAS }, undefined],
+    ['AWS::DynamoDB::GlobalTable', undefined, undefined, ['Replicas']],
     ['AWS::EC2::Volume', undefined, undefined],
-  ])('%s', async (resourceType, expected, expectedImage) => {
+  ])('%s', async (resourceType, expected, expectedImage, unsettled?: string[]) => {
     const update = vi.fn().mockResolvedValue({ physicalId: 'i-1' });
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     mockGetState.mockResolvedValueOnce({
@@ -136,7 +141,7 @@ describe('cdkd drift --revert threads the instance template to update() (go-to-k
         version: 3,
         stackName: 'TestStack',
         region: 'us-east-1',
-        resources: { Inst: record(resourceType) },
+        resources: { Inst: record(resourceType, unsettled) },
         outputs: {},
         lastModified: 0,
       } as StackState,
