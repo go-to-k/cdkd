@@ -301,6 +301,7 @@ async function namesSameResource(
   const resource = ownValue(within.template.Resources, id);
   if (resource === undefined || isCustomResource(resource.Type)) return false;
   if (resource.Type !== NESTED_STACK_TYPE) {
+    if (attribute.startsWith(OUTPUT_PREFIX)) return false;
     return (
       attribute === REF_READ ||
       /Name$/.test(attribute) ||
@@ -312,6 +313,8 @@ async function namesSameResource(
   if (child === undefined || value === undefined || computedGetAttOwners(value).length > 0) {
     return false;
   }
+  // The child's conditions of before the deploy are not known here.
+  if (hasIntrinsic(value, 'Fn::If')) return false;
   const reads = readsOf(value);
   if (reads.length === 0) return false;
   const before = await child.resolve(structuredClone(value)).catch(() => undefined);
@@ -331,6 +334,12 @@ async function namesSameResource(
   return verdicts.every(Boolean);
 }
 
+function hasIntrinsic(value: unknown, name: string): boolean {
+  if (Array.isArray(value)) return value.some((item) => hasIntrinsic(item, name));
+  if (!isBag(value)) return false;
+  return Object.entries(value).some(([key, item]) => key === name || hasIntrinsic(item, name));
+}
+
 function readsOf(value: unknown): Array<[id: string, attribute: string]> {
   return [...extractGetAttRefs(value)].flatMap(([id, attributes]) =>
     [...attributes].map((attribute): [string, string] => [id, attribute])
@@ -347,11 +356,18 @@ export function readsNoEchoParameter(
   value: unknown,
   inherited?: ReadonlySet<string>
 ): boolean {
-  return readsOf(value).some(
-    ([id, attribute]) =>
-      attribute === REF_READ &&
-      (inherited?.has(id) === true || declaresNoEcho(ownValue(template.Parameters, id)))
-  );
+  const seen = new Set<string>();
+  const reads = (node: unknown): boolean =>
+    readsOf(node).some(([id, attribute]) => {
+      if (attribute === REF_READ) {
+        return inherited?.has(id) === true || declaresNoEcho(ownValue(template.Parameters, id));
+      }
+      const key = readKey(id, attribute);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return reads(ownValue(ownValue(template.Resources, id)?.Properties, attribute));
+    });
+  return reads(value);
 }
 
 function readsAny(keys: ReadonlySet<string>): (value: unknown) => boolean {
@@ -463,11 +479,13 @@ export async function settleMovedGrants(
       }
       if (left.size === 0) continue;
       const sameResource = new Set<string>();
+      const onlyRenamed = new Set<string>();
       for (const [id, attribute] of readsOf(template)) {
         const key = readKey(id, attribute);
         const recorded = ownValue(input.records, id)?.attributes?.[attribute];
         if (left.has(key) && (await namesSameResource({ id, attribute, recorded }, stack))) {
           sameResource.add(key);
+          if (typeof recorded !== 'string' || isNameLike(recorded)) onlyRenamed.add(key);
         }
       }
       const namesOwnResource = (value: unknown): boolean =>
@@ -483,7 +501,7 @@ export async function settleMovedGrants(
         judged,
         readsUnknown: readsAny(left),
         namesOwnResource,
-        mayWiden: [...left].some((key) => !sameResource.has(key)),
+        mayWiden: [...left].some((key) => !onlyRenamed.has(key)),
       });
       unjudged.set(change.logicalId, open);
     }
@@ -547,6 +565,10 @@ function withoutRenamedResources(judged: unknown, resolved: unknown): unknown {
 
 const PLAIN_NAME = /^[A-Za-z][\w+=,.@-]*$/;
 const AWS_MINTED_ID = /^([a-z]+-)[0-9a-f]{8,17}$/;
+
+function isNameLike(text: string): boolean {
+  return AWS_MINTED_ID.test(text) || PLAIN_NAME.test(text) || arnShape(text) !== undefined;
+}
 
 /** A replaced resource's new id or ARN is the same grant, as in the AWS CDK CLI. */
 export function namesResourceOfSameKind(before: string, after: string): boolean {

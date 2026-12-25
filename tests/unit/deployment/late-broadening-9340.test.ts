@@ -153,6 +153,8 @@ describe('an ARN only the deploy knows', () => {
     } as unknown as CloudFormationTemplate,
     records: childRecords,
     resolve: async (value) => {
+      const branch = (value as { 'Fn::If'?: unknown[] })['Fn::If'];
+      if (branch !== undefined) value = branch[2];
       const read = (value as { 'Fn::GetAtt'?: [keyof typeof childRecords, string] })['Fn::GetAtt'];
       return read === undefined ? value : childRecords[read[0]]?.attributes?.[read[1]];
     },
@@ -162,6 +164,11 @@ describe('an ARN only the deploy knows', () => {
   it.each([
     ['the ARN of a role in a nested stack', { 'Fn::GetAtt': ['Role', 'Arn'] }, false],
     ['the ARN of another role than before', { 'Fn::GetAtt': ['Other', 'Arn'] }, true],
+    [
+      'an ARN the nested stack chooses by a condition',
+      { 'Fn::If': ['Admin', { 'Fn::GetAtt': ['Other', 'Arn'] }, { 'Fn::GetAtt': ['Role', 'Arn'] }] },
+      true,
+    ],
     ['a value a nested stack stores', { 'Fn::GetAtt': ['Held', 'Value'] }, true],
     ['a nested custom resource', { 'Fn::GetAtt': ['Cr', 'Arn'] }, true],
     ['a nested parameter', { Ref: 'In' }, true],

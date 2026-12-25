@@ -71,16 +71,20 @@ export function changeChecks(
     },
     securityDiff: async (allowance) => {
       const { changes: plan, unjudged } = await permissionPlan();
-      const security = await (allowance
-        ? diffSecurity({
-            ...securityInputs,
-            changes: project(allowance, 'broadening', plan).changes,
-            fullPlan: plan,
-          })
-        : diffSecurity({ ...securityInputs, changes: plan }));
+      const asked = allowance ? project(allowance, 'broadening', plan).changes : plan;
+      const security = await diffSecurity({
+        ...securityInputs,
+        changes: asked,
+        ...(allowance && { fullPlan: plan }),
+      });
+      const isAsked = (id: string, path: string): boolean =>
+        asked.some(
+          (change) =>
+            change.logicalId === id && change.propertyChanges?.some((pc) => pc.path === path)
+        );
       const notJudged = [...unjudged].flatMap(([id, grants]) =>
         grants
-          .filter((grant) => grant.mayWiden)
+          .filter((grant) => grant.mayWiden && isAsked(id, grant.path))
           .map((grant) => safeMsg`${id} (${changes.get(id)?.resourceType ?? ''}): ${grant.path}`)
       );
       return notJudged.length > 0 ? { ...security, notJudged } : security;

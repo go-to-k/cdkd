@@ -375,12 +375,17 @@ describe('the permission check judges the value the deploy writes (#9340)', () =
       broadening: false,
       notJudged: ['Sg (AWS::EC2::SecurityGroup): SecurityGroupIngress'],
     });
+    const allowed = await node.securityDiff!(
+      new ChangeAllowance(['AWS::EC2::SecurityGroup#SecurityGroupIngress'])
+    );
+    expect(allowed.notJudged).toBeUndefined();
   });
 
   it.each([
     ['directly', 'plain-secret-9340', { Ref: 'S' }],
     ['through a resource', 'plain-secret-9340', { 'Fn::GetAtt': ['K', 'Value'] }],
     ['too short to mask', 'q7z', { 'Fn::GetAtt': ['K', 'Value'] }],
+    ['unmasked in an old record', 'q7z', { 'Fn::Join': ['-', ['a', { 'Fn::GetAtt': ['K', 'Value'] }]] }],
   ])("never prints a nested stack's NoEcho value read %s", async (_name, secret, output) => {
     const child = path.join(dir, 'secret-child.json');
     fs.writeFileSync(
@@ -426,7 +431,7 @@ describe('the permission check judges the value the deploy writes (#9340)', () =
           ),
           Role: record('AWS::IAM::Role', trust('was-public')),
         },
-        'P~Kid': { K: parameterRecord('was-public') },
+        'P~Kid': { K: parameterRecord(_name.startsWith('unmasked') ? secret : 'was-public') },
       },
       { Kid: child }
     );

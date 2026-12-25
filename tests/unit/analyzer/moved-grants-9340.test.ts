@@ -127,9 +127,9 @@ describe('settleMovedGrants', () => {
   });
 
   it('judges an undeclared attribute late when updated in place, never when replaced', async () => {
-    expect((await settle({ attribute: 'Other' })).unjudged).toEqual([
-      { path: 'SecurityGroupIngress', mayWiden: false },
-    ]);
+    expect((await settle({ attribute: 'Other' })).unjudged).toEqual(LEFT);
+    const named = await settle({ attribute: 'Other', served: 'sg-0123456789abcdef0' });
+    expect(named.unjudged).toEqual([{ path: 'SecurityGroupIngress', mayWiden: false }]);
     const replaced = await settle({ attribute: 'Other', row: { requiresReplacement: true } });
     expect(replaced.unjudged).toEqual([]);
     expect(replaced.row.inPlacePropagated).toBe(true);

@@ -197,7 +197,12 @@ export async function prepareChangeExecution(
             readRecord: async (name) =>
               (await engine.stateBackend.getState(name, engine.stackRegion))?.state,
             resolve: (value, over) =>
-              engine.resolver.resolve(value, { ...diffResolverContext, ...over, parameters: {} }),
+              engine.resolver.resolve(value, {
+                ...diffResolverContext,
+                ...over,
+                parameters: {},
+                conditions: {},
+              }),
           }),
           holdsSecret: (raw) => readsNoEchoParameter(effectiveTemplate, raw),
           resolve: (value, resources) =>

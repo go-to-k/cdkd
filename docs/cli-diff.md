@@ -630,8 +630,7 @@ be told.
 
 A rule or policy that reads a value the same deploy changes is judged by the new
 value, also when it passes through nested stacks. Some values are known only
-during the deploy, such as an attribute a custom resource returns or the new
-address of an updated Elastic IP. The diff prints a warning that names the
+during the deploy, such as an attribute a custom resource returns. The diff prints a warning that names the
 permissions that read one, and does not fail on them;
 `cdkd deploy --require-approval=broadening` asks when it learns the value.
 [`--require-approval`](cli-deploy-safety-ci-flags.md#broadening) explains the
