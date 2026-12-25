@@ -39,9 +39,8 @@ type Converter = {
  * tell a reset from a member left at its live value: both differ from the
  * `update(reduced, reduced)` side. The reset to `REMOVAL_RESET_DEFAULTS` is
  * pinned in `cloudfront-distribution-provider.test.ts`; a member with no
- * schema-documented default (AnycastIpListId, CacheTagConfig,
- * ConnectionFunctionAssociation, ConnectionMode, ContinuousDeploymentPolicyId,
- * IPV6Enabled, Staging, TenantConfig, ViewerMtlsConfig) keeps its live value
+ * schema-documented default or off value (AnycastIpListId, ConnectionMode,
+ * IPV6Enabled, Staging, TenantConfig) keeps its live value
  * with a warning by design (`REMOVAL_RESET_DEFAULTS`, cloudfront-distribution/shared.ts), the
  * absent-field removal class tracked by go-to-k/cdkd#1160.
  */
