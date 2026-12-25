@@ -326,6 +326,7 @@ export async function replaceFallbackFor(
     });
     const fallbackSkipReason = deleteSkipReason(fallbackDeleteResult);
     if (fallbackSkipReason !== undefined) {
+      engine.replacementRun.deleteMarking.settle(logicalId);
       throw new Error(
         deleteSkippedMessage(
           logicalId,

@@ -56,22 +56,24 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
   }),
 }));
 
+const ENTRIES: Entry[] = [
+  'delete-first-type',
+  'create-first-inline-delete',
+  'recreate-flag',
+  'update-unsupported-fallback',
+  'provider-delete-first',
+  'provider-create-first',
+];
+
 const world = fc.record({
-  entry: fc.constantFrom<Entry>(
-    'delete-first-type',
-    'create-first-inline-delete',
-    'recreate-flag',
-    'update-unsupported-fallback',
-    'provider-delete-first',
-    'provider-create-first'
-  ),
+  entry: fc.constantFrom<Entry>(...ENTRIES),
   replaced: fc.integer({ min: 1, max: 3 }),
   createFails: fc.boolean(),
 });
 
 describe('a killed replacement leaves no unmarked gone record (CdkdDestroyInterrupt, Op = "replace")', () => {
   it('GoneRecordSuspect and DeployConverges at every point a kill can land', async () => {
-    let goneKept = 0;
+    const goneKept = new Map<Entry, number>();
     await fc.assert(
       fc.asyncProperty(world, async ({ entry, replaced, createFails }) => {
         const h = replacementHarness();
@@ -84,7 +86,7 @@ describe('a killed replacement leaves no unmarked gone record (CdkdDestroyInterr
           const suspects = destroySuspectsOf(stopped);
           for (const [id, record] of Object.entries(stopped.resources)) {
             if (live.has(record.physicalId)) continue;
-            goneKept++;
+            goneKept.set(entry, (goneKept.get(entry) ?? 0) + 1);
             expect(suspects === 'all' || suspects?.has(id), `${id} gone, not suspect`).toBe(true);
           }
           // DeployConverges: the reverted template declares every id.
@@ -116,6 +118,7 @@ describe('a killed replacement leaves no unmarked gone record (CdkdDestroyInterr
         numRuns: Number(process.env['CDKD_PBT_RUNS'] ?? 40),
       }
     );
-    expect(goneKept).toBeGreaterThanOrEqual(20);
+    // Every entry point reached a kill that left a record of a gone resource.
+    for (const entry of ENTRIES) expect(goneKept.get(entry) ?? 0, entry).toBeGreaterThanOrEqual(2);
   }, 120_000);
 });

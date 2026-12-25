@@ -48,6 +48,8 @@ export interface Harness {
   otherFailsAfter: boolean;
   /** Each rollback journal the deploy saved. */
   journals: Array<{ segments: Array<{ operations: CompletedOperation[] }> }>;
+  /** Physical ids whose delete is skipped: not destroyed. */
+  skip: Set<string>;
   /** Physical ids whose delete hands the resource over to its parent, leaving it alive. */
   handOver: Set<string>;
   /** Fails only the next create. */
@@ -75,6 +77,7 @@ export function replacementHarness(): Harness {
     createFails: false,
     createFailsOnce: false,
     handOver: new Set<string>(),
+    skip: new Set<string>(),
     otherFailsAfter: false,
     journals: [],
   } as unknown as Harness;
@@ -99,6 +102,7 @@ export function replacementHarness(): Harness {
     h.atDelete.set(physicalId, structuredClone(h.store.state!));
     const failure = h.deleteFails.get(physicalId);
     if (failure !== undefined) throw failure();
+    if (h.skip.has(physicalId)) return { outcome: 'skipped' as const, reason: 'no address' };
     if (h.handOver.has(physicalId)) return { outcome: 'deleted' as const, handedOver: true as const };
     h.live.delete(physicalId);
     snap();
@@ -133,8 +137,18 @@ export function replacementHarness(): Harness {
         if (entry === 'provider-create-first' && logicalId !== 'Other') {
           await context?.beforeReplace?.('create-first');
           const made = await create(logicalId, _type, props);
-          await context?.beforeOldDelete?.();
-          await del(logicalId, physicalId);
+          try {
+            await context?.beforeOldDelete?.();
+            await del(logicalId, physicalId);
+          } catch {
+            // As the providers do: the new copy is recorded, the old one reported as a survivor.
+            return {
+              ...made,
+              wasReplaced: true,
+              outcome: 'partial' as const,
+              reason: 'the old copy could not be deleted',
+            };
+          }
           return { ...made, wasReplaced: true };
         }
         return { physicalId, wasReplaced: false, attributes: {} };

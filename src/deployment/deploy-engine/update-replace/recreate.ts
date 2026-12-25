@@ -226,6 +226,7 @@ export async function recreateDestroyThenCreate(
     });
     const recreateSkipReason = deleteSkipReason(recreateDeleteResult);
     if (recreateSkipReason !== undefined) {
+      engine.replacementRun.deleteMarking.settle(logicalId);
       throw new Error(
         deleteSkippedMessage(
           logicalId,

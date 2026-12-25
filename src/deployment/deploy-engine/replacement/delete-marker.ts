@@ -30,6 +30,7 @@ export class ReplacementDeleteMarking {
   private since: number | undefined;
   private readonly pending = new Set<string>();
   private readonly durable = new Set<string>();
+  private readonly waiting = new Map<string, number>();
   private queued: Promise<void> | undefined;
   private readonly now: () => number;
 
@@ -55,17 +56,20 @@ export class ReplacementDeleteMarking {
    */
   async beforeOldDelete(logicalId: string): Promise<void> {
     if (this.host === undefined || this.save === undefined) return;
-    const wasPending = this.pending.has(logicalId);
     this.pending.add(logicalId);
     this.since ??= this.now();
     this.apply();
     if (this.durable.has(logicalId)) return;
     if (this.host.destroyUnsettled === this.prior) return;
+    this.waiting.set(logicalId, (this.waiting.get(logicalId) ?? 0) + 1);
     try {
       await (this.queued ?? this.startSave());
     } catch (error) {
-      if (!wasPending) this.pending.delete(logicalId);
-      this.apply();
+      // Another wait for this id, or a save that named it, still stands behind its delete.
+      if (this.waiting.get(logicalId) === 1 && !this.durable.has(logicalId)) {
+        this.pending.delete(logicalId);
+        this.apply();
+      }
       throw markDeleteChangedNothing(
         markNonRetryable(
           new CdkdError(
@@ -74,6 +78,10 @@ export class ReplacementDeleteMarking {
           )
         )
       );
+    } finally {
+      const left = (this.waiting.get(logicalId) ?? 1) - 1;
+      if (left === 0) this.waiting.delete(logicalId);
+      else this.waiting.set(logicalId, left);
     }
   }
 

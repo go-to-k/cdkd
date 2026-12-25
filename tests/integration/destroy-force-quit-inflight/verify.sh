@@ -394,7 +394,7 @@ run_interrupted_replacement() { # usage: run_interrupted_replacement kill|force-
       [ "${status}" = "ACTIVE" ] || break
     fi
     if [ "${waited}" -ge 600 ]; then
-      echo "FAIL: replace-${mode}: the old table's delete did not start within 300 s" >&2
+      echo "FAIL: replace-${mode}: the old table's delete did not start within 600 polls" >&2
       cat "${log}" >&2
       exit 1
     fi
@@ -442,10 +442,9 @@ assert_stopped_before_recreate() { # usage: assert_stopped_before_recreate kill|
 replacement_marker_verdict() { # usage: replacement_marker_verdict kill|force-quit
   local body id
   body="$(state_body)" || { echo "FAIL: replace-$1: no state.json after the interrupted deploy"; return 0; }
-  id="$(jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::DynamoDB::Table") | .key] | .[0] // ""' <<<"${body}")" \
-    || { echo "FAIL: replace-$1: state.json is not readable JSON"; return 0; }
-  if [ -z "${id}" ]; then
-    echo "FAIL: replace-$1: state.json holds no record of the table"
+  id="TableCD117FA1"
+  if ! jq -e --arg id "${id}" '.resources | has($id)' <<<"${body}" >/dev/null; then
+    echo "FAIL: replace-$1: state.json holds no record of ${id}"
     return 0
   fi
   if ! jq -e --arg id "${id}" '.destroyUnsettled.by == "deploy" and ((.destroyUnsettled.inFlight // []) | index($id)) != null' <<<"${body}" >/dev/null; then

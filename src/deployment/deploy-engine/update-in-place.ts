@@ -338,6 +338,8 @@ export async function updateInPlace(
   });
   // An earlier attempt may have written before it failed, so only a first one proves nothing was sent.
   let attempts = 0;
+  // The marker save failed, so the provider sent no delete of its old copy.
+  let oldDeleteWithheld = false;
   try {
     result = await engine.withRetry(
       () => {
@@ -365,7 +367,12 @@ export async function updateInPlace(
                 }
               },
               beforeOldDelete: async () => {
-                await engine.replacementRun.markBeforeOldDelete(logicalId);
+                try {
+                  await engine.replacementRun.markBeforeOldDelete(logicalId);
+                } catch (error) {
+                  oldDeleteWithheld = true;
+                  throw error;
+                }
                 engine.replacementRun.noteOldDeleteSent(logicalId);
               },
               recordedAttributes: currentResource.attributes,
@@ -409,7 +416,7 @@ export async function updateInPlace(
     if (result.wasReplaced === true && result.outcome === 'partial') {
       engine.replacementRun.replacedOldMaySurvive.set(
         logicalId,
-        result.oldResourceSurvivor === 'kept' ? 'kept' : 'unconfirmed'
+        result.oldResourceSurvivor === 'kept' || oldDeleteWithheld ? 'kept' : 'unconfirmed'
       );
     }
     result = withoutInjectedRemovals(result, removal.injected);

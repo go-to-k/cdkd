@@ -203,6 +203,17 @@ describe('a replacement deleting its old resource marks it first (go-to-k/cdkd#9
     expect(h.store.state!.destroyUnsettled).toBeUndefined();
   });
 
+  it.each(['delete-first-type', 'recreate-flag', 'update-unsupported-fallback'] as const)(
+    '%s: a skipped old delete, which destroyed nothing, settles the mark',
+    async (entry) => {
+      h.skip.add('Link-a');
+      await expect(h.deploy({ entry })).rejects.toThrow();
+      expect(h.live.has('Link-a')).toBe(true);
+      expect(h.store.state!.resources['Link']!.physicalId).toBe('Link-a');
+      expect(h.store.state!.destroyUnsettled).toBeUndefined();
+    }
+  );
+
   it('a delete that failed with an unknown outcome stays marked', async () => {
     h.deleteFails.set('Link-a', () => new Error('InternalError: try again'));
     await expect(h.deploy()).rejects.toThrow();
@@ -248,6 +259,26 @@ describe('a replacement deleting its old resource marks it first (go-to-k/cdkd#9
       .flatMap((j) => j.segments.flatMap((s) => s.operations))
       .find((o) => o.logicalId === 'Link');
     expect(op).toMatchObject({ physicalId: 'Link-b', oldResourceMaySurvive: 'kept' });
+  });
+
+  it('provider-create-first: an old copy a failed marker save kept journals as kept', async () => {
+    h.failSaveWhen = (state) => state.destroyUnsettled !== undefined;
+    h.otherFailsAfter = true;
+    await expect(h.deploy({ entry: 'provider-create-first' })).rejects.toThrow();
+    expect(h.order).not.toContain('delete Link-a');
+    expect(h.live.has('Link-a')).toBe(true);
+    const op = h.journals
+      .flatMap((j) => j.segments.flatMap((s) => s.operations))
+      .find((o) => o.logicalId === 'Link');
+    expect(op).toMatchObject({ physicalId: 'Link-b', oldResourceMaySurvive: 'kept' });
+  });
+
+  it('an automatic rollback that could not take the replacement back keeps the mark', async () => {
+    h.createFails = true;
+    await expect(h.deploy({ noRollback: false })).rejects.toThrow();
+    expect(h.live.has('Link-a')).toBe(false);
+    expect(h.store.state!.resources['Link']!.physicalId).toBe('Link-a');
+    expect(h.store.state!.destroyUnsettled).toMatchObject({ inFlight: ['Link'] });
   });
 
   it('a clean automatic rollback of the failed replacement clears the mark', async () => {
@@ -309,6 +340,80 @@ describe('ReplacementDeleteMarking batches its writes', () => {
     });
     expect(host.destroyUnsettled).toBe(held);
     expect([...marking.marked]).toEqual([]);
+  });
+
+  it('a marker already naming every record writes nothing', async () => {
+    const all = { since: 1 };
+    const host: Pick<StackState, 'destroyUnsettled'> = { destroyUnsettled: all };
+    const save = vi.fn(async (onStart: () => void) => onStart());
+    const marking = new ReplacementDeleteMarking(() => 5);
+    marking.bind(host, save, 'S');
+    await marking.beforeOldDelete('A');
+    expect(save).not.toHaveBeenCalled();
+    expect(host.destroyUnsettled).toBe(all);
+  });
+
+  it("a re-mark's failed save keeps the id an earlier save named", async () => {
+    const host: Pick<StackState, 'destroyUnsettled'> = {};
+    const gates: Array<() => void> = [];
+    let calls = 0;
+    const marking = new ReplacementDeleteMarking(() => 5);
+    marking.bind(
+      host,
+      async (onStart) => {
+        const n = ++calls;
+        onStart();
+        await new Promise<void>((resolve) => gates.push(resolve));
+        if (n === 2) throw new Error('AccessDenied');
+      },
+      'S'
+    );
+    const first = marking.beforeOldDelete('A');
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    const second = marking.beforeOldDelete('A');
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    gates[0]!();
+    await first;
+    gates[1]!();
+    await expect(second).rejects.toThrow();
+    expect([...marking.marked]).toEqual(['A']);
+    expect(host.destroyUnsettled).toMatchObject({ inFlight: ['A'] });
+  });
+
+  it('only the ids pending when a save starts count as saved by it', async () => {
+    const host: Pick<StackState, 'destroyUnsettled'> = {};
+    const gates: Array<() => void> = [];
+    let calls = 0;
+    const marking = new ReplacementDeleteMarking(() => 5);
+    marking.bind(
+      host,
+      async (onStart) => {
+        const n = ++calls;
+        onStart();
+        await new Promise<void>((resolve) => gates.push(resolve));
+        if (n === 2) throw new Error('AccessDenied');
+      },
+      'S'
+    );
+    const a = marking.beforeOldDelete('A');
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    const b = marking.beforeOldDelete('B');
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    gates[0]!();
+    await a;
+    // B's own save is still running: a second mark of B must wait for a save naming it.
+    let resolved = false;
+    const again = marking.beforeOldDelete('B').then(() => (resolved = true));
+    await vi.waitFor(() => expect(gates).toHaveLength(3));
+    expect(resolved).toBe(false);
+    gates[1]!();
+    await expect(b).rejects.toThrow();
+    gates[2]!();
+    await again;
+    expect(calls).toBe(3);
+    // The later save named B, so B stays marked.
+    expect([...marking.marked]).toEqual(['A', 'B']);
+    expect(host.destroyUnsettled).toMatchObject({ inFlight: ['A', 'B'] });
   });
 
   it('marks nothing when no deploy bound it', async () => {
