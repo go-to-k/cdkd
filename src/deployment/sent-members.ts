@@ -180,8 +180,20 @@ function tagsAsSent(
   return { own, others };
 }
 
+/** Whether a whole property AWS holds is a policy that nobody here sent. */
+function isOtherPolicy(live: unknown, sent: unknown): boolean {
+  if (!isBag(live) || !isBag(sent) || isRedactedRecordedValue(sent)) return false;
+  const [[, document] = [], ...more] = Object.entries(sent);
+  return (
+    more.length === 0 &&
+    policyDocumentOf(document) !== undefined &&
+    !mayHold(live, sent) &&
+    !differsInPrincipalOnly(live, sent)
+  );
+}
+
 /**
- * The read without the hidden members only a failed update named and AWS holds at another value: AWS
+ * The read without the hidden members, or whole policies, only a failed update named and AWS holds at another value: AWS
  * may have refused that write, so another tool may have set them. `foreign` has their paths,
  * `unsure` those cdkd cannot judge. What `desired` declares stays: the update writes it.
  */
@@ -259,8 +271,15 @@ export function withoutForeignMembers(args: {
   };
   const live: Record<string, unknown> = { ...args.live };
   for (const name of args.names) {
-    if (args.recorded[name] === undefined) continue;
     const tried = undefinedless(args.sent.map((bag) => bag[name]));
+    if (args.recorded[name] === undefined) {
+      const unwanted = args.desired?.[name] === undefined && tried.length > 0;
+      if (unwanted && tried.every((sent) => isOtherPolicy(live[name], sent))) {
+        delete live[name];
+        foreign.push(name);
+      }
+      continue;
+    }
     live[name] = walk(
       live[name],
       args.recorded[name],

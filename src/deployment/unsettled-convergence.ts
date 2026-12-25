@@ -124,6 +124,8 @@ function refusal(args: Identity, names: Iterable<string>, why: string): Provisio
 export async function settleUnsettledPrevious(
   args: Identity & {
     names: ReadonlySet<string>;
+    /** The record to judge ownership by, where `recordedProperties` is what was attempted. */
+    owned?: Record<string, unknown> | undefined;
     /** What failed updates sent, newest first. */
     sent?: ReadonlyArray<Readonly<Record<string, unknown>>>;
     previous: Record<string, unknown>;
@@ -195,7 +197,10 @@ export async function settleUnsettledPrevious(
   if (provider.unsettledReadHides !== undefined) {
     const own = withoutForeignMembers({
       live,
-      recorded: known,
+      recorded:
+        args.owned === undefined
+          ? known
+          : withDeclaredShells(args.owned, args.desired, sent, substituted),
       desired: args.desired,
       sent,
       names: substituted,
@@ -215,7 +220,7 @@ export async function settleUnsettledPrevious(
     const { foreign } = own;
     if (foreign.length > 0) {
       args.warn?.(
-        safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update set ${foreign.join(', ')}, and AWS holds another value there, so cdkd left it as it is. If it should not be there, remove it in AWS, because drift detection does not show it.`
+        safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update set ${foreign.join(', ')}, and AWS holds another value there, so cdkd left it as it is. If it should not be there, remove it in AWS; drift detection may not show it.`
       );
     }
   }

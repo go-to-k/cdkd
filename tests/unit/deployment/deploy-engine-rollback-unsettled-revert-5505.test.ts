@@ -1737,6 +1737,37 @@ describe('a member the read hides (go-to-k/cdkd#9327)', () => {
   });
 });
 
+describe('a whole policy a refused write named (go-to-k/cdkd#9333)', () => {
+  const policy = (Action: string, Principal: unknown = '*') => ({
+    PolicyDocument: { Statement: [{ Effect: 'Allow', Principal, Action }] },
+  });
+  const plain = { DeliveryStreamName: 'stream' };
+  const run = (held: unknown) =>
+    deploy({
+      record: { properties: plain },
+      template: templateOf({ ...plain, [ENC]: policy('a:sent') }),
+      update: failsThen(),
+      hides: [],
+      live: () => ({ [ENC]: held }),
+    });
+
+  it.each<[string, unknown]>([
+    ['as sent', policy('a:sent')],
+    ["with a deleted role's id for its principal", policy('a:sent', { AWS: 'AROAEXAMPLE' })],
+  ])('is undone where AWS holds it %s', async (_label, held) => {
+    const { calls } = await run(held);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.prev[ENC]).toEqual(held);
+  });
+
+  it('is left alone, with one warning, where AWS holds another one', async () => {
+    const { calls, saved } = await run(policy('a:theirs'));
+    expect(calls.slice(1).every((call) => call.prev[ENC] === undefined)).toBe(true);
+    expect(log.warn.mock.calls.flat().filter((m) => String(m).includes(`set ${ENC}, and AWS holds`))).toHaveLength(1);
+    expect(saved?.resources['S']?.unsettledProperties).toBeUndefined();
+  });
+});
+
 describe('a key the next deploy cannot set back in place (go-to-k/cdkd#9326)', () => {
   it('is sent from the record the second time, so the rest of the update goes on', async () => {
     const first = await deploy({

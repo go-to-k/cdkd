@@ -302,6 +302,23 @@ describe('a rollback revert carries attempted items (go-to-k/cdkd#5498)', () => 
     expect(warn.mock.calls.join()).not.toContain('no longer has what it sent');
   });
 
+  it("--revert-failed leaves a hidden member AWS holds at another tool's value, and says so", async () => {
+    const before = { DeliveryStreamName: 'phys', Note: { K: 1 } };
+    const [op] = failedNote(res({ properties: before }));
+    const state = { S: res({ properties: before, unsettledProperties: ['Note'] }) };
+    const update = vi.fn(async (..._args: unknown[]) => ({ physicalId: 'phys', wasReplaced: false }));
+    const ctx = ctxWith(update, {
+      unsettledReadHides: () => true,
+      readUnsettled: async () => ({ Note: { K: 1, Hidden: 'theirs' } }),
+    });
+    const warn = vi.spyOn(ctx.logger, 'warn');
+    const attemptedProperties = { ...before, Note: { K: 2, Hidden: 'x' } };
+    await replayFailedOperations([{ ...op!, attemptedProperties }], state, 'stack', ctx);
+    expect(update.mock.calls[0]![4]).toMatchObject({ Note: { K: 1 } });
+    expect(update.mock.calls[0]![4]).not.toHaveProperty('Note.Hidden');
+    expect(warn.mock.calls.join()).toContain('set Note.Hidden, and AWS holds another value');
+  });
+
   it('--revert-failed drops the items once proven', async () => {
     const f = aws({ Note: 'a' });
     const state = { S: recorded() };
