@@ -1739,8 +1739,8 @@ describe('cdkd drift', () => {
       const { error } = await runDrift(['TestStack', '--revert', '--yes']);
 
       expect(error).toBeUndefined();
-      // One detection call, one on the revert's desired bag.
-      expect(seen).toEqual([recorded, recorded]);
+      // Detection, the deploy-sent guard's template comparison, and the revert's desired bag.
+      expect(seen).toEqual([recorded, recorded, recorded]);
     });
 
     /** A pair hook that completes a baseline lacking us-east-1 from the readback. */

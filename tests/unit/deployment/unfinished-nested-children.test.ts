@@ -64,6 +64,7 @@ import {
   noteRegeneratedSecrets,
   withRegeneratedSecrets,
 } from '../../../src/deployment/rollback-executor/regenerated-scope.js';
+import { ssmWriteLookup, type SsmWrites } from '../../../src/analyzer/run-ssm-writes.js';
 import { PARENT, World, type Fault, type Shape, type Through } from './_nested-failure-world.js';
 
 type Failure = 'create' | 'update' | 'update applied';
@@ -168,6 +169,29 @@ describe.each(ROWS)('a nested $failure failure at depth $depth, changed through 
     }
     await world.deploy(before(row));
     expect(diffTreeToJson(await diff()).changes).toEqual([]);
+  });
+
+  it('cdkd diff --recursive hands a later stack what the nested stack writes, only while it runs', async () => {
+    const readOfA = async () => {
+      const { parent, nested } = world.templates(before(row));
+      let writes: SsmWrites | undefined;
+      await buildDiffTree({
+        stackName: PARENT,
+        displayName: PARENT,
+        region: 'us-east-1',
+        template: parent,
+        nestedTemplates: nested,
+        recursive: true,
+        stateBackend: world.backend,
+        diffCalculator: new DiffCalculator(),
+        isNestedChild: false,
+        onSsmWrites: (all) => (writes = all),
+      });
+      return ssmWriteLookup({ region: 'us-east-1', account: undefined }, writes!)?.('/a');
+    };
+    expect(await readOfA()).toMatchObject({ kind: 'known', value: 'one' });
+    await world.deploy(before(row));
+    expect(await readOfA()).toBeUndefined();
   });
 
   it('the same template finishes the update', async () => {

@@ -190,7 +190,178 @@ fi
 run_drift 0 "phase 4 drift after --accept" >/dev/null
 echo "    OK: --accept cleared the mark; drift is clean"
 
-echo "==> Phase 5: destroy"
+echo "==> Phase 5: an SDK-route removal the read still showed (go-to-k/cdkd#9108)"
+live_desc() {
+  aws servicediscovery get-service --id "${SERVICE_ID}" --region "${REGION}" \
+    --query 'Service.Description' --output text
+}
+REFUSAL="Service (AWS::ServiceDiscovery::Service): refused to revert Description"
+revert_once() { # usage: revert_once -- sets REVERT_OUT and REVERT_RC; the refusal is asserted first
+  REVERT_RC=0
+  REVERT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    --revert --yes 2>&1)" || REVERT_RC=$?
+}
+assert_revert_rc() { # usage: assert_revert_rc "<phase>"
+  if [ "${REVERT_RC}" != "2" ]; then
+    echo "FAIL: $1: cdkd drift --revert exited ${REVERT_RC}, expected 2 (go-to-k/cdkd#9108)" >&2
+    echo "${REVERT_OUT}" >&2
+    exit 1
+  fi
+}
+CDKD_TEST_UPDATE=true CDKD_TEST_DESC=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if [ "$(live_desc)" != "cdkd desc" ]; then
+  echo "FAIL: phase 5 Description is '$(live_desc)', expected 'cdkd desc' (premise)" >&2
+  exit 1
+fi
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if [ "$(live_desc)" != "None" ] && [ -n "$(live_desc)" ]; then
+  echo "FAIL: phase 5 removal left Description '$(live_desc)' (premise)" >&2
+  exit 1
+fi
+STATE="$(state_json)"
+if [ "$(jq -r '.resources.Service.provisionedBy // "sdk"' <<<"${STATE}")" != "sdk" ] \
+  || [ "$(jq -r '.resources.Service.properties.Description // ""' <<<"${STATE}")" != "" ]; then
+  echo "FAIL: the service is not an SDK-route record without Description (premise)" >&2
+  exit 1
+fi
+# The read right after a removal AWS applies late still shows the value: seed what that capture leaves.
+SEEDED="$(jq '.resources.Service.observedProperties.Description = "cdkd desc"
+  | .resources.Service.sdkRemovalShownKeys = ["Description"]
+  | del(.resources.Service.unsettledProperties, .resources.Service.sentUnshownKeys)' <<<"${STATE}")"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+
+echo "==> Phase 5a: AWS holds no Description; drift --revert refuses it"
+revert_once
+LINE="$(grep -F "${REFUSAL}" <<<"${REVERT_OUT}" || true)"
+if ! grep -qF "${REFUSAL}: AWS holds what the last deploy left there" <<<"${LINE}"; then
+  echo "FAIL: drift --revert did not refuse Description, which the deploy removed (go-to-k/cdkd#9108)" >&2
+  echo "${REVERT_OUT}" >&2
+  exit 1
+fi
+if grep -qF "cdkd desc" <<<"${LINE}"; then
+  echo "FAIL: the refusal printed the property value" >&2
+  exit 1
+fi
+if [ "$(live_desc)" != "None" ] && [ -n "$(live_desc)" ]; then
+  echo "FAIL: drift --revert put Description '$(live_desc)' back (go-to-k/cdkd#9108)" >&2
+  exit 1
+fi
+assert_revert_rc "phase 5a"
+echo "    OK: the revert kept the deploy's removal"
+
+echo "==> Phase 5b: an out-of-band Description; drift --revert refuses it and marks it for the next deploy"
+aws servicediscovery update-service --id "${SERVICE_ID}" --region "${REGION}" \
+  --service 'Description=oob,DnsConfig={DnsRecords=[{Type=A,TTL=60}]}' >/dev/null
+for _ in $(seq 1 30); do
+  [ "$(live_desc)" = "oob" ] && break
+  sleep 2
+done
+if [ "$(live_desc)" != "oob" ]; then
+  echo "FAIL: the out-of-band Description did not land (premise)" >&2
+  exit 1
+fi
+revert_once
+LINE="$(grep -F "${REFUSAL}" <<<"${REVERT_OUT}" || true)"
+if [ -n "${LINE}" ] && ! grep -qF "AWS may have applied the deploy late" <<<"${LINE}"; then
+  echo "FAIL: a refusal was printed without the late-apply wording (sentinel: the wording drifted)" >&2
+  echo "${REVERT_OUT}" >&2
+  exit 1
+fi
+if ! grep -qF "${REFUSAL}: the read right after the last deploy did not show what it left there" <<<"${LINE}"; then
+  echo "FAIL: drift --revert did not refuse Description, whose baseline is the removed value (go-to-k/cdkd#9108)" >&2
+  echo "${REVERT_OUT}" >&2
+  exit 1
+fi
+if grep -qF "cdkd desc" <<<"${LINE}" || grep -qF "oob" <<<"${LINE}"; then
+  echo "FAIL: the refusal printed a property value" >&2
+  exit 1
+fi
+if [ "$(live_desc)" != "oob" ]; then
+  echo "FAIL: drift --revert changed Description to '$(live_desc)' (go-to-k/cdkd#9108)" >&2
+  exit 1
+fi
+assert_revert_rc "phase 5b"
+if [ "$(state_json | jq -c '.resources.Service.unsettledProperties // []')" != '["Description"]' ]; then
+  echo "FAIL: the refusal did not mark Description unsettled for the next deploy (go-to-k/cdkd#9108)" >&2
+  exit 1
+fi
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+for _ in $(seq 1 30); do
+  { [ "$(live_desc)" = "None" ] || [ -z "$(live_desc)" ]; } && break
+  sleep 2
+done
+if [ "$(live_desc)" != "None" ] && [ -n "$(live_desc)" ]; then
+  echo "FAIL: the deploy after the refusal did not remove Description again (got '$(live_desc)') (go-to-k/cdkd#9108)" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -c '.resources.Service.unsettledProperties // []')" != "[]" ]; then
+  echo "FAIL: the deploy left Description unsettled after AWS removed it" >&2
+  exit 1
+fi
+echo "    OK: the revert refused and marked Description, and the next deploy removed it again"
+
+echo "==> Phase 5c: AWS holds the sent Description in a spelling drift does not fold; the read did not show it"
+CDKD_TEST_UPDATE=true CDKD_TEST_DESC=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if [ "$(live_desc)" != "cdkd desc" ]; then
+  echo "FAIL: phase 5c Description is '$(live_desc)', expected 'cdkd desc' (premise)" >&2
+  exit 1
+fi
+aws servicediscovery update-service --id "${SERVICE_ID}" --region "${REGION}" \
+  --service 'Description=cdkd-desc,DnsConfig={DnsRecords=[{Type=A,TTL=60}]}' >/dev/null
+for _ in $(seq 1 30); do
+  [ "$(live_desc)" = "cdkd-desc" ] && break
+  sleep 2
+done
+if [ "$(live_desc)" != "cdkd-desc" ]; then
+  echo "FAIL: the respelled Description did not land (premise)" >&2
+  exit 1
+fi
+# The capture a stale read leaves: the baseline holds the value the deploy replaced.
+SEEDED="$(state_json | jq '.resources.Service.observedProperties.Description = "stale desc"
+  | .resources.Service.sentUnshownKeys = ["Description"]
+  | del(.resources.Service.unsettledProperties)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+revert_once
+LINE="$(grep -F "${REFUSAL}" <<<"${REVERT_OUT}" || true)"
+if ! grep -qF "${REFUSAL}: the read right after the last deploy did not show what it left there" <<<"${LINE}"; then
+  echo "FAIL: drift --revert did not refuse Description, whose read did not show the sent value (go-to-k/cdkd#9108)" >&2
+  echo "${REVERT_OUT}" >&2
+  exit 1
+fi
+if grep -qF "stale desc" <<<"${LINE}" || grep -qF "cdkd-desc" <<<"${LINE}"; then
+  echo "FAIL: the refusal printed a property value" >&2
+  exit 1
+fi
+if [ "$(live_desc)" != "cdkd-desc" ]; then
+  echo "FAIL: drift --revert changed Description to '$(live_desc)' (go-to-k/cdkd#9108)" >&2
+  exit 1
+fi
+assert_revert_rc "phase 5c"
+STATE="$(state_json)"
+if [ "$(jq -c '.resources.Service.unsettledProperties // []' <<<"${STATE}")" != '["Description"]' ] \
+  || [ "$(jq -c '.resources.Service.sentUnshownKeys // []' <<<"${STATE}")" != '["Description"]' ]; then
+  echo "FAIL: the refusal did not mark Description unsettled, or dropped its note (go-to-k/cdkd#9108)" >&2
+  exit 1
+fi
+CDKD_TEST_UPDATE=true CDKD_TEST_DESC=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if [ "$(live_desc)" != "cdkd desc" ]; then
+  echo "FAIL: the deploy after the refusal did not send Description again (got '$(live_desc)') (go-to-k/cdkd#9108)" >&2
+  exit 1
+fi
+if [ "$(state_json | jq -c '.resources.Service.unsettledProperties // []')" != "[]" ]; then
+  echo "FAIL: the deploy left Description unsettled after AWS took it" >&2
+  exit 1
+fi
+echo "    OK: the revert refused and marked Description, and the next deploy sent the template's value"
+
+echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "the Cloud Map service ${SERVICE_ID} survived destroy" \
   aws servicediscovery get-service --id "${SERVICE_ID}" --region "${REGION}"
