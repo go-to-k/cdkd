@@ -168,6 +168,7 @@ async function destroy(
     baseAwsClients: {} as unknown as AwsClients,
     baseRegion: REGION,
     stateBucket: 'state-bucket',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     skipConfirmation: !route.prompt,
     ...(route.stateDestroy && { stateDestroy: true }),
     ...(route.removeProtection && { removeProtection: true }),
