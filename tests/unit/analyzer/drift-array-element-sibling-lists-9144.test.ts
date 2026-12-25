@@ -8,11 +8,19 @@ import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.j
  * read of a deployed resource, so each stays compared as AWS returns it until one is made.
  */
 const NOT_MEASURED: Readonly<Record<string, string>> = {
+  'AWS::EMR::Cluster Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.*':
+    'EMR refuses an automatic scaling policy on the primary instance group',
   'AWS::MediaPackage::PackagingConfiguration CmafPackage.HlsManifests.*':
     'only an HlsPackage configuration was read back',
   'AWS::NetworkFirewall::Firewall SubnetMappings.*':
     'only the subnets under VpcEndpoint (a proxy firewall) were read back',
 };
+
+/** The capture stops where a WAF statement nests another, so these lists have no shape in it. */
+const CUT_AT_RECURSION: ReadonlySet<string> = new Set([
+  'AWS::WAFv2::WebACL Rules.*.Statement.AndStatement.Statements.*',
+  'AWS::WAFv2::WebACL Rules.*.Statement.OrStatement.Statements.*',
+]);
 
 type Tree = string | { [segment: string]: Tree };
 const { types } = JSON.parse(
@@ -48,6 +56,7 @@ function listsWithoutRow(
       path.forEach((segment, i) => {
         if (segment !== '*') return;
         const own = path.slice(0, i + 1).join('.');
+        if (CUT_AT_RECURSION.has(`${type} ${own}`)) return;
         const shape = lists.find(([list]) => list === own)?.[1];
         expect(shape, `${type} ${own} is a list of the schema`).toBeDefined();
         for (const [list, other] of lists) {
