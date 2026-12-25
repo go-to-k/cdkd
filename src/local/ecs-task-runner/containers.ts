@@ -10,7 +10,7 @@ import {
 } from '../docker-runner.js';
 import type { ResolvedEcsContainer } from '../ecs-task-resolver.js';
 import { EcsTaskRunnerError } from './types.js';
-import { displaySafe } from '../../utils/display-safe.js';
+import { displayIdent } from '../../utils/display-safe.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -181,22 +181,16 @@ export function streamContainerLogs(
   containerName: string,
   containerId: string
 ): ContainerLogStream {
-  const prefix = containerLogPrefix(containerName);
-  let stdoutBuf = '';
-  let stderrBuf = '';
+  const prefix = `[${displayIdent(containerName)}] `;
+  const stdout = prefixedWriter(prefix, process.stdout);
+  const stderr = prefixedWriter(prefix, process.stderr);
   const flushPartialLines = (): void => {
-    if (stdoutBuf) process.stdout.write(prefix + stdoutBuf + '\n');
-    if (stderrBuf) process.stderr.write(prefix + stderrBuf + '\n');
-    stdoutBuf = '';
-    stderrBuf = '';
+    stdout.flush();
+    stderr.flush();
   };
   const follower = followContainerLogs(containerId, {
-    stdout: (chunk) => {
-      stdoutBuf = writePrefixed(prefix, stdoutBuf + chunk.toString('utf-8'), process.stdout);
-    },
-    stderr: (chunk) => {
-      stderrBuf = writePrefixed(prefix, stderrBuf + chunk.toString('utf-8'), process.stderr);
-    },
+    stdout: (chunk) => stdout.push(chunk.toString('utf-8')),
+    stderr: (chunk) => stderr.push(chunk.toString('utf-8')),
   });
   return {
     stop: (): void => {
@@ -211,16 +205,24 @@ export function streamContainerLogs(
   };
 }
 
-/** The name is a template value; the line after it is the container's own output. */
-export function containerLogPrefix(containerName: string): string {
-  return `[${displaySafe(containerName)}] `;
-}
-
-function writePrefixed(prefix: string, buffer: string, out: NodeJS.WritableStream): string {
-  const lines = buffer.split('\n');
-  const remainder = lines.pop() ?? '';
-  for (const line of lines) {
-    out.write(prefix + line + '\n');
-  }
-  return remainder;
+function prefixedWriter(
+  prefix: string,
+  out: NodeJS.WritableStream
+): { push(text: string): void; flush(): void } {
+  let buffer = '';
+  return {
+    push(text: string): void {
+      const lines = (buffer + text).split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        // cdkd-raw-beside-safe: `line` is the workload's own output, passed through as `docker logs` does.
+        out.write(prefix + line + '\n');
+      }
+    },
+    flush(): void {
+      // cdkd-raw-beside-safe: `buffer` is the workload's own output, passed through as `docker logs` does.
+      if (buffer) out.write(prefix + buffer + '\n');
+      buffer = '';
+    },
+  };
 }

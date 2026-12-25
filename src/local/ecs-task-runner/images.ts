@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { dirname } from 'node:path';
 import { promisify } from 'node:util';
 import {
+  dockerImageOperand,
   describeDockerFailure,
   getDockerCmd,
   redactDockerArgvValues,
@@ -48,7 +49,7 @@ export async function prepareImages(
     }
     const image = await prepareOneImage(task, container, options);
     out.set(container.name, image);
-    logger.debug(`Container '${container.name}' image=${image}`);
+    logger.debug(safeMsg`Container ${displayIdent(container.name)} image=${displayIdent(image)}`);
   }
 }
 
@@ -127,7 +128,7 @@ async function prepareOneImage(
           ),
       });
       if (actualTag !== tag) {
-        const tagArgs = ['tag', actualTag, tag];
+        const tagArgs = ['tag', dockerImageOperand(actualTag), dockerImageOperand(tag)];
         try {
           await runDockerStreaming(tagArgs);
         } catch (err) {

@@ -4,6 +4,7 @@ import type { ResourceState } from '../../../types/state.js';
 import {
   unsettledPropertiesOf,
   withUnsettledProperties,
+  withUnsettledReplacedKeysOf,
   withoutUnsettledProperties,
   unsettledItemsField,
   owedItemsOf,
@@ -71,7 +72,10 @@ export async function settleUnsettled(
   const keep = [...names].filter((name) => kept.has(name) || owed.has(name));
   if (keep.length === names.size) return record;
   return {
-    ...withUnsettledProperties(withoutUnsettledProperties(record), keep),
+    ...withUnsettledReplacedKeysOf(
+      withUnsettledProperties(withoutUnsettledProperties(record), keep),
+      record
+    ),
     ...unsettledItemsField(record, keep),
   };
 }

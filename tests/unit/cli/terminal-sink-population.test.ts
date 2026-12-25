@@ -76,10 +76,6 @@ const RAW: Readonly<Record<string, { readonly sites: number; readonly why: strin
     sites: 4,
     why: "Container output bytes (the operator's code); one site is JS source run in a container.",
   },
-  'src/local/ecs-task-runner/containers.ts': {
-    sites: 2,
-    why: "Container output bytes (the operator's code) behind containerLogPrefix, which sanitizes the name.",
-  },
   'src/cli/commands/local-invoke/command.ts': {
     sites: 1,
     why: "The function's response payload, byte for byte (the operator's code).",
@@ -181,8 +177,8 @@ describe('direct terminal sinks in src/', () => {
 
   it('holds LITERAL totals, so the table shrinking is visible on its own', () => {
     const { raw, sanitized } = scan();
-    expect(Object.values(raw).reduce((a, b) => a + b, 0)).toBe(56);
-    expect(Object.keys(RAW)).toHaveLength(28);
+    expect(Object.values(raw).reduce((a, b) => a + b, 0)).toBe(54);
+    expect(Object.keys(RAW)).toHaveLength(27);
     expect(sanitized).toBe(19);
   });
 

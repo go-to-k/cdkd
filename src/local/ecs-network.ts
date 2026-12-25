@@ -3,6 +3,7 @@ import { taskLabels } from './ecs-task-runner/detached-record.js';
 import { randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
 import {
+  dockerImageOperand,
   dockerSpawnEnvWithSensitive,
   getDockerCmd,
   partitionSensitiveEnv,
@@ -183,7 +184,7 @@ async function createNetworkAndSidecar(args: {
       `Sidecar env var(s) ${sidecarCollisions.map((k) => JSON.stringify(k)).join(', ')} share a name with a variable the container client reads (docker, or the CDK_DOCKER binary) and were NOT passed to the sidecar at all (they would hijack that client).`
     );
   }
-  sidecarArgs.push(image);
+  sidecarArgs.push(dockerImageOperand(image));
   warnFinchArgvExposure(Object.keys(sidecarSensitiveEnv));
 
   logger.info(`Starting ECS local-container-endpoints sidecar at ${sidecarIp}...`);

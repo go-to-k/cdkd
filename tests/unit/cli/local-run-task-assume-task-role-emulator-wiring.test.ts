@@ -80,8 +80,8 @@ vi.mock('../../../src/local/ecs-task-resolver.js', async (importOriginal) => ({
     taskDefinitionLogicalId: 'TaskDef',
     family: 'cdkd-unit-family',
     containers: [
-      { name: 'api', environment: {}, image: { kind: 'cdk-asset' } },
-      { name: 'web', environment: {}, image: { kind: 'cdk-asset' } },
+      { name: 'api', environment: {}, portMappings: [], image: { kind: 'cdk-asset' } },
+      { name: 'web', environment: {}, portMappings: [], image: { kind: 'cdk-asset' } },
     ],
     taskRoleArn: 'arn:aws:iam::${AWS::AccountId}:role/CdkdUnitTaskRole',
   })),

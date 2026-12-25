@@ -20,7 +20,6 @@ const { printPerServerRouteTables } = await import(
 );
 const { createLocalCommand } = await import('../../../src/cli/commands/local-invoke.js');
 const { writeStdout, writeStderr } = await import('../../../src/utils/terminal-write.js');
-const { containerLogPrefix } = await import('../../../src/local/ecs-task-runner/containers.js');
 const { confirmAutoAssetStorageCreate } = await import('../../../src/cli/commands/deploy/helpers.js');
 const { releaseStdoutForPayload } = await import('../../../src/utils/logger.js');
 
@@ -70,12 +69,6 @@ describe('confirmation prompts strip terminal control at the sink', () => {
   it('promptYesNo keeps cdkd colour codes but drops a foreign sequence', async () => {
     await promptYesNo(`\x1b[1mRegion\x1b[0m ${tainted('r')}`);
     expect(rl.question).toHaveBeenCalledWith('\x1b[1mRegion\x1b[0m r  [Y/n] ');
-  });
-});
-
-describe('callers render template values on one line', () => {
-  it('the container log prefix', () => {
-    expect(containerLogPrefix(`app\n${CSI}`)).toBe('[app  [2J] ');
   });
 });
 
