@@ -215,6 +215,11 @@ export function withoutForeignMembers(args: {
       const tried = undefinedless(attempts.map((bag) => memberOf(bag, key)));
       const at = `${path}.${key}`;
       const want = memberOf(wanted, key);
+      // The read returns only tags AWS accepted from an update.
+      if (key === 'Tags') {
+        out[key] = value;
+        continue;
+      }
       const type = `${shape}.${key}`;
       if (known[key] !== undefined) {
         out[key] = walk(value, known[key], want, tried, at, type, false);

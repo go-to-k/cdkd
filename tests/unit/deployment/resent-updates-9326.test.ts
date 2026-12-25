@@ -642,6 +642,18 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
     });
   });
 
+  it.each([
+    ['a masked value', [[{ Key: 'a', Value: '***' }]]],
+    ['two attempts that sent different tags', [[{ Key: 'a', Value: '1' }], [{ Key: 'b', Value: '2' }]]],
+  ])('never judges tags, whose keys AWS accepted: %s', (_title, attempts) => {
+    const live = { R: [{ Region: 'r', Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }] }] };
+    const recorded = { R: [{ Region: 'r' }] };
+    const sent = attempts.map((Tags) => ({ R: [{ Region: 'r', Tags }] }));
+    expect(
+      withoutForeignMembers({ live, recorded, desired: recorded, sent, names: ['R'], hides: nested })
+    ).toEqual({ live, foreign: [], unsure: [] });
+  });
+
   it('takes back what a failed update sent into a map or an entry it made itself', () => {
     const sent = [{ S: { View: 'a', Open: true }, I: [{ IndexName: 'n', Max: 1 }] }];
     const known = (desired: object) =>
@@ -684,7 +696,7 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       desired: { A: {} },
       sent: [{ A: { B: '***' } }],
     });
-    await expect(converge).rejects.toThrow(/left A\.B unsettled, and cdkd cannot tell whether AWS still holds what it sent there/);
+    await expect(converge).rejects.toThrow(/set A\.B, and cdkd cannot tell .* remove it there, or declare it in the template/);
   });
 
   it('tells only a provider whose reads hide them, and names what it leaves', async () => {

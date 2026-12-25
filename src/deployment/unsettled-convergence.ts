@@ -170,17 +170,20 @@ export async function settleUnsettledPrevious(
       hides,
     });
     if (own.unsure.length > 0) {
-      throw refusal(
-        args,
-        own.unsure,
-        'cdkd cannot tell whether AWS still holds what it sent there'
+      throw new ProvisioningError(
+        `${args.logicalId} (${args.resourceType}): an earlier failed update set ${own.unsure.join(', ')}, and ` +
+          `cdkd cannot tell whether AWS still holds what it sent there, so nothing was updated. ` +
+          `Look at it in AWS and remove it there, or declare it in the template to keep it, then re-run.`,
+        args.resourceType,
+        args.logicalId,
+        args.physicalId
       );
     }
     live = own.live;
     const { foreign } = own;
     if (foreign.length > 0) {
       args.warn?.(
-        safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update set ${foreign.join(', ')}, and AWS holds another value there, so cdkd left it as it is. Check it with cdkd drift.`
+        safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update set ${foreign.join(', ')}, and AWS holds another value there, so cdkd left it as it is. If it should not be there, remove it in AWS: cdkd drift does not show it.`
       );
     }
   }
