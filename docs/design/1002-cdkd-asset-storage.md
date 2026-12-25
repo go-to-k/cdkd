@@ -185,7 +185,7 @@ In addition to the state bucket, create in `--region`:
 3. **Marker write** (§4.1) — last, only after both resources exist.
 
 Idempotent like the state-bucket path (exists → reconfigure only under
-`--force`). `--no-assets` skips 1–3. Bootstrap output states loudly that
+`--force`), for storage bootstrap may take (see the ownership bullet below). `--no-assets` skips 1–3. Bootstrap output states loudly that
 asset mode is now ON for the region and what the first deploy will do (§9).
 
 **Bucket-squatting defense.** The bucket name is predictable (the same
@@ -195,6 +195,13 @@ predictable bootstrap bucket names). Two layers:
 - Bootstrap distinguishes `BucketAlreadyOwnedByYou` (fine, idempotent) from
   owned-elsewhere (hard error naming the conflict; never adopt a bucket this
   account does not own).
+- Same-account storage cdkd did not create is not adopted either: bootstrap
+  takes an existing bucket / repo only by default name, a marker that already
+  names it, the `cdkd:asset-storage` tag it writes on create, or
+  `--adopt-existing-asset-storage`. A new CDK bootstrap name is always refused;
+  one a marker already records is refused only when CloudFormation owns it.
+  gc and `bootstrap --destroy` re-check (tag when the marker records it, else
+  the marker record) before any delete; deploys never read tags.
 - Every S3 call against the asset bucket (`HeadObject` existence check,
   `PutObject` upload) passes `ExpectedBucketOwner: accountId`, so even a
   DNS-style hijack or a marker pointing at a since-recreated foreign bucket

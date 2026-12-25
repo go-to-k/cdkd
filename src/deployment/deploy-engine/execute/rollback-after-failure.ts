@@ -151,7 +151,8 @@ export async function rollbackFailedDeploy(
   };
 
   const ownRunMarked = (op: FailedOperation): boolean =>
-    ranOwnUpdateMarks(engine, op.logicalId) || op.replacementAttempt === 'old-delete-sent';
+    (op.updatedViaSdk !== true && ranOwnUpdateMarks(engine, op.logicalId)) ||
+    op.replacementAttempt === 'old-delete-sent';
 
   // Judge a wrapped InterruptedError by interruptCause, not its class: a nested child's
   // sibling-failure one must still roll back.
