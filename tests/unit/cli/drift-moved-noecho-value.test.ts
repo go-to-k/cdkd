@@ -658,6 +658,29 @@ describe('a secret that left its key in AWS', () => {
     }
   });
 
+  it.each([true, false])('snapshot %s: accepts what it can name beside a value that moved', async (capture) => {
+    const h = await movedReadbackHarness(PLAIN_ROUTE);
+    const own = { TOKEN: { Ref: 'Pw' }, ONE: 'as-is', TWO: 'other' };
+    await h.deploy({ Own: own }, { capture, extra: EXTRA });
+    edit(h, (live) => {
+      live['Own'] = { NEW: live['Own'].TOKEN, ONE: 'other', TWO: 'other' };
+    });
+    await drift(h, h.states.get(STACK)!, ['--accept', '--yes']);
+    expect(mockSaveState.mock.calls.at(-1)![2].resources['R']!.observedProperties).toMatchObject({
+      Own: { TOKEN: '***', ONE: 'other', TWO: 'other' },
+    });
+  });
+
+  it('says that a re-read left a property as recorded', async () => {
+    const h = await movedReadbackHarness(PLAIN_ROUTE);
+    await h.deploy({ Own: { TOKEN: { Ref: 'Pw' } } }, { extra: EXTRA });
+    edit(h, (live) => void (live['Own'] = { NEW: live['Own'].TOKEN }));
+    for (const saver of SAVERS) {
+      await savedBy(saver, h, h.states.get(STACK)!);
+      expect(log.lines.filter((line) => line.includes('Own left as recorded')), saver).toHaveLength(1);
+    }
+  });
+
   it.each(ROWS)('%s, %s: an edit beside it is still shown', async (...row) => {
     const [, , shape, kind] = row;
     const h = await movedReadbackHarness(shape.route);

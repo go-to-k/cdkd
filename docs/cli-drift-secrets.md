@@ -240,18 +240,30 @@ State holds only `***` for such a value, so cdkd knows it by its place alone.
 When that place is empty in AWS, for example because someone renamed an
 environment variable, any new text or key name in the same top-level property
 can be the value. Drift reports those as `***` with exit code `1`, and
-`--accept` declines them. `cdkd import` and `cdkd state refresh-observed` save
-the mask instead; when a key name is concerned, they mask the object that holds
-it, and drift then lists that object as not compared.
+`--accept` declines them. `cdkd import` and `cdkd state refresh-observed` leave
+that property as state had it and say so, and drift goes on reporting it. To
+clear the report, put the value back under its key, or deploy a changed
+template. A place that AWS never returns does not count as empty.
 
 While every masked value stands at its place, a key someone adds beside it is
 shown as it is. cdkd reads the value AWS holds there, so a copy of it is
-withheld too, also in another property. Two cases are not detected, and the
-report prints the value:
+withheld too, also in another property. Drift resolves a `{{resolve:...}}`
+reference, so it withholds only the texts that hold the resolved value; it
+falls back to the rule above when it cannot resolve the reference.
 
+These cases are not detected, and the report prints the value:
+
+- A value that left its place for another top-level property, or whose old
+  place holds a new value.
 - A value under 4 characters that was copied into a longer text or key name.
-- A value that left its place for another top-level property, unless its old
-  place still holds it. The same is true when a new value took the old place.
+- `true`, `false` or a number under 4 digits that was copied elsewhere.
+- A secret that was rotated after the deploy, where the old value of its
+  reference moved.
+
+`cdkd import` and `cdkd state refresh-observed` do not resolve references. They
+save the value of a reference that left for another top-level property, or whose
+old place holds a new value, although drift withholds it. Rotate the secret in
+that case.
 
 ## A masked position cdkd could not certify
 
