@@ -16,7 +16,6 @@ import {
 } from '../../../provisioning/register-providers.js';
 import { shouldRetainResource, type StackState } from '../../../types/state.js';
 import { refuseMalformedOutputsForDestroy } from '../../../state/malformed-resources-bag.js';
-import { StackHasActiveImportsError } from '../../../utils/error-handler.js';
 import {
   holdsSupersededResources,
   supersededResourcesOf,
@@ -29,7 +28,8 @@ import {
   countProtectedResources,
   countProtectedJournaledOrphans,
   mayPublishImportedExports,
-  scanActiveConsumers,
+  refuseDestroyOfImportedProducer,
+  type scanActiveConsumers,
 } from './helpers.js';
 import {
   refuseMalformedRecordAndLoadJournaledOrphans,
@@ -203,14 +203,7 @@ async function destroyStackInRegion(
 
   // Scan state.json, never the exports index: a stale index can miss a consumer.
   if (mayPublishImportedExports(state)) {
-    const consumers = await scanActiveConsumers(
-      stackName,
-      regionForState,
-      preflightScanContext(ctx)
-    );
-    if (consumers.length > 0) {
-      throw new StackHasActiveImportsError(stackName, regionForState, consumers);
-    }
+    await refuseDestroyOfImportedProducer(stackName, regionForState, preflightScanContext(ctx));
   }
 
   const entries = Object.entries(state.resources);

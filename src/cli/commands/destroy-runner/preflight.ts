@@ -36,11 +36,7 @@ import {
   refuseMalformedResourcesForDestroy,
 } from '../../../state/malformed-resources-bag.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
-import {
-  CdkdError,
-  PartialFailureError,
-  StackHasActiveImportsError,
-} from '../../../utils/error-handler.js';
+import { CdkdError, PartialFailureError } from '../../../utils/error-handler.js';
 import {
   dropFailedCommands,
   journaledOrphanLines,
@@ -65,7 +61,7 @@ import {
   releaseRegistryMarkerAfterDestroy,
   lostKeyRows,
   mayPublishImportedExports,
-  scanActiveConsumers,
+  refuseDestroyOfImportedProducer,
 } from './helpers.js';
 
 export interface EntryChecksFrame {
@@ -294,10 +290,7 @@ export async function destroyEmptyStack({
     }
     // A record with no resources can still publish an export a consumer imports.
     if (recheck && mayPublishImportedExports(recheck.state)) {
-      const consumers = await scanActiveConsumers(stackName, regionForState, ctx);
-      if (consumers.length > 0) {
-        throw new StackHasActiveImportsError(stackName, regionForState, consumers);
-      }
+      await refuseDestroyOfImportedProducer(stackName, regionForState, ctx);
     }
     const keptForLedger = await ledgerOnlyCreatesKeepRecord({
       ctx,

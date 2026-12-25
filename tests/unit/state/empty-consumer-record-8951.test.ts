@@ -114,10 +114,12 @@ function backendOf({
 
 /** Both readers of a consumer's cross-stack reads, so one cannot answer differently. */
 async function blocks(world: World): Promise<boolean> {
-  const importing = await scanActiveConsumers('Producer', REGION, {
-    stateBackend: backendOf(world) as unknown as S3StateBackend,
-    baseRegion: REGION,
-  });
+  const importing = await scanActiveConsumers(
+    'Producer',
+    REGION,
+    { stateBackend: backendOf(world) as unknown as S3StateBackend, baseRegion: REGION },
+    () => undefined
+  );
   const downstream = await findDownstreamConsumers({
     producerStack: 'Producer',
     producerRegion: REGION,
@@ -295,10 +297,12 @@ describe('a consumer that may hold something keeps blocking (#8951)', () => {
 
 it('reads no lock and no journal for a consumer that holds a resource', async () => {
   const backend = backendOf({ states: [emptyRecord({ resources: { R: QUEUE } })] });
-  await scanActiveConsumers('Producer', REGION, {
-    stateBackend: backend as unknown as S3StateBackend,
-    baseRegion: REGION,
-  });
+  await scanActiveConsumers(
+    'Producer',
+    REGION,
+    { stateBackend: backend as unknown as S3StateBackend, baseRegion: REGION },
+    () => undefined
+  );
   expect(backend.lockUnderPrefix).not.toHaveBeenCalled();
   expect(backend.loadRollbackJournal).not.toHaveBeenCalled();
   expect(backend.getState).toHaveBeenCalledTimes(1);
@@ -311,10 +315,12 @@ describe('a nested consumer takes the proof from its top-level stack', () => {
       nested: { 'Consumer~Child': { state: emptyRecord() } },
       ...world,
     });
-    const found = await scanActiveConsumers('Producer', REGION, {
-      stateBackend: backend as unknown as S3StateBackend,
-      baseRegion: REGION,
-    });
+    const found = await scanActiveConsumers(
+      'Producer',
+      REGION,
+      { stateBackend: backend as unknown as S3StateBackend, baseRegion: REGION },
+      () => undefined
+    );
     return found.map((c) => c.consumerStack);
   };
 

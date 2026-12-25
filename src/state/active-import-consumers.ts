@@ -1,5 +1,9 @@
 import { canonicalizeRegion } from '../utils/aws-partition.js';
-import type { ActiveImportConsumer } from '../utils/error-handler.js';
+import {
+  StackHasActiveImportsError,
+  type ActiveImportConsumer,
+  type UnreadableConsumer,
+} from '../utils/error-handler.js';
 import { consumerHoldsNothing, type EmptyConsumerReader } from './empty-consumer-record.js';
 
 /**
@@ -10,7 +14,7 @@ export async function scanActiveConsumers(
   producerStack: string,
   producerRegion: string,
   ctx: { stateBackend: EmptyConsumerReader; baseRegion: string },
-  onUnreadable?: (stackName: string, region: string) => void
+  onUnreadable: (stackName: string, region: string) => void
 ): Promise<ActiveImportConsumer[]> {
   const refs = await ctx.stateBackend.listStacks();
   const results = await Promise.all(
@@ -40,10 +44,31 @@ export async function scanActiveConsumers(
           exportName: entry.exportName,
         }));
       } catch {
-        onUnreadable?.(ref.stackName, region);
+        onUnreadable(ref.stackName, region);
         return null;
       }
     })
   );
   return results.filter((r) => r !== null).flat();
+}
+
+/** An unreadable record may hold an importer, so the destroy refuses rather than guess. */
+export async function refuseDestroyOfImportedProducer(
+  producerStack: string,
+  producerRegion: string,
+  ctx: { stateBackend: EmptyConsumerReader; baseRegion: string }
+): Promise<void> {
+  const unreadable: UnreadableConsumer[] = [];
+  const consumers = await scanActiveConsumers(
+    producerStack,
+    producerRegion,
+    ctx,
+    (stackName, region) => unreadable.push({ stackName, region })
+  );
+  if (consumers.length > 0 || unreadable.length > 0) {
+    unreadable.sort((a, b) =>
+      `${a.stackName}\0${a.region}`.localeCompare(`${b.stackName}\0${b.region}`)
+    );
+    throw new StackHasActiveImportsError(producerStack, producerRegion, consumers, { unreadable });
+  }
 }

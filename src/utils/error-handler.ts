@@ -29,7 +29,11 @@ export {
   StackHasActiveImportsError,
   ExportInUseError,
 } from './error-handler/deploy-errors.js';
-export type { ActiveImportConsumer, InUseExportChange } from './error-handler/deploy-errors.js';
+export type {
+  ActiveImportConsumer,
+  InUseExportChange,
+  UnreadableConsumer,
+} from './error-handler/deploy-errors.js';
 export {
   RouteDiscoveryError,
   StartApiServerError,

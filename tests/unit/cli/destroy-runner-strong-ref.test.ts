@@ -1,7 +1,22 @@
-import { describe, it, expect, vi } from 'vite-plus/test';
-import { scanActiveConsumers } from '../../../src/cli/commands/destroy-runner.js';
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { scanActiveConsumers as scanReportingUnreadable } from '../../../src/cli/commands/destroy-runner.js';
+import { refuseDestroyOfImportedProducer } from '../../../src/state/active-import-consumers.js';
+import { StackHasActiveImportsError } from '../../../src/utils/error-handler.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { StackState, StateImportEntry } from '../../../src/types/state.js';
+
+let unreadable: Array<[string, string]> = [];
+const scanActiveConsumers = (
+  producer: string,
+  region: string,
+  ctx: Parameters<typeof scanReportingUnreadable>[2]
+) =>
+  scanReportingUnreadable(producer, region, ctx, (stackName, at) =>
+    unreadable.push([stackName, at])
+  );
+beforeEach(() => {
+  unreadable = [];
+});
 
 /**
  * Helper: produce a fake state-backend with `listStacks` / `getState`
@@ -197,7 +212,7 @@ describe('scanActiveConsumers (strong-reference check)', () => {
     ]);
   });
 
-  it('does not throw when one state file is unreadable (skips, continues)', async () => {
+  it('reports an unreadable state file and still scans the rest', async () => {
     const backend: S3StateBackend = {
       listStacks: vi.fn(async () => [
         { stackName: 'Producer', region: 'us-east-1' },
@@ -235,9 +250,19 @@ describe('scanActiveConsumers (strong-reference check)', () => {
       baseRegion: 'us-east-1',
     });
 
-    // Good still surfaces; Bad is swallowed.
     expect(consumers).toEqual([
       { consumerStack: 'Good', consumerRegion: 'us-east-1', exportName: 'BucketArn' },
+    ]);
+    expect(unreadable).toEqual([['Bad', 'us-east-1']]);
+
+    const refusal = await refuseDestroyOfImportedProducer('Producer', 'us-east-1', {
+      stateBackend: backend,
+      baseRegion: 'us-east-1',
+    }).catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(StackHasActiveImportsError);
+    expect((refusal as StackHasActiveImportsError).consumers).toEqual(consumers);
+    expect((refusal as StackHasActiveImportsError).unreadable).toEqual([
+      { stackName: 'Bad', region: 'us-east-1' },
     ]);
   });
 
