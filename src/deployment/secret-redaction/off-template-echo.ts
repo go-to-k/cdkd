@@ -22,6 +22,7 @@ import {
 } from './off-template-echo/pairing.js';
 import {
   isRenderedKey,
+  documentKeysOf,
   documentProofOf,
   withDocumentsMasked,
 } from './off-template-echo/readback-documents.js';
@@ -315,16 +316,19 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     isStored: input.readback === undefined && input.resolvedProperties === undefined,
   };
   const hiddenDocuments: (readonly (string | number)[])[] = [];
+  const documents = withDocumentsMasked(input.bag, properties, evidence, (path) =>
+    hiddenDocuments.push(path)
+  );
+  const moved = movedTestOf(input, isSecretReference);
+  const movedPaths: (string | number)[][] = [];
   const definition = maskRenderedDefinition(
-    withDocumentsMasked(input.bag, properties, evidence, (path) => hiddenDocuments.push(path)),
+    moved === undefined
+      ? documents
+      : withMovedSecretsMasked(documents, moved, (path) => movedPaths.push(path)),
     properties,
     evidence
   );
-  const moved = movedTestOf(input, isSecretReference);
-  const { bag, paths: movedPaths } =
-    moved === undefined
-      ? { bag: definition.bag, paths: [] }
-      : withMovedSecretsMasked(definition.bag, moved);
+  const { bag } = definition;
   const needles = new Set<string>();
   const exact = new Set<string>();
   // `whole: false`: a readback value differing from the held plaintext is often an AWS placeholder

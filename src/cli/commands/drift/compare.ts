@@ -273,10 +273,10 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     const inDefinition = strayTests.get(key);
     return inDefinition
       ? inDefinition(change.stateValue, change.awsValue)
-      : moved.value(key, change.awsValue);
+      : moved.value(keysOf(change), change.awsValue);
   };
   const isStrayName = (top: string, name: string): boolean =>
-    strayTests.get(top)?.key(name) ?? moved.text(top, name);
+    strayTests.get(top)?.key(name) ?? moved.name(top, name);
   const isEditedPath = editedDefinitionTest(
     {
       properties: resource.properties ?? {},

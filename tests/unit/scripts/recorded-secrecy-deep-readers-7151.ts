@@ -422,7 +422,27 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   },
   'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#withDocumentsMasked#mentionsMask(held)': {
     count: 1,
-    why: 'a text the snapshot masks in part already (go-to-k/cdkd#9221); any other text where the template holds the mask is hidden whole',
+    why: 'a text the snapshot masks in part already (go-to-k/cdkd#9221); any other document text there is hidden whole',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#mayBeItem#isMaskLeaf(item)': {
+    count: 1,
+    why: 'pairs a list item with the one AWS returned, the mask standing for any value (go-to-k/cdkd#9228); an item it cannot pair counts as lost, which withholds more',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#learn#mentionsMask(leaf)': {
+    count: 1,
+    why: 'asks for the mask KIND (go-to-k/cdkd#9228): the value of a reference is found by other passes too, so only a masked one is searched for inside every longer text',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#learn#isMaskLeaf(text)': {
+    count: 1,
+    why: 'the READBACK, which a provider may return masked (go-to-k/cdkd#9228): the member then still stands at its place',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#isSecretText#mentionsMask(text)': {
+    count: 1,
+    why: 'finds where the baseline holds a secret by its place alone (go-to-k/cdkd#9228); a wrong yes withholds new text of the property, never shows more',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#movedSecretTest#mentionsMask(String(leaf))': {
+    count: 1,
+    why: 'asks for the mask KIND, as `learn` does (go-to-k/cdkd#9228)',
   },
   'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#withDocumentsMasked#isMaskLeaf(raw)': {
     count: 1,

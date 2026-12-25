@@ -33,6 +33,10 @@ import {
   redactForState,
 } from '../../../src/deployment/secret-redaction.js';
 import { withDocumentsMasked } from '../../../src/deployment/secret-redaction/off-template-echo/readback-documents.js';
+import {
+  movedSecretTest,
+  withMovedSecretsMasked,
+} from '../../../src/deployment/secret-redaction/moved-secret.js';
 import { placedLeaf } from '../../../src/deployment/secret-redaction/rendered-definition/places.js';
 import { redactAtProvenance } from '../../../src/deployment/secret-redaction/context.js';
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
@@ -717,6 +721,16 @@ export async function f(rec: any, provider: any, ok: boolean) {
           `x-${PLAIN}-y`,
           [{ text: EXPR, placeholder: undefined, inString: true }],
           [PLAIN]
+        ),
+      withMovedSecretsMasked: () =>
+        withMovedSecretsMasked(
+          { Env: { B: PLAIN } },
+          movedSecretTest(
+            { baseline: { Env: { A: '***' } }, properties: { Env: { A: '***' } } },
+            { Env: { B: PLAIN } },
+            () => true
+          ),
+          () => {}
         ),
       withDocumentsMasked: () =>
         withDocumentsMasked(

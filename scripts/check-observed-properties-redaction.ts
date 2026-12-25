@@ -27,6 +27,10 @@ export const CARRIERS: Readonly<Record<string, { arg: number; why: string }>> = 
   markSameGenerationBag: { arg: 0, why: 'returns its argument with a generation mark' },
   carryRedactionMarks: { arg: 1, why: 'returns its second argument with the first one\'s marks' },
   placedLeaf: { arg: 1, why: 'masks its second argument, or spells a secret in it as the stored properties do' },
+  withMovedSecretsMasked: {
+    arg: 0,
+    why: 'returns its first argument with a mask where a text may be a secret that left its place; the critic cannot follow its rebuild through `Object.fromEntries`',
+  },
   withDocumentsMasked: { arg: 0, why: 'masks the documents of its first argument, or spells a secret in one as the stored properties do' },
   maskReadbackAtCoordinates: { arg: 0, why: 'masks the NoEcho coordinates of its first argument' },
   maskObservedAtCoordinates: { arg: 0, why: 'masks the NoEcho coordinates of its first argument' },
