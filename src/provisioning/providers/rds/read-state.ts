@@ -303,7 +303,7 @@ export async function readCurrentStateDBInstance(
   const replicationRegion = replicationArn?.split(':')[3];
   if (replicationArn !== undefined && replicationRegion !== undefined && replicationRegion !== '') {
     result['AutomaticBackupReplicationRegion'] = replicationRegion;
-    const backup = await replicatedBackup.call(this, replicationArn);
+    const backup = await replicatedBackup.call(this, replicationArn, context);
     if (backup.retention !== undefined) {
       result['AutomaticBackupReplicationRetentionPeriod'] = backup.retention;
     }

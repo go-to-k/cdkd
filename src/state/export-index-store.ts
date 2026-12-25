@@ -13,12 +13,13 @@ import { getLogger } from '../utils/logger.js';
 import { maskCreateOnlyCredentialText } from '../deployment/secret-redaction/create-only-credential-copies.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
-import { displayIdent, displayStackName } from '../utils/display-safe.js';
+import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { expectedOwnerParam } from '../utils/expected-bucket-owner.js';
 import { rebuildClientForBucketRegion } from '../utils/bucket-region-client.js';
 import type { S3StateBackend } from './s3-state-backend.js';
 import { hasReadableExportSet, importableOutputs } from '../types/state.js';
 import { malformedExportSourceWarning } from './malformed-resources-bag.js';
+import { indexRemovalFailedWarning, type ExportsRemovalOptions } from './stack-record-removal.js';
 import { credentialValueJudgeOf } from '../provisioning/nested-output-credentials.js';
 
 export const EXPORT_INDEX_VERSION = 1;
@@ -94,15 +95,33 @@ export interface ExportIndexStoreOptions {
   initialBackoffMs?: number;
   maxBackoffMs?: number;
   profile?: string | undefined;
+  /** The stores of the other regions' index files; `removeStack` covers them too. */
+  others?: () => Promise<ExportIndexStore[]>;
 }
 
-type RetryOptions = Omit<ExportIndexStoreOptions, 'profile'>;
+export interface IndexRemoval {
+  ok: boolean;
+  /** Export names dropped. */
+  removed: string[];
+  /** Regions of the index files that held one. */
+  heldIn: string[];
+}
+
+type RetryOptions = Omit<ExportIndexStoreOptions, 'profile' | 'others'>;
 
 const DEFAULT_OPTIONS: Required<RetryOptions> = {
   maxWriteRetries: 5,
   initialBackoffMs: 100,
   maxBackoffMs: 1000,
 };
+
+/**
+ * What a patch rests on: the owner the entry must still have, or the `loadCount` from before the
+ * state scan that found the value.
+ */
+export type PatchBasis =
+  | { requireOwner: { producerStack: string; producerRegion: string } }
+  | { scannedAt: number };
 
 export class ExportIndexStore {
   private logger = getLogger().child('ExportIndexStore');
@@ -121,6 +140,9 @@ export class ExportIndexStore {
   private writeChain: Promise<void> = Promise.resolve();
   private clientResolved = false;
   private resolveInFlight: Promise<void> | null = null;
+  /** How often the file was read or rebuilt. */
+  private loads = 0;
+  private others: (() => Promise<ExportIndexStore[]>) | undefined;
 
   constructor(
     s3Client: S3Client,
@@ -135,8 +157,9 @@ export class ExportIndexStore {
     this.prefix = prefix;
     this.region = region;
     this.stateBackend = stateBackend;
-    const { profile, ...retry } = opts;
+    const { profile, others, ...retry } = opts;
     this.profile = profile;
+    this.others = others;
     this.opts = { ...DEFAULT_OPTIONS, ...retry };
   }
 
@@ -184,6 +207,11 @@ export class ExportIndexStore {
     return this.loadState.entries.get(exportName);
   }
 
+  /** Take it before a state scan and hand it to `patchEntry` as `scannedAt`. */
+  get loadCount(): number {
+    return this.loads;
+  }
+
   async prefetch(): Promise<void> {
     try {
       await this.ensureLoaded();
@@ -229,33 +257,101 @@ export class ExportIndexStore {
   async patchEntry(
     exportName: string,
     entry: ExportIndexEntry,
-    opts: {
-      requireOwner?: { producerStack: string; producerRegion: string };
-    } = {}
+    basis: PatchBasis
   ): Promise<boolean> {
-    return this.enqueueWrite('patch', () => this.applyPatch(exportName, entry, opts.requireOwner));
-  }
-
-  async removeStack(stackName: string, producerRegion: string): Promise<void> {
-    await this.enqueueWrite('remove', () => this.applyRemoveStack(stackName, producerRegion));
+    return this.enqueueWrite('patch', () => this.applyPatch(exportName, entry, basis));
   }
 
   /**
-   * Must not rebuild or create a missing file, unlike removeStack: that would change which index
-   * file later commands pick.
+   * `producerRegion` undefined means every region. Never creates a missing file: that would change
+   * which index file later commands pick. Never rejects; only a pass over a deleted or cleared
+   * record warns, once.
    */
-  async removeStackIfPresent(stackName: string, producerRegion: string): Promise<void> {
-    await this.enqueueWrite('remove-if-present', async () => {
-      if (this.loadState.kind !== 'loaded') {
-        const outcome = await this.loadPersisted();
-        if (outcome.kind !== 'loaded') return true;
+  async removeStack(
+    stackName: string,
+    producerRegion: string | undefined,
+    opts: ExportsRemovalOptions = {}
+  ): Promise<IndexRemoval> {
+    const matches = (entry: ExportIndexEntry): boolean =>
+      (producerRegion === undefined || entry.producerRegion === producerRegion) &&
+      (entry.producerStack === stackName ||
+        (typeof entry.producerStack === 'string' &&
+          entry.producerStack.startsWith(`${stackName}~`) &&
+          opts.childWithoutRecord?.(entry.producerStack, entry.producerRegion) === true));
+    let failure: string | undefined;
+    const onFailure = (cause: string): void => {
+      failure ??= cause;
+    };
+    const dropFromOthers = async (): Promise<IndexRemoval[]> => {
+      try {
+        const stores = (await this.others?.()) ?? [];
+        return await Promise.all(
+          stores.map((store) => store.dropEntries(matches, opts, onFailure))
+        );
+      } catch (error) {
+        onFailure(describeAwsFailure(error).detail);
+        return [];
       }
-      return this.applyRemoveStack(stackName, producerRegion);
-    });
+    };
+    const [own, others] = await Promise.all([
+      this.dropEntries(matches, opts, onFailure),
+      dropFromOthers(),
+    ]);
+    const all = [own, ...others];
+    if (failure !== undefined) {
+      this.logger.debug(safeMsg`Exports index removal failed: ${failure}`);
+      if (opts.recordIs !== undefined) {
+        this.logger.warn(
+          indexRemovalFailedWarning(stackName, producerRegion, opts.recordIs, failure, {
+            profile: this.profile,
+            stateBucket: this.bucket,
+            statePrefix: this.prefix,
+          })
+        );
+      }
+    }
+    return {
+      ok: failure === undefined,
+      removed: [...new Set(all.flatMap((one) => one.removed))],
+      heldIn: all.flatMap((one) => one.heldIn),
+    };
   }
 
-  private async enqueueWrite(label: string, op: () => Promise<boolean>): Promise<boolean> {
-    const next = this.writeChain.then(() => this.runWithRetry(label, op));
+  private async dropEntries(
+    matches: (entry: ExportIndexEntry) => boolean,
+    opts: ExportsRemovalOptions,
+    onFailure: (cause: string) => void
+  ): Promise<IndexRemoval> {
+    const removed = new Set<string>();
+    let rewrite = opts.rewriteIn === 'every' || opts.rewriteIn?.includes(this.region) === true;
+    const ok = await this.enqueueWrite(
+      'remove',
+      async () => {
+        if (opts.recordIs !== undefined || this.loadState.kind !== 'loaded') {
+          this.loadState = { kind: 'unloaded' };
+          const outcome = await this.loadPersisted();
+          if (outcome.kind !== 'loaded') return true;
+        }
+        // Once: a 412 means another writer has just changed the ETag, which is all a rewrite is for.
+        const force = rewrite;
+        rewrite = false;
+        return this.applyRemoveStack(matches, force, removed);
+      },
+      onFailure
+    );
+    return {
+      ok,
+      removed: ok ? [...removed] : [],
+      heldIn: removed.size > 0 ? [this.region] : [],
+    };
+  }
+
+  private async enqueueWrite(
+    label: string,
+    op: () => Promise<boolean>,
+    onFailure?: (cause: string) => void
+  ): Promise<boolean> {
+    const next = this.writeChain.then(() => this.runWithRetry(label, op, onFailure));
     this.writeChain = next.then(
       () => {},
       () => {}
@@ -272,6 +368,7 @@ export class ExportIndexStore {
       lastModified: Date.now(),
     };
     const etag = await this.writeIndex(next, undefined);
+    this.loads++;
     this.loadState = { kind: 'loaded', etag, entries };
   }
 
@@ -313,6 +410,7 @@ export class ExportIndexStore {
     for (const [name, entry] of Object.entries(parsed.exports ?? {})) {
       entries.set(name, entry);
     }
+    this.loads++;
     this.loadState = { kind: 'loaded', etag, entries };
     return { kind: 'loaded', entries };
   }
@@ -484,13 +582,14 @@ export class ExportIndexStore {
   private async applyPatch(
     exportName: string,
     entry: ExportIndexEntry,
-    requireOwner?: { producerStack: string; producerRegion: string }
+    basis: PatchBasis
   ): Promise<boolean> {
     await this.ensureLoaded();
     if (this.loadState.kind !== 'loaded') return false;
     // Check inside the retried op: an If-Match retry reloads the index, where a concurrent deploy
     // may now own the name.
-    if (requireOwner) {
+    if ('requireOwner' in basis) {
+      const { requireOwner } = basis;
       const current = this.loadState.entries.get(exportName);
       if (
         !current ||
@@ -505,20 +604,29 @@ export class ExportIndexStore {
         );
         return false;
       }
+    } else if (basis.scannedAt !== this.loads) {
+      // The file changed under the scan, so the record it read may be gone: writing the value would
+      // bring back an entry a removal dropped. The next import scans again.
+      return true;
     }
     const next = new Map(this.loadState.entries);
     next.set(exportName, entry);
     return this.persist(next);
   }
 
-  private async applyRemoveStack(stackName: string, producerRegion: string): Promise<boolean> {
+  private async applyRemoveStack(
+    matches: (entry: ExportIndexEntry) => boolean,
+    rewrite: boolean,
+    removed: Set<string>
+  ): Promise<boolean> {
     await this.ensureLoaded();
     if (this.loadState.kind !== 'loaded') return false;
     const next = new Map(this.loadState.entries);
-    let changed = false;
+    let changed = rewrite;
     for (const [name, entry] of next) {
-      if (entry.producerStack === stackName && entry.producerRegion === producerRegion) {
+      if (matches(entry)) {
         next.delete(name);
+        removed.add(name);
         changed = true;
       }
     }
@@ -539,8 +647,12 @@ export class ExportIndexStore {
     return true;
   }
 
-  /** false means the write was abandoned and logged; never throws. */
-  private async runWithRetry(label: string, op: () => Promise<boolean>): Promise<boolean> {
+  /** false means the write was abandoned, and logged unless `onFailure` takes it; never throws. */
+  private async runWithRetry(
+    label: string,
+    op: () => Promise<boolean>,
+    onFailure?: (cause: string) => void
+  ): Promise<boolean> {
     let lastErr: unknown;
     for (let attempt = 0; attempt < this.opts.maxWriteRetries; attempt++) {
       try {
@@ -556,11 +668,19 @@ export class ExportIndexStore {
           await new Promise((resolve) => setTimeout(resolve, backoff));
           continue;
         }
+        if (onFailure) {
+          onFailure(describeAwsFailure(err).detail);
+          return false;
+        }
         this.logger.warn(
           `Exports index ${label} failed (non-retryable): ${describeAwsFailure(err).detail}; continuing without index update`
         );
         return false;
       }
+    }
+    if (onFailure) {
+      onFailure(describeAwsFailure(lastErr).detail);
+      return false;
     }
     this.logger.warn(
       `Exports index ${label} exhausted ${this.opts.maxWriteRetries} retries due to concurrent writers; continuing without index update. Last error: ${describeAwsFailure(lastErr).detail}`

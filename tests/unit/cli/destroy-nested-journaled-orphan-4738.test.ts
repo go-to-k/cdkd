@@ -151,6 +151,7 @@ describe('cdkd destroy of a parent whose nested child left only a journaled orph
       accountId: '123456789012',
       awsClients: {} as AwsClients,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     } as NestedStackProviderContext;
     return withNestedStackContext(nestedCtx, () =>
       runDestroyForStack('TestStack', parentState, {
@@ -160,6 +161,7 @@ describe('cdkd destroy of a parent whose nested child left only a journaled orph
         baseAwsClients: {} as AwsClients,
         baseRegion: REGION,
         stateBucket: 'test-bucket',
+        exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
         skipConfirmation: true,
         stackDestroy: true,
       })

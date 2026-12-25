@@ -124,6 +124,16 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'readback',
     why: 'A kept Cloud Control key takes the live value or the bag AWS already holds.',
   },
+  'src/deployment/rollback-executor/replay-earlier-values.ts#withValues': {
+    sites: 1,
+    kind: 'transient',
+    why: 'The bag to send, never saved: withoutValues drops the snapshot values again.',
+  },
+  'src/deployment/rollback-executor/replay-earlier-values.ts#withoutValues': {
+    sites: 1,
+    kind: 'readback',
+    why: 'The restored record without the values sent beside its template.',
+  },
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts#recreateFailedReplacedDeleted': {
     sites: 1,
     kind: 'sent',

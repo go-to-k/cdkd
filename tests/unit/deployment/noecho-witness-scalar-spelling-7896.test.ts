@@ -149,6 +149,7 @@ describe('DeployEngine - a previous NoEcho value is masked in its stored spellin
       {
         updateForStack: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

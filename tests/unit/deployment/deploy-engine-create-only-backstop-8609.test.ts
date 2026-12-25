@@ -306,6 +306,7 @@ describe('DeployEngine - a create-only value that moves once resolved (go-to-k/c
         updateForStack: vi.fn().mockResolvedValue(undefined),
         prefetch: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

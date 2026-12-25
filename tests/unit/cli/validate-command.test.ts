@@ -29,9 +29,18 @@ vi.mock('../../../src/cli/config-loader.js', () => ({
   resolveUseCdkBootstrapAssets: () => false,
 }));
 
+const inCloudFormation = vi.hoisted(() => new Set<string>());
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   AwsClients: class {
     s3 = {};
+    cloudFormation = {
+      send: async ({ input }: { input: { StackName: string } }) => {
+        if (inCloudFormation.has(input.StackName)) {
+          return { Stacks: [{ StackStatus: 'CREATE_COMPLETE' }] };
+        }
+        throw Object.assign(new Error('Stack does not exist'), { name: 'ValidationError' });
+      },
+    };
     destroy(): void {}
   },
   setAwsClients: () => {},
@@ -81,6 +90,7 @@ describe('cdkd validate', () => {
 
   beforeEach(() => {
     logged.lines = [];
+    inCloudFormation.clear();
     for (const method of ['info', 'warn', 'error'] as const) {
       vi.spyOn(console, method).mockImplementation((line: string) => void logged.lines.push(line));
     }
@@ -197,6 +207,50 @@ describe('cdkd validate', () => {
     expect(code).toBe(0);
     expect(said).not.toContain('annotated error');
     expect(said).not.toContain('Tags');
+  });
+
+  it('also checks the stacks a selected one depends on, as its deploy runs them', async () => {
+    app(
+      stack('Main', { Q: QUEUE }, { dependencyNames: ['Mid'] }),
+      stack('Mid', { Q: QUEUE }, { dependencyNames: ['Leaf'] }),
+      stack('Leaf', { Q: BAD_SHAPE }),
+      stack('Other', { Q: BAD_SHAPE })
+    );
+    const all = await run('Main');
+    expect(all.code).toBe(1);
+    expect(all.said).toContain('Validating 3 of 4 stack(s)');
+    const alone = await run('Main', '-e');
+    expect(alone.code).toBe(0);
+    expect(alone.said).toContain('Validating 1 of 4 stack(s)');
+  });
+
+  it('leaves out a dependency CloudFormation manages, as the deploy does', async () => {
+    app(
+      stack('Main', { Q: QUEUE }, { dependencyNames: ['Mid'] }),
+      stack('Mid', { Q: BAD_SHAPE }, { dependencyNames: ['Leaf'] }),
+      stack('Leaf', { Q: BAD_SHAPE })
+    );
+    inCloudFormation.add('Mid');
+    const { code, said } = await run('Main');
+    expect(code).toBe(0);
+    expect(said).toContain('Validating 1 of 3 stack(s)');
+    expect(said).toContain('Mid (us-east-1) stays with CloudFormation');
+    expect((await run('Main', '--no-cfn-fallback')).code).toBe(1);
+  });
+
+  it('without a state bucket still checks the dependencies it can, and says why the rest failed', async () => {
+    app(
+      stack('Main', { Q: QUEUE }, { dependencyNames: ['Mid'] }),
+      stack('Mid', { Q: QUEUE }, { messages: [{ level: 'error', path: '/Mid', message: 'broken' }] })
+    );
+    resolveBucket.mockRejectedValue(new Error('no bucket'));
+    resolveBucket.mockClear();
+    const { code, said } = await run('Main');
+    expect(code).toBe(1);
+    expect(said).toContain('Validating 2 of 2 stack(s)');
+    expect(said).toContain('broken');
+    expect(said).toContain('no bucket');
+    expect(resolveBucket).toHaveBeenCalledTimes(1);
   });
 
   it('exits 0 on a warning, and 1 with --strict', async () => {

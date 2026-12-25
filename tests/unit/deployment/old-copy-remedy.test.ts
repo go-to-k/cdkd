@@ -285,6 +285,7 @@ const PATHS: Record<string, Path> = {
       stateBackend: { saveState: vi.fn(async () => '"e"'), loadCreateTokenLedger: async () => null, loadRollbackJournal: async () => null, deleteState: drop, ensureRetainedTombstone: async () => undefined, getState: async () => ({ state, etag: 'e' }), listStacks: async () => [] },
       lockManager: { acquireLock: async () => true, releaseLock: vi.fn() },
       providerRegistry: registry(provider),
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       baseAwsClients: {}, baseRegion: 'us-east-1', stateBucket: 'b', skipConfirmation: true, stackDestroy: true,
     } as never);
     expect(drop.mock.calls.length > 0).toBe(result.errorCount === 0);

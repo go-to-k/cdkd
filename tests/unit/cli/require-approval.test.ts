@@ -71,11 +71,24 @@ describe('createApprovalPrompter', () => {
 
   it('lists the changes, then asks, refusing a non-interactive stdin with the remedy', async () => {
     mockConfirm.mockResolvedValue(false);
-    await expect(createApprovalPrompter({ yes: false })(request('S'))).resolves.toBe(false);
+    await expect(
+      createApprovalPrompter({ yes: false })({ ...request('S'), allowChangeCanHelp: true })
+    ).resolves.toBe(false);
     expect(String(stdout.mock.calls[0]![0])).toContain('  S: AWS::DynamoDB::Table Table will be orphaned');
     const [, opts] = mockConfirm.mock.calls[0]!;
     expect(opts.refusal).toContain('requires approval (--require-approval=destructive)');
     expect(opts.refusal).toContain('Re-run with --yes');
+    expect(opts.refusal).toContain(
+      'add them to "allowChange" in cdk.json, such as "destructive=<construct path>", or pass --allow-change.'
+    );
+  });
+
+  it('names allowChange only when a rule can help', async () => {
+    mockConfirm.mockResolvedValue(false);
+    await createApprovalPrompter({ yes: false })(request('S'));
+    const { refusal } = mockConfirm.mock.calls[0]![1];
+    expect(refusal).not.toContain('allowChange');
+    expect(refusal).toContain('Re-run with --yes');
   });
 
   it('serializes prompts from concurrent stacks, even after one throws', async () => {

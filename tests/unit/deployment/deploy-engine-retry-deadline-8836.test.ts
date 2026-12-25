@@ -60,6 +60,7 @@ function makeEngine(): DeployEngine {
       updateForStack: vi.fn(),
       prefetch: vi.fn(),
       lookup: vi.fn(),
+      loadCount: 1,
       patchEntry: vi.fn(),
     } as never
   );

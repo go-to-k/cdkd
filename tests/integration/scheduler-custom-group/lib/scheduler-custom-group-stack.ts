@@ -18,7 +18,7 @@ export class SchedulerCustomGroupStack extends cdk.Stack {
     dlq.grantSendMessages(role);
 
     const group = new scheduler.CfnScheduleGroup(this, 'Group', {
-      name: `${this.stackName}-grp`,
+      name: `${this.stackName}-grp${process.env.CDKD_TEST_MOVE_GROUP === 'true' ? '2' : ''}`,
     });
 
     if (process.env.CDKD_TEST_REMOVE_SCHED !== 'true') {

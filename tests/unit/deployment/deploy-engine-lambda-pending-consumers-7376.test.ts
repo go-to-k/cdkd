@@ -184,6 +184,7 @@ describe('DeployEngine - consumers of a Lambda function left Pending (#7376)', (
         updateForStack: () => Promise.resolve(undefined),
         prefetch: () => Promise.resolve(undefined),
         lookup: () => Promise.resolve(null),
+        loadCount: 1,
         patchEntry: () => Promise.resolve(undefined),
       } as never
     );

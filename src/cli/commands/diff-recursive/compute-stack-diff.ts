@@ -95,12 +95,14 @@ import {
   movedValueReader,
   namesCondition,
   previewProducerValues,
+  readsPreviewedOutput,
   readsUnknownPreviewValue,
   recordProducerPreview,
 } from '../../../analyzer/cross-stack-preview.js';
 import { producerReadsSecretFedName } from './cross-stack-taint.js';
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
 import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
+import { heldVersionSources } from '../../../deployment/same-content-versions.js';
 
 const printable = (value: unknown): string =>
   typeof value === 'object' ? JSON.stringify(value) : String(value);
@@ -421,7 +423,15 @@ export async function computeStackDiff(
   for (const warning of orphanSplice.refusalWarnings)
     warnOfRefusal(logger, stackName, printing.mask(warning));
 
-  let maskedInputs: Parameters<DiffCalculator['calculateDiff']>[8];
+  const maskedInputs: NonNullable<Parameters<DiffCalculator['calculateDiff']>[8]> = {
+    members: { conditions: unmovedConditions, lookUpAfterFailure: true },
+    readsMovedOutput: async (value) =>
+      crossStackPreview !== undefined &&
+      readsPreviewedOutput(crossStackPreview, region, stackName, value, {
+        conditions: unmovedConditions,
+        resolve: resolveFn,
+      }),
+  };
   if (options.previewMaskedInputs === true) {
     const classified = parameterInputsFor({
       template,
@@ -429,7 +439,7 @@ export async function computeStackDiff(
       unbound: unboundParameterNames,
     });
     const resourcesForInputs = stateForDiff.resources;
-    maskedInputs = {
+    Object.assign(maskedInputs, {
       sources: {
         template: effectiveTemplate,
         parameterInput: classified.parameterInput,
@@ -454,7 +464,7 @@ export async function computeStackDiff(
             ...(Object.keys(classified.bound).length > 0 && { parameters: classified.bound }),
             ...(conditions && Object.keys(conditions).length > 0 && { conditions }),
             skipDynamicReferences: true,
-            ...(crossStackPreview && { crossStackTaint: crossStackPreview }),
+            ...(crossStackPreview && { crossStackPreview }),
             staleAttributeHeal: { phase: 'probe' },
           });
           return { value, secrets };
@@ -470,7 +480,7 @@ export async function computeStackDiff(
         ),
         inheritedSecrets,
       ]),
-    };
+    } satisfies Partial<typeof maskedInputs>);
   }
   const diffWith = (forcedReplacements: ReadonlySet<string> | undefined, quiet?: boolean) =>
     (quiet === true ? withoutWarnings(diffCalculator) : diffCalculator).calculateDiff(
@@ -552,7 +562,7 @@ export async function computeStackDiff(
     logger,
     ...(noEchoMacCache !== undefined && { cache: noEchoMacCache }),
     ...(macWriteOnlyLookups !== undefined && { writeOnlyLookups: macWriteOnlyLookups }),
-    ...(maskedInputs !== undefined && { inputSources: maskedInputs.sources }),
+    ...(maskedInputs.sources !== undefined && { inputSources: maskedInputs.sources }),
   });
   if (macMoved.length > 0) {
     logger.info(
@@ -681,7 +691,8 @@ export async function computeStackDiff(
         noEchoNameParametersAnyVerdict: inheritedNoEchoParametersAnyVerdict,
       }),
       noEchoAttributeIsNoEcho: recordDeclaresNoEchoAttribute,
-    }
+    },
+    heldVersionSources(stateForDiff.resources)
   );
   const templateHasSecretReference =
     resolved.templateHasSecretReference ||

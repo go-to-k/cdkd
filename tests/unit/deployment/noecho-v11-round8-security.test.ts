@@ -225,6 +225,7 @@ describe('round 8 SECURITY 1: a NoEcho value that is an ARN, echoed by an attrib
         updateForStack: vi.fn().mockResolvedValue(undefined),
         prefetch: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

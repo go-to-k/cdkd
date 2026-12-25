@@ -103,6 +103,7 @@ function index(producerRegion = 'us-east-1', marked = true): ExportIndexStore {
           }
         : undefined
     ),
+    loadCount: 1,
     patchEntry: vi.fn(async () => true),
   } as unknown as ExportIndexStore;
 }
@@ -255,6 +256,7 @@ describe('a producer credential read across stacks (go-to-k/cdkd#7831)', () => {
   it('marks the entry the scan arm patches into the index', async () => {
     const store = {
       lookup: vi.fn(async () => undefined),
+      loadCount: 1,
       patchEntry: vi.fn(async () => true),
     } as unknown as ExportIndexStore;
     const resolver = new IntrinsicFunctionResolver('us-east-1');
@@ -264,8 +266,9 @@ describe('a producer credential read across stacks (go-to-k/cdkd#7831)', () => {
       [
         'KeyExport',
         { value: API_KEY, producerStack: 'Producer', producerRegion: 'us-east-1', credential: true },
+        { scannedAt: 1 },
       ],
-      ['TopicExport', { value: TOPIC_ARN, producerStack: 'Producer', producerRegion: 'us-east-1' }],
+      ['TopicExport', { value: TOPIC_ARN, producerStack: 'Producer', producerRegion: 'us-east-1' }, { scannedAt: 1 }],
     ]);
   });
 

@@ -155,7 +155,7 @@ function install(resources: StackState['resources'], segments: Record<string, un
     region: REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: {},
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: vi.fn(),
   });
 }

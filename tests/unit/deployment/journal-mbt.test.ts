@@ -112,27 +112,44 @@ type Anchor = {
   label: string;
   /** Whether a landed harness step is this effect (`world`: the state it left). */
   match: (step: string, world?: World) => boolean;
-  /** Another step of the same model effect (DsDel's delete before its save). */
-  also?: (step: string) => boolean;
 };
 const s3 = (label: string, file: string): Anchor => ({ label, match: (s) => s === `s3 ${file}` });
 const aws = (label: string, verb: string, r: string): Anchor => ({ label, match: (s) => s.startsWith(`${verb} ${r}=`) });
 
 /** The resource a step acted on, from the state change. */
 function anchorOf(step: TraceStep, before: TlaState): Anchor | undefined {
-  if (step.label === 'DsDel') {
-    // The delete and its incremental state.json save, one step in the model.
-    const gone = asList(before['aws']).filter((p) => !asList(step.state['aws']).includes(p));
-    const r = resName(asList(step.state['pidRes'])[Number(gone[0]) - 1]);
-    let deleted = false;
-    return {
-      label: step.label,
-      match: (s) => (s.startsWith(`delete ${r}=`) ? ((deleted = true), false) : deleted && s === 's3 state.json'),
-      also: (s) => s.startsWith(`delete ${r}=`),
-    };
-  }
   const after = step.state;
   switch (step.label) {
+    case 'DsDel': {
+      const gone = asList(before['aws']).filter((p) => !asList(after['aws']).includes(p));
+      const r = resName(asList(after['pidRes'])[Number(gone[0]) - 1]);
+      return { label: step.label, match: (s) => s.startsWith(`delete ${r}=`) && !s.endsWith(' (gone)') };
+    }
+    case 'DsSave': {
+      // The save that leaves the model's rows (an earlier one may drop fewer).
+      const want = Object.fromEntries(RES.map((r) => [r, Number(asMap(after['st'])[r.toLowerCase()] ?? 0)]));
+      return {
+        label: step.label,
+        match: (s, world) => s === 's3 state.json' && world !== undefined && JSON.stringify(codeView(world)['st']) === JSON.stringify(want),
+      };
+    }
+    case 'DsMark':
+      // The destroyUnsettled save before the first delete: the rows as loaded (#9194).
+      return {
+        label: step.label,
+        // The rows as loaded: a later per-delete save carries the same marker with fewer rows.
+        match: (s, world) =>
+          s === 's3 state.json' &&
+          world !== undefined &&
+          world.state()?.destroyUnsettled !== undefined &&
+          JSON.stringify(codeView(world)['st']) === JSON.stringify(Object.fromEntries(RES.map((r) => [r, Number(asMap(after['st'])[r.toLowerCase()] ?? 0)]))),
+      };
+    case 'DsDeleteLedger':
+      return { label: step.label, match: (s, world) => s === 's3 create-tokens.json' && world !== undefined && world.s3.body(world.keys.ledger) === undefined };
+    case 'DsDeleteJournal':
+      return s3(step.label, 'rollback-journal.json');
+    case 'DsDeleteRecord':
+      return { label: step.label, match: (s, world) => s === 's3 state.json' && world !== undefined && world.state() === undefined };
     case 'LedgerPut': {
       // The write that adds the resource's intent (the code also rewrites the ledger).
       const r = RES.find(
@@ -158,7 +175,6 @@ function anchorOf(step: TraceStep, before: TlaState): Anchor | undefined {
     case 'FailSave':
     case 'FinalSave':
     case 'RbSave':
-    case 'DsDeleteState':
       return s3(step.label, 'state.json');
     case 'Settle':
       // The success settle deletes the journal only when there is one.
@@ -185,8 +201,8 @@ function anchorOf(step: TraceStep, before: TlaState): Anchor | undefined {
 
 interface Planned {
   cmd: Cmd;
-  /** The labels of the command's steps, in order (with their anchors and resources). */
-  steps: Array<{ label: string; anchor?: Anchor; res?: string; state: TlaState }>;
+  /** The labels of the command's steps, in order (with their anchors and resources; a destroy delete's physical id). */
+  steps: Array<{ label: string; anchor?: Anchor; res?: string; pid?: string; state: TlaState }>;
   crashed: boolean;
   /** The model's state when the command ends. */
   end: TlaState;
@@ -211,7 +227,7 @@ const SAVES = new Set(['SaveState', 'FailSave', 'FinalSave']);
  */
 const ACT_ORDER = 'act-order';
 /** The label pairs only an ACT_ORDER command takes (not counted: not in the model's order). */
-const ACT_ORDER_TARGETS = ['DsDel > DsDel', 'DsToken > DsToken'];
+const ACT_ORDER_TARGETS = ['DsToken > DsToken'];
 
 /** The trace as harness commands. */
 export function planJournal(trace: Trace): Planned[] {
@@ -261,7 +277,13 @@ export function planJournal(trace: Trace): Planned[] {
         (x) => !asList(before['ledger']).map(String).includes(x.toLowerCase()) && asList(after['ledger']).map(String).includes(x.toLowerCase())
       )!;
     }
-    cur.steps.push({ label: step.label, state: after, ...(anchor ? { anchor } : {}), ...(res ? { res } : {}) });
+    let pid: string | undefined;
+    if (step.label === 'DsDel' || step.label === 'DsToken') {
+      const gone = Number(asList(before['aws']).find((p) => !asList(after['aws']).includes(p)));
+      pid = `fs-${gone}`;
+      res = resName(asList(after['pidRes'])[gone - 1]);
+    }
+    cur.steps.push({ label: step.label, state: after, ...(anchor ? { anchor } : {}), ...(res ? { res } : {}), ...(pid ? { pid } : {}) });
     if (deploy) {
       if ((OPS.has(step.label) || step.label === 'LedgerPut') && !started.includes(res!)) started.push(res!);
       if (step.label === 'LedgerPut') reservedOnly.push(res!);
@@ -280,20 +302,23 @@ export function planJournal(trace: Trace): Planned[] {
       }
       if (step.label === 'SettleDelFail') deploy.deleteFails = true;
     }
-    if (step.label === 'DsKeep' && cur.cmd.kind === 'destroy') {
+    const lastStep = k === trace.steps.length - 1;
+    // (A witness's violating step is not replayed: the fixed code need not refuse it.)
+    if (step.label === 'DsKeep' && cur.cmd.kind === 'destroy' && !(trace.kind === 'witness' && lastStep)) {
       // The destroy keeps the record: every delete the model did not make is
-      // refused, and with nothing live left, the record's own delete is.
+      // refused, and with nothing live left, deleteState's next delete is.
       const live = asList(after['aws']).map((p) => resName(asList(after['pidRes'])[Number(p) - 1]));
       cur.cmd.failDeleteOf = [...new Set(live)];
-      if (live.length === 0) cur.cmd.failRecordDelete = true;
+      if (live.length === 0) {
+        cur.cmd.failRecordDelete = asList(after['ledger']).length > 0 ? 'ledger' : asList(after['jr']).length > 0 ? 'journal' : 'record';
+      }
     }
-    const lastStep = k === trace.steps.length - 1;
     if (step.label === 'Crash') {
       cur.crashed = true;
       close(after, lastStep);
     } else if (
-      ['FailJournal', 'Settle', 'SettleDelFail', 'DsDeleteState', 'DsKeep'].includes(step.label) ||
-      (step.label === 'RbPop' && after['pc'] === 'idle')
+      ['FailJournal', 'Settle', 'SettleDelFail', 'DsKeep'].includes(step.label) ||
+      (['RbPop', 'DsDeleteJournal', 'DsDeleteRecord'].includes(step.label) && after['pc'] === 'idle')
     ) {
       close(after, lastStep);
     }
@@ -337,7 +362,7 @@ const awsEffect = (step: string): string | undefined => /^(create|update|delete)
 const realized = { labels: new Set<string>(), pairs: new Set<string>() };
 const gaps = new Map<string, number>();
 
-type Held = { kind: 'put' | 'delete' | 'entry' | 'aws'; key?: string; body?: string; verb?: string; res?: string };
+type Held = { kind: 'put' | 'delete' | 'entry' | 'aws'; key?: string; body?: string; verb?: string; res?: string; pid?: string };
 
 /**
  * The deploy's hold (#7759): every op runs at once, and each state.json,
@@ -348,7 +373,7 @@ type Held = { kind: 'put' | 'delete' | 'entry' | 'aws'; key?: string; body?: str
  * objects, a rewrite of the ledger that adds no intent, a provider call's
  * start (but the start of an op the model fails before its intent).
  */
-function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
+function scheduler(world: World, planned: Planned, steps: Planned['steps'], bug = false) {
   const pending: Array<{ call: Held; release: () => void }> = [];
   let cursor = 0;
   let awaiting = false;
@@ -389,20 +414,53 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
       case 'Settle':
       case 'SettleDelFail':
         return c.kind === 'delete' && fileOf(c.key) === 'rollback-journal.json';
+      case 'DsDel':
+      case 'DsToken':
+        return c.kind === 'aws' && c.verb === 'delete' && c.pid === step.pid;
+      case 'DsSave': {
+        if (c.kind !== 'put' || fileOf(c.key) !== 'state.json') return false;
+        const want = Object.fromEntries(RES.map((r) => [r, Number(asMap(after['st'])[r.toLowerCase()] ?? 0)]));
+        return JSON.stringify(stOf(c.body)) === JSON.stringify(want);
+      }
+      case 'DsMark':
+        return (
+          c.kind === 'put' &&
+          fileOf(c.key) === 'state.json' &&
+          (JSON.parse(c.body ?? '{}') as { destroyUnsettled?: unknown }).destroyUnsettled !== undefined &&
+          JSON.stringify(stOf(c.body)) === stNow()
+        );
+      case 'DsDeleteLedger':
+        return c.kind === 'delete' && fileOf(c.key) === 'create-tokens.json';
+      case 'DsDeleteJournal':
+        return c.kind === 'delete' && fileOf(c.key) === 'rollback-journal.json';
+      case 'DsDeleteRecord':
+        return c.kind === 'delete' && c.key === world.keys.state;
       default:
         return false;
     }
   };
+  const destroying = planned.cmd.kind === 'destroy';
   /** The resource the model's next step with one is about. */
   const nextRes = (): string | undefined => steps.slice(cursor).find((x) => x.res !== undefined || isFail(x.label))?.res ?? (steps.slice(cursor).some((x) => isFail(x.label)) ? failing : undefined);
   const stNow = (): string => JSON.stringify(stOf(world.s3.body(world.keys.state)));
   /** A write or call the model has no step for. */
   const neutral = (c: Held): boolean => {
+    // A witness's bug destroy: the fixed code's own writes and calls (none of the path's) go through.
+    if (bug && destroying && !steps.some((_, k) => k >= cursor && matches(k, c))) return true;
     // An op starts when the model's next step is its (the code sends one
     // ledger write at a time: an op started early would hold the others').
     if (c.kind === 'entry') return c.res === nextRes() && !(c.res === failing && cmd.failMode === 'early' && !isFail(steps[cursor]?.label));
-    if (c.kind === 'aws') return false;
+    // A destroy's delete of a row AWS no longer holds: part of the model's DsSave.
+    if (c.kind === 'aws') return destroying && c.verb === 'delete' && !world.aws.has(String(c.pid));
     const file = fileOf(c.key);
+    if (destroying) {
+      // A delete of an absent object writes nothing, nor of one the model has as empty (a ledger
+      // naming nothing, a journal of no segments); a ledger rewrite (a let-go) is no model step.
+      if (c.kind === 'delete' && world.s3.body(String(c.key)) === undefined) return true;
+      if (c.kind === 'delete' && file === 'create-tokens.json' && ledgerNow().length === 0) return true;
+      if (c.kind === 'delete' && file === 'rollback-journal.json' && world.segments().length === 0) return true;
+      if (file === 'create-tokens.json' && c.kind === 'put') return true;
+    }
     if (file === 'create-tokens.json' && c.kind === 'put') {
       const now = ledgerNow();
       const next = sentOf(c.body);
@@ -412,8 +470,13 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
       // A rewrite; a forget only after the success save (the model's Settle forgets).
       return now.every((r) => next.includes(r)) || steps.slice(0, cursor).some((x) => x.label === 'FinalSave');
     }
-    // A save that changes no record (a re-save) is no step of the model's.
-    if (file === 'state.json' && c.kind === 'put') return JSON.stringify(stOf(c.body)) === stNow();
+    // A save that changes no record (a re-save) is no step of the model's, but for the
+    // destroyUnsettled save the model has as DsMark (#9194).
+    if (file === 'state.json' && c.kind === 'put') {
+      const marks = (JSON.parse(c.body ?? '{}') as { destroyUnsettled?: unknown }).destroyUnsettled !== undefined;
+      if (destroying && marks && steps.slice(cursor).some((x) => x.label === 'DsMark')) return false;
+      return JSON.stringify(stOf(c.body)) === stNow();
+    }
     return !['state.json', 'rollback-journal.json', 'create-tokens.json'].includes(file);
   };
   /** Whether the failing op's start or call was released (it then throws). */
@@ -481,16 +544,20 @@ function scheduler(world: World, planned: Planned, steps: Planned['steps']) {
       }
       // At a save step, a save that is not the model's yet (an earlier
       // trailing save) lands first; the queued one carries the rest.
-      const stale = ['SaveState', 'FailSave', 'FinalSave'].includes(step.label)
+      const stale = ['SaveState', 'FailSave', 'FinalSave', 'DsSave'].includes(step.label)
         ? pending.findIndex((p) => p.call.kind === 'put' && fileOf(p.call.key) === 'state.json')
         : -1;
       if (stale >= 0) {
         // An earlier trailing save, checked: it keeps every record state.json
-        // holds now, and names only records the model's run made (its mem).
+        // holds now, and names only records the model's run made (its mem);
+        // a destroy's drops only rows the model's save drops.
         const body = stOf(pending[stale]!.call.body);
         const now = stOf(world.s3.body(world.keys.state));
         const mem = Object.fromEntries(RES.map((r) => [r, Number(asMap(step.state['mem'])[r.toLowerCase()] ?? 0)]));
-        const bad = RES.filter((r) => (now[r] !== 0 && body[r] !== now[r]) || (body[r] !== 0 && body[r] !== mem[r]));
+        const want = Object.fromEntries(RES.map((r) => [r, Number(asMap(step.state['st'])[r.toLowerCase()] ?? 0)]));
+        const bad = destroying
+          ? RES.filter((r) => body[r] !== now[r] && !(body[r] === 0 && want[r] === 0))
+          : RES.filter((r) => (now[r] !== 0 && body[r] !== now[r]) || (body[r] !== 0 && body[r] !== mem[r]));
         if (bad.length > 0) {
           out.stuck = `a trailing save at ${step.label} that drops or invents records of ${bad.join(', ')} (save ${JSON.stringify(body)}, state.json ${JSON.stringify(now)}, model mem ${JSON.stringify(mem)})`;
           proc!.dead = true;
@@ -541,7 +608,7 @@ function awsOf(a: Anchor): string | undefined {
   for (const verb of ['create', 'update', 'delete']) {
     for (const r of RES) {
       const call = `${verb} ${r}=fs-0`;
-      if (a.match(call) || a.also?.(call)) return `${verb} ${r}`;
+      if (a.match(call)) return `${verb} ${r}`;
     }
   }
   return undefined;
@@ -595,7 +662,9 @@ async function replay(trace: Trace, unordered = new Set<number>()): Promise<{ wo
     } else {
       const landed: string[] = [];
       const seen = matcher(anchors, world, loose);
-      const sched = planned.cmd.kind === 'deploy' ? scheduler(world, planned, steps) : undefined;
+      // A destroy replayed in any order (ACT_ORDER) runs without its hold.
+      const held = planned.cmd.kind === 'deploy' || (planned.cmd.kind === 'destroy' && !loose);
+      const sched = held ? scheduler(world, planned, steps, bug) : undefined;
       const outcome = await runCommand(
         world,
         {
@@ -604,7 +673,7 @@ async function replay(trace: Trace, unordered = new Set<number>()): Promise<{ wo
           killWhen: (s) => {
             landed.push(s);
             seen.land(s);
-            // A deploy is killed where its hold reaches the model's Crash.
+            // A deploy or destroy is killed where its hold reaches the model's Crash.
             if (sched) return sched.landed(s) && planned.crashed;
             return planned.crashed && seen.pending().length === 0;
           },
@@ -612,12 +681,19 @@ async function replay(trace: Trace, unordered = new Set<number>()): Promise<{ wo
         i
       );
       if (sched?.stuck !== undefined) {
+        // A sampled destroy whose code acts in another order (its ledger-only creates in its own).
+        if (planned.cmd.kind === 'destroy' && trace.kind === 'coverage') return replay(trace, new Set([...unordered, i]));
         throw new Error(
-          `mbt journal: deploy #${i} stuck: ${sched.stuck.slice(0, 160)}; plan ${JSON.stringify({ ...planned.cmd, steps: planned.steps.map((x) => x.label) })}; trace ${world.trace.join(' | ')}`
+          `mbt journal: ${planned.cmd.kind} #${i} stuck: ${sched.stuck.slice(0, 160)}; plan ${JSON.stringify({ ...planned.cmd, steps: planned.steps.map((x) => x.label) })}; trace ${world.trace.join(' | ')}`
         );
       }
       const where = `${planned.cmd.kind} #${i} (${planned.steps.map((s) => s.label).join(' ')})`;
-      const calls = landed.map(awsEffect).filter((e): e is string => e !== undefined).sort();
+      // A destroy's delete of a row AWS no longer holds is part of the model's DsSave.
+      const calls = landed
+        .filter((s) => !(planned.cmd.kind === 'destroy' && s.endsWith(' (gone)')))
+        .map(awsEffect)
+        .filter((e): e is string => e !== undefined)
+        .sort();
       const modelCalls = anchors.map(awsOf).filter((e): e is string => e !== undefined).sort();
       const diverged = ((): string | undefined => {
         if (planned.crashed && outcome !== 'killed') return `the code never reached the crash point`;
@@ -646,7 +722,7 @@ async function replay(trace: Trace, unordered = new Set<number>()): Promise<{ wo
       const model = modelView(planned.end);
       if (planned.cmd.kind === 'destroy') {
         // The destroy lets go of the intent of a create it deleted, which
-        // the model's DsDel does not model: the ledger may name less, never
+        // the model does not: the ledger may name less, never
         // a live resource it drops.
         const codeLedger = code['ledger'] as string[];
         const dropped = (model['ledger'] as string[]).filter((x) => !codeLedger.includes(x));
@@ -710,6 +786,6 @@ describe('MBT: specs/tla/journal/CdkdJournal.tla traces on the real code', () =>
       expect(file.targets.rules[rule], rule).toBeDefined();
     }
     // Sampled behaviors whose rollback or destroy the code acts in another order.
-    expect(Object.fromEntries(gaps)).toEqual({ [ACT_ORDER]: 2 });
+    expect(Object.fromEntries(gaps)).toEqual({ [ACT_ORDER]: 1 });
   });
 });

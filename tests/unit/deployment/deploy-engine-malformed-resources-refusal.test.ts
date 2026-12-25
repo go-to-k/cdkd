@@ -63,6 +63,7 @@ describe('DeployEngine refuses an unreadable root resources bag (go-to-k/cdkd#31
     updateForStack: ReturnType<typeof vi.fn>;
     prefetch: ReturnType<typeof vi.fn>;
     lookup: ReturnType<typeof vi.fn>;
+    loadCount: 1,
     patchEntry: ReturnType<typeof vi.fn>;
   };
   let provisioned: string[];
@@ -82,6 +83,7 @@ describe('DeployEngine refuses an unreadable root resources bag (go-to-k/cdkd#31
       updateForStack: vi.fn().mockResolvedValue(undefined),
       prefetch: vi.fn().mockResolvedValue(undefined),
       lookup: vi.fn().mockResolvedValue(null),
+      loadCount: 1,
       patchEntry: vi.fn().mockResolvedValue(undefined),
     };
   });

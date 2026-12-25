@@ -320,6 +320,7 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
         unsettledMarks: new Map(),
         attemptedResolvedProps: new Map(),
         replacementRun: {
+          replacementAttemptField: () => ({}),
           oldDeletedBeforeCreate: new Set(),
           replacedOldMaySurvive: new Map(
             opts.oldSurvives === false || opts.survivesVia !== undefined ? [] : [[SLOW, 'deferred']]

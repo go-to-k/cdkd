@@ -43,7 +43,23 @@ function elbv2ActionFilledDefaults(list: string): FilledElementDefault[] {
       path: [list, '*', 'ForwardConfig', 'TargetGroupStickinessConfig'],
       values: [{ Enabled: false }],
     },
+    // After the row above, which reads the pair whole.
+    {
+      path: [list, '*', 'TargetGroupArn'],
+      derived: isSoleForwardTarget,
+      holds: (action) => action['Type'] === 'forward',
+    },
+    ...filled([list, '*', 'ForwardConfig', 'TargetGroups', '*'], { Weight: 1 }),
   ];
+}
+
+function isSoleForwardTarget(value: unknown, action: Record<string, unknown>): boolean {
+  const config = action['ForwardConfig'];
+  const groups = isPlainObject(config) ? config['TargetGroups'] : undefined;
+  if (action['Type'] !== 'forward' || !Array.isArray(groups) || groups.length !== 1) return false;
+  return (
+    typeof value === 'string' && isPlainObject(groups[0]) && groups[0]['TargetGroupArn'] === value
+  );
 }
 
 const BACKUP_RULE_DEFAULTS: Readonly<Record<string, unknown>> = {
@@ -151,7 +167,45 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     { path: ['ApprovalRules', 'PatchRules', '*', 'EnableNonSecurity'], values: [false] },
     { path: ['ApprovalRules', 'PatchRules', '*', 'ComplianceLevel'], values: ['UNSPECIFIED'] },
   ],
+  'AWS::AppSync::GraphQLApi': filled(
+    ['AdditionalAuthenticationProviders', '*', 'OpenIDConnectConfig'],
+    { AuthTTL: 0, IatTTL: 0 }
+  ),
+  'AWS::AutoScaling::AutoScalingGroup': filled(['LifecycleHookSpecificationList', '*'], {
+    DefaultResult: 'ABANDON',
+    HeartbeatTimeout: 3600,
+  }),
+  'AWS::CloudTrail::Trail': [
+    ...filled(['EventSelectors', '*'], {
+      ReadWriteType: 'All',
+      IncludeManagementEvents: true,
+      ExcludeManagementEventSources: [],
+      DataResources: [],
+    }),
+    ...filled(['EventSelectors', '*', 'DataResources', '*'], { Values: [] }),
+  ],
+  'AWS::CodeBuild::Project': [
+    ...filled(['Environment', 'EnvironmentVariables', '*'], { Type: 'PLAINTEXT' }),
+    ...filled(['SecondaryArtifacts', '*'], {
+      EncryptionDisabled: false,
+      NamespaceType: 'NONE',
+      Packaging: 'NONE',
+    }),
+  ],
+  'AWS::ECS::Cluster': filled(['DefaultCapacityProviderStrategy', '*'], { Base: 0, Weight: 0 }),
+  'AWS::ECS::Service': filled(['CapacityProviderStrategy', '*'], { Base: 0, Weight: 0 }),
+  'AWS::Events::Rule': filled(['Targets', '*', 'EcsParameters'], {
+    TaskCount: 1,
+    EnableECSManagedTags: false,
+    EnableExecuteCommand: false,
+  }),
+  'AWS::SecretsManager::Secret': filled(['ReplicaRegions', '*'], {
+    KmsKeyId: 'alias/aws/secretsmanager',
+  }),
   'AWS::ECS::TaskDefinition': [
+    ...filled([...CONTAINERS, 'HealthCheck'], { Interval: 30, Retries: 3, Timeout: 5 }),
+    ...filled(['Volumes', '*'], { Host: {} }),
+    ...filled(['Volumes', '*', 'DockerVolumeConfiguration'], { Driver: 'local', Scope: 'task' }),
     { path: [...CONTAINERS, 'Essential'], values: [true] },
     { path: [...CONTAINERS, 'PortMappings', '*', 'Protocol'], values: ['tcp'] },
     {
@@ -209,7 +263,10 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     }),
     ...filled([...ORIGINS, 'S3OriginConfig'], { OriginReadTimeout: 30, OriginAccessIdentity: '' }),
   ],
-  'AWS::CloudWatch::MetricStream': filled(['IncludeFilters', '*'], { MetricNames: [] }),
+  'AWS::CloudWatch::MetricStream': [
+    ...filled(['IncludeFilters', '*'], { MetricNames: [] }),
+    ...filled(['ExcludeFilters', '*'], { MetricNames: [] }),
+  ],
   'AWS::CodePipeline::CustomActionType': filled(['ConfigurationProperties', '*'], {
     Queryable: false,
   }),
@@ -232,7 +289,7 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
   }),
   'AWS::DLM::LifecyclePolicy': filled(
     ['PolicyDetails', 'Schedules', '*', 'CrossRegionCopyRules', '*'],
-    { CopyTags: true }
+    { CopyTags: true, RetainRule: { Interval: 7, IntervalUnit: 'DAYS' } }
   ),
   'AWS::EMR::InstanceFleetConfig': filled(['InstanceTypeConfigs', '*'], {
     BidPriceAsPercentageOfOnDemandPrice: 100,

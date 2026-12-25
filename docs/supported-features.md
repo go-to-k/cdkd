@@ -458,6 +458,7 @@ routed.
 | CreationPolicy | ✅ | See [`CreationPolicy` and `cfn-init`](#creationpolicy-and-cfn-init) |
 | Custom Resources (SNS-backed) | ✅ | SNS Topic ServiceToken + S3 response |
 | Custom Resources (CDK Provider) | ✅ | `isCompleteHandler` / `onEventHandler` async pattern detection |
+| Custom Resources (inline handler) | ✅ | cdkd adds the `cfn-response` / `cfnresponse` module; see [Inline handlers](cli-deploy-custom-resources.md#inline-handlers-and-the-cfn-response-module) |
 
 ### Secrets from dynamic references stay out of state
 
@@ -485,7 +486,7 @@ and [Detect and Fix Drift](drift.md).
 | Asset publishing (S3) | ✅ | Lambda code packages |
 | Asset publishing (ECR) | ✅ | Self-implemented Docker image publishing |
 | Implicit delete dependencies | ✅ | VPC / IGW / EventBus / Subnet / RouteTable ordering; an anomaly-band alarm before its anomaly detector; an IAM access key before the same-stack user its `UserName` names |
-| Stack dependency resolution | ✅ | Stacks a stack depends on are deployed first; `-e` skips them |
+| Stack dependency resolution | ✅ | Stacks a stack depends on are deployed first, except one CloudFormation manages; `-e` skips them |
 | Multi-stack parallel deploy | ✅ | Independent stacks deployed in parallel |
 | Attribute enrichment | ✅ | CloudFront OAI, DynamoDB StreamArn, API Gateway RootResourceId, Lambda FunctionUrl, Route53 HealthCheckId, ECR Repository Arn |
 | Null value stripping | ✅ | Null values are removed before Cloud Control calls |

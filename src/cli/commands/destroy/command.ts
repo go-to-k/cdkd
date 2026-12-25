@@ -1,5 +1,5 @@
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
-import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { validateResourceTimeouts, type ResourceTimeoutOption } from '../../options.js';
 import { getLogger } from '../../../utils/logger.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../../utils/display-safe.js';
@@ -9,11 +9,9 @@ import {
   exportInferredRegionForSdk,
   foldRegionOption,
   legacyStateBucketFallbackRegion,
-  reconcileExportIndexRegion,
   resolveEffectiveRegion,
   stackRegionResolver,
   stateWithRegion,
-  withOtherIndexRemoval,
 } from '../../region-options.js';
 import {
   NestedStackChildDirectDestroyError,
@@ -26,7 +24,7 @@ import type { LockRecoveryContext } from '../../../state/lock-contention-message
 import type { DeploymentRunResult } from '../../../types/deployment-events.js';
 import { startRunRecorder, recordRunFailed } from '../deployment-events-run.js';
 import { DeploymentEventsReader } from '../../../state/deployment-events-store.js';
-import { ExportIndexStore } from '../../../state/export-index-store.js';
+import { commandExportIndex } from '../../export-index.js';
 import { LockManager } from '../../../state/lock-manager.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import {
@@ -158,27 +156,13 @@ export async function destroyCommand(
     stateBackendForCleanup = stateBackend;
     await stateBackend.verifyBucketExists();
     const lockManager = new LockManager(awsClients.s3, stateConfig);
-    const runIndexRegion = await reconcileExportIndexRegion({
+    const exportIndexStore = await commandExportIndex({
       effective: effectiveRegion,
-      probe: stateBackend,
-      statePrefix: options.statePrefix,
-      logger,
-    });
-    const newIndexStore = (indexRegion: string): ExportIndexStore =>
-      new ExportIndexStore(
-        awsClients.s3,
-        stateBucket,
-        options.statePrefix,
-        indexRegion,
-        stateBackend,
-        { profile: options.profile }
-      );
-    const exportIndexStore = withOtherIndexRemoval(newIndexStore(runIndexRegion), {
-      effective: effectiveRegion,
-      runIndexRegion,
-      statePrefix: options.statePrefix,
-      probe: stateBackend,
-      createStore: newIndexStore,
+      s3: awsClients.s3,
+      bucket: stateBucket,
+      prefix: options.statePrefix,
+      profile: options.profile,
+      stateBackend,
       logger,
     });
     const regionForStack = stackRegionResolver({
@@ -202,6 +186,7 @@ export async function destroyCommand(
     let targets = selection.targets;
 
     let totalErrors = 0;
+    let totalRefused = 0;
     let totalSkipped = 0;
     let totalBlocked = 0;
     let totalOrphanSkips = 0;
@@ -234,16 +219,13 @@ export async function destroyCommand(
               stateCommandAccount
             );
             logger.error(`  ✗ ${err.message}`);
-            totalErrors++;
+            totalRefused++;
           } else if (appStacks.length > 0 && !notInApp.includes(pattern)) {
             notInApp.push(pattern);
           }
         }
-        if (totalErrors > 0) {
-          throw new PartialFailureError(
-            `Destroy completed with ${totalErrors} resource error(s). State preserved — ` +
-              `inspect ${pasteableCommand('cdkd state show', [{ hole: 'stack' }]).command} and re-run ${proseQuoted(cdkdRemedy('cdkd destroy'))} to retry.`
-          );
+        if (totalRefused > 0) {
+          throw new PartialFailureError(failedDestroyMessage(0, 0, 'cdkd destroy', totalRefused));
         }
         if (notInApp.length > 0) logger.warn(renderNotInAppWarning(notInApp));
       }
@@ -345,7 +327,7 @@ export async function destroyCommand(
             : safeMsg`  ✗ Stack ${describeTarget(target)} is pinned to account ${target.synth!.account!}, which is not the account this run's credentials resolve to; not destroyed. Run destroy with that account's credentials.`
         );
         notDestroyed.add(target);
-        totalErrors++;
+        totalRefused++;
         continue;
       }
 
@@ -367,7 +349,7 @@ export async function destroyCommand(
             logger.error(protectionNotNamed(target.dependsOnSelected));
           }
           notDestroyed.add(target);
-          totalErrors++;
+          totalRefused++;
           continue;
         }
       }
@@ -438,7 +420,7 @@ export async function destroyCommand(
             logger.error(protectionNotNamed(target.dependsOnSelected));
           }
           notDestroyed.add(target);
-          totalErrors++;
+          totalRefused++;
           continue;
         }
       }
@@ -455,7 +437,7 @@ export async function destroyCommand(
         );
         logger.error(`  ✗ ${err.message}`);
         notDestroyed.add(target);
-        totalErrors++;
+        totalRefused++;
         continue;
       }
 
@@ -629,9 +611,9 @@ export async function destroyCommand(
       }
     }
 
-    if (totalErrors > 0) {
+    if (totalErrors > 0 || totalRefused > 0) {
       throw new PartialFailureError(
-        failedDestroyMessage(totalErrors, totalBlocked, 'cdkd destroy')
+        failedDestroyMessage(totalErrors, totalBlocked, 'cdkd destroy', totalRefused)
       );
     }
     if (interrupted || (interruptWatch.interrupted() && stoppedEarly)) {

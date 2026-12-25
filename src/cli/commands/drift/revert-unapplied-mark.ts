@@ -1,11 +1,12 @@
 /**
- * Refuse keys AWS was never seen taking: reverting them from the observed baseline would settle
- * the mark while record and AWS disagree.
+ * Refuse keys AWS was never seen taking, or whose record keeps the value a deploy replaced:
+ * reverting them from the observed baseline would settle the mark or undo the deploy.
  */
 import type { ResourceState } from '../../../types/state.js';
 import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import {
   unsettledPropertiesOf,
+  unsettledReplacedKeysOf,
   withUnsettledProperties,
 } from '../../../state/unsettled-properties.js';
 import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
@@ -28,18 +29,42 @@ export function stripUnappliedMarkChanges(
   return refused;
 }
 
+/** Per refused outcome, its replaced-value names, which only the refusal's wording reads. */
+const replacedByOutcome = new WeakMap<DriftedOutcome, ReadonlySet<string>>();
+
 export function unappliedMarkRefusal(
   stack: string,
   outcome: DriftedOutcome,
   keys: readonly string[],
   blocked: ReadonlySet<DriftedOutcome>
 ): string {
+  const replaced = replacedByOutcome.get(outcome) ?? new Set<string>();
+  const late = keys.filter((key) => replaced.has(key));
+  const unheld = keys.filter((key) => !replaced.has(key));
+  const accept = proseQuoted(cdkdRemedy('cdkd drift', '--accept'));
+  const reasons = [
+    ...(unheld.length === 0
+      ? []
+      : [
+          `${late.length > 0 ? `${unheld.join(', ')}: ` : ''}the last deploy sent ` +
+            `${unheld.length === 1 ? 'a value' : 'values'} AWS was not seen taking, and the drift ` +
+            `baseline is AWS's own value, so a revert would send AWS what it holds and drop the mark. ` +
+            `${proseQuoted(cdkdRemedy('cdkd deploy'))} sends the recorded value again; ` +
+            `${accept} records what AWS holds (go-to-k/cdkd#8610).`,
+        ]),
+    ...(late.length === 0
+      ? []
+      : [
+          `${unheld.length > 0 ? `${late.join(', ')}: ` : ''}AWS may apply the last deploy's ` +
+            `${late.length === 1 ? 'value' : 'values'} after its update reported success, and the ` +
+            `record still holds the ${late.length === 1 ? 'value' : 'values'} the deploy replaced, ` +
+            `so a revert would undo the deploy. ${proseQuoted(cdkdRemedy('cdkd deploy'))} sends ` +
+            `the template's value again; ${accept} records what AWS holds (go-to-k/cdkd#9108).`,
+        ]),
+  ];
   return (
     safeMsg`  ✗ ${stack}/${outcome.logicalId} (${outcome.resourceType}): refused to revert ${keys.join(', ')}: ` +
-    `the last deploy sent ${keys.length === 1 ? 'a value' : 'values'} AWS was not seen taking, and the drift ` +
-    `baseline is AWS's own value, so a revert would send AWS what it holds and drop the mark. ` +
-    `${proseQuoted(cdkdRemedy('cdkd deploy'))} sends the recorded value again; ` +
-    `${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} records what AWS holds (go-to-k/cdkd#8610).` +
+    reasons.join(' ') +
     (outcome.changes.length > 0 && !blocked.has(outcome)
       ? ' cdkd still tries to revert its other drifted properties.'
       : '')
@@ -69,7 +94,10 @@ export async function refuseUnappliedMarkChanges(
       });
       const keys = await unappliedMarkKeys(record, provider);
       const refused = stripUnappliedMarkChanges(o, keys);
-      if (refused.length > 0) refusals.set(o, { stack: report.stackName, keys: refused });
+      if (refused.length === 0) continue;
+      refusals.set(o, { stack: report.stackName, keys: refused });
+      const replaced = unsettledReplacedKeysOf(record);
+      if (refused.some((key) => replaced.has(key))) replacedByOutcome.set(o, replaced);
     }
   }
   return refusals;

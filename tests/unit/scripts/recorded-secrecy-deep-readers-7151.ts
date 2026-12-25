@@ -88,6 +88,22 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "copies the record's mask leaves into desired at their exact sub-positions: a wider `masked` would mask desired positions and hide real changes",
   },
+  "src/analyzer/diff-calculator/redaction-masks.ts#settledSecretPieces#holdsMaskLeaf(recorded)": {
+    count: 1,
+    why: "needs the marker itself: a hit takes the recorded value back only where the source is proven unmoved, and a wider `masked` would do so on plaintext leaves",
+  },
+  "src/analyzer/diff-calculator/redaction-masks.ts#settledSecretPieces#isMaskLeaf(recorded)": {
+    count: 1,
+    why: "needs the marker SHAPE (a whole leaf, not a partial one); a hit only counts with a source proven unmoved",
+  },
+  "src/analyzer/diff-calculator/compare.ts#mayLookUp#valueMentionsDynamicReference(value)": {
+    count: 1,
+    why: "the template text, not a record: a hit leaves a member after a failed one as written, so a deploy reads nothing more for it",
+  },
+  "src/analyzer/diff-calculator/redaction-masks.ts#settleSecretPieces#holdsMaskLeaf(current[key])": {
+    count: 1,
+    why: "only a property holding the marker has leaves to settle; a miss leaves it compared as resolved",
+  },
   "src/analyzer/drift-calculator.ts#diffAt#mentionsDynamicReference(stateValue)": {
     count: 1,
     why: "the baseline re-resolved by drift before the compare; a hit skips the compare, so a wider `masked` would hide drift, and the shown values are redacted downstream",
@@ -540,6 +556,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/deployment/propagated-name-replacement.ts#unreadable#valueMentionsDynamicReference(value)": {
     count: 1,
     why: "go-to-k/cdkd#9031: a hit keeps the replacement uncertain; it never unmasks or prints a value",
+  },
+  "src/deployment/rollback-executor/replay-earlier-values.ts#earlierValuesOfRefusedRemovals#mentionsMask(earlier)": {
+    count: 1,
+    why: "go-to-k/cdkd#9143: a hit only withholds: the earlier value is not sent, and the removal is handled as before",
+  },
+  "src/deployment/rollback-executor/replay-earlier-values.ts#earlierValuesOfRefusedRemovals#valueMentionsDynamicReference(earlier)": {
+    count: 1,
+    why: "go-to-k/cdkd#9143: a hit only withholds: the earlier value is not sent, and the removal is handled as before",
   },
   "src/deployment/rollback-executor/forward-leftovers.ts#namesSecret#mentionsMask(sent)": {
     count: 1,

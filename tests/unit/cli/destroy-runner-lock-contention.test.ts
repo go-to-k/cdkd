@@ -117,6 +117,7 @@ function makeCtx(): {
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
     } as unknown as Parameters<typeof runDestroyForStack>[2],
   };
@@ -207,6 +208,7 @@ describe('a cross-region destroy restores region + clients when the lock is held
       baseAwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
     } as unknown as Parameters<typeof runDestroyForStack>[2];
 
@@ -272,6 +274,7 @@ describe('a cross-region destroy restores region + clients when the lock is held
       baseAwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
     } as unknown as Parameters<typeof runDestroyForStack>[2];
 
@@ -335,6 +338,7 @@ describe('a cross-region destroy restores region + clients when the lock is held
       baseAwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
     } as unknown as Parameters<typeof runDestroyForStack>[2];
     const state = makeState();
@@ -380,6 +384,7 @@ describe('a cross-region destroy restores region + clients when the lock is held
       baseAwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
     } as unknown as Parameters<typeof runDestroyForStack>[2];
 

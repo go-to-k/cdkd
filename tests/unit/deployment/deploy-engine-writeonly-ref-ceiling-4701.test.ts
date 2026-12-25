@@ -208,6 +208,7 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
         updateForStack: vi.fn().mockResolvedValue(undefined),
         prefetch: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );
@@ -934,14 +935,22 @@ describe('DeployEngine - a write-only create-only plain reference to a replaced 
       expect(callsFor(provider.create, 'Assoc')).toHaveLength(0);
     });
 
-    it('asks nothing there when the plan would not have listed it', async () => {
-      const approve = await run('made-up-hidden', 'destructive', false, {
+    it.each([
+      [true, 1],
+      [false, 0],
+    ])('asks there too when the plan would not have listed it, answer %s', async (answer, created) => {
+      const outcome = await run('made-up-hidden', 'destructive', answer, {
         edited: true,
         unsupported: true,
         ownValue: true,
-      });
-      expect(approve).not.toHaveBeenCalled();
-      expect(callsFor(provider.create, 'Instance')).toHaveLength(1);
+      }).catch((thrown: Error) => thrown);
+      if (outcome instanceof Error) {
+        expect((outcome.cause as Error).message).toMatch(/Instance was not replaced/);
+      } else {
+        expect(outcome).toHaveBeenCalledTimes(1);
+      }
+      expect(outcome instanceof Error).toBe(!answer);
+      expect(callsFor(provider.create, 'Instance')).toHaveLength(created);
     });
 
     it('replaces that resource once approved, with one question naming its reader', async () => {

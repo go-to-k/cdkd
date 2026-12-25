@@ -32,7 +32,7 @@ rollback-order/O3-8001 rollback-order/O3-8632 rollback-order/O3-8674"
 # reproducing with the fix switched off. Not in CI. When the fix for an issue
 # merges, move its configs to CI_CONFIGS and keep a `-prefix` copy here.
 BUG_CONFIGS="lock/B-prefix:NoLostUpdate lock/D-prefix:NoLostUpdate
-journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal journal/P1w-prefix:NoUntrackedOrphan journal/P5-prefix:NoUntrackedOrphan
+journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal journal/P1w-prefix:NoUntrackedOrphan journal/P5-prefix:NoUntrackedOrphan journal/P5j-prefix:NoStaleJournal journal/P5r-prefix:DeployConverges
 dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:NoLostLearnedResource dag/S10-prefix:NoLostLearnedResource traits/R-prefix:P2 traits/R-7619-prefix:RefusedReplacementKeepsOld traits/R-7653-prefix:P2
 traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiveCopy traits/R-7725-prefix:ReaderOnLiveCopy traits/R-7747-prefix:RerunConverges traits/R-7725b-prefix:LateRecreateConverges traits/R-8534-prefix:P2 traits/R-8803-prefix:DeployRefusalsRetried traits/R-9025-prefix:DeployRefusalsRetried traits/R-9106-prefix:P2 traits/R-9121-prefix:P2
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
@@ -46,9 +46,9 @@ BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL observed-restore/RX"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
-# capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094).
+# capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184).
 CI_CONFIGS="$CI_CONFIGS capture-baseline/B"
-BUG_CONFIGS="$BUG_CONFIGS capture-baseline/B-prefix:NoSilentClean capture-baseline/B-confirm-only-prefix:NoSilentClean capture-baseline/B-mark-only-prefix:StaleHeadBaselined capture-baseline/B-8575-prefix:NoSilentClean capture-baseline/B-8661-prefix:NoLaunderedDeclared capture-baseline/B-8963-prefix:NoLaunderedDeclared capture-baseline/B-8969-prefix:NoSilentClean capture-baseline/B-8986-prefix:NoSilentClean capture-baseline/B-9001-prefix:NoSilentClean capture-baseline/B-9060-prefix:NoOwnMoveReported capture-baseline/B-9067-prefix:NoSilentClean capture-baseline/B-9067-newest-prefix:NoSilentClean capture-baseline/B-9094-prefix:NoOwnMoveReported"
+BUG_CONFIGS="$BUG_CONFIGS capture-baseline/B-prefix:NoSilentClean capture-baseline/B-confirm-only-prefix:NoSilentClean capture-baseline/B-mark-only-prefix:StaleHeadBaselined capture-baseline/B-8575-prefix:NoSilentClean capture-baseline/B-8661-prefix:NoLaunderedDeclared capture-baseline/B-8963-prefix:NoLaunderedDeclared capture-baseline/B-8969-prefix:NoSilentClean capture-baseline/B-8986-prefix:NoSilentClean capture-baseline/B-9001-prefix:NoSilentClean capture-baseline/B-9060-prefix:NoOwnMoveReported capture-baseline/B-9067-prefix:NoSilentClean capture-baseline/B-9141-prefix:NoSilentClean capture-baseline/B-9067-newest-prefix:NoSilentClean capture-baseline/B-9094-prefix:NoOwnMoveReported capture-baseline/B-9184-prefix:NoOwnMoveReported"
 CI_CONFIGS="$CI_CONFIGS cc-create-budget/E"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/E-prefix:ObserveBoundedCreate"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/T-prefix:KeepRequest"
@@ -72,6 +72,9 @@ CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-prefix:NoSettlingRemnantLeft"
 CI_CONFIGS="$CI_CONFIGS table-tags/T"
 BUG_CONFIGS="$BUG_CONFIGS table-tags/T-prefix:FinishTagChanges"
+# late-approval/CdkdLateApproval.tla (#9171).
+CI_CONFIGS="$CI_CONFIGS late-approval/A"
+BUG_CONFIGS="$BUG_CONFIGS late-approval/A-prefix:ReplacedOnlyAfterYes"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-8310-prefix:SafeCleanup"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-8375-prefix:NoBlindRetry"
 CI_CONFIGS="$CI_CONFIGS nat-clear/N"
@@ -116,9 +119,9 @@ observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestore
 observed-restore/L:UnsettledRetryNeverInvents
 observed-restore/LL-prefix:RollbackRestoresPreDeploy
 observed-restore/RX-prefix:RevertCompletes"
-# late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493, #8509; DR: #8610).
-CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-add"
-BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful"
+# late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493, #8509; DR: #8610; LV: #9108).
+CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-add late-apply/LV"
+BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful late-apply/LV-prefix:RevertKeepsDeploy late-apply/LV-removal:RevertKeepsRemoval"
 # ecs-rollout-wait/CdkdEcsRolloutWait.tla (#9024, #9029).
 CI_CONFIGS="$CI_CONFIGS ecs-rollout-wait/E"
 BUG_CONFIGS="$BUG_CONFIGS ecs-rollout-wait/E-prefix:NoBrokenPassed ecs-rollout-wait/E-drain-prefix:DrainWaitedOut"
@@ -170,6 +173,9 @@ BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-ident
 # destroy-holdback/CdkdDestroyHoldback.tla (#8756, recurrence of #5670).
 CI_CONFIGS="$CI_CONFIGS destroy-holdback/H"
 BUG_CONFIGS="$BUG_CONFIGS destroy-holdback/H-prefix:NoLostDependency"
+# destroy-interrupt/CdkdDestroyInterrupt.tla (#9194; D-flush-only: no marker before the first delete).
+CI_CONFIGS="$CI_CONFIGS destroy-interrupt/D"
+BUG_CONFIGS="$BUG_CONFIGS destroy-interrupt/D-prefix:DeployConverges destroy-interrupt/D-flush-only:DeployConverges"
 # kms-pending-deletion/CdkdKmsPendingDeletion.tla (#8786).
 CI_CONFIGS="$CI_CONFIGS kms-pending-deletion/P"
 BUG_CONFIGS="$BUG_CONFIGS kms-pending-deletion/P-prefix:NoSilentPending kms-pending-deletion/P-destroy-prefix:NoStuckDestroy"
@@ -205,6 +211,9 @@ BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld ge
 # create-intent/CdkdCreateIntent.tla (#9139).
 CI_CONFIGS="$CI_CONFIGS create-intent/I"
 BUG_CONFIGS="$BUG_CONFIGS create-intent/I-prefix:NoSilentLeak create-intent/I-cause-prefix:CauseNamed create-intent/I-warn-prefix:NoSilentLeak create-intent/I-rerun-prefix:NoSilentLeak"
+# unsent-update/CdkdUnsentUpdate.tla (#9195).
+CI_CONFIGS="$CI_CONFIGS unsent-update/U"
+BUG_CONFIGS="$BUG_CONFIGS unsent-update/U-prefix:RecordTruthful unsent-update/U-refused-prefix:RevertRestores unsent-update/U-resend-prefix:RevertRestores unsent-update/U-strip-prefix:NeverSilent"
 # create-slot/CdkdCreateSlot.tla (#9005; C-race: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-slot/C"
 BUG_CONFIGS="$BUG_CONFIGS create-slot/C-prefix:NoRefusedCreate create-slot/C-slot-only:NoRefusedCreate create-slot/C-list-only:NoRefusedCreate create-slot/C-race:NoRefusedCreate"
@@ -223,6 +232,15 @@ BUG_CONFIGS="$BUG_CONFIGS destroy-consumer-recheck/R-prefix:NoImportedProducerDe
 # create-interval/CdkdCreateInterval.tla (#9027; I-foreign: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-interval/I"
 BUG_CONFIGS="$BUG_CONFIGS create-interval/I-prefix:NoRefusedCreate create-interval/I-split-prefix:NoRefusedCreate create-interval/I-late-prefix:NoRefusedCreate create-interval/I-foreign:NoRefusedCreate"
+# reverted-version/CdkdRevertedVersion.tla (#9140; RV-assumed: no proof of the content; RV-keep: the record keeps the earlier version; RV-rebuilt: an update without a version drops the claim).
+CI_CONFIGS="$CI_CONFIGS reverted-version/RV"
+BUG_CONFIGS="$BUG_CONFIGS reverted-version/RV-prefix:UnmovedReaderKept reverted-version/RV-assumed:KeptReaderSameContent reverted-version/RV-keep:NewReaderCurrent reverted-version/RV-rebuilt:UnmovedReaderKept"
+# ledger-entry/CdkdLedgerEntry.tla (#9145).
+CI_CONFIGS="$CI_CONFIGS ledger-entry/E"
+BUG_CONFIGS="$BUG_CONFIGS ledger-entry/E-prefix:KeptMeansLeft ledger-entry/E-find-prefix:KeptMeansLeft ledger-entry/E-replace-prefix:NoUntracked ledger-entry/E-id-prefix:NoUntracked ledger-entry/E-overwrite-prefix:NoUntracked ledger-entry/E-refused-prefix:NoUntracked ledger-entry/E-newest-prefix:NoUntracked"
+# export-index-removal/CdkdExportIndexRemoval.tla (#9202; K-overlap: a known limit).
+CI_CONFIGS="$CI_CONFIGS export-index-removal/E export-index-removal/K"
+BUG_CONFIGS="$BUG_CONFIGS export-index-removal/E-prefix:NoSilentStaleEntry export-index-removal/K-after-prefix:NoSilentStaleEntry export-index-removal/E-first-only:NoSilentStaleEntry export-index-removal/E-rewrite:NoSilentStaleEntry export-index-removal/E-guard:NoSilentStaleEntry export-index-removal/K-overlap:NoSilentStaleEntry"
 
 module_for() {
   case "$1" in
@@ -243,6 +261,7 @@ module_for() {
     replica-scaling) echo CdkdReplicaScaling.tla ;;
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
+    late-approval) echo CdkdLateApproval.tla ;;
     nat-clear) echo CdkdNatClear.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
     cc-update-settle) echo CdkdCcUpdateSettle.tla ;;
@@ -274,6 +293,7 @@ module_for() {
     interrupt-latch) echo CdkdInterruptLatch.tla ;;
     arming-identity) echo CdkdArmingIdentity.tla ;;
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
+    destroy-interrupt) echo CdkdDestroyInterrupt.tla ;;
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
     ecs-drain) echo CdkdEcsDrain.tla ;;
     ecs-protection) echo CdkdEcsProtection.tla ;;
@@ -283,10 +303,14 @@ module_for() {
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     create-intent) echo CdkdCreateIntent.tla ;;
+    unsent-update) echo CdkdUnsentUpdate.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
+    reverted-version) echo CdkdRevertedVersion.tla ;;
+    ledger-entry) echo CdkdLedgerEntry.tla ;;
     state-destroy-order) echo MC.tla ;;
     destroy-consumer-recheck) echo CdkdDestroyConsumerRecheck.tla ;;
+    export-index-removal) echo CdkdExportIndexRemoval.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

@@ -1,3 +1,4 @@
+import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import {
   GlueClient,
   CreateTriggerCommand,
@@ -491,7 +492,9 @@ export async function triggerReadCurrentState(
   this: GlueTriggerProvider,
   physicalId: string,
   _logicalId: string,
-  _resourceType: string
+  _resourceType: string,
+  _properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let trig;
   try {
@@ -522,13 +525,17 @@ export async function triggerReadCurrentState(
       ? pickDefined(trig.EventBatchingCondition as unknown as Record<string, unknown>)
       : {},
   };
-  result['Tags'] = await fetchGlueTags(
-    this.getClient(),
-    this.getStsClient(),
-    'trigger',
-    trig.Name ?? physicalId,
-    this.cachedAccountId,
-    this.logger
+  Object.assign(
+    result,
+    await fetchGlueTags(
+      this.getClient(),
+      this.getStsClient(),
+      'trigger',
+      trig.Name ?? physicalId,
+      this.cachedAccountId,
+      this.logger,
+      context
+    )
   );
   return result;
 }

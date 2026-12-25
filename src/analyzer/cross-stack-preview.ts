@@ -384,6 +384,48 @@ export function readsUnknownPreviewValue(
   );
 }
 
+/** Whether a value reads an output or export this run's plan of another stack changes. */
+export async function readsPreviewedOutput(
+  preview: CrossStackPreview,
+  region: string,
+  consumer: string,
+  value: unknown,
+  scope: {
+    conditions: Readonly<Record<string, boolean>>;
+    resolve: (value: unknown) => Promise<unknown>;
+  }
+): Promise<boolean> {
+  const nameOf = (part: unknown): Promise<unknown> =>
+    scope.resolve(structuredClone(part)).catch(() => undefined);
+  const visit = async (node: unknown): Promise<boolean> => {
+    if (node === null || typeof node !== 'object') return false;
+    for (const [key, arg] of Object.entries(node)) {
+      if (key === 'Fn::ImportValue') {
+        const name = await nameOf(arg);
+        const found = typeof name === 'string' ? preview.exportValue(region, name) : undefined;
+        if (found !== undefined && found.producerStack !== consumer) return true;
+      } else if (key === 'Fn::GetStackOutput' && arg !== null && typeof arg === 'object') {
+        const { StackName, OutputName, Region, RoleArn } = arg as Record<string, unknown>;
+        const stack = await nameOf(StackName);
+        const output = await nameOf(OutputName);
+        const from = Region === undefined ? region : await nameOf(Region);
+        if (
+          RoleArn === undefined &&
+          typeof stack === 'string' &&
+          typeof output === 'string' &&
+          typeof from === 'string' &&
+          preview.stackOutput(from, stack, output) !== undefined
+        ) {
+          return true;
+        }
+      }
+      if (await visit(arg)) return true;
+    }
+    return false;
+  };
+  return visit(takenFnIfArms(value, scope.conditions));
+}
+
 type CrossStackRead =
   | { kind: 'export'; name: string }
   | { kind: 'output'; stackName: string; outputName: string; region?: string };

@@ -403,7 +403,7 @@ describe('ExportIndexStore.readPersistedEntries issues no PutObject', () => {
       value: '{{resolve:secretsmanager:s:SecretString:p::}}',
       producerStack: 'Producer',
       producerRegion: 'us-east-1',
-    });
+    }, { scannedAt: store.loadCount });
 
     expect(written).toBe(true);
     // ONE GetObject total: the patch reused the snapshot rather than re-reading.
@@ -463,7 +463,7 @@ describe('ExportIndexStore.readPersistedEntries issues no PutObject', () => {
         value: 'converged',
         producerStack: 'Producer',
         producerRegion: 'us-east-1',
-      })
+      }, { scannedAt: store.loadCount })
     ).resolves.toBe(false);
     expect(loggerSpies.warn).toHaveBeenCalledWith(
       expect.stringContaining('Exports index patch failed (non-retryable)')
@@ -647,7 +647,7 @@ describe('ExportIndexStore.readPersistedEntries issues no PutObject', () => {
         value: 'converged',
         producerStack: 'Producer',
         producerRegion: 'us-east-1',
-      })
+      }, { requireOwner: { producerStack: 'Producer', producerRegion: 'us-east-1' } })
     ).resolves.toBe(false);
     expect(loggerSpies.warn).toHaveBeenCalledWith(
       expect.stringContaining('exhausted 2 retries due to concurrent writers')

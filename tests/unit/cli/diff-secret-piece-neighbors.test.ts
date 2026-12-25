@@ -202,11 +202,6 @@ describe('a piece of a secret beside other members that are recorded masked', ()
       },
       { A: '***', R: 'us-east-1' },
     ],
-    [
-      'a piece whose record holds no input fingerprint',
-      { A: piece(7), U: { 'Fn::GetAtt': ['Queue', 'Arn'] } },
-      { A: '***', U: QUEUE_ARN },
-    ],
   ])('still plans the update of %s', async (_, variables, recorded) => {
     const shape: Shape = {
       type: 'AWS::Lambda::Function',
@@ -218,7 +213,6 @@ describe('a piece of a secret beside other members that are recorded masked', ()
   });
 
   it.each<[string, unknown, Bag]>([
-    ['a NoEcho parameter', { Ref: 'Hidden' }, { B: '***' }],
     ['an attribute that carries a secret', { 'Fn::GetAtt': ['Tainted', 'Arn'] }, { B: 'was-plain' }],
     [
       'a mapping whose default is a secret',

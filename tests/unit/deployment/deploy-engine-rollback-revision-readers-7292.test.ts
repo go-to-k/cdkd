@@ -172,6 +172,7 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
         updateForStack: () => Promise.resolve(undefined),
         prefetch: () => Promise.resolve(undefined),
         lookup: () => Promise.resolve(null),
+        loadCount: 1,
         patchEntry: () => Promise.resolve(undefined),
       } as never
     );

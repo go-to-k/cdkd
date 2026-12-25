@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { withMarkerSave } from './_destroy-marker-save.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { LockManager } from '../../../src/state/lock-manager.js';
@@ -88,7 +89,7 @@ describe('runDestroyForStack incremental state persistence (issue #804)', () => 
   function makeCtx(current?: StackState) {
     return {
       stateBackend: {
-        saveState: mockSaveState,
+        saveState: withMarkerSave(mockSaveState).saveState,
         loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn(async () => (current ? { state: current, etag: 'e' } : null)),
@@ -104,6 +105,7 @@ describe('runDestroyForStack incremental state persistence (issue #804)', () => 
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
     };
   }

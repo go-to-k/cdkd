@@ -349,6 +349,7 @@ describe('`cdkd destroy` (destroy-runner delete loop)', () => {
         baseAwsClients: {} as AwsClients,
         baseRegion: 'us-west-2',
         stateBucket: 'test-bucket',
+        exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
         skipConfirmation: true,
       } as never);
       let settled = false;

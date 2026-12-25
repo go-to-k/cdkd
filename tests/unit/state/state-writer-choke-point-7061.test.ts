@@ -29,7 +29,6 @@ const TARGETS: ReadonlyMap<string, number> = new Map([
   ['patchEntry', 1],
   ['writeIndex', 0],
   ['removeStack', 0],
-  ['removeStackIfPresent', 0],
 ]);
 
 const GUARDS = new Set([
@@ -184,8 +183,17 @@ const SITES: Record<string, Site> = {
     { kind: 'carry', why: 'removes moved records and their marks from the source stack', count: 1 },
   ['src/cli/commands/destroy-runner/under-lock.ts#destroyStackUnderLock#buildDestroySnapshot()']: {
     kind: 'carry',
-    why: 'the loaded records minus the deleted ones, with outputs and exports emptied',
-    count: 1,
+    why:
+      'the loaded records minus the deleted ones, with outputs and exports emptied: the final ' +
+      'preserve save and the force-quit save once a delete landed',
+    count: 2,
+  },
+  ['src/cli/commands/destroy-runner/under-lock.ts#destroyStackUnderLock#markedRecord()']: {
+    kind: 'carry',
+    why:
+      'the record as loaded with only destroyUnsettled changed (go-to-k/cdkd#9194): the save before ' +
+      'the first delete, and the force-quit save while nothing was deleted',
+    count: 2,
   },
   ['src/cli/commands/destroy-runner/under-lock.ts#persistStateAfterDelete#buildDestroySnapshot()']: {
     kind: 'carry',
@@ -263,13 +271,16 @@ const SITES: Record<string, Site> = {
     why: 'writes the entries updateForStack / patchEntry / removeStack produced (each classified at its caller)',
     count: 1,
   },
-  ['src/cli/region-options.ts#removeFromOther#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
-  ['src/cli/region-options.ts#get#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
+  ['src/cli/commands/destroy-runner/under-lock.ts#persistStateAfterDelete#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
   ['src/cli/commands/destroy-runner/under-lock.ts#destroyStackUnderLock#stackName']: {
     kind: 'carry',
-    why: "removes a destroyed stack's entries",
-    count: 2,
+    why: "removes a stack's entries when a force-quit saves a record a delete emptied",
+    count: 1,
   },
+  ['src/state/stack-record-removal.ts#dropExportsOfClearedRecord#stack.stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
+  ['src/state/stack-record-removal.ts#removeStackRecord#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
+  ['src/state/stack-record-removal.ts#settle#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
+  ['src/cli/commands/state/orphan.ts#clearExportsWithoutRecord#stackName']: { kind: 'carry', why: "removes a stack's entries", count: 1 },
 
   ['src/state/s3-state-backend.ts#saveState#<ref>']: { kind: 'definition', count: 1 },
   ['src/state/s3-state-backend.ts#putRawObject#<ref>']: { kind: 'definition', count: 1 },

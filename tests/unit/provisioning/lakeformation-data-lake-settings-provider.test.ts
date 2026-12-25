@@ -1390,12 +1390,12 @@ describe('a Parameter cdkd cannot put back', () => {
 
 describe('secrets in messages and records', () => {
   // As the real masker: a short secret is replaced only where it is the whole value.
-  const maskSecrets = (text: string) => (text === 'abc' ? '***' : text);
-  const secret = { DataLakePrincipalIdentifier: 'abc' };
+  const maskSecrets = (text: string) => (text === 'xyz' ? '***' : text);
+  const secret = { DataLakePrincipalIdentifier: 'xyz' };
 
   it('masks a short secret in every list of entries', async () => {
-    live = { ...live, DataLakeAdmins: [...who('human'), secret], TrustedResourceOwners: ['abc'] };
-    const properties = { Admins: [secret], TrustedResourceOwners: ['abc'] };
+    live = { ...live, DataLakeAdmins: [...who('human'), secret], TrustedResourceOwners: ['xyz'] };
+    const properties = { Admins: [secret], TrustedResourceOwners: ['xyz'] };
     const run = { maskSecrets } as never;
     const made = await provider().create('S', TYPE, properties, run);
     await provider().update('S', made.physicalId, TYPE, {}, properties, {
@@ -1412,14 +1412,14 @@ describe('secrets in messages and records', () => {
       replayingState: true,
     } as never);
     expect(mockWarn.mock.calls.length).toBeGreaterThanOrEqual(4);
-    expect(warned()).not.toContain('abc');
+    expect(warned()).not.toContain('xyz');
     expect(warned()).toContain('***');
   });
 
   it('neither records nor prints a permission entry built from a short secret', async () => {
     const properties = { CreateTableDefaultPermissions: [{ Principal: secret, Permissions: ['ALL'] }] };
     const made = await provider().create('S', TYPE, properties, { maskSecrets } as never);
-    expect(JSON.stringify(made.attributes)).not.toContain('abc');
+    expect(JSON.stringify(made.attributes)).not.toContain('xyz');
     expect(warned()).toContain('built from a secret');
   });
 
@@ -1599,8 +1599,8 @@ describe('hand-over details', () => {
   });
 
   it('an undo hands over no secret, but says at the destroy that one may be left', async () => {
-    const maskSecrets = (text: string) => (text === 'abc' ? '***' : text);
-    const properties = { AuthorizedSessionTagValueList: ['abc'] };
+    const maskSecrets = (text: string) => (text === 'xyz' ? '***' : text);
+    const properties = { AuthorizedSessionTagValueList: ['xyz'] };
     const records: Record<string, ResourceState> = {};
     denyReadAfterPut();
     afterPut = () => {
@@ -1610,8 +1610,8 @@ describe('hand-over details', () => {
     await expect(
       inDeploy(records, () => provider().create('One', TYPE, properties, { maskSecrets } as never))
     ).rejects.toThrow();
-    expect(live['AuthorizedSessionTagValueList']).toEqual(['abc']);
-    expect(JSON.stringify(records['Two']!.attributes)).not.toContain('abc');
+    expect(live['AuthorizedSessionTagValueList']).toEqual(['xyz']);
+    expect(JSON.stringify(records['Two']!.attributes)).not.toContain('xyz');
     await destroyed(records['Two']!, 'Two');
     expect(warned()).toContain('an entry of AuthorizedSessionTagValueList that was built from a secret');
   });

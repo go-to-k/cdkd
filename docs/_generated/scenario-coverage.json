@@ -141,6 +141,10 @@
       "description": "cdkd → CloudFormation migration via 2-phase IMPORT changeset + phase-2 UPDATE."
     },
     {
+      "tag": "exports-index-entries-leave-with-record",
+      "description": "A producer whose state record goes away (issue #9202) takes its exports-index entries with it: `cdkd export` and `cdkd state orphan` both drop them, so after CloudFormation moves the export the consumer's `cdkd diff` and `cdkd deploy` follow the new value, and `--no-cfn-fallback` refuses instead of using the old one. Also covers a leftover entry of a stack with no record, dropped by `cdkd state orphan`, while another producer's entry stays, and a destroy that fails part-way, after which a new consumer of the deleted resource's export is refused."
+    },
+    {
       "tag": "exports-index-region-resolve",
       "description": "Exports index store (`Fn::ImportValue` tracking, `_index/{region}/exports.json`) auto-detects the bucket region via `GetBucketLocation` before its write/remove, so a cross-region state bucket no longer hits S3 301 PermanentRedirect (issue #819)."
     },
@@ -755,6 +759,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-exclusive-filled-member",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-failed-update-revert",
       "annotated": false,
       "scenarios": []
@@ -1040,6 +1049,11 @@
       "scenarios": []
     },
     {
+      "name": "cfn-managed-dependency",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ci-cd",
       "annotated": true,
       "scenarios": []
@@ -1103,6 +1117,11 @@
     },
     {
       "name": "cognito-custom-attribute-add",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "cognito-domain-replace-revert",
       "annotated": false,
       "scenarios": []
     },
@@ -1264,6 +1283,13 @@
       ]
     },
     {
+      "name": "custom-resource-inline-response-module",
+      "annotated": true,
+      "scenarios": [
+        "custom-resource-async-poll"
+      ]
+    },
+    {
       "name": "custom-resource-masked-service-token",
       "annotated": true,
       "scenarios": [
@@ -1391,6 +1417,11 @@
     },
     {
       "name": "destroy-failed-delete-keeps-dependencies",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "destroy-force-quit-inflight",
       "annotated": false,
       "scenarios": []
     },
@@ -1643,6 +1674,11 @@
     },
     {
       "name": "drift-unapplied-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "drift-unread-properties",
       "annotated": false,
       "scenarios": []
     },
@@ -2043,6 +2079,14 @@
       "name": "export-nested-stack",
       "annotated": false,
       "scenarios": []
+    },
+    {
+      "name": "export-stale-import",
+      "annotated": true,
+      "scenarios": [
+        "cfn-fallback-cross-stack",
+        "exports-index-entries-leave-with-record"
+      ]
     },
     {
       "name": "fallback-recreate-children",
@@ -3246,6 +3290,11 @@
       "scenarios": []
     },
     {
+      "name": "nlb-private-link-enforcement-drift",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nlb-quic-server-id",
       "annotated": false,
       "scenarios": []
@@ -3767,6 +3816,11 @@
     },
     {
       "name": "rollback-invalid-refusal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "rollback-launch-template-version",
       "annotated": false,
       "scenarios": []
     },
@@ -4625,7 +4679,8 @@
       "scenario": "cfn-fallback-cross-stack",
       "description": "CloudFormation fallback for cross-stack references (issue #1697): a cdkd-deployed consumer references a producer stack managed by CloudFormation ONLY (no cdkd state record) — `Fn::ImportValue` via the `ListExports` fallback AND `Fn::GetStackOutput` via the `DescribeStacks` outputs fallback — plus the weak-reference contract (no imports[]/outputReads[] recorded) and the `--no-cfn-fallback` opt-out failing at resolve time.",
       "fixtures": [
-        "cross-stack-cfn-fallback"
+        "cross-stack-cfn-fallback",
+        "export-stale-import"
       ]
     },
     {
@@ -4674,6 +4729,7 @@
       "description": "Custom Resource backed by Lambda + cfn-response via S3 pre-signed URL polling.",
       "fixtures": [
         "cloudfront-function-url",
+        "custom-resource-inline-response-module",
         "custom-resource-provider",
         "destroy-interrupt",
         "vpc-lambda-cr-race"
@@ -4822,6 +4878,13 @@
         "export",
         "export-common-shapes",
         "export-imported-bucket-notification"
+      ]
+    },
+    {
+      "scenario": "exports-index-entries-leave-with-record",
+      "description": "A producer whose state record goes away (issue #9202) takes its exports-index entries with it: `cdkd export` and `cdkd state orphan` both drop them, so after CloudFormation moves the export the consumer's `cdkd diff` and `cdkd deploy` follow the new value, and `--no-cfn-fallback` refuses instead of using the old one. Also covers a leftover entry of a stack with no record, dropped by `cdkd state orphan`, while another producer's entry stays, and a destroy that fails part-way, after which a new consumer of the deleted resource's export is refused.",
+      "fixtures": [
+        "export-stale-import"
       ]
     },
     {
@@ -5404,6 +5467,7 @@
     "cc-ec2-dedicated-host-destroy",
     "cc-ec2-volume-iops",
     "cc-elbv2-attributes",
+    "cc-exclusive-filled-member",
     "cc-failed-update-revert",
     "cc-final-snapshot-handlers",
     "cc-glue-catalog-encryption",
@@ -5458,6 +5522,7 @@
     "cc-write-only-reapplied-inputs",
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
+    "cfn-managed-dependency",
     "cloudtrail-trail",
     "cloudwatch-metric-stream-default-name",
     "codebuild-drift-readback",
@@ -5465,6 +5530,7 @@
     "codebuild-webhook",
     "codedeploy-lambda-deployment-group",
     "cognito-custom-attribute-add",
+    "cognito-domain-replace-revert",
     "cognito-identity-pool",
     "cognito-lambda-triggers",
     "cognito-remove-protection-temp-password",
@@ -5492,6 +5558,7 @@
     "deploy-force-quit-rollback",
     "destroy-cr-provider-log-group",
     "destroy-failed-delete-keeps-dependencies",
+    "destroy-force-quit-inflight",
     "destroy-nested-cross-region",
     "destroy-network-gaps",
     "detective-graph-tags",
@@ -5529,6 +5596,7 @@
     "drift-sibling-recapture-subnet-ipv6",
     "drift-sns-sibling-subscription",
     "drift-unapplied-update",
+    "drift-unread-properties",
     "drift-verbatim-readback",
     "dynamodb-autoscaling",
     "dynamodb-fix-forward-orphan",
@@ -5708,6 +5776,7 @@
     "nested-stack-transform",
     "network-firewall-keep-nat-gateways",
     "networkmanager-nat-gateway-removal",
+    "nlb-private-link-enforcement-drift",
     "nlb-quic-server-id",
     "no-wait-agentcore-runtime-endpoint",
     "no-wait-agentcore-runtime-v2",
@@ -5789,6 +5858,7 @@
     "rollback-deferred-old-gone",
     "rollback-inplace-revert-order",
     "rollback-invalid-refusal",
+    "rollback-launch-template-version",
     "rollback-lost-copy-settle",
     "rollback-minted-id-survivor",
     "rollback-orphan-reader-keep",

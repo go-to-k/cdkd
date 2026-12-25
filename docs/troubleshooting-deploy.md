@@ -276,7 +276,7 @@ How the refusal reaches you depends on the handler:
 | --- | --- |
 | CDK's Node.js handlers (`Custom::VpcRestrictDefaultSG`, auto-delete handlers, the `custom-resources` Provider framework) | `Unsuccessful HTTP response: 403` in the Lambda error, followed by cdkd's explanation |
 | `DnsValidatedCertificate` | `Server returned error 403: Forbidden`, followed by cdkd's explanation |
-| `BucketDeployment`, S3 bucket notifications, and inline handlers using the `cfn-response` module | A timeout waiting for the response after about 30 seconds, followed by cdkd's explanation |
+| `BucketDeployment`, S3 bucket notifications, and inline handlers using the `cfn-response` or `cfnresponse` module | A timeout waiting for the response after about 30 seconds, followed by cdkd's explanation |
 | `LogRetention`, `AwsCustomResource`, an SNS-backed handler, and the Provider framework with `isCompleteHandler` | A timeout waiting for the response that points here, because these leave no trace cdkd can read |
 
 For the last row, look in the handler's CloudWatch Logs for the refused

@@ -5,6 +5,7 @@ import {
   orderProducersFirst,
   recordProducerPreview,
   previewProducerValues,
+  readsPreviewedOutput,
   type ProducerPreviewInput,
 } from '../../../src/analyzer/cross-stack-preview.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
@@ -406,5 +407,60 @@ describe('the resolver reads the preview before state', () => {
     expect(preview.exportValue('US-EAST-1', 'p-res')?.kind).toBe('known');
     expect(preview.stackOutput('us-east-1', 'Producer', 'Res')?.kind).toBe('known');
     expect(preview.stackOutput('us-east-1', 'Other', 'Res')).toBeUndefined();
+  });
+});
+
+describe('readsPreviewedOutput', () => {
+  const preview = new CrossStackPreview();
+  preview.record('us-east-1', 'Producer', previewProducerValues(input()));
+  const names: Record<string, unknown> = {
+    '{"Ref":"Name"}': 'Res',
+    '{"Fn::Sub":"p-${What}"}': 'p-res',
+    '"{{resolve:ssm:/name}}"': 'Res',
+    '"{{resolve:ssm:/export}}"': 'p-res',
+    '"{{resolve:ssm:/other}}"': 'TableName',
+  };
+  const reads = (value: unknown, consumer = 'Consumer', region = 'us-east-1') =>
+    readsPreviewedOutput(preview, region, consumer, value, {
+      conditions: { On: true },
+      resolve: async (part) => {
+        const name = names[JSON.stringify(part)] ?? (typeof part === 'string' ? part : undefined);
+        if (name === undefined) throw new Error('not resolvable here');
+        return name;
+      },
+    });
+  const output = (OutputName: unknown, more: Record<string, unknown> = {}) => ({
+    'Fn::GetStackOutput': { StackName: 'Producer', OutputName, ...more },
+  });
+  const imported = (name: unknown) => ({ 'Fn::ImportValue': name });
+
+  it.each<[string, unknown, boolean]>([
+    ['a moved output', output('Res'), true],
+    ['an unmoved output', output('TableName'), false],
+    ['a moved export', imported('p-res'), true],
+    ['an unmoved export', imported('p-table'), false],
+    ['its own Region spelled out', output('Res', { Region: 'us-east-1' }), true],
+    ['another Region', output('Res', { Region: 'eu-west-1' }), false],
+    ['a RoleArn, which may read another account', output('Res', { RoleArn: 'arn:role' }), false],
+    ['an output an intrinsic names', output({ Ref: 'Name' }), true],
+    ['an export an intrinsic names', imported({ 'Fn::Sub': 'p-${What}' }), true],
+    ['an output an SSM parameter names', output('{{resolve:ssm:/name}}'), true],
+    ['an export an SSM parameter names', imported('{{resolve:ssm:/export}}'), true],
+    ['an unmoved output an SSM parameter names', output('{{resolve:ssm:/other}}'), false],
+    ['a name that does not resolve', imported({ Ref: 'Missing' }), false],
+    ['a nested read', { A: [{ 'Fn::Join': ['', ['x', output('Res')]] }] }, true],
+    ['the branch taken', { 'Fn::If': ['On', output('Res'), 'x'] }, true],
+    ['the branch not taken', { 'Fn::If': ['On', 'x', output('Res')] }, false],
+  ])('%s', async (_, value, expected) => {
+    expect(await reads(value)).toBe(expected);
+  });
+
+  it('a consumer in the Region an explicit Region leaves', async () => {
+    expect(await reads(output('Res', { Region: 'us-east-1' }), 'Consumer', 'eu-west-1')).toBe(true);
+    expect(await reads(output('Res'), 'Consumer', 'eu-west-1')).toBe(false);
+  });
+
+  it('a stack does not move its own import', async () => {
+    expect(await reads(imported('p-res'), 'Producer')).toBe(false);
   });
 });

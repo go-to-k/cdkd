@@ -202,7 +202,7 @@ export async function update(
   }
 
   if (needsReplacement) {
-    await context?.beforeReplace?.();
+    await context?.beforeReplace?.('create-first');
     log.debug(
       `RoleName changed, replacing role: ${v(physicalId)} (RoleName: from ${v(physicalId)} to ${v(newRoleName)})`
     );
@@ -216,6 +216,7 @@ export async function update(
 
     let orphanReason: string | undefined;
     try {
+      context?.beforeOldDelete?.();
       const deleteResult = await this.delete(logicalId, physicalId, resourceType, undefined, {
         maskSecrets: log.mask,
         maskStackSecretNames: context?.maskStackSecretNames,

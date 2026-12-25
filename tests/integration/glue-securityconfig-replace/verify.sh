@@ -100,9 +100,29 @@ if [ "${MODE_AFTER_FAIL}" != "SSE-S3" ]; then
 fi
 echo "    live config unchanged after the failed deploy (still SSE-S3)"
 
-echo "==> Phase 3: re-deploy (mode=DISABLED) WITH --replace (must succeed)"
+echo "==> Phase 2b: --replace under --require-approval destructive, with nobody to answer (must fail)"
+APPROVAL_RC=0
+APPROVAL_OUT="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --replace \
+  --require-approval destructive </dev/null 2>&1)" || APPROVAL_RC=$?
+if [ "${APPROVAL_RC}" -eq 0 ]; then
+  echo "FAIL: the replacement ran without the approval --require-approval=destructive asks for" >&2
+  printf '%s\n' "${APPROVAL_OUT}" >&2; exit 1
+fi
+if ! grep -F 'was not replaced. Deploy again and approve the replacement' <<<"${APPROVAL_OUT}" >/dev/null; then
+  echo "FAIL: Phase 2b failed, but not because the replacement was not approved" >&2
+  printf '%s\n' "${APPROVAL_OUT}" >&2; exit 1
+fi
+MODE_P2B="$(sec_config_mode)"
+if [ "${MODE_P2B}" != "SSE-S3" ]; then
+  echo "FAIL: S3EncryptionMode is '${MODE_P2B}' after the refused deploy, expected SSE-S3" >&2; exit 1
+fi
+echo "    refused without an answer; the configuration is unchanged"
+
+echo "==> Phase 3: re-deploy (mode=DISABLED) WITH --replace, approved by an --allow-change rule"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --replace --yes
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --replace \
+  --require-approval destructive --allow-change 'destructive=AWS::Glue::SecurityConfiguration' </dev/null
 
 MODE_P3="$(sec_config_mode)"
 if [ "${MODE_P3}" != "DISABLED" ]; then

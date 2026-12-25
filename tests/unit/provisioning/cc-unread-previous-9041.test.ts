@@ -492,7 +492,8 @@ describe('who may be turned off: record x failed update x command x change by ha
   // only outcome that turns the feature off.
   const SHARED: Record<string, string[]> = {
     'both | none | deploy': ['on>off', 'on>off', 'on>off'],
-    'both | none | rollback': ['on>off', 'on>off', 'on>off'],
+    // On before that deploy too: the revert still turns it off, and says so.
+    'both | none | rollback': ['on>off', 'on>off', 'on>off warn'],
     'both | refused | deploy': ['on>off', 'on>off', 'on>off'],
     // The rollback restores the record, which declares both.
     'both | refused | rollback': ['on', 'on', 'on'],
@@ -513,7 +514,8 @@ describe('who may be turned off: record x failed update x command x change by ha
     'neither | refused | deploy': ['off', 'on', 'on'],
     // After an update, a second warning names the switch the restored template lacks.
     'neither | refused | rollback': ['off', 'on warn2', 'on warn'],
-    'write-only | accepted | rollback': ['on warn', 'on warn', 'on warn'],
+    // The failed update turned it on; the snapshot shows what to send back.
+    'write-only | accepted | rollback': ['on>off', 'on>off', 'on'],
     'neither | accepted | rollback': ['on>off warn', 'on>off warn', 'on warn'],
   };
   const OWN: Record<string, Record<string, string[]>> = {

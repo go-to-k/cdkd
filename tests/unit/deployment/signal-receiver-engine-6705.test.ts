@@ -206,6 +206,7 @@ describe('DeployEngine and the CloudFormation signal receiver (go-to-k/cdkd#6705
       {
         updateForStack: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

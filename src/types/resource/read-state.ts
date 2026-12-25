@@ -39,4 +39,8 @@ export interface ReadCurrentStateContext {
   previousBaseline?: Readonly<Record<string, unknown>>;
   /** What the write started from, on the read after an in-place update or its revert. */
   previousProperties?: Readonly<Record<string, unknown>>;
+  /** The read adds each top-level key a failed call kept it from reading (`noteUnreadKeys`). */
+  unreadKeys?: Set<string>;
+  /** What the capture of `driftBaseline` could not read: the baseline says nothing about it. */
+  unreadAtCapture?: readonly string[];
 }

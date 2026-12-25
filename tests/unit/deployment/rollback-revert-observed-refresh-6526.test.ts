@@ -287,17 +287,27 @@ describe.each(['completed', 'failed'] as const)(
     it.each([
       ['no baseline at all', res(V1)],
       ['a refused import baseline', res(V1, V1_OBSERVED, { observedBaselineRefused: true })],
+    ])('reads nothing and keeps the record as it was for %s', async (_label, previous) => {
+      const readCurrentState = vi.fn().mockResolvedValue(RESTORED_LIVE);
+      const update = vi.fn().mockResolvedValue({ physicalId: 'bkt-6526' });
+      const record = await restore(arm, previous, { update, readCurrentState });
+      expect(readCurrentState).not.toHaveBeenCalled();
+      expect(record?.observedProperties).toEqual(previous.observedProperties);
+    });
+
+    // The read holds text the record does not, which could be the NoEcho value.
+    it.each([
       ['a NoEcho-marked record', res(V1, V1_OBSERVED, { noEchoLeaves: [['BucketName']] })],
       [
         'a record declaring NoEcho attributes',
         res(V1, V1_OBSERVED, { noEchoAttributeNames: ['Arn'] } as Partial<ResourceState>),
       ],
       ['a fail-closed masked baseline', res(V1, { ...V1_OBSERVED, BucketName: '***' })],
-    ])('reads nothing and keeps the record as it was for %s', async (_label, previous) => {
+    ])('stores nothing of the read for %s', async (_label, previous) => {
       const readCurrentState = vi.fn().mockResolvedValue(RESTORED_LIVE);
       const update = vi.fn().mockResolvedValue({ physicalId: 'bkt-6526' });
       const record = await restore(arm, previous, { update, readCurrentState });
-      expect(readCurrentState).not.toHaveBeenCalled();
+      expect(readCurrentState).toHaveBeenCalledTimes(1);
       expect(record?.observedProperties).toEqual(previous.observedProperties);
     });
   }
@@ -514,13 +524,13 @@ describe('withRefreshedObservedBaseline (go-to-k/cdkd#6526)', () => {
     // The executor substitutes only at a `noEchoLeaves` coordinate, so its
     // record is refused by that guard first.
     ['the revert substituted a NoEcho value into', res(V1, V1_OBSERVED), [{ coordinate: ['X'] }]],
-  ])('reads nothing for a restored record %s', async (_label, restored, substituted) => {
+  ])('stores nothing of the read for a restored record %s', async (_label, restored, substituted) => {
     const readCurrentState = vi.fn().mockResolvedValue(RESTORED_LIVE);
     const out = await withRefreshedObservedBaseline(restored, {
       ...args(restored, readCurrentState),
       noEcho: { substituted },
     });
-    expect(readCurrentState).not.toHaveBeenCalled();
-    expect(out).toBe(restored);
+    expect(readCurrentState).toHaveBeenCalledTimes(1);
+    expect(out.observedProperties).toEqual(restored.observedProperties);
   });
 });

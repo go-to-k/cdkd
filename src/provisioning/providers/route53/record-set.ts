@@ -212,7 +212,7 @@ export async function updateRecordSet(
     identityChanged &&
     normalizeRecordName(String(previousProperties['Name'])) !== normalizeRecordName(recordName)
   ) {
-    await context?.beforeReplace?.();
+    await context?.beforeReplace?.('delete-first');
   }
 
   try {

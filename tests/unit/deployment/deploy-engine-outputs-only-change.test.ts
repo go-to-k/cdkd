@@ -120,6 +120,7 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     updateForStack: ReturnType<typeof vi.fn>;
     prefetch: ReturnType<typeof vi.fn>;
     lookup: ReturnType<typeof vi.fn>;
+    loadCount: 1,
     patchEntry: ReturnType<typeof vi.fn>;
   };
 
@@ -175,6 +176,7 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       updateForStack: vi.fn().mockResolvedValue(undefined),
       prefetch: vi.fn().mockResolvedValue(undefined),
       lookup: vi.fn().mockResolvedValue(null),
+      loadCount: 1,
       patchEntry: vi.fn().mockResolvedValue(undefined),
     };
   });
@@ -219,6 +221,18 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
       mockExportIndexStore as never
     );
   }
+
+  it('publishes the exports again after a destroy that failed part-way emptied the record (#9202)', async () => {
+    mockStateBackend.getState.mockResolvedValue({ state: makeState({}, []), etag: 'etag-old' });
+    await makeEngine().deploy(stackName, {
+      Resources: { BucketA: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'bucket-a' } } },
+      Outputs: { Name: { Value: 'live', Export: { Name: 'producer:Name' } } },
+    });
+    expect(mockExportIndexStore.updateForStack).toHaveBeenCalledTimes(1);
+    const [stack, region, outputs] = mockExportIndexStore.updateForStack.mock.calls[0]!;
+    expect([stack, region]).toEqual([stackName, 'us-east-1']);
+    expect(outputs).toEqual({ 'producer:Name': 'live' });
+  });
 
   it('hands the index the credentials the outputs pass imported, so a re-export is marked (#7831)', async () => {
     mockStateBackend.getState.mockResolvedValue({ state: makeState({}), etag: 'etag-old' });

@@ -15,6 +15,7 @@ import {
   quotedIfPlain,
   parseBootstrapMarker,
   type BootstrapMarker,
+  type BootstrapMarkerRead,
 } from './asset-storage/marker.js';
 import { verifyAssetStorageExists } from './asset-storage/verify.js';
 import { ensureAssetStorage } from './asset-storage/ensure.js';
@@ -42,6 +43,12 @@ export {
 } from './asset-storage/ensure.js';
 export type { EnsureAssetStorageOptions } from './asset-storage/ensure.js';
 
+export interface AssetStorageRead {
+  marker: Promise<BootstrapMarkerRead>;
+  /** Settles once the storage the marker names was checked; nothing to check without a marker. */
+  verified: Promise<void>;
+}
+
 export class AssetModeResolver {
   private logger = getLogger().child('AssetMode');
   private cache = new Map<string, Promise<AssetMode>>();
@@ -52,6 +59,7 @@ export class AssetModeResolver {
   private useCdkBootstrapAssets: boolean;
   private suppressLegacyNotice: boolean;
   private autoCreate: { confirm: (region: string) => Promise<boolean> } | undefined;
+  private storageReads: ReadonlyMap<string, AssetStorageRead> | undefined;
 
   constructor(
     stateBackend: S3StateBackend,
@@ -65,6 +73,8 @@ export class AssetModeResolver {
        * `deploy` passes this, not under `--dry-run` or `--skip-assets`.
        */
       autoCreate?: { confirm: (region: string) => Promise<boolean> };
+      /** Reads this run already started, by the region as `resolve` receives it. */
+      storageReads?: ReadonlyMap<string, AssetStorageRead>;
     } = {}
   ) {
     this.stateBackend = stateBackend;
@@ -73,6 +83,7 @@ export class AssetModeResolver {
     this.useCdkBootstrapAssets = opts.useCdkBootstrapAssets ?? false;
     this.suppressLegacyNotice = opts.suppressLegacyNotice ?? false;
     this.autoCreate = opts.autoCreate;
+    this.storageReads = opts.storageReads;
   }
 
   resolved(rawRegion: string): Promise<AssetMode> | undefined {
@@ -106,7 +117,9 @@ export class AssetModeResolver {
     rawRegion: string,
     onMarker?: (marker: BootstrapMarker) => void
   ): Promise<AssetMode> {
-    const { body, resolvedKey } = await readBootstrapMarkerBody(this.stateBackend, rawRegion);
+    const ahead = this.storageReads?.get(rawRegion);
+    const { body, resolvedKey } = await (ahead?.marker ??
+      readBootstrapMarkerBody(this.stateBackend, rawRegion));
 
     if (body === null) {
       if (this.autoCreate) {
@@ -131,9 +144,10 @@ export class AssetModeResolver {
 
     const marker = parseBootstrapMarker(body, resolvedKey);
     onMarker?.(marker);
-    await verifyAssetStorageExists(marker, this.accountId, region, {
-      ...(this.profile && { profile: this.profile }),
-    });
+    await (ahead?.verified ??
+      verifyAssetStorageExists(marker, this.accountId, region, {
+        ...(this.profile && { profile: this.profile }),
+      }));
     this.logger.debug(
       `cdkd asset storage active for region '${region}': ` +
         `${marker.assetBucket} / ${marker.containerRepo}`

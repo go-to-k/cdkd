@@ -21,6 +21,7 @@ import {
   type LockRecoveryContext,
 } from '../../../state/lock-contention-message.js';
 import { refuseMalformedState } from '../../../state/malformed-resources-bag.js';
+import { refuseDestroyUnsettledForRefactor } from '../../../state/destroy-unsettled.js';
 import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import { parseMappingFile, type MappingEnvironment } from '../../../analyzer/refactor-pairing.js';
 import {
@@ -305,6 +306,7 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
         continue;
       }
       refuseMalformedState(stateData.state, stackInfo.stackName, stackRegion, recovery);
+      refuseDestroyUnsettledForRefactor(stateData.state, stackInfo.stackName);
       if ((await stateBackend.loadRollbackJournal(stackInfo.stackName, stackRegion)) !== null) {
         throw rollbackJournalRefusal(stackInfo.stackName, stackRegion);
       }
@@ -391,6 +393,14 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
       }
     }
 
+    for (const plan of plans) {
+      refuseDestroyUnsettledForRefactor(plan.state, plan.stackName, [
+        ...plan.renames.map((r) => r.from),
+        ...movePlan.moves
+          .filter((m) => m.fromStack === plan.stackName && m.fromRegion === plan.region)
+          .map((m) => m.from),
+      ]);
+    }
     for (const plan of plans) for (const line of renderRefactorPlan(plan)) logger.info(line);
     for (const line of renderMovePlan(movePlan)) logger.info(line);
 
