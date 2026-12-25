@@ -76,7 +76,7 @@ import { deployStackRegion } from '../cross-prefix-gate.js';
 import { printNoEchoMacKeyNotices } from './noecho-mac-key-notice.js';
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
 import type { DeployCommandOptions } from './types.js';
-import { resolveStackTagsOverride } from '../../options/stack-tags.js';
+import { refuseInvalidStackTags, resolveStackTagsOverride } from '../../options/stack-tags.js';
 import { prepareStateInfra, fetchCallerIdentity } from './prep.js';
 import { addStacksToWorkGraph, dryRunPredictsAutoCreatedStorage } from './work-graph.js';
 import { deployStackInScope, type DeployStackContext } from './stack-deploy.js';
@@ -327,6 +327,7 @@ export async function deployCommand(
     refuseFailedLookups([], allStacks, result.failedLookups);
 
     refuseMalformedNestedTemplateTrees(targetStacks);
+    refuseInvalidStackTags(targetStacks, stackTagsOverride);
 
     if (roleArnReferences.length > 0) {
       const stackByName = new Map(allStacks.map((s) => [s.stackName, s]));

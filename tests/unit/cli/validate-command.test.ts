@@ -309,6 +309,15 @@ describe('cdkd validate', () => {
     expect(states.getState).not.toHaveBeenCalled();
   });
 
+  it('reports a stack tag CloudFormation refuses, as the deploy refuses it (#9296)', async () => {
+    app(stack('A', {}, { tags: { 'aws:bad': '1' } }), stack('B', {}, { tags: { ok: '1' } }));
+    const { code, said } = await run();
+    expect(code).toBe(1);
+    expect(said).toContain('✗ A: Stack');
+    expect(said).toContain('starts with "aws:"');
+    expect(said).not.toContain('✗ B:');
+  });
+
   it('reports a failed context lookup as an error', async () => {
     app(stack('A', { Q: QUEUE }));
     synth.synthesize.mockResolvedValue({

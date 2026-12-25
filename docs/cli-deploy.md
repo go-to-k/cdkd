@@ -70,6 +70,7 @@ new MyStack(app, 'MyStack', { tags: { team: 'platform', costCenter: 'cc-1234' } 
 | Custom resources | No stack tags. |
 | A nested stack | Its resources get the parent's stack tags plus the nested stack resource's own `Tags`, which win on a shared key. A tag value built from a secret reaches the nested stack as its `{{resolve:...}}` reference. A tag whose value holds a secret cdkd cannot pass down that way, such as a `NoEcho` parameter's value, is not applied, and cdkd warns: it does not write a secret to state. |
 | Only the stack tags changed | The resources are updated in place: a changed or added tag is applied, and a tag removed from the stack is removed from each resource that did not declare it. A nested stack is updated for its resources too. |
+| More than 50 tags, a key starting with `aws:` in any case, a key over 128 or a value over 256 characters, or an empty key or value | The deploy stops before any change, naming the stack and the tag, as CloudFormation refuses such stack tags. |
 
 `--tags KEY=VALUE` (`-t`, repeatable) replaces the tags of every selected
 stack for this deploy, as `cdk deploy --tags` does. The AWS CDK CLI marks it
