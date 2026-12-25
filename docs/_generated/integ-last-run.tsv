@@ -73,7 +73,7 @@ cc-ec2-dedicated-host-destroy	2026-12-20T09:57:31Z	PASS	220	verify.sh	rc ok, orp
 cc-ec2-volume-iops	2026-12-15T20:57:55Z	PASS	167	verify.sh	rc 0 on 0c65224e; gp2 restored at 100 IOPS without Throughput, drift clean, all 7 volumes gone
 cc-elbv2-attributes	2026-12-23T09:34:32Z	PASS	746	verify.sh	rc ok, orph clean
 cc-exclusive-filled-member	2026-12-24T22:52:30Z	PASS	191	verify.sh	PR 9192: rc ok, orph clean
-cc-failed-update-revert	2026-12-25T20:46:29Z	PASS	325	verify.sh	PR 9330 at 14d8389388: rc ok, orph clean
+cc-failed-update-revert	2026-12-25T21:24:32Z	PASS	366	verify.sh	PR 9330 at 80f63b5212: rc ok, orph clean
 cc-final-snapshot-handlers	2026-12-20T13:52:32Z	PASS	1353	verify.sh	rc ok, orph clean, 0 surviving state versions
 cc-flink-emr-settle	2026-12-25T10:27:45Z	PASS	266	verify.sh	us-east-1, PR #9306 at 0bc816815e; rc ok, orph clean
 cc-getatt-readback	2026-12-25T18:10:14Z	PASS	190	verify.sh	rc ok, orph clean; #9334 access point rename replaces on a plain deploy
@@ -265,7 +265,7 @@ dynamodb-ondemand	2026-12-22T09:43:51Z	PASS	801	verify.sh	us-east-1, PR #8839 f1
 dynamodb-sse	2026-12-15T14:23:30Z	PASS	61	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 dynamodb-stream-filter	2026-12-15T14:24:53Z	PASS	135	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 dynamodb-streams	2026-12-17T06:07:00Z	PASS	347	verify.sh	us-east-1; WarmThroughput 6/6 on the provisioned 5/5 table (was 12000/4000); ESM backfills, stream enable on update, stream ResourcePolicy/Tags and consumer re-follow passed; destroys 10 and 5 deleted/0 errors, 0 orphans
-dynamodb-table-policy-baseline	2026-12-25T21:01:18Z	PASS	1108	verify.sh	PR 9330 at 6be9fb7e7b: rc ok, orph clean
+dynamodb-table-policy-baseline	2026-12-25T21:34:03Z	PASS	997	verify.sh	PR 9330 at 80f63b5212: rc ok, orph clean
 dynamodb-tableclass-switch	2026-12-23T19:00:55Z	PASS	571	verify.sh	PR #9053; rc ok, orph clean
 dynamodb-ttl-attr-change	2026-12-15T14:21:15Z	PASS	1964	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 ec2-association-replace	2026-12-22T20:41:35Z	PASS	310	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
@@ -291,7 +291,7 @@ ecs-cluster-capacity-settings	2026-12-08T13:12:46Z	PASS	250	verify.sh	PR #7866 s
 ecs-fargate	2026-12-24T12:53:50Z	PASS	592	verify.sh	rc ok, orph clean; PR 9125 at 18ac9d10cb
 ecs-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	100	verify.sh	#9025; rc 0, orph clean
 ecs-schedule-targets	2026-11-29T12:59:18Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
-ecs-service-circuit-breaker-rollback	2026-12-25T21:08:15Z	PASS	417	verify.sh	PR 9330 at 6be9fb7e7b: rc ok, orph clean
+ecs-service-circuit-breaker-rollback	2026-12-25T21:41:32Z	PASS	436	verify.sh	PR 9330 at 80f63b5212: rc ok, orph clean
 ecs-service-crash-loop	2026-12-25T15:10:47Z	PASS	1005	verify.sh	PR 9330 at 5044b206cd: rc ok, orph clean
 ecs-service-default-desired-count	2026-12-17T17:55:21Z	PASS	746	verify.sh	rc ok, orph clean, #8567 rerun after primary-deployment fix
 ecs-service-gateway-connectors	2026-12-17T18:18:00Z	PASS	927	verify.sh	rc ok, orph clean; rerun after refusal-message change
