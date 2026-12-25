@@ -14,6 +14,7 @@ import {
   type ResourceState,
 } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { changesMoreThanNoEcho, secureHeldKeys } from './held-noecho-references.js';
 import {
   declaresParameter,
@@ -314,15 +315,16 @@ function verdictFor(
 ): Verdict {
   const recorded = recordedProvenanceOf(record, token);
   if (recorded?.throughParameter === true) return 'value';
+  const wasRead = recorded?.region !== undefined || recorded?.versions !== undefined;
   if (input.isInheritedSecret(token)) {
-    if (recorded?.region !== undefined) return 'value';
+    if (wasRead) return 'value';
     // An earlier parent handed such text down unresolved, so the child could record no Region.
     if (input.inheritedProvenance?.get(token)?.throughParameter !== true) return 'value';
     return read.direct || recorded !== undefined ? 'text' : 'unknown';
   }
   // One entry stands for every read of the token: where the resource also reads it in a way that
-  // was resolved, the Region proves nothing about a direct read.
-  if (recorded?.region !== undefined) {
+  // was resolved, the entry proves nothing about a direct read.
+  if (wasRead) {
     return read.direct && read.resolvedElsewhere ? 'text' : 'value';
   }
   if (read.direct) return 'text';
@@ -462,7 +464,7 @@ async function healProperty(
       return resent(record, key);
     }
     input.warn(
-      safeMsg`${logicalId}.${key}: AWS may hold the text of a {{resolve:...}} reference instead of its value, if an earlier cdkd deployed it from a parameter or a mapping. cdkd leaves the property as it is. Run 'cdkd drift' to see what AWS holds; if it reports this property, ${fixed ? 'replace the resource by renaming its construct in the CDK app' : "'cdkd drift --revert' sends the value"}.`
+      safeMsg`${logicalId}.${key}: AWS may hold the text of a {{resolve:...}} reference instead of its value, if an earlier cdkd deployed it from a parameter or a mapping. cdkd leaves the property as it is. Run ${proseQuoted(cdkdRemedy('cdkd drift'))} to see what AWS holds; if it reports this property, ${fixed ? 'replace the resource by renaming its construct in the CDK app' : `${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} sends the value`}.`
     );
     return { ...unchanged, reported: tokens };
   }

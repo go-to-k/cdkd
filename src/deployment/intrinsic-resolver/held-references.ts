@@ -78,9 +78,11 @@ export async function resolveNoEchoText(
   secrets: RecordedSecretValues = new Map()
 ): Promise<unknown> {
   if (Array.isArray(text)) {
-    return await Promise.all(
-      text.map((item) => resolveNoEchoText(resolver, name, item, context, secrets))
-    );
+    const items: unknown[] = [];
+    for (const item of text) {
+      items.push(await resolveNoEchoText(resolver, name, item, context, secrets));
+    }
+    return items;
   }
   if (typeof text !== 'string' || !text.includes('{{resolve:')) return text;
   try {

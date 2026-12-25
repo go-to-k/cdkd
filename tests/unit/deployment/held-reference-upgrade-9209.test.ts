@@ -111,6 +111,11 @@ const EVIDENCE: Record<
   'sent as text, beside another reference': { entry: {}, version: 19, sentText: true },
   'sent as text by a first deploy': { version: 19, sentText: true },
   'resolved': { entry: { region: 'us-east-1' }, version: 19, sentText: false },
+  'resolved at two versions, in no recorded Region': {
+    entry: { versions: ['1', '2'] },
+    version: 19,
+    sentText: false,
+  },
   'resolved, before the provenance schema': { version: 11, sentText: false },
   'imported': { version: 19, sentText: false, observed: '***' },
   'written by this cdkd': {
@@ -150,6 +155,12 @@ const templateOf = (keys: string[], node: unknown, token: string, holds: boolean
   },
 });
 
+/** A secret's version is a UUID, a parameter's a number: another spelling reads as no entry. */
+const entryFor = (token: string, entry: ReferenceProvenance): ReferenceProvenance =>
+  entry.versions === undefined || !token.includes(':secretsmanager:')
+    ? entry
+    : { ...entry, versions: entry.versions.map((v) => `${v.repeat(8)}-2222-3333-4444-555555555555`) };
+
 const recordOf = (
   keys: string[],
   held: string,
@@ -170,7 +181,7 @@ const recordOf = (
       },
       attributes: {},
       dependencies: [],
-      ...(evidence.entry && { referenceProvenance: { [token]: evidence.entry } }),
+      ...(evidence.entry && { referenceProvenance: { [token]: entryFor(token, evidence.entry) } }),
     },
   } as unknown as StackState['resources'];
 };
@@ -184,7 +195,7 @@ function expectedOf(writer: string, now: string, kind: Kind): Expected {
   const holds = NOW[now]!('').holds;
   if (kind === 'public') return sentText ? 'fix' : 'nothing';
   if (observed !== undefined) return 'nothing';
-  if (entry?.region !== undefined) return 'nothing';
+  if (entry?.region !== undefined || entry?.versions !== undefined) return 'nothing';
   // Without an entry, a direct read is one an earlier cdkd never resolved, whatever the version.
   if (direct) return 'fix';
   if (entry !== undefined) return holds ? 'fix' : 'doubt';
@@ -341,7 +352,7 @@ describe('a resource whose update can stop it', () => {
           properties,
           attributes: {},
           dependencies: [],
-          ...(entry && { referenceProvenance: { [SECRET]: entry } }),
+          ...(entry && { referenceProvenance: { [SECRET]: entryFor(SECRET, entry) } }),
         },
       } as unknown as StackState['resources'],
     });
