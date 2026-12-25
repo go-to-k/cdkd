@@ -25,6 +25,8 @@
      src/deployment/rollback-executor/replay-delete-marks.ts
      src/deployment/rollback-executor/revert-write-marks.ts
      src/deployment/deploy-engine/rollback/step-saves.ts
+     src/deployment/deploy-engine/rollback/perform.ts
+     src/deployment/deploy-engine/execute/rollback-step-save.ts
 
    Code map (destroy; the removal pass's twin after each "/"):
      MarkAll       write A: the save of `destroyUnsettled` (every record
@@ -80,8 +82,9 @@
                    marked arms); the in-memory record leaves.
      RevertB(r)    the revert's update sent; AWS holds the old values; the
                    in-memory record is rebuilt from them.
-     SaveB(r)      the step's save (`afterOp`): the record as rebuilt, its mark
-                   and its unsettled keys dropped in one body.
+     SaveB(r)      the step's save (`afterOp`, rollback-step-save.ts#rollbackStepSaves):
+                   the record as rebuilt, its mark and its unsettled keys
+                   dropped in one body.
      FinishB       the save after the rollback, when every step ran.
      Kill          as above; nothing more is written.
      Deploy        a record AWS reports gone is dropped and created; a record

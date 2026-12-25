@@ -16,6 +16,7 @@ import { movedOutputs } from '../../rollback-executor/revision-readers.js';
 import { RevertWriteMarks } from '../../rollback-executor/revert-write-marks.js';
 import type { CompletedOperation } from '../../rollback-executor.js';
 import { displacedKeyRecorder } from '../../retained-readoption.js';
+import { withPendingHolds } from '../../pending-key-holds.js';
 import { retryStateSaveOverOwnWrite } from '../../../state/state-save-conflict.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
@@ -70,6 +71,7 @@ export function rollbackStepSaves(
   currentState: StackState,
   newResources: Record<string, ResourceState>,
   completedOperations: readonly CompletedOperation[],
+  holds: readonly SupersededResourceRecord[],
   etag: { current: string | undefined }
 ): RollbackStepSaves {
   const keepDisplacedKeys = displacedKeyRecorder(stackName, engine.logger);
@@ -80,13 +82,17 @@ export function rollbackStepSaves(
     reverts,
     save: async (progress) => {
       if (!(await keepDisplacedKeys(currentState, progress.orphaned))) return false;
+      // The holds saved before the first step stand until the rollback's last save.
       const body = engine.withParentInfo(
-        postRollbackStateOf(engine, stackName, currentState, reverts.overlay(newResources), {
-          orphans: progress.orphaned,
-          creates: progress.rolledBackCreates,
-          superseded: progress.superseded,
-          revisionMoves: progress.revisionMoves,
-        })
+        withPendingHolds(
+          postRollbackStateOf(engine, stackName, currentState, reverts.overlay(newResources), {
+            orphans: progress.orphaned,
+            creates: progress.rolledBackCreates,
+            superseded: progress.superseded,
+            revisionMoves: progress.revisionMoves,
+          }),
+          holds
+        )
       );
       try {
         etag.current = await engine.stateBackend.saveState(stackName, engine.stackRegion, body, {

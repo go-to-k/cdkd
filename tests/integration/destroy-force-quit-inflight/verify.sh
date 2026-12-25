@@ -369,7 +369,7 @@ redeploy_after_removal() { # usage: redeploy_after_removal kill|force-quit
     echo "FAIL: removal-$1: the deploy adding the stream back left it missing from AWS" >&2
     exit 1
   fi
-  n="$(grep -cF 'was deleted by an earlier cdkd deploy; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
+  n="$(grep -cF 'was deleted by an earlier cdkd deploy or rollback; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
   if [ "${n}" -ne 1 ]; then
     echo "FAIL: removal-$1: expected 1 re-created line naming the interrupted deploy, got ${n}" >&2
     exit 1
@@ -487,7 +487,7 @@ redeploy_reverted_replacement() { # usage: redeploy_reverted_replacement kill|fo
   key="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
     --query 'Table.KeySchema[?KeyType==`HASH`].AttributeName | [0]' --output text)" || return 1
   [ "${key}" = "pk" ] || { echo "FAIL: replace-$1: the table's partition key is ${key}, expected pk" >&2; exit 1; }
-  n="$(grep -cF 'was deleted by an earlier cdkd deploy; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
+  n="$(grep -cF 'was deleted by an earlier cdkd deploy or rollback; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
   if [ "${n}" -ne 1 ]; then
     echo "FAIL: replace-$1: expected 1 re-created line naming the interrupted deploy, got ${n}" >&2
     exit 1
@@ -604,7 +604,7 @@ redeploy_fixed_forward() { # usage: redeploy_fixed_forward kill
     --queue-url "$(aws sqs get-queue-url --region "${REGION}" --queue-name "${QUEUE_NAME}" --query QueueUrl --output text)" \
     --attribute-names VisibilityTimeout --query Attributes.VisibilityTimeout --output text)" || return 1
   [ "${vt}" = "60" ] || { echo "FAIL: rollback-$1: the queue's VisibilityTimeout is ${vt} after the fix-forward deploy, expected 60" >&2; exit 1; }
-  n="$(grep -cF 'was deleted by an earlier cdkd deploy; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
+  n="$(grep -cF 'was deleted by an earlier cdkd deploy or rollback; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
   if [ "${n}" -ne 1 ]; then
     echo "FAIL: rollback-$1: expected 1 re-created line naming the interrupted rollback, got ${n}" >&2
     exit 1

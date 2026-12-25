@@ -44,7 +44,7 @@ for AWS to report the stream no longer `ACTIVE`, and stop the deploy
 stream's record named by a `destroyUnsettled` marker with `by: "deploy"` (the
 force-quit narrows `inFlight` to the stream alone). After the stream's delete
 settles, a deploy with the stream back must print exactly one
-`was deleted by an earlier cdkd deploy; re-creating it.` line, the stream
+`was deleted by an earlier cdkd deploy or rollback; re-creating it.` line, the stream
 must exist, and `state.json` must carry no marker. The marker verdict is
 checked after the re-add, so a pre-fix run fails on its symptom: the deploy
 reports no changes and the stream stays missing.
@@ -63,7 +63,7 @@ for AWS to report the table no longer `ACTIVE`, and stops the deploy (`kill
 fails the arm (the stop missed the window). `state.json` must keep the table's
 record named by a `destroyUnsettled` marker with `by: "deploy"`. After the
 delete settles, a deploy with the key change reverted must print exactly one
-`was deleted by an earlier cdkd deploy; re-creating it.` line, the table must
+`was deleted by an earlier cdkd deploy or rollback; re-creating it.` line, the table must
 exist keyed `pk`, and `state.json` must carry no marker. The marker verdict is
 checked last, so a pre-fix run fails on its symptom: the deploy reports no
 changes and the table stays missing. `CDKD_INTEG_REPLACE_STOP_MODES` (`kill`,
@@ -84,7 +84,7 @@ stream no longer `ACTIVE`, then stops the deploy with `kill -KILL` (exit
 marker with `by: "deploy"`, and the queue's record must already be reverted.
 After the delete settles, a fix-forward deploy (`CDKD_TEST_ROLLBACK_FIXED=true`
 makes `RbBad` valid) must print exactly one
-`was deleted by an earlier cdkd deploy; re-creating it.` line, `RbStream` must
+`was deleted by an earlier cdkd deploy or rollback; re-creating it.` line, `RbStream` must
 be `ACTIVE`, the queue's `VisibilityTimeout` must read 60 in AWS, and
 `state.json` must carry no marker. The marker verdict is checked after that,
 so a pre-fix run fails on its symptom: the deploy reports `RbStream` and the

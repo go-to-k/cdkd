@@ -284,6 +284,7 @@ gates:
       - "src/deployment/rollback-executor/replay-delete-marks.ts"
       - "src/deployment/rollback-executor/revert-write-marks.ts"
       - "src/deployment/deploy-engine/rollback/step-saves.ts"
+      - "src/deployment/deploy-engine/execute/rollback-step-save.ts"
       - "src/cli/commands/rollback/replay.ts"
       - "src/cli/commands/rollback/ledger-hold.ts"
       - "src/cli/commands/rollback/superseded-segments.ts"

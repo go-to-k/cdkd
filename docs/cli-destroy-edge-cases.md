@@ -74,7 +74,7 @@ above and names the earlier deploy in its messages:
 
 | The resource | The deploy |
 | --- | --- |
-| Added back to the template, and gone from AWS | Re-creates it, printing `<id> (<type>) was deleted by an earlier cdkd deploy; re-creating it.` |
+| Added back to the template, and gone from AWS | Re-creates it, printing `<id> (<type>) was deleted by an earlier cdkd deploy or rollback; re-creating it.` |
 | Still left out of the template | Plans its delete again. |
 
 A replacement can delete the old resource while its record still names it:
@@ -92,8 +92,24 @@ write, shared by such deletes that start together. A deploy killed before the
 new record is saved, or a failed one whose old resource is gone, leaves the
 next deploy checking it as above, the change reverted or not. It re-creates
 the resource when AWS reports the old one gone, with the same
-`was deleted by an earlier cdkd deploy; re-creating it.` line, and refuses as
+`was deleted by an earlier cdkd deploy or rollback; re-creating it.` line, and refuses as
 in the table when AWS cannot be read.
+
+A rollback saves the state after each step: the automatic one after a failed
+deploy, `cdkd rollback`, and the revert of a nested stack. Before it deletes a
+resource that a record still names, it records that resource the same way: a
+created resource, a replacement's new copy, or a revert whose update replaces
+the resource. A rollback killed or force-quit partway leaves the steps it took
+recorded:
+
+| The step | The next deploy |
+| --- | --- |
+| A delete the kill interrupted | Checks the resource as above and re-creates it when AWS reports it gone. |
+| A revert of an in-place update | Its record names the keys the revert sends until the step's save, so the deploy sends them again. |
+| A finished step | Reads its record as the rollback left it, so a deleted resource is created and a reverted one is updated to the template. |
+
+A rollback that reverts an update in place writes the state once more, before
+its first step.
 
 ### Edge cases
 

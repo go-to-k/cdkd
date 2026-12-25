@@ -240,6 +240,7 @@ export async function rollbackFailedDeploy(
       currentState,
       newResources,
       completedOperations,
+      holds,
       etag
     );
     const rollbackResult = await performRollback(
