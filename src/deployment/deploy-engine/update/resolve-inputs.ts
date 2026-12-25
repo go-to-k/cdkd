@@ -36,6 +36,8 @@ import {
   publicReferencesMoved,
   publicReferencesOf,
   spelledReferencesVerdict,
+  passedTextVerdict,
+  passedVersionsOf,
   valueTextVerdict,
   recordPassedParameterClasses,
   staleNoEchoNonProofs,
@@ -45,6 +47,7 @@ import {
   maskedInputSources,
   printNestedStackReadsOnly,
 } from '../resolver-context.js';
+import type { SecretMove } from '../sent-verdicts.js';
 import { noEchoAttributeOverridesFor, noEchoPositionSources } from '../noecho.js';
 import {
   noEchoMacCover,
@@ -392,6 +395,22 @@ export async function resolveUpdateInputs(
     /** Whether the value is written from the same references and public text as the one sent. */
     sameText: async (key: string): Promise<boolean> =>
       (await valueTextVerdict(currentResource, key, fingerprints)) === 'same',
+    /** What the secrets of a value did, where it is written another way than the one sent. */
+    rotationOf: async (
+      key: string,
+      ownText: boolean,
+      ownVersions: () => SecretMove
+    ): Promise<SecretMove | undefined> => {
+      const text = await valueTextVerdict(currentResource, key, fingerprints);
+      if (text === 'same' && !ownText) {
+        const passed = await passedTextVerdict(currentResource, key, fingerprints);
+        return passed === 'moved' ? undefined : passed === 'kept' ? 'same' : 'unknown';
+      }
+      if (!ownText && text !== 'moved' && text !== 'moved-unproven') return undefined;
+      const own = ownVersions();
+      const above = await passedVersionsOf(key, fingerprints);
+      return above === 'moved' ? above : above === 'kept' && own === 'unknown' ? 'same' : own;
+    },
     /** Whether everything a masked value is written from is known, and none of it moved. */
     inputsUnmoved: async (key: string): Promise<boolean> => {
       if (movedMasked.has(key) || fingerprints === undefined) return false;

@@ -2174,8 +2174,10 @@ resource in `producers` removes it too; without `producers` only a send does.
 `StackState.outputGenerations` belongs to a nested stack's own state: per output
 that reads a secret, a random mark, optionally followed by a hash of the output's
 template text. The save that records a resource the output reads, whose secret
-may have moved, replaces the mark (prefixed `unproven:` where the move is not
-proven). The nested stack's row in the parent keeps the marks it last took in
+may have moved, replaces the mark. A mark starts with `unproven:` where the move
+is not proven, and with `rewritten:` or `rewritten-unproven:` where only the way
+the value is written changed (its secrets stayed, or are not proven to have); the
+latter two end in the id of the mark before the run. The nested stack's row in the parent keeps the marks it last took in
 `nestedOutputGenerations`. Where the two differ, the parent's readers of that
 output are treated like an entry in `secretResends`. This is what tells a parent
 that a run of the nested stack moved a secret the parent never took, also when
@@ -2183,7 +2185,7 @@ the process was killed in between. An unchanged nested stack keeps its marks, so
 it does not run and nothing is saved.
 
 None of the three holds a value or a hash of one. They are written only for a
-stack that has a property, or a nested output, held as `***`; any other state is
+stack that holds a secret, as `***` or as a reference; any other state is
 byte-identical. They are not part of `noEchoValueMacs`, so they do not make a
 state `version: 17`: a state written without the KMS key stays `version: 16`. No
 bump, because an older cdkd that ignores them reports such a reader as unchanged,

@@ -3,11 +3,17 @@ import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../types/state.js';
 import { onlyRechecks } from '../../analyzer/diff-calculator/in-place-promotion.js';
 import { eachAttributeRead } from '../nested-output-reads.js';
-import { withSecretResends } from '../secret-resends.js';
+import { secretResendOf, withSecretResends } from '../secret-resends.js';
+import {
+  holdsSameReferenceText,
+  inputFingerprinter,
+  valueTextVerdict,
+  type MaskedInputSources,
+} from '../masked-property-fingerprints.js';
 import { takenFnIfArms } from '../recreate-target-readers.js';
 import type { SecretResend } from '../../types/state/resource-state.js';
 import { noteMovedOutputs } from './output-generations.js';
-import { secretMoveOf, worstMove, type SecretMove } from './sent-verdicts.js';
+import { secretMoveOf, secretRotationOf, worstMove, type SecretMove } from './sent-verdicts.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
@@ -59,16 +65,88 @@ export function noteOwedReaders(
       conditions,
       (attribute) =>
         isCreateOnlyCredentialAttribute(change.resourceType, attribute ?? '') ? 'same' : 'unknown',
-      true
+      () => 'unknown',
+      () => false
     );
     return;
   }
   const sentMoveOf: MoveOf = (attribute) => secretMoveOf(engine, logicalId, attribute) ?? 'same';
   const moveOf: MoveOf = (attribute) =>
     worstMove([anew ? 'unknown' : 'same', sentMoveOf(attribute)]);
-  noteMovedOutputs(engine, logicalId, template, conditions, moveOf);
+  const holdsSecret = mayHoldSecret(run, logicalId, resources[logicalId]);
+  noteMovedOutputs(
+    engine,
+    logicalId,
+    template,
+    conditions,
+    moveOf,
+    (attribute) =>
+      worstMove([
+        anew ? 'unknown' : 'same',
+        secretRotationOf(engine, logicalId, attribute) ?? 'same',
+      ]),
+    (attribute) =>
+      holdsSecret || isCreateOnlyCredentialAttribute(change.resourceType, attribute ?? '')
+  );
   const owed = maskedReadersOf(logicalId, resources, template, conditions, moveOf, sentMoveOf);
   if (owed.size > 0) run.owedReaders.set(logicalId, owed);
+}
+
+function mayHoldSecret(
+  run: DeployEngine['secretsRun'],
+  logicalId: string,
+  record: ResourceState | undefined
+): boolean {
+  if (record === undefined) return true;
+  return (
+    (run.perResourceSecrets.get(logicalId)?.size ?? 0) > 0 ||
+    (run.sentVerdicts.get(logicalId)?.keys.size ?? 0) > 0 ||
+    (record.noEchoAttributeNames?.length ?? 0) > 0 ||
+    (record.noEchoLeaves?.length ?? 0) > 0 ||
+    [record.properties, record.attributes].some(
+      (bag) => holdsMaskLeaf(bag) || valueMentionsDynamicReference(bag)
+    )
+  );
+}
+
+/**
+ * A reader still built from the same text needs nothing where only the way its producer is written
+ * changed. Call after `noteOwedReaders`, whose marks a save in between must hold.
+ */
+export async function dropReadersOfARewrite(
+  engine: Pick<DeployEngine, 'secretsRun'>,
+  logicalId: string,
+  resources: Readonly<Record<string, ResourceState>>,
+  template: CloudFormationTemplate,
+  conditions: Record<string, boolean> | undefined,
+  sourcesOf: () => MaskedInputSources | undefined
+): Promise<void> {
+  const { owedReaders, sentVerdicts, missedOutputMoves } = engine.secretsRun;
+  const owed = owedReaders.get(logicalId);
+  const rewritten = sentVerdicts.get(logicalId)?.rewritten;
+  if (owed === undefined || !rewritten?.size || missedOutputMoves.has(logicalId)) return;
+  const sources = sourcesOf();
+  for (const [reader, keys] of owed) {
+    const desired = template.Resources[reader]?.Properties ?? {};
+    const fingerprints = sources && inputFingerprinter(desired, sources);
+    for (const key of [...keys.keys()]) {
+      if (secretResendOf(resources[reader] ?? {}, key) !== undefined) continue;
+      const moves: SecretMove[] = [];
+      eachAttributeRead(takenFnIfArms(desired[key], conditions ?? {}), (target, attribute) => {
+        if (target === logicalId) moves.push(rewritten.get(attribute ?? '') ?? 'moved');
+      });
+      const move = worstMove(moves);
+      if (move === 'moved') continue;
+      const sameText =
+        (await valueTextVerdict(resources[reader], key, fingerprints)) === 'same' ||
+        (await holdsSameReferenceText(resources[reader]?.properties?.[key], key, fingerprints));
+      if (!sameText) continue;
+      if (move === 'same') keys.delete(key);
+      else keys.set(key, move);
+    }
+    if (keys.size === 0) owed.delete(reader);
+  }
+  if (owed.size === 0) owedReaders.delete(logicalId);
 }
 
 type MoveOf = (attribute: string | undefined) => SecretMove;

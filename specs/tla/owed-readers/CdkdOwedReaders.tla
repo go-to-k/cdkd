@@ -7,7 +7,10 @@
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/deploy-engine/owed-readers.ts
-     src/deployment/passed-secret-marks.ts
+     src/deployment/deploy-engine/noecho-macs.ts
+     src/deployment/deploy-engine/sent-verdicts.ts
+     src/deployment/deploy-engine/update/provision-update.ts
+     src/deployment/secret-resends.ts
      src/deployment/rollback-executor/restored-producers.ts
      src/deployment/deploy-engine/execute/provision-node.ts
 
@@ -19,7 +22,8 @@
                       AWS holds another value, then the readers that must
                       follow. `stop` is where the run ends:
                         "C"      AWS applied C, which reported a failure: its
-                                 record is marked (`cm`).
+                                 record is marked (`cm`),
+                                 noecho-macs.ts#dropFailedUpdateMacs.
                         "Ckill"  cdkd was killed before the save.
                         "R" "Z"  the reader's update was refused.
                         "Rlost"  AWS applied R, and its save was lost.
@@ -29,23 +33,29 @@
                       an earlier run left becomes one no rollback removes
                       (KeepEarlier, main). A producer that AWS already holds is
                       not sent, but its record still owes its readers
-                      (HeldMoved, main).
+                      (HeldMoved, main). Whether a reader's producer moved is
+                      sent-verdicts.ts#secretMoveOf, which
+                      update/provision-update.ts asks before it skips or sends;
+                      a send drops the reader's own mark.
      Refuse(n)        the value cannot be read again: refused, naming the reader.
      Rollback(back)   `cdkd rollback`, or the automatic one, of the failed
                       deploy. `back` is whether C got its earlier value: where
                       state holds it as `***`, only the value AWS holds now can
                       be sent. A mark whose producers were all put back is
                       removed: restored-producers.ts#restoredProducers and
-                      passed-secret-marks.ts#withoutRestoredResends (Clear,
+                      secret-resends.ts#withoutRestoredResends (Clear,
                       main), never on two equal masks (RestoreProof, main). R
                       was sent the new value and its earlier one is masked, so
                       it stays, and is marked:
                       restored-producers.ts#markUnrevertedReaders (Unreverted,
                       main).
 
-   Not modelled: a rotation behind a public edit of the producer, which marks
-   the readers the same way, and a create-only reader, which is named and not
-   replaced. *)
+   Not modelled: a rotation behind a public edit of the producer, or inside a
+   nested stack (deploy-engine/producer-moves.ts, output-generations.ts), which
+   marks the readers the same way; a create-only reader, which is replaced only
+   where the move is proven, else kept, named and marked; and
+   `rollback --revert-failed` of a reader whose own update failed, which sends
+   back what AWS holds and marks it. *)
 
 EXTENDS Naturals
 

@@ -85,7 +85,7 @@ export function crossStackSupply(
   };
 }
 
-function recordedAttribute(record: ResourceState, attribute: string): unknown {
+export function recordedAttribute(record: ResourceState, attribute: string): unknown {
   const attributes: unknown = record.attributes;
   if (!isPlainObject(attributes)) return undefined;
   for (const name of [attribute, attribute.split('.')[0]!]) {

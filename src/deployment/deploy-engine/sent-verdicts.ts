@@ -15,6 +15,11 @@ export type SecretMove = 'moved' | 'unknown' | 'same';
 export interface SentVerdict {
   /** Per property, or per output of a nested stack, that holds a secret. */
   readonly keys: ReadonlyMap<string, SecretMove>;
+  /**
+   * Of `keys`, those written another way: what their secrets did apart from that. A reader built
+   * from the same text as before holds the same value unless such a secret moved.
+   */
+  readonly rewritten: ReadonlyMap<string, SecretMove>;
   /** For an attribute that names none of `keys`; unset where the resource holds no secret. */
   readonly rest: SecretMove | undefined;
   /** Unset where AWS held every value already, so nothing was sent. */
@@ -35,10 +40,12 @@ export function noteSentVerdict(
   engine: Pick<DeployEngine, 'secretsRun'>,
   logicalId: string,
   keys: ReadonlyMap<string, SecretMove>,
-  sent: boolean
+  sent: boolean,
+  rewritten: ReadonlyMap<string, SecretMove> = new Map()
 ): void {
   engine.secretsRun.sentVerdicts.set(logicalId, {
     keys,
+    rewritten,
     rest: sent && keys.size === 0 ? undefined : worstMove(keys.values()),
     sent,
   });
@@ -54,11 +61,24 @@ export function secretMoveOf(
   return verdict?.keys.get(attribute ?? '') ?? verdict?.rest;
 }
 
+/** As `secretMoveOf`, for a reader that is built from the same text as before. */
+export function secretRotationOf(
+  engine: Pick<DeployEngine, 'secretsRun'>,
+  producer: string,
+  attribute: string | undefined
+): SecretMove | undefined {
+  return (
+    engine.secretsRun.sentVerdicts.get(producer)?.rewritten.get(attribute ?? '') ??
+    secretMoveOf(engine, producer, attribute)
+  );
+}
+
 /** The worst of what `source` reads; `undefined` where it reads nothing this run handled. */
 export function secretMoveReadBy(
   engine: VerdictEngine,
   source: unknown,
-  conditions: Record<string, boolean> | undefined
+  conditions: Record<string, boolean> | undefined,
+  moveOf: typeof secretMoveOf = secretMoveOf
 ): SecretMove | undefined {
   const moves: SecretMove[] = [];
   let unhandled = false;
@@ -66,9 +86,7 @@ export function secretMoveReadBy(
     // A handler that ran may return anything.
     const type = engine.replacementRun.plan?.get(producer)?.resourceType;
     const move =
-      type !== undefined && isCustomResourceType(type)
-        ? 'moved'
-        : secretMoveOf(engine, producer, name);
+      type !== undefined && isCustomResourceType(type) ? 'moved' : moveOf(engine, producer, name);
     if (move === undefined) unhandled = true;
     else moves.push(move);
   });
@@ -140,4 +158,26 @@ export function secretMovesOf(
       return [key, moved ? 'moved' : 'unknown'];
     })
   );
+}
+
+/** What the secrets of each moved key did apart from the text it is written from. */
+export async function rewrittenMovesOf(
+  moves: ReadonlyMap<string, SecretMove>,
+  record: ResourceState,
+  proofs: {
+    /** Unset where the text is the one of before. */
+    rotationOf: (key: string) => Promise<SecretMove | undefined>;
+    provenMoved: (key: string) => boolean;
+    readRotationOf: (key: string) => SecretMove;
+  }
+): Promise<Map<string, SecretMove>> {
+  const rewritten = new Map<string, SecretMove>();
+  for (const [key, move] of moves) {
+    if (move === 'same' || proofs.provenMoved(key)) continue;
+    const rotation = await proofs.rotationOf(key);
+    if (rotation === undefined) continue;
+    const owed = secretResendOf(record, key)?.move ?? 'same';
+    rewritten.set(key, worstMove([rotation, owed, proofs.readRotationOf(key)]));
+  }
+  return rewritten;
 }

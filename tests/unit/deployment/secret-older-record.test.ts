@@ -171,14 +171,12 @@ describe('a stamp that does not cover the producer, whose producer this deploy c
     expect(h.sent).toEqual(['update W', 'update J']);
   });
 
-  it('replaces nothing, and says how to', async () => {
+  it('replaces the resource once, as the producer takes another secret', async () => {
     const h = started();
     await older(h, 'Endpoint');
-    for (const sent of [['update W'], []]) {
-      vi.mocked(getLogger().warn).mockClear();
+    for (const sent of [['update W', 'create J', 'delete J'], []]) {
       await h.deploy(template(OTHER, 'Endpoint'));
       expect(h.sent).toEqual(sent);
-      expect(warned()).toContain('--replace-resource J');
     }
   });
 });

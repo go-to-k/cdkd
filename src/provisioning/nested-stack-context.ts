@@ -69,6 +69,8 @@ export interface NestedChildUnaddressed {
   outputGenerations?: Readonly<Record<string, string>>;
   /** Outputs that read a resource it left unsent without proof that the value is unchanged. */
   outputsInDoubt?: readonly string[];
+  /** Outputs that read no resource: only what the parent passes can move them. */
+  outputsOfParameters?: readonly string[];
 }
 
 /**

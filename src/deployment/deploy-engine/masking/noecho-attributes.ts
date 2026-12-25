@@ -17,6 +17,7 @@ import {
 import { noEchoPositionSources } from '../noecho.js';
 import { eachAttributeRead } from '../../nested-output-reads.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
+import { recordedAttribute } from '../../nested-output-supply.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
 import type { MaskingDeps, SecretsRunState } from '../masking.js';
@@ -133,26 +134,40 @@ export function suppliersOf(
     'template' | 'resources' | 'conditions'
   >
 ): string[] {
-  const suppliers: string[] = [];
-  const seen = new Set(producers);
-  for (const id of seen) {
-    const definition = Object.hasOwn(context.template.Resources ?? {}, id)
-      ? context.template.Resources[id]
+  const typeOf = (id: string): string | undefined =>
+    Object.hasOwn(context.template.Resources ?? {}, id)
+      ? context.template.Resources[id]?.Type
       : undefined;
-    let reads = false;
-    if (definition !== undefined && !isCustomResourceType(definition.Type)) {
-      eachAttributeRead(
-        takenFnIfArms(definition.Properties, context.conditions ?? {}),
-        (target) => {
-          if (!holdsMaskLeaf(context.resources[target]?.attributes)) return;
-          reads = true;
-          seen.add(target);
-        }
-      );
+  const maskedReadsOf = (id: string): string[] => {
+    const targets = new Set<string>();
+    eachAttributeRead(
+      takenFnIfArms(context.template.Resources[id]?.Properties, context.conditions ?? {}),
+      (target, attribute) => {
+        const record = Object.hasOwn(context.resources, target)
+          ? context.resources[target]
+          : undefined;
+        if (record === undefined) return;
+        const read =
+          attribute === undefined ? record.attributes : recordedAttribute(record, attribute);
+        if (holdsMaskLeaf(read)) targets.add(target);
+      }
+    );
+    return [...targets];
+  };
+  const from = (id: string, chain: readonly string[]): string[] => {
+    const type = typeOf(id);
+    if (type === undefined || chain.includes(id)) return [id];
+    const read = maskedReadsOf(id).flatMap((target) => from(target, [...chain, id]));
+    // A run of a custom resource gives the value, unless its own input is one no record gives.
+    if (isCustomResourceType(type)) {
+      const once = read.filter((target) => isCustomResourceType(typeOf(target) ?? ''));
+      return once.length > 0 ? once : [id];
     }
-    if (!reads) suppliers.push(id);
-  }
-  return suppliers;
+    // The producer inside may have to run again too, and nothing here can name it.
+    if (type === 'AWS::CloudFormation::Stack') return [id, ...read];
+    return read.length > 0 ? read : [id];
+  };
+  return [...new Set(producers.flatMap((id) => from(id, [])))];
 }
 
 /** Refuse: otherwise providers would write the literal `***` to the live resource. */
@@ -222,6 +237,8 @@ export function refuseRedactedAttributeReads(
       ? context.resources[read.logicalId]?.resourceType
       : undefined) === 'AWS::CloudFormation::Stack';
   if (reads.every(isNestedOutputRead)) {
+    const rows = new Set(reads.flatMap((read) => read.logicalId ?? []));
+    const beside = suppliersOf([...rows], context).filter((id) => !rows.has(id));
     throw new ProvisioningError(
       safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
         `the nested stack's row holds only the redaction mask for this output, and this deploy ` +
@@ -230,7 +247,10 @@ export function refuseRedactedAttributeReads(
         `SecretAccessKey): change the key's Serial property inside the nested stack, so this ` +
         `deploy creates a new key and passes it on; the old key is then deleted, so everything ` +
         `that uses it must switch to the new one. Otherwise change a property of the nested ` +
-        `stack's producer so it supplies the value again in this deploy.`,
+        `stack's producer so it supplies the value again in this deploy` +
+        (beside.length === 0
+          ? '.'
+          : safeMsg`, and in the same deploy a property of ${beside.map((id) => displayIdent(id)).join(', ')}, which the nested stack's Parameters read.`),
       resourceType,
       logicalId
     );

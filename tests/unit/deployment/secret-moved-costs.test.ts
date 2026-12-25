@@ -1,0 +1,319 @@
+/**
+ * What a deploy says, sends, reads and saves when a secret moves: a reader left behind is named, a
+ * refusal names a change that works, and a deploy that changes nothing costs nothing.
+ */
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+const VALUES: Record<string, string> = vi.hoisted(() => ({}));
+const KMS = vi.hoisted(() => ({ down: false }));
+const ROTATED = vi.hoisted(() => 'deltadelta-deltaone');
+const CALLS = vi.hoisted(() => ({ lookups: 0, kms: 0 }));
+const WARNED = vi.hoisted(() => [] as string[]);
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const fns = {
+    setLevel: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: (text: string) => void WARNED.push(text),
+    error: vi.fn(),
+    child: () => fns,
+  };
+  return { getLogger: () => fns };
+});
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    sts: { send: async () => ({ Account: '123456789012' }) },
+    secretsManager: {
+      send: async (command: { input: { SecretId: string } }) => (CALLS.lookups++, {
+        SecretString: VALUES[command.input.SecretId],
+        ARN: `arn:${command.input.SecretId}`,
+        VersionId: `00000000-0000-4000-8000-00000000000${VALUES[command.input.SecretId] === ROTATED ? 2 : 1}`,
+      }),
+    },
+  }),
+}));
+vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
+  const actual = (await importOriginal()) as object;
+  const { createHmac } = await import('node:crypto');
+  class FakeKMSClient {
+    async send(command: { input: { Message?: Uint8Array } }): Promise<unknown> {
+      CALLS.kms++;
+      if (command.input.Message === undefined) {
+        throw Object.assign(new Error('no key'), { name: 'NotFoundException' });
+      }
+      if (KMS.down) throw Object.assign(new Error('no'), { name: 'AccessDeniedException' });
+      return {
+        KeyId: 'arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555',
+        Mac: new Uint8Array(createHmac('sha256', 'k').update(command.input.Message).digest()),
+      };
+    }
+    destroy(): void {}
+  }
+  return { ...actual, KMSClient: FakeKMSClient };
+});
+
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import { CHILD, PARENT, secretSplitHarness, type Harness } from './_secret-split-harness.js';
+
+const FIRST = 'alphaalpha-alphaone';
+Object.assign(VALUES, { db: FIRST, other: 'bravobravo-bravotwo' });
+
+type Stack = readonly [parent: object, child?: object];
+const reference = (name: string): string => `{{resolve:secretsmanager:${name}}}`;
+const attr = (id: string, name: string): object => ({ 'Fn::GetAtt': [id, name] });
+const ssm = (Value: unknown, Description = 'a'): object => ({
+  Type: 'AWS::SSM::Parameter',
+  Properties: { Type: 'String', Value, Description },
+});
+const custom = (properties: object = {}): object => ({
+  Type: 'Custom::Token',
+  Properties: { ServiceToken: 'arn:f', Which: 'db', ...properties },
+});
+const nested = (url: string, In: unknown): object => ({
+  Type: 'AWS::CloudFormation::Stack',
+  Properties: { TemplateURL: `https://s3.amazonaws.com/b/${url}.json`, Parameters: { In } },
+});
+const NO_ECHO = { Parameters: { In: { Type: 'String', NoEcho: true } } };
+
+const started = ({ kms = true, readsBack = false }): Harness => {
+  VALUES['db'] = FIRST;
+  KMS.down = !kms;
+  WARNED.length = 0;
+  const h = secretSplitHarness();
+  h.readsBack = readsBack;
+  h.echo = (properties) =>
+    'Value' in properties
+      ? { ...properties, Alias: properties['Value'], Url: `https://h/${String(properties['Value'])}` }
+      : properties;
+  h.noEchoData = (properties) => ({ Secret: VALUES[String(properties['Which'])] });
+  return h;
+};
+/** The error of a deploy, `''` where it succeeds. */
+const run = async (h: Harness, [parent, child]: Stack, options: object = {}): Promise<string> => {
+  WARNED.length = 0;
+  try {
+    await h.deploy(
+      parent as CloudFormationTemplate,
+      { captureObservedState: true, ...options },
+      child as CloudFormationTemplate
+    );
+    return '';
+  } catch (error) {
+    const texts: string[] = [];
+    for (let at = error as Error | undefined; at; at = at.cause as Error | undefined) {
+      texts.push(at.message);
+    }
+    return texts.join(' <- ');
+  }
+};
+const valueOf = (h: Harness, id: string): unknown => h.live.get(id)?.['Value'];
+const expectNoSecret = (h: Harness): void =>
+  expect(JSON.stringify([...h.states.values()].map(({ resources, outputs }) => [resources, outputs]))).not.toMatch(
+    /(?:alpha|bravo|delta)[a-z]+/
+  );
+const cross = <A, B>(as: readonly A[], bs: readonly B[]): Array<A & B> =>
+  as.flatMap((a) => bs.map((b) => ({ ...a, ...b })));
+const each = <K extends string, V>(key: K, values: readonly V[]): Array<Record<K, V>> =>
+  values.map((value) => ({ [key]: value }) as Record<K, V>);
+
+/** The parent passes a secret in, the child's K holds it, an output gives it back to Y. */
+const PASSED: Record<string, (which: string) => { value: unknown; parameters?: object }> = {
+  reference: (which) => ({ value: reference(which) }),
+  noecho: (which) => ({
+    value: { Ref: 'S' },
+    parameters: { S: { Type: 'String', NoEcho: true, Default: VALUES[which]! } },
+  }),
+};
+const SHAPES: Record<string, (value: unknown) => unknown> = {
+  whole: (value) => value,
+  base64: (value) => ({ 'Fn::Base64': value }),
+};
+const OUTPUTS: Record<string, unknown> = {
+  attribute: attr('K', 'Value'),
+  chain: attr('K2', 'Value'),
+  parameter: { Ref: 'In' },
+};
+const EVENTS = ['edit', 'edit, K lost', 'edit, Y lost', 'edit, Y refused', 'move', 'move, K refused'];
+const ROWS = cross(
+  cross(each('passed', Object.keys(PASSED)), each('shape', Object.keys(SHAPES))),
+  cross(
+    cross(each('output', Object.keys(OUTPUTS)), each('kms', [true, false])),
+    cross(each('noRollback', [true, false]), each('event', EVENTS))
+  )
+);
+const through = (row: (typeof ROWS)[number], which: string, edit: string): Stack => {
+  const { value, parameters } = PASSED[row.passed]!(which);
+  return [
+    {
+      ...(parameters && { Parameters: parameters }),
+      Resources: { Child: nested(edit, value), Y: ssm(attr('Child', 'Outputs.O')) },
+    },
+    {
+      ...NO_ECHO,
+      Resources: {
+        K: ssm(SHAPES[row.shape]!({ Ref: 'In' }), edit),
+        K2: ssm(attr('K', 'Value')),
+      },
+      Outputs: { O: { Value: OUTPUTS[row.output] } },
+    },
+  ];
+};
+
+it.each(ROWS)(
+  'a nested output: $event, $passed, $shape, $output, KMS $kms, noRollback $noRollback',
+  async (row) => {
+    const [edit, failure] = row.event.split(', ');
+    const h = started(row);
+    expect(await run(h, through(row, 'db', 'a'))).toBe('');
+    // An edit of K sends the whole resource, with a secret rotated since.
+    if (edit === 'edit') VALUES['db'] = ROTATED;
+    const target = through(row, edit === 'move' ? 'other' : 'db', edit === 'move' ? 'a' : 'b');
+    if (failure !== undefined) {
+      const [id, how] = failure.split(' ') as [string, string];
+      (how === 'lost' ? h.appliedThenFailed : h.refused).add(id);
+      expect(await run(h, target, { noRollback: row.noRollback })).not.toBe('');
+      h.appliedThenFailed.clear();
+      h.refused.clear();
+      expectNoSecret(h);
+    }
+    const said: string[] = [];
+    for (let deploys = 0; deploys < 4; deploys++) {
+      expect(await run(h, target)).toBe('');
+      said.push(...WARNED);
+      expectNoSecret(h);
+    }
+    // Without the MAC key nothing shows that a NoEcho value stayed, so it is sent each time.
+    if (row.kms || row.passed !== 'noecho') expect(h.sent).toEqual([]);
+    const secret = edit === 'move' ? VALUES['other']! : ROTATED;
+    const shown = (value: string): string =>
+      row.shape === 'base64' ? Buffer.from(value).toString('base64') : value;
+    for (const [id, wanted] of [
+      ['K', shown(secret)],
+      ['K2', shown(secret)],
+      ['Y', row.output === 'parameter' ? secret : shown(secret)],
+    ] as const) {
+      if (valueOf(h, id) === wanted) continue;
+      expect(said.some((text) => text.startsWith(`${id}: Value was not sent`)), `${id} is stale without a word`).toBe(true);
+    }
+  }
+);
+
+interface Chained {
+  /** The named resources take a changed property. */
+  build: (changed: readonly string[]) => Stack;
+  told: readonly string[];
+  says: RegExp;
+}
+const note = (changed: readonly string[], id: string): string => (changed.includes(id) ? 'b' : 'a');
+const nonce = (changed: readonly string[], id: string): object => (changed.includes(id) ? { Nonce: 'n' } : {});
+const secretInside = (changed: readonly string[]): object => ({
+  ...NO_ECHO,
+  Resources: { P: ssm({ Ref: 'In' }, note(changed, 'P')) },
+  Outputs: { O: { Value: attr('P', 'Alias') } },
+});
+const CHAINS: Record<string, Chained> = {
+  'two custom resources': {
+    build: (changed) => [
+      {
+        Resources: {
+          C: custom(nonce(changed, 'C')),
+          Q: custom({ In: attr('C', 'Secret'), ...nonce(changed, 'Q') }),
+          R: ssm(attr('Q', 'Secret'), note(changed, 'R')),
+        },
+      },
+    ],
+    told: ['C'],
+    says: /deploy a change to C in the SAME run as R\b/,
+  },
+  'a custom resource whose secret a nested stack gives back': {
+    build: (changed) => [
+      {
+        Resources: {
+          C: custom(nonce(changed, 'C')),
+          Child: nested(note(changed, 'P'), attr('C', 'Secret')),
+          R: ssm(attr('Child', 'Outputs.O'), note(changed, 'R')),
+        },
+      },
+      secretInside(changed),
+    ],
+    told: ['C', 'P'],
+    says: /change a property of the nested stack's producer .* in the same deploy a property of C\b/,
+  },
+};
+it.each(Object.entries(CHAINS))('a refusal behind %s names a change that works', async (_name, { build, told, says }) => {
+  const h = started({});
+  expect(await run(h, build([]))).toBe('');
+  const refusal = await run(h, build(['R']));
+  expect(refusal).toMatch(/Cannot resolve \S+ for R\b/);
+  expect(refusal).toMatch(says);
+  expect(await run(h, build(['R', ...told]))).toBe('');
+  expect(valueOf(h, 'R')).toBe(FIRST);
+  expectNoSecret(h);
+  expect(await run(h, build(['R', ...told]))).toBe('');
+  expect(h.sent).toEqual([]);
+});
+
+const FIELDS = /secretResends|[oO]utputGenerations/;
+const PLAIN: Stack = [
+  { Resources: { Child: nested('a', 'public'), Y: ssm(attr('Child', 'Outputs.O')) } },
+  {
+    Parameters: { In: { Type: 'String' } },
+    Resources: { K: ssm({ Ref: 'In' }), C: custom() },
+    Outputs: { O: { Value: attr('K', 'Value') }, P: { Value: attr('C', 'Which') } },
+  },
+];
+const SECRET = through({ ...ROWS[0]!, passed: 'reference', shape: 'whole', output: 'chain' }, 'db', 'a');
+
+it('a stack without a secret records none of the marks', async () => {
+  const h = started({});
+  // Its handler declares nothing NoEcho.
+  h.noEchoData = () => undefined;
+  expect(await run(h, PLAIN)).toBe('');
+  h.refused.add('Y');
+  const [parent, child] = structuredClone(PLAIN) as [Record<string, any>, Record<string, any>];
+  parent['Resources'].Y.Properties.Description = 'b';
+  child['Resources'].K.Properties.Description = 'b';
+  parent['Resources'].Child.Properties.TemplateURL = 'https://s3.amazonaws.com/b/b.json';
+  expect(await run(h, [parent, child], { noRollback: true })).not.toBe('');
+  h.refused.clear();
+  expect(await run(h, [parent, child])).toBe('');
+  expect(JSON.stringify([...h.states.values()])).not.toMatch(FIELDS);
+});
+
+it('records that an older cdkd wrote without the marks: nothing is sent until something changes', async () => {
+  const h = started({});
+  expect(await run(h, SECRET)).toBe('');
+  for (const state of h.states.values()) {
+    delete state.outputGenerations;
+    for (const record of Object.values(state.resources)) delete record.nestedOutputGenerations;
+  }
+  expect(await run(h, SECRET)).toBe('');
+  expect(h.sent).toEqual([]);
+  VALUES['db'] = ROTATED;
+  const edited = through({ ...ROWS[0]!, passed: 'reference', shape: 'whole', output: 'chain' }, 'db', 'b');
+  for (let deploys = 0; deploys < 3; deploys++) expect(await run(h, edited)).toBe('');
+  expect(['K', 'K2', 'Y'].map((id) => valueOf(h, id))).toEqual([ROTATED, ROTATED, ROTATED]);
+  expect(h.sent).toEqual([]);
+});
+
+it.each(cross(each('passed', Object.keys(PASSED)), each('output', Object.keys(OUTPUTS))))(
+  'an unchanged deploy sends, saves and looks up nothing: $passed, $output',
+  async ({ passed, output }) => {
+    const h = started({});
+    const stack = through({ ...ROWS[0]!, passed, output }, 'db', 'a');
+    for (let deploys = 0; deploys < 2; deploys++) expect(await run(h, stack)).toBe('');
+    const before = JSON.stringify([...h.states]);
+    h.saves = 0;
+    h.reads = 0;
+    CALLS.lookups = 0;
+    CALLS.kms = 0;
+    expect(await run(h, stack)).toBe('');
+    expect(h.sent).toEqual([]);
+    expect(h.saves).toBe(0);
+    // Each stack's record and journal; a MAC per NoEcho parameter.
+    expect(h.reads).toBe(6);
+    expect(CALLS).toEqual({ lookups: 0, kms: passed === 'noecho' ? 1 : 0 });
+    expect(JSON.stringify([...h.states])).toBe(before);
+  }
+);

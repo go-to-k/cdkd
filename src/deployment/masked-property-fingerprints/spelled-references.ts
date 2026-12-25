@@ -3,10 +3,14 @@
  * secret moves only the text hashed here.
  */
 import type { ResourceState } from '../../types/state.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../secret-redaction/recorded-secrecy.js';
 import { boundSpelledFingerprints, SPELLED_FINGERPRINT_PREFIX } from './core.js';
 import { isPlainObject } from './input-walk.js';
 import type { SpelledTexts } from './nested-outputs.js';
-import { PASSED_TEXT_MARK, VALUE_TEXT_MARK } from './value-text.js';
+import { PASSED_TEXT_MARK, VALUE_TEXT_MARK, valueTextDigest } from './value-text.js';
 import {
   type BindingFingerprinter,
   type InputFingerprinter,
@@ -74,6 +78,25 @@ export async function passedTextVerdict(
   if (recorded === undefined || now?.passed === undefined || recorded === now.passed)
     return 'moved';
   return now.versions ?? 'rewritten';
+}
+
+/** Whether the record holds the reference itself, and the value is written from that same text. */
+export async function holdsSameReferenceText(
+  recorded: unknown,
+  key: string,
+  fingerprinter: InputFingerprinter | undefined
+): Promise<boolean> {
+  if (!valueMentionsDynamicReference(recorded) || holdsMaskLeaf(recorded)) return false;
+  const now = (await textsOf(key, fingerprinter))?.value;
+  return now?.closed === true && now.digest === valueTextDigest({ text: recorded, closed: true });
+}
+
+/** Whether the secrets a parent stack passes for the value are the ones it last sent. */
+export async function passedVersionsOf(
+  key: string,
+  fingerprinter: InputFingerprinter | undefined
+): Promise<'moved' | 'kept' | undefined> {
+  return (await textsOf(key, fingerprinter))?.value?.versions;
 }
 
 /** An older cdkd's record: a move of what a nested stack passes on would not be seen. */

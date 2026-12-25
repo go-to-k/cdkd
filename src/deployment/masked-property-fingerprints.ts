@@ -61,6 +61,9 @@ export {
   lacksValueText,
   maskedSpelledFingerprintsFor,
   spelledReferencesVerdict,
+  holdsSameReferenceText,
+  passedTextVerdict,
+  passedVersionsOf,
   valueTextVerdict,
   withSpelledBackfill,
 } from './masked-property-fingerprints/spelled-references.js';

@@ -3,7 +3,8 @@ import {
   maskedPropertyFingerprintsOf,
 } from '../../masked-property-fingerprints.js';
 import type { JournaledSecretMove } from '../../rollback-executor/secret-moves.js';
-import { noteOwedReaders } from '../owed-readers.js';
+import { maskedInputSources } from '../resolver-context.js';
+import { dropReadersOfARewrite, noteOwedReaders } from '../owed-readers.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
 import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
 import { awaitCreationSignals, refuseUnservedSignalWait } from '../signal-receiver-run.js';
@@ -13,6 +14,7 @@ import {
   getCurrentStackInstanceId,
 } from '../../../provisioning/resource-name.js';
 import { timePhase } from '../../../utils/phase-timings.js';
+import { deepEqual } from '../../rollback-executor/plan/classify.js';
 import { type ResourceChange, type ResourceState } from '../../../types/state.js';
 import { DagExecutor } from '../../dag-executor.js';
 import { recordAfterMovedFailure } from '../../../provisioning/cloud-control/moved-identifier.js';
@@ -152,6 +154,7 @@ export async function provisionCreateUpdateNode(
   markRotationsThisOpReads(run, logicalId);
   const signalWaitStart = Date.now();
   const physicalIdBefore = newResources[logicalId]?.physicalId;
+  const recordsBefore = { ...newResources };
   try {
     try {
       refuseUnservedSignalWait(engine, logicalId, change, template);
@@ -179,15 +182,18 @@ export async function provisionCreateUpdateNode(
       );
       settledUpdates.add(logicalId);
       for (const readers of engine.noEchoRun.readersToSend.values()) readers.delete(logicalId);
-      noteOwedReaders(
-        engine,
-        logicalId,
-        change,
-        physicalIdBefore !== newResources[logicalId]?.physicalId,
-        newResources,
-        template,
-        conditions
-      );
+      const replaced = physicalIdBefore !== newResources[logicalId]?.physicalId;
+      noteOwedReaders(engine, logicalId, change, replaced, newResources, template, conditions);
+      if (!replaced)
+        await dropReadersOfARewrite(engine, logicalId, newResources, template, conditions, () =>
+          maskedInputSources(
+            engine.resolverContextDeps(),
+            template,
+            newResources,
+            conditions,
+            stackName
+          )
+        );
       succeeded = true;
     } finally {
       inFlightWrites.delete(logicalId);
@@ -497,7 +503,9 @@ export async function provisionCreateUpdateNode(
     change.changeType as 'CREATE' | 'UPDATE',
     readinessScope.deferred
   );
-  saveStateAfterResource(logicalId);
+  // An update found to send nothing leaves the records as they are: the save would only cost time.
+  const sent = engine.secretsRun.sentVerdicts.get(logicalId)?.sent !== false;
+  if (sent || recordsChanged(recordsBefore, newResources)) saveStateAfterResource(logicalId);
   if (engine.replacementRun.recreatedUnderSameId.has(logicalId))
     enqueueLostChildren(createUpdateExecutor);
   // Must run before this node completes, so no reader of the replaced resource has started.
@@ -652,4 +660,15 @@ export function pendingReplacementOpFor(
       attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
     }),
   };
+}
+
+function recordsChanged(
+  before: Readonly<Record<string, ResourceState>>,
+  now: Readonly<Record<string, ResourceState>>
+): boolean {
+  const ids = Object.keys(now);
+  return (
+    ids.length !== Object.keys(before).length ||
+    ids.some((id) => now[id] !== before[id] && !deepEqual(now[id], before[id]))
+  );
 }

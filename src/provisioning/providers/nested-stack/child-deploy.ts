@@ -1,5 +1,6 @@
 import {
   outputsInDoubt,
+  outputsOfParameters,
   withOutputTexts,
 } from '../../../deployment/deploy-engine/output-generations.js';
 import type { NestedStackProvider } from '../nested-stack-provider.js';
@@ -109,6 +110,7 @@ export async function runChildDeploy(
     childEngine.secretsRun && {
       outputGenerations: withOutputTexts(childEngine.secretsRun.outputGenerations, childTemplate),
       outputsInDoubt: outputsInDoubt(childEngine, childTemplate),
+      outputsOfParameters: outputsOfParameters(childEngine, childTemplate),
     }
   );
   return childResult.deleteSkipped + (childResult.queuedRemovals ?? 0);
@@ -121,7 +123,10 @@ export async function runChildDeploy(
 export function noteChildRun(
   parentCtx: Pick<NestedStackProviderContext, 'childUnaddressed'>,
   result: DeployResult,
-  outputs?: Pick<NestedChildUnaddressed, 'outputGenerations' | 'outputsInDoubt'>
+  outputs?: Pick<
+    NestedChildUnaddressed,
+    'outputGenerations' | 'outputsInDoubt' | 'outputsOfParameters'
+  >
 ): void {
   const slot = parentCtx.childUnaddressed;
   if (!slot) return;

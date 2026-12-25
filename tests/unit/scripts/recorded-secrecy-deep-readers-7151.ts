@@ -749,6 +749,22 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: a hit hides an attribute an older cdkd recorded in the clear from the diff phase's lines",
   },
+  "src/cli/commands/diff-recursive/passed-ssm-tokens.ts#classifyPassedSsmTokens#opensDynamicReferenceTo(token, 'ssm')": {
+    count: 1,
+    why: 'a hit asks SSM for the type of the parameter the token names, to hide a SecureString; no value is read or shown',
+  },
+  'src/deployment/secret-redaction/repeated-property.ts#withOtherSecretsMasked#isMaskLeaf(stored)': {
+    count: 1,
+    why: 'a hit on the property masks the attribute read from AWS before it is recorded; it never unmasks',
+  },
+  'src/deployment/secret-redaction/repeated-property.ts#withOtherSecretsMasked#mentionsMask(held)': {
+    count: 1,
+    why: 'a hit keeps the attribute as it is held, which is already a mask or a reference; it never unmasks',
+  },
+  'src/deployment/secret-redaction/repeated-property.ts#withOtherSecretsMasked#valueMentionsDynamicReference(held)': {
+    count: 1,
+    why: 'a hit keeps the attribute as it is held, which is already a mask or a reference; it never unmasks',
+  },
   "src/deployment/secret-redaction/repeated-property.ts#builtFromSecretReference#mentionsMask(held)": {
     count: 1,
     why: "go-to-k/cdkd#9160: a hit hides an attribute an older cdkd recorded in the clear from the diff phase's lines",

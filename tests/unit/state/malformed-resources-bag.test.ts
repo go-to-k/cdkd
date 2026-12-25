@@ -142,6 +142,7 @@ const DIFF_RECURSIVE_ORDER = [
   'compute-stack-diff.ts',
   'producer-states-from.ts',
   'secret-readers.ts',
+  'passed-ssm-tokens.ts',
   'trust.ts',
   'child-parameters.ts',
   'passed-secret-display.ts',
@@ -5639,6 +5640,11 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
   });
 
   const TEMPLATE_KEY_EXPRESSIONS: ReadonlyArray<readonly [string, number, string]> = [
+    [
+      'src/deployment/deploy-engine/update/unsent-credential-reads.ts',
+      1,
+      'an attribute named `<logicalId>.<attribute>` in a warning only',
+    ],
     [
       'src/provisioning/cloud-control/handler-settle.ts',
       1,

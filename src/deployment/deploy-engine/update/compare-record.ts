@@ -610,6 +610,14 @@ export async function compareWithRecord(
       ? 'unknown'
       : 'same';
   };
+  /** What the secrets of a value did, where it is written another way than the one sent. */
+  const rotationOf = (key: string): Promise<SecretMove | undefined> =>
+    resolved.rotationOf(
+      key,
+      keyOrderFreeJson(desiredForSkipCheckAsWritten[key]) !==
+        keyOrderFreeJson(currentPropsAsWritten[key]),
+      () => versionMoveOf(key)
+    );
   const applyAttributeOnlyUpdate = (
     attributeChanges: NonNullable<typeof change.attributeChanges>
   ): void => {
@@ -722,6 +730,7 @@ export async function compareWithRecord(
     unprovenKeys,
     secretKeys,
     versionMoveOf,
+    rotationOf,
     repairedRepeats: repeatedRepairs.size > 0,
     unsettledNames,
     movedAsWritten,

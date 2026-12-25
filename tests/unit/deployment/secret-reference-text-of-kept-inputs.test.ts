@@ -293,8 +293,10 @@ describe('an input pointed at another secret', () => {
         [A, 'dbone'],
         [B, 'dbtwo'],
       ] as const) {
+        // Its own failed update may have reached AWS all the same, so either text is sent again.
+        const sent = refused === 'R' || name !== held;
         expect((await h.diff(at(reference, 'one'))).changes.get('R')!.changeType).toBe(
-          name === held ? 'NO_CHANGE' : 'UPDATE'
+          sent ? 'UPDATE' : 'NO_CHANGE'
         );
       }
     });
@@ -433,7 +435,7 @@ describe('an older record beside a planned update', () => {
     expect(warnings()).toEqual([]);
   });
 
-  it('the refused edit taken back out: the retry warns that the reference is not sent', async () => {
+  it('the refused edit taken back out: the reference is sent, as the failed update may have reached AWS', async () => {
     const h = secretSplitHarness();
     await h.deploy(at(A, 'Standard'));
     delete recordOf(h).maskedPropertySpelledFingerprints;
@@ -442,9 +444,11 @@ describe('an older record beside a planned update', () => {
     h.refused.clear();
     log.lines.length = 0;
     await h.deploy(at(B, 'Standard'));
+    expect(h.sent).toEqual(['update R']);
+    expect(h.live.get('R')!['Value']).toBe(`${store.values['dbtwo']!}/${api}`);
+    expect(warnings()).toEqual([]);
+    await h.deploy(at(B, 'Standard'));
     expect(h.sent).toEqual([]);
-    expect(warnings()).toHaveLength(1);
-    expect(warnings()[0]).toContain('that change is not sent');
   });
 });
 

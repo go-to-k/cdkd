@@ -78,6 +78,10 @@ const wrong = (h: Harness, expected: Record<string, unknown>): string[] => {
 
 /** cdkd sends the text of a parameter's reference, and a record cannot tell it from its value. */
 const UNTOLD = 'R to a parameter of it';
+/** With it the parent cannot tell a rotation, so these take one more update, of the same value. */
+const RESENT = ['whole', 'piece', 'prefixed', 'beside', 'Sub'].map(
+  (read) => `update YAbesideTo${read}`
+);
 
 const cases = Object.keys(LEVELS).flatMap((level) =>
   [true, false].flatMap((usable) =>
@@ -111,7 +115,11 @@ describe.each(cases)('%s, KMS usable: %s, %s', (level, usable, place) => {
     );
     for (const redeploy of ['1', '2', '3']) {
       await deploy(h, build(to));
-      note(`redeploy ${redeploy}`, h.sent);
+      const again = name === UNTOLD && usable && redeploy === '1' ? RESENT : [];
+      note(
+        `redeploy ${redeploy}`,
+        h.sent.filter((sent) => !again.includes(sent))
+      );
     }
     note('clear', clearText(h));
     expect(seen).toEqual({});

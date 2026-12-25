@@ -940,7 +940,7 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   },
   'src/deployment/rollback-executor/replay-noecho.ts#movedKeyTest#holdsMaskLeaf(live.properties[key])': {
     count: 1,
-    why: 'go-to-k/cdkd#9160: asked only for a leaf the baseline holds masked, in a journal without `movedKeys`; a live side that is no mask is a value the deploy put there, so it only REFUSES (fails closed)',
+    why: 'go-to-k/cdkd#9160: asked only for a leaf the baseline holds masked, in a journal without `secretMoves`; a live side that is no mask is a value the deploy put there, so it only REFUSES (fails closed)',
   },
   'src/deployment/deploy-engine/rollback/adopt-orphans.ts#redactOperationsForJournal#holdsMaskLeaf(before)': {
     count: 1,
@@ -1183,21 +1183,9 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "a hit marks a reader for sending when its producer moved; it never unmasks",
   },
-  'src/deployment/deploy-engine/masking/noecho-attributes.ts#suppliersOf#holdsMaskLeaf(context.resources[target]?.attributes)': {
-    count: 1,
-    why: 'a hit names the resource a refusal tells the user to change; it never unmasks',
-  },
   'src/deployment/deploy-engine/producer-moves.ts#textOf#mentionsMask(stored)': {
     count: 1,
     why: 'a hit leaves the output out of the comparison of two readable texts, so nothing is claimed about it; it never unmasks',
-  },
-  'src/deployment/deploy-engine/update/provision-update.ts#provisionUpdate#holdsMaskLeaf(currentResource.properties[key])': {
-    count: 1,
-    why: 'a hit journals the name of a key its producer moved, so a rollback refuses it instead of calling it reverted; it never unmasks',
-  },
-  "src/deployment/deploy-engine/owed-readers.ts#withOwedReadsMarked#holdsMaskLeaf(record.properties?.[key])": {
-    count: 1,
-    why: "a hit marks a reader for sending when its producer moved; it never unmasks",
   },
   "src/deployment/deploy-engine/update/repeated-secret-repair.ts#stampRepairedKeys#holdsMaskLeaf(record.properties[key])": {
     count: 1,
@@ -1222,6 +1210,38 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   "src/deployment/secret-redaction/repeated-property.ts#withRepeatedPropertiesMasked#holdsMaskLeaf(stored.value)": {
     count: 1,
     why: "go-to-k/cdkd#9160: a hit masks the attribute that repeats the property; it never unmasks",
+  },
+  'src/deployment/deploy-engine/masking/noecho-attributes.ts#maskedReadsOf#holdsMaskLeaf(read)': {
+    count: 1,
+    why: 'a hit names the resource a refusal tells the user to change; it never unmasks',
+  },
+  'src/deployment/deploy-engine/noecho-macs.ts#dropFailedUpdateMacs#holdsMaskLeaf(record.properties?.[key])': {
+    count: 1,
+    why: 'a hit marks a key whose failed update may have reached AWS for sending; it never unmasks',
+  },
+  'src/deployment/deploy-engine/output-generations.ts#noteChildOutputs#holdsMaskLeaf(recorded)': {
+    count: 1,
+    why: 'a hit leaves the output to the proof by generations; a miss needs the equal public value; it never unmasks',
+  },
+  'src/deployment/deploy-engine/output-generations.ts#noteChildOutputs#valueMentionsDynamicReference(recorded)': {
+    count: 1,
+    why: 'a hit leaves the output to the proof by generations; it never unmasks',
+  },
+  'src/deployment/deploy-engine/output-generations.ts#holdsMask#holdsMaskLeaf(record.attributes?.[name])': {
+    count: 1,
+    why: 'a hit keeps the output from being taken as unchanged; it never unmasks',
+  },
+  'src/deployment/deploy-engine/owed-readers.ts#withOwedReadsMarked#holdsMaskLeaf(recorded)': {
+    count: 1,
+    why: 'a hit marks a reader for sending when its producer moved; it never unmasks',
+  },
+  'src/deployment/deploy-engine/owed-readers.ts#withOwedReadsMarked#valueMentionsDynamicReference(recorded)': {
+    count: 1,
+    why: 'a hit marks a reader for sending when its producer moved; it never unmasks',
+  },
+  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#leavesCredentialReads#holdsMaskLeaf(record.properties?.[key])': {
+    count: 1,
+    why: 'a miss sends or refuses as before; a hit leaves the credential unsent with a warning; it never unmasks',
   },
 };
 

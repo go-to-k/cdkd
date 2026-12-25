@@ -7,8 +7,17 @@ import { eachAttributeRead } from '../nested-output-reads.js';
 import { NESTED_OUTPUT_PREFIX, isPlainObject } from '../masked-property-fingerprints/input-walk.js';
 import { takenFnIfArms } from '../recreate-target-readers.js';
 import { maskedPropertyFingerprint } from '../masked-property-fingerprints/core.js';
-import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
-import { noteSentVerdict, secretMoveOf, worstMove, type SecretMove } from './sent-verdicts.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../secret-redaction/recorded-secrecy.js';
+import {
+  noteSentVerdict,
+  secretMoveOf,
+  secretRotationOf,
+  worstMove,
+  type SecretMove,
+} from './sent-verdicts.js';
 
 export type OutputGenerations = Readonly<Record<string, string>>;
 
@@ -45,6 +54,9 @@ function followsItsResources(value: unknown, parameters: ReadonlySet<string>): b
 }
 
 const UNPROVEN = 'unproven:';
+/** Written another way: its secrets stayed, or are not proven to have. Ends in the earlier id. */
+const REWRITTEN = 'rewritten:';
+const REWRITTEN_UNPROVEN = 'rewritten-unproven:';
 const TEXT = '#';
 
 const readsMapping = (value: unknown): boolean =>
@@ -78,10 +90,38 @@ const partsOf = (generation: string): [string, string | undefined] => {
     : [generation.slice(0, at), generation.slice(at + TEXT.length)];
 };
 
-/** A move that this run has proven of the output stays proven. */
-function unprovenGeneration(now: string | undefined, started: string | undefined): string {
-  const proven = now !== undefined && now !== started && !now.startsWith(UNPROVEN);
-  return `${proven ? '' : UNPROVEN}${randomUUID()}`;
+interface OutputMove {
+  move: SecretMove;
+  /** What its secrets did apart from how it is written. */
+  rotation: SecretMove;
+}
+
+const idOf = (generation: string | undefined): string =>
+  generation === undefined
+    ? ''
+    : partsOf(generation)[0]
+        .replace(/^[a-z-]+:/, '')
+        .split(':')[0]!;
+
+function moveBetween(was: string | undefined, is: string | undefined): OutputMove {
+  if (is === undefined || idOf(was) === idOf(is)) return { move: 'same', rotation: 'same' };
+  if (is.startsWith(UNPROVEN)) return { move: 'unknown', rotation: 'unknown' };
+  // Another generation came between, so what the last step kept proves nothing.
+  if (partsOf(is)[0].split(':')[2] !== idOf(was)) return { move: 'moved', rotation: 'moved' };
+  return { move: 'moved', rotation: is.startsWith(REWRITTEN) ? 'same' : 'unknown' };
+}
+
+/** What this run knew of the output already stays known. */
+function nextGeneration(
+  now: string | undefined,
+  started: string | undefined,
+  { move, rotation }: OutputMove
+): string {
+  const earlier = moveBetween(started, now);
+  if (worstMove([earlier.move, move]) === 'unknown') return `${UNPROVEN}${randomUUID()}`;
+  const worst = worstMove([earlier.rotation, rotation]);
+  if (worst === 'moved') return randomUUID();
+  return `${worst === 'same' ? REWRITTEN : REWRITTEN_UNPROVEN}${randomUUID()}:${idOf(started)}`;
 }
 
 /**
@@ -94,26 +134,65 @@ export function noteMovedOutputs(
   template: CloudFormationTemplate,
   conditions: Record<string, boolean> | undefined,
   moveOf: (attribute: string | undefined) => SecretMove,
-  /** Only the outputs that hold a secret from another resource. */
-  onlyKnown = false
+  rotationOf: (attribute: string | undefined) => SecretMove,
+  /** Of an output without a generation: whether this attribute may bring a secret into it. */
+  mayBeSecret: (attribute: string | undefined) => boolean = () => true
 ): void {
   if (engine.options.parentStackInfo === undefined) return;
   const parameters = new Set(Object.keys(template.Parameters ?? {}));
   const { outputGenerations, startedOutputGenerations: started } = engine.secretsRun;
   const next: Record<string, string> = { ...outputGenerations };
   for (const [name, output] of Object.entries(template.Outputs ?? {})) {
-    if (onlyKnown && next[name] === undefined) continue;
     const value = (output as { Value?: unknown } | null)?.Value;
     const moves: SecretMove[] = [];
+    const rotations: SecretMove[] = [];
+    let secret = next[name] !== undefined;
     eachAttributeRead(takenFnIfArms(value, conditions ?? {}), (target, attribute) => {
-      if (target === logicalId) moves.push(moveOf(attribute));
+      if (target !== logicalId) return;
+      secret ||= mayBeSecret(attribute);
+      moves.push(moveOf(attribute));
+      rotations.push(rotationOf(attribute));
     });
+    if (!secret) continue;
     const move = worstMove(moves);
     if (!followsItsResources(value, parameters)) delete next[name];
-    else if (move === 'moved') next[name] = randomUUID();
-    else if (move === 'unknown') next[name] = unprovenGeneration(next[name], started[name]);
+    else if (move !== 'same') {
+      const rotation = worstMove(rotations);
+      next[name] = nextGeneration(next[name], started[name], { move, rotation });
+    }
   }
   engine.secretsRun.outputGenerations = next;
+}
+
+/** Outputs that read no resource. Told to the parent only. */
+export function outputsOfParameters(
+  engine: Pick<DeployEngine, 'templateParser'>,
+  template: CloudFormationTemplate
+): string[] {
+  return Object.entries(template.Outputs ?? {}).flatMap(([name, output]) => {
+    const value = (output as { Value?: unknown } | null)?.Value;
+    const reads = [...engine.templateParser.extractReferences(value)];
+    return reads.some((id) => Object.hasOwn(template.Resources, id)) ? [] : [name];
+  });
+}
+
+/** What this run left with an earlier value of a producer, and what reads that. */
+function heldBack(
+  engine: Pick<DeployEngine, 'secretsRun' | 'templateParser'>,
+  template: CloudFormationTemplate
+): ReadonlySet<string> {
+  const { owedReaders, unrevertedReaders } = engine.secretsRun;
+  const held = new Set(unrevertedReaders.keys());
+  for (const readers of owedReaders.values()) for (const id of readers.keys()) held.add(id);
+  if (held.size === 0) return held;
+  const reads = Object.entries(template.Resources).map(
+    ([id, { Properties }]) => [id, engine.templateParser.extractReferences(Properties)] as const
+  );
+  for (let size = -1; size !== held.size;) {
+    size = held.size;
+    for (const [id, targets] of reads) if ([...targets].some((t) => held.has(t))) held.add(id);
+  }
+  return held;
 }
 
 /**
@@ -121,15 +200,17 @@ export function noteMovedOutputs(
  * one of before. Told to the parent only: an unchanged deploy must not write state.
  */
 export function outputsInDoubt(
-  engine: Pick<DeployEngine, 'secretsRun'>,
+  engine: Pick<DeployEngine, 'secretsRun' | 'templateParser'>,
   template: CloudFormationTemplate
 ): string[] {
+  const held = heldBack(engine, template);
   return Object.entries(template.Outputs ?? {}).flatMap(([name, output]) => {
     let doubt = false;
     eachAttributeRead((output as { Value?: unknown } | null)?.Value, (target, attribute) => {
       doubt ||=
-        engine.secretsRun.sentVerdicts.get(target)?.sent === false &&
-        secretMoveOf(engine, target, attribute) !== 'same';
+        held.has(target) ||
+        (engine.secretsRun.sentVerdicts.get(target)?.sent === false &&
+          secretMoveOf(engine, target, attribute) !== 'same');
     });
     return doubt ? [name] : [];
   });
@@ -160,16 +241,30 @@ export function noteChildOutputs(
   const known = (name: string): boolean =>
     generation(before, name) !== undefined && generation(now, name) !== undefined;
   const inDoubt = new Set(ran?.outputsInDoubt);
+  const ofParameters = new Set(ran?.outputsOfParameters);
+  const passed = secretRotationOf(engine, logicalId, 'Parameters');
   const keys = new Map<string, SecretMove>();
+  const rewritten = new Map<string, SecretMove>();
   const earlier = new Map<string, SecretMove>();
   // Another template may give an output of the same resources another value.
   const sameTemplate = !(change.propertyChanges ?? []).some(({ path }) => path === 'TemplateURL');
   for (const name of names) {
     const [was, is] = [generation(before, name), generation(now, name)];
-    if (was === undefined || is === undefined) keys.set(name, 'unknown');
-    else if (partsOf(was)[0] !== partsOf(is)[0]) {
-      const move = is.startsWith(UNPROVEN) ? 'unknown' : 'moved';
+    const recorded = record.attributes?.[name];
+    if (
+      recorded === attributes[name] &&
+      !holdsMaskLeaf(recorded) &&
+      !valueMentionsDynamicReference(recorded)
+    ) {
+      // Public, or it would be recorded masked.
+      keys.set(name, 'same');
+    } else if (was === undefined || is === undefined) {
+      keys.set(name, 'unknown');
+      if (passed !== undefined && ofParameters.has(keyOf(name))) rewritten.set(name, passed);
+    } else if (partsOf(was)[0] !== partsOf(is)[0]) {
+      const { move, rotation } = moveBetween(was, is);
       keys.set(name, move);
+      if (rotation !== move && !inDoubt.has(keyOf(name))) rewritten.set(name, rotation);
       earlier.set(name, move);
     } else {
       const text = partsOf(is)[1];
@@ -194,7 +289,8 @@ export function noteChildOutputs(
     engine,
     logicalId,
     settled ? new Map(names.map((name) => [name, 'same'])) : keys,
-    !settled && !(unsent && earlier.size === 0 && names.every((name) => known(name)))
+    !settled && !(unsent && earlier.size === 0 && names.every((name) => known(name))),
+    rewritten
   );
   return settled;
 }

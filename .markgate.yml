@@ -499,7 +499,10 @@ gates:
       - "src/deployment/deploy-engine/replacement/run-state.ts"
       # owed-readers/CdkdOwedReaders.tla (#9176).
       - "src/deployment/deploy-engine/owed-readers.ts"
-      - "src/deployment/passed-secret-marks.ts"
+      - "src/deployment/deploy-engine/noecho-macs.ts"
+      - "src/deployment/deploy-engine/sent-verdicts.ts"
+      - "src/deployment/deploy-engine/update/provision-update.ts"
+      - "src/deployment/secret-resends.ts"
       - "src/deployment/rollback-executor/restored-producers.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"

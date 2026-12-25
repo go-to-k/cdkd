@@ -41,14 +41,13 @@ import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redac
 import { readsOnlyReferenceParameters } from '../producer-moves.js';
 import {
   noteSentVerdict,
+  rewrittenMovesOf,
   secretMoveReadBy,
   secretMovesOf,
-  unsentProducers,
+  secretRotationOf,
   worstMove,
   type SecretMove,
 } from '../sent-verdicts.js';
-import { takenFnIfArms } from '../../recreate-target-readers.js';
-import { readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
 import { suppliesSentReader } from '../owed-readers.js';
 import { secretResendOf } from '../../secret-resends.js';
 import { readsProducerReplacedThisRun } from './helpers.js';
@@ -70,10 +69,15 @@ import {
   readersReplacedWith,
   withoutUnmovedCreateOnly,
 } from './create-only-moves.js';
-import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
+import {
+  staleKeyWarning,
+  unconfirmedParameterWarning,
+  unwrittenCreateOnlyRefusal,
+} from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts, withStaleHeldValues } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
 import {
+  heldReaderKeys,
   mustSendHeld,
   noteProvenHeld,
   noteUnmovedReads,
@@ -160,6 +164,7 @@ export async function provisionUpdate(
     unprovenKeys,
     secretKeys,
     versionMoveOf,
+    rotationOf,
     repairedRepeats,
     unsettledNames,
     movedAsWritten,
@@ -313,13 +318,8 @@ export async function provisionUpdate(
       )
       .map((pc) => pc.path)
   );
-  for (const key of staleUnprovableKeys) {
-    engine.logger.warn(
-      parameterCreateOnlyPaths.has(key)
-        ? safeMsg`${logicalId}.${key} is recorded masked and reads a parameter whose NoEcho was removed, also outside the value it fed, so cdkd cannot prove the key unchanged and treats it as unchanged: a change to that parameter is not applied there. To apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
-        : safeMsg`${logicalId}.${key} is recorded masked and reads a parameter whose NoEcho was removed, also outside the value it fed, so cdkd cannot prove the key unchanged from its record: the readback decides this key.`
-    );
-  }
+  for (const key of staleUnprovableKeys)
+    engine.logger.warn(staleKeyWarning(logicalId, key, parameterCreateOnlyPaths.has(key)));
   // Never sent, so keep the previous NoEcho MAC: each MAC must describe what was last sent.
   const keepMac = keptNoEchoMacSink(engine, logicalId, parameterCreateOnlyPaths);
   for (const key of parameterCreateOnlyPaths) keepMac(key);
@@ -375,6 +375,11 @@ export async function provisionUpdate(
     replaceResourceIdsFor(engine.options.replaceResources, stackName)?.has(logicalId) === true;
   if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) {
     const lowered: PropertyChange[] = [];
+    const keepWithWarning = (pc: PropertyChange): void => {
+      keptKeys.add(pc.path);
+      noEchoHeldPaths.add(pc.path);
+      lowered.push({ ...pc, requiresReplacement: false });
+    };
     for (const row of change.propertyChanges) {
       const { provisionalReplacement: _provisional, ...asked } = row;
       const pc = forced ? asked : row;
@@ -480,33 +485,30 @@ export async function provisionUpdate(
           engine.logger.warn(
             safeMsg`${logicalId}.${pc.path} is a create-only property fed by a NoEcho parameter, and cdkd cannot confirm AWS holds its current value (differs). It is not replaced, so a change to that value is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
           );
-          keptKeys.add(pc.path);
-          noEchoHeldPaths.add(pc.path);
-          lowered.push({ ...pc, requiresReplacement: false });
+          keepWithWarning(pc);
           continue;
         }
         const unread = verdict !== 'held' && verdict !== 'differs' && !forced;
-        const readMove = secretMoveReadBy(engine, desiredProps[pc.path], conditions);
+        const sameText = unread && (await resolved.sameText(pc.path));
+        const readMove = secretMoveReadBy(
+          engine,
+          desiredProps[pc.path],
+          conditions,
+          sameText ? secretRotationOf : undefined
+        );
         const move = owed === undefined ? readMove : worstMove([owed.move, readMove ?? 'same']);
         if (unread && parameterLeaves.length === 0 && move === 'same') {
           noEchoHeldPaths.add(pc.path);
           lowered.push({ ...pc, requiresReplacement: false });
           continue;
         }
-        if (unread && move === 'unknown') {
-          engine.logger.warn(unprovenProducerWarning(logicalId, pc.path));
-          keptKeys.add(pc.path);
-          noEchoHeldPaths.add(pc.path);
-          lowered.push({ ...pc, requiresReplacement: false });
-          continue;
-        }
-        if (unread && move !== 'moved' && (await resolved.sameText(pc.path))) {
+        if (unread && (move === 'unknown' || (sameText && move !== 'moved'))) {
           engine.logger.warn(
-            safeMsg`${logicalId}.${pc.path} is a create-only property written from the same secret as before, and AWS could not confirm its value (${verdict}). It is not replaced: if the secret was rotated, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId} to apply the new value.`
+            move === 'unknown'
+              ? unprovenProducerWarning(logicalId, pc.path)
+              : safeMsg`${logicalId}.${pc.path} is a create-only property written from the same secret as before, and AWS could not confirm its value (${verdict}). It is not replaced: if the secret was rotated, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId} to apply the new value.`
           );
-          keptKeys.add(pc.path);
-          noEchoHeldPaths.add(pc.path);
-          lowered.push({ ...pc, requiresReplacement: false });
+          keepWithWarning(pc);
           continue;
         }
         if (verdict !== 'held') {
@@ -542,29 +544,20 @@ export async function provisionUpdate(
     }
   }
 
-  // No record shows whether such a producer moved, so only AWS can prove that this one holds it.
+  const heldByText = new Set<string>();
   if (
     mayTakeNoChangeSkip &&
-    unsentProducers(engine, (move) => move === 'unknown').length > 0 &&
     !suppliesSentReader(logicalId, engine.replacementRun.plan, template, conditions)
   ) {
-    const unsent = new Set([
-      ...engine.secretsRun.unchangedChildRuns,
-      ...unsentProducers(engine, () => true),
-    ]);
-    for (const key of Object.keys(resolvedProps)) {
-      const leaves = otherFreshAt(key);
-      if (leaves.length === 0 || noEchoHeldPaths.has(key) || pendingParameterLeaves.has(key)) {
-        continue;
-      }
-      const source = takenFnIfArms(desiredProps[key], conditions ?? {});
-      if (!readsOnlyUnchangedChildren(source, unsent, engine.replacementRun.plan)) continue;
-      const read = await readOnce();
-      if ('failure' in read || !Object.hasOwn(read.live, key)) continue;
-      if (!liveHoldsFreshLeaves(read.live, resolved, key, leaves)) continue;
-      noEchoHeldPaths.add(key);
-      readHeldPaths.add(key);
-    }
+    const held = await heldReaderKeys(engine, currentResource, resolved, desiredProps, conditions, {
+      leavesAt: otherFreshAt,
+      settled: (key) => noEchoHeldPaths.has(key) || pendingParameterLeaves.has(key),
+      versionMoveOf,
+      readOnce,
+    });
+    for (const key of [...held.byText, ...held.byRead]) noEchoHeldPaths.add(key);
+    for (const key of held.byText) heldByText.add(key);
+    for (const key of held.byRead) readHeldPaths.add(key);
   }
 
   const parameterSettledPaths = new Set<string>();
@@ -648,11 +641,7 @@ export async function provisionUpdate(
           late.declined.add(pc.path);
         }
         const why = verdict === 'differs' ? late.differsWhy(pc.path) : verdict;
-        engine.logger.warn(
-          staleOnly
-            ? safeMsg`${logicalId}.${pc.path} is a create-only property whose recorded value is only the NoEcho mask, and cdkd cannot confirm AWS holds its current value (${why}). It is not replaced, so a change to that value is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
-            : safeMsg`${logicalId}.${pc.path} is a create-only property fed by a NoEcho parameter, and cdkd cannot confirm AWS holds its current value (${why}). It is not replaced, so a change to that value is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
-        );
+        engine.logger.warn(unconfirmedParameterWarning(logicalId, pc.path, why, staleOnly));
         keptKeys.add(pc.path);
       }
       parameterSettledPaths.add(pc.path);
@@ -704,12 +693,10 @@ export async function provisionUpdate(
     readsOther: macReadsOther,
   } = noEchoMacVerdicts({ ...macInputs, candidates: parameterUnreportedPaths });
   for (const key of macConfirmedPaths) parameterSettledPaths.add(key);
-  if (macConfirmedPaths.size > 0 || macChangedPaths.size > 0) {
-    const decided = parameterUnreadablePaths.filter(
-      (key) => !macConfirmedPaths.has(key) && !macChangedPaths.has(key)
-    );
-    parameterUnreadablePaths.splice(0, parameterUnreadablePaths.length, ...decided);
-  }
+  const undecided = parameterUnreadablePaths.filter(
+    (key) => !macConfirmedPaths.has(key) && !macChangedPaths.has(key)
+  );
+  parameterUnreadablePaths.splice(0, parameterUnreadablePaths.length, ...undecided);
   if (macConfirmedPaths.size > 0) {
     engine.logger.debug(
       safeMsg`${logicalId}: ${[...macConfirmedPaths].sort().join(', ')} carry the NoEcho parameter values they were last sent (their MACs match): not re-sent`
@@ -733,7 +720,7 @@ export async function provisionUpdate(
     ...macInputs,
     candidates: new Set(pendingParameterLeaves.keys()),
   });
-  const provenSame = new Set([...macConfirmedPaths, ...fedByParameters.confirmed]);
+  const provenSame = new Set([...macConfirmedPaths, ...fedByParameters.confirmed, ...heldByText]);
   for (const key of fedByParameters.readsOther) {
     if (await resolved.inputsUnmoved(key)) provenSame.add(key);
   }
@@ -750,7 +737,13 @@ export async function provisionUpdate(
       producerReplaced(key) ||
       readMoveOf(key) === 'moved',
   });
-  noteSentVerdict(engine, logicalId, secretMoves, true);
+  const rewritten = await rewrittenMovesOf(secretMoves, currentResource, {
+    rotationOf,
+    provenMoved: (key) => readBackOther.has(key) || producerReplaced(key),
+    readRotationOf: (key) =>
+      secretMoveReadBy(engine, desiredProps[key], conditions, secretRotationOf) ?? 'same',
+  });
+  noteSentVerdict(engine, logicalId, secretMoves, true, rewritten);
   for (const key of parameterHeldKeys) engine.noEchoRun.noEchoMacKept.get(logicalId)?.delete(key);
   const sentThoughHeld =
     mayTakeNoChangeSkip &&

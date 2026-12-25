@@ -55,6 +55,8 @@ export interface Harness {
   /** What AWS holds, by physical id: a replacement has two copies until one is deleted. */
   copies: Map<string, Record<string, unknown>>;
   saves: number;
+  /** Reads of a state record or a rollback journal. */
+  reads: number;
   /** Logical ids whose create and update AWS refuses. */
   refused: Set<string>;
   /** Logical ids whose create or update AWS applies and then reports as failed. */
@@ -67,8 +69,8 @@ export interface Harness {
   repeats: boolean;
   /** The attributes AWS returns for the properties sent, where they are not just those. */
   echo?: (properties: Record<string, unknown>) => Record<string, unknown>;
-  /** The `NoEcho` `Data` a custom resource returns for the properties sent. */
-  noEchoData?: (properties: Record<string, unknown>) => Record<string, unknown>;
+  /** The `NoEcho` `Data` a custom resource returns for the properties sent, if it returns any. */
+  noEchoData?: (properties: Record<string, unknown>) => Record<string, unknown> | undefined;
   /** `cdkd rollback` in a later process. */
   rollback(options?: object): Promise<void>;
   /** The rollback journal segments the last deploy wrote. */
@@ -129,12 +131,14 @@ export function secretSplitHarness(): Harness {
     attributes: Record<string, unknown>;
     noEchoAttributeNames?: string[];
     noEchoAttributes?: boolean;
-  } =>
-    type === 'AWS::IAM::AccessKey'
+  } => {
+    const data = type.startsWith('Custom::') ? h.noEchoData?.(properties) : undefined;
+    return type === 'AWS::IAM::AccessKey'
       ? { attributes: attributesOf(properties), noEchoAttributeNames: ['SecretAccessKey'] }
-      : type.startsWith('Custom::') && h.noEchoData !== undefined
-        ? { attributes: h.noEchoData(properties), noEchoAttributes: true }
+      : data !== undefined
+        ? { attributes: data, noEchoAttributes: true }
         : { attributes: attributesOf(properties) };
+  };
   /** AWS returns the secret of an access key only when it creates the key. */
   const withKeySecret = (copy: Record<string, unknown> | undefined): object =>
     copy && 'SecretAccessKey' in copy ? { SecretAccessKey: copy['SecretAccessKey'] } : {};
@@ -221,6 +225,7 @@ export function secretSplitHarness(): Harness {
   }
   const backend = {
     getState: async (name: string) => {
+      h.reads += 1;
       const state = h.states.get(name);
       return state === undefined ? null : { state: structuredClone(state), etag: 'e' };
     },
@@ -256,7 +261,10 @@ export function secretSplitHarness(): Harness {
     journalsReadAbsent: new Set<string>(),
     rollbackJournalKey: (name: string) => name,
     getRollbackJournalKey: (name: string) => name,
-    readStackFile: async (key: string) => h.journals.get(key) ?? null,
+    readStackFile: async (key: string) => {
+      h.reads += 1;
+      return h.journals.get(key) ?? null;
+    },
     putRawObject: async (key: string, body: string) => {
       if (killed) throw new Error('the run was killed');
       h.journals.set(key, body);
@@ -279,6 +287,7 @@ export function secretSplitHarness(): Harness {
     live,
     copies,
     saves: 0,
+    reads: 0,
     refused: new Set(),
     appliedThenFailed: new Set(),
     readsBack: false,

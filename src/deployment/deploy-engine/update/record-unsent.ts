@@ -3,7 +3,18 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { hasMaskedReader, suppliesSentReader } from '../owed-readers.js';
 import { secretResendOf, withoutSecretResends } from '../../secret-resends.js';
-import { secretMoveReadBy, worstMove, type SecretMove } from '../sent-verdicts.js';
+import {
+  secretMoveReadBy,
+  secretRotationOf,
+  unsentProducers,
+  worstMove,
+  type SecretMove,
+} from '../sent-verdicts.js';
+import type { FreshNoEchoLeaf } from '../../secret-redaction.js';
+import { liveHoldsFreshLeaves, type FreshNoEchoReadback } from '../../deploy-value-equality.js';
+import { readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
+import { takenFnIfArms } from '../../recreate-target-readers.js';
+import type { ResolvedUpdateInputs } from './resolve-inputs.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { withSplitTextRecorded } from './settle-split-pieces.js';
 
@@ -66,6 +77,53 @@ export function noteUnmovedReads(
     (key) => secretMoveReadBy(engine, desired[key], conditions) === 'same'
   );
   if (unmoved.length > 0) noteProvenHeld(engine, record, logicalId, new Set(unmoved), []);
+}
+
+/**
+ * The keys of a reader proven to hold what this deploy would send: built from the same text as what
+ * was sent, of secrets that stayed at their versions, or read back from AWS where no record shows
+ * whether their producer moved.
+ */
+export async function heldReaderKeys(
+  engine: Pick<DeployEngine, 'secretsRun' | 'replacementRun'>,
+  record: ResourceState,
+  resolved: Pick<ResolvedUpdateInputs, 'resourceType' | 'resolvedProps' | 'sameText'>,
+  desired: Readonly<Record<string, unknown>>,
+  conditions: Record<string, boolean> | undefined,
+  proofs: {
+    leavesAt: (key: string) => readonly FreshNoEchoLeaf[];
+    settled: (key: string) => boolean;
+    versionMoveOf: (key: string, valueProven: boolean) => SecretMove;
+    readOnce: () => Promise<FreshNoEchoReadback>;
+  }
+): Promise<{ byText: string[]; byRead: string[] }> {
+  const byText: string[] = [];
+  const byRead: string[] = [];
+  const mayRead = unsentProducers(engine, (move) => move === 'unknown').length > 0;
+  const unsent = new Set([
+    ...engine.secretsRun.unchangedChildRuns,
+    ...unsentProducers(engine, () => true),
+  ]);
+  for (const key of Object.keys(resolved.resolvedProps)) {
+    const leaves = proofs.leavesAt(key);
+    if (leaves.length === 0) continue;
+    if (
+      secretResendOf(record, key) === undefined &&
+      secretMoveReadBy(engine, desired[key], conditions, secretRotationOf) === 'same' &&
+      proofs.versionMoveOf(key, true) === 'same' &&
+      (await resolved.sameText(key))
+    ) {
+      byText.push(key);
+      continue;
+    }
+    if (!mayRead || proofs.settled(key)) continue;
+    const source = takenFnIfArms(desired[key], conditions ?? {});
+    if (!readsOnlyUnchangedChildren(source, unsent, engine.replacementRun.plan)) continue;
+    const read = await proofs.readOnce();
+    if ('failure' in read || !Object.hasOwn(read.live, key)) continue;
+    if (liveHoldsFreshLeaves(read.live, resolved, key, leaves)) byRead.push(key);
+  }
+  return { byText, byRead };
 }
 
 /** The failed update may have reached AWS with other properties than the record's. */
