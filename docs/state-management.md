@@ -261,7 +261,7 @@ resource, keyed by its logical ID from the template.
 
 | Field | Meaning |
 | --- | --- |
-| `version` | The [schema version](state-management-schema-versions.md): `17` for a record holding a `NoEcho` value MAC, else `16` |
+| `version` | The [schema version](state-management-schema-versions.md): `16` to `19`, the lowest one that holds what the record carries |
 | `minReaderVersion` | The oldest schema version that can [read the record read-only](state-management-schema-versions.md#reading-a-newer-record-read-only); absent means `version` |
 | `stackName`, `region` | The stack, and the region its resources are in |
 | `resources` | One entry per resource, keyed by logical ID |
@@ -277,6 +277,12 @@ resource, keyed by its logical ID from the template.
 | `retiredNameGenerations` | For each logical ID whose resource left the stack, the [name generation](state-management-schema-versions.md#name-generations-a-new-name-for-each-replacement) it left at; only on a stack with a `stackInstanceId` |
 | `nestedSsmNamesChecked` | `true` once a deploy has checked the stack's nested stacks for an SSM parameter name an older cdkd recorded with a leading `/`, and fixed each one; after that, deploys skip the check |
 | `nestedStackTags` | For each nested stack, the [stack tags](cli-deploy.md#stack-tags) its resources were last deployed with; absent when no nested stack has any |
+| `stackIdFromInstance` | `true` when the stack's `AWS::StackId` ends in a per-stack UUID ([schema version 16](state-management-schema-versions.md#what-each-version-added)) |
+| `terminationProtection` | `true` when the stack was last deployed with termination protection; [`cdkd destroy`](cli-destroy.md) and `cdkd state destroy` refuse it |
+| `pendingMovesOut` | Resources a [`cdkd refactor`](cli-refactor.md#if-a-refactor-is-interrupted) is still moving out of this stack; deploy and destroy refuse while it is present |
+| `destroyUnsettled` | A destroy, or a deploy's deletes, that [did not finish](cli-destroy-edge-cases.md#deploying-after-an-interrupted-destroy); the next deploy reads the records it may have deleted |
+| `signalReceiverStackId` | The CloudFormation stack cdkd created to receive `cfn-signal` and `cfn-init` calls, whose id `AWS::StackId` resolves to; `cdkd destroy` deletes it |
+| `supersededJournalSegments` | Rollback-journal segments a successful deploy replaced |
 | `lastModified` | Time of the last write, in Unix milliseconds |
 
 Four of these fields change what a command does:

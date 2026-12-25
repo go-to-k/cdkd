@@ -43,6 +43,8 @@ cdkd diff --all --json | jq '.[] | select(.changes != []) | .stack'
       }
     ],
     "outputChanges": [],
+    "adoptedOrphans": [],
+    "blocking": [],
     "unreadable": [],
     "unreadableContainers": [],
     "unreadableOrphans": [],
@@ -61,6 +63,8 @@ one.
 | --- | --- |
 | `changes` | One entry per changed resource. |
 | `outputChanges` | One entry per changed stack output. |
+| `adoptedOrphans` | Logical IDs the deploy would [adopt from a rollback orphan](cli-diff.md#adopted-from-a-rollback-orphan). |
+| `blocking` | Why the deploy would refuse this stack, one message each; any entry makes the diff [exit `3`](cli-diff.md#exit-3-the-deploy-would-refuse). |
 | `destructiveChanges` | All destructive changes, including those allowed by `--allow-change`. |
 | `keptOldCopies` | Present when the deploy keeps an old copy an earlier deploy replaced, because a stack outside the selection still uses it: `logicalId`, `resourceType`, `constructPath` when recorded, and `heldBy`, the stacks that still use it. |
 | `ownNameHolders` | Present when a replacement re-creates an old copy an earlier deploy replaced and still keeps, under its name: one warning per replacement, as the text output prints it. |
@@ -188,8 +192,9 @@ What each impact means is under
 ## `children`
 
 `children` holds one record per nested stack, in the same shape as the record
-for a top-level stack. It is filled only with `--recursive` or
-`--fail-on=destructive`, and is empty otherwise.
+for a top-level stack. It is filled only with `--recursive`,
+`--fail-on=destructive`, `--fail-on=broadening` or `--security-only`, and is
+empty otherwise.
 
 ## The three `unreadable` fields
 
