@@ -50,6 +50,9 @@ UNMANAGED_REPO="cdkd-own-integ-pre/${RUN_ID}"
 # reach a real CDKToolkit bucket.
 CDK_SHAPED_BUCKET="cdk-ownint9-assets-${ACCOUNT_ID}-${REGION}"
 CDK_SHAPED_REPO="cdk-ownint9-container-assets-${ACCOUNT_ID}-${REGION}"
+# The same shape under another unused qualifier, owned by this run's own CloudFormation stack.
+CFN_STACK="CdkdOwnershipIntegCfnOwned${RUN_ID}"
+CFN_BUCKET="cdk-ownint8-assets-${ACCOUNT_ID}-${REGION}"
 GARBAGE_KEY="ownership-integ-garbage.bin"
 KEEP_KEY="ownership-integ-keep-me.txt"
 OWNER_TAG_KEY="cdkd:asset-storage"
@@ -87,11 +90,17 @@ cleanup() {
   done
   # Everything this run creates is created after the guard.
   if [ "${1:-}" != "prerun" ] && [ "${STORAGE_OWNED}" = "1" ]; then
-    # CDK_SHAPED_BUCKET is asserted absent before use: it exists only if a refusal regressed.
+    # The CDK-shaped names are asserted absent before this run creates them.
     for b in "${CUSTOM_BUCKET}" "${UNMANAGED_BUCKET}" "${CDK_SHAPED_BUCKET}"; do
       aws s3 rb "s3://${b}" --force --region "${REGION}" >/dev/null 2>&1 || true
     done
-    for r in "${CUSTOM_REPO}" "${UNMANAGED_REPO}"; do
+    if [ "${CFN_STACK_CREATED:-0}" = "1" ]; then
+      aws s3 rm "s3://${CFN_BUCKET}" --recursive --region "${REGION}" >/dev/null 2>&1
+      aws cloudformation delete-stack --stack-name "${CFN_STACK}" --region "${REGION}" >/dev/null 2>&1
+      aws cloudformation wait stack-delete-complete --stack-name "${CFN_STACK}" \
+        --region "${REGION}" >/dev/null 2>&1
+    fi
+    for r in "${CUSTOM_REPO}" "${UNMANAGED_REPO}" "${CDK_SHAPED_REPO}"; do
       aws ecr delete-repository --repository-name "${r}" --region "${REGION}" --force >/dev/null 2>&1 || true
     done
     if [ -n "${STATE_BUCKET:-}" ]; then
@@ -405,18 +414,43 @@ assert_gone "a refused bootstrap created ${CDK_SHAPED_BUCKET}" \
   aws s3api head-bucket --bucket "${CDK_SHAPED_BUCKET}" --region "${REGION}"
 echo "    OK: refused; no marker written, no bucket created"
 
-echo "==> C2: a legacy marker naming CDK bootstrap storage is refused by gc and bootstrap --destroy"
+# An earlier cdkd accepted a CDK-shaped custom name; such storage, which no CloudFormation stack
+# owns, keeps working exactly as before.
+echo "==> C2a: CDK-shaped storage an earlier cdkd created works as before"
+assert_gone "premise: ${CDK_SHAPED_REPO} must not exist" \
+  aws ecr describe-repositories --repository-names "${CDK_SHAPED_REPO}" --region "${REGION}"
+upgrade_arm cdk-shaped-names "${CDK_SHAPED_BUCKET}" "${CDK_SHAPED_REPO}" \
+  --asset-bucket "${CDK_SHAPED_BUCKET}" --container-repo "${CDK_SHAPED_REPO}"
+
+echo "==> C2b: a legacy marker naming a CloudFormation-owned bucket is refused by gc and bootstrap --destroy"
+assert_gone "premise: ${CFN_BUCKET} must not exist" \
+  aws s3api head-bucket --bucket "${CFN_BUCKET}" --region "${REGION}"
+CFN_STACK_CREATED=1
+aws cloudformation deploy --stack-name "${CFN_STACK}" --region "${REGION}" \
+  --template-file cfn-owned-bucket.yaml --parameter-overrides "BucketName=${CFN_BUCKET}" >/dev/null
+printf 'a CloudFormation-owned object\n' | aws s3 cp - "s3://${CFN_BUCKET}/${KEEP_KEY}" --region "${REGION}"
 printf '{"assetBucket":"%s","containerRepo":"%s","assetSupportVersion":1,"createdAt":""}\n' \
-  "${CDK_SHAPED_BUCKET}" "${CDK_SHAPED_REPO}" |
+  "${CFN_BUCKET}" "${CUSTOM_REPO}" |
   aws s3 cp - "s3://${STATE_BUCKET}/${MARKER_KEY}"
-run_refused "names AWS CDK bootstrap storage" gc --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-run_refused "names AWS CDK bootstrap storage" bootstrap --destroy --state-bucket "${STATE_BUCKET}" \
-  --region "${REGION}" --yes
+sleep 5
+run_refused "names storage a CloudFormation stack owns" gc --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --older-than 0.0002h --yes
+run_refused "names storage a CloudFormation stack owns" bootstrap --destroy \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+run_refused "names storage a CloudFormation stack owns" bootstrap \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+aws s3api head-object --bucket "${CFN_BUCKET}" --key "${KEEP_KEY}" --region "${REGION}" >/dev/null
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${MARKER_KEY}" >/dev/null
 aws s3 rm "s3://${STATE_BUCKET}/${MARKER_KEY}" >/dev/null
-echo "    OK: both refused; the marker was left for the user to delete"
+aws s3 rm "s3://${CFN_BUCKET}" --recursive --region "${REGION}" >/dev/null
+aws cloudformation delete-stack --stack-name "${CFN_STACK}" --region "${REGION}"
+aws cloudformation wait stack-delete-complete --stack-name "${CFN_STACK}" --region "${REGION}"
+CFN_STACK_CREATED=0
+assert_gone "the CloudFormation-owned bucket survived its stack's delete" \
+  aws s3api head-bucket --bucket "${CFN_BUCKET}" --region "${REGION}"
+echo "    OK: gc, --destroy and bootstrap refused; the stack's bucket and object were left intact"
 
 trap - EXIT INT TERM
 cleanup
 echo ""
-echo "==> asset-storage-ownership test passed (legacy custom + default storage upgraded transparently, unowned bucket refused then adopted by flag, tag loss refused, CDK names refused)"
+echo "==> asset-storage-ownership test passed (legacy custom, default and CDK-shaped storage upgraded transparently, unowned bucket refused then adopted by flag, tag loss refused, new CDK names and CloudFormation-owned storage refused)"

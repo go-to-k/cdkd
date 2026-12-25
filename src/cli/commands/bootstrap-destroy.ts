@@ -9,6 +9,7 @@ import {
   type ObjectIdentifier,
 } from '@aws-sdk/client-s3';
 import { ECRClient, DeleteRepositoryCommand } from '@aws-sdk/client-ecr';
+import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { getLogger } from '../../utils/logger.js';
 import type { Logger } from '../../types/config.js';
@@ -523,6 +524,12 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
           accountId,
           s3: awsClients.s3,
           ecr: ownershipEcr,
+          cloudFormation: () =>
+            new CloudFormationClient({
+              ...awsClientDefaults({ profile: options.profile }),
+              region,
+              ...(options.profile && { profile: options.profile }),
+            }),
           command: 'cdkd bootstrap --destroy',
         });
       } finally {

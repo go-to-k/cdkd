@@ -30,11 +30,11 @@ cdkd gc --older-than 7d
 Assets pile up because `cdkd destroy` never deletes them. Another stack, or a
 later rollback, may reference the same content hash.
 
-`cdkd gc` collects only the storage the region's marker names, and refuses a
-marker that names CDK bootstrap storage (`cdk-<qualifier>-assets-*`,
-`cdk-<qualifier>-container-assets-*`, `cdk-hnb659fds-*`,
-`cdktoolkit-stagingbucket-*`) or the state bucket, so it does not touch CDK bootstrap
-storage. That stays the job of `cdk gc`, which in turn cannot reach cdkd-owned
+`cdkd gc` collects only the storage the region's marker names. It refuses a
+marker that names the state bucket, or CDK-shaped storage
+(`cdk-<qualifier>-assets-*`, `cdk-<qualifier>-container-assets-*`,
+`cdk-hnb659fds-*`, `cdktoolkit-stagingbucket-*`) that a CloudFormation stack
+owns, so it does not touch CDK bootstrap storage. That stays the job of `cdk gc`, which in turn cannot reach cdkd-owned
 storage. See [Guards](#guards) for the ownership check.
 
 ## Options
@@ -121,8 +121,10 @@ gc deletes data, so it stops or keeps the item whenever something is unclear.
   bucket owner. gc refuses a bucket that this account does not own, and never
   empties it.
 - **cdkd may not own the storage.** Before it lists anything, gc refuses a
-  marker that names CDK bootstrap storage or the state bucket
-  (`ASSET_STORAGE_NOT_OWNED`). When the marker records cdkd's
+  marker that names the state bucket (`ASSET_STORAGE_NOT_OWNED`). For a
+  CDK-shaped name it asks CloudFormation (`cloudformation:DescribeStackResources`,
+  and the bucket's `aws:cloudformation:*` tags) and refuses only when a stack
+  owns the storage, or with `ASSET_STORAGE_OWNERSHIP_UNREAD` when it cannot ask. When the marker records cdkd's
   `cdkd:asset-storage` tag (storage bootstrapped by this version), gc reads the
   tag and refuses if it is missing, or `ASSET_STORAGE_OWNERSHIP_UNREAD` if
   `s3:GetBucketTagging` / `ecr:DescribeRepositories` /

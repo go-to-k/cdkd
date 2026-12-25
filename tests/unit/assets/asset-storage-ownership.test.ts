@@ -5,9 +5,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
-const { mockS3Send, mockEcrSend, mockLoggerWarn } = vi.hoisted(() => ({
+const { mockS3Send, mockEcrSend, mockCfnSend, mockLoggerWarn } = vi.hoisted(() => ({
   mockS3Send: vi.fn(),
   mockEcrSend: vi.fn(),
+  mockCfnSend: vi.fn(),
   mockLoggerWarn: vi.fn(),
 }));
 
@@ -126,6 +127,7 @@ function run(
   } = {}
 ) {
   const putRawObject = vi.fn().mockResolvedValue(undefined);
+  const cloudFormation = () => ({ send: mockCfnSend, destroy: vi.fn() });
   const promise = ensureAssetStorage({
     s3Client: new S3Client({}) as S3Client,
     ecrClient: new ECRClient({}) as ECRClient,
@@ -140,6 +142,7 @@ function run(
     ...(opts.containerRepoName !== undefined && { containerRepoName: opts.containerRepoName }),
     ...(opts.adoptExisting === true && { adoptExisting: true }),
     ...(opts.stateBucketName !== undefined && { stateBucketName: opts.stateBucketName }),
+    cloudFormation: cloudFormation as never,
   });
   const marker = () => {
     const [key, body] = putRawObject.mock.calls[0]! as [string, string];
@@ -157,6 +160,9 @@ const writes = () => [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockS3Send.mockReset();
+  mockEcrSend.mockReset();
+  mockCfnSend.mockReset();
 });
 
 describe('CDK bootstrap names are always refused', () => {
@@ -198,26 +204,97 @@ describe('CDK bootstrap names are always refused', () => {
     expect(putRawObject).not.toHaveBeenCalled();
   });
 
-  it('refuses a legacy marker naming CDK storage on re-bootstrap, and says to delete the marker', async () => {
-    const body = JSON.stringify({
-      assetBucket: 'cdk-hnb659fds-assets-123456789012-us-east-1',
-      containerRepo: 'cdk-hnb659fds-container-assets-123456789012-us-east-1',
-      assetSupportVersion: 1,
-      createdAt: '',
-    });
-    const { promise } = run({ markerBody: body, stateBucketName: 'cdkd-state-123456789012' });
-    await expect(promise).rejects.toMatchObject({
-      code: 'ASSET_STORAGE_NOT_OWNED',
-      message: expect.stringMatching(/Delete the marker with: aws s3api delete-object/),
-    });
-    expect(mockS3Send).not.toHaveBeenCalled();
-  });
-
   it('refuses an asset bucket that is the state bucket', async () => {
     const { promise } = run({ assetBucketName: 'my-state', stateBucketName: 'my-state' });
     await expect(promise).rejects.toMatchObject({ code: 'INVALID_OPTIONS' });
     expect(mockS3Send).not.toHaveBeenCalled();
   });
+});
+
+describe('a legacy marker naming CDK-shaped storage is decided by CloudFormation ownership', () => {
+  const CDK_BUCKET = 'cdk-hnb659fds-assets-123456789012-us-east-1';
+  const CDK_REPO = 'cdk-hnb659fds-container-assets-123456789012-us-east-1';
+  const cdkMarker = JSON.stringify({
+    assetBucket: CDK_BUCKET,
+    containerRepo: CDK_REPO,
+    assetSupportVersion: 1,
+    createdAt: '',
+  });
+  const notManaged = (id: string) =>
+    Object.assign(new Error(`Stack for ${id} does not exist`), { name: 'ValidationError' });
+
+  it('refuses when CloudFormation owns the bucket, before touching the storage', async () => {
+    mockCfnSend.mockImplementation(async (c: { input: { PhysicalResourceId: string } }) =>
+      c.input.PhysicalResourceId === CDK_BUCKET
+        ? { StackResources: [{ StackName: 'CDKToolkit' }] }
+        : Promise.reject(notManaged(c.input.PhysicalResourceId))
+    );
+    script({ bucketExists: true, repoExists: true, bucketTags: [], repoTags: [] });
+    const { promise, putRawObject } = run({ markerBody: cdkMarker, stateBucketName: 'cdkd-state-123456789012' });
+    await expect(promise).rejects.toMatchObject({
+      code: 'ASSET_STORAGE_NOT_OWNED',
+      message: expect.stringMatching(/stack 'CDKToolkit'[\s\S]*Delete the marker with: aws s3api delete-object/),
+    });
+    expect(mockS3Send.mock.calls.map((c) => c[0]._type)).not.toContain('HeadBucket');
+    expect(writes()).toEqual([]);
+    expect(putRawObject).not.toHaveBeenCalled();
+  });
+
+  it('refuses a bucket carrying aws:cloudformation tags even when no stack lists it', async () => {
+    mockCfnSend.mockImplementation(async (c: { input: { PhysicalResourceId: string } }) => {
+      throw notManaged(c.input.PhysicalResourceId);
+    });
+    script({
+      bucketExists: true,
+      repoExists: true,
+      bucketTags: [{ Key: 'aws:cloudformation:stack-name', Value: 'CDKToolkit' }],
+      repoTags: [],
+    });
+    const { promise } = run({ markerBody: cdkMarker });
+    await expect(promise).rejects.toMatchObject({ code: 'ASSET_STORAGE_NOT_OWNED' });
+    expect(writes()).toEqual([]);
+  });
+
+  it('works exactly as before when CloudFormation owns neither (an earlier cdkd created them)', async () => {
+    mockCfnSend.mockImplementation(async (c: { input: { PhysicalResourceId: string } }) => {
+      throw notManaged(c.input.PhysicalResourceId);
+    });
+    script({ bucketExists: true, repoExists: true, bucketTags: [], repoTags: [] });
+    const { promise, putRawObject, marker } = run({ markerBody: cdkMarker });
+    await promise;
+    expect(mockCfnSend.mock.calls.map((c) => c[0].input.PhysicalResourceId)).toEqual([CDK_BUCKET, CDK_REPO]);
+    expect(putRawObject).toHaveBeenCalledTimes(1);
+    expect(marker()).toMatchObject({ assetBucket: CDK_BUCKET, containerRepo: CDK_REPO });
+    expect(marker().assetBucketTagged).toBeUndefined();
+  });
+
+  it('fails closed, naming the permission, when CloudFormation cannot be asked', async () => {
+    mockCfnSend.mockRejectedValue(
+      Object.assign(new Error('denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } })
+    );
+    script({ bucketExists: true, repoExists: true, bucketTags: [], repoTags: [] });
+    const { promise } = run({ markerBody: cdkMarker });
+    await expect(promise).rejects.toMatchObject({
+      code: 'ASSET_STORAGE_OWNERSHIP_UNREAD',
+      message: expect.stringMatching(/cloudformation:DescribeStackResources/),
+    });
+    expect(writes()).toEqual([]);
+  });
+
+  it('a new CDK-shaped name with no marker never asks CloudFormation', async () => {
+    const { promise } = run({ containerRepoName: CDK_REPO });
+    await expect(promise).rejects.toMatchObject({ code: 'ASSET_STORAGE_CDK_BOOTSTRAP_NAME' });
+    expect(mockCfnSend).not.toHaveBeenCalled();
+    expect(mockEcrSend).not.toHaveBeenCalled();
+  });
+
+  it('a marker naming no CDK-shaped storage never asks CloudFormation', async () => {
+    script({ bucketExists: true, repoExists: true, bucketTags: [], repoTags: [] });
+    const body = JSON.stringify({ assetBucket: CUSTOM_BUCKET, containerRepo: CUSTOM_REPO, assetSupportVersion: 1, createdAt: '' });
+    await run({ markerBody: body }).promise;
+    expect(mockCfnSend).not.toHaveBeenCalled();
+  });
+
 });
 
 describe('creating storage tags it', () => {

@@ -10,6 +10,10 @@ import {
   TagResourceCommand,
   type ECRClient,
 } from '@aws-sdk/client-ecr';
+import {
+  DescribeStackResourcesCommand,
+  type CloudFormationClient,
+} from '@aws-sdk/client-cloudformation';
 import { CdkdError, normalizeAwsError } from '../../utils/error-handler.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -295,9 +299,13 @@ export interface OwnershipCheckArgs {
   accountId: string;
   s3: Pick<S3Client, 'send'>;
   ecr: Pick<ECRClient, 'send'>;
+  /** Built only when the marker names a CDK-shaped bucket or repo; destroyed after use. */
+  cloudFormation: CloudFormationFactory;
   /** The command being refused, e.g. `cdkd gc`. */
   command: string;
 }
+
+export type CloudFormationFactory = () => Pick<CloudFormationClient, 'send' | 'destroy'>;
 
 export interface OwnershipCheckResult {
   /** True only when the marker claims the tag and the resource is gone: skip that arm. */
@@ -314,7 +322,7 @@ export async function assertAssetStorageOwned(
   args: OwnershipCheckArgs
 ): Promise<OwnershipCheckResult> {
   const { marker, accountId, command } = args;
-  refuseUnownableMarker(args);
+  await refuseUnownableMarker(args);
 
   const result: OwnershipCheckResult = { bucketAbsent: false, repoAbsent: false };
   if (marker.assetBucketTagged === true) {
@@ -340,10 +348,17 @@ export async function assertAssetStorageOwned(
   return result;
 }
 
-/** No AWS call: a marker naming CDK bootstrap storage or the state bucket is never cdkd's. */
-export function refuseUnownableMarker(
-  args: Pick<OwnershipCheckArgs, 'marker' | 'markerKey' | 'stateBucket' | 'command'>
-): void {
+/**
+ * A marker naming the state bucket is never cdkd's asset storage (no AWS call). A marker naming a
+ * CDK-shaped bucket or repo is refused only when CloudFormation owns it: an earlier cdkd could
+ * have created storage under such a custom name, and that marker stays trusted.
+ */
+export async function refuseUnownableMarker(
+  args: Pick<
+    OwnershipCheckArgs,
+    'marker' | 'markerKey' | 'stateBucket' | 'command' | 's3' | 'accountId' | 'cloudFormation'
+  >
+): Promise<void> {
   const { marker, markerKey, stateBucket, command } = args;
   const dropMarker = `\nDelete the marker with: ${
     pasteableCommand('aws s3api delete-object', [
@@ -351,25 +366,6 @@ export function refuseUnownableMarker(
       { flag: '--key', value: markerKey, hole: 'marker-key' },
     ]).command
   }`;
-  const cdkBucket = isCdkBootstrapBucketName(marker.assetBucket);
-  const cdkRepo = isCdkBootstrapRepoName(marker.containerRepo);
-  if (cdkBucket || cdkRepo) {
-    const named = [
-      cdkBucket ? `asset bucket ${quotedIfPlain(marker.assetBucket, '(not a plain name)')}` : '',
-      cdkRepo ? `repository ${quotedIfPlain(marker.containerRepo, '(not a plain name)')}` : '',
-    ]
-      .filter((s) => s !== '')
-      .join(' and ');
-    throw new CdkdError(
-      `The bootstrap marker ${quotedIfPlain(markerKey, 'for this region')} names AWS CDK ` +
-        `bootstrap storage (${named}), which the CDKToolkit CloudFormation stack owns. Refusing ` +
-        `to run ${commandShown(command)} on it: that would delete CDK assets. Delete the marker ` +
-        `object itself (not with ${destroyCommand()}); deploys then publish to the CDK bootstrap ` +
-        `storage, and ${bootstrapCommand()} can create cdkd-owned storage under another name.` +
-        dropMarker,
-      'ASSET_STORAGE_NOT_OWNED'
-    );
-  }
   if (marker.assetBucket === stateBucket) {
     throw new CdkdError(
       `The bootstrap marker ${quotedIfPlain(markerKey, 'for this region')} names the state ` +
@@ -380,6 +376,116 @@ export function refuseUnownableMarker(
       'ASSET_STORAGE_NOT_OWNED'
     );
   }
+
+  const cdkBucket = isCdkBootstrapBucketName(marker.assetBucket);
+  const cdkRepo = isCdkBootstrapRepoName(marker.containerRepo);
+  if (!cdkBucket && !cdkRepo) return;
+  const cfn = args.cloudFormation();
+  try {
+    const owners: string[] = [];
+    if (cdkBucket) {
+      const stack = await cloudFormationOwner(cfn, args, 'bucket', marker.assetBucket);
+      if (stack !== undefined) {
+        owners.push(
+          `asset bucket ${quotedIfPlain(marker.assetBucket, '(not a plain name)')} (${stack})`
+        );
+      }
+    }
+    if (cdkRepo) {
+      const stack = await cloudFormationOwner(cfn, args, 'repo', marker.containerRepo);
+      if (stack !== undefined) {
+        owners.push(
+          `repository ${quotedIfPlain(marker.containerRepo, '(not a plain name)')} (${stack})`
+        );
+      }
+    }
+    if (owners.length === 0) return;
+    throw new CdkdError(
+      `The bootstrap marker ${quotedIfPlain(markerKey, 'for this region')} names storage a ` +
+        `CloudFormation stack owns: ${owners.join(' and ')}. Refusing to run ` +
+        `${commandShown(command)} on it: that would delete what the stack manages, such as CDK ` +
+        `assets. Delete the marker object itself (not with ${destroyCommand()}); deploys then ` +
+        `publish to the CDK bootstrap storage, and ${bootstrapCommand()} can create cdkd-owned ` +
+        `storage under another name.` +
+        dropMarker,
+      'ASSET_STORAGE_NOT_OWNED'
+    );
+  } finally {
+    cfn.destroy();
+  }
+}
+
+/**
+ * The owning stack, described for the message, or undefined when CloudFormation does not own the
+ * resource. Any read that cannot answer refuses (fail closed).
+ */
+async function cloudFormationOwner(
+  cfn: Pick<CloudFormationClient, 'send'>,
+  args: Pick<OwnershipCheckArgs, 's3' | 'accountId' | 'command'>,
+  kind: 'bucket' | 'repo',
+  name: string
+): Promise<string | undefined> {
+  try {
+    const out = await cfn.send(new DescribeStackResourcesCommand({ PhysicalResourceId: name }));
+    const stack = out.StackResources?.[0]?.StackName;
+    if (stack !== undefined)
+      return `stack ${quotedIfPlain(stack, 'with a name that is not plain')}`;
+  } catch (error) {
+    const err = error as { name?: string; message?: string };
+    const notManaged = err.name === 'ValidationError' && /does not exist/i.test(err.message ?? '');
+    if (!notManaged)
+      throw cfnUnreadError(
+        kind,
+        name,
+        args.command,
+        'cloudformation:DescribeStackResources',
+        error
+      );
+  }
+  if (kind === 'repo') return undefined;
+  let tags: Tag[];
+  try {
+    const out = await args.s3.send(
+      new GetBucketTaggingCommand({ Bucket: name, ExpectedBucketOwner: args.accountId })
+    );
+    tags = out.TagSet ?? [];
+  } catch (error) {
+    const errName = (error as { name?: string }).name;
+    if (errName === 'NoSuchTagSet' || errName === 'NoSuchBucket' || errName === 'NotFound') {
+      return undefined;
+    }
+    throw cfnUnreadError(kind, name, args.command, 's3:GetBucketTagging', error);
+  }
+  const stackTag = tags.find(
+    (t) => t.Key === 'aws:cloudformation:stack-name' || t.Key === 'aws:cloudformation:logical-id'
+  );
+  return stackTag === undefined ? undefined : 'tagged by a CloudFormation stack';
+}
+
+function cfnUnreadError(
+  kind: 'bucket' | 'repo',
+  name: string,
+  command: string,
+  permission: string,
+  error: unknown
+): Error {
+  if (!isAccessDeniedName(error)) {
+    return normalizeAwsError(error, {
+      ...(kind === 'bucket' && { bucket: name }),
+      operation: permission.split(':')[1]!,
+    });
+  }
+  const subject =
+    kind === 'bucket'
+      ? `asset bucket ${quotedIfPlain(name, 'named by the marker')}`
+      : `container-asset repository ${quotedIfPlain(name, 'named by the marker')}`;
+  return new CdkdError(
+    `The ${subject} has the shape of AWS CDK bootstrap storage, and cdkd cannot check whether a ` +
+      `CloudFormation stack owns it: ${permission} was denied. Refusing to run ` +
+      `${commandShown(command)} on it. Grant ${permission} to the identity running it and re-run.`,
+    'ASSET_STORAGE_OWNERSHIP_UNREAD',
+    error as Error
+  );
 }
 
 function unverifiedError(

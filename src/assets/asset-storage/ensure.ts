@@ -12,7 +12,10 @@ import {
   CreateRepositoryCommand,
   PutImageTagMutabilityCommand,
 } from '@aws-sdk/client-ecr';
+import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { safeMsg } from '../../utils/display-safe.js';
+import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
+import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { getLogger } from '../../utils/logger.js';
 import { CdkdError, normalizeAwsError } from '../../utils/error-handler.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
@@ -43,6 +46,7 @@ import {
   writeBucketOwnershipTag,
   writeRepoOwnershipTag,
   type AdoptionBasis,
+  type CloudFormationFactory,
   type TagWrite,
 } from './ownership.js';
 import { isCrossRegionRedirect, assertAssetBucketRegion } from './bucket-region.js';
@@ -78,6 +82,8 @@ export interface EnsureAssetStorageOptions {
   adoptExisting?: boolean;
   /** The asset bucket may never be the state bucket; auto-create's default names cannot be. */
   stateBucketName?: string;
+  /** Asked only when the region's marker names CDK-shaped storage. */
+  cloudFormation?: CloudFormationFactory;
 }
 
 export function assetKeyOnStateBucketError(bucket: string): CdkdError {
@@ -169,23 +175,36 @@ export async function ensureAssetStorage(
     existingMarker?.containerRepo ??
     getCdkdContainerRepoName(accountId, region);
   if (existingMarker) {
-    refuseUnownableMarker({
+    // The names equal the marker's here (the conflict check above), so a CDK-shaped one is
+    // storage an earlier cdkd recorded: refused only when CloudFormation owns it.
+    await refuseUnownableMarker({
       marker: existingMarker,
       markerKey,
       stateBucket: options.stateBucketName ?? '',
       command: 'cdkd bootstrap',
+      s3: s3Client,
+      accountId,
+      cloudFormation:
+        options.cloudFormation ??
+        (() =>
+          new CloudFormationClient({
+            ...awsClientDefaults({}),
+            region: canonicalizeRegion(region),
+          })),
     });
+  } else {
+    // A new name of CDK shape is refused outright, before the storage is touched.
+    refuseCdkBootstrapName(
+      'bucket',
+      assetBucket,
+      options.assetBucketName !== undefined ? '--asset-bucket' : 'The asset bucket name'
+    );
+    refuseCdkBootstrapName(
+      'repo',
+      containerRepo,
+      options.containerRepoName !== undefined ? '--container-repo' : 'The repository name'
+    );
   }
-  refuseCdkBootstrapName(
-    'bucket',
-    assetBucket,
-    options.assetBucketName !== undefined ? '--asset-bucket' : 'The asset bucket name'
-  );
-  refuseCdkBootstrapName(
-    'repo',
-    containerRepo,
-    options.containerRepoName !== undefined ? '--container-repo' : 'The repository name'
-  );
   if (options.stateBucketName !== undefined && assetBucket === options.stateBucketName) {
     throw new CdkdError(
       safeMsg`The asset bucket ${assetBucket} is also the state bucket. Refusing: ${proseQuoted(cdkdRemedy('cdkd gc'))} and ` +

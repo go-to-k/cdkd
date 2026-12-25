@@ -328,25 +328,7 @@ describe('cdkd bootstrap', () => {
     expect(mockStsSend).not.toHaveBeenCalled();
   });
 
-  it('refuses a CDK bootstrap name for each storage flag before any AWS call, flag or not', async () => {
-    const refused = { code: 'ASSET_STORAGE_CDK_BOOTSTRAP_NAME' };
-    await expect(
-      runBootstrap([
-        '--region',
-        'us-east-1',
-        '--asset-bucket',
-        'cdk-hnb659fds-assets-123456789012-us-east-1',
-        '--adopt-existing-asset-storage',
-      ])
-    ).rejects.toMatchObject(refused);
-    await expect(
-      runBootstrap([
-        '--region',
-        'us-east-1',
-        '--container-repo',
-        'cdk-hnb659fds-container-assets-123456789012-us-east-1',
-      ])
-    ).rejects.toMatchObject(refused);
+  it('refuses a CDK bootstrap name for --state-bucket before any AWS call', async () => {
     await expect(
       runBootstrap([
         '--region',
@@ -354,9 +336,24 @@ describe('cdkd bootstrap', () => {
         '--state-bucket',
         'cdk-hnb659fds-assets-123456789012-us-east-1',
       ])
-    ).rejects.toMatchObject(refused);
+    ).rejects.toMatchObject({ code: 'ASSET_STORAGE_CDK_BOOTSTRAP_NAME' });
     expect(mockS3Send).not.toHaveBeenCalled();
     expect(mockStsSend).not.toHaveBeenCalled();
+  });
+
+  it('leaves a CDK-shaped --asset-bucket to ensureAssetStorage, which knows the marker', async () => {
+    scriptStateBucket(false);
+
+    await runBootstrap([
+      '--region',
+      'us-east-1',
+      '--asset-bucket',
+      'cdk-hnb659fds-assets-123456789012-us-east-1',
+    ]);
+
+    const call = mockEnsureAssetStorage.mock.calls[0]![0] as Record<string, unknown>;
+    expect(call['assetBucketName']).toBe('cdk-hnb659fds-assets-123456789012-us-east-1');
+    expect(typeof call['cloudFormation']).toBe('function');
   });
 
   it('bootstraps the PROFILE region when the user names none (issue #2029)', async () => {

@@ -2,6 +2,7 @@ import { Command, Option } from 'commander';
 import { S3Client, HeadBucketCommand } from '@aws-sdk/client-s3';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { ECRClient } from '@aws-sdk/client-ecr';
+import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { KMSClient } from '@aws-sdk/client-kms';
 import { commonOptions } from '../options.js';
 import { getLogger } from '../../utils/logger.js';
@@ -330,6 +331,12 @@ async function bootstrapCommand(options: {
           ...(options.containerRepo && { containerRepoName: options.containerRepo }),
           ...(options.adoptExistingAssetStorage === true && { adoptExisting: true }),
           stateBucketName: bucketName,
+          cloudFormation: () =>
+            new CloudFormationClient({
+              ...awsClientDefaults({ profile: options.profile }),
+              region,
+              ...(options.profile && { profile: options.profile }),
+            }),
           ...(assetKmsKeyArn !== undefined && {
             kms: { keyArn: assetKmsKeyArn, stateBucketName: bucketName },
           }),
@@ -601,12 +608,12 @@ export function createBootstrapCommand(): Command {
         // `!== undefined`: explicit empty names must reach the validator and be rejected.
         if (options.assetBucket !== undefined) {
           validateAssetBucketName(options.assetBucket);
-          refuseCdkBootstrapName('bucket', options.assetBucket, '--asset-bucket');
         }
         if (options.containerRepo !== undefined) {
           validateContainerRepoName(options.containerRepo);
-          refuseCdkBootstrapName('repo', options.containerRepo, '--container-repo');
         }
+        // CDK-shaped --asset-bucket / --container-repo are refused by ensureAssetStorage, which
+        // knows whether the region's marker already names them.
         if (options.stateBucket !== undefined) {
           refuseCdkBootstrapName('state-bucket', options.stateBucket, '--state-bucket');
         }

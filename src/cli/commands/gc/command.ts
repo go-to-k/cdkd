@@ -1,5 +1,6 @@
 import { S3Client } from '@aws-sdk/client-s3';
 import { ECRClient } from '@aws-sdk/client-ecr';
+import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -177,6 +178,12 @@ export async function gcCommand(options: GcOptions): Promise<void> {
             accountId,
             s3: awsClients.s3,
             ecr: ecrClient,
+            cloudFormation: () =>
+              new CloudFormationClient({
+                ...awsClientDefaults({ profile: options.profile }),
+                region,
+                ...(options.profile && { profile: options.profile }),
+              }),
             command: 'cdkd gc',
           });
 

@@ -198,7 +198,8 @@ predictable bootstrap bucket names). Two layers:
 - Same-account storage cdkd did not create is not adopted either: bootstrap
   takes an existing bucket / repo only by default name, a marker that already
   names it, the `cdkd:asset-storage` tag it writes on create, or
-  `--adopt-existing-asset-storage`; CDK bootstrap names are always refused.
+  `--adopt-existing-asset-storage`. A new CDK bootstrap name is always refused;
+  one a marker already records is refused only when CloudFormation owns it.
   gc and `bootstrap --destroy` re-check (tag when the marker records it, else
   the marker record) before any delete; deploys never read tags.
 - Every S3 call against the asset bucket (`HeadObject` existence check,

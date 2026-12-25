@@ -448,10 +448,20 @@ the record of ownership.
 
 A name with the shape of AWS CDK bootstrap storage (`cdk-<qualifier>-assets-…`,
 `cdk-<qualifier>-container-assets-…`, `cdk-hnb659fds-…`,
-`cdktoolkit-stagingbucket-…`) is always refused, flag or not, for
+`cdktoolkit-stagingbucket-…`) is refused as a new name, flag or not, for
 `--asset-bucket`, `--container-repo` and `--state-bucket`. So is an asset
 bucket that is also the state bucket. To keep publishing to CDK bootstrap
 storage, bootstrap with `--no-assets`.
+
+An earlier cdkd may have created storage under such a name, so when the
+region's marker already names a CDK-shaped bucket or repository, `cdkd
+bootstrap`, `cdkd gc` and `cdkd bootstrap --destroy` ask CloudFormation
+instead. They refuse only when a stack owns it: `DescribeStackResources` finds
+it, or the bucket carries an `aws:cloudformation:*` tag. Otherwise everything
+works as before. This check needs `cloudformation:DescribeStackResources`
+(and `s3:GetBucketTagging` for the bucket), runs only for CDK-shaped names,
+and refuses with `ASSET_STORAGE_OWNERSHIP_UNREAD` when it cannot be made.
+Deploys never run it.
 
 `cdkd gc` and `cdkd bootstrap --destroy` check ownership before they list or
 delete anything. A marker written by this cdkd records whether the tag is on
@@ -459,9 +469,9 @@ the storage; when it is, they read the tag, which needs `s3:GetBucketTagging`
 and `ecr:DescribeRepositories` / `ecr:ListTagsForResource`, and refuse when it
 is missing or cannot be read.
 A marker written by an earlier cdkd is trusted as it is and needs no new
-permission. A marker that names CDK bootstrap storage or the state bucket is
-refused; delete the marker object itself (the refusal prints the command),
-not with `--destroy`. Deploys never read the tag.
+permission. A marker that names the state bucket, or storage a CloudFormation
+stack owns, is refused; delete the marker object itself (the refusal prints
+the command), not with `--destroy`. Deploys never read the tag.
 
 ### Edge cases
 
@@ -595,9 +605,9 @@ the CDK CLI's own prerequisite again.
 | `ASSET_STORAGE_NAME_CONFLICT` | Re-bootstrapping a region with `--asset-bucket` / `--container-repo` names that differ from the ones its marker records. |
 | `ASSET_STORAGE_FOREIGN_REGION_BUCKET` | The named asset bucket is owned by this account but is in another region. |
 | `ASSET_STORAGE_FOREIGN_BUCKET` | The named asset bucket is owned by another account, or access to it is denied. |
-| `ASSET_STORAGE_NOT_OWNED` | An existing bucket / repository cdkd cannot prove it owns, without `--adopt-existing-asset-storage`; storage whose marker records the ownership tag but that no longer carries it; or a marker naming CDK bootstrap storage or the state bucket. See [Existing storage and ownership](#existing-storage-and-ownership). |
-| `ASSET_STORAGE_CDK_BOOTSTRAP_NAME` | `--asset-bucket` / `--container-repo` / `--state-bucket` has the shape of AWS CDK bootstrap storage. |
-| `ASSET_STORAGE_OWNERSHIP_UNREAD` | Teardown (and `cdkd gc`): the marker records the ownership tag, but it cannot be read (`s3:GetBucketTagging` / `ecr:ListTagsForResource` denied), or ECR returned no repository ARN to read it by. |
+| `ASSET_STORAGE_NOT_OWNED` | An existing bucket / repository cdkd cannot prove it owns, without `--adopt-existing-asset-storage`; storage whose marker records the ownership tag but that no longer carries it; or a marker naming the state bucket or storage a CloudFormation stack owns. See [Existing storage and ownership](#existing-storage-and-ownership). |
+| `ASSET_STORAGE_CDK_BOOTSTRAP_NAME` | A new `--asset-bucket` / `--container-repo` (one the region's marker does not name) or a `--state-bucket` has the shape of AWS CDK bootstrap storage. |
+| `ASSET_STORAGE_OWNERSHIP_UNREAD` | Bootstrap, teardown or `cdkd gc` cannot finish an ownership read it needs: the recorded ownership tag (`s3:GetBucketTagging` / `ecr:DescribeRepositories` / `ecr:ListTagsForResource` denied, or no repository ARN), or the CloudFormation owner of a CDK-shaped name the marker records (`cloudformation:DescribeStackResources` / `s3:GetBucketTagging` denied). |
 | `INVALID_ASSET_STORAGE_NAME` | An `--asset-bucket` / `--container-repo` name fails the validation rules. |
 | `INVALID_OPTIONS` | Contradictory flags: `--asset-bucket` / `--container-repo` / `--adopt-existing-asset-storage` / `--bootstrap-kms-key-id` with `--destroy` or `--no-assets`, an `--asset-bucket` that is the state bucket, `--state-kms-key-id` with `--destroy`, or `--include-state-bucket` without `--destroy`. A `--state-kms-key-id` / `--bootstrap-kms-key-id` key that is empty, missing, unreadable, in another region, AWS managed (including `AWS_MANAGED_KEY`), disabled or not a symmetric encryption key. `--bootstrap-kms-key-id` when the asset bucket is also the state bucket. |
 | `STATE_BUCKET_ENCRYPTION_UNREAD` / `ASSET_BUCKET_ENCRYPTION_UNREAD` | `--state-kms-key-id` / `--bootstrap-kms-key-id` on a bucket whose current default encryption cannot be read. |

@@ -13,7 +13,28 @@ const h = vi.hoisted(() => ({
   bucketTags: [] as { Key: string; Value: string }[] | Error,
   repoTags: [] as { Key: string; Value: string }[] | Error,
   repoExists: true,
+  cfn: 'unowned' as 'owned' | 'unowned' | 'denied',
 }));
+
+vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-cloudformation')>();
+  return {
+    ...actual,
+    CloudFormationClient: vi.fn(() => ({
+      send: async (cmd: { constructor: { name: string }; input: { PhysicalResourceId?: string } }) => {
+        h.calls.push(`cfn:${cmd.constructor.name}`);
+        if (h.cfn === 'denied') {
+          throw Object.assign(new Error('denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } });
+        }
+        if (h.cfn === 'owned') return { StackResources: [{ StackName: 'CDKToolkit' }] };
+        throw Object.assign(new Error(`Stack for ${cmd.input.PhysicalResourceId} does not exist`), {
+          name: 'ValidationError',
+        });
+      },
+      destroy: vi.fn(),
+    })),
+  };
+});
 
 vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/state/gc-marker.js')>()),
@@ -171,6 +192,7 @@ beforeEach(() => {
   h.bucketTags = OWNED;
   h.repoTags = OWNED;
   h.repoExists = true;
+  h.cfn = 'unowned';
 });
 
 describe.each(Object.keys(commands) as (keyof typeof commands)[])('cdkd %s', (command) => {
@@ -183,6 +205,25 @@ describe.each(Object.keys(commands) as (keyof typeof commands)[])('cdkd %s', (co
     await runIt();
     expect(h.calls.filter((c) => /Tagging|ListTagsForResource/.test(c))).toEqual([]);
     expect(h.calls).toEqual(expect.arrayContaining(ASSET_DELETES[command]));
+  });
+
+  it('a legacy marker naming CDK-shaped storage CloudFormation does not own deletes as before', async () => {
+    h.objects.set(
+      MARKER_KEY,
+      marker({
+        assetBucket: 'cdk-myq-assets-123456789012-us-east-1',
+        containerRepo: 'cdk-myq-container-assets-123456789012-us-east-1',
+      })
+    );
+    await runIt();
+    expect(h.calls.filter((c) => c === 'cfn:DescribeStackResourcesCommand')).toHaveLength(2);
+    expect(h.calls).toEqual(expect.arrayContaining(ASSET_DELETES[command]));
+  });
+
+  it('a marker naming no CDK-shaped storage never asks CloudFormation', async () => {
+    h.objects.set(MARKER_KEY, marker());
+    await runIt();
+    expect(h.calls.filter((c) => c.startsWith('cfn:'))).toEqual([]);
   });
 
   it('a tagged marker with the tag present deletes as before', async () => {
@@ -205,18 +246,31 @@ describe.each(Object.keys(commands) as (keyof typeof commands)[])('cdkd %s', (co
   // The population: every refusal leaves every delete (and every asset listing) unsent.
   it.each<[string, () => void, string]>([
     [
-      'a legacy marker naming the CDK bootstrap bucket',
-      () => h.objects.set(MARKER_KEY, marker({ assetBucket: 'cdk-hnb659fds-assets-123456789012-us-east-1' })),
+      'a legacy marker naming a CloudFormation-owned CDK bootstrap bucket',
+      () => {
+        h.objects.set(MARKER_KEY, marker({ assetBucket: 'cdk-hnb659fds-assets-123456789012-us-east-1' }));
+        h.cfn = 'owned';
+      },
       'ASSET_STORAGE_NOT_OWNED',
     ],
     [
-      'a legacy marker naming the CDK bootstrap repository',
-      () =>
+      'a legacy marker naming a CloudFormation-owned CDK bootstrap repository',
+      () => {
         h.objects.set(
           MARKER_KEY,
           marker({ containerRepo: 'cdk-hnb659fds-container-assets-123456789012-us-east-1' })
-        ),
+        );
+        h.cfn = 'owned';
+      },
       'ASSET_STORAGE_NOT_OWNED',
+    ],
+    [
+      'a legacy marker naming CDK-shaped storage when CloudFormation cannot be asked',
+      () => {
+        h.objects.set(MARKER_KEY, marker({ assetBucket: 'cdk-hnb659fds-assets-123456789012-us-east-1' }));
+        h.cfn = 'denied';
+      },
+      'ASSET_STORAGE_OWNERSHIP_UNREAD',
     ],
     [
       'a marker naming the state bucket as the asset bucket',
