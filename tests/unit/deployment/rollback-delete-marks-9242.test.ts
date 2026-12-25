@@ -90,12 +90,12 @@ function driver(
     store.saves++;
   });
   /** Each delete sent, with whether a kill there leaves an unmarked record of it. */
-  const deletes: Array<{ physicalId: string; unmarked: string[] }> = [];
+  const deletes: Array<{ physicalId: string; unmarked: string[]; inFlight?: string[] }> = [];
   const del = vi.fn(async (_logicalId: string, physicalId: string) => {
     const unmarked = Object.entries(store.saved.resources)
       .filter(([id, record]) => record.physicalId === physicalId && !store.saved.suspects.has(id))
       .map(([id]) => id);
-    deletes.push({ physicalId, unmarked });
+    deletes.push({ physicalId, unmarked, inFlight: [...store.saved.suspects].sort() });
     return undefined;
   });
   const wired = { delete: del, ...provider };
@@ -237,6 +237,16 @@ describe('every replay delete leaves no unmarked saved record of what it deletes
     }
   });
 
+  it("saves the marker naming the finish arm's id before its delete of the new copy is sent", async () => {
+    const finish = SITES.find((x) => x.name.includes('finish'))!;
+    const state = finish.state();
+    const d = driver(state, finish.provider());
+    await replayRollback(createFirst(), state, 'S', d.ctx, { afterOp: d.afterOp });
+    expect(d.deletes.map((x) => x.physicalId)).toEqual(['new-b']);
+    expect(d.deletes.find((x) => x.physicalId === 'new-b')?.inFlight).toEqual(['B']);
+    expect(state['B']?.physicalId).toBe('old-b');
+  });
+
   it('a marker that cannot be saved sends no delete and keeps the record', async () => {
     const state = { B: res('phys-B') };
     const d = driver(state, {}, { failMarkerSave: true });
@@ -320,7 +330,7 @@ describe('every replay delete leaves no unmarked saved record of what it deletes
     await replayFailedOperations(failed, state, 'S', d.ctx, { afterOp: d.afterOp });
     expect(update).toHaveBeenCalledOnce();
     expect(order).toEqual(['marked B']);
-    expect(d.deletes).toEqual([{ physicalId: 'phys-B', unmarked: [] }]);
+    expect(d.deletes).toEqual([{ physicalId: 'phys-B', unmarked: [], inFlight: ['B'] }]);
   });
 
   it("a revert whose update replaces the resource marks it before the update's delete", async () => {
@@ -359,6 +369,6 @@ describe('every replay delete leaves no unmarked saved record of what it deletes
     await replayRollback(ops, state, 'S', d.ctx, { afterOp: d.afterOp });
     expect(update).toHaveBeenCalledOnce();
     expect(order).toEqual(['marked B']);
-    expect(d.deletes).toEqual([{ physicalId: 'phys-B', unmarked: [] }]);
+    expect(d.deletes).toEqual([{ physicalId: 'phys-B', unmarked: [], inFlight: ['B'] }]);
   });
 });
