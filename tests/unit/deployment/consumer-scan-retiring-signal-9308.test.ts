@@ -30,11 +30,15 @@ const SITES: Record<string, 'lock-field' | 'destroy-lock' | 'before-lock'> = {
   'src/cli/commands/destroy-runner/preflight.ts': 'before-lock',
 };
 
+// The module that defines the scan, and wraps it for destroy (#9294).
+const SCAN_MODULE = 'src/state/active-import-consumers.ts';
+
 const callSites = (): Map<string, string> => {
   const found = new Map<string, string>();
   for (const path of sources(join(ROOT, 'src'))) {
+    if (relative(ROOT, path) === SCAN_MODULE) continue;
     const text = readFileSync(path, 'utf8');
-    if (/\bscanActiveConsumers\(/.test(text.replace(/export async function scanActiveConsumers\(/, ''))) {
+    if (/\b(?:scanActiveConsumers|refuseDestroyOfImportedProducer)\(/.test(text)) {
       found.set(relative(ROOT, path), text);
     }
   }
