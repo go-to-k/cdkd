@@ -180,6 +180,9 @@ What to do for each:
   right after the last deploy did not show what it left there, AWS may have
   applied that deploy late: the revert marks the property unsettled, so the
   next `cdkd deploy` sends your app's value again (`--dry-run` marks nothing).
+  An entry the deploy left in place in a list it changed, such as a managed
+  policy or a security group rule added outside cdkd, does not count as not
+  shown, so the revert removes it.
 - **`naming a resource deleted outside cdkd`** is printed as
   `✗ <stack>/<id> (<type>): refused to revert — its revert would send the id of ...`,
   naming the deleted resource. The revert would point the resource at one
