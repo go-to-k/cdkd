@@ -28,6 +28,7 @@ import { InterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js
 import { recordDetectedCcInstanceVolumes } from '../providers/ec2/instance-volume-identity.js';
 import { overlayLiveDeleteOnTermination } from './ec2-instance-read.js';
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { withCurrentVersionMembers } from './versioned-read-members.js';
 
 /** Never log the model body at warn: it can hold resolved secrets. Key names only. */
 export function parseResourceModel(
@@ -169,7 +170,7 @@ export async function readCcResourceModelOutcome(
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { failure: 'GetResource returned a model that is not an object', transient: false };
     }
-    return { model: parsed as Record<string, unknown> };
+    return { model: withCurrentVersionMembers(resourceType, parsed as Record<string, unknown>) };
   } catch (error) {
     if (error instanceof InterruptedWaitError) throw error;
     log.debug(
@@ -325,7 +326,11 @@ export async function readCurrentState(
         for (const id of unread) noteUnreadElement(context, 'Targets', 'Id', id);
       },
     });
-    return underDeclaredKeys(resourceType, properties, model);
+    return underDeclaredKeys(
+      resourceType,
+      properties,
+      withCurrentVersionMembers(resourceType, model)
+    );
   } catch (error) {
     const err = error as { name?: string };
     if (err.name === 'ResourceNotFoundException') {

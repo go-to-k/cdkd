@@ -258,7 +258,6 @@ async function destroyStackInRegion(
           );
           resolve(undefined);
         }, NOECHO_PRINTING_BIND_CAP_MS);
-        timer.unref?.();
       });
       const bound = Promise.resolve()
         .then(() => ctx.noEchoReresolver?.printingNoEchoValues())

@@ -64,6 +64,14 @@ cleanup() {
       --filters "Key=Name,Values=${MW_NAME}" --query 'WindowIdentities[].WindowId' --output text 2>/dev/null); do
     aws ssm delete-maintenance-window --window-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
   done
+  for id in $(aws emr-serverless list-applications --region "${REGION}" \
+      --states CREATED STARTED STOPPED --query "applications[?name=='${STACK}-app'].id" --output text 2>/dev/null); do
+    aws emr-serverless delete-application --application-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  for id in $(aws kafka list-configurations --region "${REGION}" \
+      --query "Configurations[?Name=='${STACK}-config'].Arn" --output text 2>/dev/null); do
+    aws kafka delete-configuration --arn "${id}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -181,6 +189,27 @@ expect_failed_deploy() { # usage: expect_failed_deploy "<what>" <phase> [extra f
   fi
 }
 
+app_id() { # the EMR Serverless application's physical id, from the state record
+  state_json | jq -r '[.resources[] | select(.resourceType == "AWS::EMRServerless::Application") | .physicalId] | first // ""'
+}
+app_cores() { # spark.executor.cores as the service itself returns it
+  aws emr-serverless get-application --application-id "$(app_id)" --region "${REGION}" \
+    --query 'application.runtimeConfiguration[0].properties."spark.executor.cores"' --output text
+}
+app_unsettled() {
+  state_json | jq -r '[.resources[] | select(.resourceType == "AWS::EMRServerless::Application")
+    | (.unsettledProperties // [])[]] | sort | join(",")'
+}
+
+config_revisions() { # the configuration's descriptions by revision, joined with "|"
+  aws kafka list-configuration-revisions --arn "${CONFIG_ARN}" --region "${REGION}" --output json \
+    | jq -r '.Revisions | sort_by(.Revision) | map(.Description // "") | join("|")'
+}
+config_unsettled() {
+  state_json | jq -r '[.resources[] | select(.resourceType == "AWS::MSK::Configuration")
+    | (.unsettledProperties // [])[]] | sort | join(",")'
+}
+
 echo "==> Arm 1: deploy base values (A)"
 deploy_phase base
 assert_eq "AWS values after the base deploy" "${VALUES_A}" "$(mw_values)"
@@ -195,6 +224,32 @@ assert_holds "arm 2: AWS values after cdkd rollback (A)" "${VALUES_A}"
 assert_eq "arm 2: record values after rollback" "${VALUES_A}" "$(record_values)"
 assert_unsettled_cleared_or_lagged "arm 2: record unsettledProperties after rollback"
 echo "    OK: rollback restored A, nothing landed later"
+
+echo "==> Arm 2b (filled-empty-list): the reverted list AWS reads back with an empty member settles"
+APP_ID="$(app_id)"
+[ -n "${APP_ID}" ] || { echo "FAIL: arm 2b: no application id in state" >&2; exit 1; }
+FILLED="$(aws cloudcontrol get-resource --type-name AWS::EMRServerless::Application --identifier "${APP_ID}" \
+  --region "${REGION}" --query 'ResourceDescription.Properties' --output text \
+  | jq -c '.RuntimeConfiguration[0].Configurations')"
+assert_eq "arm 2b: Cloud Control fills Configurations in (premise)" "[]" "${FILLED}"
+assert_eq "arm 2b: AWS value after the rollback" "2" "$(app_cores)"
+UNSETTLED="$(app_unsettled)"
+assert_eq "arm 2b: record unsettledProperties after the rollback" "" "${UNSETTLED}"
+DRIFT_JSON="$(mktemp)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_JSON}" || true
+assert_eq "arm 2b: drift compared the application and the configuration, and found none" "App,Config" \
+  "$(jq -r '[.[] | .clean[]? | (.logicalId? // .) | select(. == "App" or . == "Config")] | sort | join(",")' "${DRIFT_JSON}")"
+rm -f "${DRIFT_JSON}"
+echo "    OK: no unsettled name and no drift on the application"
+
+echo "==> Arm 2c (versioned-description): one revision per change, read from the latest one"
+CONFIG_ARN="$(state_json | jq -r '[.resources[] | select(.resourceType == "AWS::MSK::Configuration") | .physicalId] | first // ""')"
+[ -n "${CONFIG_ARN}" ] || { echo "FAIL: arm 2c: no configuration ARN in state" >&2; exit 1; }
+assert_eq "arm 2c: revisions after the deploy, its change and the rollback" \
+  "config base|config changed|config base" "$(config_revisions)"
+UNSETTLED="$(config_unsettled)"
+assert_eq "arm 2c: record unsettledProperties" "" "${UNSETTLED}"
+echo "    OK: the change and its rollback made one revision each"
 
 echo "==> Arm 3 (automatic-rollback): AWS at B out of band, record A + unsettled, failing deploy of C"
 oob_set 'cron(0 3 ? * SUN *)' 3 true 'mw changed'
@@ -214,6 +269,12 @@ deploy_phase base
 assert_holds "arm 4: AWS values after the deploy re-sent the unsettled properties (A)" "${VALUES_A}"
 assert_eq "arm 4: record values after the deploy" "${VALUES_A}" "$(record_values)"
 assert_unsettled_cleared_or_lagged "arm 4: record unsettledProperties after the deploy"
+APP_UPDATED="$(aws emr-serverless get-application --application-id "${APP_ID}" --region "${REGION}" --query 'application.updatedAt' --output text)"
+deploy_phase base
+assert_eq "arm 4: an unchanged deploy does not update the application" "${APP_UPDATED}" \
+  "$(aws emr-serverless get-application --application-id "${APP_ID}" --region "${REGION}" --query 'application.updatedAt' --output text)"
+assert_eq "arm 4: unchanged deploys add no configuration revision" \
+  "config base|config changed|config base" "$(config_revisions)"
 echo "    OK: the deploy re-sent A over the B AWS held"
 
 echo "==> Arm 5 (removal-confirm): Description unsettled and absent, a late write lands during the deploy removing it"
@@ -276,7 +337,29 @@ case "$(unsettled_of)" in
   "Description") echo "    note: arm 5 kept Description unsettled (the post-check read lagged)" ;;
   *) assert_eq "arm 5: record unsettledProperties after the deploy" "" "$(unsettled_of)" ;;
 esac
+assert_eq "arm 5: the removed description is gone from the latest configuration revision" \
+  "config base|config changed|config base|" "$(config_revisions)"
+UNSETTLED="$(config_unsettled)"
+assert_eq "arm 5: configuration unsettledProperties after the removal" "" "${UNSETTLED}"
 echo "    OK: the removal was confirmed and sent again over the late write"
+
+echo "==> Arm 5b (old-snapshot): a snapshot an earlier cdkd stored holds the first description; loading it takes the latest revision's"
+SEEDED="$(state_json | jq '
+  .resources |= with_entries(
+    if .value.resourceType == "AWS::MSK::Configuration" then
+      .value.observedProperties += {Description: "config base", LatestRevision: {Revision: 4}}
+      | (if .value.ccUnsetKeysAtCapture then .value.ccUnsetKeysAtCapture -= ["Description"] else . end)
+    else . end)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+assert_eq "arm 5b: seeded snapshot (premise)" "config base|4" "$(state_json | jq -r '.resources[]
+  | select(.resourceType == "AWS::MSK::Configuration") | .observedProperties | "\(.Description)|\(.LatestRevision.Revision)"')"
+DRIFT_JSON="$(mktemp)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_JSON}" || true
+assert_eq "arm 5b: drift compared the configuration, and found none" "Config" \
+  "$(jq -r '[.[] | .clean[]? | (.logicalId? // .) | select(. == "Config")] | join(",")' "${DRIFT_JSON}")"
+rm -f "${DRIFT_JSON}"
+echo "    OK: the old snapshot's first description is not reported as drift"
 
 echo "==> Arm 6 (forward-removal-revert): a --no-rollback deploy removes the description; cdkd rollback re-adds it while the removal lands late"
 wait_desc() { # usage: wait_desc "<what>" "<expected>" -- poll AWS up to 90 s
@@ -683,6 +766,13 @@ MW_ID="$(mw_id)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" \
   aws ssm get-maintenance-window --window-id "${MW_ID}" --region "${REGION}"
+APP_STATE="$(aws emr-serverless get-application --application-id "${APP_ID}" --region "${REGION}" --query 'application.state' --output text 2>&1 || true)"
+case "${APP_STATE}" in
+  TERMINATED|*ResourceNotFoundException*) ;;
+  *) echo "FAIL: application ${APP_ID} still exists after destroy (${APP_STATE})" >&2; exit 1 ;;
+esac
+assert_gone_within 120 "configuration ${CONFIG_ARN} still exists after destroy" \
+  aws kafka describe-configuration --arn "${CONFIG_ARN}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"
 

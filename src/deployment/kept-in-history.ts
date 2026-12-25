@@ -62,9 +62,36 @@ export function keptInEventHistory(
   return out;
 }
 
+/**
+ * The listed runs up to the 20th one the listing calls finished, so an `UNKNOWN` one beside them
+ * is read too: a failed read of its file also lists as `UNKNOWN`.
+ */
+function recentRunWindow<T extends { result?: string }>(listed: ReadonlyArray<T>): T[] {
+  const out: T[] = [];
+  let finished = 0;
+  for (const run of listed) {
+    if (finished === 20) break;
+    out.push(run);
+    if (run.result !== 'UNKNOWN') finished++;
+  }
+  return out;
+}
+
+/**
+ * An unfinished run (killed, or this process's own) records creates no state holds yet: counting
+ * them would keep a killed create's leftover as kept.
+ */
+function countsAsHistory(run: { result?: string }, events: DeploymentEvent[] | null): boolean {
+  if (run.result !== 'UNKNOWN') return true;
+  return events?.some((e) => e.eventType === 'RUN_FINISHED') === true;
+}
+
 export interface KeptInHistorySources {
   earlierStateResources(stackName: string, region: string): Promise<EarlierStateRecord[]>;
-  listRuns(stackName: string, region: string): Promise<ReadonlyArray<{ runId: string }>>;
+  listRuns(
+    stackName: string,
+    region: string
+  ): Promise<ReadonlyArray<{ runId: string; result?: string }>>;
   readRunEvents(
     stackName: string,
     region: string,
@@ -91,12 +118,14 @@ async function readRecentRuns(
 ): Promise<DeploymentEvent[][]> {
   const runsOf = stackName.split('~')[0]!;
   return (async () => {
-    const listed = (await sources.listRuns(runsOf, region)).slice(0, 20);
+    const listed = recentRunWindow(await sources.listRuns(runsOf, region));
     const read = await Promise.all(
       listed.map((r) => sources.readRunEvents(runsOf, region, r.runId).catch(() => null))
     );
     // `listRuns` is newest first.
-    return read.filter((e): e is DeploymentEvent[] => e !== null).reverse();
+    return read
+      .filter((e, i): e is DeploymentEvent[] => e !== null && countsAsHistory(listed[i]!, e))
+      .reverse();
   })().catch(() => [] as DeploymentEvent[][]);
 }
 
@@ -151,9 +180,9 @@ export async function loadEverRecordedPhysicalIds(
     sources.earlierStateResources(stackName, region),
     sources.listRuns(runsOf, region),
   ]);
-  const runs = await Promise.all(
-    listed.slice(0, 20).map((r) => sources.readRunEvents(runsOf, region, r.runId))
-  );
+  const window = recentRunWindow(listed);
+  const read = await Promise.all(window.map((r) => sources.readRunEvents(runsOf, region, r.runId)));
+  const runs = read.filter((events, i) => countsAsHistory(window[i]!, events));
   const ids = new Set<string>();
   for (const record of records) {
     for (const raw of Object.values(record.resources)) {

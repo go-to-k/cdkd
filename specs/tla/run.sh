@@ -202,6 +202,8 @@ BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-restore-stopped:NoChangeStranded"
 # #9055: a delete outside any resource row has its own deadline.
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-own-scope-prefix:NoCopySendPastLimit"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-throttle-prefix:NoCopyLeftOverThrottle"
+# #9247: an awaited wait holds the process.
+BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-unref-prefix:NoRunCutOff"
 # superseded-entries/CdkdSupersededEntries.tla (#8842, #8977).
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E superseded-entries/E-minted"
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E-taken superseded-entries/E-renamed"
@@ -246,6 +248,9 @@ CI_CONFIGS="$CI_CONFIGS ledger-entry/E"
 BUG_CONFIGS="$BUG_CONFIGS ledger-entry/E-prefix:KeptMeansLeft ledger-entry/E-find-prefix:KeptMeansLeft ledger-entry/E-replace-prefix:NoUntracked ledger-entry/E-id-prefix:NoUntracked ledger-entry/E-overwrite-prefix:NoUntracked ledger-entry/E-refused-prefix:NoUntracked ledger-entry/E-newest-prefix:NoUntracked"
 # export-index-removal/CdkdExportIndexRemoval.tla (#9202; K-overlap: a known limit).
 CI_CONFIGS="$CI_CONFIGS export-index-removal/E export-index-removal/K"
+# events-index/CdkdEventsIndex.tla (#9293).
+CI_CONFIGS="$CI_CONFIGS events-index/E"
+BUG_CONFIGS="$BUG_CONFIGS events-index/E-prefix:EveryRunListed"
 BUG_CONFIGS="$BUG_CONFIGS export-index-removal/E-prefix:NoSilentStaleEntry export-index-removal/K-after-prefix:NoSilentStaleEntry export-index-removal/E-first-only:NoSilentStaleEntry export-index-removal/E-rewrite:NoSilentStaleEntry export-index-removal/E-guard:NoSilentStaleEntry export-index-removal/K-overlap:NoSilentStaleEntry"
 
 module_for() {
@@ -318,6 +323,7 @@ module_for() {
     state-destroy-order) echo MC.tla ;;
     destroy-consumer-recheck) echo CdkdDestroyConsumerRecheck.tla ;;
     export-index-removal) echo CdkdExportIndexRemoval.tla ;;
+    events-index) echo CdkdEventsIndex.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

@@ -12,6 +12,11 @@ import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 const BATCH_7 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
 const RESET: CcRemovalMeasurement = { ...BATCH_7, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_7, verdict: 'kept-cfn-parity' };
+const RESET_9269: CcRemovalMeasurement = {
+  measuredOn: '2026-12-25',
+  evidence: '#9269',
+  verdict: 'reset',
+};
 
 const SEGMENT: CcRemovalMeasurement = {
   ...KEPT,
@@ -325,7 +330,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::MSK::Configuration', { Description: KEPT }],
+  ['AWS::MSK::Configuration', { Description: RESET_9269 }],
   [
     'AWS::MediaPackageV2::OriginEndpoint',
     {

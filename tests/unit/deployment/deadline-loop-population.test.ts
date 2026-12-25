@@ -160,10 +160,6 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason: "the guard's group-commit window, settled before the lock is released",
   },
-  'src/deployment/generated-name-guard/types.ts': {
-    count: 1,
-    reason: "the guard's group-commit window, settled before the lock is released",
-  },
   'src/deployment/deploy-engine/signal-receiver.ts': {
     count: 3,
     reason: "the signal receiver stack's cleanup",
