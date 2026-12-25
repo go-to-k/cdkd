@@ -19,6 +19,10 @@ one SIGINT + lock guard) included.
   lock is LIVE. `buildLockContentionMessage` reads `getLockInfo` best-effort and
   names owner / operation / time-to-expiry; on null or a throw it degrades to
   the evidence-free wording — never replace contention with an S3 error.
+- Any claim about whether the holder still runs comes from
+  `lockHolderLiveness` (`src/state/lock-holder-liveness.ts`, #9279), never from
+  the owner being named. Its `gone` is wording only, never grounds to reap a
+  lock: two containers can share a hostname with separate pid namespaces.
 - `cdkd force-unlock` re-resolves the state bucket from the AMBIENT profile, so
   a hint with only `--stack-region` can unlock a same-named stack in another
   account. `buildForceUnlockCommand` emits whichever of
