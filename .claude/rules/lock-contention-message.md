@@ -19,6 +19,8 @@ one SIGINT + lock guard) included.
   lock is LIVE. `buildLockContentionMessage` reads `getLockInfo` best-effort and
   names owner / operation / time-to-expiry; on null or a throw it degrades to
   the evidence-free wording — never replace contention with an S3 error.
+- Holder liveness: only `src/state/lock-holder-liveness.ts` (#9279). `gone`
+  never reaps a lock: pid namespaces share hostnames.
 - `cdkd force-unlock` re-resolves the state bucket from the AMBIENT profile, so
   a hint with only `--stack-region` can unlock a same-named stack in another
   account. `buildForceUnlockCommand` emits whichever of
@@ -28,12 +30,10 @@ one SIGINT + lock guard) included.
   parses as the FLAG once the shell strips the quotes) and a name past the
   stack-ref cap suppress beside an altered or empty one (go-to-k/cdkd#3436),
   and so does any value, the three recovery flags included, that is not inert
-  with its quotes stripped (go-to-k/cdkd#4205), or a name or region
+  with its quotes stripped, or a name or region
   `isPasteableIdent` refuses (`plainIdent`): the head displays the name, and a
-  block displaying an untrusted value carries no pasteable command
-  (go-to-k/cdkd#3950).
-- `DEFAULT_STATE_PREFIX` comes from `src/state/state-prefix.ts`; importing it
-  from `src/cli/commands/` inverts the layering.
+  block displaying an untrusted value carries no pasteable command.
+- Import `DEFAULT_STATE_PREFIX` from `src/state/state-prefix.ts`, never `src/cli/commands/`.
 
 ## Rules a later edit must not undo
 
@@ -41,12 +41,11 @@ one SIGINT + lock guard) included.
   `region` come from S3 key segments, so both are plantable, and quoting does
   nothing about an ESC — then shell-quoted in the COMMAND, while the PROSE
   renders the stack name in `displayStackName`'s identifier boundary and never
-  inside cdkd's own quotes (a hand-quoted name ran when pasted with its
-  sentence, go-to-k/cdkd#3436). The unsafe class
+  inside cdkd's own quotes (a hand-quoted name runs when pasted with its
+  sentence). The unsafe class
   is wider than C0+DEL: U+0085, C1, U+2028/9 and the bidi overrides. Fragments
   take the DENYLIST while stack and region take `asciiOnly`, since a profile
-  name legitimately is not ASCII (issue
-  [#3377](https://github.com/go-to-k/cdkd/issues/3377)).
+  name legitimately is not ASCII (#3377).
 - The command is emitted LAST and UNWRAPPED: pasted
   inside a `'...'` wrapper, a `shellQuote`d value turns inside out and
   `--state-bucket 'b; printf X; #'` RUNS `printf X`. A `Parent~Child` name also becomes
