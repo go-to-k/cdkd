@@ -23,6 +23,7 @@ import {
 } from '../../../src/deployment/secret-redaction/pairs.js';
 import { logOnlyValuesOf } from '../../../src/deployment/secret-redaction/log-only.js';
 import {
+  carryPublicProofs,
   containmentValuesOf,
   freshNoEchoValuesOf,
   noEchoParameterValuesOf,
@@ -281,6 +282,8 @@ describe('the two deploy-engine policies preserve what their sites carried befor
     carrySecretConsumption(from, legacy);
     // And how each output's own node was resolved, which places a short secret.
     carryLeafResolutions(from, legacy);
+    // And which values were read from a public parameter.
+    carryPublicProofs(from, legacy);
     const folded: RecordedSecretValues = new Map();
     foldRecording(from, folded, OUTPUTS_PASS_FOLD);
     expect([...folded]).toEqual([...legacy]);

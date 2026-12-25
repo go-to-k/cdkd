@@ -142,6 +142,7 @@ export class World {
       ccRouteUnavailableReason: () => undefined,
     };
     const lockManager = {
+      listRetiringExports: vi.fn(async () => undefined),
       acquireLockWithRetry: async () => true,
       releaseLock: async () => undefined,
       getLockInfo: async () => null,

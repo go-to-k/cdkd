@@ -1027,6 +1027,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     why: BOTH,
   },
   'src/deployment/legacy-row-output-mask.ts#maskLegacyTaintedRowOutputs#holdsMaskLeaf(attributes[key])': { count: 1, why: INVERSE },
+  'src/deployment/legacy-row-output-mask.ts#maskLegacyTaintedRowOutputs#mentionsDynamicReference(attributes[key] as string)': {
+    count: 1,
+    why: 'a recorded output keeps its text only if it is a reference that the parent handed to that nested stack; a secret in plain text beside a reference is still masked',
+  },
   'src/deployment/masked-baseline-recapture.ts#isMaskedBaselineRecaptureCandidate#holdsMaskLeaf(properties)': {
     count: 1,
     why: 'the whole bag decides on the mask alone: a reference there is what makes the record a candidate, so `masked` for a reference would end the feature',

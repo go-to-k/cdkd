@@ -655,7 +655,9 @@ describe('a rotation alone, beside a NoEcho value', () => {
     expect(await w.deploy(template)).toBeUndefined();
     await w.deploy(template);
     expect(sentIds(w)).toEqual([]);
-    expect(logged.all.join('\n')).not.toMatch(/Updating nested stack/);
+    // Behind a parameter or a mapping only the nested stack can tell a rotation, so it runs, as before.
+    const runs = /Updating nested stack/.test(logged.all.join('\n'));
+    expect(runs).toBe(other !== 'inline');
     rotate();
     expect(await w.deploy(template)).toBeUndefined();
     expect(sentIds(w)).toEqual([]);

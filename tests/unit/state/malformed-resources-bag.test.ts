@@ -144,7 +144,6 @@ const DIFF_RECURSIVE_ORDER = [
   'replace-resource-preview.ts',
   'allow-change.ts',
   'naming-judges.ts',
-  'moved-outputs.ts',
   'masked-for-display.ts',
   'compute-stack-diff.ts',
   'producer-states-from.ts',
