@@ -291,7 +291,7 @@ export function movedSecretTest(
       }
     } else {
       // Another pass masks the value of a reference, and tells whether it could place it.
-      const isKnown = typeof declared === 'string' && !mentionsMask(declared);
+      const isKnown = typeof declared === 'string' && holdsReference(declared);
       learnAt(key, held, now, path, livePath, isKnown ? undefined : isSure);
     }
   };

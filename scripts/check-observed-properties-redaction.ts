@@ -29,7 +29,7 @@ export const CARRIERS: Readonly<Record<string, { arg: number; why: string }>> = 
   placedLeaf: { arg: 1, why: 'masks its second argument, or spells a secret in it as the stored properties do' },
   withPropertiesReplaced: {
     arg: 0,
-    why: 'returns its first argument with some properties as the record holds them already; the critic cannot follow its rebuild through `Object.fromEntries`',
+    why: 'returns its first argument with some properties as the record holds them already, or with a masked list text in clear that `publicTextsMaskedIn` proved public: the template declares it in clear at that place, or each secret of the list stands elsewhere and no pass or record names the text; the critic cannot follow its rebuild through `Object.fromEntries`',
   },
   withDocumentsMasked: { arg: 0, why: 'masks the documents of its first argument, or spells a secret in one as the stored properties do' },
   maskReadbackAtCoordinates: { arg: 0, why: 'masks the NoEcho coordinates of its first argument' },

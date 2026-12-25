@@ -428,9 +428,9 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'asks for the mask KIND (go-to-k/cdkd#9228): a respelled text an earlier walk of this save masked is listed at its place, and nothing is shown or unmasked by the answer',
   },
-  'src/deployment/secret-redaction/moved-secret.ts#mayBeItem#isMaskLeaf(item)': {
+  'src/deployment/secret-redaction/moved-secret.ts#isStray#isMaskLeaf(own)': {
     count: 1,
-    why: 'pairs a list item with the one AWS returned, the mask standing for any value (go-to-k/cdkd#9228); an item it cannot pair counts as lost, which withholds more',
+    why: 'the mask itself is no text to withhold (go-to-k/cdkd#9228); any other text of a property that lost a secret is',
   },
   'src/deployment/secret-redaction/moved-secret.ts#learn#mentionsMask(leaf)': {
     count: 1,
@@ -448,7 +448,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'asks for the mask KIND, as `learn` does (go-to-k/cdkd#9228)',
   },
-  'src/deployment/secret-redaction/moved-secret.ts#noteFound#isMaskLeaf(leaf)': {
+  'src/deployment/secret-redaction/moved-secret.ts#learnAt#isMaskLeaf(leaf)': {
     count: 1,
     why: 'asks for the mask KIND (go-to-k/cdkd#9228): another pass masks the value of a reference in a list, so only a masked leaf is noted here',
   },

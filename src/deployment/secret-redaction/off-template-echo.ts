@@ -604,13 +604,16 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     ...kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate)),
     ...inLists,
   ]);
-  const publicTexts = moved?.publicTextsMaskedIn(remasked, [...hits, ...kept]) ?? [];
+  const publicTexts = moved?.publicTextsMaskedIn(remasked, [...hits, ...previous, ...kept]) ?? [];
   const isPublic = new Set(publicTexts.map(({ coordinate }) => JSON.stringify(coordinate)));
   const recorded = recordedInstead(remasked, input, moved);
   const isListed = (at: NoEchoCoordinate): boolean => at.some((own) => typeof own === 'number');
   const isRead = (at: NoEchoCoordinate): boolean => !recorded.has(String(at[0]));
   return {
-    bag: withPropertiesReplaced(replaceAtCoordinates(remasked, publicTexts), recorded),
+    bag: withPropertiesReplaced(
+      remasked,
+      new Map([...withPublicTexts(remasked, publicTexts), ...recorded])
+    ),
     leaves: canonicalCoordinates([
       // A list left as recorded has the order of the record.
       ...[...kept, ...hits, ...inLists].filter(
@@ -624,6 +627,16 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     isDefinitionProven: definition.isProven,
     isDefinitionAsSent: definition.isAsSent,
   };
+}
+
+/** The properties of `bag` with the texts that `publicTextsMaskedIn` found there. */
+function withPublicTexts(
+  bag: Record<string, unknown>,
+  texts: ReturnType<MovedSecretTest['publicTextsMaskedIn']>
+): [string, unknown][] {
+  const keys = new Set(texts.map(({ coordinate }) => String(coordinate[0])));
+  const shown = replaceAtCoordinates(bag, texts);
+  return [...keys].map((key) => [key, shown[key]]);
 }
 
 /** Finds what may be a secret that left its place, if a caller asks for it. */

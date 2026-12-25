@@ -202,6 +202,50 @@ describe('movedSecretTest', () => {
       expect(testOf(same, edited, { properties: own }).isLost('L')).toBe(false);
     });
 
+    const masked = (live: Bag, properties: Bag, bag: Bag, proven: (string | number)[][] = []) =>
+      testOf(properties, live).publicTextsMaskedIn(bag, proven);
+
+    it('gives back a text the template declares there in clear', () => {
+      const all = { L: ['***', '***'] };
+      const own = { L: ['b', '***'] };
+      expect(masked({ L: ['v', 'b'] }, own, all)).toEqual([{ coordinate: ['L', 1], value: 'b' }]);
+      // One of the two may be the secret with the same value.
+      expect(masked({ L: ['b', 'b'] }, own, all)).toEqual([]);
+      // A bag in another order than AWS returned tells no place.
+      expect(masked({ L: [{ P: 'q', S: 'b' }] }, { L: [{ S: 'b' }] }, { L: [{ P: 'p', S: '***' }] })).toEqual([]);
+      expect(masked({ M: 'b' }, { M: 'b' }, { M: '***' })).toEqual([]);
+    });
+
+    it('gives back the text of another item only where each secret surely stands elsewhere', () => {
+      const own = { L: [{ Id: 'a', S: '***' }] };
+      const bag = { L: [{ Id: 'a', S: '***' }, { Id: 'n', S: '***' }] };
+      const live = (a: unknown, n: string): Bag => ({ L: [{ Id: 'a', S: a }, { Id: 'n', S: n }] });
+      const added = [{ coordinate: ['L', 1, 'S'], value: 'new' }];
+      expect(masked(live('v', 'new'), own, bag)).toEqual(added);
+      expect(masked(live('v', 'new'), own, bag, [['L', 1, 'S']])).toEqual([]);
+      expect(masked(live('v', 'x-v'), own, bag)).toEqual(added.map((it) => ({ ...it, value: 'x-v' })));
+      expect(masked(live('long', 'x-long'), own, bag)).toEqual([]);
+      expect(masked(live(undefined, 'new'), own, bag)).toEqual([]);
+      expect(masked({ L: ['v', 'new'] }, { L: ['***'] }, { L: ['***', '***'] })).toEqual([]);
+    });
+
+    it('names a property only where a changed list has several candidates', () => {
+      const moved = testOf({ L: ['b', '***'], M: '***' }, { L: ['new', 'b', 'v'], M: 'm' });
+      expect(moved.guessedKeys({ L: ['***', '***', '***'] })).toEqual(['L']);
+      expect(moved.guessedKeys({ L: ['b', '***'] })).toEqual([]);
+      expect(testOf({ L: ['b', REF] }, { L: ['new', 'b', 'v'] }).guessedKeys({ L: [] })).toEqual([]);
+    });
+
+    it('takes no mask of a snapshot for a secret where the template declares none', () => {
+      const properties = { L: [{ C: { S: '***' } }], M: 'm' };
+      const baseline = { L: [{ C: { S: '***', Scope: '***' } }], M: '***', N: { A: '***' } };
+      const live = { L: [{ C: { S: 'v', Scope: 'openid' } }], M: 'new', N: { B: 'c' } };
+      const moved = testOf(baseline, live, { properties });
+      expect(moved.isFoundInList(['L', 0, 'C', 'Scope'], 'openid')).toBe(false);
+      expect(moved.isFoundInList(['L', 0, 'C', 'S'], 'v')).toBe(true);
+      expect(['L', 'M', 'N'].map((key) => moved.isLost(key))).toEqual([false, false, false]);
+    });
+
     it('counts a public item the snapshot masks as public', () => {
       const properties = { L: ['***', 'b'], M: 'm' };
       const baseline = { L: ['***', '***'], M: 'm' };
