@@ -2239,7 +2239,11 @@ stack with no instance id.
   this run, or in a dry run, nothing is stamped, and the warning repeats on
   every deploy. A failed update replaces the members of the keys it sent with
   `cdkd:resend`, which counts as a move until the key is sent again, whether
-  KMS answers or not: AWS may hold either value. A member that exists but
+  KMS answers or not: AWS may hold either value. A deploy that sends a
+  producer and not its reader marks the reader's masked keys the same way, with
+  a `producers` list: a rollback that restores them all removes the mark, an
+  empty list means that only a send does, and a create-only key is warned of,
+  never replaced, on such a mark. A member that exists but
   proves nothing (malformed, `cdkd:dropped`, under
   another key, bound to another input fingerprint, or no KMS this run) is
   never backfilled. It warns on every deploy until the key is sent again. A
