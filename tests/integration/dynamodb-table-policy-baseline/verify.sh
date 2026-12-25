@@ -65,12 +65,12 @@ table_id() {
   jq -r '.[0]' <<<"${ids}"
 }
 # GetResourcePolicy lags each write by seconds, so poll.
-check_live_policy() { # present|absent
-  local out
+check_live_policy() { # present|absent [action]
+  local out action="${2:-dynamodb:GetItem}"
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
     if out=$(aws dynamodb get-resource-policy --region "${REGION}" --resource-arn "${TABLE_ARN}" \
       --query Policy --output text 2>&1); then
-      if [ "$1" = present ] && grep -q 'dynamodb:GetItem' <<<"${out}"; then
+      if [ "$1" = present ] && grep -q "${action}" <<<"${out}"; then
         echo "    OK: the live table holds the declared policy"
         return 0
       fi
@@ -229,7 +229,10 @@ cat "${SPELL_LOG}"
 INDEX=$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
   --query 'Table.GlobalSecondaryIndexes[0].OnDemandThroughput.MaxReadRequestUnits' --output text)
 case "${INDEX}" in None | -1) ;; *) echo "FAIL: the rollback left the index limit at ${INDEX}" >&2; exit 1 ;; esac
-check_live_policy present
+check_live_policy present dynamodb:Scan
+STREAM_ARN=$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
+  --query 'Table.LatestStreamArn' --output text)
+TABLE_ARN="${STREAM_ARN}" check_live_policy absent
 UNSETTLED=$(state_json | jq -c --arg id "$(table_id)" '.resources[$id].unsettledProperties // []')
 [ "${UNSETTLED}" = '[]' ] || { echo "FAIL: ${UNSETTLED} stayed unsettled after the rollback restored them" >&2; exit 1; }
 rm -f "${SPELL_LOG}"

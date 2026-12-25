@@ -59,7 +59,7 @@ deploy() { # usage: deploy <mode> [args...]
 
 deploy_failing() { # usage: deploy_failing <mode> [args...]
   local rc=0 needle='Failed to update IAM role Role: NoSuchEntity'
-  [ "$1" = rules ] && needle='10.0.0.0/33'
+  [ "$1" = rules ] && needle='Failed to update SecurityGroup Group: InvalidParameterValue'
   deploy "$@" >"${LOG}" 2>&1 || rc=$?
   cat "${LOG}"
   if [ "${rc}" = "0" ] || ! grep -q "${needle}" "${LOG}"; then

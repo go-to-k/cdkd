@@ -388,6 +388,27 @@ describe('an undo AWS refuses (go-to-k/cdkd#9326)', () => {
       [],
       [],
     ],
+    [
+      'cannot tell all traffic whose ports AWS leaves out',
+      [{ IpProtocol: '-1', FromPort: 0, ToPort: 65535, CidrIp: '0.0.0.0/0' }],
+      [{ IpProtocol: '-1', CidrIp: '0.0.0.0/0' }],
+      [],
+      ['P'],
+    ],
+    [
+      'cannot tell a peer named by its name',
+      [{ IpProtocol: 'tcp', FromPort: 22, ToPort: 22, SourceSecurityGroupName: 'x' }],
+      [{ IpProtocol: 'tcp', FromPort: 22, ToPort: 22, SourceSecurityGroupId: 'sg-1' }],
+      [],
+      ['P'],
+    ],
+    [
+      'cannot tell a rule whose description was edited',
+      [rule('0.0.0.0/0', { Description: 'sent' })],
+      [rule('0.0.0.0/0', { Description: 'edited' })],
+      [],
+      ['P'],
+    ],
     ['is sure an entry with another identity is', [{ Id: 'm2', V: 1 }], [{ Id: 'person', V: 1 }], [], []],
     ['takes the sent spelling of one identity', [{ Id: 'm', V: 1 }], [{ Id: 'm', V: 2 }], [{ Id: 'm', V: 1 }], []],
     ['cannot tell where neither has one', [{ V: 'A' }], [{ V: 'a' }], [], ['P']],
@@ -461,19 +482,29 @@ describe('when a key counts as restored to its baseline (go-to-k/cdkd#9327)', ()
 
 describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
   it('adds what failed updates sent to an entry the record holds, never an entry of its own', () => {
-    const recorded = { I: [{ IndexName: 'a', K: 1 }], R: [{ Region: 'r' }], L: [{ V: 1 }], S: 's' };
+    const recorded = {
+      I: [{ IndexName: 'a', K: 1 }],
+      R: [{ Region: 'r' }],
+      L: [{ V: 1 }],
+      S: 's',
+      M: { View: 'NEW' },
+    };
     const newest = { I: [{ IndexName: 'a', K: 2, C: { Max: 10 } }, { IndexName: 'theirs' }] };
     const older = {
       I: [{ IndexName: 'a', C: { Max: 5, W: 1 } }],
       R: [{ Region: 'r', I: [{ IndexName: 'a', On: true }] }],
       L: [{ V: 1, X: 1 }],
       S: 't',
+      M: { View: 'OLD', Policy: { Open: true }, Tags: [{ Key: 'planned' }] },
+      Added: { x: 1 },
     };
-    expect(withSentMembers(recorded, [newest, older], ['I', 'R', 'L', 'S'])).toEqual({
+    expect(withSentMembers(recorded, [newest, older], ['I', 'R', 'L', 'S', 'M', 'Added'])).toEqual({
       I: [{ IndexName: 'a', K: 1, C: { Max: 10, W: 1 } }],
       R: [{ Region: 'r', I: [{ IndexName: 'a', On: true }] }],
       L: [{ V: 1 }],
       S: 's',
+      M: { View: 'NEW', Policy: { Open: true } },
+      Added: undefined,
     });
     expect(withSentMembers(recorded, [newest], ['R'])).toEqual(recorded);
   });
@@ -483,15 +514,19 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       logicalId: 'R',
       changeType: 'UPDATE',
       resourceType: 'T',
+      ownUpdateMarked: true,
       attemptedProperties: { P: 2 },
       previousState: { physicalId: 'r', resourceType: 'T', properties: { P: 1 } },
     };
-    const sent = (more: object): unknown =>
+    const sent = (more: object, over: object = {}): unknown =>
       sentByFailedUpdates(
         { resources: { R: { ...op.previousState, ...more } } } as never,
-        [{ timestamp: 1, failedOperations: [op], operations: [] }] as never
+        [{ timestamp: 1, failedOperations: [{ ...op, ...over }], operations: [] }] as never
       ).get('R');
     expect(sent({ unsettledProperties: ['P'] })).toEqual([{ P: 2 }]);
     expect(sent({})).toBeUndefined();
+    const marked = { unsettledProperties: ['P'] };
+    expect(sent(marked, { ownUpdateMarked: undefined })).toBeUndefined();
+    expect(sent(marked, { ownUpdateMarked: undefined, acceptedWrite: true })).toBeDefined();
   });
 });

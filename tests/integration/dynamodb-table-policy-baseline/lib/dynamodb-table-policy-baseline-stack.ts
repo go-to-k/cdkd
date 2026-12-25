@@ -29,7 +29,8 @@ export class DynamoDBTablePolicyBaselineStack extends cdk.Stack {
     });
 
     // go-to-k/cdkd#9327: AWS returns NonKeyAttributes in another order, and a bare account id as the
-    // root ARN. `fail` changes both, then names a stream that does not exist.
+    // root ARN. `fail` changes both, adds an index limit and a stream policy, then names a Kinesis
+    // stream that does not exist.
     const spelling = process.env.CDKD_TEST_SPELLING;
     if (spelling !== undefined) {
       const cfn = table.node.defaultChild as dynamodb.CfnTable;
@@ -46,6 +47,24 @@ export class DynamoDBTablePolicyBaselineStack extends cdk.Stack {
           ...(fail && { onDemandThroughput: { maxReadRequestUnits: 10 } }),
         },
       ];
+      cfn.streamSpecification = {
+        streamViewType: 'NEW_IMAGE',
+        ...(fail && {
+          resourcePolicy: {
+            policyDocument: {
+              Version: '2012-10-17',
+              Statement: [
+                {
+                  Effect: 'Allow',
+                  Principal: { AWS: this.account },
+                  Action: 'dynamodb:GetRecords',
+                  Resource: '*',
+                },
+              ],
+            },
+          },
+        }),
+      };
       cfn.resourcePolicy = {
         policyDocument: {
           Version: '2012-10-17',

@@ -65,7 +65,11 @@ export function sentByFailedUpdates(
   const out = new Map<string, Bag[]>();
   for (const [logicalId, ops] of failedAttempts(state, segments)) {
     if (unsettledPropertiesOf(state.resources[logicalId]!).size === 0) continue;
-    out.set(logicalId, sentOf(ops));
+    // One AWS refused outright changed nothing.
+    const sent = sentOf(
+      ops.filter((op) => op.acceptedWrite === true || op.ownUpdateMarked === true)
+    );
+    if (sent.length > 0) out.set(logicalId, sent);
   }
   return out;
 }
@@ -248,8 +252,8 @@ const entryName = (entry: unknown): string | undefined => {
 };
 
 /**
- * The record with the members failed updates added to its named entries, for a read that shows only
- * declared members. A top-level entry only an update named stays out: another tool may own it.
+ * The record with the members failed updates added to its maps and named entries, for a read that
+ * shows only declared members. A top-level entry only an update named stays out: another tool may own it.
  */
 export function withSentMembers(
   recorded: Bag,
@@ -271,13 +275,14 @@ export function withSentMembers(
     if (!isBag(held) || !isBag(other)) return held;
     const out: Record<string, unknown> = { ...held };
     for (const [key, value] of Object.entries(other)) {
+      // Some reads take tags from the record, so a planned tag would look like one AWS holds.
+      if (key === 'Tags') continue;
       out[key] = out[key] === undefined ? value : merge(out[key], value, false);
     }
     return out;
   };
   const out: Record<string, unknown> = { ...recorded };
   for (const name of names) {
-    if (!Array.isArray(out[name])) continue;
     for (const bag of sent) out[name] = merge(out[name], bag[name], true);
   }
   return out;

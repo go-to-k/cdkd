@@ -1,5 +1,6 @@
 import { isAccessDeniedError } from '../provisioning/name-lookup.js';
 import { sgRuleKey } from '../provisioning/providers/ec2/sg-support.js';
+import { sgCidrKey, sgProtocolKey } from '../provisioning/sg-rule-identity.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { identityKeysOf, sharesIdentity } from './resent-updates.js';
@@ -84,9 +85,22 @@ const sameRule = (live: unknown, entry: unknown): boolean =>
 const matches = (live: unknown, entry: unknown): boolean =>
   saysAll(live, entry) || sharesIdentity(live, entry) || sameRule(live, entry);
 
+/**
+ * Whether two security group rules differ in what AWS keeps as sent. Ports, a peer's name and the
+ * description may read back otherwise, so they prove nothing.
+ */
+function provenOtherRule(live: unknown, entry: unknown): boolean {
+  if (!isBag(live) || !isBag(entry)) return false;
+  const differs = (a: unknown, b: unknown): boolean => a != null && b != null && a !== b;
+  return (
+    differs(sgProtocolKey(live['IpProtocol']), sgProtocolKey(entry['IpProtocol'])) ||
+    ['CidrIp', 'CidrIpv6'].some((key) => differs(sgCidrKey(live[key]), sgCidrKey(entry[key])))
+  );
+}
+
 /** Whether an entry only AWS names could be `entry` in AWS's own spelling. */
 const mayBe = (live: unknown, entry: unknown): boolean =>
-  !(ruleKey(live) !== undefined && ruleKey(entry) !== undefined) &&
+  !provenOtherRule(live, entry) &&
   !identityKeysOf(live).some((key) => identityKeysOf(entry).includes(key));
 
 /**

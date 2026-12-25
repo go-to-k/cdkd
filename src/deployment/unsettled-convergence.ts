@@ -139,11 +139,11 @@ export async function settleUnsettledPrevious(
   if (substituted.size === 0 && !mergeNeedsLive) return previous;
   let live: Awaited<ReturnType<typeof readLive>>;
   try {
-    const recordedProperties = withSentMembers(
-      args.recordedProperties,
-      args.sent ?? [],
-      substituted
-    );
+    // Cloud Control reads the whole model whatever the record declares.
+    const recordedProperties =
+      provider instanceof CloudControlProvider
+        ? args.recordedProperties
+        : withSentMembers(args.recordedProperties, args.sent ?? [], substituted);
     live = await readLive(
       { ...args, recordedProperties },
       substituted.size > 0 ? substituted : new Set(['Tags'])
