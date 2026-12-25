@@ -41,13 +41,13 @@ A list entry added in AWS and accepted is not read as an entry to remove.
 
 > [!NOTE]
 > An accepted list entry that is later removed outside cdkd is not reported
-> once the list holds exactly what your template declares again. This includes
+> once the list holds exactly what your template declares again, as
+> CloudFormation, which compares with the template, does not. This includes
 > an IAM role's, user's or group's managed and inline policies, a user's groups,
 > a managed policy's attachments, an instance profile's roles, a security
 > group's rules, and a Secrets Manager secret's or DynamoDB table's tags. For a
 > security group's rules, and for an IAM list your template does not declare,
 > the removal is not reported even while other accepted entries remain.
-> CloudFormation, which compares with the template, does not report it either.
 
 A later `cdkd deploy` keeps what you accepted as long as the deploy does not
 update that resource. A deploy that updates it for another change sends the
