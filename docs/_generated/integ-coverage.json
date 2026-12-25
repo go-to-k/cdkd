@@ -15251,6 +15251,7 @@
         "getstackoutput-crossregion",
         "globaltable-keyschema-replace",
         "iam-access-key",
+        "immutable-type-planned-replacement",
         "import-attribute-readback",
         "import-attribute-readback-final",
         "import-attribute-readback-misc",
@@ -15559,6 +15560,9 @@
         ],
         "iam-access-key": [
           "l2"
+        ],
+        "immutable-type-planned-replacement": [
+          "l1"
         ],
         "import-attribute-readback": [
           "l2"
@@ -16406,6 +16410,7 @@
       "resourceType": "AWS::WAFv2::WebACL",
       "integs": [
         "cc-to-sdk-reroute-common-types-10",
+        "drift-no-snapshot-spellings",
         "getatt-iam-waf-s3vectors-evaluator",
         "import-attribute-readback-final",
         "unrecognized-key-autoroute",
@@ -16416,6 +16421,9 @@
         "cc-to-sdk-reroute-common-types-10": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "getatt-iam-waf-s3vectors-evaluator": [
           "l1",
@@ -16662,6 +16670,7 @@
     "AWS::MediaLive::CloudWatchAlarmTemplateGroup",
     "AWS::MediaLive::EventBridgeRuleTemplate",
     "AWS::MediaLive::EventBridgeRuleTemplateGroup",
+    "AWS::MediaPackage::PackagingConfiguration",
     "AWS::MediaPackageV2::Channel",
     "AWS::MediaPackageV2::ChannelGroup",
     "AWS::MediaPackageV2::OriginEndpoint",

@@ -1931,7 +1931,9 @@
     {
       "name": "efs-lambda",
       "annotated": true,
-      "scenarios": []
+      "scenarios": [
+        "vpc-lambda-eni-release"
+      ]
     },
     {
       "name": "efs-replication",
@@ -2386,6 +2388,11 @@
     },
     {
       "name": "imagebuilder-infra-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "immutable-type-planned-replacement",
       "annotated": false,
       "scenarios": []
     },
@@ -5407,6 +5414,7 @@
       "fixtures": [
         "bench-cdk-sample",
         "destroy-interrupt",
+        "efs-lambda",
         "lambda",
         "vpc-lambda"
       ]
@@ -5703,6 +5711,7 @@
     "iam-sibling-managed-policy-drift",
     "iam-user-group-fix-forward-orphan",
     "imagebuilder-infra-update",
+    "immutable-type-planned-replacement",
     "import-noecho-parameter",
     "import-pending-change",
     "import-reimport-masked-attrs",

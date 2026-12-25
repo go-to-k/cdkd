@@ -79,12 +79,14 @@ import {
 
 export { applyPerContainerNames };
 import { readEnvOverridesFile } from './env-overrides.js';
+import { applyHostPortOverrides } from '../../../local/ecs-task-runner/host-ports.js';
 import {
   buildRunEcsTaskOptions,
   planTaskRoleCredentials,
   resolveTaskCredentialChannels,
 } from './credentials.js';
 import { buildRunTaskImageOverride, selectRunTaskImageOverride } from './image-override.js';
+import { writeStderr } from '../../../utils/terminal-write.js';
 
 export async function localRunTaskCommand(
   target: string,
@@ -281,6 +283,7 @@ async function runTask(
       accountLookup,
     } = await buildEcsImageResolutionContext(candidate, stateProvider, options, target);
     const task = resolveEcsTaskTarget(target, stacks, imageContext);
+    applyHostPortOverrides(task, options.hostPort);
     routingGroups =
       candidate && imageContext && getActiveWorkloadAwsWiring()?.mixed
         ? routingGroupRecords(task, candidate, options)
@@ -303,7 +306,7 @@ async function runTask(
         // `process.exit` skips cleanup; use `credsHostPath`, since `channels` is unset while the
         // file is still being written.
         const stranded = strandedProfileCredentialsNotice(credsHostPath);
-        process.stderr.write(
+        writeStderr(
           `${forceExitLead(signal, firstSignal)}; container cleanup skipped.` +
             `${stranded ? ` ${stranded}` : ''}\n`
         );
@@ -454,6 +457,7 @@ async function runTask(
     const hostGatewayExtraHosts = await resolveHostGatewayExtraHosts();
     if (hostGatewayExtraHosts.length > 0) runOpts.hostGatewayExtraHosts = hostGatewayExtraHosts;
     if (stateProvider) runOpts.stateSourceGiven = true;
+    if (options.hostPort) runOpts.hostPortOverrides = options.hostPort;
 
     const imageOverrideResult = await buildRunTaskImageOverride(imageOverrideSelection);
     if (imageOverrideResult.imageOverrideByContainer) {

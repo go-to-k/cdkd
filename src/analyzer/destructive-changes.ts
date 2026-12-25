@@ -170,7 +170,9 @@ function destructiveImpactOf(
     case 'UPDATE': {
       if (record !== undefined && record.resourceType !== change.resourceType)
         return 'WILL_REPLACE';
-      if (change.providerReplacement !== undefined) return 'WILL_REPLACE';
+      if (change.providerReplacement !== undefined) {
+        return change.updateUnsupported === 'may' ? 'MAY_REPLACE' : 'WILL_REPLACE';
+      }
       const changes = change.propertyChanges ?? [];
       if (changes.some(isCertainReplacement)) return 'WILL_REPLACE';
       return changes.some((pc) => pc.requiresReplacement && pc.noEchoPromoted !== true)
@@ -202,6 +204,10 @@ function plannedEarlyDelete(
     return keepsOld ? undefined : 'before-create';
   }
   if (change.providerReplacement === undefined || oldType !== change.resourceType) return undefined;
+  if (change.updateUnsupported !== undefined) {
+    if (keepsOld) return undefined;
+    return hasReplacementCeiling(change) ? 'may-before-create' : 'recreate';
+  }
   const kind = providerReplacementOldDeleted(change.resourceType);
   if (kind === undefined || !hasReplacementCeiling(change)) return kind;
   return kind === 'before-create' ? 'may-before-create' : 'may-during-deploy';

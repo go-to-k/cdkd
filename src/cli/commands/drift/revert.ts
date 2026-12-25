@@ -22,13 +22,7 @@ import {
   type StackState,
   stackInstanceIdCarriedFrom,
 } from '../../../types/state.js';
-import {
-  withUnsettledProperties,
-  withoutUnsettledProperties,
-  unsettledPropertiesOf,
-  unsettledItemsField,
-  unsettledItemsOf,
-} from '../../../state/unsettled-properties.js';
+import { unsettledPropertiesOf, unsettledItemsOf } from '../../../state/unsettled-properties.js';
 import { secretNamePrintingBag } from '../../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outcome.js';
@@ -51,6 +45,7 @@ import {
   noteUnappliedRefusal,
   refuseUnappliedMarkChanges,
   unappliedMarkRefusal,
+  withRevertMarks,
 } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
@@ -151,15 +146,17 @@ export async function runRevert(
         });
         if (provisionedBy !== 'cc-api') {
           if (awsEndpointOverrideActive()) return [];
+          const sendOnly = provider.getDriftSendOnlyPaths?.(o.resourceType) ?? [];
           const names = sdkRevertWriteOnlyNames(
             record.properties,
             o.awsProperties,
             sdkRevertFillPaths(
               getSettledWriteOnlyPropertyPaths(o.resourceType),
               provider.getDriftUnknownPaths?.(o.resourceType, record.properties ?? {}) ?? [],
-              provider.getDriftSendOnlyPaths?.(o.resourceType) ?? []
+              sendOnly
             ),
-            record.observedProperties ?? record.properties ?? {}
+            record.observedProperties ?? record.properties ?? {},
+            sendOnly
           );
           if (names.length > 0) {
             writeOnlyResend.set(o, names);
@@ -522,13 +519,7 @@ export async function runRevert(
           for (const [logicalId, settled] of settledByRevert) {
             const existing = resources[logicalId];
             if (!existing) continue;
-            resources[logicalId] = {
-              ...withUnsettledProperties(
-                withoutUnsettledProperties(existing),
-                unsettledPropertiesOf(settled)
-              ),
-              ...unsettledItemsField(settled, unsettledPropertiesOf(settled)),
-            };
+            resources[logicalId] = withRevertMarks(existing, settled);
             const left = unsettledPropertiesOf(settled);
             const before = unsettledPropertiesOf(existing);
             if ([...before].some((name) => !left.has(name))) settledCount++;

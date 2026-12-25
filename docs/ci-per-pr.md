@@ -145,11 +145,12 @@ state bucket, where you can read it after a failure.
 
 `--purge-events` exists on `cdkd destroy` only. `cdkd state destroy` rejects
 it as an unknown option. The workflow above uses `cdkd state destroy`, so
-delete the history there in a second step:
+delete the history there in a second step. A CI job has no terminal, so
+`cdkd events prune` needs `--yes` there:
 
 ```bash
-cdkd state destroy WebApp-pr-123 --yes --remove-protection --skip-final-snapshot
-cdkd events prune WebApp-pr-123 --all
+npx @cdkd/cli state destroy WebApp-pr-123 --yes --remove-protection --skip-final-snapshot
+npx @cdkd/cli events prune WebApp-pr-123 --all --yes
 ```
 
 `--remove-protection` and `--skip-final-snapshot` work on both destroy
@@ -181,17 +182,18 @@ List every stack in the state bucket on a schedule, and compare the list with
 your open pull requests:
 
 ```bash
-cdkd state list --json
+npx @cdkd/cli state list --json
 ```
 
 ### Delete assets no stack uses
 
 Assets that no stack refers to any more stay in storage until you delete
-them. `cdkd gc` deletes them. Preview first:
+them. `cdkd gc` deletes them. Preview first, then delete; a scheduled job
+has no terminal for the confirmation prompt, so it passes `--yes`:
 
 ```bash
-cdkd gc --older-than 30d --dry-run
-cdkd gc --older-than 30d
+npx @cdkd/cli gc --older-than 30d --dry-run
+npx @cdkd/cli gc --older-than 30d --yes
 ```
 
 `cdkd gc` stops without deleting anything while any stack is locked, so
@@ -202,7 +204,7 @@ schedule it outside the hours when deploys run.
 Publish the URL as a stack output, and read it back in the workflow:
 
 ```bash
-cdkd state show WebApp-pr-123 --json
+npx cdkd state show WebApp-pr-123 --json
 ```
 
 ### Check a PR without deploying

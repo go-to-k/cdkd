@@ -12,7 +12,12 @@ import {
   withoutUnsettledProperties,
   withUnsettledProperties,
 } from '../../../src/state/unsettled-properties.js';
-import { refuseUnappliedMarkChanges } from '../../../src/cli/commands/drift/revert-unapplied-mark.js';
+import {
+  refuseUnappliedMarkChanges,
+  withRevertMarks,
+  withUnappliedMarksKept,
+} from '../../../src/cli/commands/drift/revert-unapplied-mark.js';
+import { unappliedMarkKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
 import type { DriftedOutcome, StackDriftReport } from '../../../src/cli/commands/drift/outcome.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
@@ -130,8 +135,83 @@ const step = fc.record({
 });
 const same = (a: unknown, b: unknown): boolean => sortedJson(a) === sortedJson(b);
 
+type Step = { previous: unknown; sent: unknown; providerLeft: boolean; lagged: boolean; landed: boolean; failed: boolean };
+
+/** The record a deploy of `steps` writes, and what AWS holds now. */
+function deployed(steps: readonly Step[]): {
+  record: ResourceState;
+  aws: Record<string, unknown>;
+  observed: Record<string, unknown>;
+} {
+  const properties: Record<string, unknown> = {};
+  const observed: Record<string, unknown> = {};
+  const aws: Record<string, unknown> = {};
+  const left: string[] = [];
+  const providerLeft: string[] = [];
+  const sentBag: Record<string, unknown> = {};
+  const failedMarks: string[] = [];
+  KEYS.forEach((key, i) => {
+    const s = steps[i]!;
+    sentBag[key] = s.sent;
+    if (s.failed) {
+      properties[key] = s.previous;
+      observed[key] = s.previous;
+      aws[key] = s.landed ? s.sent : s.previous;
+      failedMarks.push(key);
+      return;
+    }
+    const flagged = s.lagged && !same(s.sent, s.previous);
+    properties[key] = flagged ? s.previous : s.sent;
+    observed[key] = flagged ? s.previous : s.sent;
+    aws[key] = flagged && !s.landed ? s.previous : s.sent;
+    if (flagged || s.providerLeft) {
+      left.push(key);
+      providerLeft.push(key);
+    }
+  });
+  const written = unsettledReplacedField(left, { leftUnsettled: providerLeft }, sentBag, properties);
+  const record = {
+    physicalId: 'stream',
+    resourceType: TYPE,
+    provisionedBy: 'sdk',
+    properties,
+    observedProperties: observed,
+    ...(left.length + failedMarks.length > 0 && {
+      unsettledProperties: [...new Set([...left, ...failedMarks])].sort(),
+    }),
+    ...written,
+  } as ResourceState;
+  return { record, aws, observed };
+}
+
+async function plan(
+  record: ResourceState,
+  aws: Record<string, unknown>
+): Promise<{ drifted: string[]; refused: Set<string>; sentByRevert: string[] }> {
+  const observed = record.observedProperties ?? {};
+  const drifted = KEYS.filter((key) => !same(aws[key], observed[key]));
+  const outcome = {
+    kind: 'drifted',
+    logicalId: 'R',
+    resourceType: TYPE,
+    changes: drifted.map((path) => ({ path, stateValue: observed[path], awsValue: aws[path] })),
+  } as unknown as DriftedOutcome;
+  const report = {
+    stackName: 'S',
+    region: 'us-east-1',
+    outcomes: [outcome],
+    state: { resources: { R: record } } as unknown as StackState,
+  } as unknown as StackDriftReport;
+  const refusals = await refuseUnappliedMarkChanges([report], () => ({ registry: realAws }));
+  return {
+    drifted,
+    refused: new Set(refusals.get(outcome)?.keys ?? []),
+    sentByRevert: outcome.changes.map((c) => c.path),
+  };
+}
+
 /**
- * The property twin of `RevertKeepsDeploy` (specs/tla/late-apply/CdkdLateApply.tla:421, LV.cfg):
+ * The property twin of `RevertKeepsDeploy` (specs/tla/late-apply/CdkdLateApply.tla, LV.cfg):
  * per name, an update of `previous` to `sent` succeeds (its read may lag, the record then keeping
  * `previous`; the sent write may since have landed) or fails after a partial write (the failure
  * path marks the name on the deployed record). The record goes through the deploy's write
@@ -143,60 +223,8 @@ describe('generated: drift --revert never sends back a value a deploy replaced (
   it('holds over every name shape, lag, landing and failure', async () => {
     await fc.assert(
       fc.asyncProperty(fc.tuple(step, step, step), async (steps) => {
-        const properties: Record<string, unknown> = {};
-        const observed: Record<string, unknown> = {};
-        const aws: Record<string, unknown> = {};
-        const left: string[] = [];
-        const providerLeft: string[] = [];
-        const sentBag: Record<string, unknown> = {};
-        const failedMarks: string[] = [];
-        KEYS.forEach((key, i) => {
-          const s = steps[i]!;
-          sentBag[key] = s.sent;
-          if (s.failed) {
-            properties[key] = s.previous;
-            observed[key] = s.previous;
-            aws[key] = s.landed ? s.sent : s.previous;
-            failedMarks.push(key);
-            return;
-          }
-          const flagged = s.lagged && !same(s.sent, s.previous);
-          properties[key] = flagged ? s.previous : s.sent;
-          observed[key] = flagged ? s.previous : s.sent;
-          aws[key] = flagged && !s.landed ? s.previous : s.sent;
-          if (flagged || s.providerLeft) {
-            left.push(key);
-            providerLeft.push(key);
-          }
-        });
-        const written = unsettledReplacedField(left, { leftUnsettled: providerLeft }, sentBag, properties);
-        const record = {
-          physicalId: 'stream',
-          resourceType: TYPE,
-          provisionedBy: 'sdk',
-          properties,
-          observedProperties: observed,
-          ...(left.length + failedMarks.length > 0 && {
-            unsettledProperties: [...new Set([...left, ...failedMarks])].sort(),
-          }),
-          ...written,
-        } as ResourceState;
-        const drifted = KEYS.filter((key) => !same(aws[key], observed[key]));
-        const outcome = {
-          kind: 'drifted',
-          logicalId: 'R',
-          resourceType: TYPE,
-          changes: drifted.map((path) => ({ path, stateValue: observed[path], awsValue: aws[path] })),
-        } as unknown as DriftedOutcome;
-        const report = {
-          stackName: 'S',
-          region: 'us-east-1',
-          outcomes: [outcome],
-          state: { resources: { R: record } } as unknown as StackState,
-        } as unknown as StackDriftReport;
-        const refusals = await refuseUnappliedMarkChanges([report], () => ({ registry: realAws }));
-        const refused = new Set(refusals.get(outcome)?.keys ?? []);
-        const sentByRevert = outcome.changes.map((c) => c.path);
+        const { record, aws, observed } = deployed(steps);
+        const { drifted, refused, sentByRevert } = await plan(record, aws);
         KEYS.forEach((key, i) => {
           const s = steps[i]!;
           if (!s.failed && sentByRevert.includes(key)) {
@@ -209,6 +237,38 @@ describe('generated: drift --revert never sends back a value a deploy replaced (
             expect(sentByRevert).toContain(key);
           }
         });
+      }),
+      { numRuns: 300 }
+    );
+  });
+
+  // LV.cfg's PartialRevert: a revert of the other keys rebuilds the record, and a second revert after
+  // the late writes land still refuses what the first refused.
+  it('holds across a partial revert and a second revert', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.tuple(step, step, step), fc.boolean(), async (steps, leftByRevert) => {
+        const { record, aws, observed } = deployed(steps);
+        const first = await plan(record, aws);
+        const keptMarks = await unappliedMarkKeys(record, realAws.getProvider(TYPE));
+        const proven = withoutUnsettledProperties(record);
+        const left = leftByRevert ? first.sentByRevert : [];
+        const settled = withUnsettledProperties(withUnappliedMarksKept(proven, keptMarks, record), left);
+        const rebuilt = withRevertMarks(record, settled);
+        for (const key of first.sentByRevert) aws[key] = observed[key];
+        KEYS.forEach((key, i) => {
+          if (steps[i]!.landed) aws[key] = steps[i]!.sent;
+        });
+        const second = await plan(rebuilt, aws);
+        KEYS.forEach((key, i) => {
+          const s = steps[i]!;
+          if (!s.failed && second.sentByRevert.includes(key)) {
+            const undoes = same(aws[key], s.sent) && !same(observed[key], s.sent);
+            expect(undoes, `${key} reverted over the deploy's value on the second revert`).toBe(false);
+          }
+        });
+        for (const key of unsettledReplacedKeysOf(record)) {
+          expect(unsettledReplacedKeysOf(rebuilt).has(key), `${key} lost its stamp`).toBe(true);
+        }
       }),
       { numRuns: 300 }
     );

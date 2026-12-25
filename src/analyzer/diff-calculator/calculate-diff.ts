@@ -11,6 +11,7 @@ import type { CloudFormationTemplate } from '../../types/resource.js';
 import { markUpdatePolicyReplacements } from './update-policy-replacement.js';
 import { keepOnlineReshardingInPlace } from './elasticache-online-resharding.js';
 import { keepVersionUpgradeInPlace } from './version-upgrade-policy.js';
+import { markImmutableTypeReplacements } from './immutable-type-replacement.js';
 import {
   dropSupersededProviderReplacements,
   providerReplacementReason,
@@ -644,7 +645,13 @@ export async function calculateDiff(
     for (const logicalId of added) forcedReplacements.add(logicalId);
     return added.length > 0;
   };
+  const markImmutableTypes = (): boolean => {
+    const added = markImmutableTypeReplacements(changes, currentResources);
+    for (const logicalId of added) forcedReplacements.add(logicalId);
+    return added.length > 0;
+  };
   markRenames();
+  markImmutableTypes();
 
   // Read-provenance runs once, before the fixpoint; loop because an in-place promotion can seed
   // further promotions and replacements.
@@ -719,7 +726,7 @@ export async function calculateDiff(
         ),
       ].includes(true)
     );
-  } while (markRenames());
+  } while ([markRenames(), markImmutableTypes()].includes(true));
   // Must follow the replacement passes: a resource replaced anyway is not marked.
   dropSupersededProviderReplacements(changes);
   refuseUnseenRebaselines(changes, unseenMoves, maskedInputs?.rebaselined);

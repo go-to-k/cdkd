@@ -4,6 +4,7 @@ import * as argvInText from '../../../src/utils/docker-cmd/argv-in-text.js';
 import * as argvRedaction from '../../../src/utils/docker-cmd/argv-redaction.js';
 import * as clientEnvKeys from '../../../src/utils/docker-cmd/client-env-keys.js';
 import * as failure from '../../../src/utils/docker-cmd/failure.js';
+import * as imageOperand from '../../../src/utils/docker-cmd/image-operand.js';
 import * as sensitiveEnv from '../../../src/utils/docker-cmd/sensitive-env.js';
 import * as spawn from '../../../src/utils/docker-cmd/spawn.js';
 
@@ -54,6 +55,10 @@ const SURFACE: ReadonlyArray<readonly [Record<string, unknown>, readonly string[
   [argvRedaction, ['redactDockerArgvValues']],
   [argvInText, ['redactDockerArgvInText']],
   [
+    imageOperand,
+    ['DockerImageReferenceError', 'IMAGE_OPERAND_RULE', 'dockerImageOperand', 'isDockerImageOperand'],
+  ],
+  [
     failure,
     [
       'describeDockerExecFailure',
@@ -68,9 +73,9 @@ const SURFACE: ReadonlyArray<readonly [Record<string, unknown>, readonly string[
 describe('docker-cmd.ts entry re-exports (#5835)', () => {
   it('exports exactly the pre-split value surface', () => {
     const expected = SURFACE.flatMap(([, names]) => names).sort();
-    // A literal count (the pre-split file's `export function` / `export const`
-    // lines), so an emptied SURFACE cannot pass by collapsing.
-    expect(expected).toHaveLength(25);
+    // A literal count (the pre-split file's 25 exports plus image-operand's 4), so an emptied
+    // SURFACE cannot pass by collapsing.
+    expect(expected).toHaveLength(29);
     expect(Object.keys(entry).sort()).toEqual(expected);
   });
 

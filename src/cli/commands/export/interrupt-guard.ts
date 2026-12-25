@@ -13,6 +13,7 @@ import {
 } from './changeset.js';
 import { ExportInterruptedError } from './interrupt-put-back.js';
 import { quotedOrNotShown } from './render.js';
+import { writeStderr } from '../../../utils/terminal-write.js';
 
 export interface ExportInterruptStage {
   forceQuit: () => string;
@@ -57,7 +58,7 @@ export function armExportInterruptGuard(opts: {
     if (!interrupted) {
       interrupted = true;
       controller.abort();
-      process.stderr.write(stage.notice ?? DEFAULT_NOTICE);
+      writeStderr(stage.notice ?? DEFAULT_NOTICE);
       return;
     }
     let text: string;
@@ -73,7 +74,7 @@ export function armExportInterruptGuard(opts: {
       void opts.lockManager.releaseLock(lock.stackName, lock.region).catch(() => undefined);
       lockLines += `${forceQuitRecoveryClause(lock.stackName, lock.region, opts.recovery).trimStart()}\n`;
     }
-    process.stderr.write(
+    writeStderr(
       `\nForce-quit: the export stopped mid-step` +
         (held.length > 0 ? `, and its stack lock(s) may not be released` : '') +
         `.\n${text}${lockLines}`

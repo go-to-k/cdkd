@@ -56,6 +56,9 @@ import {
 } from '../../../provisioning/cc-update-refused-members.js';
 import type { NestedOutputSupply } from '../../nested-output-supply.js';
 import { isPinnedToCcApi, peekRoutingForLabel } from '../routing.js';
+import { statefulFallbackRefusal } from '../update-in-place/stateful-fallback-refusal.js';
+import { recordedProtectionEvidence } from '../../../provisioning/recorded-protection.js';
+import { isStatefulRecreateTargetForReplace } from '../../../provisioning/stateful-types.js';
 import {
   isCertainReplacement,
   isPlainTemplateDiffRow,
@@ -438,6 +441,24 @@ export function findStatefulTemplateReplacementRefusals(input: {
     // A record with accepted create-only drops is refused at the resource;
     // `--force-stateful-recreation` does not lift that, so skip it here.
     if (acceptedCreateOnlyDropsOf(record).size > 0) continue;
+    if (
+      change.updateUnsupported === 'will' &&
+      change.propertyChanges?.some((pc) => isPlainTemplateDiffRow(pc) && !planCannotSettle(pc))
+    ) {
+      const current = change.currentProperties ?? {};
+      const { resourceType, observedProperties } = record;
+      const reason = isStatefulRecreateTargetForReplace(resourceType, current, observedProperties);
+      if (reason) {
+        const protection = recordedProtectionEvidence(
+          resourceType,
+          current,
+          observedProperties,
+          input.stackRegion
+        );
+        refusals.push(statefulFallbackRefusal(logicalId, resourceType, reason, protection));
+      }
+      continue;
+    }
     const typeChanged = record.resourceType !== change.resourceType;
     const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
     const proven = replacing.filter(
@@ -523,7 +544,7 @@ async function refuseInUseExportChanges(
             pc.provisionalReplacement !== true
         ) ||
           record.resourceType !== change.resourceType ||
-          change.providerReplacement !== undefined)) ||
+          (change.providerReplacement !== undefined && change.updateUnsupported !== 'may'))) ||
       recreateTargetIdsFor(engine.options.recreateTargets, stackName)?.has(logicalId) === true
     );
   };

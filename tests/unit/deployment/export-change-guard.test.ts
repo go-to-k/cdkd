@@ -318,6 +318,20 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
     expect(await refusal(engine, new Map([['Q', typeChange]]))).toBeDefined();
   });
 
+  it.each([
+    ['will', true],
+    ['may', false],
+  ] as const)('refuses up front an update AWS cannot make, when it %s replace: %s', async (updateUnsupported, refused) => {
+    const { engine } = engineDouble({ consumers: [{ name: 'Consumer', imports: [EXPORT] }] });
+    const unsupported = change({
+      changeType: 'UPDATE',
+      propertyChanges: [{ path: 'DelaySeconds', oldValue: 1, newValue: 2, requiresReplacement: false }],
+      providerReplacement: 'AWS cannot update this resource type in place',
+      updateUnsupported,
+    });
+    expect((await refusal(engine, new Map([['Q', unsupported]]))) !== undefined).toBe(refused);
+  });
+
   it('counts a --recreate-via-* target as a replacement, even with no template change', async () => {
     const { engine } = engineDouble({
       consumers: [{ name: 'Consumer', imports: [EXPORT] }],

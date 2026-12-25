@@ -1,3 +1,5 @@
 {
-  "scenarios": []
+  "scenarios": [
+    "vpc-lambda-eni-release"
+  ]
 }
