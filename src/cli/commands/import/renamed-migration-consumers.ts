@@ -1,5 +1,5 @@
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
-import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { StackState } from '../../../types/state.js';
@@ -63,32 +63,32 @@ export async function warnConsumersOfRenamedMigration(args: {
     );
   } catch (err) {
     logger.warn(
-      safeMsg`Could not list the cdkd stacks to find consumers of CloudFormation stack ${displaySafe(cfnStackName)} ` +
+      safeMsg`Could not list the cdkd stacks to find consumers of CloudFormation stack ${cfnStackName} ` +
         safeMsg`(${err instanceof Error ? err.name : typeof err}). A consumer that read its exports before this ` +
-        safeMsg`migration records them under ${displaySafe(cfnStackName)}, not ${displaySafe(stackName)}: ` +
-        safeMsg`deploy each such consumer again before destroying ${displaySafe(stackName)}.`
+        safeMsg`migration records them under ${cfnStackName}, not ${stackName}: ` +
+        safeMsg`deploy each such consumer again before destroying ${stackName}.`
     );
     return;
   }
-  const remedy = (names: string[]): string =>
-    [...new Set(names)]
-      .sort()
-      .map((name) => `  - ${displaySafe(name)}: ${cdkdRemedy('cdkd deploy', name)}`)
-      .join('\n');
   if (consumers.length > 0) {
+    const lines = [...new Set(consumers)]
+      .sort()
+      .map((name) => safeMsg`  - ${name}: ${cdkdRemedy('cdkd deploy', name)}`);
     logger.warn(
-      safeMsg`The migration records this stack as ${displaySafe(stackName)}, but these cdkd stacks read its ` +
-        safeMsg`exports or outputs under the CloudFormation stack name ${displaySafe(cfnStackName)}, which no ` +
-        safeMsg`record carries afterwards. Until each deploys again, ${cdkdRemedy('cdkd destroy', stackName)} ` +
-        `is not refused while it reads them. Deploy each after this import, so its record names the new stack:\n` +
-        remedy(consumers)
+      [
+        safeMsg`The migration records this stack as ${stackName}, but these cdkd stacks read its ` +
+          safeMsg`exports or outputs under the CloudFormation stack name ${cfnStackName}, which no ` +
+          safeMsg`record carries afterwards. Until each deploys again, ${cdkdRemedy('cdkd destroy', stackName)} ` +
+          `is not refused while it reads them. Deploy each after this import, so its record names the new stack:`,
+        ...lines,
+      ].join('\n')
     );
   }
   if (unreadable.length > 0) {
     logger.warn(
       safeMsg`Could not read the state of ${unreadable.sort().join(', ')} to check whether it reads the exports of ` +
-        safeMsg`CloudFormation stack ${displaySafe(cfnStackName)}. If it does, deploy it again after this import, ` +
-        safeMsg`so its record names ${displaySafe(stackName)}.`
+        safeMsg`CloudFormation stack ${cfnStackName}. If it does, deploy it again after this import, ` +
+        safeMsg`so its record names ${stackName}.`
     );
   }
 }

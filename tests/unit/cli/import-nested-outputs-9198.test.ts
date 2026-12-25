@@ -134,13 +134,13 @@ describe('outputsMayReadNestedStacks (#9198)', () => {
     exportName: undefined,
   };
   it.each(Object.entries(READS))('%s reads the nested stack', (name, value) => {
-    const template: CloudFormationTemplate = {
+    const template = {
       Resources: {},
       Outputs:
         name === 'exportName'
           ? { O: { Value: 'v', Export: { Name: { 'Fn::GetAtt': ['Child', 'Outputs.N'] } } } }
           : { O: { Value: value } },
-    };
+    } as unknown as CloudFormationTemplate;
     expect(outputsMayReadNestedStacks(template, ['Child'])).toBe(true);
   });
 
