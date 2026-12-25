@@ -99,6 +99,9 @@ export const HIDDEN_LAST: Record<string, Form> = {
   udbYX: launch('UserData', b64({ 'Fn::Sub': '${Y}${X}' })),
   ccXbY: ['AWS::Logs::Destination', 'DestinationName', join(X, b64(Y))],
 };
+/** Two references, one of them public. */
+export const TWO_READS: Record<string, Form> = { tdYZ: task(Y, { Ref: 'Z' }) };
+const formOf = (form: string): Form => (FORMS[form] ?? HIDDEN_LAST[form] ?? TWO_READS[form])!;
 /** Changed in place: the first deploy sends the value. */
 export const IN_PLACE: ReadonlySet<string> = new Set(['lenv', 'ecb']);
 
@@ -151,7 +154,7 @@ export const EVERY: Row[] = Object.keys({ ...FORMS, ...HIDDEN_LAST }).flatMap((f
     })
   )
 );
-export const keyOf = ({ form }: Row): string => (FORMS[form] ?? HIDDEN_LAST[form])![1];
+export const keyOf = ({ form }: Row): string => formOf(form)[1];
 
 /** Only the comparison inside the update finds these unchanged: the older plan showed a change. */
 const PLANNED = [true, false].map((on): Row => ({
@@ -171,6 +174,31 @@ const SHORT_TEXTS = READ_BACK.flatMap((level) =>
 
 export const SAMPLE: Row[] = [...SPREAD, ...PLANNED, ...SHORT_TEXTS];
 
+/** The older cdkd replaces these for a rotated secret, by the versions its record names. */
+export const REPLACED: Array<Row & { cc?: true }> = [
+  ...[false, true].flatMap((cc) =>
+    [true, false].flatMap((reported) =>
+      [true, false].map((usable) => ({
+        form: 'tdXYQ',
+        text: 'secret',
+        level: 'outread' as const,
+        reported,
+        usable,
+        ...(cc && { cc }),
+      }))
+    )
+  ),
+  ...['secret', 'mixed', 'script'].flatMap((text) =>
+    [true, false].map((reported) => ({
+      form: 'tdYZ',
+      text,
+      level: 'givenjoin' as const,
+      reported,
+      usable: true,
+    }))
+  ),
+];
+
 export type Move = 'same' | 'x' | 'shorter' | 'y' | 'yval' | 'twin' | 'q';
 
 export function levelTemplate(
@@ -182,19 +210,22 @@ export function levelTemplate(
   const held =
     move === 'x' || move === 'shorter' || move === 'q' ? texts.same : texts[move];
   const hidden = { x: 'hidden-two', shorter: 'hidden' }[move as string] ?? 'hidden-one';
+  const twoReads = Object.hasOwn(TWO_READS, form);
   const own = {
+    ...(twoReads && { Z: { Type: 'String', Default: OTHER_PUBLIC } }),
     X: { Type: 'String', NoEcho: true, Default: hidden },
     Y: { Type: 'String', Default: held },
     Q: { Type: 'String', Default: move === 'q' ? 'lit-two' : 'lit-one' },
   };
   const given = {
+    ...(twoReads && { Z: { Type: 'String' } }),
     X: { Type: 'String', NoEcho: true },
     Y: { Type: 'String' },
     Q: { Type: 'String' },
   };
   const Mappings = { M: { a: { b: held } } };
   const Conditions = { Yes: { 'Fn::Equals': ['1', '1'] } };
-  const [Type, key, value] = (FORMS[form] ?? HIDDEN_LAST[form])!;
+  const [Type, key, value] = formOf(form);
   const required = Type.includes('Lambda')
     ? { Handler: 'i.h' }
     : Type.includes('Launch')
@@ -203,7 +234,7 @@ export function levelTemplate(
   const reading = (of: unknown): Bag => ({ F: { Type, Properties: { ...required, [key]: of } } });
   const top = { Parameters: own, Mappings, Conditions, Resources: reading(value) };
   const child = { Parameters: given, Mappings, Conditions, Resources: reading(value) };
-  const pass = (y: unknown): Bag => ({ X, Y: y, Q });
+  const pass = (y: unknown): Bag => ({ X, Y: y, Q, ...(twoReads && { Z: { Ref: 'Z' } }) });
   const give = (y: unknown): Bag => ({
     Parameters: own,
     Mappings,

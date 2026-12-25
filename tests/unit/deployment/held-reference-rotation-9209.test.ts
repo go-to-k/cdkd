@@ -35,6 +35,7 @@ import {
   levelTemplate,
   LEVELS,
   READ_BACK,
+  REPLACED,
   SAMPLE,
   SHORT_VALUE,
   type Move,
@@ -123,8 +124,9 @@ async function expectSent(w: World, row: Row, move: Move, { ops, failed }: Step)
 }
 
 function expectAsBefore(row: Row, now: Step, main: ReturnType<typeof actionOf>): void {
-  if (main.ops === undefined) return;
+  // Also where the older cdkd fails.
   expect(now.failed).toBe(false);
+  if (main.ops === undefined) return;
   if (!main.sendsText) expect(now.ops).toEqual(main.ops);
   // The reference it sent was not rotated. No key: nothing proves the hidden value beside it.
   else if (now.ops.length > 0 && !IN_PLACE.has(row.form) && main.ops.length === 0) {
@@ -210,5 +212,62 @@ describe('a secret is rotated under the records of the older cdkd', () => {
     if (main.ops !== undefined && !main.sendsText) expect(now.ops).toEqual(main.ops);
     // A deploy that sent the text corrects it in place once, and replaces nothing.
     if (main.sendsText && main.ops!.length === 0) expect(now.ops).not.toContain('create');
+  });
+});
+
+describe('a secret is rotated where the older cdkd replaces by the versions of its record', () => {
+  const records = readFileSync(new URL('./_held-reference-replaced.jsonl', import.meta.url), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line)) as Array<{ states: Bag; live: Record<string, Bag> }>;
+  // Also after a deploy with nothing to send, which writes the record again.
+  const rows = REPLACED.flatMap((row, at) =>
+    [false, true].map(
+      (settled) =>
+        [
+          `${nameOf(row)}${row.cc ? ', Cloud Control' : ''}, settled ${settled}`,
+          row,
+          records[at]!,
+          settled,
+        ] as const
+    )
+  );
+  it('has a record for each row', () => expect(records).toHaveLength(REPLACED.length));
+  it.each(rows)('%s', async (_name, row, { states, live }, settled) => {
+    await start(row, ['q7']);
+    const empty = (): World =>
+      new World(row.reported ? [] : [keyOf(row)], row.cc ? ['AWS::ECS::TaskDefinition'] : []);
+    const w = empty();
+    for (const [name, state] of Object.entries(states)) w.states.set(name, structuredClone(state) as never);
+    for (const [id, props] of Object.entries(live)) w.live.set(id, structuredClone(props));
+    if (settled) expect((await step(w, row, 'same')).ops).toEqual([]);
+    rotate();
+    const now = await step(w, row, 'same');
+    // Not listed, as before: `cdkd diff` reads no secret.
+    expect(now).toMatchObject({ ops: ['create'], shown: false, failed: false });
+    const fresh = empty();
+    await step(fresh, row, 'same');
+    // Cloud Control also gets a generated name.
+    expect(w.live.get('F')![keyOf(row)]).toEqual(fresh.live.get('F')![keyOf(row)]);
+    expect((await step(w, row, 'same')).ops).toEqual([]);
+  });
+});
+
+describe('an edit of a value that the property does not use', () => {
+  // State names the reference where the older cdkd holds `***`, and replaces for any edit.
+  const rows = EVERY.filter(
+    ({ form, text, level }) =>
+      form === 'udSel' && ['secret', 'secure', 'short'].includes(text) && !level.endsWith('b64')
+  );
+  it.each(rows.map((row) => [nameOf(row), row] as const))('%s', async (_name, row) => {
+    await start(row, [shortOf(row)]);
+    const w = worldOf(row);
+    await step(w, row, 'same');
+    const { ops } = await step(w, row, 'q');
+    const named = JSON.stringify(
+      [...w.states.values()].map(({ resources }) => resources['F']?.properties)
+    ).includes('{{resolve:');
+    if (named) expect(ops).toEqual([]);
+    else await expectSent(w, row, 'q', { ops } as Step);
   });
 });

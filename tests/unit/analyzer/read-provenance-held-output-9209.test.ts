@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { readProvenancePromotions } from '../../../src/analyzer/read-provenance-promotion.js';
+import { provenanceTokenRoutes } from '../../../src/deployment/intrinsic-resolver/recorded-reference-routes.js';
 import type { ReferenceProvenance, StackState } from '../../../src/types/state.js';
 
 const TOKEN = '{{resolve:secretsmanager:app:SecretString:long::}}';
@@ -43,4 +44,11 @@ describe.each(['nested', 'other stack'] as const)('a reader of an output, %s', (
   it('is left alone where a parameter holds the reference: it reads the current value', async () => {
     expect(await promoted(read, { ...OLD, throughParameter: true })).toEqual([]);
   });
+});
+
+it('reads an output of another stack at its recorded version, unless a parameter holds the reference', () => {
+  const route = (entry: ReferenceProvenance) =>
+    provenanceTokenRoutes(TOKEN, { [TOKEN]: entry })?.get(TOKEN);
+  expect(route(OLD)).toEqual({ region: 'us-east-1', pin: V1, versions: [V1] });
+  expect(route({ ...OLD, throughParameter: true })).toEqual({ region: 'us-east-1', pin: undefined });
 });

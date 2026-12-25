@@ -70,6 +70,7 @@ import {
   raiseResolvedCreateOnlyReplacements,
   readersReplacedWith,
 } from './create-only-moves.js';
+import { warnOfHiddenOutputs } from './hidden-outputs.js';
 import { differsOnlyByRotation } from './rotated-only.js';
 import { settleAsEarlierUpdate } from './earlier-verdict.js';
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
@@ -221,10 +222,15 @@ export async function provisionUpdate(
     const record = stateResources[logicalId] ?? currentResource;
     stateResources[logicalId] = withSpelledBackfill(record, spelled);
   };
+  const noteUnsent = async (warned: (key: string) => boolean = () => false): Promise<void> => {
+    recordSpelledReferences();
+    await engine.earlier?.warnOfHiddenText?.(stateResources, logicalId);
+    const rows = (change.propertyChanges ?? []).filter(({ path }) => !warned(path));
+    warnOfHiddenOutputs(engine, logicalId, rows, currentResource, desiredProps, template);
+  };
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
     if (!healRowReadsRedacted) {
-      recordSpelledReferences();
-      await engine.earlier?.warnOfHiddenText?.(stateResources, logicalId);
+      await noteUnsent();
     }
     if (provenanceUnchanged.length > 0) {
       stateResources[logicalId] = withRefreshedReadVersions(
@@ -780,8 +786,8 @@ export async function provisionUpdate(
         confirmedNow
       );
     }
-    recordSpelledReferences();
-    await engine.earlier?.warnOfHiddenText?.(stateResources, logicalId);
+    // One that AWS did not confirm has its own warning.
+    await noteUnsent((key) => pendingParameterLeaves.has(key) && !parameterHeldKeys.has(key));
     engine.attemptedResolvedProps.delete(logicalId);
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);

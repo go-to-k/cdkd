@@ -39,7 +39,11 @@ export class World {
   sent: Array<{ op: string; id: string; props: Bag }> = [];
   /** Resources whose next create or update fails. */
   readonly failing = new Set<string>();
-  constructor(readonly unreported: readonly string[] = []) {}
+  constructor(
+    readonly unreported: readonly string[] = [],
+    /** Resource types that Cloud Control writes. */
+    readonly viaCloudControl: readonly string[] = []
+  ) {}
 
   nested(template: Bag, Parameters: Bag = {}): Bag {
     const text = JSON.stringify(template);
@@ -134,7 +138,7 @@ export class World {
       getProvider: pick,
       getProviderFor: ({ resourceType }: { resourceType: string }) => ({
         provider: pick(resourceType),
-        provisionedBy: 'sdk',
+        provisionedBy: this.viaCloudControl.includes(resourceType) ? 'cc-api' : 'sdk',
       }),
       getRegisteredTypes: () => [],
       validateResourceTypes: () => undefined,
