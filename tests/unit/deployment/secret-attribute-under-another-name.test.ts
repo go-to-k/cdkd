@@ -140,9 +140,6 @@ describe('an attribute that holds the secret its producer was sent', () => {
     const before = valueOf(h, row);
     vi.mocked(getLogger().warn).mockClear();
     await h.deploy(templateOf(row, 'other'));
-    const inClear = row.source === 'a reference' && row.shape === 'piece' && row.attribute === 'Url';
-    // A piece inside longer text is recorded in the clear, and shows only once it is recorded.
-    if (inClear) await h.deploy(templateOf(row, 'other'));
     // Whether a `NoEcho` value moved is not known at the plan, and nothing is replaced for that.
     // A piece of one is recorded in the clear, so it is compared by its value.
     const kept =
