@@ -56,6 +56,11 @@ describe('a document read back in another form', () => {
     expect(place(`{"a":1${REF}`, { a: 1, b: 2 }, '{"a":1,"b":2}')).toBe('***');
   });
 
+  it('leaves an unsent value that is only a reference to the baseline walk', () => {
+    expect(place(REF, { a: 'q7Z' })).toEqual({ a: 'q7Z' });
+    expect(place(REF, { a: 'q7Z' }, '{"a":"q7Z"}')).toBe('***');
+  });
+
   it('hides a text spelled anew only while it does not show each reference', () => {
     const json = `{"a":"${REF}","b":"${REF}"}`;
     expect(place(json, `{ "a": "${REF}", "b": "${REF}" }`)).toBe(

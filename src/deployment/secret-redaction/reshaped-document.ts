@@ -106,6 +106,8 @@ export function placedDocument(
       : SECRET_MASK;
   }
   if (marked.parsed === undefined) return SECRET_MASK;
+  // No document to place: the baseline walk masks each leaf at an unsent reference.
+  if (sent === undefined && !isTree(marked.parsed)) return held;
   if (isEditable && hasOtherKeys(marked.parsed, held)) return SECRET_MASK;
   const { places, texts } = placesOfMarked(marked);
   const isClean = places.every(({ path, harmless = [] }) => {
