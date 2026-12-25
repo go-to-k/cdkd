@@ -40,6 +40,7 @@ if ! . "$__hook_dir/lib/command-match.sh" 2>/dev/null \
   || ! declare -F gate_matches >/dev/null \
   || ! declare -F gate_target_dir_strict >/dev/null \
   || ! declare -F gate_refuse_unresolved_target >/dev/null \
+  || ! declare -F gate_target_is_foreign >/dev/null \
   || ! declare -F gate_resolve_marker_gate >/dev/null \
   || ! declare -F gate_refuse_no_equivalent_marker >/dev/null \
   || ! declare -F gate_refuse_stale_alias_marker >/dev/null \
@@ -116,6 +117,12 @@ if ! git -C "$target_dir" rev-parse --git-dir >/dev/null 2>&1; then
   exit 0
 fi
 
+# Before the `cd`: gate_target_is_foreign resolves a relative hook path.
+target_is_foreign=0
+if gate_target_is_foreign "$__hook_dir" "$target_dir" "$cmd" "$__verb_ere"; then
+  target_is_foreign=1
+fi
+
 cd "$target_dir" 2>/dev/null || exit 0
 
 # Decide whether the diff actually touches deletion logic. The markgate
@@ -181,6 +188,11 @@ cd "$target_dir" 2>/dev/null || exit 0
 diff_base=""
 if git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
   diff_base="origin/main"
+elif [ "$target_is_foreign" -eq 1 ]; then
+  # Another repository may name its default branch otherwise. Unresolvable
+  # leaves this empty, which consults the marker (fail closed).
+  diff_base=$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null) || diff_base=""
+  case "$diff_base" in refs/remotes/origin/*) ;; *) diff_base="" ;; esac
 fi
 
 # A FAILED diff and an empty one are the same string, and they mean opposite
