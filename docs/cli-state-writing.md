@@ -120,6 +120,10 @@ the record so that nothing in it points at the missing entry:
 - When the record does not hold a `Fn::GetAtt` value, cdkd reads it live from
   AWS, in the stack's region.
 
+If an earlier deploy replaced the resource and its old copy is still in AWS,
+that copy is released too, and the command prints its name. See
+[When an earlier deploy replaced the resource](orphan-vs-destroy.md#when-an-earlier-deploy-replaced-the-resource).
+
 ### What the next deploy does with the resource
 
 That depends on whether the construct is still in your CDK code.

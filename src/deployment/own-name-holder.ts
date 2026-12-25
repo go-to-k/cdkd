@@ -6,7 +6,7 @@ import type {
   SupersededResourceRecord,
 } from '../types/state.js';
 import { displaySafe } from '../utils/display-safe.js';
-import { pasteableCommand, proseQuoted } from '../utils/pasteable-command.js';
+import { cdkdRemedy, pasteableCommand, proseQuoted } from '../utils/pasteable-command.js';
 import { usableRecordedName } from './secret-redaction/recorded-secrecy.js';
 import { isDeepStrictEqual } from 'node:util';
 import { markRefusedBeforeApplying } from './prior-attempt-scope.js';
@@ -113,9 +113,42 @@ export function ownStateRecordHolding(
   return undefined;
 }
 
-/** Name logical ids only: a physical id can spell a secret-derived name. */
-export function ownStateRecordRemedy(record: OwnStateRecord, stackName: string): string {
+/**
+ * Name logical ids only: a physical id can spell a secret-derived name. `resources`: the records
+ * the run holds, when the caller creates rather than replaces.
+ */
+export function ownStateRecordRemedy(
+  record: OwnStateRecord,
+  stackName: string,
+  resources?: Readonly<Record<string, ResourceState>>
+): string {
   const id = displaySafe(record.logicalId);
+  if (
+    record.container === 'supersededResources' &&
+    resources !== undefined &&
+    !Object.hasOwn(resources, record.logicalId)
+  ) {
+    // An older `cdkd orphan` removed the newer copy's record alone: nothing is left to roll back.
+    const release = pasteableCommand('cdkd state orphan', [
+      { value: stackName, hole: 'stack' },
+      {
+        flag: '--resource',
+        value: record.logicalId,
+        hole: 'logicalId',
+        opts: { plainIdent: true },
+      },
+    ]).command;
+    return (
+      `The holder is this stack's own old copy of ${id}: an earlier deploy replaced it, and the ` +
+      `newer copy is no longer in state. cdkd deletes the old copy once a deploy succeeds. To ` +
+      `keep it, run ${proseQuoted(release)}, which leaves it in AWS` +
+      // `cdkd import` cannot name a resource of a nested child.
+      (stackName.includes('~')
+        ? ''
+        : `, then bring it back with ${proseQuoted(cdkdRemedy('cdkd import'))}`) +
+      `. Otherwise choose another name.`
+    );
+  }
   switch (record.container) {
     case 'supersededResources':
       return supersededNameHolderRemedy(
