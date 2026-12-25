@@ -1,56 +1,107 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+const { sent } = vi.hoisted(() => ({ sent: vi.fn() }));
+vi.mock('../../../src/deployment/deploy-engine/earlier-run.js', () => ({ earlierSentOf: sent }));
+
 import { differsOnlyByRotation } from '../../../src/deployment/deploy-engine/update/rotated-only.js';
-import { markThroughParameter } from '../../../src/deployment/secret-redaction/reference-provenance.js';
+import { formatNoEchoMac } from '../../../src/deployment/noecho-value-macs.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const TOKEN = '{{resolve:secretsmanager:app:SecretString:long::}}';
-const NOW = 'rotated-secret';
 const text = 'sha256:t';
 const input = `inputs-sha256:i+${text}`;
 const spelled = `spelled-sha256:d+${input}`;
 const base64 = (of: string): string => Buffer.from(of, 'utf8').toString('base64');
+const macOf = (value: string) => ({
+  keyArn: 'arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555',
+  mac: Buffer.from(value.padEnd(32, '-')),
+});
 
-const verdict = (live: string, wanted = `a ${NOW} b`): Promise<boolean> => {
-  const pairs = new Map([[NOW, TOKEN]]);
-  markThroughParameter(pairs, TOKEN);
-  return differsOnlyByRotation(
+interface Case {
+  live: string;
+  now?: string;
+  /** The spelled references of today. */
+  references?: string;
+  expression?: unknown;
+  /** The MAC of the value of `X`: recorded, and now. */
+  hidden?: [before: string, now: string | undefined];
+  /** Whether an earlier cdkd would have made another run. */
+  earlier?: boolean;
+}
+const verdict = ({
+  live,
+  now = 'a rotated-secret b',
+  references = spelled,
+  expression = { Ref: 'Y' },
+  hidden,
+  earlier = true,
+}: Case): Promise<boolean> =>
+  differsOnlyByRotation(
     {
-      options: {},
-      resolver: {},
-      secretsRun: { perResourceSpelledFingerprints: new Map([['F', { K: spelled }]]) },
+      secretsRun: { perResourceSpelledFingerprints: new Map([['F', { K: references }]]) },
+      noEchoRun: {
+        noEchoMacs: {
+          settled: () => new Map(hidden?.[1] === undefined ? [] : [['X', macOf(hidden[1])]]),
+        },
+      },
+      ...(earlier && { earlier: {} }),
     } as never,
     {
       logicalId: 'F',
+      stackName: 'S',
       key: 'K',
       record: {
         properties: { K: '***' },
         maskedPropertyFingerprints: { K: text },
         maskedPropertyInputFingerprints: { K: input },
         maskedPropertySpelledFingerprints: { K: spelled },
+        ...(hidden && { noEchoValueMacs: { K: { X: formatNoEchoMac(macOf(hidden[0])) } } }),
       } as unknown as ResourceState,
+      resources: {},
       live: { K: live },
-      leaves: [{ path: [], plaintext: wanted }] as never,
-      pairs,
-      parameterValues: undefined,
-      context: { template: { Resources: {} }, resources: {} } as never,
-      expression: { Ref: 'Y' },
+      leaves: [{ path: [], plaintext: now }] as never,
+      noEcho: { parameters: new Set(['X']) } as never,
+      template: { Resources: { A: {} } },
+      expression,
     }
   );
-};
 
-describe('whether AWS holds the property but for a rotated secret', () => {
-  it.each([
-    ['the value before the rotation', 'a plain-secret-value b', true],
-    ['another text around it', 'c plain-secret-value b', false],
-    ['the text of the reference', `a ${TOKEN} b`, false],
-    ['the text of a reference in base64', `a ${base64(TOKEN)} b`, false],
-  ])('%s: %s', async (_name, live, expected) => {
-    expect(await verdict(live)).toBe(expected);
+const both = { 'Fn::Join': ['-', [{ Ref: 'X' }, { Ref: 'Y' }]] };
+const before = 'a plain-secret-value b';
+
+beforeEach(() => {
+  sent.mockReset().mockResolvedValue(`a ${TOKEN} b`);
+});
+
+describe('whether only a rotation changed a property', () => {
+  it.each<[string, Case, boolean]>([
+    ['the value before the rotation', { live: before }, true],
+    ['the text of the reference', { live: `a ${TOKEN} b` }, false],
+    ['the text of a reference in base64', { live: base64(`a ${TOKEN} b`) }, false],
+    ['no earlier run', { live: before, earlier: false }, false],
+    ['another reference', { live: before, references: spelled.replace(':d', ':e') }, false],
+    ['an output', { live: before, expression: { 'Fn::GetAtt': ['A', 'Outputs.O'] } }, false],
+    ['an import', { live: before, expression: { 'Fn::ImportValue': 'e' } }, false],
+    ['a kept NoEcho value', { live: before, expression: both, hidden: ['x', 'x'] }, true],
+    ['a shorter NoEcho value', { live: before, expression: both, hidden: ['xy', 'x'] }, false],
+    ['a NoEcho value without a key', { live: before, expression: both, hidden: ['x', undefined] }, false],
+    ['a NoEcho value without a record', { live: before, expression: both }, false],
+  ])('%s', async (_name, input, expected) => {
+    expect(await verdict(input)).toBe(expected);
   });
 
-  it('looks inside a text that is base64 as a whole', async () => {
-    const wanted = base64(`a ${NOW} b`);
-    expect(await verdict(base64('a plain-secret-value b'), wanted)).toBe(true);
-    expect(await verdict(base64(`a ${TOKEN} b`), wanted)).toBe(false);
+  it('is asked of the deploy that sent the value: it sends the rotated one again', async () => {
+    sent.mockResolvedValue('a rotated-secret b');
+    expect(await verdict({ live: before })).toBe(false);
+  });
+
+  it('corrects what an earlier deploy sent, however it is spelled', async () => {
+    sent.mockResolvedValue('***');
+    expect(await verdict({ live: '***' })).toBe(false);
+  });
+
+  it('proves nothing where the earlier value cannot be told', async () => {
+    sent.mockRejectedValue(new Error('no'));
+    expect(await verdict({ live: before })).toBe(false);
   });
 });

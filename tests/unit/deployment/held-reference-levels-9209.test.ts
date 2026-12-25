@@ -90,7 +90,9 @@ async function step(w: World, row: Row, main: MainRow, move: Move) {
   search([JSON.stringify(preview), ...logged.printed]);
   const shown = preview.changed.some((id) => id.endsWith('/F'));
   const failure = await w.deploy(template, { forceStatefulRecreation: true });
-  search([...w.states.values(), ...w.written].map((written) => JSON.stringify(written)));
+  // The older cdkd left some outputs in plain text: a save on the way still holds them, not the last.
+  const left = showsHidden(JSON.stringify(main.states));
+  search([...w.states.values(), ...(left ? [] : w.written)].map((written) => JSON.stringify(written)));
   search(logged.printed);
   expect(leaks).toEqual([]);
   if (main.fails !== true && (move === 'same' || main.edits[move] !== 'failed')) expect(failure).toBeUndefined();

@@ -236,10 +236,32 @@ const REFUSED = /^F .* requires replacement .* MasterUsername.* stateful resourc
 const NOTED = /read a NoEcho parameter, whose value state holds only as \*\*\*/;
 const TEXT_AT_AWS = /AWS (?:may hold|holds) the text/;
 
+/**
+ * The older cdkd records such a text of a child's output as `***`, and so must this one: a record
+ * that names it would replace the resource of every older record.
+ */
+const hiddenOutput = (form: Form, text: string, level: string): boolean => {
+  if (text === 'public' || form.key === 'FunctionName' || form === FORMS['alone']) return false;
+  if (level === 'given an output of a sibling') return true;
+  return level === 'an output of a child' && text !== 'secret' && form !== FORMS['a selected part'];
+};
+/**
+ * The diff lists the new reference and the deploy does not send it, as before (or, where the older
+ * one cannot deploy twice, as its first deploy does).
+ */
+const neverSent = (form: Form, text: string, level: string, move: string): boolean => {
+  if (move !== 'another reference' || text === 'public') return false;
+  if (level === 'an output of a child' && form === FORMS['alone']) return true;
+  const refuses =
+    form === FORMS['a name that cannot be replaced'] && level === 'given an output of a sibling';
+  return hiddenOutput(form, text, level) && form !== FORMS['a selected part'] && !refuses;
+};
+
 /** The diff lists a value that it cannot compare, as it did before; the deploy then sends nothing. */
 const shownUnproven = (form: Form, text: string, level: string, move: string): boolean =>
   text !== 'public' &&
-  (level === 'given its base64' ||
+  (hiddenOutput(form, text, level) ||
+    level === 'given its base64' ||
     level === 'given the base64 of a mapping entry' ||
     (form === FORMS['a selected part'] &&
       level.startsWith('given on') &&
@@ -283,12 +305,19 @@ describe.each(MOVES)('%s', (move) => {
     };
     const second = await run(to);
     expect(second.lines).not.toMatch(TEXT_AT_AWS);
-    if (second.sent.includes('create') && !second.noted) expect(second.shown).toHaveLength(1);
-    // Only a database refuses its replacement, and only where its value changed. Main refuses the
-    // same rows but the three that read a mixed text through an output, where it sends nothing.
+    // The diff cannot compare the base64 of an output that a state file holds as `***`.
+    const unlisted =
+      move === 'rotation' && form === FORMS['alone'] && level === 'given an output of a sibling';
+    if (second.sent.includes('create') && !second.noted && !unlisted) {
+      expect(second.shown).toHaveLength(1);
+    }
+    const unsent = neverSent(form, text, level, move);
+    // Only a database refuses its replacement, and only where its value changed.
     const refused =
       form === FORMS['a name that cannot be replaced'] &&
-      (move === 'another reference' || (move === 'its own value' && text !== 'public'));
+      ((move === 'another reference' && !unsent) ||
+        (move === 'its own value' && text !== 'public') ||
+        (move === 'rotation' && text !== 'public' && level === 'given an output of a sibling'));
     if (refused) {
       expect(second.error).toMatch(REFUSED);
       expect(second.sent).toEqual([]);
@@ -316,14 +345,9 @@ describe.each(MOVES)('%s', (move) => {
       } else {
         const right = new World([]);
         expect(await right.deploy(LEVELS[level]!(right, form, to))).toBeUndefined();
-        // Never sent, as before: no deploy compares what a function makes of a child's output.
-        const unseen =
-          form === FORMS['alone'] &&
-          text !== 'public' &&
-          level === 'an output of a child' &&
-          move === 'another reference';
-        if (unseen) {
+        if (unsent) {
           expect(second.sent).toEqual([]);
+          expect(second.shown).toHaveLength(1);
           expect(w.live.get('F')).not.toEqual(right.live.get('F'));
         } else expect(w.live.get('F')).toEqual(right.live.get('F'));
       }
