@@ -1248,6 +1248,23 @@ describe('ACMCertificateProvider', () => {
       expect(callsOfType(DeleteCertificateCommand)).toHaveLength(1);
     });
 
+    it.each([
+      [{ ValidationMethod: 'EMAIL' }, {}],
+      [{}, { ValidationMethod: 'EMAIL' }],
+    ])('keeps the certificate for the default ValidationMethod: %j from %j', async (next, old) => {
+      mockSend.mockResolvedValue({});
+      const result = await provider.update(
+        'MyCert',
+        ARN,
+        'AWS::CertificateManager::Certificate',
+        { DomainName: 'example.com', ...next },
+        { DomainName: 'example.com', ...old }
+      );
+      expect(result.wasReplaced).toBe(false);
+      expect(callsOfType(RequestCertificateCommand)).toHaveLength(0);
+      expect(callsOfType(DeleteCertificateCommand)).toHaveLength(0);
+    });
+
     // go-to-k/cdkd#2007: the update's masker reaches the replacement's delete.
     it("forwards update()'s masker into the replacement's inner delete", async () => {
       mockSend.mockResolvedValueOnce({ CertificateArn: 'arn:aws:acm:us-east-1:123456789012:certificate/new' });

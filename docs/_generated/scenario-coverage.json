@@ -1370,6 +1370,11 @@
       "scenarios": []
     },
     {
+      "name": "declared-default-in-place",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "deep-getatt-chains",
       "annotated": true,
       "scenarios": [
@@ -5619,6 +5624,7 @@
     "custom-resource-physid-replace",
     "custom-resource-service-token-change",
     "datasync-location-role",
+    "declared-default-in-place",
     "depends-on-flip",
     "deploy-first-force-quit",
     "deploy-force-quit-rollback",

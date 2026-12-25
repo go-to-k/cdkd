@@ -434,6 +434,7 @@ export function sentValueUnheld(
         resourceType: cmp.resourceType,
         declaredProperties: sentDesired,
         sentScalarTypes: cmp.sentScalarTypes,
+        ...(cmp.physicalId !== undefined && { ownArns: [cmp.physicalId] }),
       }
     ).length > 0
   );

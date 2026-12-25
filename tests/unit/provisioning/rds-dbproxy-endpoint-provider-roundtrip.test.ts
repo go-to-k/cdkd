@@ -174,6 +174,15 @@ describe('RDSDBProxyEndpointProvider', () => {
       expect(mockSend).not.toHaveBeenCalled();
     });
 
+    it.each([
+      [{ TargetRole: 'READ_WRITE' }, {}],
+      [{}, { TargetRole: 'READ_WRITE' }],
+    ])('accepts naming or dropping the default TargetRole: %j from %j', async (next, previous) => {
+      const result = await provider.update('EP', EP_NAME, RESOURCE_TYPE, next, previous);
+      expect(result.wasReplaced).toBe(false);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
     // go-to-k/cdkd#2762: create-only in the CFn schema, and ModifyDBProxyEndpoint
     // takes no such member, so a change is refused before any call.
     it('rejects when EndpointNetworkType differs (immutable)', async () => {
