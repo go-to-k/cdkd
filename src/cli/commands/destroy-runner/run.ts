@@ -202,8 +202,7 @@ async function destroyStackInRegion(
   }
 
   // Scan state.json, never the exports index: a stale index can miss a consumer.
-  const needsStrongRefCheck = mayPublishImportedExports(state);
-  if (needsStrongRefCheck) {
+  if (mayPublishImportedExports(state)) {
     const consumers = await scanActiveConsumers(
       stackName,
       regionForState,
@@ -334,7 +333,6 @@ async function destroyStackInRegion(
       refusalRecovery,
       stackLockBase,
       journaledOrphans,
-      needsStrongRefCheck,
       stackNoEchoValues,
       destroyProviderRegistry,
       destroyAwsClients,

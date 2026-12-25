@@ -463,10 +463,11 @@ describe('cdkd drift --revert verifies each reverted resource (go-to-k/cdkd#7025
     const provider = {
       ...providerReading(DRIFTED),
       canonicalizeDriftProperties: (_t: string, p: Record<string, unknown>) => {
-        // Detection's and the re-detection's two calls each (baseline, AWS)
-        // pass; the sent-bag comparison, the fifth, throws.
+        // Detection's, the revert's deploy-sent comparison's and the
+        // re-detection's two calls each (baseline, AWS) pass; the sent-bag
+        // comparison, the seventh, throws.
         call++;
-        if (call > 4) throw new Error('unexpected shape secret-ish-text');
+        if (call > 6) throw new Error('unexpected shape secret-ish-text');
         return p;
       },
     };
