@@ -73,7 +73,7 @@ function reader(read: () => Promise<unknown>) {
         getCloudControlProvider: () => ({}),
       }) as never,
     inRegion: (_region, fn) => fn(),
-    childState: async () => null,
+    stateBackend: { getState: async () => null } as never,
     logger: { debug: vi.fn(), warn: vi.fn() },
   });
 }

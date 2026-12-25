@@ -10,6 +10,7 @@ import {
 import { destroySuspectsOf } from '../../../state/destroy-unsettled.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
+import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 
 /** Drops each suspect record AWS reports gone from `state`; the deploy's refusal text, if any. */
@@ -23,7 +24,7 @@ export type UnsettledSuspectReader = (
 export function unsettledSuspectReader(deps: {
   registryFor: (region: string) => DestroyUnsettledDeps['providerRegistry'];
   inRegion: <T>(region: string, read: () => Promise<T>) => Promise<T>;
-  childState: (childStackName: string, region: string) => Promise<StackState | null | undefined>;
+  stateBackend: Pick<S3StateBackend, 'getState'>;
   logger: { debug(message: string): void; warn(message: string): void };
 }): UnsettledSuspectReader {
   return async (stackName, region, state, template) => {
@@ -33,7 +34,9 @@ export function unsettledSuspectReader(deps: {
         reconcileDestroyUnsettled(
           {
             providerRegistry: deps.registryFor(region),
-            childState: (child) => deps.childState(child, region),
+            // A nested child's marker only: an unreadable record reads as unreadable.
+            childState: async (child) =>
+              (await deps.stateBackend.getState(child, region, { readOnly: true }))?.state ?? null,
             // Its info line says the deploy re-creates the resource; the preview shows the create.
             logger: { info: (message) => deps.logger.debug(message), warn: deps.logger.warn },
           },

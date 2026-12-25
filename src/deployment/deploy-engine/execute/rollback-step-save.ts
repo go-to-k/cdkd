@@ -89,21 +89,22 @@ export function rollbackStepSaves(
       if (declined) return false;
       if (!(await keepDisplacedKeys(currentState, progress.orphaned))) return false;
       // The holds saved before the first step stand until the rollback's last save.
-      const body = engine.withParentInfo(
-        withPendingHolds(
-          postRollbackStateOf(engine, stackName, currentState, reverts.overlay(newResources), {
-            orphans: progress.orphaned,
-            creates: progress.rolledBackCreates,
-            superseded: progress.superseded,
-            revisionMoves: progress.revisionMoves,
-          }),
-          holds
-        )
+      const stepState = withPendingHolds(
+        postRollbackStateOf(engine, stackName, currentState, reverts.overlay(newResources), {
+          orphans: progress.orphaned,
+          creates: progress.rolledBackCreates,
+          superseded: progress.superseded,
+          revisionMoves: progress.revisionMoves,
+        }),
+        holds
       );
       try {
-        etag.current = await engine.stateBackend.saveState(stackName, engine.stackRegion, body, {
-          ...(etag.current !== undefined && { expectedEtag: etag.current }),
-        });
+        etag.current = await engine.stateBackend.saveState(
+          stackName,
+          engine.stackRegion,
+          engine.withParentInfo(stepState),
+          { ...(etag.current !== undefined && { expectedEtag: etag.current }) }
+        );
         return true;
       } catch {
         try {
@@ -111,7 +112,7 @@ export function rollbackStepSaves(
             engine.stateBackend,
             stackName,
             engine.stackRegion,
-            body
+            engine.withParentInfo(stepState)
           );
           return true;
         } catch (retryError) {

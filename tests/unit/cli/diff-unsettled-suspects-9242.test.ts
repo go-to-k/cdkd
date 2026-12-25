@@ -42,7 +42,7 @@ function readerWith(read: (physicalId: string) => Promise<unknown>) {
       regions.push(region);
       return fn();
     },
-    childState: async () => null,
+    stateBackend: { getState: async () => null } as never,
     logger: { debug: vi.fn(), warn: vi.fn() },
   });
   return { reader, readCurrentState, regions };

@@ -204,8 +204,7 @@ export function createStackTreeReader(args: {
     registryFor: (suspectRegion) => stackRegionScope(suspectRegion).registry,
     inRegion: (suspectRegion, read) =>
       runWithStackAwsClients(stackRegionScope(suspectRegion).clients, read),
-    childState: async (childStackName, childRegion) =>
-      (await stateBackend.getState(childStackName, childRegion, { readOnly: true }))?.state ?? null,
+    stateBackend,
     logger,
   });
   const liveDbInstanceZoneReaderFor = (zoneRegion: string) => (identifier: string) =>
