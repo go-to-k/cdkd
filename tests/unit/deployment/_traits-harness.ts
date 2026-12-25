@@ -631,6 +631,16 @@ export class World {
     return this.json<StackState>(this.stateKey);
   }
 
+  /** The record as a cdkd before go-to-k/cdkd#9227 left it: no replacement's delete marked. */
+  dropDeleteMarker(): void {
+    const stored = this.s3.objects.get(this.stateKey);
+    if (stored === undefined) return;
+    const state = JSON.parse(stored.body) as StackState;
+    if (state.destroyUnsettled === undefined) return;
+    delete state.destroyUnsettled;
+    stored.body = JSON.stringify(state);
+  }
+
   violate(what: string): void {
     this.violations.push(`${what}\n  trace: ${this.trace.join(' | ')}`);
   }
@@ -919,6 +929,8 @@ export async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>
     (cmd.overKeptSegments === true ||
       (world.json<{ segments: unknown[] }>(world.journalKey)?.segments.length ?? 0) === 0);
   world.pairActive = noRollback;
+  // Half of those over a record an older cdkd wrote, whose deleted old copy the deploy cannot see.
+  if (cmd.overKeptSegments === true && index % 2 === 0) world.dropDeleteMarker();
   const liveAtStart = new Set(
     world.aws
       .existing()
