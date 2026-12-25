@@ -140,8 +140,8 @@ already exists. Additions and in-place updates are not.
 
 | Impact | When |
 | --- | --- |
-| `will be replaced` | A create-only property changes, or the resource's `Type` changes. |
-| `may be replaced` | A create-only property reads a value only the deploy can resolve. |
+| `will be replaced` | A create-only property changes, the resource's `Type` changes, or AWS cannot update the type at all. |
+| `may be replaced` | Whether the resource is replaced depends on a value only the deploy can resolve. |
 | `will be destroyed` | The resource leaves the template. |
 | `will be orphaned` | The resource leaves the template with `DeletionPolicy: Retain` or `RetainExceptOnCreate`. |
 

@@ -22,15 +22,35 @@ export function markImmutableTypeReplacements(
     const record = Object.hasOwn(currentResources, logicalId)
       ? currentResources[logicalId]
       : undefined;
-    if (record?.provisionedBy !== 'cc-api' || record.resourceType !== change.resourceType) continue;
-    if (!hasNoUpdateHandler(change.resourceType)) continue;
-    const verdict = refusedUpdateVerdict(change);
-    if (verdict === undefined || verdict === change.updateUnsupported) continue;
-    if (change.updateUnsupported === undefined) added.push(logicalId);
-    change.providerReplacement = NO_UPDATE_HANDLER_REASON;
-    change.updateUnsupported = verdict;
+    if (remarkImmutableTypeReplacement(change, record)) added.push(logicalId);
   }
   return added;
+}
+
+/**
+ * Decides the mark from the rows the change holds now, since a certain replacement or a removed row
+ * may have dropped it. Returns whether the change is newly marked.
+ */
+export function remarkImmutableTypeReplacement(
+  change: ResourceChange,
+  record: ResourceState | undefined
+): boolean {
+  if (record?.provisionedBy !== 'cc-api' || record.resourceType !== change.resourceType) {
+    return false;
+  }
+  if (!hasNoUpdateHandler(change.resourceType)) return false;
+  const verdict = refusedUpdateVerdict(change);
+  const marked = change.updateUnsupported !== undefined;
+  if (verdict === undefined) {
+    if (marked) {
+      delete change.providerReplacement;
+      delete change.updateUnsupported;
+    }
+    return false;
+  }
+  change.providerReplacement = NO_UPDATE_HANDLER_REASON;
+  change.updateUnsupported = verdict;
+  return !marked;
 }
 
 /** `may` when only the deploy can tell whether anything is left to update. */

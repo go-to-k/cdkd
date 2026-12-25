@@ -122,12 +122,35 @@ if [ "${RC}" -eq 0 ]; then
   echo "FAIL: Phase 4: the deploy went through without an approval" >&2; exit 1
 fi
 expect_output "${REPLACED_LINE}" "${OUT}" "Phase 4"
+# Only the question before the deploy says this; one during the deploy does not.
+expect_output "was not approved (--require-approval=destructive). Nothing was changed." "${OUT}" "Phase 4"
 assert_duration 6 "Phase 4"
+
+echo "==> Phase 4b: without --force-stateful-recreation the deploy is refused before anything changes"
+RC=0
+OUT="$(cdkd deploy --yes 2>&1)" || RC=$?
+OUT="$(strip_ansi <<<"${OUT}")"
+if [ "${RC}" -eq 0 ]; then
+  echo "FAIL: Phase 4b: the stateful guard let the deploy through" >&2; exit 1
+fi
+expect_output "cannot be updated in place by the provisioning layer it routes through" "${OUT}" "Phase 4b"
+if grep -qF "UPDATE not supported for Config" <<<"${OUT}"; then
+  echo "FAIL: Phase 4b: refused only after the update was sent" >&2; printf '%s\n' "${OUT}" >&2; exit 1
+fi
+assert_duration 6 "Phase 4b"
 
 echo "==> Phase 5: approved by a rule, the deploy replaces it as before"
 cdkd deploy --require-approval=destructive --force-stateful-recreation \
   --allow-change "${STACK}/Config" </dev/null
 assert_duration 4 "Phase 5"
+CONFIG_ARN="$(aws mediapackage-vod describe-packaging-configuration --id "${CONFIG_ID}" --region "${REGION}" --query Arn --output text)"
+READER_NAME="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node -e '
+  let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => console.log(JSON.parse(s).resources.Reader.physicalId));
+')"
+READER_VALUE="$(aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}" --query Parameter.Value --output text)"
+if [ "${READER_VALUE}" != "${CONFIG_ARN}" ]; then
+  echo "FAIL: Phase 5: the reader holds ${READER_VALUE}, expected ${CONFIG_ARN}" >&2; exit 1
+fi
 
 echo "==> Phase 6: nothing is left to change"
 cdkd diff --fail-on=any-change >/dev/null

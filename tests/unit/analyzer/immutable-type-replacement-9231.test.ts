@@ -41,6 +41,7 @@ import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js
 import { renderDiffTree } from '../../../src/cli/commands/diff-recursive/render.js';
 import type { DiffTreeNode } from '../../../src/cli/commands/diff-recursive/types.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
+import { findStatefulTemplateReplacementRefusals } from '../../../src/deployment/deploy-engine/deploy-flow/plan-checks.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { PropertyChange, ResourceChange, StackState } from '../../../src/types/state.js';
 
@@ -191,6 +192,57 @@ describe('an update of a type without an update handler (#9231)', () => {
       records,
     });
     expect(findDestructiveChanges('S', open, records)).toHaveLength(left);
+  });
+});
+
+describe('a create-only property and another one change together (#9231)', () => {
+  beforeEach(() => {
+    clearCreateOnlyPropertiesCache();
+    Object.assign(registry, { provisioningType: 'IMMUTABLE', fail: false, calls: 0 });
+  });
+
+  it.each([
+    [['#Id'], 'WILL_REPLACE'],
+    [['#HlsPackage'], 'WILL_REPLACE'],
+    [['#Id', '#HlsPackage'], undefined],
+  ])('rules for %s leave %s', async (properties, impact) => {
+    const changes = await plan({ ...NEXT, Id: 'new' });
+    const records = stateOf().resources;
+    const { changes: open } = new ChangeAllowance(
+      properties.map((p) => `destructive=${CONFIG}${p}`)
+    ).filter({ check: 'destructive', changes: [changes.get('Config')!], records });
+    expect(findDestructiveChanges('S', open, records)[0]?.impact).toBe(impact);
+  });
+});
+
+describe('the stateful guard at plan time (#9231)', () => {
+  beforeEach(() => {
+    clearCreateOnlyPropertiesCache();
+    Object.assign(registry, { provisioningType: 'IMMUTABLE', fail: false, calls: 0 });
+  });
+
+  const refusals = async (extra: Record<string, unknown> = {}, next: Record<string, unknown> = NEXT) =>
+    findStatefulTemplateReplacementRefusals({
+      changes: await plan(next, 'cc-api', extra),
+      state: { resources: stateOf().resources },
+      template: templateOf(next, extra),
+      stackRegion: 'us-east-1',
+      replace: false,
+    });
+
+  it('refuses the replacement before the deploy starts', async () => {
+    const found = await refusals();
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('cannot be updated in place by the provisioning layer');
+    expect(found[0]).toContain('--force-stateful-recreation');
+  });
+
+  it('lets UpdateReplacePolicy: Retain through', async () => {
+    expect(await refusals({ UpdateReplacePolicy: 'Retain' })).toEqual([]);
+  });
+
+  it('does not judge a value the plan cannot settle', async () => {
+    expect(await refusals({}, { HlsPackage: '{{resolve:ssm:/p}}' })).toEqual([]);
   });
 });
 
