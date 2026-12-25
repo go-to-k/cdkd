@@ -20,6 +20,18 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/deploy-engine/update/resolve-inputs.ts#resolveUpdateInputs#holdsMaskLeaf(currentProps[key])': {
+    count: 1,
+    why: 'a hit lets the key count as moved when the nested output it reads moved, so it is sent; it never unmasks',
+  },
+  'src/deployment/masked-property-fingerprints/value-text.ts#expand#mentionsDynamicReference(found)': {
+    count: 1,
+    why: 'template text of a mapping entry, no record bag: a hit keeps the text apart as one a parameter would hold',
+  },
+  'src/deployment/masked-property-fingerprints/value-text.ts#referenceTextOfOutput#mentionsDynamicReference(canonicalJson(found.text))': {
+    count: 1,
+    why: 'text expanded from the template, no record bag: only text that names a reference is answered, and it is resolved again where it is sent',
+  },
   'src/deployment/masked-property-fingerprints/split-reads.ts#recordsReferenceUnmasked#valueMentionsDynamicReference(value)': {
     count: 1,
     why: 'WRITES the `maskedPropertyFingerprints` provenance for a key holding a reference and no mask: reading that provenance here would be circular',

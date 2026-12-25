@@ -53,7 +53,7 @@ vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
 });
 
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import { secretSplitHarness, type Harness } from './_secret-split-harness.js';
+import { PARENT, secretSplitHarness, type Harness } from './_secret-split-harness.js';
 
 
 Object.assign(VALUES, {
@@ -236,22 +236,36 @@ it.each(cross(FLOWS, each('name', Object.keys(CREATE_ONLY))))(
   }
 );
 
-it.each(FLOWS.filter((row) => row.kms && row.source === 'a NoEcho parameter'))(
-  'a create-only reader is replaced when the value moved: readback $readsBack, $produced, $attribute',
+const subscriptionTo = (row: (typeof FLOWS)[number], which: Which): object => {
+  const { Resources, ...rest } = chain(row, which) as { Resources: Record<string, unknown> };
+  const Endpoint = attr('P', row.attribute);
+  const R = {
+    Type: 'AWS::SNS::Subscription',
+    Properties: { Protocol: 'https', TopicArn: 't', Endpoint },
+  };
+  return { ...rest, Resources: { ...Resources, R, Z: ssm('z') } };
+};
+const ofReader = (h: Harness): string[] => h.sent.filter((op) => op.endsWith(' R'));
+
+it.each(FLOWS.filter((row) => row.source === 'a NoEcho parameter'))(
+  'a create-only reader of a moved value: KMS $kms, readback $readsBack, $produced, $attribute',
   async (row) => {
     const h = started(row);
-    const rule = (which: Which): object => {
-      const { Resources, ...rest } = chain(row, which) as { Resources: Record<string, unknown> };
-      const Endpoint = attr('P', row.attribute);
-      const R = {
-        Type: 'AWS::SNS::Subscription',
-        Properties: { Protocol: 'https', TopicArn: 't', Endpoint },
+    expect(await run(h, subscriptionTo(row, 'db'))).toBe('');
+    expect(await run(h, subscriptionTo(row, 'other'))).toBe('');
+    const replaced = ofReader(h).length > 0;
+    if (row.kms) expect(ofReader(h)).toEqual(['create R', 'delete R']);
+    // Kept with a warning that names this flag.
+    if (!replaced) {
+      expect(ofReader(h)).toEqual([]);
+      const recreateTargets = {
+        stackName: PARENT,
+        viaCcApi: new Set(),
+        viaSdkProvider: new Set(['R']),
       };
-      return { ...rest, Resources: { ...Resources, R, Z: ssm('z') } };
-    };
-    expect(await run(h, rule('db'))).toBe('');
-    expect(await run(h, rule('other'))).toBe('');
-    expect(h.sent.filter((op) => op.endsWith(' R'))).toEqual(['create R', 'delete R']);
+      expect(await run(h, subscriptionTo(row, 'other'), undefined, { recreateTargets })).toBe('');
+      expect(ofReader(h).toSorted()).toEqual(['create R', 'delete R']);
+    }
     expect(h.live.get('R')?.['Endpoint']).toBe(h.live.get('P')?.['Value']);
     expectNoSecret(h);
   }

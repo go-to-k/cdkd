@@ -453,7 +453,7 @@ export async function provisionUpdate(
         }
         if (unread && (await resolved.sameText(pc.path))) {
           engine.logger.warn(
-            safeMsg`${logicalId}.${pc.path} is a create-only property written from the same secret as before, and AWS could not confirm its value (${verdict}). It is not replaced: if the secret was rotated, deploy with --replace-resource ${logicalId} to apply the new value.`
+            safeMsg`${logicalId}.${pc.path} is a create-only property written from the same secret as before, and AWS could not confirm its value (${verdict}). It is not replaced: if the secret was rotated, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId} to apply the new value.`
           );
           noEchoHeldPaths.add(pc.path);
           lowered.push({ ...pc, requiresReplacement: false });

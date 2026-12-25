@@ -935,7 +935,7 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     why: 'go-to-k/cdkd#9160: an attribute named only at deploy; a hit REFUSES the reader (fails closed)',
   },
   'src/deployment/rollback-executor/plan/classify.ts#maskHidesMove#holdsMaskLeaf(current.properties[key])': {
-    count: 1,
+    count: 2,
     why: 'go-to-k/cdkd#9160: needs a moved key as well; a hit sends the operation to the replay, which refuses or restores it, instead of skipping it as already reverted',
   },
   'src/deployment/rollback-executor/replay-noecho.ts#movedKeyTest#holdsMaskLeaf(live.properties[key])': {
@@ -1179,9 +1179,17 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "the import input's Value (the template's, or on the heal path the record's redacted properties): no provenance field arrives in the input",
   },
-  "src/deployment/deploy-engine/owed-readers.ts#noteOwedReaders#holdsMaskLeaf(value)": {
+  "src/deployment/deploy-engine/owed-readers.ts#maskedReadersOf#holdsMaskLeaf(value)": {
     count: 1,
     why: "a hit marks a reader for sending when its producer moved; it never unmasks",
+  },
+  'src/deployment/deploy-engine/producer-moves.ts#textOf#mentionsMask(stored)': {
+    count: 1,
+    why: 'a hit leaves the output out of the comparison of two readable texts, so nothing is claimed about it; it never unmasks',
+  },
+  'src/deployment/deploy-engine/update/provision-update.ts#provisionUpdate#holdsMaskLeaf(currentResource.properties[key])': {
+    count: 1,
+    why: 'a hit journals the name of a key its producer moved, so a rollback refuses it instead of calling it reverted; it never unmasks',
   },
   "src/deployment/deploy-engine/owed-readers.ts#withOwedReadsMarked#holdsMaskLeaf(record.properties?.[key])": {
     count: 1,

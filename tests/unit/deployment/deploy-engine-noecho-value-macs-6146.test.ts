@@ -460,7 +460,9 @@ describe('NoEcho value MACs on the UPDATE arm (go-to-k/cdkd#6146)', () => {
     });
     expect(failed.thrown).toBeDefined();
     expect(failed.updated).toEqual(['R']);
-    expect(failed.saved?.resources['R']?.noEchoValueMacs?.['Value']).toBeUndefined();
+    expect(failed.saved?.resources['R']?.noEchoValueMacs?.['Value']).toEqual({
+      'cdkd:passed': { fingerprint: 'cdkd:resend' },
+    });
     const next = await deploy({ state: failed.saved!, template: template(OLD) });
     expect(next.thrown).toBeUndefined();
     expect(next.updated).toEqual(['R']);
