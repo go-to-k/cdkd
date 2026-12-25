@@ -724,6 +724,29 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
     expect(withSentMembers({ P: {} }, args.sent, ['P'], () => false)).toEqual({ P: {} });
   });
 
+  it('leaves a tag nobody recorded or sent out of the previous side, also with no journal', async () => {
+    const block = (...keys: string[]) => ({
+      StreamSpecification: { Tags: keys.map((Key) => ({ Key, Value: '1' })) },
+    });
+    const converge = (recorded: Record<string, unknown>, sent: Array<Record<string, unknown>>) =>
+      settleUnsettledPrevious({
+        provider: {
+          unsettledReadHides: (path: string) => path === 'StreamSpecification.Tags',
+          readUnsettled: async () => block('own', 'sent', 'person'),
+        } as never,
+        logicalId: 'R',
+        physicalId: 'r',
+        resourceType: 'AWS::DynamoDB::Table',
+        names: new Set(['StreamSpecification']),
+        recordedProperties: recorded,
+        previous: recorded,
+        desired: block('own'),
+        sent,
+      });
+    expect(await converge(block('own'), [])).toEqual(block('own'));
+    expect(await converge(block('own'), [block('own', 'sent')])).toEqual(block('own', 'sent'));
+  });
+
   it('refuses to go on where a secret hides whose value AWS holds', async () => {
     const converge = settleUnsettledPrevious({
       provider: {

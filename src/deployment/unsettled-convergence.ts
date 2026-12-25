@@ -170,7 +170,7 @@ export async function settleUnsettledPrevious(
       safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update left ${nested.sort().join(', ')} unsettled, and cdkd no longer has what it sent. A setting it added there that the template does not declare may still be in AWS: check for one and remove it, because cdkd drift does not show it.`
     );
   }
-  if (sent.length > 0) {
+  if (provider.unsettledReadHides !== undefined) {
     const own = withoutForeignMembers({
       live,
       recorded: known,

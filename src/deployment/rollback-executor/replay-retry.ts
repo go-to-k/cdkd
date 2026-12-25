@@ -100,6 +100,9 @@ export async function updateWithRollbackRetry(
     secrets,
     logOnlyNeedles,
   ]);
+  const forward =
+    context?.unsettledForwardValues ??
+    (context?.previousIsAttempted !== undefined ? recordedPrevious : undefined);
   const previous = await settleUnsettledPrevious({
     provider,
     logicalId: args[0],
@@ -107,9 +110,7 @@ export async function updateWithRollbackRetry(
     resourceType,
     recordedProperties: recordedPrevious,
     names: context?.unsettledProperties ?? new Set(),
-    ...(context?.unsettledForwardValues !== undefined && {
-      sent: [context.unsettledForwardValues],
-    }),
+    ...(forward !== undefined && { sent: [forward] }),
     previous: recordedPrevious,
     desired,
     ...(context?.unsettledItems !== undefined && { attemptedItems: context.unsettledItems }),
