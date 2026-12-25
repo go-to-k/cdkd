@@ -505,11 +505,11 @@ export async function provisionUpdate(
           continue;
         }
         if (unread && (move === 'unknown' || (sameText && move !== 'moved'))) {
-          engine.logger.warn(
+          const text =
             move === 'unknown'
               ? unprovenProducerWarning(logicalId, pc.path)
-              : safeMsg`${logicalId}.${pc.path} is a create-only property written from the same secret as before, and AWS could not confirm its value (${verdict}). It is not replaced: if the secret was rotated, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId} to apply the new value.`
-          );
+              : safeMsg`${logicalId}.${pc.path} is a create-only property written from the same secret as before, and AWS could not confirm its value (${verdict}). It is not replaced: if the secret was rotated, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId} to apply the new value.`;
+          engine.logger.warn(text);
           keepWithWarning(pc);
           continue;
         }

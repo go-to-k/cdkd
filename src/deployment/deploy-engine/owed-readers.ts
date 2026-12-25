@@ -247,7 +247,7 @@ export function warnOfOwedReaders(
     engine.logger.warn(
       safeMsg`${displayIdent(reader)}: ${shown(keys)} was not sent: it reads ${shown(producers)}, which this deploy updated, and the secret there may have changed. ` +
         `The next deploy sends it, or refuses where it cannot read the value again. To be sure, ` +
-        `change a property of ${change} in that deploy (for a custom resource, a nonce; for an ` +
+        safeMsg`change a property of ${change} in that deploy (for a custom resource, a nonce; for an ` +
         `access key, its Serial).`
     );
   }
