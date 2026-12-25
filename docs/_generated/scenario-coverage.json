@@ -3954,6 +3954,11 @@
       "scenarios": []
     },
     {
+      "name": "s3-acl-cc-move-diff",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "s3-analytics-inventory",
       "annotated": false,
       "scenarios": []
@@ -5890,6 +5895,7 @@
     "rollback-stacked-renames",
     "rollback-type-change-same-id",
     "route53resolver-rule",
+    "s3-acl-cc-move-diff",
     "s3-analytics-inventory",
     "s3-bucket-policy-existing",
     "s3-event-notification",
