@@ -20,7 +20,8 @@ export class RdsParamGroupStorageOptimizationStack extends cdk.Stack {
       subnetConfiguration: [{ name: 'iso', subnetType: ec2.SubnetType.PRIVATE_ISOLATED }],
     });
     const engine = rds.DatabaseInstanceEngine.postgres({
-      version: rds.PostgresEngineVersion.of('16.10', '16'),
+      // Major only: RDS stops offering a minor version for new instances.
+      version: rds.PostgresEngineVersion.of('16', '16'),
     });
     const paramsA = new rds.ParameterGroup(this, 'ParamsA', {
       engine,
