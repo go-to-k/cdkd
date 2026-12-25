@@ -261,7 +261,10 @@ definition. cdkd saves their names and numbers as they are and their texts as
 `***`, the command says so, and drift lists those texts as not compared. It does
 so only while the list has the declared number of items and every declared text.
 A new key of a map, such as an environment variable, leaves the property as
-recorded.
+recorded. cdkd tells a member from the key of a map by its PascalCase spelling.
+So for a type whose members are spelled in another way, such as `camelCase`, an
+unchanged list that AWS filled can still show drift with exit code `1`, until
+the next deploy that changes the resource.
 
 While every masked value stands at its place, a key someone adds beside it is
 shown as it is. cdkd reads the value AWS holds there, so a copy of it is
@@ -269,15 +272,20 @@ withheld too, also in another property. Drift resolves a `{{resolve:...}}`
 reference, so it withholds only the texts that hold the resolved value; it
 falls back to the rule above when it cannot resolve the reference.
 
-These cases are not detected, and the report prints the value:
+These cases are not detected. The report prints the value, and a command that
+reads AWS again can save it:
 
 - A value that left its place for another top-level property, or whose old
   place, outside a list, holds a new value.
 - A value under 4 characters that was copied into a longer text or key name.
 - `true`, `false` or a number under 4 digits that was copied elsewhere while
   its own place still holds it.
+- Without a snapshot, a copy that AWS itself keeps outside the declared place,
+  once AWS no longer returns the value at the declared place.
 - In a first snapshot, a value that left its place in a list and is now a number
-  there, or a key name spelled like a property name, such as `DbToken`.
+  at a member the template does not declare, or a new key spelled like a
+  property name, such as `DbToken`, in a map whose declared keys are spelled so
+  too. Both are saved in the clear.
 - A secret that was rotated after the deploy, where the old value of its
   reference moved.
 
@@ -288,8 +296,8 @@ changes the resource.
 
 `cdkd import` and `cdkd state refresh-observed` do not resolve references. They
 save the value of a reference that left for another top-level property, or whose
-old place, outside a list, holds a new value, although drift withholds it. Rotate the secret in
-that case.
+old place, outside a list, holds a new value, although drift withholds it.
+Rotate the secret in that case.
 
 ## A masked position cdkd could not certify
 
