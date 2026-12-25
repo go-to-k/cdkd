@@ -1381,6 +1381,7 @@
         "noecho-parameter-masking",
         "recreate-nested-logical-id-collision",
         "remove-protection-journaled-orphan",
+        "require-approval-broadening",
         "rollback-invalid-refusal",
         "rollback-nested-cross-region-secret",
         "scrub-nested-child",
@@ -1462,6 +1463,9 @@
           "literal"
         ],
         "remove-protection-journaled-orphan": [
+          "literal"
+        ],
+        "require-approval-broadening": [
           "literal"
         ],
         "rollback-invalid-refusal": [
@@ -4833,6 +4837,7 @@
         "redshift-cluster-getatt",
         "remove-protection",
         "remove-protection-journaled-orphan",
+        "require-approval-broadening",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
@@ -5096,6 +5101,10 @@
           "l2"
         ],
         "remove-protection-journaled-orphan": [
+          "l1",
+          "literal"
+        ],
+        "require-approval-broadening": [
           "l1",
           "literal"
         ],
@@ -6677,6 +6686,7 @@
         "remove-protection-journaled-orphan",
         "replace-snapshot-failed-rollback",
         "replacement-rename-onto-holder",
+        "require-approval-broadening",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-launch-template-version",
@@ -7232,6 +7242,9 @@
         "replacement-rename-onto-holder": [
           "l1",
           "literal"
+        ],
+        "require-approval-broadening": [
+          "l1"
         ],
         "resource-timeout-stops-retries": [
           "l2",
@@ -10556,6 +10569,7 @@
           "literal"
         ],
         "require-approval-broadening": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -15061,6 +15075,7 @@
           "literal"
         ],
         "require-approval-broadening": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -15495,6 +15510,7 @@
         "replaced-queue-topic-failed-rollback",
         "replacement-fanout",
         "replacement-immutable-name",
+        "require-approval-broadening",
         "retain-orphan-redeploy",
         "retain-orphan-secret",
         "rollback-attribute-only-revert",
@@ -15976,6 +15992,10 @@
         "replacement-immutable-name": [
           "l1",
           "l2",
+          "literal"
+        ],
+        "require-approval-broadening": [
+          "l1",
           "literal"
         ],
         "retain-orphan-redeploy": [
