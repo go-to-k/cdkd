@@ -38,12 +38,14 @@ SECURE_NAME="cdkd-held-ref-in-secure-${ACCOUNT_ID}"
 PUBLIC_NAME="cdkd-held-ref-in-public-${ACCOUNT_ID}"
 SECRET_VALUE="held-secret-marker-9209"
 ROTATED_VALUE="held-rotated-marker-9209"
+OTHER_VALUE="held-other-marker-9209"
 SECURE_VALUE="held-secure-marker-9209"
 PUBLIC_VALUE="held-public-marker-9209"
 SECRET_TOKEN="{{resolve:secretsmanager:${SECRET_NAME}:SecretString:pw}}"
 SECURE_TOKEN="{{resolve:ssm-secure:${SECURE_NAME}:1}}"
 PUBLIC_TOKEN="{{resolve:ssm:${PUBLIC_NAME}:1}}"
-ROWS="secret secure public mapped joined nested own hidden hiddenjoined hiddennested hiddenown"
+ROWS="secret secure public mapped joined nested own hidden hiddenjoined hiddennested hiddenown encoded encodednested"
+MOVED_VALUE="${SECRET_VALUE}"
 FUNCTION="cdkd-held-ref-out"
 ROLE_NAME="cdkd-held-ref-out-role"
 
@@ -53,6 +55,7 @@ expected_value() {
     secure) echo "${SECURE_VALUE}" ;;
     public) echo "${PUBLIC_VALUE}" ;;
     joined | hiddenjoined) echo "joined-${SECRET_VALUE}" ;;
+    encoded | encodednested) printf '%s' "${MOVED_VALUE}" | base64 ;;
   esac
 }
 token_of() {
@@ -84,7 +87,7 @@ secret_is() { # usage: secret_is <value>, three reads in a row
   local n
   for n in 1 2 3; do
     [ "$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" --region "${REGION}" \
-      --query SecretString --output text 2>/dev/null)" = "{\"pw\":\"$1\"}" ] || return 1
+      --query SecretString --output text 2>/dev/null)" = "{\"pw\":\"$1\",\"other\":\"${OTHER_VALUE}\"}" ] || return 1
   done
 }
 parameter_is() { # usage: parameter_is <name> <value>
@@ -135,7 +138,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-held-ref.XXXXXX")"
 # A force-deleted secret keeps its name for a moment.
 for attempt in 1 2 3 4 5 6; do
   if aws secretsmanager create-secret --name "${SECRET_NAME}" --region "${REGION}" \
-    --secret-string "{\"pw\":\"${SECRET_VALUE}\"}" >/dev/null; then
+    --secret-string "{\"pw\":\"${SECRET_VALUE}\",\"other\":\"${OTHER_VALUE}\"}" >/dev/null; then
     break
   fi
   [ "${attempt}" -lt 6 ] || { echo "FAIL: could not seed the secret" >&2; exit 1; }
@@ -149,12 +152,14 @@ eventually "the secret" secret_is "${SECRET_VALUE}"
 eventually "the secure parameter" parameter_is "${SECURE_NAME}" "${SECURE_VALUE}"
 eventually "the public parameter" parameter_is "${PUBLIC_NAME}" "${PUBLIC_VALUE}"
 
+# What no output and no record may hold, plain or as Fn::Base64 gives it.
+SECRETS="${SECRET_VALUE}|${SECURE_VALUE}|${ROTATED_VALUE}|${OTHER_VALUE}|$(printf '%s' "${SECRET_VALUE}" | base64)|$(printf '%s' "${OTHER_VALUE}" | base64)"
 run_cdkd() { # usage: run_cdkd <cli> <log> <args...>
   local cli="$1" log="$2" rc=0
   shift 2
   node "${cli}" "$@" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" \
     >"${log}" 2>&1 || rc=$?
-  if grep -qE "${SECRET_VALUE}|${SECURE_VALUE}|${ROTATED_VALUE}" "${log}"; then
+  if grep -qE "${SECRETS}" "${log}"; then
     echo "FAIL: the output of cdkd $1 holds a secret value (output withheld)" >&2
     exit 1
   fi
@@ -185,7 +190,7 @@ assert_state() {
   for key in $(state_keys); do
     aws s3 cp "s3://${STATE_BUCKET}/${key}" - >>"${WORK}/state.json"
   done
-  if grep -qE "${SECRET_VALUE}|${SECURE_VALUE}|${ROTATED_VALUE}" "${WORK}/state.json"; then
+  if grep -qE "${SECRETS}" "${WORK}/state.json"; then
     echo "FAIL: $1: a state record holds a secret value" >&2
     exit 1
   fi
@@ -248,10 +253,12 @@ for key in $(state_keys); do
   jq --arg value "${PUBLIC_VALUE}" --arg token "${PUBLIC_TOKEN}" --argjson child "${child}" \
     --arg mac "kms-hmac-sha256:${HIDDEN_KEY}:${TEXT_MAC}" '
     .resources |= with_entries(
+      # An earlier cdkd did not record which reference stands behind a mask.
+      del(.value.maskedPropertySpelledFingerprints) |
       if .key == "Hidden" then .value.noEchoValueMacs.Environment.HiddenText = $mac
       elif .key == "HiddenNested" or .key == "HiddenOwn" or .key == "Child"
         then del(.value.noEchoValueMacs) else . end
-      | if (.value.referenceProvenance | type) != "object" or .key == "Joined" then .
+      | if (.value.referenceProvenance | type) != "object" or .key == "Joined" or .key == "Encoded" or .key == "EncodedNested" then .
       elif $child then .value.referenceProvenance |= map_values({})
       else del(.value.referenceProvenance) end)
     | walk(if type == "object" then del(.throughParameter) elif . == $value then $token else . end)
@@ -292,7 +299,8 @@ AFTER="$(sent_at)"
 for row in ${ROWS}; do
   before="$(sed -n "s/^${row}=//p" <<<"${BEFORE}")"
   after="$(sed -n "s/^${row}=//p" <<<"${AFTER}")"
-  if [ "${row}" = joined ] || [ "${row}" = hiddenjoined ]; then
+  case "${row}" in joined | hiddenjoined | encoded | encodednested) right=true ;; *) right=false ;; esac
+  if "${right}"; then
     [ "${after}" = "${before}" ] || { echo "FAIL: ${row} was sent again, though it was right" >&2; exit 1; }
   elif [ "${after}" = "${before}" ]; then
     echo "FAIL: ${row} was not sent" >&2
@@ -304,9 +312,36 @@ run_cdkd "${LOCAL_DIST}" "${WORK}/settled.log" deploy "${STACK}" --yes
 [ "$(sent_at)" = "${AFTER}" ] || { echo "FAIL: the values were sent a second time: $(sent_at)" >&2; exit 1; }
 run_cdkd "${LOCAL_DIST}" "${WORK}/drift.log" drift "${STACK}"
 
-echo "==> Phase 4: a rotated secret is not a change"
+echo "==> Phase 4: a parameter pointed at another secret value"
+BEFORE="${AFTER}"
+export HELD_MOVED_FIELD=other
+MOVED_VALUE="${OTHER_VALUE}"
+run_cdkd "${LOCAL_DIST}" "${WORK}/diff-moved.log" diff "${STACK}" --recursive
+if ! grep -qF 'Encoded (AWS::Lambda::Function)' "${WORK}/diff-moved.log"; then
+  cat "${WORK}/diff-moved.log" >&2
+  echo "FAIL: cdkd diff does not show the function that reads the moved reference" >&2
+  exit 1
+fi
+run_cdkd "${LOCAL_DIST}" "${WORK}/moved.log" deploy "${STACK}" --yes
+assert_live "after the reference moved"
+assert_state "after the reference moved"
+AFTER="$(sent_at)"
+for row in ${ROWS}; do
+  before="$(sed -n "s/^${row}=//p" <<<"${BEFORE}")"
+  after="$(sed -n "s/^${row}=//p" <<<"${AFTER}")"
+  case "${row}" in
+    encoded | encodednested)
+      [ "${after}" != "${before}" ] || { echo "FAIL: ${row} was not sent" >&2; exit 1; } ;;
+    *)
+      [ "${after}" = "${before}" ] || { echo "FAIL: ${row} was sent, though it did not change" >&2; exit 1; } ;;
+  esac
+done
+run_cdkd "${LOCAL_DIST}" "${WORK}/moved-settled.log" deploy "${STACK}" --yes
+[ "$(sent_at)" = "${AFTER}" ] || { echo "FAIL: the moved values were sent a second time: $(sent_at)" >&2; exit 1; }
+
+echo "==> Phase 5: a rotated secret is not a change"
 aws secretsmanager put-secret-value --secret-id "${SECRET_NAME}" --region "${REGION}" \
-  --secret-string "{\"pw\":\"${ROTATED_VALUE}\"}" >/dev/null
+  --secret-string "{\"pw\":\"${ROTATED_VALUE}\",\"other\":\"${OTHER_VALUE}\"}" >/dev/null
 eventually "the rotated secret" secret_is "${ROTATED_VALUE}"
 run_cdkd "${LOCAL_DIST}" "${WORK}/rotated.log" deploy "${STACK}" --yes
 [ "$(sent_at)" = "${AFTER}" ] || { echo "FAIL: a rotation alone sent an update: $(sent_at)" >&2; exit 1; }
@@ -316,7 +351,7 @@ if ! grep -qE 'Hidden.*rotated' "${WORK}/rotated.log"; then
   exit 1
 fi
 
-echo "==> Phase 5: destroy"
+echo "==> Phase 6: destroy"
 LEFT_KEYS="$(state_keys)"
 run_cdkd "${LOCAL_DIST}" "${WORK}/destroy.log" destroy "${STACK}" --force
 for row in ${ROWS}; do

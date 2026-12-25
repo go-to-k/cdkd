@@ -58,7 +58,9 @@ import { join } from 'node:path';
 import { buildDiffTree, computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import {
+  inputFingerprinter,
   maskedInputFingerprint,
+  maskedSpelledFingerprintsFor,
   maskedPropertyFingerprint,
   parameterInputsFor,
 } from '../../../src/deployment/masked-property-fingerprints.js';
@@ -368,11 +370,15 @@ describe('cdkd diff never fetches a secret a masked property input yields (go-to
       // What the deploy stamps: the reference stays as written, the parameter
       // enters as its value.
       const template = templateAtP('one');
-      const stamped = await maskedInputFingerprint(value, {
-        template,
-        parameterInput: parameterInputsFor({ template, values: { P: 'one' } }).parameterInput,
-        resolve: () => Promise.resolve({ value: '{{resolve:secretsmanager:app-pw}}' }),
-      });
+      const fingerprinter = inputFingerprinter(
+        { Value: value },
+        {
+          template,
+          parameterInput: parameterInputsFor({ template, values: { P: 'one' } }).parameterInput,
+          resolve: () => Promise.resolve({ value: '{{resolve:secretsmanager:app-pw}}' }),
+        }
+      );
+      const stamped = await fingerprinter('Value');
       expect(stamped).toBeDefined();
       const state: StackState = {
         stackName: 'S',
@@ -384,6 +390,10 @@ describe('cdkd diff never fetches a secret a masked property input yields (go-to
             properties: { Name: 'n', Type: 'String', Value: '***' },
             maskedPropertyFingerprints: { Value: maskedPropertyFingerprint(value) },
             maskedPropertyInputFingerprints: { Value: stamped! },
+            maskedPropertySpelledFingerprints: await maskedSpelledFingerprintsFor(
+              ['Value'],
+              fingerprinter
+            ),
           },
         },
         outputs: {},
@@ -401,6 +411,9 @@ describe('cdkd diff never fetches a secret a masked property input yields (go-to
       // The comparison did run (control): a moved parameter beside the
       // cross-stack read previews the UPDATE, still without a fetch.
       expect((await rowOf(templateAtP('two'))).changeType).toBe('UPDATE');
+      // So does the producer's output pointed at another secret.
+      producer.outputs['shared-pw'] = '{{resolve:secretsmanager:other-pw}}';
+      expect((await rowOf(templateAtP('one'))).changeType).toBe('UPDATE');
       expect(fetch).not.toHaveBeenCalled();
     } finally {
       fetch.mockRestore();

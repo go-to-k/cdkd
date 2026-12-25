@@ -29,6 +29,10 @@ vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 import { aws, kms, logged, resetDoubles } from './_held-reference-doubles.js';
 import { SECRET, SHORT as OTHER, type Bag } from './_held-reference-harness.js';
 import { World } from './_held-reference-world.js';
+import {
+  parameterInputsFor,
+  passedParameterTextsFor,
+} from '../../../src/deployment/masked-property-fingerprints.js';
 
 const RESOLVER = new URL('../../../src/deployment/intrinsic-function-resolver.ts', import.meta.url);
 const DISPATCHED = [
@@ -284,3 +288,33 @@ it.each(['Fn::Base64', 'Fn::Join', 'Fn::Cidr'])(
     expect((await run(OTHER)).sent).toBe(1);
   }
 );
+
+it('gives a nested stack the texts of references, and no value', async () => {
+  const template = held(SECRET);
+  const { parameterInput } = parameterInputsFor({
+    template: template as never,
+    values: { P: SECRET, N: 'hidden-literal-x' },
+  });
+  const texts = await passedParameterTextsFor(
+    {
+      whole: { Ref: 'P' },
+      mapped: SOURCES['mapping']!(SECRET),
+      joined: { 'Fn::Join': ['-', [{ Ref: 'N' }, { Ref: 'P' }]] },
+      hidden: { Ref: 'N' },
+      plain: 'x',
+    },
+    {
+      template: template as never,
+      parameterInput,
+      resolve: async (node) => {
+        if (JSON.stringify(node) !== JSON.stringify(SOURCES['mapping']!(SECRET))) throw new Error();
+        return { value: SECRET };
+      },
+    }
+  );
+  expect(Object.fromEntries(texts)).toEqual({
+    whole: SECRET,
+    mapped: SECRET,
+    joined: { 'Fn::Join': ['-', [{ Ref: 'N' }, SECRET]] },
+  });
+});

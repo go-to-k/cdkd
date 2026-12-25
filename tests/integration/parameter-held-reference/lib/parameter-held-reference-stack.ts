@@ -25,6 +25,8 @@ class ChildStack extends cdk.NestedStack {
     row(this, 'Nested', role.valueAsString, passed.valueAsString);
     const hidden = new cdk.CfnParameter(this, 'PassedHidden', { type: 'String' });
     row(this, 'HiddenNested', role.valueAsString, hidden.valueAsString);
+    const moved = new cdk.CfnParameter(this, 'PassedMoved', { type: 'String' });
+    row(this, 'EncodedNested', role.valueAsString, cdk.Fn.base64(moved.valueAsString));
   }
 }
 
@@ -57,6 +59,12 @@ export class ParameterHeldReferenceStack extends cdk.Stack {
     const secureToken = `{{resolve:ssm-secure:cdkd-held-ref-in-secure-${this.account}:1}}`;
     const publicToken = `{{resolve:ssm:cdkd-held-ref-in-public-${this.account}:1}}`;
 
+    // verify.sh points this one at another secret value of the same secret.
+    const movedField = process.env.HELD_MOVED_FIELD ?? 'pw';
+    const moved = new cdk.CfnParameter(this, 'MovedText', {
+      default: `{{resolve:secretsmanager:cdkd-held-ref-in-${this.account}:SecretString:${movedField}}}`,
+    });
+
     const secret = new cdk.CfnParameter(this, 'SecretText', { default: secretToken });
     const hidden = new cdk.CfnParameter(this, 'HiddenText', { default: secretToken, noEcho: true });
     const secure = new cdk.CfnParameter(this, 'SecureText', { default: secureToken });
@@ -75,6 +83,9 @@ export class ParameterHeldReferenceStack extends cdk.Stack {
     // Resolved by every earlier cdkd: the redeploy over an older record must not send it.
     row(this, 'Joined', role.roleArn, cdk.Fn.join('', ['joined-', secret.valueAsString]));
 
+    // State holds a mask on both sides of a change of the reference.
+    row(this, 'Encoded', role.roleArn, cdk.Fn.base64(moved.valueAsString));
+
     // Compared by a MAC: the record holds the mask, not the reference.
     row(this, 'Hidden', role.roleArn, hidden.valueAsString);
     // Refused by every earlier cdkd.
@@ -84,6 +95,7 @@ export class ParameterHeldReferenceStack extends cdk.Stack {
       parameters: {
         Passed: secret.valueAsString,
         PassedHidden: hidden.valueAsString,
+        PassedMoved: moved.valueAsString,
         RoleArn: role.roleArn,
       },
     });
