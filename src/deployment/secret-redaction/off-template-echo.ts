@@ -229,6 +229,8 @@ export interface OffTemplateEchoInput {
     readonly snapshot: Record<string, unknown> | undefined;
     readonly neverRead: ReadonlyArray<readonly string[]>;
     readonly maskedLeaves?: unknown;
+    /** The bag is that snapshot with some changes, each checked before. */
+    readonly isAccepted?: boolean;
   };
   /** An import: AWS may still hold what the template replaced or dropped. */
   readonly unsent?: boolean;
@@ -602,14 +604,18 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     ...kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate)),
     ...inLists,
   ]);
+  const publicTexts = moved?.publicTextsMaskedIn(remasked, [...hits, ...kept]) ?? [];
+  const isPublic = new Set(publicTexts.map(({ coordinate }) => JSON.stringify(coordinate)));
   const recorded = recordedInstead(remasked, input, moved);
   const isListed = (at: NoEchoCoordinate): boolean => at.some((own) => typeof own === 'number');
   const isRead = (at: NoEchoCoordinate): boolean => !recorded.has(String(at[0]));
   return {
-    bag: withPropertiesReplaced(remasked, recorded),
+    bag: withPropertiesReplaced(replaceAtCoordinates(remasked, publicTexts), recorded),
     leaves: canonicalCoordinates([
       // A list left as recorded has the order of the record.
-      ...[...kept, ...hits, ...inLists].filter((at) => isRead(at) || !isListed(at)),
+      ...[...kept, ...hits, ...inLists].filter(
+        (at) => (isRead(at) || !isListed(at)) && !isPublic.has(JSON.stringify(at))
+      ),
       ...(observedMaskedLeavesOf({ observedMaskedLeaves: input.moved?.maskedLeaves }) ?? []).filter(
         (at) => !isRead(at) && isFromSnapshot(input, String(at[0]))
       ),
@@ -641,7 +647,8 @@ function movedTestOf(
 
 /**
  * The properties of `bag` in which some text may be a secret that left its place, each with its
- * recorded value. A mask there would hide every later edit.
+ * recorded value, and those where a guess would mask a public one. A mask there would hide every
+ * later edit.
  */
 function recordedInstead(
   bag: Record<string, unknown>,
@@ -649,9 +656,10 @@ function recordedInstead(
   test: MovedSecretTest | undefined
 ): ReadonlyMap<string, unknown> {
   if (test === undefined || input.moved === undefined) return new Map();
-  const { snapshot, neverRead } = input.moved;
+  const { snapshot, neverRead, isAccepted } = input.moved;
+  const guessed = isAccepted === true ? [] : test.guessedKeys(bag);
   return new Map(
-    propertiesWithMovedSecrets(bag, test).map((key) => [
+    [...new Set([...propertiesWithMovedSecrets(bag, test), ...guessed])].map((key) => [
       key,
       isFromSnapshot(input, key)
         ? snapshot![key]

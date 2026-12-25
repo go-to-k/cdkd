@@ -431,6 +431,8 @@ export async function runAccept(
             readback: outcome.awsProperties,
             isEditable: existing.observedProperties === undefined,
             moved: {
+              // It declines a list that holds a secret, so it saves no guess.
+              isAccepted: existing.observedProperties !== undefined,
               snapshot: existing.observedProperties,
               neverRead: neverReadPathsOf(
                 regionScope(report.region).registry.getProviderFor({
