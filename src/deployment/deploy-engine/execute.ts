@@ -144,6 +144,8 @@ async function executeDeploymentBody(
     savedFor: string,
     { ownWriteRetry = false }: { ownWriteRetry?: boolean } = {}
   ): Promise<void> => {
+    const persistedImports = [...engine.recordedImports];
+    const normalizeName = engine.crossStackReadKeyNormalizer();
     const partialState: StackState = {
       version: STATE_SCHEMA_VERSION_CURRENT,
       region: engine.stackRegion,
@@ -158,9 +160,9 @@ async function executeDeploymentBody(
       ...stackInstanceIdCarriedFrom(currentState),
       ...crossStackReadsForPartialSave(
         currentState,
-        engine.recordedImports,
+        persistedImports,
         engine.recordedOutputReads,
-        engine.crossStackReadKeyNormalizer()
+        normalizeName
       ),
       lastModified: Date.now(),
     };
@@ -194,6 +196,7 @@ async function executeDeploymentBody(
     }
     stateBehind = false;
     if (migrate) pendingMigration = false;
+    engine.importRecheck.afterSave(persistedImports, normalizeName);
     engine.logger.debug(safeMsg`State saved after ${savedFor}`);
   };
   const saveStateAfterResource = (logicalId: string): void => {
@@ -384,7 +387,11 @@ async function executeDeploymentBody(
         );
 
       try {
-        await createUpdates.execute(concurrency, provisionNode, () => engine.interrupted);
+        await createUpdates.execute(
+          concurrency,
+          provisionNode,
+          () => engine.interrupted || engine.importRecheck.refused
+        );
       } finally {
         await timePhase(phaseScope, 'wait for queued saves (create/update)', () => saveChain);
       }
@@ -393,6 +400,7 @@ async function executeDeploymentBody(
         throw new InterruptedError(engine.interruptCause ?? 'user');
       }
     }
+    await engine.importRecheck.settle(stackName, false);
 
     // Must stay inside this `try` and before any DELETE, so a refusal can still be rolled back.
     await refuseDeferredExportChanges(engine, {
