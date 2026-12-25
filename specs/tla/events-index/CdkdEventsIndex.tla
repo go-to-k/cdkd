@@ -15,7 +15,9 @@
    unreadable; the next finish rebuilds it from that run alone.
    Union is the fix: the reader adds every file the index does not name.
    Not modeled: a reader running while a run is between its flush and its
-   index write (it lists that run as unfinished, which is what it is). *)
+   index write (it lists that run as unfinished, which is what it is), and a
+   failed listing of the run files, where the reader answers from the index
+   alone. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS MaxRuns, Max, Union, LoseIndex
