@@ -1016,6 +1016,18 @@ describe('a secret that left its key in AWS', () => {
     });
   });
 
+  it.each([true, false])('snapshot %s: withholds a renamed value that an old record holds itself', async (capture) => {
+    const { value, secret } = KINDS['NoEcho parameter']!;
+    const h = await movedReadbackHarness(PLAIN_ROUTE);
+    await h.deploy({ Own: { TOKEN: value, PLAIN: 'as-is' } }, { capture, extra: EXTRA });
+    const state = h.states.get(STACK)!;
+    const own = state.resources['R']!;
+    own.properties = JSON.parse(JSON.stringify(own.properties).replace('***', 'before-a-rotation'));
+    edit(h, (live) => void (live['Own'] = { NEW: live['Own'].TOKEN, PLAIN: 'as-is' }));
+    const { output, exit } = await verdictOf(h, state);
+    expect({ exit, leaks: shows(output, secret) }).toEqual({ exit: 1, leaks: false });
+  });
+
   it('says that a re-read left a property as recorded', async () => {
     const h = await movedReadbackHarness(PLAIN_ROUTE);
     await h.deploy({ Own: { TOKEN: { Ref: 'Pw' } } }, { extra: EXTRA });
