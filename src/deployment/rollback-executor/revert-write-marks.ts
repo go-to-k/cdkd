@@ -42,15 +42,9 @@ export class RevertWriteMarks {
     return this.pending.has(logicalId);
   }
 
-  /** The revert of `names` is about to be sent; whether one of them was not marked yet. */
-  sending(logicalId: string, names: readonly string[]): boolean {
+  /** The revert is about to be sent. */
+  sending(logicalId: string): void {
     this.sent.add(logicalId);
-    const held = this.pending.get(logicalId) ?? new Set<string>();
-    const before = held.size;
-    for (const name of names) held.add(name);
-    if (held.size === before) return false;
-    this.pending.set(logicalId, held);
-    return true;
   }
 
   /** The revert failed: before anything was sent, AWS still holds what the record names. */

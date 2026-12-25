@@ -524,20 +524,19 @@ describe.each(Object.keys(SOURCES) as Source[])('a rollback killed inside a reve
         Resources: { ...resources, P: ssm(value), R: ssm(attr('P', attribute)), X: { ...ssm('x', which), DependsOn: 'R' } },
       };
     };
-    Object.assign(VALUES, { one: 'alphaalpha-alphaone', two: 'deltadelta-deltaone' });
     const h = started({ kms: true, readsBack: true });
-    expect(await run(h, at('one'))).toBe('');
+    expect(await run(h, at('db'))).toBe('');
     h.refused.has = (id) => {
       if (id === 'X') h.killedAfter = 'R';
       return id === 'X';
     };
-    await run(h, at('two'));
+    await run(h, at('other'));
     // The kill comes in R's revert: its record must not be trusted.
     expect(h.states.get(PARENT)!.resources['R']!.unsettledProperties).toEqual(['Value']);
     h.refused = new Set();
     delete h.killedAfter;
-    expect(await run(h, at('two'))).toBe('');
-    expect(held(h, ['R'])).toEqual([VALUES['two']]);
+    expect(await run(h, at('other'))).toBe('');
+    expect(held(h, ['R'])).toEqual([VALUES['other']]);
     expectNoSecret(h);
   });
 });

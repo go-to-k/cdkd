@@ -166,7 +166,7 @@ export interface RollbackExecutorContext {
    */
   ownsEveryAttempt?: ((logicalId: string) => boolean) | undefined;
   deleteMarks?: ReplayDeleteMarks | undefined;
-  beforeRevert?: ((logicalId: string, hidden?: readonly string[]) => Promise<void>) | undefined;
+  beforeRevert?: ((logicalId: string) => Promise<void>) | undefined;
   revertFailed?: ((logicalId: string) => void) | undefined;
   /** Set ONLY on an explicit --remove-protection flag, never by a deploy's automatic rollback. */
   removeProtection?: boolean | undefined;

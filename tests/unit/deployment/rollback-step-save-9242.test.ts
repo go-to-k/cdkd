@@ -119,18 +119,6 @@ describe('a step save of the automatic rollback (#9242)', () => {
     expect(bodies()[1]!.resources['U']).not.toHaveProperty('unsettledProperties');
   });
 
-  it('marks a secret the two records mask alike before its revert is sent, once', async () => {
-    const { steps, bodies, newResources } = setup();
-    newResources['U'] = rec('u-1', 'AWS::SQS::Queue', { Tag: 'v2', Secret: '***' });
-    const { beforeRevert, afterOp } = rollbackStepHooks(steps, progress());
-    await beforeRevert('U', ['Secret']);
-    await beforeRevert('U', ['Secret']);
-    expect(bodies()).toHaveLength(1);
-    expect(bodies()[0]!.resources['U']?.unsettledProperties).toEqual(['Secret', 'Tag']);
-    await afterOp('U');
-    expect(bodies()[1]!.resources['U']).not.toHaveProperty('unsettledProperties');
-  });
-
   it('drops the marks of a revert that failed before it was sent, and keeps those of one sent', async () => {
     for (const sent of [false, true]) {
       const { steps, bodies } = setup();

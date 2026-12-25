@@ -32,7 +32,7 @@ export interface RollbackStepSaves {
 export interface RollbackStepHooks {
   readonly deleteMarks: ReplayDeleteMarks;
   readonly afterOp: (logicalId: string) => Promise<void>;
-  readonly beforeRevert: (logicalId: string, hidden?: readonly string[]) => Promise<void>;
+  readonly beforeRevert: (logicalId: string) => Promise<void>;
   readonly revertFailed: (logicalId: string) => void;
 }
 

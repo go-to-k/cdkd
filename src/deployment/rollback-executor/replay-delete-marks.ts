@@ -54,20 +54,19 @@ export async function markedReplayDelete<T>(
 
 /**
  * Before an in-place revert's update is sent: resolves once a saved body names its keys
- * unsettled (`reverts`' overlay); a failed save throws and the caller sends nothing. `hidden` are
- * the secrets it sends that the two records do not show as different.
+ * unsettled (`reverts`' overlay); a failed save throws and the caller sends nothing.
  */
 export function revertGate(
   reverts: () => RevertWriteMarks | undefined,
   save: () => Promise<boolean>,
   stackName: string
-): (logicalId: string, hidden?: readonly string[]) => Promise<void> {
+): (logicalId: string) => Promise<void> {
   let saved: RevertWriteMarks | undefined;
-  return async (logicalId, hidden = []) => {
+  return async (logicalId) => {
     const marks = reverts();
     if (marks === undefined) return;
-    const unsaved = marks.sending(logicalId, hidden) || saved !== marks;
-    if (!marks.has(logicalId) || !unsaved) return;
+    marks.sending(logicalId);
+    if (!marks.has(logicalId) || saved === marks) return;
     if (!(await save())) {
       throw markNonRetryable(
         new CdkdError(
