@@ -49,7 +49,9 @@ import {
   storedSecretNameNeedles,
 } from '../secret-name-needles.js';
 import { declaresNoEcho } from '../noecho-declared.js';
+import type { OwedReaders } from './owed-readers.js';
 import { maskOutputsByPosition, type NoEchoDeps } from './noecho.js';
+import { hasRepeatedMaskStamp } from '../secret-redaction/consumed-references.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 
 export { secretNameNeedlesOf };
@@ -75,6 +77,11 @@ export class SecretsRunState {
   replayHeldValues = new Map<string, Map<string, HeldValue>>();
   /** Per resource, the properties this run's update changes. */
   movedKeys = new Map<string, string[]>();
+  /** Producers this run sent a masked value that no fingerprint proves unchanged. */
+  sentUnprovenMask = new Set<string>();
+  /** Updates that sent nothing, as their resources hold every value already. */
+  unsentUpdates = new Set<string>();
+  owedReaders: OwedReaders = new Map();
   /** Nested stacks whose run changed nothing. */
   unchangedChildRuns = new Set<string>();
   /**
@@ -238,7 +245,11 @@ function redactOutputsBag(
   // Must run before the empty-bag return: a late recording may be the only needle.
   absorbOutputsPassSecrets(deps);
   const outputSecrets = deps.outputsRun().outputSecrets;
-  if (outputSecrets.size === 0 && !carriesSubFloorEvidence(outputSecrets)) {
+  if (
+    outputSecrets.size === 0 &&
+    !carriesSubFloorEvidence(outputSecrets) &&
+    !hasRepeatedMaskStamp(outputSecrets)
+  ) {
     return maskOutputsByPosition(deps.noEchoRun(), deps.noEchoDeps(), outputs);
   }
   // Not template-derived: the bag may be a previous deploy's, and array descent would write

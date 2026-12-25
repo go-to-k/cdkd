@@ -197,7 +197,10 @@ export interface ResourceState {
   noEchoValueMacs?:
     | Record<
         string,
-        Record<string, string | { fingerprint: string; macs?: Record<string, string> }>
+        Record<
+          string,
+          string | { fingerprint: string; macs?: Record<string, string>; producers?: string[] }
+        >
       >
     | undefined;
 

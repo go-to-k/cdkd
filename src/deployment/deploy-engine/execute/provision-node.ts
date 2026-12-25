@@ -1,3 +1,4 @@
+import { noteOwedReaders } from '../owed-readers.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
 import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
 import { awaitCreationSignals, refuseUnservedSignalWait } from '../signal-receiver-run.js';
@@ -172,6 +173,15 @@ export async function provisionCreateUpdateNode(
       );
       settledUpdates.add(logicalId);
       for (const readers of engine.noEchoRun.readersToSend.values()) readers.delete(logicalId);
+      noteOwedReaders(
+        engine,
+        logicalId,
+        change,
+        physicalIdBefore !== newResources[logicalId]?.physicalId,
+        newResources,
+        template,
+        conditions
+      );
       succeeded = true;
     } finally {
       inFlightWrites.delete(logicalId);

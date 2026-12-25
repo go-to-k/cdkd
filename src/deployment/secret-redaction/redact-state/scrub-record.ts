@@ -2,6 +2,7 @@ import { isSingleDynamicReferenceToken } from '../rules.js';
 import type { RecordedSecretValues } from '../pairs.js';
 import { mentionsDynamicReference, mentionsMask } from '../recorded-secrecy.js';
 import { redactForState, redactAtProvenance } from '../context.js';
+import { flattenComposedSecretText } from '../derived-secret-leaves.js';
 import { attributeIdCopiesOf, physicalNameCopiesOf } from '../physical-name-copies.js';
 
 export interface ScrubGenerationClaims {
@@ -61,6 +62,7 @@ export function scrubResourceRecord<
             redactForState(attributes, { provenance: 'value-scan', secrets })
           )
         : redactForState(attributes, { provenance: 'value-scan', secrets });
+    next.attributes = flattenComposedSecretText(next.attributes, secrets, ids);
   }
   const attemptedItems = (record as { unsettledItems?: unknown }).unsettledItems;
   if (

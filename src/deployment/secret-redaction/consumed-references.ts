@@ -27,6 +27,11 @@ export function hasSecretStamps(secrets: RecordedSecretValues): boolean {
   return (secretStamps.get(secrets)?.size ?? 0) > 0 || (echoes.get(secrets)?.size ?? 0) > 0;
 }
 
+/** Whether a read took a masked value under its own name. Composed text leaves a pair instead. */
+export function hasRepeatedMaskStamp(secrets: RecordedSecretValues): boolean {
+  return [...(echoes.get(secrets)?.values() ?? [])].some((read) => read.masked && !read.composed);
+}
+
 /** Evaluate `fn` as its own outermost expression: its stamps reach no enclosing call. */
 export function withDetachedConsumption<T>(fn: () => Promise<T>): Promise<T> {
   return path.run([], fn);
@@ -42,6 +47,8 @@ interface EchoRead {
   masked: boolean;
   /** False where the `NoEcho` rules alone find the value and repair its records. */
   repeats: boolean;
+  /** Under another name than the property the producer took it from: no fingerprint follows it. */
+  composed: boolean;
 }
 
 /** Calls that read an attribute repeating a secret its producer received. */
@@ -65,6 +72,7 @@ function addEcho(table: Map<object, EchoRead>, node: object, read: EchoRead): vo
   known.direct ||= read.direct;
   known.masked ||= read.masked;
   known.repeats ||= read.repeats;
+  known.composed ||= read.composed;
   for (const text of read.derived) known.derived.add(text);
   for (const text of read.whole) known.whole.add(text);
 }
@@ -74,7 +82,7 @@ export function noteSecretEcho(
   secrets: RecordedSecretValues,
   derived: readonly string[] | undefined,
   whole: readonly string[] = [],
-  repeats = true
+  { repeats = true, composed = false }: { repeats?: boolean; composed?: boolean } = {}
 ): void {
   const nodes = path.getStore() ?? [];
   nodes.forEach((node, i) => {
@@ -84,12 +92,37 @@ export function noteSecretEcho(
       whole: new Set(whole),
       masked: derived !== undefined,
       repeats,
+      composed,
     });
   });
 }
 
 export function secretEchoOf(secrets: RecordedSecretValues, node: object): EchoRead | undefined {
   return echoes.get(secrets)?.get(node);
+}
+
+/** `Fn::Select` calls that took public text beside a secret an attribute returned. */
+const publicPieceCalls = new WeakMap<RecordedSecretValues, Set<object>>();
+
+function publicPieceCallsOf(secrets: RecordedSecretValues): Set<object> {
+  let set = publicPieceCalls.get(secrets);
+  if (set === undefined) {
+    set = new Set();
+    publicPieceCalls.set(secrets, set);
+  }
+  return set;
+}
+
+/** For the call being resolved. A later resolution that takes something else withdraws it. */
+export function notePublicPiece(secrets: RecordedSecretValues, taken: boolean | undefined): void {
+  const node = path.getStore()?.at(-1);
+  if (node === undefined) return;
+  if (taken === true) publicPieceCallsOf(secrets).add(node);
+  else publicPieceCalls.get(secrets)?.delete(node);
+}
+
+export function isPublicPiece(secrets: RecordedSecretValues, node: object): boolean {
+  return publicPieceCalls.get(secrets)?.has(node) === true;
 }
 
 export function consumptionScopeOpenFor(node: object): boolean {
@@ -164,6 +197,7 @@ export function addDerivedSecretText(secrets: RecordedSecretValues, text: string
 export function carrySecretConsumption(from: RecordedSecretValues, to: RecordedSecretValues): void {
   for (const text of derivedText.get(from) ?? []) addDerivedSecretText(to, text);
   for (const [node, read] of echoes.get(from) ?? []) addEcho(echoTableOf(to), node, read);
+  for (const node of publicPieceCalls.get(from) ?? []) publicPieceCallsOf(to).add(node);
   const source = secretStamps.get(from);
   if (source === undefined || source.size === 0) return;
   const target = secretTableOf(to);
@@ -181,6 +215,7 @@ export function shareSecretConsumption(
   secretStamps.set(scope, secretTableOf(pass));
   derivedText.set(scope, derivedTextSetOf(pass));
   echoes.set(scope, echoTableOf(pass));
+  publicPieceCalls.set(scope, publicPieceCallsOf(pass));
 }
 
 export function referencesConsumedBy(

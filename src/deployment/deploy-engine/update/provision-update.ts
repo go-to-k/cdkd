@@ -138,6 +138,7 @@ export async function provisionUpdate(
     suppliesFreshMaskOnlyValue,
     provenanceUnchanged,
     recordMatchesDesired,
+    sendsUnproven,
     repairedRepeats,
     unsettledNames,
     movedAsWritten,
@@ -214,6 +215,7 @@ export async function provisionUpdate(
     engine.logger.debug(
       safeMsg`Skipping ${logicalId}: no actual changes after intrinsic function resolution`
     );
+    engine.secretsRun.unsentUpdates.add(logicalId);
     if (counts) counts.skipped++;
     return;
   }
@@ -596,6 +598,7 @@ export async function provisionUpdate(
   // Without this skip, a type with no update API (Lambda LayerVersion) gets replaced. Never skip a
   // recreate target.
   const confirmedPaths = new Set([...noEchoHeldPaths, ...parameterSettledPaths]);
+  if (!sendsUnproven(confirmedPaths)) engine.secretsRun.sentUnprovenMask.delete(logicalId);
   if (
     confirmedPaths.size > 0 &&
     mayTakeNoChangeSkip &&
@@ -646,6 +649,7 @@ export async function provisionUpdate(
       );
     }
     recordUnsent();
+    engine.secretsRun.unsentUpdates.add(logicalId);
     engine.attemptedResolvedProps.delete(logicalId);
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);

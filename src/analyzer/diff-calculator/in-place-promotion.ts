@@ -177,7 +177,6 @@ export function promoteInPlaceAttributeDependents(
           siblingsOf(change)
         );
       const own = change.propertyChanges?.find((pc) => pc.path === propKey);
-      if (own !== undefined && hidden !== undefined) own.hiddenAttributeMoved = true;
       if (!ownChange && !listed && hidden === 'unknown' && ceiling().requiresReplacement) {
         const site = `${dependentId}.${propKey}`;
         if (onUnproven !== undefined && !onUnproven.has(site)) {
@@ -207,7 +206,6 @@ export function promoteInPlaceAttributeDependents(
         ...ceiling(),
         inPlacePropagated: true,
         ...(noEchoPromoted && { noEchoPromoted: true as const }),
-        ...(hidden !== undefined && { hiddenAttributeMoved: true as const }),
       };
       if (recheck) recheckRows.add(row);
       syntheticChanges.push(row);

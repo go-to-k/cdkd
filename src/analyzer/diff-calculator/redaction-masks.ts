@@ -2,6 +2,8 @@ import {
   spelledReferencesVerdict,
   valueTextVerdict,
 } from '../../deployment/masked-property-fingerprints/spelled-references.js';
+import { holdsSplit } from '../../deployment/masked-property-fingerprints/split-reads.js';
+import { eachAttributeRead } from '../../deployment/nested-output-reads.js';
 import { passedSecretSendFailed } from '../../deployment/passed-secret-marks.js';
 import {
   isMaskLeaf,
@@ -150,6 +152,7 @@ export async function maskUnmovedRedactionMasks(
     if (
       unprovable &&
       !mentionsMask(desired[key]) &&
+      !(comparable && cutsAttribute(rawDesired[key])) &&
       (dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 ||
         holdsNoEchoLeafAt(record, key))
     ) {
@@ -167,6 +170,13 @@ export async function maskUnmovedRedactionMasks(
     (out ??= { ...desired })[key] = maskedWhere(current[key], desired[key]);
   }
   return out ?? desired;
+}
+
+/** Text beside a masked attribute: which piece of the value itself it stands for is not known. */
+function cutsAttribute(value: unknown): boolean {
+  let reads = false;
+  if (holdsSplit(value)) eachAttributeRead(value, () => (reads = true));
+  return reads;
 }
 
 function sameInputs(now: string | undefined, bound: string | undefined): boolean {
@@ -479,7 +489,7 @@ function maskedWhere(recorded: unknown, desired: unknown): unknown {
 export type PassedSecretBackfill = { fingerprint: string; macs: Record<string, string> };
 
 export function unprovenProducerWarning(logicalId: string, key: string): string {
-  return safeMsg`${logicalId}: ${key} is create-only and reads a secret through another resource, and its record (written by an older cdkd) does not show whether that secret changed. It is not replaced: to apply a changed one, deploy with --replace-resource ${logicalId}.`;
+  return safeMsg`${logicalId}: ${key} is create-only and reads a secret through another resource, and its record does not show whether that secret changed. It is not replaced: to apply a changed one, deploy with --replace-resource ${logicalId}.`;
 }
 
 export async function reportUnverifiedPassedSecrets(args: {

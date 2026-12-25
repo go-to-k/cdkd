@@ -21,7 +21,9 @@ import {
   provenanceForWrittenRecord,
   referenceTokensIn,
   withReferenceProvenance,
+  withSentVersions,
 } from '../reference-provenance-record.js';
+import { maskedReferenceTokens } from '../secret-redaction/derived-secret-leaves.js';
 import { writeOnlyKeysKeptWhenOmittedCandidates } from '../../provisioning/write-only-properties.js';
 import {
   isWrittenFromDeployedTemplate,
@@ -40,6 +42,7 @@ import { constructPathOf, withConstructPath } from '../../analyzer/destructive-c
 import { injectiveKey } from '../../state/record-keys.js';
 import { absorbOutputsPassSecrets, allRecordedSecrets, redactOutputs } from './masking.js';
 import { applyNoEchoPersist, noEchoPositionSources, withNoEchoExactEchoes } from './noecho.js';
+import { withOwedReadsMarked } from './owed-readers.js';
 import { withNoEchoValueMacs } from '../noecho-value-macs.js';
 import {
   isSupersededHeldBySameType,
@@ -210,7 +213,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       template === undefined ? undefined : templateGetAttNamesOf(template, logicalId),
       publicTokens
     );
-    resources[logicalId] = withReferenceProvenance(
+    const stamped = withReferenceProvenance(
       withConstructPath(
         withNoEchoValueMacs(
           withMaskedPropertyFingerprints(
@@ -243,6 +246,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       ),
       this.referenceProvenanceToPersist(logicalId, record, noEchoScrubbed, secrets)
     );
+    resources[logicalId] = withOwedReadsMarked(this.secretsRun.owedReaders, logicalId, stamped);
   }
   // `orphans` hold secrets too; use this deploy's secrets for a dropped record only if both
   // logical id and type match.
@@ -443,7 +447,7 @@ export function referenceProvenanceToPersist(
             record.attributes !== undefined && record.attributes === previous.attributes,
         }
       : undefined;
-  return provenanceForWrittenRecord({
+  const written = provenanceForWrittenRecord({
     record: scrubbed,
     secrets,
     previous,
@@ -451,6 +455,22 @@ export function referenceProvenanceToPersist(
     walkWithoutPassProvenance: this.provenanceBaseline?.tokenFree !== true,
     ...(sameGeneration && { attest: sentWriteOnlySecretTokens(this, logicalId, scrubbed) }),
   });
+  const templateProps = this.secretsRun.perResourceTemplateProps.get(logicalId);
+  if (secrets === undefined || templateProps === undefined) return written;
+  // Only a reference the template spells: one a `NoEcho` value is part of is a secret itself.
+  const spelled = [...maskedReferenceTokens(templateProps, scrubbed.properties, secrets)].filter(
+    (token) => templateSpells(this.noEchoRun.constructPathTemplate, token)
+  );
+  return withSentVersions(written, spelled, secrets);
+}
+
+const templateTexts = new WeakMap<object, string>();
+
+function templateSpells(template: object | undefined, token: string): boolean {
+  if (template === undefined) return false;
+  const text = templateTexts.get(template) ?? JSON.stringify(template);
+  templateTexts.set(template, text);
+  return text.includes(token);
 }
 
 /**

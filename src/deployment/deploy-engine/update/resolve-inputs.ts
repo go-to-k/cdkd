@@ -1,4 +1,3 @@
-import { readsAttributeSentThisRun } from './helpers.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { coerceResolvedProperties } from '../coerce-resolved.js';
 import { childLostWithRecreatedParent } from '../../child-of-recreated-parent.js';
@@ -272,15 +271,6 @@ export async function resolveUpdateInputs(
         )) === true
     )
   );
-  for (const { path, hiddenAttributeMoved } of change.propertyChanges ?? []) {
-    if (
-      hiddenAttributeMoved === true &&
-      holdsMaskLeaf(currentResource.properties?.[path]) &&
-      readsAttributeSentThisRun(engine, desiredProps[path], stateResources)
-    ) {
-      movedMasked.add(path);
-    }
-  }
   const corpora = [
     updateSecrets,
     engine.secretsRun.fingerprintNoEchoValues,

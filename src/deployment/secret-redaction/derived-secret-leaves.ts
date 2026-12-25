@@ -2,6 +2,7 @@ import {
   addDerivedSecretText,
   derivedSecretTextOf,
   hasSecretStamps,
+  isPublicPiece,
   secretEchoOf,
   secretReferencesConsumedBy,
 } from './consumed-references.js';
@@ -16,6 +17,7 @@ import {
   valueAtCoordinate,
 } from './noecho-leaves.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
+import { holdsMaskLeaf } from './recorded-secrecy.js';
 import { selectedIndex } from './repeated-property.js';
 
 /**
@@ -65,6 +67,7 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
   if (!hasSecretStamps(secrets)) return false;
   if (source === null || typeof source !== 'object' || Array.isArray(source)) return false;
   if (intrinsicKeyOf(source) === undefined) return false;
+  if (isPublicPiece(secrets, source)) return false;
   if (secretEchoOf(secrets, source)?.masked === true && readsMaskedEcho(source, secrets)) {
     return true;
   }
@@ -73,6 +76,7 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
     if (node === null || typeof node !== 'object' || seen.has(node)) return false;
     seen.add(node);
     if (Array.isArray(node)) return node.some(walk);
+    if (isPublicPiece(secrets, node)) return false;
     const key = intrinsicKeyOf(node);
     if (
       key !== undefined &&
@@ -86,6 +90,24 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
     return Object.values(node).some(walk);
   };
   return walk(source);
+}
+
+/** The secret references that the masked properties of `stored` were made from. */
+export function maskedReferenceTokens(
+  templateProps: Readonly<Record<string, unknown>>,
+  stored: unknown,
+  secrets: RecordedSecretValues
+): Set<string> {
+  const out = new Set<string>();
+  const walk = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return;
+    for (const token of secretReferencesConsumedBy(secrets, node)) out.add(token);
+    Object.values(node).forEach(walk);
+  };
+  for (const [key, value] of Object.entries((stored ?? {}) as Record<string, unknown>)) {
+    if (Object.hasOwn(templateProps, key) && holdsMaskLeaf(value)) walk(templateProps[key]);
+  }
+  return out;
 }
 
 export function holdsDerivedSecret(node: unknown, secrets: RecordedSecretValues): boolean {
@@ -265,6 +287,53 @@ export function flattenDerivedSecretText<T>(value: T, secrets: RecordedSecretVal
       out[key] = next;
     }
     return out ?? node;
+  };
+  return walk(value) as T;
+}
+
+const ARN_FRAME = /^arn:[^:]*:[^:]*:[^:]*:[^:]*:/;
+
+/**
+ * Whether a resource composed `text` around a piece of a secret it was sent. A piece inside its
+ * physical id is part of its public name.
+ */
+export function holdsDerivedPiece(
+  text: string,
+  secrets: RecordedSecretValues,
+  physicalIds: readonly unknown[]
+): boolean {
+  const texts = derivedSecretTextOf(secrets);
+  if (texts.size === 0 || text === SECRET_MASK) return false;
+  const ids = physicalIds.flatMap((id) => (typeof id === 'string' ? [id.toLowerCase()] : []));
+  const composed = text.replace(ARN_FRAME, '');
+  return [...texts].some(
+    (piece) =>
+      piece.length >= MIN_NEEDLE_LENGTH &&
+      composed.includes(piece) &&
+      !ids.some((id) => id.includes(piece.toLowerCase()))
+  );
+}
+
+/** Masks each leaf AWS composed around a piece of a secret. */
+export function flattenComposedSecretText<T>(
+  value: T,
+  secrets: RecordedSecretValues,
+  physicalIds: readonly unknown[]
+): T {
+  if (derivedSecretTextOf(secrets).size === 0) return value;
+  const walk = (node: unknown): unknown => {
+    if (typeof node === 'string') {
+      return holdsDerivedPiece(node, secrets, physicalIds) ? SECRET_MASK : node;
+    }
+    if (node === null || typeof node !== 'object') return node;
+    if (Array.isArray(node)) {
+      const out = node.map(walk);
+      return out.some((item, i) => item !== node[i]) ? out : node;
+    }
+    const entries = Object.entries(node).map(([key, child]) => [key, walk(child)] as const);
+    return entries.some(([key, child]) => child !== (node as Record<string, unknown>)[key])
+      ? Object.fromEntries(entries)
+      : node;
   };
   return walk(value) as T;
 }

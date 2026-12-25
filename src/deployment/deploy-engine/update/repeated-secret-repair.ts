@@ -12,6 +12,7 @@ import {
   type RecordedSecretValues,
 } from '../../secret-redaction.js';
 import { holdsMaskLeaf, isMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { derivedSecretCoordinatesOf } from '../../secret-redaction/derived-secret-leaves.js';
 import { plaintextOfReferencesIn } from '../../intrinsic-resolver/getatt/secret-echo.js';
 import { secretEchoOf } from '../../secret-redaction/consumed-references.js';
 
@@ -19,6 +20,28 @@ export function readsRepeatedSecret(source: unknown, secrets: RecordedSecretValu
   if (source === null || typeof source !== 'object') return false;
   if (secretEchoOf(secrets, source)?.repeats === true) return true;
   return Object.values(source).some((child) => readsRepeatedSecret(child, secrets));
+}
+
+/**
+ * Where `resolved` holds secret text that two equal masks do not prove unchanged: `readsSentMask`
+ * names a producer this run sent another masked value.
+ */
+export function unprovenSecretCoordinates(
+  templateProps: Record<string, unknown>,
+  resolved: Record<string, unknown>,
+  secrets: RecordedSecretValues,
+  readsSentMask: (key: string) => boolean
+): (string | number)[][] {
+  const keys = new Set(
+    Object.keys(templateProps).filter(
+      (key) => readsRepeatedSecret(templateProps[key], secrets) && readsSentMask(key)
+    )
+  );
+  return keys.size === 0
+    ? []
+    : derivedSecretCoordinatesOf(templateProps, resolved, secrets).filter((coordinate) =>
+        keys.has(String(coordinate[0]))
+      );
 }
 
 /** In memory only: what a rollback in this run sends back where the record holds the mask. */

@@ -1126,6 +1126,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'the helper sees only a recorded attribute value, not the record: a provenance answer needs the record threaded in, and would widen the refusal; that needs its own decision',
   },
+  'src/cli/commands/scrub/noecho.ts#holdsMaskedAttribute#isMaskLeaf(attributes[attribute])': {
+    count: 1,
+    why: 'asks whether a producer attribute IS the mask, so that a reader of it is masked too: it needs the marker KIND',
+  },
   'src/cli/commands/scrub/noecho.ts#persisted#holdsMaskLeaf(value)': {
     count: 1,
     why: 'asks whether a value IS a persisted marker (the mask or a whole reference token): it needs the marker KIND',
@@ -1134,9 +1138,6 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'asks whether a value IS a persisted marker (the mask or a whole reference token): it needs the marker KIND',
   },
-  'src/deployment/deploy-engine/update/helpers.ts#readsAttributeSentThisRun#holdsMaskLeaf(was)': { count: 1, why: 'go-to-k/cdkd#9160: sends a reader again where its producer was sent another secret; it unmasks nothing' },
-  'src/deployment/deploy-engine/update/helpers.ts#readsAttributeSentThisRun#holdsMaskLeaf(is)': { count: 1, why: 'go-to-k/cdkd#9160: sends a reader again where its producer was sent another secret; it unmasks nothing' },
-  'src/deployment/deploy-engine/update/resolve-inputs.ts#resolveUpdateInputs#holdsMaskLeaf(currentResource.properties?.[path])': { count: 1, why: 'go-to-k/cdkd#9160: sends a reader again where its producer was sent another secret; it unmasks nothing' },
   'src/deployment/deploy-engine/update/helpers.ts#walk#mentionsDynamicReference(node)': {
     count: 1,
     why: 'finds a reference MIXED with other text: it needs the marker KIND',
@@ -1177,6 +1178,14 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   'src/provisioning/providers/ssm-parameter/import.ts#importImpl#mentionsDynamicReference(declared)': {
     count: 1,
     why: "the import input's Value (the template's, or on the heal path the record's redacted properties): no provenance field arrives in the input",
+  },
+  "src/deployment/deploy-engine/owed-readers.ts#noteOwedReaders#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "a hit marks a reader for sending when its producer moved; it never unmasks",
+  },
+  "src/deployment/deploy-engine/owed-readers.ts#withOwedReadsMarked#holdsMaskLeaf(record.properties?.[key])": {
+    count: 1,
+    why: "a hit marks a reader for sending when its producer moved; it never unmasks",
   },
   "src/deployment/deploy-engine/update/repeated-secret-repair.ts#stampRepairedKeys#holdsMaskLeaf(record.properties[key])": {
     count: 1,

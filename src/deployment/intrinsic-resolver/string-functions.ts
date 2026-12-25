@@ -32,7 +32,12 @@ import {
 import { markNonRetryable } from '../retryable-errors.js';
 import { noteSplitReferences, openPartReads } from './getatt/unresolved-reads.js';
 import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
-import { noteSecretEcho, secretEchoOf } from '../secret-redaction/consumed-references.js';
+import {
+  notePublicPiece,
+  noteSecretEcho,
+  secretEchoOf,
+  secretReferencesConsumedBy,
+} from '../secret-redaction/consumed-references.js';
 import {
   splitOutsideDynamicReferences,
   standsForInheritedSecret,
@@ -241,6 +246,13 @@ export async function resolveSelect(
     );
   }
 
+  const maskedPieces = piecesOfMasked.get(resolvedList);
+  if (maskedPieces !== undefined) {
+    // allow-template-keyed-bag-read: an array index
+    const piece = maskedPieces[position];
+    return piece === undefined || piece.includes(SECRET_MASK) ? SECRET_MASK : piece;
+  }
+
   const loggedPosition = displayMasked(resolver, String(position), context);
   if (position >= resolvedList.length) {
     // A legacy stack id ending in `cdkd` (not a UUID) keeps the old answer, or already-deployed
@@ -267,6 +279,10 @@ export async function resolveSelect(
   }
 
   const result: unknown = resolvedList[position];
+  if (context.recordedSecretValues) {
+    // allow-template-keyed-bag-read: a bounds-checked array index
+    notePublicPiece(context.recordedSecretValues, publicPieces.get(resolvedList)?.[position]);
+  }
   listReads.settleItem(resolvedList, position);
   resolver.logger.debug(
     // Mask leaves before JSON.stringify: escaping defeats the literal needle match.
@@ -393,6 +409,67 @@ function noteCutInheritedSecrets(
   );
 }
 
+/**
+ * For a split over a masked read, the pieces its text gives. One after the mask is right only where
+ * the value holds no delimiter, so the record must agree with it.
+ */
+const piecesOfMasked = new WeakMap<readonly unknown[], readonly string[]>();
+
+/** For a split over a value an attribute returned, whether each piece is public text. */
+const publicPieces = new WeakMap<readonly unknown[], readonly boolean[]>();
+
+/**
+ * A piece beside the value of an attribute is public. After a value that holds the delimiter none
+ * is, as the text with the mask in it would give another piece there.
+ */
+function notePublicPieces(
+  pieces: readonly string[],
+  text: string,
+  delimiter: string,
+  source: unknown,
+  secrets: RecordedSecretValues
+): void {
+  if (source === null || typeof source !== 'object') return;
+  if (secretReferencesConsumedBy(secrets, source).size > 0) return;
+  const echo = secretEchoOf(secrets, source);
+  if (echo === undefined) return;
+  const spans: { start: number; end: number; cut: boolean }[] = [];
+  for (const value of new Set([...echo.derived, ...echo.whole])) {
+    if (value === '') continue;
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
+      spans.push({ start: at, end: at + value.length, cut: value.includes(delimiter) });
+    }
+  }
+  let start = 0;
+  publicPieces.set(
+    pieces,
+    pieces.map((piece) => {
+      const from = start;
+      const to = from + piece.length;
+      start = to + delimiter.length;
+      return !spans.some((span) => span.start < to && (span.end > from || span.cut));
+    })
+  );
+}
+
+/**
+ * The pieces before the first one a masked attribute fills. Where the mask stands is known, how
+ * many pieces the value under it has is not.
+ */
+function piecesBeforeMask(
+  text: string,
+  delimiter: string,
+  context: ResolverContext
+): string[] | undefined {
+  const at = text.indexOf(SECRET_MASK);
+  if (at < 0) return undefined;
+  // Elsewhere nothing refuses to send the mask.
+  if (context.skipDynamicReferences !== true && !context.redactedAttributeReads?.length) {
+    return undefined;
+  }
+  return text.slice(0, at).split(delimiter).slice(0, -1);
+}
+
 export async function resolveSplit(
   resolver: IntrinsicFunctionResolver,
   splitArgs: [string, unknown],
@@ -470,11 +547,18 @@ export async function resolveSplit(
                 context.secretStandInTokens?.has(token) === true
         )
       : resolvedValue.split(delimiter);
+  const beforeMask = piecesBeforeMask(resolvedValue, String(delimiter), context);
+  if (beforeMask !== undefined) {
+    const known = [...beforeMask, SECRET_MASK];
+    piecesOfMasked.set(known, resolvedValue.split(String(delimiter)));
+    return known;
+  }
   noteSplitReferences(result, resolvedValue, String(delimiter));
   // Record pieces of log-only needles BEFORE the debug line; keep them log-only so persist walks
   // never read them.
   let lineContext = context;
   if (context.recordedSecretValues) {
+    notePublicPieces(result, resolvedValue, String(delimiter), value, context.recordedSecretValues);
     noteCutInheritedSecrets(resolvedValue, String(delimiter), result, value, context);
     recordPersistedSecretSplitFragments(
       context.recordedSecretValues,

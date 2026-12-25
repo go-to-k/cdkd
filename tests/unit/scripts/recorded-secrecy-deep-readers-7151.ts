@@ -248,6 +248,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "fails safe (go-to-k/cdkd#7180): a hit makes a resolved intrinsic UNCERTAIN, so its list element pairs as before; the resolution is only compared, never written or printed",
   },
+  "src/deployment/secret-redaction/derived-secret-leaves.ts#maskedReferenceTokens#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "a hit records the version sent of the reference the masked property was made from; it never unmasks",
+  },
   "src/deployment/secret-redaction/recorded-literals.ts#collectRecorded#mentionsDynamicReference(node)": {
     count: 1,
     why: "go-to-k/cdkd#7353: a hit records the string as a token SPELLING of the path, which only stops a leaf from being put back, so a wider `masked` would restore fewer",

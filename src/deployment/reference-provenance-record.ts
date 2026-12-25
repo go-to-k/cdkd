@@ -326,6 +326,24 @@ export function provenanceForWrittenRecord(args: {
   return out;
 }
 
+/** `field` with the versions sent of `tokens`, references that the record itself holds as a mask. */
+export function withSentVersions(
+  field: Record<string, ReferenceProvenance> | undefined,
+  tokens: readonly string[],
+  secrets: RecordedSecretValues
+): Record<string, ReferenceProvenance> | undefined {
+  let out = field;
+  for (const token of tokens) {
+    if (field !== undefined && Object.hasOwn(field, token)) continue;
+    const pass = passProvenanceFor(secrets, token);
+    if (pass?.versions === undefined) continue;
+    const { region, versions } = pass;
+    const entry = persistable(token, { ...(region !== undefined && { region }), versions });
+    if (entry.versions !== undefined) out = { ...out, [token]: entry };
+  }
+  return out;
+}
+
 function unionWithPrevious(
   pass: ReferenceProvenance,
   before: ReferenceProvenance | undefined
