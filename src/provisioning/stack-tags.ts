@@ -238,3 +238,37 @@ export function sameTags(
   if (left.length !== Object.keys(right).length) return false;
   return left.every(([key, value]) => hasOwnKey(right, key) && right[key] === value);
 }
+
+export const MAX_STACK_TAGS = 50;
+export const MAX_STACK_TAG_KEY_LENGTH = 128;
+export const MAX_STACK_TAG_VALUE_LENGTH = 256;
+
+export function validateStackTags(tags: Readonly<Record<string, string>> | undefined): void {
+  if (tags === undefined) return;
+  const entries = Object.entries(tags);
+  if (entries.length > MAX_STACK_TAGS) {
+    throw new Error(`Tags must have length less than or equal to ${String(MAX_STACK_TAGS)}.`);
+  }
+  for (const [key, value] of entries) {
+    if (key.toLowerCase().startsWith('aws:')) {
+      throw new Error(
+        `Invalid stack tag key ${displayIdent(key)}: aws: prefixed tag key names are not allowed for external use.`
+      );
+    }
+    if (key.length === 0 || key.length > MAX_STACK_TAG_KEY_LENGTH) {
+      throw new Error(
+        `Invalid stack tag key ${displayIdent(key)}: key length must be between 1 and ${String(MAX_STACK_TAG_KEY_LENGTH)} characters.`
+      );
+    }
+    if (value.length === 0) {
+      throw new Error(
+        `Invalid stack tag ${displayIdent(key)}: value must have length greater than or equal to 1.`
+      );
+    }
+    if (value.length > MAX_STACK_TAG_VALUE_LENGTH) {
+      throw new Error(
+        `Invalid stack tag ${displayIdent(key)}: value must have length less than or equal to ${String(MAX_STACK_TAG_VALUE_LENGTH)}.`
+      );
+    }
+  }
+}

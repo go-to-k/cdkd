@@ -17,7 +17,7 @@ import { SecretsRunState } from './masking.js';
 import { doDeployWithPrefetch } from './deploy-flow.js';
 import { NoEchoRunState } from './noecho.js';
 import { applyStackTagsToTemplate } from '../../provisioning/stack-tag-targets.js';
-import { nonEmptyStackTags } from '../../provisioning/stack-tags.js';
+import { nonEmptyStackTags, validateStackTags } from '../../provisioning/stack-tags.js';
 
 export function deploy(
   this: DeployEngine,
@@ -65,10 +65,11 @@ export async function doDeploy(
   stackName: string,
   template: CloudFormationTemplate
 ): Promise<DeployResult> {
+  const stackTags = nonEmptyStackTags(this.options.stackTags);
+  validateStackTags(stackTags);
   const createOnlyPrefetch = prefetchCreateOnlyPropertyPaths(
     templateResourceTypes(template.Resources).filter((type) => !hasNoRegistrySchema(type))
   );
-  const stackTags = nonEmptyStackTags(this.options.stackTags);
   const stackTagged =
     stackTags === undefined
       ? undefined
