@@ -93,12 +93,12 @@ let saved: StackState[];
 let atCall: Array<{ call: string; body: StackState | undefined }>;
 let refuseSave: (state: StackState) => boolean;
 
-function install(): void {
+function install(ops?: Record<string, unknown>[], resources?: StackState['resources']): void {
   const record: StackState = {
     version: 9,
     stackName: STACK,
     region: REGION,
-    resources: { C: rec('c-1', { Side: 'b' }), U: rec('u-1', { Tag: 'v2' }) },
+    resources: resources ?? { C: rec('c-1', { Side: 'b' }), U: rec('u-1', { Tag: 'v2' }) },
     outputs: {},
     lastModified: 1,
   };
@@ -117,7 +117,7 @@ function install(): void {
       region: REGION,
       segments: [
         {
-          operations: [
+          operations: ops ?? [
             {
               logicalId: 'C',
               changeType: 'CREATE',
@@ -197,6 +197,26 @@ describe('cdkd rollback leaves a kill inside a step a record the next deploy che
     expect(last.resources['U']?.properties).toEqual({ Tag: 'v1' });
     expect(last.resources['U']).not.toHaveProperty('unsettledProperties');
     expect(last).not.toHaveProperty('destroyUnsettled');
+  });
+
+  it("leaves no marker in S3 after a create-first reversal's delete, the run's last step", async () => {
+    install([
+      {
+        logicalId: 'X',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'x-new',
+        previousState: rec('x-old', { V: 1 }),
+      },
+    ], { X: rec('x-new', { V: 2 }) });
+    provider.create.mockResolvedValue({ physicalId: 'x-old', attributes: {} });
+    await rollbackCommand(STACK, opts());
+    expect(atCall.map((c) => c.call)).toContain('delete X x-new');
+    const del = atCall.find((c) => c.call === 'delete X x-new');
+    expect(del?.body?.destroyUnsettled?.inFlight).toEqual(['X']);
+    expect(saved.at(-1)!.resources['X']?.physicalId).toBe('x-old');
+    expect(saved.at(-1)).not.toHaveProperty('destroyUnsettled');
   });
 
   it('sends no revert whose keys could not be saved unsettled', async () => {
