@@ -23,7 +23,11 @@ import {
   type StackState,
   stackInstanceIdCarriedFrom,
 } from '../../../types/state.js';
-import { unsettledPropertiesOf, unsettledItemsOf } from '../../../state/unsettled-properties.js';
+import {
+  unsettledPropertiesOf,
+  unsettledItemsOf,
+  withUnsettledProperties,
+} from '../../../state/unsettled-properties.js';
 import { secretNamePrintingBag } from '../../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outcome.js';
@@ -44,6 +48,7 @@ import { ccUpdateRefusedRevertReason } from '../../../provisioning/cc-update-ref
 import {
   blockedOutcomes,
   noteUnappliedRefusal,
+  promotedKeysOf,
   refuseUnappliedMarkChanges,
   unappliedMarkRefusal,
   withRevertMarks,
@@ -344,7 +349,7 @@ export async function runRevert(
     unsetRefused: unsetKeyRefused,
   });
   for (const [o, r] of unappliedRefusals)
-    out.write(`${unappliedMarkRefusal(r.stack, o, r.keys, blocked)}\n`);
+    out.write(`${unappliedMarkRefusal(r.stack, o, r.keys, blocked, options.dryRun === true)}\n`);
 
   if (options.dryRun) {
     logger.info('--dry-run: AWS will NOT be modified. Re-run without --dry-run to apply.');
@@ -421,7 +426,14 @@ export async function runRevert(
         deleted: () => [],
       })
     );
-    if (driftedOutcomes.length === 0) {
+    // A refused key whose read did not show the deploy's value is marked for the next deploy.
+    const promotedByLogicalId = new Map<string, readonly string[]>();
+    for (const o of report.outcomes) {
+      if (o.kind !== 'drifted') continue;
+      const keys = promotedKeysOf(o);
+      if (keys.length > 0) promotedByLogicalId.set(o.logicalId, keys);
+    }
+    if (driftedOutcomes.length === 0 && promotedByLogicalId.size === 0) {
       continue;
     }
     const scope = regionScope(report.region);
@@ -512,7 +524,8 @@ export async function runRevert(
         if (
           narrowedByLogicalId.size > 0 ||
           reRecordedByLogicalId.size > 0 ||
-          settledByRevert.size > 0
+          settledByRevert.size > 0 ||
+          promotedByLogicalId.size > 0
         ) {
           const resources: Record<string, ResourceState> = { ...report.state.resources };
           let settledCount = 0;
@@ -529,6 +542,15 @@ export async function runRevert(
               [...items].some((item) => itemsBefore.get(path)?.has(item) !== true)
             );
             if (newItem || [...left].some((name) => !before.has(name))) leftCount++;
+          }
+          let promotedCount = 0;
+          for (const [logicalId, keys] of promotedByLogicalId) {
+            const existing = resources[logicalId];
+            if (!existing) continue;
+            const marked = withUnsettledProperties(existing, keys);
+            if (marked === existing) continue;
+            resources[logicalId] = marked;
+            promotedCount++;
           }
           let recordedCount = 0;
           const liveByLogicalId = new Map<string, Record<string, unknown>>();
@@ -596,7 +618,11 @@ export async function runRevert(
             };
           }
 
-          if (recordedCount === 0 && reRecordedCount === 0 && settledCount + leftCount === 0) {
+          if (
+            recordedCount === 0 &&
+            reRecordedCount === 0 &&
+            settledCount + leftCount + promotedCount === 0
+          ) {
             return;
           }
           const recordedParts: string[] = [];
@@ -617,6 +643,11 @@ export async function runRevert(
           }
           const leftWhat = 'which properties the revert left for the next deploy to send again';
           if (leftCount > 0) recordedParts.push(`${leftWhat} on ${leftCount} resource(s)`);
+          if (promotedCount > 0) {
+            recordedParts.push(
+              `which refused properties the next deploy sends again on ${promotedCount} resource(s)`
+            );
+          }
           const recordedWhat = recordedParts.join(' and ');
 
           // Every writer that rebuilds state outside a deploy drops `skippedOutputs`.
@@ -661,6 +692,9 @@ export async function runRevert(
                 ? ["that a failed deploy's unsettled properties are settled"]
                 : []),
               ...(leftCount > 0 ? [leftWhat] : []),
+              ...(promotedCount > 0
+                ? ['which refused properties the next deploy sends again']
+                : []),
             ].join(' and ');
             logger.warn(
               `Reverted ${report.stackName} (${report.region}), but could not record ${unrecorded}: ` +

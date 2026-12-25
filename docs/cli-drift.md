@@ -130,12 +130,17 @@ deploy, use `--accept`, not `--revert`.
 `--revert` refuses a property while AWS holds the value your app declares for it,
 since a revert would undo the deploy: it names the property, exits 2, and still
 tries the other drifted properties. That includes a value you took with `--accept`
-that AWS has since changed back to your app's value. It refuses a property your app no longer
-declares only on a resource deployed through Cloud Control, when the deploy's read
-still showed the property and AWS no longer holds it. A property whose value is
-masked, that AWS holds in another spelling (a KMS alias read back as its key
-ARN), or that is a load balancer, listener or target group attribute list, is not
-refused this way.
+that AWS has since changed back to your app's value. It also refuses a property your
+app no longer declares when the deploy's read still showed it and AWS no longer holds it.
+Values are compared the way drift compares them, including the spellings a resource
+type folds itself; a load balancer, listener or target group attribute list is compared
+per attribute. A masked value is never compared; the other members of its property still are.
+
+When the read right after a deploy did not show what the deploy sent (AWS spells the
+value another way, or had not applied it yet), or still showed a property the deploy
+removed, `--revert` refuses that property once drift reports it, and marks it so the
+next `cdkd deploy` sends your app's value again. `--accept` keeps AWS's value instead.
+`--revert --dry-run` names the refusal and marks nothing.
 
 A deploy or a rollback that changes a list of managed policies, inline policies,
 groups or security group rules sends only its own changes, so a member added
@@ -428,6 +433,13 @@ An RDS, DocumentDB or Neptune global cluster can start empty and gain a
 primary when a DB cluster joins it. Drift compares `SourceDBClusterIdentifier`
 only if the template sets it on the global cluster. Otherwise, a change of
 primary is not reported and `--revert` leaves the membership alone.
+
+An `AWS::CodeDeploy::DeploymentGroup`'s `Deployment` is compared only if the
+template sets it. AWS reports the group's last deployment there, so every
+CodeDeploy deployment, including the one `--update-policy` starts for a Lambda
+alias, would otherwise read as drift. CloudFormation's drift detection does not
+report it either. An IoT Wireless device's or gateway's `LastUplinkReceivedAt`,
+which AWS sets when the device sends data, is skipped the same way.
 
 An ECR repository's `RepositoryPolicyText` is compared only when your template
 sets it on the `AWS::ECR::Repository`. Lambda can write a repository policy

@@ -16,7 +16,7 @@ export function elbv2AttributeKeys(resourceType: string): readonly string[] {
   return path ? [path.slice(1)] : [];
 }
 
-function attributes(list: unknown): Map<string, string> | undefined {
+export function elbv2AttributeValues(list: unknown): Map<string, string> | undefined {
   if (!Array.isArray(list)) return undefined;
   const values = new Map<string, string>();
   for (const entry of list) {
@@ -53,10 +53,10 @@ export async function withChangedElbv2Attributes(
   if (index < 0) return patch;
   const op = patch[index]!;
   if (op.op !== 'add' && op.op !== 'replace') return patch;
-  const desired = attributes(op.value);
+  const desired = elbv2AttributeValues(op.value);
   if (!desired?.size) return patch;
   const current = await model.readRequired('compare the current ELBv2 attributes');
-  const live = attributes(current?.[path.slice(1)]);
+  const live = elbv2AttributeValues(current?.[path.slice(1)]);
   if (!live) return patch;
   const changed = Array.from(desired, ([Key, Value]) => ({ Key, Value })).filter(
     ({ Key, Value }) => live.get(Key) !== Value
@@ -73,8 +73,8 @@ export function alignDeclaredElbv2Attributes(
 ): Record<string, unknown> {
   const key = attributePaths.get(resourceType)?.slice(1);
   if (!key || !Object.hasOwn(baseline, key) || !Object.hasOwn(aws, key)) return aws;
-  const declared = attributes(baseline[key]);
-  const live = attributes(aws[key]);
+  const declared = elbv2AttributeValues(baseline[key]);
+  const live = elbv2AttributeValues(aws[key]);
   if (!declared || !live) return aws;
   for (const [name, value] of declared) {
     if (live.get(name) !== value) return aws;

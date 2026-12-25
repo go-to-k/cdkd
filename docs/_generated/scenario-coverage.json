@@ -1474,6 +1474,11 @@
       "scenarios": []
     },
     {
+      "name": "diff-cross-stack-ssm",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "diff-fail-on-destructive",
       "annotated": false,
       "scenarios": []
@@ -3253,6 +3258,11 @@
       "scenarios": []
     },
     {
+      "name": "nested-retained-child",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nested-stack",
       "annotated": false,
       "scenarios": []
@@ -3955,6 +3965,11 @@
     },
     {
       "name": "route53resolver-rule",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "s3-acl-cc-move-diff",
       "annotated": false,
       "scenarios": []
     },
@@ -5587,6 +5602,7 @@
     "destroy-network-gaps",
     "detective-graph-tags",
     "diagnose-failed-deploy",
+    "diff-cross-stack-ssm",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
     "diff-prefix-migration",
@@ -5794,6 +5810,7 @@
     "nested-cleanup-at-root",
     "nested-old-copy-retry",
     "nested-required-preflight",
+    "nested-retained-child",
     "nested-stack",
     "nested-stack-deep",
     "nested-stack-replace-guard",
@@ -5896,6 +5913,7 @@
     "rollback-stacked-renames",
     "rollback-type-change-same-id",
     "route53resolver-rule",
+    "s3-acl-cc-move-diff",
     "s3-analytics-inventory",
     "s3-bucket-policy-existing",
     "s3-event-notification",

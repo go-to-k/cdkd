@@ -274,6 +274,8 @@ gates:
       - "src/cli/commands/destroy-runner/ledger-only-creates.ts"
       - "src/cli/commands/destroy-runner/superseded-schedule.ts"
       - "src/cli/commands/destroy-runner/unsettled-marker.ts"
+      - "src/deployment/retained-nested-child.ts"
+      - "src/provisioning/providers/nested-stack/kept-child-create.ts"
       - "src/cli/commands/stack-lock-guard.ts"
       - "src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts"
       - "src/deployment/deploy-engine/execute/cleanup-removals.ts"
@@ -320,6 +322,10 @@ gates:
       - "src/cli/commands/drift/revert-deploy-sent.ts"
       - "src/cli/commands/drift/report-json.ts"
       - "src/state/unsettled-properties.ts"
+      - "src/state/sent-unshown-keys.ts"
+      - "src/cli/commands/drift/revert.ts"
+      - "src/cli/commands/drift/accept.ts"
+      - "src/cli/commands/drift/accept-notes.ts"
       - "src/deployment/observed-capture-missed.ts"
       - "src/provisioning/providers/s3-bucket/read-state.ts"
       - "src/deployment/deploy-engine/record-shape.ts"
@@ -516,6 +522,8 @@ gates:
       - "src/state/stack-record-removal.ts"
       - "src/state/export-index-store.ts"
       - "src/deployment/intrinsic-resolver/cross-stack/import-value.ts"
+      # import-destroy-race/CdkdImportDestroyRace.tla (#9203); its other cited files are listed above.
+      - "src/deployment/deploy-engine/import-producer-recheck.ts"
       # events-index/CdkdEventsIndex.tla (#9293).
       - "src/state/deployment-events-store.ts"
       # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).

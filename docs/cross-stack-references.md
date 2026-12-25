@@ -199,12 +199,44 @@ destructive` and `--fail-on broadening` see a consumer resource the new value
 replaces, or an IAM statement it widens. With `-e`, the
 diff of the consumer reads the producer's current state.
 
+When the consumer depends on the producer, an import of an export the
+producer's deploy removes, or an `Fn::GetStackOutput` of an output it removes,
+is shown unresolved, and the diff warns that the deploy fails on it. An export
+another stack also publishes still resolves.
+
+An export a nested stack publishes is previewed for a stack that depends on the
+nested stack's parent, with `--recursive` or `--fail-on destructive` /
+`broadening`, which walk nested stacks. So are the SSM parameters below.
+
 A stack whose state cannot be read might import the export, so cdkd refuses
 in that case too and names the stack.
 
 A deploy reads the other stacks' state to find consumers only when it changes
 or removes one of the stack's exports, so the everyday deploy does not pay for
 the check.
+
+### Values handed over through SSM
+
+A value one stack writes to an `AWS::SSM::Parameter` and another reads by name,
+with `ssm.StringParameter.valueForStringParameter` or a
+`{{resolve:ssm:...}}` reference, is previewed the same way, if the reader
+depends on the writer:
+
+```typescript
+readerStack.addDependency(writerStack);
+```
+
+| What the writer's deploy does to the parameter | The reader in the diff |
+| --- | --- |
+| Writes a value the diff can compute | Reads the new value |
+| Writes a value only the deploy knows, or a secret one | `(known after deploy)` |
+| Runs a custom resource that may write it (`AwsCustomResource` with `putParameter`) | `(known after deploy)` |
+| Deletes or renames it | A warning that the deploy fails to read it. For a template parameter, exit code `3`, unless another resource of the run may still write it |
+
+Without that dependency the deploy may run both stacks at the same time, and
+nothing decides which value the reader gets, so the diff reads the value AWS
+holds. The same goes for a parameter of another account. A reference that pins a
+version (`{{resolve:ssm:/name:3}}`) keeps naming that version.
 
 ## Reading from another account
 

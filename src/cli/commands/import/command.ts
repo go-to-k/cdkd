@@ -1,6 +1,6 @@
 import { CdkdError } from '../../../utils/error-handler/base-errors.js';
 import { refuseUnsettledKeyHoldsOf } from '../../../deployment/unsettled-key-holds.js';
-import { resolveStackTagsOverride } from '../../options/stack-tags.js';
+import { refuseInvalidStackTags, resolveStackTagsOverride } from '../../options/stack-tags.js';
 import { parseContextOptions } from '../../options.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -289,6 +289,8 @@ export async function importCommand(
           `Use plain ${proseQuoted(cdkdRemedy('cdkd import', '--dry-run'), '`')} to preview the import in isolation.`
       );
     }
+    // A migration records the CloudFormation stack's deployed tags instead.
+    if (!migrationCfnStackName) refuseInvalidStackTags([stackInfo], stackTagsOverride);
     const template = stackInfo.template;
     const templateParser = new TemplateParser();
     const resources = collectImportableResources(template);

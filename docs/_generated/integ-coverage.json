@@ -1337,6 +1337,7 @@
         "custom-resource-resolved-secret",
         "depends-on-flip",
         "destroy-nested-cross-region",
+        "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
         "export-nested-stack",
         "generated-name-lifecycle",
@@ -1346,6 +1347,7 @@
         "list-parameters",
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
+        "nested-retained-child",
         "nested-stack",
         "nested-stack-3level",
         "nested-stack-deep",
@@ -1378,6 +1380,9 @@
         "destroy-nested-cross-region": [
           "literal"
         ],
+        "diff-cross-stack-ssm": [
+          "literal"
+        ],
         "diff-fail-on-destructive": [
           "literal"
         ],
@@ -1403,6 +1408,9 @@
           "literal"
         ],
         "local-invoke-nested-stack-from-state": [
+          "literal"
+        ],
+        "nested-retained-child": [
           "literal"
         ],
         "nested-stack": [
@@ -4724,6 +4732,7 @@
         "codebuild-project",
         "deletion-ordering-complex",
         "destroy-interrupt",
+        "diff-cross-stack-ssm",
         "docdb-neptune",
         "drift-cross-stack-writers",
         "drift-no-snapshot-spellings",
@@ -4861,6 +4870,10 @@
         ],
         "destroy-interrupt": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
         ],
         "docdb-neptune": [
           "l2"
@@ -6485,6 +6498,7 @@
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
+        "diff-cross-stack-ssm",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -6762,6 +6776,10 @@
         ],
         "diagnose-failed-deploy": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -13209,6 +13227,7 @@
         "rollback-leftover-settings",
         "rollback-observed-baseline-refresh",
         "rollback-replay-effective-props",
+        "s3-acl-cc-move-diff",
         "s3-analytics-inventory",
         "s3-autodelete-objects-disable",
         "s3-bucket-policy-existing",
@@ -13489,6 +13508,9 @@
         ],
         "rollback-replay-effective-props": [
           "l1"
+        ],
+        "s3-acl-cc-move-diff": [
+          "l2"
         ],
         "s3-analytics-inventory": [
           "l1"
@@ -13849,6 +13871,7 @@
         "cross-region-concurrent-stacks",
         "deep-getatt-chains",
         "deployment-events",
+        "diff-cross-stack-ssm",
         "drift-cc-unset-keys",
         "drift-no-snapshot-spellings",
         "drift-revert",
@@ -13996,6 +14019,10 @@
         ],
         "deployment-events": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
         ],
         "drift-cc-unset-keys": [
           "l1"
@@ -14313,6 +14340,7 @@
         "appsync",
         "appsync-schema-update-drift",
         "asg-update-policy",
+        "athena-workgroup-update",
         "basic",
         "batch-jobdefinition-ref",
         "bench-cdk-sample",
@@ -14350,6 +14378,7 @@
         "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "destroy-force-quit-inflight",
+        "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
@@ -14414,6 +14443,7 @@
         "nested-child-first-deploy-failure",
         "nested-cleanup-at-root",
         "nested-required-preflight",
+        "nested-retained-child",
         "nested-stack-rollback",
         "noecho-named-producer",
         "noecho-parameter-masking",
@@ -14504,6 +14534,10 @@
         ],
         "asg-update-policy": [
           "l1"
+        ],
+        "athena-workgroup-update": [
+          "l1",
+          "literal"
         ],
         "basic": [
           "l1"
@@ -14624,6 +14658,10 @@
         ],
         "destroy-force-quit-inflight": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
         ],
         "diff-fail-on-destructive": [
           "l1",
@@ -14837,6 +14875,9 @@
           "l2"
         ],
         "nested-required-preflight": [
+          "l1"
+        ],
+        "nested-retained-child": [
           "l1"
         ],
         "nested-stack-rollback": [
@@ -15263,6 +15304,7 @@
         "destroy-interrupt",
         "destroy-manifest-deps",
         "destroy-targeted-region",
+        "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
         "docdb-neptune",
         "drift-cc-read-only-props",
@@ -15525,6 +15567,11 @@
         ],
         "destroy-targeted-region": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "l2",
+          "literal"
         ],
         "diff-fail-on-destructive": [
           "l1",

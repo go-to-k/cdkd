@@ -21,6 +21,10 @@ import { nestedStackChildFailureMessage } from '../../nested-stack-messages.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { displaySafe } from '../../../utils/display-safe.js';
 import { runAccountOf } from './shared.js';
+import {
+  refuseDetachingSource,
+  refuseInertDetachedCopy,
+} from '../../../deployment/retained-nested-child.js';
 
 export async function deleteImpl(
   this: NestedStackProvider,
@@ -44,6 +48,8 @@ export async function deleteImpl(
     return;
   }
 
+  refuseDetachingSource(childStackName, childStateData.state);
+  await refuseInertDetachedCopy(ctx.stateBackend, childStackName, childStateData.state);
   refuseMalformedResourcesForDestroy(
     childStateData.state,
     childStackName,

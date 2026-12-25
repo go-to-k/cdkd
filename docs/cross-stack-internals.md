@@ -1027,17 +1027,38 @@ in [`src/state/active-import-consumers.ts`](https://github.com/go-to-k/cdkd/blob
    nothing of it is left: no lock, no unsettled journal or create-token ledger
    entry, no nested stack holding anything. What it cannot prove or read counts.
 6. Any remaining match throws `StackHasActiveImportsError` with the full
-   consumer list.
+   consumer list. A record the scan cannot read (an S3 read that fails after
+   retries, a malformed body, a schema newer than this cdkd) throws it too,
+   naming each such stack and region: it may hold an importer. Every destroy
+   scan goes through `refuseDestroyOfImportedProducer`.
 
 The scan is not delegated to the exports index. The index does not store the
 consumer-side reverse mapping (a `ListImports` equivalent), and trusting a
 stale index here could let a destructive destroy through. Destroy is not the
-performance-critical path, so the O(N) scan is accepted. A record the scan
-cannot read is skipped at destroy.
+performance-critical path, so the O(N) scan is accepted.
 
 CloudFormation offers no force flag for this refusal and cdkd matches that.
 A producer that must be destroyable independently uses `Fn::GetStackOutput`
 at template-authoring time.
+
+The scan sees only imports a consumer record already lists, so the consumer
+side closes the race with a deploy that records the import later
+([`src/deployment/deploy-engine/import-producer-recheck.ts`](https://github.com/go-to-k/cdkd/blob/main/src/deployment/deploy-engine/import-producer-recheck.ts)).
+After the save that persists a new import of a cdkd producer, the deploy
+reads that producer's `lock.json` (and the top-level stack's for a nested
+producer) and, only after that read returns, its `state.json`. An unexpired
+lock with `operation: 'destroy'`, a record that is gone, a record that no
+longer exports the name, or a read that fails stops the deploy with
+`ImportedProducerRetiredError`. Because the destroy deletes the record before
+it releases the lock, one of the two reads sees it; read at the same time,
+both could miss it. During provisioning the refusal halts the DAG and the
+deploy is rolled back as any failed deploy; an import that only an Output or
+a no-change deploy records is checked after the final save, which then stays.
+Every cdkd import the deploy records is checked once, even one the record
+already lists: a refused deploy leaves it listed. An import a CloudFormation
+export answered is not checked, as no cdkd lock stands behind it, and neither
+is one `cdkd import` records, which sends nothing to AWS. A deploy that
+records no cdkd import makes no extra call.
 
 ## Strong-reference check at deploy
 
@@ -1068,8 +1089,9 @@ in the plan checks, after the diff and before any provider call, in two halves:
    the export stays `changed` and is refused before anything is touched.
 2. Only when that list is non-empty does it call `scanActiveConsumers`, the
    same O(N) scan destroy uses. A consumer in `DeployEngineOptions.inRunStacks`
-   (every stack this `cdkd deploy` deploys) is exempt. Unlike destroy, a
-   record the scan cannot read refuses the deploy: it may hold an importer.
+   (every stack this `cdkd deploy` deploys) is exempt. As at destroy, a
+   record the scan cannot read refuses the deploy, unless its stack is in the
+   run.
 
 A deferred export is judged by `refuseDeferredExportChanges`
 (`deploy-flow/plan-checks.ts`), which `execute.ts` calls after the create /

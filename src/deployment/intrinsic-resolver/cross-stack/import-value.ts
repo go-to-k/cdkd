@@ -6,7 +6,11 @@ import { markNonRetryable } from '../../retryable-errors.js';
 import { IntrinsicResolutionRefusalError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { ExportIndexEntry, ExportIndexStore } from '../../../state/export-index-store.js';
-import { importableOutputKeys, type StackState } from '../../../types/state.js';
+import {
+  importableOutputKeys,
+  type StackState,
+  type StateImportEntry,
+} from '../../../types/state.js';
 import { sameRegion } from '../../../utils/aws-partition.js';
 import { type ResolverContext, carriesDynamicReference, quotedRender } from '../support.js';
 import { crossStackSourceKey } from '../../secret-redaction.js';
@@ -77,9 +81,12 @@ export async function resolveImportValue(
     markCrossStackReadTainted();
   }
   const previewed = context.crossStackPreview?.exportValue(resolver.resolverRegion, exportName);
-  if (previewed && previewed.producerStack !== context.stackName) {
-    const producer = displayMasked(resolver, previewed.producerStack, context);
-    if (previewed.kind === 'unknown') {
+  const fromOther =
+    previewed && previewed.producerStack !== context.stackName ? previewed : undefined;
+  const removedFrom = fromOther?.kind === 'removed' ? fromOther.producerStack : undefined;
+  if (fromOther && fromOther.kind !== 'removed') {
+    const producer = displayMasked(resolver, fromOther.producerStack, context);
+    if (fromOther.kind === 'unknown') {
       throw markNonRetryable(
         new IntrinsicResolutionRefusalError(
           `Fn::ImportValue ${quotedRender(loggedExportName, "'")}: stack ${producer}, diffed in this run, publishes a new value only when it deploys`
@@ -89,7 +96,7 @@ export async function resolveImportValue(
     resolver.logger.info(
       safeMsg`Resolved Fn::ImportValue: ${loggedExportName} (from this diff of ${producer}, which changes it)`
     );
-    return previewed.value;
+    return fromOther.value;
   }
 
   if (context.exportIndex) {
@@ -160,6 +167,7 @@ export async function resolveImportValue(
   ];
   for (const ref of scanOrder) {
     const { stackName: refStack, region: refRegion } = ref;
+    if (refStack === removedFrom) continue;
     if (context.stackName && refStack === context.stackName) {
       resolver.logger.debug(
         `Skipping current stack: ${displayMasked(resolver, refStack, context)}`
@@ -262,7 +270,8 @@ export async function resolveImportValue(
           context,
           exportName,
           recordName ?? exportingStack,
-          resolver.resolverRegion
+          resolver.resolverRegion,
+          'cloudformation'
         );
       }
       // not-in-class(cfnExport.exportingStackId ? `; exporting stack:
@@ -278,6 +287,13 @@ export async function resolveImportValue(
     }
   }
 
+  if (removedFrom !== undefined) {
+    const producer = displayMasked(resolver, removedFrom, context);
+    const reason = `Fn::ImportValue ${quotedRender(loggedExportName, "'")}: stack ${producer}, which this run deploys first, stops exporting it, so \`cdkd deploy\` fails on this import. Remove the import, or keep the export.`;
+    resolver.onRemovedRead?.(reason);
+    throw markNonRetryable(new IntrinsicResolutionRefusalError(reason));
+  }
+
   // Deliberately not markNonRetryable: the miss can follow a swallowed throttle or 5xx.
   throw new Error(
     `Fn::ImportValue: export ${quotedRender(loggedExportName, "'")} not found in any stack. ` +
@@ -287,24 +303,38 @@ export async function resolveImportValue(
   );
 }
 
+const cloudFormationImports = new WeakSet<StateImportEntry>();
+
+/** True for an import a CloudFormation export answered: no cdkd record or lock stands behind it. */
+export function isCloudFormationImport(entry: StateImportEntry): boolean {
+  return cloudFormationImports.has(entry);
+}
+
 export function recordImport(
   _resolver: IntrinsicFunctionResolver,
   context: ResolverContext,
   exportName: string,
   producerStack: string,
-  producerRegion: string
+  producerRegion: string,
+  source: 'cdkd' | 'cloudformation' = 'cdkd'
 ): void {
   if (!context.recordedImports) return;
-  const dup = context.recordedImports.some(
+  const dup = context.recordedImports.find(
     (e) =>
       e.exportName === exportName &&
       e.sourceStack === producerStack &&
       sameRegion(e.sourceRegion, producerRegion)
   );
-  if (dup) return;
-  context.recordedImports.push({
+  // A cdkd answer for the same import outranks a CloudFormation one: the producer is then checked.
+  if (dup !== undefined) {
+    if (source === 'cdkd') cloudFormationImports.delete(dup);
+    return;
+  }
+  const entry: StateImportEntry = {
     exportName,
     sourceStack: producerStack,
     sourceRegion: producerRegion,
-  });
+  };
+  if (source === 'cloudformation') cloudFormationImports.add(entry);
+  context.recordedImports.push(entry);
 }
