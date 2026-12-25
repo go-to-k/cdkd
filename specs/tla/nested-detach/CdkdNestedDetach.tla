@@ -50,8 +50,10 @@
                    (kept-child-create.ts#withKeptChildGuard refuses one that
                    holds resources no failed create of the row made); a fresh
                    child may re-create resources under the old names.
-     Rollback      the re-added row's CREATE rolls back: the nested stack
-                   delete destroys every resource its child record names.
+     Rollback      the re-added row's CREATE rolls back under Delete or
+                   RetainExceptOnCreate: the nested stack delete destroys every
+                   resource its child record names (under Retain the rollback
+                   keeps it, which is the move again).
      DestroyCopy   `cdkd state destroy` of the copy
                    (retained-nested-child.ts#refuseInertDetachedCopy refuses
                    any copy not marked complete).

@@ -8,7 +8,13 @@ class KeptNestedStack extends cdk.NestedStack {
     super(scope, id, props);
     const row = this.nestedStackResource as cdk.CfnResource;
     row.overrideLogicalId('Kept');
-    row.applyRemovalPolicy(cdk.RemovalPolicy.RETAIN);
+    // ROW_POLICY=retain-except-on-create keeps the row on update or delete, never on a rolled-back
+    // create (DeletionPolicy RetainExceptOnCreate).
+    row.applyRemovalPolicy(
+      process.env.ROW_POLICY === 'retain-except-on-create'
+        ? cdk.RemovalPolicy.RETAIN_ON_UPDATE_OR_DELETE
+        : cdk.RemovalPolicy.RETAIN
+    );
 
     // A name per phase: a re-added row's child creates its own queue, never one the kept child
     // already holds.

@@ -48,6 +48,7 @@ fi
 RUN_ID="$(node -p "require('node:crypto').randomBytes(6).toString('hex')")"
 KEPT_QUEUE_NAME="${STACK}-k-${RUN_ID}"
 READD_QUEUE_NAME="${STACK}-r-${RUN_ID}"
+FAILED_QUEUE_NAME="${STACK}-f-${RUN_ID}"
 PARENT_STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CHILD_STATE_KEY="cdkd/${CHILD_STACK}/${REGION}/state.json"
 LOG_DIR="$(mktemp -d)"
@@ -95,7 +96,7 @@ cleanup() {
     echo "[verify] cleanup: cdkd state destroy ${name}"
     ${CLI} state destroy "${name}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes || true
   done
-  for q in "${KEPT_QUEUE_NAME}" "${READD_QUEUE_NAME}"; do
+  for q in "${KEPT_QUEUE_NAME}" "${READD_QUEUE_NAME}" "${FAILED_QUEUE_NAME}"; do
     url="$(queue_url "${q}" 2>/dev/null)"
     [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${REGION}" >/dev/null 2>&1
   done
@@ -202,9 +203,9 @@ aws s3 rm "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" >/dev/null
 if state_present "${CHILD_STATE_KEY}"; then echo "[verify] FAIL: the planted record survived its removal"; exit 1; fi
 echo "[verify] step 3b ok: refused twice, nothing created"
 
-echo "[verify] step 4: re-add the row and fail the deploy after its child is created"
+echo "[verify] step 4: re-add the row (RetainExceptOnCreate) and fail the deploy after its child is created"
 set +e
-CHILD_QUEUE_NAME="${READD_QUEUE_NAME}" INJECT_FAIL=true ${CLI} deploy "${STACK}" \
+ROW_POLICY=retain-except-on-create CHILD_QUEUE_NAME="${READD_QUEUE_NAME}" INJECT_FAIL=true ${CLI} deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/deploy2.log" 2>&1
 RC2=$?
 set -e
@@ -233,6 +234,43 @@ if [ "$(read_state "cdkd/${KEPT_STACK}/${REGION}/state.json" | jq -r '.resources
   exit 1
 fi
 echo "[verify] step 4 ok: the rollback deleted only the new child"
+
+echo "[verify] step 4b: re-add the row with Retain and fail again: the rolled-back create is kept as a second stack"
+set +e
+CHILD_QUEUE_NAME="${FAILED_QUEUE_NAME}" INJECT_FAIL=true ${CLI} deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/deploy2b.log" 2>&1
+RC2B=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/deploy2b.log"
+if [ "${RC2B}" -eq 0 ]; then echo "[verify] FAIL: premise: the second INJECT_FAIL deploy succeeded"; exit 1; fi
+if ! grep -qF "Kept nested stack" "${LOG_DIR}/deploy2b.log"; then
+  echo "[verify] FAIL: the rollback of a Retain row's create printed no 'Kept nested stack' line"
+  exit 1
+fi
+if state_present "${CHILD_STATE_KEY}"; then
+  echo "[verify] FAIL: the rollback left the rolled-back child's record at ${CHILD_STATE_KEY}"
+  exit 1
+fi
+FAILED_STACK="$(kept_stacks | grep -vxF "${KEPT_STACK}" || true)"
+if [ "$(printf '%s\n' "${FAILED_STACK}" | grep -c .)" -ne 1 ]; then
+  echo "[verify] FAIL: expected one more kept-stack record beside ${KEPT_STACK}, got: '${FAILED_STACK}'"
+  exit 1
+fi
+FAILED_URL="$(queue_url "${FAILED_QUEUE_NAME}")"
+if [ "$(read_state "cdkd/${FAILED_STACK}/${REGION}/state.json" | jq -r '.resources.KeptQueue.physicalId // empty')" != "${FAILED_URL}" ]; then
+  echo "[verify] FAIL: the second kept stack does not hold the rolled-back child's live queue"
+  exit 1
+fi
+if [ "$(queue_url "${KEPT_QUEUE_NAME}")" != "${KEPT_URL}" ] \
+  || [ "$(read_state "cdkd/${KEPT_STACK}/${REGION}/state.json" | jq -r '.resources.KeptQueue.physicalId // empty')" != "${KEPT_URL}" ]; then
+  echo "[verify] FAIL: the second rollback touched the first kept stack"
+  exit 1
+fi
+${CLI} state destroy "${FAILED_STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes \
+  > "${LOG_DIR}/destroy-failed-kept.log" 2>&1 || { sed 's/^/  /' "${LOG_DIR}/destroy-failed-kept.log"; echo "[verify] FAIL: state destroy ${FAILED_STACK}"; exit 1; }
+assert_gone "the second kept stack's destroy left its queue ${FAILED_QUEUE_NAME}" \
+  aws sqs get-queue-url --queue-name "${FAILED_QUEUE_NAME}" --region "${REGION}"
+echo "[verify] step 4b ok: kept as ${FAILED_STACK}, then destroyed"
 
 echo "[verify] step 5: re-add the row for good: a new, empty child"
 CHILD_QUEUE_NAME="${READD_QUEUE_NAME}" ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
