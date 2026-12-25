@@ -437,6 +437,7 @@ gates:
       - "src/deployment/optional-resource-deadline.ts"
       - "src/deployment/own-delete-deadline.ts"
       - "src/deployment/deploy-engine/superseded-retry.ts"
+      - "src/deployment/guard-read-retry.ts"
       - "src/provisioning/cloud-control/datasync-secret-move.ts"
       - "src/provisioning/cloud-control/handler-settle.ts"
       - "src/provisioning/cloud-control/delete-false-not-found.ts"
