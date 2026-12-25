@@ -74,6 +74,7 @@ export const VOCABULARY: Record<'journal' | 'segments' | 'traits' | 'dag', Recor
     RbPop: 'effect: the rollback-journal.json write that pops the segment',
     Crash: 'kill -9 right after the step of the last effect before it',
     DsStart: 'starts `runDestroyForStack`: its snapshot of the record writes nothing',
+    DsMark: 'effect: the destroyUnsettled state.json PUT before the first delete (#9194)',
     DsDel: 'effect: the fake AWS delete of a recorded or journaled resource',
     DsSave: 'effect: the incremental state.json PUT dropping the deleted rows',
     DsToken: 'effect: the fake AWS delete of a create only the ledger names',

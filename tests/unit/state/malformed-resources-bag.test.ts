@@ -289,6 +289,7 @@ const DESTROY_RUNNER_ORDER = [
   'protection-refusal-hint.ts',
   'state-and-receiver.ts',
   'ledger-only-creates.ts',
+  'unsettled-marker.ts',
 ] as const;
 function destroyRunnerModules(): string[] {
   return readdirSync(join(repoRoot, DESTROY_RUNNER_DIR), { recursive: true, encoding: 'utf8' })

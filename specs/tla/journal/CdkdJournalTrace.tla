@@ -45,14 +45,15 @@ VARIABLES aws, props, pidRes, st, jr, ledger,
           nextPid, deploysLeft, crashesLeft, rbLeft,
           rbSeg, rbOps, rbPend,
           lastSuccess, staleAct, popped, dupPop,
-          sup, atStart, rec, isInit, rbLetGo, dsNamed,
+          sup, atStart, rec, isInit, rbLetGo, dsNamed, mark, dsGone,
           tr,   \* which trace
           i     \* the next unconsumed event
 
 J == INSTANCE CdkdJournal
 jvars == <<aws, props, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved,
            nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend,
-           lastSuccess, staleAct, popped, dupPop, sup, atStart, rec, isInit, rbLetGo, dsNamed>>
+           lastSuccess, staleAct, popped, dupPop, sup, atStart, rec, isInit, rbLetGo, dsNamed,
+           mark, dsGone>>
 
 Log == Traces[tr]
 E == Log[i]
@@ -123,7 +124,8 @@ Act(e) ==
          \/ J!RbSave /\ StateIs(e)
          \/ J!RbPop /\ StateIs(e)
     \* An incremental save dropping deleted rows, or the record's delete.
-    [] e.k = "state" /\ e.cmd = "destroy" -> (J!DsSave \/ J!DsDeleteRecord) /\ StateIs(e)
+    \* The first is the destroyUnsettled save before any delete (#9194): the rows as loaded.
+    [] e.k = "state" /\ e.cmd = "destroy" -> (J!DsMark \/ J!DsSave \/ J!DsDeleteRecord) /\ StateIs(e)
     [] e.k = "journal" /\ e.cmd = "deploy" ->
          (J!FailJournal \/ J!Settle) /\ JournalIs(e)
     [] e.k = "journal" /\ e.cmd = "rollback" -> J!RbPop /\ JournalIs(e)
