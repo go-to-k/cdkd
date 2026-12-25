@@ -87,11 +87,13 @@ export async function replayRollback(
             const before = { ...records };
             const result = await replayRollbackUnbound(...args);
             const restored = restoredProducers(ops, before, records, result.putBack);
+            const replayed = { ...records };
             markUnrevertedReaders(ops, before, records, restored, result.leftAsHeld);
             for (const [id, record] of restored.size > 0 ? Object.entries(records) : []) {
               records[id] = withoutRestoredResends(record, restored);
             }
-            return result;
+            const marked = Object.keys(records).some((id) => records[id] !== replayed[id]);
+            return marked ? { ...result, marked: true } : result;
           }
         )
     )

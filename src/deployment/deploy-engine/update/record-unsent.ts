@@ -1,6 +1,7 @@
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { ResourceState } from '../../../types/state.js';
 import { secretResendOf, withoutSecretResends } from '../../secret-resends.js';
+import { secretMoveReadBy } from '../sent-verdicts.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { withSplitTextRecorded } from './settle-split-pieces.js';
 
@@ -49,4 +50,18 @@ export function noteProvenHeld(
       ...[...unmoved].filter((key) => secretResendOf(record, key) === undefined),
     ])
   );
+}
+
+/** The same for a reader of such resources that nothing changed. */
+export function noteUnmovedReads(
+  engine: Parameters<typeof secretMoveReadBy>[0],
+  record: ResourceState,
+  logicalId: string,
+  desired: Readonly<Record<string, unknown>>,
+  conditions: Record<string, boolean> | undefined
+): void {
+  const unmoved = Object.keys(desired).filter(
+    (key) => secretMoveReadBy(engine, desired[key], conditions) === 'same'
+  );
+  if (unmoved.length > 0) noteProvenHeld(engine, record, logicalId, new Set(unmoved), []);
 }

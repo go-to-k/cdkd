@@ -69,6 +69,7 @@ import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
 import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
+import { classifyPassedSsmTokens } from './passed-ssm-tokens.js';
 import {
   standInTokensOf,
   credentialAttributeNeedles,
@@ -86,7 +87,7 @@ import { previewOrphanSplice } from './orphan-splice.js';
 import { outputChangesAfterResolutionFailure } from './outputs-failure.js';
 import { trustedResourceNames } from './trust.js';
 import { takenFnIfArms } from '../../../deployment/recreate-target-readers.js';
-import { createSecretReaders } from './secret-readers.js';
+import { createSecretReaders, readsNewSecret } from './secret-readers.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { previewNoEchoMacChanges } from './noecho-macs.js';
@@ -382,7 +383,11 @@ export async function computeStackDiff(
         ...(attributeHealer && { attributeHealer }),
       };
       try {
-        return await intrinsicResolver.resolve(value, context);
+        const resolved = await intrinsicResolver.resolve(value, context);
+        await classifyPassedSsmTokens(resolved, secretTokens, (token) =>
+          intrinsicResolver.resolve(token, context)
+        );
+        return resolved;
       } catch (error) {
         const {
           movedInputs: _moved,
@@ -865,11 +870,17 @@ export async function computeStackDiff(
   // Before the sanitizing below, which can break a needle, and again after it.
   if (maskLine) shownBlocking = shownBlocking.map(maskLine);
   const mask: MaskerFn = printing.mask;
+  const readsSecured = readsNewSecret(changes, secretTokens);
   // Always: a record can hold a secret in the clear that this diff never looked up.
   const shownChanges = new Map(
     [...changes].map(([logicalId, change]) => [
       logicalId,
-      maskResourceChangeForDisplay(change, mask, secretTokens, secretReaders.holds),
+      maskResourceChangeForDisplay(
+        change,
+        mask,
+        secretTokens,
+        (value) => secretReaders.holds(value) || readsSecured(value)
+      ),
     ])
   );
   const nameCorpus = printingCorpusOf(printing.maskCorpus());

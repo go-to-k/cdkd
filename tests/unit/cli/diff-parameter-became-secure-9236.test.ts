@@ -43,7 +43,13 @@ const SHAPES: Record<string, [(read: string) => unknown, (text: string) => unkno
   'in a list': [(read) => ['a', read], (text) => ['a', text]],
   'in a map': [(read) => ({ Kept: 'a', Host: read }), (text) => ({ Kept: 'a', Host: text })],
 };
-const NESTING = ['the stack', 'a nested child', 'a parameter of a nested child'] as const;
+const NESTING = [
+  'the stack',
+  'a nested child',
+  'a parameter of a nested child',
+  'a parameter of the stack',
+  'a mapping of the stack',
+] as const;
 const TYPE = 'AWS::SSM::Parameter';
 const NESTED = 'AWS::CloudFormation::Stack';
 const URL = 'https://s3.amazonaws.com/b/child.json';
@@ -64,48 +70,12 @@ const record = (resourceType: string, properties: object): object => ({
 const state = (stackName: string, resources: object): StackState =>
   ({ stackName, region: 'us-east-1', version: 17, lastModified: 0, outputs: {}, resources }) as never;
 
-async function printed(shape: string, nesting: (typeof NESTING)[number], name: string) {
-  const [write, store] = SHAPES[shape]!;
-  const token = `{{resolve:ssm:${name}}}`;
-  const passed = nesting === 'a parameter of a nested child';
-  // The text of a `Sub` cannot name another intrinsic, so the child reads its parameter there.
-  const written = JSON.parse(
-    JSON.stringify(write(token)).replaceAll(
-      JSON.stringify(token),
-      JSON.stringify(passed ? { Ref: 'In' } : token)
-    )
-  ) as unknown;
-  const value =
-    passed && shape === 'inside Fn::Sub' ? { 'Fn::Sub': 'host=${In};' } : (written as object);
-  const leaf = { Resources: { R: { Type: TYPE, Properties: { Type: 'String', Value: value } } } };
-  const stored = { R: record(TYPE, { Type: 'String', Value: store(OLD) }) };
-  const nested = nesting !== 'the stack';
-  writeFileSync(
-    join(dir, 'child.json'),
-    JSON.stringify({ ...leaf, ...(passed && { Parameters: { In: { Type: 'String' } } }) })
-  );
-  const parameters = (text: string): object => (passed ? { Parameters: { In: text } } : {});
-  const states: Record<string, StackState> = nested
-    ? {
-        S: state('S', { Child: record(NESTED, { TemplateURL: URL, ...parameters(OLD) }) }),
-        'S~Child': state('S~Child', stored),
-      }
-    : { S: state('S', stored) };
+async function printedDiff(template: object, states: Record<string, StackState>) {
   const root = await buildDiffTree({
     stackName: 'S',
     displayName: 'S',
     region: 'us-east-1',
-    template: nested
-      ? {
-          Resources: {
-            Child: {
-              Type: NESTED,
-              Metadata: { 'aws:asset:path': 'child.json' },
-              Properties: { TemplateURL: URL, ...parameters(token) },
-            },
-          },
-        }
-      : leaf,
+    template,
     parameters: {},
     nestedTemplates: { Child: join(dir, 'child.json') },
     recursive: true,
@@ -118,10 +88,60 @@ async function printed(shape: string, nesting: (typeof NESTING)[number], name: s
   } as never);
   const lines: string[] = [];
   renderDiffTree(root, true, (line) => lines.push(line));
+  return { root, text: lines.join('\n'), json: JSON.stringify(diffTreeToJson(root)) };
+}
+
+async function printed(shape: string, nesting: (typeof NESTING)[number], name: string) {
+  const [write, store] = SHAPES[shape]!;
+  const token = `{{resolve:ssm:${name}}}`;
+  const passed = nesting === 'a parameter of a nested child';
+  const own = nesting === 'a parameter of the stack';
+  const mapped = nesting === 'a mapping of the stack';
+  const read = passed || own ? { Ref: 'In' } : { 'Fn::FindInMap': ['M', 'a', 'b'] };
+  const through = passed || own || mapped;
+  const written = JSON.parse(
+    JSON.stringify(write(token)).replaceAll(
+      JSON.stringify(token),
+      JSON.stringify(through ? read : token)
+    )
+  ) as unknown;
+  const value =
+    // The text of a `Sub` cannot name another intrinsic.
+    through && shape === 'inside Fn::Sub'
+      ? { 'Fn::Sub': ['host=${V};', { V: read }] }
+      : (written as object);
+  const leaf = {
+    ...(own && { Parameters: { In: { Type: 'String', Default: token } } }),
+    ...(mapped && { Mappings: { M: { a: { b: token } } } }),
+    Resources: { R: { Type: TYPE, Properties: { Type: 'String', Value: value } } } } as object;
+  const stored = { R: record(TYPE, { Type: 'String', Value: store(OLD) }) };
+  const nested = nesting === 'a nested child' || passed;
+  writeFileSync(
+    join(dir, 'child.json'),
+    JSON.stringify({ ...leaf, ...(passed && { Parameters: { In: { Type: 'String' } } }) })
+  );
+  const parameters = (text: string): object => (passed ? { Parameters: { In: text } } : {});
+  const states: Record<string, StackState> = nested
+    ? {
+        S: state('S', { Child: record(NESTED, { TemplateURL: URL, ...parameters(OLD) }) }),
+        'S~Child': state('S~Child', stored),
+      }
+    : { S: state('S', stored) };
+  const template = nested
+    ? {
+        Resources: {
+          Child: {
+            Type: NESTED,
+            Metadata: { 'aws:asset:path': 'child.json' },
+            Properties: { TemplateURL: URL, ...parameters(token) },
+          },
+        },
+      }
+    : leaf;
+  const { root, ...sides } = await printedDiff(template, states);
   const node = nested ? root.children[0]! : root;
   return {
-    text: lines.join('\n'),
-    json: JSON.stringify(diffTreeToJson(root)),
+    ...sides,
     changeType: node.changes.get('R')?.changeType,
   };
 }
@@ -142,5 +162,32 @@ describe('cdkd diff over a stored value whose parameter became a SecureString', 
     const { text, json } = await printed(shape, nesting, '/app/host');
     expect(text).toContain(OLD);
     expect(json).toContain(OLD);
+  });
+
+  it.each(
+    ['Fn::GetAtt', 'Fn::Sub'].flatMap((read) => ['/app/db', '/app/host'].map((name) => ({ read, name })))
+  )('decides a reader of the property the same way: $read of $name', async ({ read, name }) => {
+    const attribute =
+      read === 'Fn::Sub' ? { 'Fn::Sub': 'x-${Src.Value}' } : { 'Fn::GetAtt': ['Src', 'Value'] };
+    const text = (value: string): string => (read === 'Fn::Sub' ? `x-${value}` : value);
+    const { text: shown, json } = await printedDiff(
+      {
+        Resources: {
+          Src: { Type: TYPE, Properties: { Type: 'String', Value: `{{resolve:ssm:${name}}}` } },
+          R: { Type: TYPE, Properties: { Type: 'String', Value: attribute, Description: 'b' } },
+        },
+      },
+      {
+        S: state('S', {
+          Src: { ...record(TYPE, { Type: 'String', Value: OLD }), attributes: { Value: OLD } },
+          R: record(TYPE, { Type: 'String', Value: text(OLD), Description: 'a' }),
+        }),
+      }
+    );
+    expect(shown).toContain('Description');
+    for (const side of [shown, json]) {
+      if (name === '/app/db') expect(side).not.toContain(OLD);
+      else expect(side).toContain(OLD);
+    }
   });
 });

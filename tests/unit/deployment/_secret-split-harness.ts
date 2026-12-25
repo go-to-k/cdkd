@@ -10,6 +10,9 @@ import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-r
 import { clearRecoverableMaskedOutputs } from '../../../src/deployment/secret-redaction.js';
 import { resetCreateOnlyCredentialNeedles } from '../../../src/deployment/secret-redaction/create-only-credential-copies.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { runRollbackReplay, type RollbackReplayContext } from '../../../src/cli/commands/rollback/replay.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import { buildDiffTree } from '../../../src/cli/commands/diff-recursive/build-tree.js';
 import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js';
 import type { DiffTreeNode } from '../../../src/cli/commands/diff-recursive/types.js';
@@ -66,6 +69,8 @@ export interface Harness {
   echo?: (properties: Record<string, unknown>) => Record<string, unknown>;
   /** The `NoEcho` `Data` a custom resource returns for the properties sent. */
   noEchoData?: (properties: Record<string, unknown>) => Record<string, unknown>;
+  /** `cdkd rollback` in a later process. */
+  rollback(options?: object): Promise<void>;
   /** The rollback journal segments the last deploy wrote. */
   journal: unknown[];
   /** The rollback journal of each stack, as the bucket holds it. */
@@ -90,6 +95,11 @@ function startProcess(): void {
   clearRecordedSecretExpressions();
   clearRecoverableMaskedOutputs();
   resetCreateOnlyCredentialNeedles();
+}
+
+/** `rollback` registers the real classes, then the harness answers for them. */
+class UnusedProvider {
+  static isActive = (): boolean => false;
 }
 
 export function secretSplitHarness(): Harness {
@@ -340,6 +350,49 @@ export function secretSplitHarness(): Harness {
         );
       } finally {
         file?.remove();
+      }
+    },
+    rollback: async (options = {}) => {
+      startProcess();
+      h.sent.length = 0;
+      killed = false;
+      const nested = new NestedStackProvider();
+      const pick = (type: string): never =>
+        (type === 'AWS::CloudFormation::Stack' ? nested : leaf) as never;
+      const spies = [
+        vi.spyOn(ProviderRegistry.prototype, 'getProvider').mockImplementation(pick),
+        vi
+          .spyOn(ProviderRegistry.prototype, 'getProviderFor')
+          .mockImplementation(
+            ({ resourceType }) => ({ provider: pick(resourceType), provisionedBy: 'sdk' }) as never
+          ),
+      ];
+      const setup = {
+        bucket: 'state',
+        prefix: 'cdkd',
+        region: REGION,
+        stateBackend: backend,
+        lockManager: {
+          acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+          releaseLock: vi.fn().mockResolvedValue(undefined),
+        },
+        exportIndexStore,
+        awsClients: {},
+      };
+      try {
+        await runRollbackReplay({
+          providerClasses: new Proxy({}, { get: () => UnusedProvider }),
+          setup,
+          options,
+          logger: getLogger(),
+          stackName: PARENT,
+          region: REGION,
+          crossPrefixScan: Promise.resolve({ kind: 'clear' }),
+          finalSnapshotClients: {},
+          skipConfirmation: true,
+        } as unknown as RollbackReplayContext);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
       }
     },
     diff: async (template, child) => {

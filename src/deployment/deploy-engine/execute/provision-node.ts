@@ -2,7 +2,6 @@ import {
   maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
 } from '../../masked-property-fingerprints.js';
-import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import type { JournaledSecretMove } from '../../rollback-executor/secret-moves.js';
 import { noteOwedReaders } from '../owed-readers.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
@@ -518,17 +517,19 @@ function secretMovesField(
   const written = engine.secretsRun.writtenMoves.get(logicalId);
   if (change.changeType !== 'UPDATE' || written === undefined) return {};
   const verdict = engine.secretsRun.sentVerdicts.get(logicalId);
-  const before = maskedPropertyFingerprintsOf(previous ?? {});
+  const fingerprints = maskedPropertyFingerprintsOf(previous ?? {});
   const template = engine.secretsRun.perResourceTemplateProps.get(logicalId) ?? {};
   const secretMoves: Record<string, JournaledSecretMove> = {};
   for (const [key, move] of verdict?.sent === true ? verdict.keys : []) {
-    if (move === 'same' || !holdsMaskLeaf(previous?.properties?.[key])) continue;
+    // The record in memory may still show a text the journal masks: its write drops what it shows.
+    if (move === 'same') continue;
     secretMoves[key] = move === 'moved' ? 'producer' : 'unknown';
   }
   for (const key of written) {
     // The two records show it only where the property's own text differs.
     const shown =
-      !Object.hasOwn(template, key) || before.get(key) !== maskedPropertyFingerprint(template[key]);
+      !Object.hasOwn(template, key) ||
+      fingerprints.get(key) !== maskedPropertyFingerprint(template[key]);
     if (shown || secretMoves[key] !== 'producer') secretMoves[key] = 'written';
   }
   return { secretMoves };

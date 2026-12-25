@@ -78,7 +78,7 @@ import {
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts, withStaleHeldValues } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
-import { noteProvenHeld, recordUnsentUpdate } from './record-unsent.js';
+import { noteProvenHeld, noteUnmovedReads, recordUnsentUpdate } from './record-unsent.js';
 import { updatePolicyReplacementRefusal } from '../update-policy.js';
 import {
   generatedNameInScope,
@@ -222,6 +222,7 @@ export async function provisionUpdate(
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
     if (repairedRepeats) markRepairedRecord(currentResource);
     recordUnsent();
+    noteUnmovedReads(engine, currentResource, logicalId, desiredProps, conditions);
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);
       return;

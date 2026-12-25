@@ -374,6 +374,12 @@ export async function substituteMarkedNoEchoLeaves(input: {
   const attemptedAt = (coordinate: NoEchoCoordinate): unknown =>
     valueAtCoordinate(input.op.attemptedProperties, coordinate);
   const undecidable = moved.filter((coordinate) => {
+    // The property reads as before, and AWS may have refused it: what AWS holds goes back.
+    if (
+      input.op.attemptedProperties !== undefined &&
+      input.op.secretMoves?.[String(coordinate[0])] === 'producer'
+    )
+      return false;
     const attempted = attemptedAt(coordinate);
     return attempted === undefined || holdsMaskLeaf(attempted);
   });

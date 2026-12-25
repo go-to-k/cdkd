@@ -15,6 +15,7 @@ export const RESULT_FIELDS: Record<keyof FailedOpReplayResult | keyof PerformRol
   orphaned: 'resources left in AWS under DeletionPolicy Retain: every caller saves them on `StackState.orphans`',
   rolledBackCreates: "CREATEs taken back: the caller retires each logical id's name generation",
   putBack: 'updates whose restore sent every earlier value, a secret included: their readers owe nothing; in memory only',
+  marked: 'a reader left behind was marked after the last save: `cdkd rollback` saves once more',
   regeneratedSecrets: 'secrets whose revert regenerated their value: carried to the segments left in the journal',
   unrestoredSecrets: 'secrets whose regenerating revert failed: a deleted resolver reading one is not put back yet',
   revisionMoves: "revision types whose revert registered a new revision: the save moves the stack's recorded outputs",

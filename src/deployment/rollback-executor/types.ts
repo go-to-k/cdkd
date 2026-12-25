@@ -260,6 +260,8 @@ export interface RollbackReplayResult {
   putBack?: Set<string>;
   /** Per resource, the properties a revert left with what AWS held, the value the deploy sent. */
   leftAsHeld?: Map<string, ReadonlySet<string>>;
+  /** Set where a reader left behind was marked after the last save. */
+  marked?: true;
   /** Addresses of secrets whose regenerating restore failed. */
   unrestoredSecrets?: ReadonlySet<string>;
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;

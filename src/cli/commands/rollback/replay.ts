@@ -789,6 +789,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                         }),
                       })
                   );
+                  if (replayResult.marked === true) await saveState();
                   warnOfFailedReadersBehind(
                     failedForGuard.filter(
                       (op) => !deferredReaders.includes(op) && !lateRecreates.includes(op)

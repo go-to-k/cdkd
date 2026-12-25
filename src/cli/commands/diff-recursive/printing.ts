@@ -260,13 +260,14 @@ export function maskResourceChangeForDisplay(
       ? maskDiffValue(propertyChange.newValueTemplate, mask)
       : undefined;
     const oldValue = maskedOldSide(
-      withoutOldSecretText(
-        propertyChange.oldValue,
-        propertyChange.newValueTemplate ?? propertyChange.newValue,
-        secretTokens
+      // The template may name the reference only through a parameter or a mapping.
+      [propertyChange.newValueTemplate, propertyChange.newValue].reduce(
+        (old, side) => withoutOldSecretText(old, side, secretTokens),
+        propertyChange.oldValue
       ),
       newValue !== propertyChange.newValue ||
         readsSecret?.(propertyChange.newValue) === true ||
+        readsSecret?.(propertyChange.newValueTemplate) === true ||
         (hasTemplate && newValueTemplate !== propertyChange.newValueTemplate),
       mask
     );
