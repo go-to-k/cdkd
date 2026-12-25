@@ -35,6 +35,8 @@ vi.mock('@aws-sdk/client-s3', () => ({
   PutBucketPolicyCommand: vi.fn((input) => ({ ...input, _type: 'PutBucketPolicy' })),
   GetBucketLifecycleConfigurationCommand: vi.fn((input) => ({ ...input, _type: 'GetBucketLifecycleConfiguration' })),
   PutBucketLifecycleConfigurationCommand: vi.fn((input) => ({ ...input, _type: 'PutBucketLifecycleConfiguration' })),
+  GetBucketTaggingCommand: vi.fn((input) => ({ ...input, _type: 'GetBucketTagging' })),
+  PutBucketTaggingCommand: vi.fn((input) => ({ ...input, _type: 'PutBucketTagging' })),
 }));
 
 vi.mock('@aws-sdk/client-ecr', () => ({
@@ -42,6 +44,8 @@ vi.mock('@aws-sdk/client-ecr', () => ({
   DescribeRepositoriesCommand: vi.fn((input) => ({ ...input, _type: 'DescribeRepositories' })),
   CreateRepositoryCommand: vi.fn((input) => ({ ...input, _type: 'CreateRepository' })),
   PutImageTagMutabilityCommand: vi.fn((input) => ({ ...input, _type: 'PutImageTagMutability' })),
+  ListTagsForResourceCommand: vi.fn((input) => ({ ...input, _type: 'ListTagsForResource' })),
+  TagResourceCommand: vi.fn((input) => ({ ...input, _type: 'TagResource' })),
 }));
 
 vi.mock('../../../src/utils/logger.js', () => ({
@@ -509,6 +513,8 @@ describe('ensureAssetStorage', () => {
       'CreateBucket',
       'PutPublicAccessBlock',
       'PutBucketPolicy',
+      'GetBucketTagging',
+      'PutBucketTagging',
       'GetBucketLifecycleConfiguration',
       'PutBucketLifecycleConfiguration',
     ]);
@@ -519,6 +525,7 @@ describe('ensureAssetStorage', () => {
     );
     expect(ecrCallTypes()).toEqual(['DescribeRepositories', 'CreateRepository']);
     expect(mockEcrSend.mock.calls[1]![0].imageTagMutability).toBe('IMMUTABLE');
+    expect(mockEcrSend.mock.calls[1]![0].tags).toEqual([{ Key: 'cdkd:asset-storage', Value: 'true' }]);
 
     // Marker written LAST, after both resources, with a parseable body.
     expect(putRawObject).toHaveBeenCalledTimes(1);
@@ -527,6 +534,8 @@ describe('ensureAssetStorage', () => {
     const marker = parseBootstrapMarker(body, key);
     expect(marker.assetBucket).toBe('cdkd-assets-123456789012-us-east-1');
     expect(marker.assetSupportVersion).toBe(ASSET_SUPPORT_VERSION);
+    expect(marker.assetBucketTagged).toBe(true);
+    expect(marker.containerRepoTagged).toBe(true);
     const lastS3Order = Math.max(...mockS3Send.mock.invocationCallOrder);
     const lastEcrOrder = Math.max(...mockEcrSend.mock.invocationCallOrder);
     expect(putRawObject.mock.invocationCallOrder[0]!).toBeGreaterThan(lastS3Order);
@@ -652,14 +661,17 @@ describe('ensureAssetStorage', () => {
     // HeadBucket 200 + DescribeRepositories 200 (defaults).
     const { putRawObject, options } = makeOptions();
     await ensureAssetStorage(options);
-    // An existing bucket without --force: only the lifecycle read-merge-write
-    // (issue #6185) follows the ownership probe.
+    // An existing bucket without --force: only the ownership-tag merge and the lifecycle
+    // read-merge-write (issue #6185) follow the ownership probe.
     expect(s3CallTypes()).toEqual([
       'HeadBucket',
+      'GetBucketTagging',
+      'PutBucketTagging',
       'GetBucketLifecycleConfiguration',
       'PutBucketLifecycleConfiguration',
     ]);
-    expect(ecrCallTypes()).toEqual(['DescribeRepositories']);
+    // No ARN in the mocked describe: the tag write looks it up once more and gives up.
+    expect(ecrCallTypes()).toEqual(['DescribeRepositories', 'DescribeRepositories']);
     expect(putRawObject).toHaveBeenCalledTimes(1);
   });
 
@@ -670,10 +682,16 @@ describe('ensureAssetStorage', () => {
       'HeadBucket',
       'PutPublicAccessBlock',
       'PutBucketPolicy',
+      'GetBucketTagging',
+      'PutBucketTagging',
       'GetBucketLifecycleConfiguration',
       'PutBucketLifecycleConfiguration',
     ]);
-    expect(ecrCallTypes()).toEqual(['DescribeRepositories', 'PutImageTagMutability']);
+    expect(ecrCallTypes()).toEqual([
+      'DescribeRepositories',
+      'PutImageTagMutability',
+      'DescribeRepositories',
+    ]);
     // go-to-k/cdkd#8828: --force never writes over an existing bucket's default
     // encryption (a KMS key the user set stays), and says so.
     expect(mockLoggerInfo.mock.calls.map((c) => String(c[0]))).toContain(
@@ -787,6 +805,8 @@ describe('cross-region asset-bucket adoption (issue #2240)', () => {
         accountId: ACCOUNT,
         region,
         force: overrides.force ?? false,
+        // Ownership is not under test here; the region check runs before it.
+        adoptExisting: true,
         // The region-FREE custom name is what makes this reachable at all: the
         // default `cdkd-assets-<acct>-<region>` embeds the region, which is why
         // this class first read as structurally unreachable.
@@ -875,8 +895,12 @@ describe('cross-region asset-bucket adoption (issue #2240)', () => {
     expect(s3CallTypes()).toEqual([
       'HeadBucket',
       'CreateBucket',
+      // BucketAlreadyOwnedByYou: an existing bucket, so ownership is decided (adopted by flag).
+      'GetBucketTagging',
       'PutPublicAccessBlock',
       'PutBucketPolicy',
+      'GetBucketTagging',
+      'PutBucketTagging',
       'GetBucketLifecycleConfiguration',
       'PutBucketLifecycleConfiguration',
     ]);
@@ -1033,8 +1057,12 @@ describe('cross-region asset-bucket adoption (issue #2240)', () => {
     expect(s3CallTypes()).toEqual([
       'HeadBucket',
       'CreateBucket',
+      // BucketAlreadyOwnedByYou: an existing bucket, so ownership is decided (adopted by flag).
+      'GetBucketTagging',
       'PutPublicAccessBlock',
       'PutBucketPolicy',
+      'GetBucketTagging',
+      'PutBucketTagging',
       'GetBucketLifecycleConfiguration',
       'PutBucketLifecycleConfiguration',
     ]);
@@ -1328,12 +1356,18 @@ describe('ensureAssetStorage — custom names (issue #1011)', () => {
     // HeadBucket 200 + DescribeRepositories 200 (defaults) — nothing created.
     const result = await ensureAssetStorage(options);
     expect(result).toEqual({ assetBucket: CUSTOM_BUCKET, containerRepo: CUSTOM_REPO });
+    // The marker names them, so they are grandfathered: tagged without a read-to-decide.
     expect(mockS3Send.mock.calls.map((c) => c[0]._type)).toEqual([
       'HeadBucket',
+      'GetBucketTagging',
+      'PutBucketTagging',
       'GetBucketLifecycleConfiguration',
       'PutBucketLifecycleConfiguration',
     ]);
-    expect(mockEcrSend.mock.calls.map((c) => c[0]._type)).toEqual(['DescribeRepositories']);
+    expect(mockEcrSend.mock.calls.map((c) => c[0]._type)).toEqual([
+      'DescribeRepositories',
+      'DescribeRepositories',
+    ]);
     expect(putRawObject).toHaveBeenCalledTimes(1);
   });
 
@@ -1933,6 +1967,7 @@ describe('raw bootstrap-marker key reachability (issue #2021)', () => {
     const { putRawObject, options } = optionsFor(REGION_UPPER, {
       assetBucketName: 'my-assets-bucket',
       containerRepoName: 'my-container-assets',
+      adoptExisting: true,
     });
 
     await ensureAssetStorage(options);
@@ -2249,6 +2284,7 @@ describe('marker-derived values are never inside cdkd quotes (go-to-k/cdkd#3950)
         accountId: ACCOUNT,
         region: REGION,
         force: false,
+        adoptExisting: true,
         assetBucketName: forged,
         containerRepoName: forged,
       });
@@ -2274,7 +2310,9 @@ describe('marker-derived values are never inside cdkd quotes (go-to-k/cdkd#3950)
     // Both present: the "already exists" lines.
     mockLoggerInfo.mockClear();
     mockS3Send.mockResolvedValue({});
-    mockEcrSend.mockResolvedValue({ repositories: [{ repositoryName: forged }] });
+    mockEcrSend.mockResolvedValue({
+      repositories: [{ repositoryName: forged, repositoryArn: 'arn:aws:ecr:us-east-1:123456789012:repository/x' }],
+    });
     await run();
     const existing = infoLines();
     expect(existing).toContain(`Asset bucket ${JSON.stringify(forged)} already exists`);
@@ -2436,6 +2474,8 @@ describe('a marker naming an invalid bucket or repository is malformed (go-to-k/
         accountId: ACCOUNT,
         region: REGION,
         force: false,
+        // A malformed marker proves nothing about ownership; the flag adopts the named bucket.
+        adoptExisting: true,
         ...flags,
       });
       return mockLoggerWarn.mock.calls.map((c) => String(c[0])).join('\n');

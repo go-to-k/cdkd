@@ -4,6 +4,7 @@ import { nestedInputsUnchanged, runsForOutputsOnly } from '../nested-output-read
 import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
+import { dropMarksOfMissingResource } from './execute/own-update-marks.js';
 import { rollingSignalsFor, warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
@@ -186,6 +187,7 @@ export async function updateInPlace(
     engine.logger.info(sdkMigrationNotice(logicalId, resourceType, idPreserved));
   }
   const updateProvider = updateDecision.provider;
+  if (updateDecision.provisionedBy === 'sdk') engine.replacementRun.sdkUpdates.add(logicalId);
   const updateProps =
     updateDecision.provisionedBy === 'cc-api'
       ? withoutGeneratedFallbackName(
@@ -558,6 +560,7 @@ export async function updateInPlace(
           })
         : '';
       const remedy = ccRouteRemedy + notUpdatable;
+      await dropMarksOfMissingResource(engine, logicalId, currentResource);
       throw withUpdateFailureRemedy(engine, updateError, logicalId, remedy, updateSecrets);
     }
   }

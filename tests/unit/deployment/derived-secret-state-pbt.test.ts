@@ -613,7 +613,7 @@ function harness(): Harness {
   const engine = (): DeployEngine =>
     new DeployEngine(
       backend as never,
-      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
+      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn(), listRetiringExports: vi.fn(async () => undefined) } as never,
       {
         buildGraph: vi.fn().mockReturnValue({}),
         getExecutionLevels: vi.fn().mockReturnValue(levels),

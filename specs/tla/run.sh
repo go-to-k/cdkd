@@ -110,7 +110,7 @@ BUG_CONFIGS="$BUG_CONFIGS gc-scan/S-prefix:NoLiveAssetDeleted gc-scan/J-prefix:N
 BUG_CONFIGS="$BUG_CONFIGS gc-scan/R-relist-prefix:ReusedAssetKept gc-scan/R-check-prefix:ReusedAssetKept gc-scan/R-cond-prefix:ReusedAssetKept gc-scan/R-ledger-prefix:ReusedAssetKept"
 # failed-update-revert/CdkdFailedUpdateRevert.tla (#8642).
 CI_CONFIGS="$CI_CONFIGS failed-update-revert/FR failed-update-revert/FR-revert-failed"
-BUG_CONFIGS="$BUG_CONFIGS failed-update-revert/FR-prefix:RollbackTruthful failed-update-revert/FR-recreate-prefix:RollbackTruthful failed-update-revert/FR-claim-prefix:RollbackTruthful failed-update-revert/FR-stale-prefix:KeepsOutsideDeletion failed-update-revert/FR-revert-failed-prefix:RevertFailedTruthful failed-update-revert/FR-stop-prefix:RunsAfterFailedUpdate failed-update-revert/FR-refusal-prefix:NextDeployConverges failed-update-revert/FR-legacy-prefix:NextDeployConverges failed-update-revert/FR-second-call-prefix:AppliedIsNotFailed failed-update-revert/FR-respelled-prefix:NextDeployConverges"
+BUG_CONFIGS="$BUG_CONFIGS failed-update-revert/FR-prefix:RollbackTruthful failed-update-revert/FR-recreate-prefix:RollbackTruthful failed-update-revert/FR-claim-prefix:RollbackTruthful failed-update-revert/FR-stale-prefix:KeepsOutsideDeletion failed-update-revert/FR-revert-failed-prefix:RevertFailedTruthful failed-update-revert/FR-stop-prefix:RunsAfterFailedUpdate failed-update-revert/FR-refusal-prefix:NextDeployConverges failed-update-revert/FR-legacy-prefix:NextDeployConverges failed-update-revert/FR-second-call-prefix:AppliedIsNotFailed failed-update-revert/FR-respelled-prefix:NextDeployConverges failed-update-revert/FR-missing-prefix:KeepsOutsideDeletion"
 CI_CONFIGS="$CI_CONFIGS retained-reference/R retained-reference/Connect retained-reference/ApiGateway"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/ApiGateway-prefix:NoDeleteInUse"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/Connect-prefix:NoDeleteInUse"
@@ -270,8 +270,10 @@ CI_CONFIGS="$CI_CONFIGS export-index-removal/E export-index-removal/K"
 CI_CONFIGS="$CI_CONFIGS events-index/E"
 BUG_CONFIGS="$BUG_CONFIGS events-index/E-prefix:EveryRunListed"
 BUG_CONFIGS="$BUG_CONFIGS export-index-removal/E-prefix:NoSilentStaleEntry export-index-removal/K-after-prefix:NoSilentStaleEntry export-index-removal/E-first-only:NoSilentStaleEntry export-index-removal/E-rewrite:NoSilentStaleEntry export-index-removal/E-guard:NoSilentStaleEntry export-index-removal/K-overlap:NoSilentStaleEntry"
-# import-destroy-race/CdkdImportDestroyRace.tla (#9203; I-lock-only, I-concurrent, I-skip-listed: weaker checks).
-CI_CONFIGS="$CI_CONFIGS import-destroy-race/I"
+# import-destroy-race/CdkdImportDestroyRace.tla (#9203; I-lock-only, I-concurrent, I-skip-listed: weaker checks;
+# #9308: the producer deploy, D-mark-after and D-renew-drops: wrong orderings).
+CI_CONFIGS="$CI_CONFIGS import-destroy-race/I import-destroy-race/D"
+BUG_CONFIGS="$BUG_CONFIGS import-destroy-race/D-prefix:NoImportOfRetiredExport import-destroy-race/D-mark-after:NoImportOfRetiredExport import-destroy-race/D-renew-drops:NoImportOfRetiredExport"
 BUG_CONFIGS="$BUG_CONFIGS import-destroy-race/I-prefix:NoImportOfDestroyedProducer import-destroy-race/I-lock-only:NoImportOfDestroyedProducer import-destroy-race/I-concurrent:NoImportOfDestroyedProducer import-destroy-race/I-skip-listed:NoImportOfDestroyedProducer"
 
 module_for() {

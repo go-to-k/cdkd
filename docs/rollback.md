@@ -106,7 +106,9 @@ handler deletes the method before it applies the change), the rollback
 creates it again from its recorded properties, as CloudFormation's rollback
 does. `cdkd rollback <stack> --revert-failed` does the same when that
 re-create failed. A resource deleted outside cdkd is never re-created this
-way, even when an earlier deploy left properties unsettled.
+way, even when an earlier deploy left properties unsettled. An SDK provider's
+update never deletes its resource, so once AWS reports that resource gone, the
+rollback stops waiting for it and does not create it.
 
 Only what the failed deploy itself left unsettled is reverted. Properties an
 earlier failed deploy left unsettled, for example one run with

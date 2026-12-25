@@ -120,6 +120,10 @@ State holds the mask `***` at a position where the template has a secret
 reference, so that one position cannot be compared. Every other property of
 the resource is.
 
+It also means that a definition snapshot from an earlier version may hold a
+secret where cdkd cannot see it, so the whole definition was not compared. See
+[A property that refers to a secret](cli-drift-secrets.md#a-property-that-refers-to-a-secret).
+
 Run `cdkd deploy` for the stack. The cause and the fix are explained under
 [A masked position cdkd could not certify](cli-drift-secrets.md#a-masked-position-cdkd-could-not-certify).
 
@@ -232,7 +236,8 @@ nothing you run can clear them.
   only as a secret reference or `***`, such as the name of a global table
   replica's index. A warning names the property.
 
-In every case every other property of the resource is compared.
+In every case every other property of the resource is compared. When the value
+is one part of a longer string, the rest of that string is not compared either.
 
 ### When a secret reference cannot be resolved
 

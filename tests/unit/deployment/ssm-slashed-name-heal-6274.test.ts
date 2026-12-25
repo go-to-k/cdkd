@@ -237,6 +237,7 @@ describe('cdkd deploy heals the record and updates its dependents (go-to-k/cdkd#
       stateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {

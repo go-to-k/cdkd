@@ -343,7 +343,13 @@ select is not refused.
 
 - a value shorter than 4 characters, or a number, that lands somewhere the
   template does not name directly, such as inside a longer string read through
-  an attribute;
+  an attribute, or inside a text that AWS fills under another property. The
+  definition of a state machine or a Bedrock flow is not such a place: cdkd
+  masks a value of any length there;
+- a part of a secret taken with `Fn::Split`, where AWS repeats it under a
+  property the template does not set and cdkd saved the record before it masked
+  such parts. `cdkd drift` can print it once AWS holds a different value. A
+  deploy that changes the resource, or `cdkd state refresh-observed`, masks it;
 - the record of a resource the template no longer names, such as a resource
   being deleted or an `orphans` entry;
 - outputs saved after the deploy failed while resolving outputs.

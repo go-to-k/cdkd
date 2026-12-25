@@ -1225,7 +1225,7 @@
     "AWS::MSK::Configuration": {},
     "AWS::MSK::Replicator": {},
     "AWS::MSK::ServerlessCluster": {"create":120,"delete":75},
-    "AWS::MSK::Topic": {"create":5,"update":5,"delete":5},
+    "AWS::MSK::Topic": {"create":60,"update":60,"delete":60},
     "AWS::MSK::VpcConnection": {},
     "AWS::MWAA::Environment": {"create":180,"update":900},
     "AWS::MWAAServerless::Workflow": {},

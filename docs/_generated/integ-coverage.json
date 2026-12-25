@@ -4787,6 +4787,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-cc-sg-rule-direction",
+        "drift-revert-untouched-list-entries",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-instance",
@@ -4940,6 +4941,9 @@
         "drift-revert-cc-sg-rule-direction": [
           "l1",
           "literal"
+        ],
+        "drift-revert-untouched-list-entries": [
+          "l1"
         ],
         "drift-revert-vpc": [
           "l2"
@@ -6569,6 +6573,7 @@
         "drift-revert-batch-fargate",
         "drift-revert-cc-sg-rule-direction",
         "drift-revert-create-only",
+        "drift-revert-untouched-list-entries",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "drift-sibling-recapture-subnet-ipv6",
@@ -6878,6 +6883,9 @@
           "literal"
         ],
         "drift-revert-create-only": [
+          "l1"
+        ],
+        "drift-revert-untouched-list-entries": [
           "l1"
         ],
         "drift-revert-vpc": [
@@ -9790,6 +9798,7 @@
         "asg-ecs-capacity-removal",
         "asg-update-policy",
         "asset-bucket-kms",
+        "asset-storage-ownership",
         "batch",
         "batch-jobdefinition-ref",
         "bedrock-agentcore",
@@ -9845,6 +9854,7 @@
         "drift-revert",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
+        "drift-revert-untouched-list-entries",
         "drift-sdk-unset-keys",
         "drift-unread-properties",
         "drift-verbatim-readback",
@@ -9953,6 +9963,7 @@
         "recreate-via-cc-api",
         "recreate-via-sdk-provider",
         "ref-shape-compound-cc-ids",
+        "rendered-definition-secrets",
         "replace-delete-first-failed-rollback",
         "replaced-delete-failed-rollback",
         "require-approval-broadening",
@@ -10020,6 +10031,9 @@
         ],
         "asset-bucket-kms": [
           "l2",
+          "literal"
+        ],
+        "asset-storage-ownership": [
           "literal"
         ],
         "batch": [
@@ -10192,6 +10206,9 @@
           "l2"
         ],
         "drift-revert-readback-placeholders": [
+          "l2"
+        ],
+        "drift-revert-untouched-list-entries": [
           "l2"
         ],
         "drift-sdk-unset-keys": [
@@ -10537,6 +10554,10 @@
         ],
         "ref-shape-compound-cc-ids": [
           "l1"
+        ],
+        "rendered-definition-secrets": [
+          "l2",
+          "literal"
         ],
         "replace-delete-first-failed-rollback": [
           "l2",
@@ -11056,7 +11077,8 @@
         "secret-derived-immutable-names",
         "secrets-dynamic-ref",
         "stream-delete-redeploy",
-        "tags-propagation"
+        "tags-propagation",
+        "update-deleted-outside"
       ],
       "signals": {
         "cache-streaming": [
@@ -11130,6 +11152,9 @@
         ],
         "tags-propagation": [
           "l1"
+        ],
+        "update-deleted-outside": [
+          "literal"
         ]
       }
     },
@@ -11292,6 +11317,7 @@
         "asset-bootstrap",
         "asset-bucket-kms",
         "asset-migration",
+        "asset-storage-ownership",
         "bench-cdk-sample",
         "bootstrap-free-region",
         "cache-streaming",
@@ -11499,6 +11525,10 @@
         ],
         "asset-migration": [
           "l2"
+        ],
+        "asset-storage-ownership": [
+          "l2",
+          "literal"
         ],
         "bench-cdk-sample": [
           "l2"
@@ -13771,7 +13801,8 @@
         "force-delete-options",
         "getatt-appsync-s3express-s3tables",
         "ref-shape-vector-namespace-attachment",
-        "s3-tables"
+        "s3-tables",
+        "update-deleted-outside"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-6": [
@@ -13792,6 +13823,9 @@
         ],
         "s3-tables": [
           "l1"
+        ],
+        "update-deleted-outside": [
+          "literal"
         ]
       }
     },
@@ -15318,6 +15352,7 @@
         "bench-ccapi",
         "cc-removal-end-states",
         "migrate-from-cfn",
+        "rendered-definition-secrets",
         "ssm-document-replace",
         "wide-independent"
       ],
@@ -15333,6 +15368,10 @@
         ],
         "migrate-from-cfn": [
           "l1"
+        ],
+        "rendered-definition-secrets": [
+          "l1",
+          "literal"
         ],
         "ssm-document-replace": [
           "l1",
@@ -16526,6 +16565,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "iam-propagation-stress",
         "import-attribute-readback-final",
+        "rendered-definition-secrets",
         "replacement-immutable-name",
         "rollback-launch-template-version",
         "secret-substring-literal",
@@ -16545,6 +16585,10 @@
         ],
         "import-attribute-readback-final": [
           "l1"
+        ],
+        "rendered-definition-secrets": [
+          "l1",
+          "literal"
         ],
         "replacement-immutable-name": [
           "l2",

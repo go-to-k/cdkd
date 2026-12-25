@@ -97,6 +97,7 @@ describe('cdkd scrub - generation skew between state and template (issue #1917)'
   };
   let lockManager: {
     acquireLockWithRetry: ReturnType<typeof vi.fn>;
+    listRetiringExports: ReturnType<typeof vi.fn>;
     releaseLock: ReturnType<typeof vi.fn>;
   };
 
@@ -136,6 +137,7 @@ describe('cdkd scrub - generation skew between state and template (issue #1917)'
     };
     lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
   });

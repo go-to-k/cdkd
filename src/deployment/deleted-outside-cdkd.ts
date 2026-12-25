@@ -23,7 +23,6 @@ export async function failedUpdateResourceIsGone(
   if (op.changeType !== 'UPDATE' || record === undefined) return false;
   if (op.oldDeletedBeforeCreate === true || op.replacementOrphaned !== undefined) return false;
   if (typeof record.physicalId !== 'string' || record.physicalId === '') return false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const { provider } = deps.providerRegistry.getProviderFor({
       resourceType: record.resourceType,
@@ -35,8 +34,20 @@ export async function failedUpdateResourceIsGone(
       Promise.resolve().then(() =>
         read(record.physicalId, op.logicalId, record.resourceType, record.properties ?? {})
       );
+    return await readSaysGone(() =>
+      deps.withPrinting !== undefined ? deps.withPrinting(op.logicalId, readOnce) : readOnce()
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Bounded; a read that fails or does not answer in time is no evidence. */
+export async function readSaysGone(read: () => Promise<unknown>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
     const result = await Promise.race([
-      deps.withPrinting !== undefined ? deps.withPrinting(op.logicalId, readOnce) : readOnce(),
+      read(),
       new Promise<'timeout'>((resolve) => {
         timer = setTimeout(() => resolve('timeout'), DELETED_OUTSIDE_READ_TIMEOUT_MS);
       }),
@@ -54,10 +65,15 @@ export async function failedUpdateResourceIsGone(
  * resource.
  */
 export function removedByOwnUpdate(
-  op: Pick<FailedOperation, 'ownUpdateMarked' | 'previousState' | 'replacementAttempt'>,
+  op: Pick<
+    FailedOperation,
+    'ownUpdateMarked' | 'previousState' | 'replacementAttempt' | 'updatedViaSdk'
+  >,
   record: ResourceState | undefined
 ): boolean {
-  if (op.ownUpdateMarked === true || op.replacementAttempt === 'old-delete-sent') return true;
+  if (op.replacementAttempt === 'old-delete-sent') return true;
+  if (op.updatedViaSdk === true) return false;
+  if (op.ownUpdateMarked === true) return true;
   const before = unsettledPropertiesOf(op.previousState);
   return [...unsettledPropertiesOf(record)].some((name) => !before.has(name));
 }

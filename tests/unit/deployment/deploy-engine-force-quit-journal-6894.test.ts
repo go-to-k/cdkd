@@ -205,6 +205,7 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
       } as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {
@@ -586,7 +587,7 @@ describe('inFlightOperationsAsFailed', () => {
       {
         engine: {
           attemptedResolvedProps: new Map([['Changed', attempted]]),
-          replacementRun: { oldDeletedBeforeCreate: new Set(['Changed']), replacementAttemptField: () => ({ replacementAttempt: 'old-delete-sent' }) },
+          replacementRun: { oldDeletedBeforeCreate: new Set(['Changed']), updateAttemptFields: () => ({ replacementAttempt: 'old-delete-sent' }) },
         } as never,
         currentState: {
           resources: {

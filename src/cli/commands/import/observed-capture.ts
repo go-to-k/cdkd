@@ -10,6 +10,7 @@ import {
   maskObservedAtCoordinates,
   maskOffTemplateEchoes,
   maskedSecretLeavesOf,
+  maskedLeafCoordinatesOf,
   leavesInOrderOf,
   noEchoLeavesOf,
   redactForState,
@@ -189,7 +190,13 @@ export async function captureObservedForImportedResources(
             delete resource.observedCaptureMissed;
             // Redact by position before persisting: the readback can hold decrypted secrets, and
             // the secrets map is empty here, so value matching finds nothing.
-            const marked = noEchoLeavesOf(resource) ?? [];
+            // A record this import did not rebuild can hold the mask where nothing names it.
+            const marked = [
+              ...(rebuiltLogicalIds.has(logicalId)
+                ? []
+                : maskedLeafCoordinatesOf(resource.properties ?? {})),
+              ...(noEchoLeavesOf(resource) ?? []),
+            ];
             const redacted = keepRecordedLiteralLeaves(
               observed,
               redactForState(

@@ -1,4 +1,5 @@
 import { stripRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
+import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import type { Logger } from '../../../types/config.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -14,6 +15,18 @@ import {
   recordLogOnlyValue,
   unionOfSecretBags,
 } from '../../../deployment/secret-redaction.js';
+import {
+  treesOfTexts,
+  secretReferenceTest,
+} from '../../../deployment/secret-redaction/off-template-echo.js';
+import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
+import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
+import {
+  definitionSecretBreaksOut,
+  editedDefinitionTest,
+  strayDefinitionTextTest,
+  type MayShowASecret,
+} from '../../../deployment/secret-redaction/rendered-definition.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
 import {
@@ -32,6 +45,7 @@ import {
 } from './secret-resolution.js';
 import {
   driftBaselineOf,
+  partitionHiddenDefinitionChanges,
   partitionNoEchoParameterChanges,
   partitionMaskedEchoChanges,
   partitionDerivedSecretChanges,
@@ -109,6 +123,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     for (const token of tokens) unresolvedTokens.add(token);
   };
   let comparisonBaseline = baseline;
+  let resolvedProperties: Record<string, unknown> = resource.properties ?? {};
   let secretResolutionFailed = false;
   try {
     comparisonBaseline = await resolveStateSecretExpressions(baseline, secretResolvers, secrets, {
@@ -122,14 +137,19 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     // Also resolve `properties` into the same map, so a secret the observed baseline lacks is
     // still redacted.
     if (useObserved) {
-      await resolveStateSecretExpressions(resource.properties ?? {}, secretResolvers, secrets, {
-        secretPaths,
-        onUnresolved: noteUnresolved,
-        logicalId,
-        consumerRegion: region,
-        record: resource,
-        producerRegions,
-      });
+      resolvedProperties = await resolveStateSecretExpressions(
+        resource.properties ?? {},
+        secretResolvers,
+        secrets,
+        {
+          secretPaths,
+          onUnresolved: noteUnresolved,
+          logicalId,
+          consumerRegion: region,
+          record: resource,
+          producerRegions,
+        }
+      );
     }
   } catch (err) {
     // A failed lookup must not abort the run: skip this resource's secret paths, and clear the
@@ -183,6 +203,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     provider,
     logger,
     comparisonBaseline,
+    recordedBaseline: baseline,
     aws,
     resolvePrincipalUniqueId,
     ...(readContext && { readContext }),
@@ -216,7 +237,53 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   });
   // Partition masks, then redact, before deciding clean/drifted: redaction masks AWS values and
   // can drop changes.
-  const noEchoPartitioned = partitionNoEchoParameterChanges(changes, resource, baseline);
+  const strayTests = new Map(
+    [
+      ...RENDERED_DEFINITION_KEYS,
+      ...treesOfTexts(resource.properties ?? {}, aws, secretReferenceTest()),
+    ].map((key) => [
+      key,
+      strayDefinitionTextTest(
+        key,
+        { properties: resource.properties ?? {}, isObserved: useObserved },
+        baseline,
+        {
+          baseline: comparisonBaseline,
+          properties: useObserved ? resolvedProperties : comparisonBaseline,
+        },
+        aws,
+        secretReferenceTest()
+      ),
+    ])
+  );
+  const keysOf = (change: PropertyDrift): readonly string[] =>
+    change.keys ?? change.path.split('.');
+  const strayTestOf = (change: PropertyDrift): MayShowASecret | undefined =>
+    strayTests.get(keysOf(change)[0]!);
+  const isStray = (change: PropertyDrift): boolean =>
+    strayTestOf(change)?.(change.stateValue, change.awsValue) ?? false;
+  const isStrayKey = (change: PropertyDrift, key: string): boolean =>
+    strayTestOf(change)?.key(key) ?? false;
+  const isEditedPath = editedDefinitionTest(
+    {
+      properties: resource.properties ?? {},
+      observed: resource.observedProperties ?? {},
+      proof: resource.provenDefinitionHash,
+    },
+    aws,
+    secretReferenceTest()
+  );
+  const isEditedAround = (change: PropertyDrift): boolean => isEditedPath(keysOf(change));
+  const editedAround = changes.filter(isEditedAround);
+  const hiddenPartitioned = partitionHiddenDefinitionChanges(
+    changes.filter((change) => !editedAround.includes(change)),
+    resource
+  );
+  const noEchoPartitioned = partitionNoEchoParameterChanges(
+    hiddenPartitioned.kept,
+    resource,
+    baseline
+  );
   const echoPartitioned = useObserved
     ? partitionMaskedEchoChanges(noEchoPartitioned.kept, resource, baseline)
     : { kept: noEchoPartitioned.kept, maskedEchoPaths: [] };
@@ -231,6 +298,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     baseline,
     resource
   );
+  const uncertifiedPaths = [...hiddenPartitioned.hiddenPaths, ...partitioned.uncertifiedPaths];
   // Aliases go into `maskSecretPaths` only: they are readable back, so must not license the
   // `secretPaths` leaf drop.
   if (provider.getDriftSecretPathAliases) {
@@ -242,10 +310,20 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       maskSecretPaths.add(alias);
     }
   }
+  if (
+    definitionSecretBreaksOut(
+      resource.properties ?? {},
+      useObserved ? resolvedProperties : comparisonBaseline,
+      secretReferenceTest(),
+      useObserved ? [aws['Definition'], baseline['Definition']] : []
+    )
+  ) {
+    for (const key of RENDERED_DEFINITION_KEYS) maskSecretPaths.add(key);
+  }
   const { changes: shown, withheld } = withholdUnexplained(
     resource,
     { baseline: comparisonBaseline, aws },
-    partitioned.kept,
+    [...partitioned.kept, ...editedAround],
     readContext,
     unreadableWriterStacks
   );
@@ -255,12 +333,17 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     secretResolutionFailed ? seededSecretPaths : secretPaths,
     maskSecretPaths,
     resource.properties ?? {},
-    getSettledWriteOnlyPropertyPaths(resource.resourceType)
+    // A definition that came back shows that a member of it is gone.
+    getSettledWriteOnlyPropertyPaths(resource.resourceType).filter(
+      ([key, ...below]) =>
+        below.length > 0 || !RENDERED_DEFINITION_KEYS.has(key!) || aws[key!] === undefined
+    ),
+    { value: isStray, key: isStrayKey }
   );
   // Order matters: causes that affect the exit code must rank above the exit-0 ones.
   const notComparedCause: NotComparedCause | undefined = secretResolutionFailed
     ? 'refused'
-    : partitioned.uncertifiedPaths.length > 0
+    : uncertifiedPaths.length > 0
       ? 'uncertifiedBaseline'
       : captureMissedOf(resource)
         ? 'captureMissed'
@@ -300,10 +383,16 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       resourceType: resource.resourceType,
       ...reported,
       ...(withheld && { withheld }),
+      withoutStrayKeys: (path) => {
+        const keys = path.split('.');
+        const test = strayTests.get(keys[0]!);
+        const at = keys.findIndex((key, i) => i > 0 && test?.key(key) === true);
+        return at < 0 ? path : [...keys.slice(0, at), SECRET_MASK].join('.');
+      },
       awsProperties: aws,
       secrets,
       printingNeedles: unionOfSecretBags([printing, stackSecretNames]),
-      uncertifiedPaths: partitioned.uncertifiedPaths,
+      uncertifiedPaths,
       noEchoParameterPaths: noEchoPartitioned.noEchoParameterPaths,
       maskedEchoPaths: echoPartitioned.maskedEchoPaths,
       derivedSecretPaths: derivedPartitioned.derivedSecretPaths,
