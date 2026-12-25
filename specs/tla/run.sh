@@ -75,6 +75,9 @@ BUG_CONFIGS="$BUG_CONFIGS table-tags/T-prefix:FinishTagChanges"
 # late-default/CdkdLateDefault.tla (#9273).
 CI_CONFIGS="$CI_CONFIGS late-default/LD"
 BUG_CONFIGS="$BUG_CONFIGS late-default/LD-prefix:NoPhantomDrift"
+# late-role-refusal/CdkdLateRoleRefusal.tla (#9346; L-unforced: why a repeated update can be forced).
+CI_CONFIGS="$CI_CONFIGS late-role-refusal/L"
+BUG_CONFIGS="$BUG_CONFIGS late-role-refusal/L-prefix:NoPropagationFailureSurfaced late-role-refusal/L-unforced:NoPropagationFailureSurfaced"
 # late-approval/CdkdLateApproval.tla (#9171).
 CI_CONFIGS="$CI_CONFIGS late-approval/A"
 BUG_CONFIGS="$BUG_CONFIGS late-approval/A-prefix:ReplacedOnlyAfterYes"
@@ -109,8 +112,8 @@ CI_CONFIGS="$CI_CONFIGS gc-scan/S gc-scan/R"
 BUG_CONFIGS="$BUG_CONFIGS gc-scan/S-prefix:NoLiveAssetDeleted gc-scan/J-prefix:NoLiveAssetDeleted"
 BUG_CONFIGS="$BUG_CONFIGS gc-scan/R-relist-prefix:ReusedAssetKept gc-scan/R-check-prefix:ReusedAssetKept gc-scan/R-cond-prefix:ReusedAssetKept gc-scan/R-ledger-prefix:ReusedAssetKept"
 # failed-update-revert/CdkdFailedUpdateRevert.tla (#8642).
-CI_CONFIGS="$CI_CONFIGS failed-update-revert/FR failed-update-revert/FR-revert-failed"
-BUG_CONFIGS="$BUG_CONFIGS failed-update-revert/FR-prefix:RollbackTruthful failed-update-revert/FR-recreate-prefix:RollbackTruthful failed-update-revert/FR-claim-prefix:RollbackTruthful failed-update-revert/FR-stale-prefix:KeepsOutsideDeletion failed-update-revert/FR-revert-failed-prefix:RevertFailedTruthful failed-update-revert/FR-stop-prefix:RunsAfterFailedUpdate failed-update-revert/FR-refusal-prefix:NextDeployConverges failed-update-revert/FR-legacy-prefix:NextDeployConverges failed-update-revert/FR-second-call-prefix:AppliedIsNotFailed failed-update-revert/FR-respelled-prefix:NextDeployConverges failed-update-revert/FR-missing-prefix:KeepsOutsideDeletion"
+CI_CONFIGS="$CI_CONFIGS failed-update-revert/FR failed-update-revert/FR-sdk failed-update-revert/FR-custom failed-update-revert/FR-revert-failed"
+BUG_CONFIGS="$BUG_CONFIGS failed-update-revert/FR-sdk-prefix:RevertsOwnFailure failed-update-revert/FR-custom-prefix:RevertsOwnFailure failed-update-revert/FR-custom-order-prefix:RevertsOwnFailure failed-update-revert/FR-prefix:RollbackTruthful failed-update-revert/FR-recreate-prefix:RollbackTruthful failed-update-revert/FR-claim-prefix:RollbackTruthful failed-update-revert/FR-stale-prefix:KeepsOutsideDeletion failed-update-revert/FR-revert-failed-prefix:RevertFailedTruthful failed-update-revert/FR-stop-prefix:RunsAfterFailedUpdate failed-update-revert/FR-refusal-prefix:NextDeployConverges failed-update-revert/FR-legacy-prefix:NextDeployConverges failed-update-revert/FR-second-call-prefix:AppliedIsNotFailed failed-update-revert/FR-respelled-prefix:NextDeployConverges failed-update-revert/FR-missing-prefix:KeepsOutsideDeletion"
 CI_CONFIGS="$CI_CONFIGS retained-reference/R retained-reference/Connect retained-reference/ApiGateway"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/ApiGateway-prefix:NoDeleteInUse"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/Connect-prefix:NoDeleteInUse"
@@ -296,6 +299,7 @@ module_for() {
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
     late-default) echo CdkdLateDefault.tla ;;
+    late-role-refusal) echo CdkdLateRoleRefusal.tla ;;
     late-approval) echo CdkdLateApproval.tla ;;
     nat-clear) echo CdkdNatClear.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;

@@ -1,6 +1,6 @@
 /**
  * The SDK call log (`CDKD_SDK_CALL_LOG`, state schema v12's measurement
- * harness): off by default, so client configs are unchanged; on, every
+ * harness): off by default; on, every
  * command a REAL SDK client sends through its own logger middleware is counted
  * once per client and command, success or failure, and nothing of the input
  * or output is kept.
@@ -75,8 +75,7 @@ afterEach(() => {
 });
 
 describe('the SDK call log', () => {
-  it('is off by default: the defaults carry no logger and nothing is counted', async () => {
-    expect(Object.hasOwn(awsClientDefaults(), 'logger')).toBe(false);
+  it('is off by default: nothing is counted', async () => {
     await client(200).send(new GetCallerIdentityCommand({}));
     expect(sdkCallCounts()).toEqual({});
   });

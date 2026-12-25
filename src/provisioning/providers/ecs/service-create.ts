@@ -7,6 +7,7 @@ import {
   type DescribeServicesCommandOutput,
   waitUntilServicesStable,
   type Deployment,
+  type Service,
   type LaunchType,
   type SchedulingStrategy,
   type PropagateTags,
@@ -17,6 +18,10 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { markRedactedCause } from '../../../deployment/retryable-errors.js';
+import {
+  markLateRoleRefusal,
+  type UnassumedRole,
+} from '../../../deployment/retryable-errors/late-role-refusal.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { isPlainImportValue, VALUE_NOT_SHOWN } from '../../import-helpers.js';
 import { logicalIdShown } from '../../composite-id.js';
@@ -37,9 +42,11 @@ import {
   type NameHeldBefore,
 } from '../create-ownership.js';
 import { settleAmbiguousCreateService } from './service-create-ambiguous.js';
+import { injectiveKey } from '../../../state/record-keys.js';
 import { readsStatusAgain } from '../../status-read-again.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { emptyServiceStructRefusal } from './empty-structs.js';
+import { unassumedRolesOf, unassumedRolesText } from './unassumed-roles.js';
 import {
   convertTags,
   settleRolloutDelays,
@@ -48,6 +55,7 @@ import {
   failedRequestedDeployment,
   describeRollout,
   EcsCircuitBreakerVerdict,
+  noteServiceAtVerdict,
   EcsRolloutIncompleteError,
   DRAIN_WAIT_MS,
   serviceInactiveWait,
@@ -127,6 +135,8 @@ export async function createService(
     (properties['ServiceName'] as string | undefined) ||
     generatedNameFor('AWS::ECS::Service', logicalId);
   let survivorArn: string | undefined;
+  const nameKey = injectiveKey(String(properties['Cluster'] ?? ''), serviceName);
+  const refusedBefore = this.servicesToCreateAgain.get(nameKey);
 
   try {
     // CreateService with identical parameters returns an existing ACTIVE service, which cleanup
@@ -136,10 +146,17 @@ export async function createService(
       process.env['CDKD_NO_WAIT'] !== 'true' && skipReason === undefined && !replayingState;
     let heldBefore: NameHeldBefore = heldBeforeMeasured
       ? await nameHeldBefore(
-          () => this.serviceNameHeld(properties['Cluster'] as string | undefined, serviceName),
+          () =>
+            this.serviceNameHeld(
+              properties['Cluster'] as string | undefined,
+              serviceName,
+              refusedBefore !== undefined
+            ),
           (error) => hasErrorName(error, ['ClusterNotFoundException'])
         )
       : 'free';
+    // This deploy freed the name itself, so a failed read is no reason to leave the next service.
+    if (refusedBefore !== undefined && heldBefore === 'unknown') heldBefore = 'free';
 
     const sendCreateOnce = async (command: CreateServiceCommand) => {
       const attemptStartMs = Date.now();
@@ -156,6 +173,7 @@ export async function createService(
             attemptStartMs,
             heldBefore,
             heldBeforeMeasured,
+            ownDraining: refusedBefore !== undefined,
           },
           log
         );
@@ -253,16 +271,19 @@ export async function createService(
       })
     );
 
+    const acceptedAtMs = Date.now();
     const service = response.service;
     if (!service || !service.serviceArn) {
       throw new Error('CreateService did not return service ARN');
     }
 
     log.debug(`Successfully created ECS service ${logicalId}: ${service.serviceArn}`);
+    this.servicesToCreateAgain.delete(nameKey);
     if (heldBefore === 'free') {
       reportCreatedResource(logicalId, resourceType, service.serviceArn);
     }
 
+    const requested = requestedRolloutOf(service);
     // Delete only on create: on update this would destroy a running, recorded service.
     try {
       await this.settleService(
@@ -270,7 +291,7 @@ export async function createService(
         service.serviceName ?? service.serviceArn,
         properties['Cluster'] as string | undefined,
         log,
-        requestedRolloutOf(service),
+        requested,
         skipReason
       );
     } catch (waitError) {
@@ -286,6 +307,14 @@ export async function createService(
           },
         };
       }
+      const unassumed = await unassumedRolesOf.call(
+        this,
+        waitError,
+        requested,
+        properties['Cluster'] as string | undefined,
+        service.serviceArn,
+        log
+      );
       const aws = pasteableAwsCommand(log.mask);
       // Keep the truthiness test: dropping --cluster for a non-string cluster would target the
       // default cluster.
@@ -293,6 +322,7 @@ export async function createService(
       const clusterArg = cleanupCluster ? aws` --cluster ${cleanupCluster}` : aws``;
       const listStopped = aws`aws ecs list-tasks${clusterArg} --desired-status STOPPED`;
       const deleteCommand = aws`aws ecs delete-service${clusterArg} --service ${service.serviceArn} --force`;
+      let deleted = false;
       if (heldBefore !== 'free') {
         log.warn(
           skippedCleanupText(
@@ -313,6 +343,7 @@ export async function createService(
               })
             );
             retractCreatedResource(logicalId, resourceType, serviceArnNow);
+            deleted = true;
             log.warn(
               `Deleted partially-created ECS service ${logicalId} (${serviceArnNow}) after the steady-state wait failed, so the next deploy's CreateService does not collide on the name. Its stopped tasks remain inspectable for about an hour: ${listStopped.render()}`
             );
@@ -327,7 +358,18 @@ export async function createService(
           );
         }
       }
-      throw this.wrapSteadyStateError(logicalId, waitError, properties['Cluster'], log);
+      if (unassumed.length > 0 && waitError instanceof Error) {
+        markLateRoleRefusal(waitError, { roles: unassumed, acceptedAtMs, resendable: deleted });
+        if (deleted) this.servicesToCreateAgain.set(nameKey, unassumed);
+      }
+      throw this.wrapSteadyStateError(
+        logicalId,
+        waitError,
+        properties['Cluster'],
+        log,
+        true,
+        unassumed
+      );
     }
 
     return {
@@ -341,7 +383,7 @@ export async function createService(
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(log.mask, error, (text) => {
       const wrapped = new ProvisioningError(
-        `Failed to create ECS service ${logicalIdShown(logicalId)}: ${text}`,
+        `Failed to create ECS service ${logicalIdShown(logicalId)}: ${text}${isDrainingRefusal(error) ? unassumedRolesText(refusedBefore ?? []) : ''}`,
         resourceType,
         logicalId,
         serviceName,
@@ -398,7 +440,8 @@ function drainingNameWait(
 export async function serviceNameHeld(
   this: ECSProvider,
   cluster: string | undefined,
-  serviceName: string
+  serviceName: string,
+  ownDraining = false
 ): Promise<boolean> {
   const response = await this.getClient().send(
     new DescribeServicesCommand({ cluster, services: [serviceName] })
@@ -411,7 +454,8 @@ export async function serviceNameHeld(
   if (failures.length > 0 || services.length !== 1) {
     throw new Error('DescribeServices gave no readable answer for the service name');
   }
-  return services[0]!.status !== 'INACTIVE';
+  const status = services[0]!.status;
+  return status !== 'INACTIVE' && !(ownDraining && status === 'DRAINING');
 }
 
 /**
@@ -448,7 +492,8 @@ export function wrapSteadyStateError(
   waitError: unknown,
   cluster: unknown,
   log: MaskedLogSinks,
-  offerNoWait = true
+  offerNoWait = true,
+  unassumed: readonly UnassumedRole[] = []
 ): Error {
   const aws = pasteableAwsCommand(log.mask);
   const clusterArg = cluster ? aws` --cluster ${cluster as string}` : aws``;
@@ -466,7 +511,7 @@ export function wrapSteadyStateError(
     ? ' To deploy without waiting for steady state, pass --no-wait.'
     : '';
   const steadyStateError = new Error(
-    `ECS service ${logicalIdShown(logicalId)} did not reach steady state: ${waitFailure.summary.replace(/\.$/, '')}. Inspect why its tasks stopped (stopped tasks stay visible for about an hour): ${listStopped.render()}, then ${aws`aws ecs describe-tasks${clusterArg} --tasks '<task-arn>' --query 'tasks[].[stoppedReason,containers[].reason]'`.render()}.${timeoutHint}${noWaitHint}`,
+    `ECS service ${logicalIdShown(logicalId)} did not reach steady state: ${waitFailure.summary.replace(/\.$/, '')}. Inspect why its tasks stopped (stopped tasks stay visible for about an hour): ${listStopped.render()}, then ${aws`aws ecs describe-tasks${clusterArg} --tasks '<task-arn>' --query 'tasks[].[stoppedReason,containers[].reason]'`.render()}.${timeoutHint}${noWaitHint}${unassumedRolesText(unassumed)}`,
     { cause: waitError }
   );
   return waitFailure.redacted ? markRedactedCause(steadyStateError) : steadyStateError;
@@ -499,12 +544,16 @@ export async function settleService(
     const breakerVerdict = new AbortController();
     signal?.addEventListener('abort', () => breakerVerdict.abort(), { once: true });
     let failedRollout: Deployment | undefined;
+    let failedService: Service | undefined;
     const watchedClient = {
       send: async (command: DescribeServicesCommand) => {
         const output = await client.send(command);
         if (failedRollout === undefined) {
           failedRollout = failedRequestedDeployment(requested, output?.services?.[0]?.deployments);
-          if (failedRollout !== undefined) breakerVerdict.abort();
+          if (failedRollout !== undefined) {
+            failedService = output.services?.[0];
+            breakerVerdict.abort();
+          }
         }
         return output;
       },
@@ -528,11 +577,11 @@ export async function settleService(
         log.debug(
           `ECS service ${logicalId} deployment ${failedRollout.id ?? '(no id)'} FAILED: ${failedRollout.rolloutStateReason ?? '(no rollout reason)'}`
         );
-        throw wrapBreakerFailedError(failedRollout);
+        throw wrapBreakerFailedError(failedRollout, failedService);
       }
       throw this.wrapWaiterResultError(waiterError, logicalId, log);
     }
-    if (failedRollout !== undefined) throw wrapBreakerFailedError(failedRollout);
+    if (failedRollout !== undefined) throw wrapBreakerFailedError(failedRollout, failedService);
     // The waiter can succeed seconds before the PRIMARY deployment's rolloutState turns COMPLETED.
     const graceEnds = Date.now() + ROLLOUT_GRACE_MS;
     const rolloutEnds =
@@ -554,11 +603,11 @@ export async function settleService(
       const service = settled?.services?.[0];
       const deployments = service?.deployments;
       const failedNow = failedRequestedDeployment(requested, deployments);
-      if (failedNow !== undefined) throw wrapBreakerFailedError(failedNow);
+      if (failedNow !== undefined) throw wrapBreakerFailedError(failedNow, service);
       settledDeployment = deployments && deployments.length === 1 ? deployments[0] : undefined;
       const rolloutState = settledDeployment?.rolloutState;
       if (settledDeployment !== undefined && rolloutState === 'FAILED') {
-        throw wrapBreakerFailedError(settledDeployment);
+        throw wrapBreakerFailedError(settledDeployment, service);
       }
       const unsettled =
         readError !== undefined ||
@@ -583,8 +632,11 @@ export async function settleService(
       log.debug(
         `ECS service ${logicalId} settled deployment ${settledDeployment?.id ?? '(no id)'}: ${settledDeployment?.rolloutStateReason ?? '(no rollout reason)'}`
       );
-      throw new EcsCircuitBreakerVerdict(
-        `its deployment circuit breaker rolled the rollout back: the service settled on ${supersededBy}, not on the deployment this update started (${describeRollout({ id: requested!.deploymentId, taskDefinition: requested!.taskDefinition })}). The new tasks failed to start or failed their health checks`
+      throw noteServiceAtVerdict(
+        new EcsCircuitBreakerVerdict(
+          `its deployment circuit breaker rolled the rollout back: the service settled on ${supersededBy}, not on the deployment this update started (${describeRollout({ id: requested!.deploymentId, taskDefinition: requested!.taskDefinition })}). The new tasks failed to start or failed their health checks`
+        ),
+        settled?.services?.[0]
       );
     }
     log.debug(`ECS service ${logicalId} reached steady state`);

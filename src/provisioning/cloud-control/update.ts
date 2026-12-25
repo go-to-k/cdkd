@@ -1,3 +1,4 @@
+import { resetRemovedKeys } from './removed-key-resets.js';
 import { appendSettingsUpdater } from './shared-data-lake-settings.js';
 import {
   CLASSIC_ELB_STICKINESS_SENT_PATH,
@@ -22,7 +23,6 @@ import {
   NETWORK_INTERFACE_TYPE,
   SECONDARY_ADDRESS_KEY,
   applyUnappliedSecondaryAddresses,
-  normalizeRemovedPrivateAddresses,
   secondaryAddressesNeedApplying,
 } from './eni-secondary-addresses.js';
 import { assertEksAutoModeToggleComplete } from './eks-auto-mode-toggle.js';
@@ -313,9 +313,8 @@ export async function applyUpdateInIdLogScope(
     }
     dropUnsentReadds(resourceType, context, properties, previousProperties, cleanProperties);
 
-    if (resourceType === NETWORK_INTERFACE_TYPE) {
-      normalizeRemovedPrivateAddresses(cleanPreviousProperties, cleanProperties, context);
-    }
+    const cleaned = { previous: cleanPreviousProperties, desired: cleanProperties };
+    await resetRemovedKeys(resourceType, cleaned, context, () => live.read());
 
     await adoptUnchangedCreateOnly(
       resourceType,

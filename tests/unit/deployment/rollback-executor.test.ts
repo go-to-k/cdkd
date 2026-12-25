@@ -1990,7 +1990,7 @@ describe('replayFailedOperations (#1198)', () => {
       { a: 2 },
       // `expectedRegion` is `ctx.region`, threaded for issue #2301 item 1 so a
       // Cloud-Control-routed revert cannot be applied from the wrong region.
-      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordedAttributes: {}, removedProperties: new Set() }
+      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordedAttributes: {}, removedProperties: new Set() }
     );
     expect(state.B).toBe(prev);
     expect(result.failures).toBe(0);
@@ -2012,7 +2012,7 @@ describe('replayFailedOperations (#1198)', () => {
     const result = await replayFailedOperations(failedOps, state, 'S', ctx);
 
     expect(result.failures).toBe(0);
-    expect(update).toHaveBeenCalledWith('B', 'phys-B', 'T', { a: 1 }, { a: 2 }, { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordedAttributes: {}, removedProperties: new Set() });
+    expect(update).toHaveBeenCalledWith('B', 'phys-B', 'T', { a: 1 }, { a: 2 }, { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordedAttributes: {}, removedProperties: new Set() });
     // Two loops since go-to-k/cdkd#6843: the outer unsettled-revert wait and
     // the inner default transient schedule, both labelled with the id.
     expect(vi.mocked(withRetry)).toHaveBeenCalledTimes(2);
@@ -2114,7 +2114,7 @@ describe('replayFailedOperations (#1198)', () => {
     ];
     const state = { B: resT({ physicalId: 'phys-B', properties: { a: 1 } }) };
     await replayFailedOperations(failedOps, state, 'S', ctx);
-    expect(update).toHaveBeenCalledWith('B', 'phys-B', 'T', { a: 1 }, { a: 1 }, { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, recordedAttributes: {}, removedProperties: new Set() });
+    expect(update).toHaveBeenCalledWith('B', 'phys-B', 'T', { a: 1 }, { a: 1 }, { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, recordedAttributes: {}, removedProperties: new Set() });
   });
 
   it('deletes a partially-recorded failed CREATE and drops it from state', async () => {

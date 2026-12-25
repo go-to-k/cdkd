@@ -5,12 +5,12 @@ import {
   regeneratedSecretsSoFar,
   withRegeneratedSecrets,
 } from '../../rollback-executor/regenerated-scope.js';
-import { holdStartedRotations } from '../../rollback-executor/started-credential-readers.js';
-import { recordStackAccessKeys, withReplaySegmentStart } from '../../stack-access-keys.js';
 import {
   attemptUsesCompletedCreate,
   readsRegeneratingSecret,
 } from '../../rollback-executor/regenerated-secrets.js';
+import { holdStartedRotations } from '../../rollback-executor/started-credential-readers.js';
+import { recordStackAccessKeys, withReplaySegmentStart } from '../../stack-access-keys.js';
 import {
   failedOpsAfterCompleted,
   heldFromSweep,
@@ -45,6 +45,7 @@ import { RollbackInlinePolicyWriters } from '../../inline-policy-claims.js';
 import { segmentCleanupOptions } from '../../rollback-executor/replay-moved-id-cleanup.js';
 import { dropHeldSuperseded } from '../../superseded-resources.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
+import { handlerChanges } from '../../rollback-executor/failed-after-completed.js';
 import { completedReplayEntries } from '../../secret-name-needles.js';
 import type { ForeignHolding } from '../../rollback-executor/journaled-orphans.js';
 import type { RollbackDeps } from './deps.js';
@@ -207,6 +208,12 @@ async function performRollbackBody(
   // A re-create whose producer a completed op's reversal may re-create must run after that replay.
   const lateOps = failedOpsAfterCompleted(orphanOps, completedOperations);
   const firstOps = orphanOps.filter((op) => !lateOps.includes(op));
+  const awaitsHandler = handlerChanges(
+    failedOperations.filter((_, i) => !orphanIndexes.includes(i)),
+    stateResources,
+    completedOperations
+  );
+  const awaitingIndexes = failedOperations.flatMap((op, i) => (awaitsHandler.has(op) ? [i] : []));
   const { result, failed, unsettled, run } = await withNestedRevertRun(
     runId,
     async (scope) => {
@@ -294,6 +301,7 @@ async function performRollbackBody(
         if (
           op.changeType === 'UPDATE' &&
           !orphanIndexes.includes(i) &&
+          !awaitsHandler.has(op) &&
           !seedsDeleteFirstGuard(op) &&
           readsRegeneratingSecret(op.logicalId, stateResources, completedOperations) &&
           !attemptUsesCompletedCreate(op.attemptedProperties, completedOperations)
@@ -307,7 +315,7 @@ async function performRollbackBody(
         stackName,
         stateResources,
         failedOperations,
-        new Set([...orphanIndexes, ...deferred]),
+        new Set([...orphanIndexes, ...deferred, ...awaitingIndexes]),
         {
           emitEnvelope: completedOperations.length === 0 && orphanOps.length === 0,
           inlinePolicyWriters,
@@ -315,6 +323,34 @@ async function performRollbackBody(
           cleanup: { ...cleanup, ...resolvers, ...(hooks && { afterOp: hooks.afterOp }) },
         }
       );
+      const customRuns: Array<Awaited<ReturnType<typeof revertUnsettledFailedUpdates>>> = [];
+      const revertAfterHandler = async (ops: FailedOperation[]): Promise<LateFailedOpsRun> => {
+        const run = await revertUnsettledFailedUpdates(
+          deps,
+          ctx,
+          stackName,
+          stateResources,
+          failedOperations,
+          new Set(failedOperations.flatMap((op, i) => (ops.includes(op) ? [] : [i]))),
+          {
+            emitEnvelope: false,
+            inlinePolicyWriters,
+            hooks: unsettledRevert,
+            cleanup: { ...cleanup, ...resolvers, ...(hooks && { afterOp: hooks.afterOp }) },
+          }
+        );
+        customRuns.push(run);
+        return { interrupted: run.interrupted, movedUpstreams: [] };
+      };
+      const runLate = async (ops: FailedOperation[]): Promise<LateFailedOpsRun> => {
+        const custom = ops.filter((op) => awaitsHandler.has(op));
+        const recreates = ops.filter((op) => !awaitsHandler.has(op));
+        const first = recreates.length > 0 ? await replayLateRecreates(recreates) : undefined;
+        if (custom.length === 0 || first?.interrupted === true) return first!;
+        const then = await revertAfterHandler(custom);
+        return { ...then, movedUpstreams: first?.movedUpstreams ?? [] };
+      };
+      const lateAll = [...lateOps, ...awaitsHandler.keys()];
       const restoredAt = regeneratedRevision();
       const completedResult = await withPrintingSecrets(
         replayPrintingBag(deps, completedReplayEntries(completedOperations), stateResources),
@@ -337,9 +373,9 @@ async function performRollbackBody(
             keepsMark: (id, key) =>
               Object.hasOwn(previousState.resources, id) &&
               secretResendOf(previousState.resources[id], key) !== undefined,
-            heldReaders: heldFromSweep(lateOps, failedOperations, stateResources),
-            ...(lateOps.length > 0 && {
-              lateFailedOps: { ops: lateOps, run: replayLateRecreates },
+            heldReaders: heldFromSweep(lateAll, failedOperations, stateResources),
+            ...(lateAll.length > 0 && {
+              lateFailedOps: { ops: lateAll, run: runLate, awaits: awaitsHandler },
             }),
             ...cleanup,
           })
@@ -347,7 +383,11 @@ async function performRollbackBody(
       warnOfFailedReadersBehind(
         failedOperations.filter((_, i) => {
           const orphan = orphanOps[orphanIndexes.indexOf(i)];
-          return !deferred.has(i) && (orphan === undefined || !lateOps.includes(orphan));
+          return (
+            !deferred.has(i) &&
+            !awaitingIndexes.includes(i) &&
+            (orphan === undefined || !lateOps.includes(orphan))
+          );
         }),
         stateResources,
         stackName,
@@ -376,16 +416,18 @@ async function performRollbackBody(
                 },
               }
             );
+      const unsettledRuns = [
+        unsettledFirst,
+        ...customRuns,
+        ...(unsettledDeferred === undefined ? [] : [unsettledDeferred]),
+      ];
       return {
         failed: mergeFailed(failedFirst),
-        unsettled:
-          unsettledDeferred === undefined
-            ? unsettledFirst
-            : {
-                handled: [...unsettledFirst.handled, ...unsettledDeferred.handled],
-                warnings: unsettledFirst.warnings + unsettledDeferred.warnings,
-                interrupted: unsettledFirst.interrupted || unsettledDeferred.interrupted,
-              },
+        unsettled: {
+          handled: unsettledRuns.flatMap((r) => r.handled),
+          warnings: unsettledRuns.reduce((n, r) => n + r.warnings, 0),
+          interrupted: unsettledRuns.some((r) => r.interrupted),
+        },
         result: completedResult,
         run: scope,
       };

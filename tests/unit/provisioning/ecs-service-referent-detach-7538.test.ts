@@ -253,9 +253,9 @@ describe('target group delete (go-to-k/cdkd#7538)', () => {
     await withStackRecords(deployView(records), () => Promise.all([deleteTg(TG), deleteSd()]));
     const inputs = updates().map((c) => c.input);
     expect(inputs).toHaveLength(2);
-    expect(inputs.find((i) => i.loadBalancers)?.loadBalancers).toEqual([]);
-    expect(inputs.find((i) => i.serviceRegistries)?.serviceRegistries).toEqual([]);
-    expect(inputs.every((i) => !(i.loadBalancers && i.serviceRegistries))).toBe(true);
+    expect(Object.keys(inputs[0]!).filter((k) => /^(load|serviceReg)/.test(k))).toHaveLength(1);
+    // The later one also sends the list the first one changed (go-to-k/cdkd#9349).
+    expect(inputs[1]).toMatchObject({ loadBalancers: [], serviceRegistries: [] });
   });
 
   it('caches what UpdateService answered, not only what it sent', async () => {
@@ -326,6 +326,166 @@ describe('target group delete (go-to-k/cdkd#7538)', () => {
     live['svc'] = { status: 'ACTIVE', loadBalancers: [liveLb(TG)] };
     await withStackRecords(replayStackRecordsView(records), () => deleteTg());
     expect(records.Svc.observedProperties?.['LoadBalancers']).toEqual([]);
+  });
+});
+
+describe('two detaches of one service in a run (go-to-k/cdkd#9349)', () => {
+  type Lists = { loadBalancers: unknown[]; serviceRegistries: unknown[] };
+  const START: Lists = {
+    loadBalancers: [liveLb(TG), liveLb(TG2, 81), liveLb(TG_OOB, 82)],
+    serviceRegistries: [{ registryArn: SD }],
+  };
+  /** How ECS treats each update after the first: what it builds on, answers, or refuses. */
+  const ECS = {
+    'uses its current copy': {},
+    'builds from the older copy': { older: true },
+    'answers with the older lists': { answersOlder: true },
+    'ignores a sent list once': { ignores: 1 },
+    'ignores a sent list every time': { ignores: Infinity },
+    'refuses the update': { refuses: true },
+    'answers with the older lists and refuses the correction': {
+      answersOlder: true,
+      refusesCorrection: true,
+    },
+  } as const;
+  const DETACHES = {
+    'the registry alone': [deleteSd],
+    'a target group alone': [() => deleteTg(TG)],
+    'the registry, then a target group': [deleteSd, () => deleteTg(TG)],
+    'a target group, then the registry': [() => deleteTg(TG), deleteSd],
+    'one target group, then another': [() => deleteTg(TG), () => deleteTg(TG2)],
+  } as const;
+
+  const DETACHED: Readonly<Record<keyof typeof DETACHES, readonly string[]>> = {
+    'the registry alone': [SD],
+    'a target group alone': [TG],
+    'the registry, then a target group': [SD, TG],
+    'a target group, then the registry': [TG, SD],
+    'one target group, then another': [TG, TG2],
+  };
+
+  const run = async (
+    how: keyof typeof ECS,
+    what: keyof typeof DETACHES,
+    between = async () => {},
+    then: Array<() => Promise<unknown>> = []
+  ) => {
+    const behavior: {
+      older?: true;
+      answersOlder?: true;
+      ignores?: number;
+      refuses?: true;
+      refusesCorrection?: true;
+    } = ECS[how];
+    let current = START;
+    let older = START;
+    let ignores = behavior.ignores ?? 0;
+    let sent = 0;
+    ecsSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof DescribeServicesCommand) {
+        return { services: [{ status: 'ACTIVE', ...current }] };
+      }
+      const { loadBalancers, serviceRegistries } = (command as UpdateServiceCommand).input;
+      const later = sent++ > 0;
+      if ((later && behavior.refuses) || (sent === 3 && behavior.refusesCorrection)) {
+        throw Object.assign(new Error('x'), { name: 'ServerException' });
+      }
+      const before = current;
+      current = {
+        ...(later && behavior.older ? older : current),
+        ...(loadBalancers && { loadBalancers }),
+        ...(serviceRegistries && { serviceRegistries }),
+      };
+      if (later && ignores-- > 0) current = START;
+      older = before;
+      return { service: later && behavior.answersOlder ? older : current };
+    });
+    const records = {
+      Svc: service('svc', {}, { LoadBalancers: [LB(TG), LB(TG2, 81)], ServiceRegistries: [{ RegistryArn: SD }] }),
+    };
+    const view = deployView(records);
+    for (const [i, detach] of [...DETACHES[what], ...then].entries()) {
+      if (i > 0) await between();
+      await withStackRecords(view, detach);
+    }
+    return { records, current, inputs: updates().map((c) => c.input) };
+  };
+  const targetGroups = (lists: Lists) =>
+    lists.loadBalancers.map((l) => (l as { targetGroupArn: string }).targetGroupArn);
+
+  const rows = (Object.keys(ECS) as Array<keyof typeof ECS>).flatMap((how) =>
+    (Object.keys(DETACHES) as Array<keyof typeof DETACHES>).map((what) => [how, what] as const)
+  );
+  it('covers the whole table', () => expect(rows).toHaveLength(35));
+
+  it.each(rows)('ECS %s: %s', async (how, what) => {
+    const { records, current, inputs } = await run(how, what);
+    const two = DETACHES[what].length === 2;
+    const showsItAgain = two && (how.startsWith('answers') || how.startsWith('ignores'));
+    // One request per detach, and one correction only when an answer shows a detached entry.
+    expect(inputs).toHaveLength(DETACHES[what].length + (showsItAgain ? 1 : 0));
+    const stuck = two && how === 'ignores a sent list every time';
+    const uncorrected = two && how.endsWith('refuses the correction');
+    expect(warn.mock.calls.some(([m]) => /ECS still shows/.test(String(m)))).toBe(stuck || uncorrected);
+    const lastRefused = two && how === 'refuses the update';
+    const done = lastRefused ? DETACHED[what].slice(0, -1) : DETACHED[what];
+    // Every detach ECS accepted is recorded, whatever happened to its correction.
+    expect(records.Svc.observedProperties).toMatchObject({
+      LoadBalancers: [LB(TG), LB(TG2, 81)].filter((lb) => !done.includes(lb.TargetGroupArn)),
+      ServiceRegistries: done.includes(SD) ? [] : [{ RegistryArn: SD }],
+    });
+    if (stuck) return;
+    expect(targetGroups(current)).toEqual([TG, TG2, TG_OOB].filter((arn) => !done.includes(arn)));
+    expect(current.serviceRegistries).toHaveLength(done.includes(SD) ? 0 : 1);
+    expect(warn.mock.calls.some(([m]) => /Could not detach/.test(String(m)))).toBe(lastRefused);
+  });
+
+  it('sends a single detach once more when its own answer still shows the entry', async () => {
+    const base = ecsSend.getMockImplementation()!;
+    live['svc'] = { status: 'ACTIVE', serviceRegistries: [{ registryArn: SD }] };
+    let first = true;
+    ecsSend.mockImplementation(async (command: unknown) => {
+      await base(command);
+      if (!(command instanceof UpdateServiceCommand)) return base(command);
+      const shown = first ? [{ registryArn: SD }] : [];
+      first = false;
+      return { service: { serviceRegistries: shown } };
+    });
+    const records = { Svc: service('svc', {}, { ServiceRegistries: [{ RegistryArn: SD }] }) };
+    await withStackRecords(deployView(records), () => deleteSd());
+    expect(updates().map((c) => c.input.serviceRegistries)).toEqual([[], []]);
+    expect(warn.mock.calls.some(([m]) => /ECS still shows/.test(String(m)))).toBe(false);
+  });
+
+  it('never sends back an entry ECS kept showing', async () => {
+    const { inputs } = await run(
+      'ignores a sent list every time',
+      'the registry, then a target group',
+      undefined,
+      [() => deleteTg(TG2)]
+    );
+    expect(inputs).toHaveLength(5);
+    for (const { loadBalancers, serviceRegistries } of inputs.slice(1)) {
+      expect(serviceRegistries).toEqual([]);
+      expect(loadBalancers!.map((l) => l.targetGroupArn)).not.toContain(TG);
+    }
+  });
+
+  it('past 60 s it leaves the other list alone, and still corrects an answer that brings it back', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const wait = async () => void vi.setSystemTime(Date.now() + 61_000);
+      const fresh = await run('uses its current copy', 'the registry, then a target group', wait);
+      expect(fresh.inputs).toHaveLength(2);
+      expect(fresh.inputs[1]).not.toHaveProperty('serviceRegistries');
+      ecsSend.mockClear();
+      const stale = await run('builds from the older copy', 'the registry, then a target group', wait);
+      expect(stale.inputs).toHaveLength(3);
+      expect(stale.current.serviceRegistries).toEqual([]);
+      expect(targetGroups(stale.current)).toEqual([TG2, TG_OOB]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

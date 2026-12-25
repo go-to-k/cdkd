@@ -1927,6 +1927,11 @@
       "scenarios": []
     },
     {
+      "name": "ecs-hook-role-late-refusal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ecs-schedule-targets",
       "annotated": false,
       "scenarios": []
@@ -2127,6 +2132,11 @@
         "cfn-fallback-cross-stack",
         "exports-index-entries-leave-with-record"
       ]
+    },
+    {
+      "name": "failed-update-accepted-write",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "fallback-recreate-children",
@@ -5723,6 +5733,7 @@
     "ecr-scanning",
     "ecs-cluster-capacity-settings",
     "ecs-gateway-role-propagation",
+    "ecs-hook-role-late-refusal",
     "ecs-schedule-targets",
     "ecs-service-circuit-breaker-rollback",
     "ecs-service-crash-loop",
@@ -5745,6 +5756,7 @@
     "eventbridge-scheduler",
     "eventbus-policy",
     "export-nested-stack",
+    "failed-update-accepted-write",
     "fallback-recreate-children",
     "fifo-sqs-event-source",
     "final-snapshot-delete-parameters",

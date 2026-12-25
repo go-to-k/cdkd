@@ -26,6 +26,7 @@ import { LambdaCoreClient } from '@aws-sdk/client-lambda-core';
 import { awsClientDefaults, type AwsClientDefaults } from './aws-client-defaults.ts';
 import { currentStackAwsScope, runInStackAwsScope } from './stack-aws-scope.ts';
 import { quietS3Logger } from './sdk-call-log.ts';
+import { notingAcceptedCalls } from './accepted-writes.ts';
 import { API_GATEWAY_MAX_ATTEMPTS, withApiGatewayPacing } from './apigateway-pacing.ts';
 import { IAM_MAX_ATTEMPTS } from './iam-max-attempts.ts';
 import { s3ClientDefaults } from './s3-client-defaults.ts';
@@ -121,7 +122,7 @@ export class AwsClients {
       this.s3Client = new S3Client({
         ...this.clientOptions,
         ...s3ClientDefaults(),
-        logger: quietS3Logger(),
+        logger: notingAcceptedCalls(quietS3Logger()),
       });
     }
     return this.s3Client;

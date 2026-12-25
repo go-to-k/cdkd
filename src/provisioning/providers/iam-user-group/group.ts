@@ -1,3 +1,4 @@
+import { unlessGone } from '../iam-unless-gone.js';
 import { markNameTaken } from '../../name-taken.js';
 import { diffPrincipalNames } from '../../iam-policy-targets.js';
 import { putRespelledInlinePolicy, type PreparedRespell } from '../iam-policy/respell.js';
@@ -690,11 +691,13 @@ export async function updateGroupManagedPolicies(
 
   for (const policyArn of removed) {
     throwIfDeadlineExpired();
-    await this.iamClient.send(
-      new DetachGroupPolicyCommand({
-        GroupName: groupName,
-        PolicyArn: policyArn,
-      })
+    await unlessGone(() =>
+      this.iamClient.send(
+        new DetachGroupPolicyCommand({
+          GroupName: groupName,
+          PolicyArn: policyArn,
+        })
+      )
     );
     recordOwnWriteRemoval(GROUP_TYPE, groupName, 'ManagedPolicyArns', policyArn);
     log.debug(`Detached managed policy ${v(policyArn)} from group ${v(groupName)}`);

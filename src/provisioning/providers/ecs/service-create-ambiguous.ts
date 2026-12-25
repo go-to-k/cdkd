@@ -29,6 +29,8 @@ export interface AmbiguousCreateServiceAttempt {
   readonly attemptStartMs: number;
   readonly heldBefore: NameHeldBefore;
   readonly heldBeforeMeasured: boolean;
+  /** An earlier attempt's service, which this deploy deleted, may still hold the name. */
+  readonly ownDraining: boolean;
 }
 
 /**
@@ -109,8 +111,10 @@ async function settle(
   }
 
   if (found !== undefined) {
-    if (found.status === 'INACTIVE') {
-      log.debug(`ECS service ${logicalId} is INACTIVE after its ambiguous CreateService failure`);
+    if (found.status === 'INACTIVE' || (attempt.ownDraining && found.status === 'DRAINING')) {
+      log.debug(
+        `ECS service ${logicalId} is ${found.status} after its ambiguous CreateService failure`
+      );
       return undefined;
     }
     const arn = found.serviceArn!;

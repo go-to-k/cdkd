@@ -86,6 +86,7 @@ import {
   wrapSteadyStateError,
   settleService,
 } from './ecs/service-create.js';
+import type { UnassumedRole } from '../../deployment/retryable-errors/late-role-refusal.js';
 import { updateService } from './ecs/service-update.js';
 import {
   deleteService,
@@ -244,6 +245,13 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
   ecsClient?: ECSClient;
   taskDefinitionCreateClient?: ECSClient;
   readonly providerRegion = ambientRegion();
+  /**
+   * Services deleted because ECS could not assume these roles, for the engine's next create. Keyed
+   * by cluster and name: that create can fail without an ARN.
+   */
+  readonly servicesToCreateAgain = new Map<string, readonly UnassumedRole[]>();
+  /** Physical ids of services whose update failed for that reason, for the engine's next update. */
+  readonly servicesToRollOutAgain = new Set<string>();
   logger: ConsoleLogger = getLogger().child('ECSProvider');
 
   /**
@@ -531,8 +539,12 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     return createService.call(this, logicalId, resourceType, properties, log, replayingState);
   }
 
-  serviceNameHeld(cluster: string | undefined, serviceName: string): Promise<boolean> {
-    return serviceNameHeld.call(this, cluster, serviceName);
+  serviceNameHeld(
+    cluster: string | undefined,
+    serviceName: string,
+    ownDraining?: boolean
+  ): Promise<boolean> {
+    return serviceNameHeld.call(this, cluster, serviceName, ownDraining);
   }
 
   wrapWaiterResultError(error: unknown, logicalId: string, log: MaskedLogSinks): unknown {
@@ -544,9 +556,18 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     waitError: unknown,
     cluster: unknown,
     log: MaskedLogSinks,
-    offerNoWait = true
+    offerNoWait = true,
+    unassumed: readonly UnassumedRole[] = []
   ): Error {
-    return wrapSteadyStateError.call(this, logicalId, waitError, cluster, log, offerNoWait);
+    return wrapSteadyStateError.call(
+      this,
+      logicalId,
+      waitError,
+      cluster,
+      log,
+      offerNoWait,
+      unassumed
+    );
   }
 
   settleService(

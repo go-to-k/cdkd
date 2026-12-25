@@ -108,6 +108,8 @@ export async function replayRollbackUnbound(
     lateFailedOps?: {
       ops: readonly FailedOperation[];
       run: (ops: FailedOperation[]) => Promise<LateFailedOpsRun>;
+      /** The completed operations an op waits for, where its dependencies do not say it. */
+      awaits?: ReadonlyMap<FailedOperation, ReadonlySet<string>>;
     };
   } = {}
 ): Promise<RollbackReplayResult> {
@@ -560,14 +562,15 @@ export async function replayRollbackUnbound(
         !reads(f, unrestored) &&
         (all ||
           (!reads(f, waiting) &&
-            stringDependencies(f.previousState?.dependencies).every(
-              (id) => !opIds.has(id) || reversalRan.has(id)
-            )))
+            [
+              ...(options.lateFailedOps?.awaits?.get(f) ??
+                stringDependencies(f.previousState?.dependencies)),
+            ].every((id) => !opIds.has(id) || reversalRan.has(id))))
     );
     if (all) {
       for (const f of lateQueue.filter((op) => !ready.includes(op))) {
         ctx.logger.warn(
-          safeMsg`Rollback: ${shownLogicalId(f.logicalId)}, which the failed deploy had deleted, is not re-created until the secret it reads is restored, which generates a new value. Run the rollback again once the secret's failure above is fixed, or pass --orphan with the logical id of the secret to leave the secret as it is.`
+          safeMsg`Rollback: ${shownLogicalId(f.logicalId)}${options.lateFailedOps?.awaits?.has(f) ? ' is not reverted' : ', which the failed deploy had deleted, is not re-created'} until the secret it reads is restored, which generates a new value. Run the rollback again once the secret's failure above is fixed, or pass --orphan with the logical id of the secret to leave the secret as it is.`
         );
         // Counted, so the caller keeps the journal entry that re-creates it.
         result.failures++;
@@ -576,7 +579,7 @@ export async function replayRollbackUnbound(
     if (ready.length === 0) return;
     for (const f of ready) lateQueue.splice(lateQueue.indexOf(f), 1);
     ctx.logger.debug(
-      safeMsg`  Rollback: re-creating ${ready.map((f) => safe(f.logicalId)).join(', ')} after the reversal of what ${ready.length === 1 ? 'it names' : 'they name'}`
+      safeMsg`  Rollback: replaying ${ready.map((f) => safe(f.logicalId)).join(', ')} after the reversal of what ${ready.length === 1 ? 'it names' : 'they name'}`
     );
     const ran = await options.lateFailedOps.run(ready);
     for (const id of ran.movedUpstreams) reversalUpstreams.add(id);

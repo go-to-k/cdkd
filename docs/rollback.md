@@ -91,15 +91,55 @@ state matches AWS after the rollback.
 ### The resource whose update failed
 
 An update can fail after AWS accepted part of it: a DynamoDB index that is
-still building, an encryption change in progress, or a Cloud Control handler
-that changed one property and then failed on the next. cdkd records those
-properties as unsettled. On the Cloud Control route that is every property
-the failed update sent, unless Cloud Control refused the request outright or
-its handler found no resource to update. The automatic rollback waits for them to stop
-changing, up to 30 minutes, and then sets them back to the properties cdkd
-had recorded, as CloudFormation rolls back a failed update. An item the failed
-update added, such as that index, is deleted, but only when the update itself
-added it and the recorded properties do not name it.
+still building, an ECS service whose new tasks never start, or a Cloud Control
+handler that changed one property and then failed on the next. The automatic
+rollback sets the resource back to the properties cdkd had recorded, as
+CloudFormation rolls back a failed update.
+
+For some types, such as DynamoDB tables and every type cdkd updates through
+Cloud Control, cdkd records which properties may still be changing, as
+unsettled. The rollback waits for them to stop changing, up to 30 minutes,
+before it sets them back. Every other property the failed update changed is
+set back by undoing what that update sent. An item it added, such as that
+index, is removed; an item only another resource or a person added stays.
+
+The update may have stopped before some of it. So when AWS rejects the undo,
+other than for missing permissions or a passing conflict, cdkd reads the
+resource and undoes what AWS holds. When that read cannot show that nothing is
+left, cdkd names the properties to check and counts the undo as failed. So
+does a property that cannot be set back in place; the next deploy names it,
+leaves it as it is, and goes on.
+
+Some settings of a DynamoDB table (an index's capacity limits, a stream's
+resource policy and tags) show up only when cdkd asks for them, so cdkd asks
+for those the failed update sent. For a stream, that needs
+`dynamodb:GetResourcePolicy` and `dynamodb:ListTagsOfResource`.
+
+- One that AWS holds at another value may belong to another tool: cdkd leaves
+  it and warns, also under `--revert-failed`. It does the same for a tag whose
+  value is a secret, and for a table's whole resource policy when AWS refused
+  the one the update sent.
+- When cdkd cannot tell, because another value is a secret it keeps no copy of
+  or a policy differs only in its principal, the undo stops and says so.
+  Remove the setting in AWS, or declare it in the template to keep it, and
+  deploy again.
+- After the rollback journal is gone, for example after a plain
+  `cdkd rollback`, cdkd no longer knows what was sent. The next deploy names
+  the properties to check.
+
+An update AWS refused outright changed nothing, so nothing is reverted. One
+whose answer never arrived (a dropped connection, a server error) may have, so
+it is.
+
+A custom resource whose handler failed its `Update`, or did not answer in time,
+gets another `Update` with the previous properties, as in CloudFormation;
+`OldResourceProperties` are those of the failed deploy. When the same deploy
+changed the handler, or something it depends on, that is rolled back first, so
+the old handler takes the call, and the resources that deploy created are
+deleted after it. cdkd keeps no copy of a `NoEcho` value, so the handler may get
+`***` for one in `OldResourceProperties`. If the call fails too, cdkd warns and
+goes on, deleting the created resources as well, and
+`cdkd rollback <stack> --revert-failed` tries again.
 
 When the failed update itself removed the resource (an API Gateway method's
 handler deletes the method before it applies the change), the rollback
@@ -119,9 +159,14 @@ are reverted after it. Press {kbd:ctrl+c} to stop waiting; the rollback
 journal keeps everything not yet reverted for `cdkd rollback`.
 
 When the properties are still changing after the wait, or setting them back
-fails, cdkd warns and keeps them unsettled. The next deploy converges them,
-or `cdkd rollback <stack> --revert-failed` retries the revert. Under
-`--no-rollback` nothing is reverted.
+fails, cdkd warns. The next deploy sends the template's values again, even
+when they equal the recorded ones, or `cdkd rollback <stack> --revert-failed`
+retries the revert. The same holds after `--no-rollback`, which reverts
+nothing. A plain `cdkd rollback` does not revert the failed update, and it
+clears the journal the next deploy reads: use `--revert-failed` there, also
+for a failed update inside a nested stack. When
+the template equals the record, `cdkd diff` lists only the properties recorded
+as unsettled, not the others the next deploy sends again.
 
 ### What a rollback cannot bring back
 

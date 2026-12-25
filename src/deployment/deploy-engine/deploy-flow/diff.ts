@@ -1,3 +1,4 @@
+import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { settleStackTagChildRuns } from '../../nested-stack-tags.js';
 import { numberParameterText } from '../../scalar-coerce.js';
@@ -173,6 +174,7 @@ export async function calculateDeployDiff(
       ? engine.options.pinCcApi.logicalIds
       : undefined
   );
+  planResentUpdates(changes, effectiveTemplate, engine.replacementRun.resentUpdates);
   markUnfinishedChildRuns(changes, unfinishedChildren);
   const expectedChildTags = await settleStackTagChildRuns({
     changes,

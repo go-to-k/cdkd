@@ -48,8 +48,9 @@ vi.mock('@aws-sdk/client-s3', async () => {
 // carries (go-to-k/cdkd#8597), which is asserted here rather than dropped.
 function clientConfigs(): Array<{ region?: string; profile?: string; credentials?: unknown }> {
   return s3ClientFactory.mock.calls.map((call) => {
-    const { requestHandler, ...rest } = (call[0] ?? {}) as Record<string, unknown>;
+    const { requestHandler, logger, ...rest } = (call[0] ?? {}) as Record<string, unknown>;
     expect(requestHandler).toEqual(expect.any(NodeHttpHandler));
+    expect(logger).toBeDefined();
     return rest;
   }) as Array<{
     region?: string;
