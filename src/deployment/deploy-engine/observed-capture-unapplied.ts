@@ -132,13 +132,18 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
     const previous = prior!.properties!;
     const current = record.properties!;
     const sentCurrent = sentDesiredOf(cmp, current);
+    // An unsettled key's update starts from the live read, so it may remove entries neither
+    // template names.
+    const liveStart = unsettledPropertiesOf(prior!);
     const shows = (key: string): boolean =>
       !sentValueUnheld(
         cmp,
         key,
         current,
         sentCurrent,
-        withoutUntouchedListEntries(record.resourceType, key, readback, previous, current)
+        liveStart.has(key)
+          ? readback
+          : withoutUntouchedListEntries(record.resourceType, key, readback, previous, current)
       );
     if (candidates.length > 0) {
       const before = prior!.observedProperties!;
@@ -211,7 +216,15 @@ async function sentUnheldMarkKeys(
       properties
     );
     const sent = sentDesiredOf(cmp, properties);
-    return keys.filter((key) => sentValueUnheld(cmp, key, properties, sent, baseline));
+    return keys.filter((key) =>
+      sentValueUnheld(
+        cmp,
+        key,
+        properties,
+        sent,
+        withoutUntouchedListEntries(record.resourceType, key, baseline, properties, properties)
+      )
+    );
   } catch {
     return keys;
   }

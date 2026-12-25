@@ -13,6 +13,8 @@ import {
 } from '../../../src/deployment/deploy-engine/untouched-list-entries.js';
 import { sentUnshownDriftKeys } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
 import type { DriftedOutcome } from '../../../src/cli/commands/drift/outcome.js';
+import { unappliedMarkKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
+import { withUnsettledRecordChanges } from '../../../src/cli/commands/drift/unsettled-changes.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
 
@@ -54,7 +56,8 @@ async function capture(
   key: string,
   before: unknown[],
   after: unknown[],
-  read: unknown[]
+  read: unknown[],
+  priorExtra: Partial<ResourceState> = {}
 ): Promise<ResourceState> {
   const cap = new ObservedCapture({
     logger: { debug: () => {}, warn: () => {} },
@@ -73,6 +76,7 @@ async function capture(
       observedProperties: { [key]: before },
       attributes: {},
       dependencies: [],
+      ...priorExtra,
     },
   };
   const next: Record<string, ResourceState> = {
@@ -115,6 +119,64 @@ describe('the capture after a list update (#9335)', () => {
     const [a, b, c, extra] = [1, 2, 3, 9].map((n) => entry(key, n));
     const record = await capture(type, key, [a, b], [a, c], [extra, a]);
     expect(record.sentUnshownKeys).toContain(key);
+  });
+});
+
+describe('the capture: spellings and starting points (#9335)', () => {
+  const role = 'AWS::IAM::Role';
+  const sg = 'AWS::EC2::SecurityGroup';
+
+  it('matches an IAM name whatever its case, as the update does', async () => {
+    const arn = 'arn:aws:iam::aws:policy/ReadOnlyAccess';
+    const record = await capture(role, 'ManagedPolicyArns', [], [arn], [arn, 'arn:aws:iam::aws:policy/Extra']);
+    expect(record.sentUnshownKeys ?? []).not.toContain('ManagedPolicyArns');
+    const read = { ManagedPolicyArns: [arn.toLowerCase()] };
+    expect(withoutUntouchedListEntries(role, 'ManagedPolicyArns', read, {}, { ManagedPolicyArns: [arn] })).toBe(
+      read
+    );
+  });
+
+  it('keeps a rule whose description the read still shows the old way unshown', async () => {
+    const old = { ...rule(443), Description: 'old' };
+    const record = await capture(sg, 'SecurityGroupIngress', [old], [{ ...rule(443), Description: 'new' }], [
+      old,
+      rule(22, '10.1.0.0/16'),
+    ]);
+    expect(record.sentUnshownKeys).toContain('SecurityGroupIngress');
+  });
+
+  it('compares the whole read when the update started from the live list', async () => {
+    const [a, b, extra] = [1, 2, 9].map((n) => entry('ManagedPolicyArns', n));
+    const record = await capture(role, 'ManagedPolicyArns', [a], [a, b], [extra, a, b], {
+      unsettledProperties: ['ManagedPolicyArns'],
+    });
+    expect(record.sentUnshownKeys).toContain('ManagedPolicyArns');
+  });
+});
+
+describe('an unsettled list read against the template (#9335)', () => {
+  it.each(CASES)('$type $key: only a missing template entry counts', async ({ type, key }) => {
+    const [a, c, extra] = [1, 3, 9].map((n) => entry(key, n));
+    const { provider } = realAws.getProviderFor({ resourceType: type, provisionedBy: 'sdk' });
+    const record = (live: unknown[]): ResourceState => ({
+      physicalId: 'p-1',
+      resourceType: type,
+      provisionedBy: 'sdk',
+      properties: { [key]: [a, c] },
+      observedProperties: { [key]: live },
+      unsettledProperties: [key],
+    });
+    expect(await unappliedMarkKeys(record([extra, a, c]), provider)).toEqual([]);
+    expect(await unappliedMarkKeys(record([extra, a]), provider)).toEqual([key]);
+    const drift = (live: unknown[]): Promise<unknown[]> =>
+      withUnsettledRecordChanges({
+        resource: record([a, c]),
+        provider,
+        aws: { [key]: live },
+        changes: [],
+      });
+    expect(await drift([extra, a, c])).toEqual([]);
+    expect((await drift([extra, a])).map((change) => (change as { path: string }).path)).toEqual([key]);
   });
 });
 
