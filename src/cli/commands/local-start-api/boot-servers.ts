@@ -35,6 +35,7 @@ import {
   filterSpecsForWebSocketApi,
 } from './servers.js';
 import { resolveMtlsConfig } from './flags.js';
+import { warnUnenforcedMutualTls } from './startup-warnings.js';
 
 export async function bootServers({
   options,
@@ -74,6 +75,7 @@ export async function bootServers({
       'mTLS enabled: client certificates required (chain check against --mtls-truststore at TLS handshake).'
     );
   }
+  if (!mtlsConfig) warnUnenforcedMutualTls(initialMaterial.stacks);
 
   const initialGroups = groupRoutesByServer(initialMaterial.routes);
   const servers: BootedApiServer[] = [];
@@ -121,6 +123,7 @@ export async function bootServers({
       sigV4WarnedForeignIds,
       sigV4Strict: options.strictSigv4 === true,
       ...(defaultRegion && { defaultRegion }),
+      ...(options.region !== undefined && { sigV4Region: options.region }),
     });
     servers.push({ group, server: started });
     if (basePort !== 0) nextPort += 1;

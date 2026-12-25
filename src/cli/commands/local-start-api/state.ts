@@ -46,6 +46,26 @@ export function stateBundleKey(stackName: string, workload: AwsEmulatorWorkload)
   return real === undefined ? stackName : JSON.stringify([stackName, real]);
 }
 
+/**
+ * Carry each Lambda-authorized route's deployed API id from the loaded state, so the method ARN
+ * the authorizer's policy is matched against names the deployed API (cdk-local `withDeployedApiIds`).
+ */
+export function withDeployedApiIds(
+  routesWithAuth: RouteWithAuth[],
+  stateByStack: ReadonlyMap<string, StackStateBundle>
+): RouteWithAuth[] {
+  return routesWithAuth.map((entry) => {
+    const kind = entry.authorizer?.kind;
+    if (kind !== 'lambda-token' && kind !== 'lambda-request') return entry;
+    const { apiStackName, apiLogicalId } = entry.route;
+    if (apiStackName === undefined || apiLogicalId === undefined) return entry;
+    const physicalId = stateByStack.get(stateBundleKey(apiStackName, UNNAMED_WORKLOAD))?.state
+      .resources[apiLogicalId]?.physicalId;
+    if (typeof physicalId !== 'string' || physicalId.length === 0) return entry;
+    return { ...entry, route: { ...entry.route, deployedApiId: physicalId } };
+  });
+}
+
 export interface StackStateBundle {
   state: StackState & StateRecordProvenance;
   region?: string;

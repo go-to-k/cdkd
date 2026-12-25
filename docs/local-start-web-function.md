@@ -190,8 +190,9 @@ passes a request to the server only when:
 
 - its SigV4 signature verifies against your local AWS credentials, for service
   `lambda` and, when one is known, the stack's literal region or `--region`;
-- its `X-Amz-Content-SHA256` header carries the body's SHA-256 in hex.
-  `UNSIGNED-PAYLOAD` is refused.
+- it carries an `X-Amz-Content-SHA256` header holding a hex SHA-256 digest;
+  `UNSIGNED-PAYLOAD` is refused. When the header is signed, the digest must
+  match the body.
 
 Anything else gets 403 `{"Message":"Forbidden"}`: a request signed with an
 access key you do not hold, a SigV4a request and a WebSocket upgrade

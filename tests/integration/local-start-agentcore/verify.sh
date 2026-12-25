@@ -117,7 +117,7 @@ if [ -z "${AWS_ACCESS_KEY_ID:-}" ] && command -v aws >/dev/null 2>&1; then
 fi
 if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
   [ -n "${CI:-}" ] && fail "no AWS credentials available to exercise --sigv4 signing (CI is set, expected creds)"
-  echo "[verify]   SKIP step 8/9: no AWS credentials available to exercise --sigv4 signing"
+  echo "[verify]   SKIP step 8/9 and step 9b's signed requests: no AWS credentials available to sign with"
 else
   boot_server --sigv4 --no-verify-auth
   echo "[verify]   ready (sigv4): ${HTTP_URL}"
@@ -129,22 +129,28 @@ else
   echo "[verify] step 9: SIGTERM tears the --sigv4 container down (no orphan)"
   stop_server
   assert_orphan_free
-
-  echo "[verify] step 9b: the default serve requires SigV4 for bedrock-agentcore"
-  boot_server --region us-east-1
-  UNSIGNED_CODE="$(curl -sS -o /dev/null -w '%{http_code}' "${HTTP_URL}/ping" || true)"
-  [ "${UNSIGNED_CODE}" = "403" ] || fail "unsigned GET /ping returned '${UNSIGNED_CODE}', expected 403"
-  SIGV4_ARGS=(--user "${AWS_ACCESS_KEY_ID}:${AWS_SECRET_ACCESS_KEY}")
-  [ -z "${AWS_SESSION_TOKEN:-}" ] || SIGV4_ARGS+=(-H "x-amz-security-token: ${AWS_SESSION_TOKEN}")
-  WRONG_SVC_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --aws-sigv4 "aws:amz:us-east-1:lambda" \
-    "${SIGV4_ARGS[@]}" "${HTTP_URL}/ping" || true)"
-  [ "${WRONG_SVC_CODE}" = "403" ] || fail "GET /ping signed for lambda returned '${WRONG_SVC_CODE}', expected 403"
-  SIGNED_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --aws-sigv4 "aws:amz:us-east-1:bedrock-agentcore" \
-    "${SIGV4_ARGS[@]}" "${HTTP_URL}/ping" || true)"
-  [ "${SIGNED_CODE}" = "200" ] || fail "GET /ping signed for bedrock-agentcore returned '${SIGNED_CODE}', expected 200"
-  stop_server
-  assert_orphan_free
 fi
+
+echo "[verify] step 9b: the default serve requires SigV4 for bedrock-agentcore"
+boot_server --region us-east-1
+UNSIGNED_CODE="$(curl -sS -o /dev/null -w '%{http_code}' "${HTTP_URL}/ping" || true)"
+[ "${UNSIGNED_CODE}" = "403" ] || fail "unsigned GET /ping returned '${UNSIGNED_CODE}', expected 403"
+# The credentials reach curl through a config on stdin, never argv.
+signed_ping_code() {
+  {
+    printf 'user = "%s:%s"\n' "${AWS_ACCESS_KEY_ID}" "${AWS_SECRET_ACCESS_KEY}"
+    [ -z "${AWS_SESSION_TOKEN:-}" ] || printf 'header = "x-amz-security-token: %s"\n' "${AWS_SESSION_TOKEN}"
+  } | curl -sS -o /dev/null -w '%{http_code}' --aws-sigv4 "aws:amz:us-east-1:$1" -K - \
+    "${HTTP_URL}/ping" || true
+}
+if [ -n "${AWS_ACCESS_KEY_ID:-}" ]; then
+  WRONG_SVC_CODE="$(signed_ping_code lambda)"
+  [ "${WRONG_SVC_CODE}" = "403" ] || fail "GET /ping signed for lambda returned '${WRONG_SVC_CODE}', expected 403"
+  SIGNED_CODE="$(signed_ping_code bedrock-agentcore)"
+  [ "${SIGNED_CODE}" = "200" ] || fail "GET /ping signed for bedrock-agentcore returned '${SIGNED_CODE}', expected 200"
+fi
+stop_server
+assert_orphan_free
 
 echo "[verify] step 10: a Docker build context escaping the assembly is refused (go-to-k/cdkd#3597)"
 # `../victim` holds a working agent, so a build that followed the escape would succeed and boot.
@@ -176,4 +182,4 @@ grep -Eq "source\.directory='?\.\./victim'? which resolves to .*victim'?, outsid
   || fail "start-agentcore did not name the escaping build context in its refusal"
 assert_orphan_free
 
-echo "[verify] PASS: start-agentcore served the warm HTTP contract (ping + invocations with injected session-id), the /ws bridge, and --sigv4-signed forwarding, cleaned up its container on each shutdown, and refused an escaping build context"
+echo "[verify] PASS: start-agentcore served the warm HTTP contract (ping + invocations with injected session-id), the /ws bridge, --sigv4-signed forwarding and the inbound SigV4 gate (unsigned and wrong-service 403, bedrock-agentcore-signed 200), cleaned up its container on each shutdown, and refused an escaping build context"

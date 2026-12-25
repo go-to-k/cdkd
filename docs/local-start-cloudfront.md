@@ -238,7 +238,7 @@ CloudFront can reach it:
 | `always` | Every request is served |
 | Any other, or one whose `SigningBehavior` the template does not show | A request carrying its own `Authorization` header gets 403; one without is served |
 
-cdkd warns at startup about each such origin.
+cdkd warns at startup about each origin it denies or restricts.
 
 ### Lambda Web Function endpoint origins
 

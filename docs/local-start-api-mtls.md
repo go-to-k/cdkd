@@ -106,7 +106,9 @@ client certificate.
 cdkd does not read mutual TLS settings from `AWS::ApiGateway::DomainName` or
 `AWS::ApiGatewayV2::DomainName`. The three flags are the only configuration.
 To match a deployed domain, pass the CA bundle you uploaded to that domain's
-trust store as `--mtls-truststore`.
+trust store as `--mtls-truststore`. Without the flags, cdkd warns at startup
+about each such domain that declares `MutualTlsAuthentication`, since its
+routes are served without client certificates.
 
 ## Changing the certificates
 

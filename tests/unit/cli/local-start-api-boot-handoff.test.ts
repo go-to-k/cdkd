@@ -299,6 +299,8 @@ describe('local start-api: the handler -> bootServers hand-off (go-to-k/cdkd#583
   it('reads the folded options: region, host, ports, --strict-sigv4', () => {
     const [http, ws] = h.startCalls as [Record<string, unknown>, Record<string, unknown>];
     expect(http['defaultRegion']).toBe('us-west-2');
+    // `--region` pins the SigV4 credential-scope region of an AWS_IAM route (cdk-local#1086).
+    expect(http['sigV4Region']).toBe('us-west-2');
     expect(http['host']).toBe('0.0.0.0');
     expect(http['port']).toBe(5000);
     expect(ws['port']).toBe(5001);
