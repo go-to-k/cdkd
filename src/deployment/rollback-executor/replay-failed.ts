@@ -633,13 +633,13 @@ export async function replayFailedOperationsUnbound(
               ? `  Rollback: reverting the failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}), ` +
                   `which AWS had accepted in part or in full, to its pre-deploy properties`
               : !fromRecord
-              ? `  Rollback: force-reverting failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
+                ? `  Rollback: force-reverting failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
                   `to its pre-deploy properties (--revert-failed; remote state is unknown)`
-              : own.lateSuccess
-                ? `  Rollback: reverting the failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}), ` +
-                  `whose call completed after the deploy gave up on it, to its pre-deploy properties`
-                : `  Rollback: reverting what the failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
-                  `left unsettled (${[...own.names].map(safe).join(', ')}) to its pre-deploy properties`
+                : own.lateSuccess
+                  ? `  Rollback: reverting the failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}), ` +
+                    `whose call completed after the deploy gave up on it, to its pre-deploy properties`
+                  : `  Rollback: reverting what the failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
+                    `left unsettled (${[...own.names].map(safe).join(', ')}) to its pre-deploy properties`
           );
           const { provider, provisionedBy: revertVia } = ctx.providerRegistry.getProviderFor({
             resourceType: op.resourceType,

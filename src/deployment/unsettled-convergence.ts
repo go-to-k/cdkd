@@ -445,8 +445,7 @@ export function restoredBaseline(
   const marked = unsettledPropertiesOf(restored);
   return {
     observed: restored.observedProperties,
-    trusts: (name) =>
-      !marked.has(name) && sentAsRecorded(restored, sent, name),
+    trusts: (name) => !marked.has(name) && sentAsRecorded(restored, sent, name),
   };
 }
 
@@ -463,8 +462,7 @@ export function deployedBaseline(
   return {
     observed,
     trusts: (name, same) =>
-      sentAsRecorded(record, sent, name) &&
-      !same(before[name], observed?.[name]),
+      sentAsRecorded(record, sent, name) && !same(before[name], observed?.[name]),
   };
 }
 

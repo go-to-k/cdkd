@@ -9497,6 +9497,7 @@
         "diff-prefix-migration",
         "drift-revert",
         "drift-verbatim-readback",
+        "failed-update-accepted-write",
         "generated-name-lifecycle",
         "getatt-iam-waf-s3vectors-evaluator",
         "getatt-vpc-managed-policy",
@@ -9530,6 +9531,9 @@
         "drift-verbatim-readback": [
           "l1",
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "generated-name-lifecycle": [
           "literal"
@@ -9606,6 +9610,7 @@
         "drift-verbatim-readback",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "force-delete-options",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
@@ -9659,6 +9664,9 @@
         ],
         "export-imported-bucket-notification": [
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "force-delete-options": [
           "literal"
@@ -9793,6 +9801,7 @@
         "eventbridge-scheduler",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-msk-source",
@@ -10181,6 +10190,9 @@
         ],
         "export-imported-bucket-notification": [
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "firehose-iceberg-destination": [
           "l1"

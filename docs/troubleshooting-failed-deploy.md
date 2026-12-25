@@ -41,9 +41,11 @@ On this page:
                         └─────────────┘ └───────────────┘ └──────────────┘
 ```
 
-The resource whose update failed is not reverted by the automatic rollback.
-When its update had already sent a change that AWS applies on its own time
-(today, a Firehose delivery stream's encryption Start or Stop), cdkd records
+The automatic rollback also sets back the resource whose update failed, when
+AWS had accepted part of that update
+([The resource whose update failed](rollback.md#the-resource-whose-update-failed)).
+When the update had already sent a change that AWS applies on its own time
+(such as a Firehose delivery stream's encryption Start or Stop), cdkd records
 the property as unsettled on that resource, because AWS may finish the change
 or keep the old setting. `cdkd drift` lists such properties. The next
 `cdkd deploy` sends them again, whichever template it deploys, and the

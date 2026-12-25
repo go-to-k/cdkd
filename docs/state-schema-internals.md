@@ -330,7 +330,9 @@ absent value (an older binary's journal, or a confirmed delete) keeps the
 re-create. A failed UPDATE whose own call reached AWS and marked keys
 unsettled records `ownUpdateMarked: true` (additive, no bump; #8662), so a
 later `--revert-failed` that finds its resource gone re-creates it, as the
-automatic rollback does on the run's marks. An absent value (an older binary's
+automatic rollback does on the run's marks. One whose write AWS accepted with
+no key marked records `acceptedWrite: true` (additive, no bump; #9326): the
+next deploy sends the template's values again. An absent value (an older binary's
 journal) leaves the record's unsettled names to decide. A create-first
 replacement of a resource with a create-only credential (an access key rotated
 by `Serial`) records `readersPresent` (whether anything in the template or

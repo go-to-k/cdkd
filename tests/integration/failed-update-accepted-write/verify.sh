@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+cd "$(dirname "$0")"
+
+STACK=CdkdFailedUpdateAcceptedWrite
+REGION="${AWS_REGION:-us-east-1}"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+STATE_PREFIX="cdkd/${STACK}/${REGION}"
+
+cleanup() {
+  echo "==> Cleanup"
+  set +eu
+  [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    for key in state.json lock.json rollback-journal.json; do
+      aws s3 rm "s3://${STATE_BUCKET}/${STATE_PREFIX}/${key}" >/dev/null 2>&1
+    done
+  fi
+  [ -n "${LOG:-}" ] && rm -f "${LOG}"
+  set -eu
+}
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+[ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
+[ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
+[ -d node_modules ] || npm install
+echo "==> Pre-run cleanup"; cleanup
+LOG="$(mktemp -t cdkd-accepted-write.XXXXXX)"
+
+deploy() { # usage: deploy <mode> [args...]
+  local mode="$1"
+  shift
+  CDKD_TEST_MODE="${mode}" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
+}
+
+deploy_failing() { # usage: deploy_failing [args...]
+  local rc=0
+  deploy fail "$@" >"${LOG}" 2>&1 || rc=$?
+  cat "${LOG}"
+  if [ "${rc}" = "0" ] || ! grep -q 'Failed to update IAM role Role: NoSuchEntity' "${LOG}"; then
+    echo "FAIL: the update did not fail on the policy that does not exist (rc=${rc}); the arm was not exercised" >&2
+    exit 1
+  fi
+}
+
+expect_policies() { # usage: expect_policies <when> <AWS managed policy>...
+  local when="$1" have want inline
+  shift
+  want="$(printf '%s\n' "$@" SIBLING | LC_ALL=C sort | tr '\n' ' ')"
+  have="$(aws iam list-attached-role-policies --role-name "${ROLE}" --query 'AttachedPolicies[].PolicyArn' --output text |
+    tr '\t' '\n' | sed -e 's#^arn:aws:iam::aws:policy/##' -e 's#^arn:.*#SIBLING#' | LC_ALL=C sort | tr '\n' ' ')"
+  inline="$(aws iam list-role-policies --role-name "${ROLE}" --query 'PolicyNames' --output text)"
+  if [ "${have}" != "${want}" ] || [ "${inline}" != "SiblingInline" ]; then
+    echo "FAIL: ${when}, the role has [${have}] and inline [${inline}], expected [${want}] and [SiblingInline]" >&2
+    exit 1
+  fi
+  echo "    ${when}: ${have}"
+}
+
+echo "==> Phase 1: base deploy"
+deploy base
+ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}/state.json" - --region "${REGION}" | jq -r '.resources.Role.physicalId')"
+expect_policies "after the first deploy" AmazonS3ReadOnlyAccess
+
+echo "==> Phase 2: the update fails after one attach (automatic rollback)"
+deploy_failing
+expect_policies "after the automatic rollback" AmazonS3ReadOnlyAccess
+
+echo "==> Phase 3: the same under --no-rollback, then the old template"
+deploy_failing --no-rollback
+expect_policies "after the failed deploy" AmazonS3ReadOnlyAccess AmazonSQSReadOnlyAccess
+deploy base
+expect_policies "after the old template" AmazonS3ReadOnlyAccess
+deploy base >"${LOG}" 2>&1
+grep -q 'No changes detected' "${LOG}" || { cat "${LOG}"; echo "FAIL: a second deploy of the same template still found changes" >&2; exit 1; }
+
+echo "==> Phase 4: the same under --no-rollback, then a third template"
+deploy_failing --no-rollback
+expect_policies "after the failed deploy" AmazonS3ReadOnlyAccess AmazonSQSReadOnlyAccess
+deploy third
+expect_policies "after the third template" AmazonS3ReadOnlyAccess AmazonSNSReadOnlyAccess
+
+echo "==> Phase 5: destroy"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "the role is still there after destroy" aws iam get-role --role-name "${ROLE}"
+assert_gone "the state is still there after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/state.json"
+echo "PASS: ${STACK}"

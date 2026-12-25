@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const send = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/utils/aws-clients.js', () => {
-  const other = { send: vi.fn().mockResolvedValue({}) };
+  const other = { send: async () => ({}) };
   return {
     getAwsClients: () => ({
       cloudControl: { send, config: { region: async () => 'us-east-1' } },

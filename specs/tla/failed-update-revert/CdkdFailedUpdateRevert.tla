@@ -55,6 +55,7 @@
      src/provisioning/cloud-control/update-conflict-resend.ts
      src/deployment/deploy-engine/update-in-place/unsettled-marks.ts
      src/utils/accepted-writes.ts
+     src/deployment/resent-updates.ts
 
    Code map:
      DeleteOutside  someone deletes the resource before the deploy.
@@ -72,10 +73,15 @@
                     handlerRefusedUpdate); before, it marked the patch's keys.
 
                     SdkRoute: the update runs in an SDK provider.  MarkAccepted
-                    (main, #9326): unsettled-marks.ts#acceptedWriteMarker marks
-                    every changed key once the SDK logs an accepted write
-                    (accepted-writes.ts#noteAcceptedCall); before, only a
-                    provider that marked its own keys did.
+                    (main, #9326): unsettled-marks.ts#acceptedWriteNoter notes
+                    the update once the SDK logs an accepted write
+                    (accepted-writes.ts#noteAcceptedCall), and the journal
+                    carries it, so the rollback undoes what was sent and the
+                    next deploy sends again
+                    (resent-updates.ts#updatesToResend); before, only a
+                    provider that marked its own keys was reverted.  `uns`
+                    stands for that note here.  Not modelled: a custom
+                    resource and a nested stack, which note nothing.
 
      ReportApplied  the handler made the whole change and reported a failure;
                     the read does not show it yet (`lag`).
