@@ -134,6 +134,7 @@ describe('DeployEngine: NoEcho values on a replacement delete (go-to-k/cdkd#4682
         updateForStack: vi.fn().mockResolvedValue(undefined),
         prefetch: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

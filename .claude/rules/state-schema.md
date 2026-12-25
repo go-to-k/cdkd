@@ -38,6 +38,7 @@ interface StackState {
   nestedStackTags?: Record<string, Record<string, string>>; // no bump: row -> child's applied stack tags (#6871)
   signalReceiverStackId?: string; // no bump: CFn signal receiver's StackId, AWS::StackId's value; destroy deletes it (#6705)
   supersededJournalSegments?: { timestamp: number; runId?: string }[]; // no bump: journal segments a SUCCESS save superseded; only success saves write it, never a failure save; `cdkd rollback` keeps only their proven orphans (#7524)
+  destroyUnsettled?: { since: number; inFlight?: string[]; checkedAt?; by?: 'deploy' }; // no bump (#9194): unfinished destroy or removal pass; all carry it; its end or a deploy settling each suspect clears it
   lastModified: number;
 }
 
@@ -65,7 +66,7 @@ interface ResourceState {
   metadata?: Record<string, unknown>;
   deletionPolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate'; // v5+
   updateReplacePolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate'; // v5+
-  provisionedBy?: 'sdk' | 'cc-api'; // v7+: routing layer (absent = SDK; NOT pinned — routing re-decides)
+  provisionedBy?: 'sdk' | 'cc-api'; // v7+: routing layer (absent = SDK; NOT pinned: re-decided)
   observedBaselineRefused?: true; // v10+: import refused a baseline; no writer may synthesize one from `properties`
   observedBaselineRefusalReason?: 'unverifiable-parameter' | 'incomplete-resolution'; // no bump: only the first survives an in-place UPDATE
   noEchoLeaves?: (string | number)[][]; // v11+: coordinates in `properties` stored `***` for a NoEcho parameter / declared-NoEcho GetAtt
@@ -90,13 +91,13 @@ interface ResourceState {
 
 Neither field hashes a secret-derived value. `noEchoValueMacs` (KMS MAC, no oracle): `docs/state-schema-internals.md`. The input field is SEPARATE so an older binary still sends template edits; an input entry whose `+sha256:` half differs from the text entry is stale and is re-baselined without sending. A template literal equal to a `NoEcho` value or a resolved needle gets `REFUSED_FINGERPRINT` (no hash). Helpers: `src/deployment/masked-property-fingerprints.ts`; the save rebuilds both only for a bag `propertiesToRecord` wrote this deploy; absent keeps the pre-#4451 comparison.
 
-`secretNamedAttributes` (#3869): PRINT-ONLY attribute KEYS, read by `secretNameNeedlesOf`, rewritten per create / update; absent = unknown.
+`secretNamedAttributes` (#3869): PRINT-ONLY attribute KEYS, read by `secretNameNeedlesOf`, rewritten per write; absent = unknown.
 
 ## `exportNames` (v9+)
 
 `outputs` is keyed by output NAME, and an output carrying `Export:` is ADDITIONALLY aliased under its export name in the same bag (`src/deployment/outputs-export-alias.ts`).
 
-Readers use ONE predicate, `importableOutputKeys(state)` (`src/types/state/helpers.ts`): `exportNames` intersected with the bag when present, every key when not. The FIELD is the discriminator, not `version`: `undefined` = NOT KNOWN (the legacy rule), `[]` = KNOWN to export nothing. A save that RE-RESOLVES outputs writes the set, `[]` included (unlike `imports` / `outputReads`); one that CARRIES a bag spreads `exportNamesCarriedFrom(previous)`.
+Readers use ONE predicate, `importableOutputKeys(state)` (`src/types/state/helpers.ts`): `exportNames` within the bag when present, else every key. The FIELD is the discriminator, not `version`: `undefined` = NOT KNOWN (the legacy rule), `[]` = KNOWN to export nothing. A save that RE-RESOLVES outputs writes the set, `[]` included (unlike `imports` / `outputReads`); one that CARRIES a bag spreads `exportNamesCarriedFrom(previous)`.
 
 ## `stackInstanceId` and name generations (v13+, #5064)
 
@@ -106,7 +107,7 @@ Id stacks only: the generated-name suffix hashes the generation (`src/state/name
 
 ## `conditionVerdicts` (no bump)
 
-A deploy's verdict for each condition `cdkd diff` cannot evaluate (its closure reaches a secret-fed parameter). Each entry's `fingerprint` hashes the condition's definitions and the parameter inputs they read, a secret-fed one as its `{{resolve:...}}` expression; the diff reuses the verdict ONLY on an equal fingerprint, else takes FALSE. All three live in `src/deployment/condition-verdicts.ts`. Absent or malformed = no record (`readRecordedConditionVerdicts`). Spreading writers carry it.
+A deploy's verdict for each condition `cdkd diff` cannot evaluate (its closure reads a secret-fed parameter). `fingerprint` hashes the condition's definitions and the inputs they read (a secret-fed one as its `{{resolve:...}}`); the diff reuses one ONLY on an equal fingerprint, else FALSE. All three: `src/deployment/condition-verdicts.ts`. Absent/malformed = none (`readRecordedConditionVerdicts`); spreading writers carry it.
 
 ## `outputs`
 
@@ -127,25 +128,25 @@ Absent re-enters the matrix: rule 2 needs a RECORDED `'cc-api'`.
 Routing matrix (`ProviderRegistry.getProviderFor`):
 
 1. `Custom::*`, `AWS::CloudFormation::CustomResource` -> Custom Resource provider, `'sdk'`.
-2. Recorded `'cc-api'` (sticky) -> Cloud Control, UNLESS `wouldReturnToSdkProvider` lets it leave: rules 3-7 decide, flipping to `'sdk'`.
-3. SDK Provider -> it, unless (4) `--allow-unsupported-properties` leaves an SDK-unwired key -> Cloud Control; (5) allowed: warn.
-6. No SDK Provider -> Cloud Control if CC supports the type, or (7) `--allow-unsupported-types` names it.
+2. Recorded `'cc-api'` (sticky) -> Cloud Control, unless `wouldReturnToSdkProvider` lets rules 3-7 flip it to `'sdk'`.
+3. SDK Provider -> it, unless (4) an SDK-unwired key `--allow-unsupported-properties` leaves -> Cloud Control; (5) allowed: warn.
+6. No SDK Provider -> Cloud Control if it supports the type, or (7) `--allow-unsupported-types` names it.
 
 **Sticky**: no SDK Provider backfill moves a `'cc-api'` resource back. Exemptions, `--pin-cc-api`: [provisioning-sticky-routing.md](provisioning-sticky-routing.md). `--recreate-via-*` migrate by destroy + recreate.
 
 ## `outputReads` (v8+)
 
-The `imports` sibling for `Fn::GetStackOutput`: one entry per **same-account** resolution (cross-region yes, cross-account `RoleArn` never), omitted when empty; informational only.
+The `imports` sibling for `Fn::GetStackOutput`: one entry per **same-account** resolution (cross-region yes, `RoleArn` never), omitted when empty; informational.
 
 ## `observedBaselineRefused` (v10+)
 
-`cdkd import` DECLINED an `observedProperties` baseline here, so no observed-state writer (deploy auto-refresh, `state refresh-observed`, `drift --accept` / `--revert`) may synthesize one from `properties`. `undefined` = NOT refused.
+`cdkd import` DECLINED an `observedProperties` baseline, so no observed-state writer (deploy auto-refresh, `state refresh-observed`, `drift --accept` / `--revert`) may synthesize one from `properties`.
 
 `observedBaselineRefusalReason` (no bump, #3462) never appears without the marker. `'unverifiable-parameter'`: the resource reads a parameter not provably deployed at the `Default` import and deploy bind, so `updateInPlace`'s rebuild carries both, NO readback. Only a replacement / CREATE clears them, a re-import that HAD a deployed-parameter source ARM 4 did not name, or `state refresh-observed --accept-refused` judged against `--template` (#3466); `buildStackState` carries both across a re-import on an unchanged physical id. Other arms record `'incomplete-resolution'`. ABSENT (older binary, #3468) is read FAIL CLOSED via `resourcesNamingDeclaredParameter` (`src/analyzer/parameter-dependence.ts`, "yes" on an unreadable template): `stampReasonlessParameterRefusals` stamps it at deploy start, before any readback, `buildStackState` carries it; a definition naming no declared parameter clears on UPDATE. "Is a baseline refused?" tests the marker alone; the pair via `hasUnverifiableParameterRefusal`, a template-less REMEDY through `refusedBaselineRemedy` (#3465).
 
 ## `noEchoLeaves` / `noEchoAttributeNames` (v11+)
 
-Written each deploy save by `applyNoEchoPersist` (`src/deployment/deploy-engine/noecho.ts`); coordinates are segment arrays, no value. A record the deploy WROTE is recomputed, one it did not keeps its field + witness-confirmed leaves (#4831), one with NONE (pre-v11) takes today's template positions. A non-mask stored leaf where today masks is the MIGRATION WITNESS (`witnessNormalize`): `version` certifies no redaction. `noEchoAttributeNames` comes from the DECLARATION (never which attributes hold `***`), unioned with earlier masked names. Spreading writers carry both. `noEchoExactEchoLeaves` (#4656) is echo behaviour: set only by a readback handed `***` there, never cleared by `differs`, kept while in `noEchoLeaves`; reset by a create-only replacement, dropped on update fallback.
+Written each deploy save by `applyNoEchoPersist` (`src/deployment/deploy-engine/noecho.ts`): segment arrays, no value. A record the deploy WROTE is recomputed, one it did not keeps its field + witness-confirmed leaves (#4831), one with NONE (pre-v11) takes today's template positions. A non-mask stored leaf where today masks is the MIGRATION WITNESS (`witnessNormalize`): `version` certifies no redaction. `noEchoAttributeNames` comes from the DECLARATION (never which attributes hold `***`), unioned with earlier masked names. Spreading writers carry both. `noEchoExactEchoLeaves` (#4656) is echo behaviour: set only by a readback handed `***` there, never cleared by `differs`, kept while in `noEchoLeaves`; reset by a create-only replacement, dropped on update fallback.
 
 ## `referenceProvenance` / `outputReferenceProvenance` (v12+)
 
@@ -161,7 +162,7 @@ Per member path (closed vocabulary: `GlobalSecondaryIndexes`, `Tags`, `DesiredSh
 
 ## `observedProperties` (v3+)
 
-Set per create / update by a fire-and-forget `readCurrentState`, drained at the final save; import too. Drift reads it, else `properties`.
+Set per create/update/import by a fire-and-forget `readCurrentState`, drained at the final save; drift reads it, else `properties`.
 
 ## Rollback journal (NOT part of the state schema)
 

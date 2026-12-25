@@ -169,7 +169,7 @@ function install(ops: unknown[] = OPS, resources?: StackState['resources']): voi
     region: REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: {},
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: vi.fn(),
   });
 }

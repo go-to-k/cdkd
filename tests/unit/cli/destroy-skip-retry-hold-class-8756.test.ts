@@ -267,6 +267,7 @@ describe('every custom-resource skip arm: the destroy holds dependencies exactly
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       stackDestroy: true,
       ...extra,

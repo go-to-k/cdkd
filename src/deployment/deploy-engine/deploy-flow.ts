@@ -9,7 +9,12 @@ import {
   pruneStoppedSiblingMembersBestEffort,
   stampReasonlessParameterRefusals,
 } from './observed-capture.js';
-import { captureStoredNoEchoNamingValues, stateNamingSecrets } from './masking.js';
+import {
+  captureStoredNoEchoNamingValues,
+  secretNameBagFor,
+  stateNamingSecrets,
+} from './masking.js';
+import { withPrintingSecrets } from '../resource-secrets-scope.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { withStackScope, type StackScope } from '../../provisioning/resource-name.js';
 import { stackInstanceIdOf } from '../../state/stack-instance-id.js';
@@ -50,6 +55,7 @@ import { secretNamedRecordNeedles } from '../secret-name-needles.js';
 import { isKnownTokenFreeState } from '../../state/token-free-state.js';
 import { executeDeployment } from './execute.js';
 import { refuseUnreadableLoadedState } from './deploy-flow/load-checks.js';
+import { reconcileDestroyUnsettled } from './deploy-flow/destroy-unsettled.js';
 import { settleHeldCredentialCopies } from './credential-held-superseded.js';
 import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { settleJournalAtStart } from './deploy-flow/journal-at-start.js';
@@ -170,7 +176,7 @@ export async function doDeployWithPrefetch(
       else delete currentState.terminationProtection;
     }
     stackInstanceIdOf(currentState, displayStackName(stackName));
-    const loadedNameGenerations = nameGenerationsOf(currentState);
+    let loadedNameGenerations = nameGenerationsOf(currentState);
     const nameScope = (): StackScope => {
       const stackInstanceId = stackInstanceIdOf(currentState, displayStackName(stackName));
       return {
@@ -235,6 +241,20 @@ export async function doDeployWithPrefetch(
       currentStateData,
       refactorMarker,
     });
+    const droppedByDestroy = await reconcileDestroyUnsettled(
+      {
+        providerRegistry: engine.providerRegistry,
+        childState: async (child) =>
+          (await engine.stateBackend.getState(child, engine.stackRegion))?.state ?? null,
+        logger: engine.logger,
+        withPrinting: (logicalId, read) =>
+          withPrintingSecrets(secretNameBagFor(engine.secretsRun, logicalId), read),
+      },
+      stackName,
+      currentState,
+      new Set(Object.keys(template.Resources ?? {}))
+    );
+    if (droppedByDestroy > 0) loadedNameGenerations = nameGenerationsOf(currentState);
     heldKeyRead = settleHeldCredentialCopies(engine, stackName, currentState);
     recordStackAccessKeys(currentState);
     const migrationPending = currentStateData?.migrationPending ?? false;

@@ -791,6 +791,7 @@ describe('provider remedies (other)', () => {
       accountId: '123456789012',
       awsClients: {},
       stateBucket: 'cdkd-state-test',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       dagBuilder: {},
       diffCalculator: {},
       options: { concurrency: 1 },

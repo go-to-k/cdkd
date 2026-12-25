@@ -1,0 +1,6 @@
+{
+  "scenarios": [
+    "cfn-fallback-cross-stack",
+    "exports-index-entries-leave-with-record"
+  ]
+}

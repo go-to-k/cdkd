@@ -17,6 +17,10 @@ export interface SecretMaskingContext {
  * desiredFromAwsReadback means an AWS readback, not any state-borne bag: don't set it on rollback
  * reverts, or update() may delete live config.
  */
+/** Member names only: `true` stands for every recorded value, which can be a secret or its mask. */
+export type DeclaredMembers = { readonly [name: string]: DeclaredNode };
+export type DeclaredNode = true | readonly DeclaredNode[] | DeclaredMembers;
+
 export interface UpdateContext extends SecretMaskingContext {
   maskStackSecretNames?: ((text: string) => string) | undefined;
   desiredFromAwsReadback?: boolean;
@@ -24,8 +28,11 @@ export interface UpdateContext extends SecretMaskingContext {
   /**
    * An `update()` that replaces the resource itself must await this before it creates or deletes
    * anything. It throws when another stack still imports an export that reads the resource.
+   * 'create-first' promises that the old resource stays as it was until `beforeOldDelete`.
    */
-  beforeReplace?: (() => Promise<void>) | undefined;
+  beforeReplace?: ((order: 'create-first' | 'delete-first') => Promise<void>) | undefined;
+
+  beforeOldDelete?: (() => void) | undefined;
 
   declaredEmptyProperties?: ReadonlySet<string> | undefined;
 
@@ -36,6 +43,9 @@ export interface UpdateContext extends SecretMaskingContext {
   siblingSgRuleIds?: ReadonlySet<string> | undefined;
 
   revertTemplateProperties?: Readonly<Record<string, unknown>> | undefined;
+
+  /** On a drift revert, whose desired bag is a read-back: what the record's template declares. */
+  declaredMembers?: DeclaredMembers | undefined;
 
   revertRecordedImageId?: string | undefined;
 

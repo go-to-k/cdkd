@@ -279,7 +279,8 @@ exit code, since only the deploy reads whether the old resource still exists.
 
 An old copy a [refused consumer](cross-stack-references.md#a-refused-deploy)
 may still use is kept by a deploy while a stack outside that deploy's run
-(the stacks named, plus the stacks they depend on) names it, so the diff of
+(the stacks named, plus the stacks they depend on, without those the deploy
+leaves [to CloudFormation](mixed-estates.md#both-stacks-in-one-cdk-app)) names it, so the diff of
 the same stacks shows it on this line, with the stacks that still use it,
 instead of on the line above. It is no
 change: `--fail` and `--fail-on=destructive` ignore it, and
@@ -450,7 +451,7 @@ The full rules are in
 | `--security-only` | off | Print only the security changes of stacks that broaden permissions. See [`--security-only`](#security-only). |
 | `--json` | off | Emit the diff as JSON. See [cdkd diff: JSON output](cli-diff-json.md). |
 | `--use-cdk-bootstrap-assets` | off | Compare against the CDK bootstrap asset destinations verbatim, skipping cdkd's asset-storage redirection. |
-| `--no-cfn-fallback` | fallback on | Do not fall back to CloudFormation when a cross-stack reference is missing from cdkd state. See [`--no-cfn-fallback` (deploy / diff)](cli-deploy-safety-ci-flags.md#no-cfn-fallback-deploy-diff). |
+| `--no-cfn-fallback` | fallback on | Do not fall back to CloudFormation when a cross-stack reference is missing from cdkd state, and diff a dependency stack CloudFormation manages. See [`--no-cfn-fallback` (deploy / diff)](cli-deploy-safety-ci-flags.md#no-cfn-fallback-deploy-diff). |
 | `--update-policy`, `--no-update-policy` | skipped | Preview the `UpdatePolicy` attributes `cdkd deploy --update-policy` honors: an Auto Scaling group's `AutoScalingReplacingUpdate` shows as a replacement. Per-app: `cdk.json` `context.cdkd.updatePolicy`. See [`UpdatePolicy` is opt-in](supported-features.md#updatepolicy-is-opt-in). |
 | `--replace-resource <logicalId>` | — | Deprecated, removed in v1.0.0. Preview `cdkd deploy --replace-resource`: the named resource shows as the replacement that deploy plans, its readers updated or replaced, with the same refusals. Repeatable. See [`--replace-resource`](cli-deploy-safety.md#replace-resource-deploy). |
 | `--prefix-user-supplied-names` | off | Preview `cdkd deploy --prefix-user-supplied-names`: keep the stack-name prefix on declared names. Without it, a role or managed policy an earlier deploy prefixed shows as the replacement the deploy makes when it updates it. Also read from `CDKD_PREFIX_USER_SUPPLIED_NAMES` and `cdk.json`. See [Names prefixed with the stack name](#names-prefixed-with-the-stack-name). |

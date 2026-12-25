@@ -33,7 +33,8 @@
        model does not distinguish it.  Every OTHER write must be an action.
      - A command that changes nothing the model has: a rollback with nothing
        to roll back, a destroy with no record, a kill before a command's
-       first modelled step, a destroy's refused delete. *)
+       first modelled step, a destroy's refused delete, a destroy's delete of
+       a recorded resource AWS no longer holds. *)
 EXTENDS Naturals, Sequences, FiniteSets, TraceData
 
 CONSTANTS Res, MaxDeploys, MaxCrashes, MaxRollbacks,
@@ -44,14 +45,15 @@ VARIABLES aws, props, pidRes, st, jr, ledger,
           nextPid, deploysLeft, crashesLeft, rbLeft,
           rbSeg, rbOps, rbPend,
           lastSuccess, staleAct, popped, dupPop,
-          sup, atStart, rec, isInit, rbLetGo, dsNamed,
+          sup, atStart, rec, isInit, rbLetGo, dsNamed, mark, dsGone,
           tr,   \* which trace
           i     \* the next unconsumed event
 
 J == INSTANCE CdkdJournal
 jvars == <<aws, props, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved,
            nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend,
-           lastSuccess, staleAct, popped, dupPop, sup, atStart, rec, isInit, rbLetGo, dsNamed>>
+           lastSuccess, staleAct, popped, dupPop, sup, atStart, rec, isInit, rbLetGo, dsNamed,
+           mark, dsGone>>
 
 Log == Traces[tr]
 E == Log[i]
@@ -102,7 +104,7 @@ Act(e) ==
          \/ e.cmd = "deploy" /\ JournalGoesLater(i) /\ J!Settle /\ LedgerIs(e)
          \/ e.cmd = "deploy" /\ ~JournalGoesLater(i) /\ J!SettleDelFail /\ LedgerIs(e)
          \* The destroy's record delete starts with the ledger's (state-record.ts deleteState).
-         \/ e.cmd = "destroy" /\ J!DsDeleteState /\ LedgerIs(e)
+         \/ e.cmd = "destroy" /\ J!DsDeleteLedger /\ LedgerIs(e)
     [] e.k = "aws" /\ e.op = "create" ->
          \E r \in Res : r = e.r /\ J!Create(r) /\ mem'[r] = e.pid
     [] e.k = "aws" /\ e.op = "update" /\ e.cmd = "deploy" ->
@@ -121,11 +123,13 @@ Act(e) ==
     [] e.k = "state" /\ e.cmd = "rollback" ->
          \/ J!RbSave /\ StateIs(e)
          \/ J!RbPop /\ StateIs(e)
-    [] e.k = "state" /\ e.cmd = "destroy" -> J!DsDeleteState /\ StateIs(e)
+    \* An incremental save dropping deleted rows, or the record's delete.
+    \* The first is the destroyUnsettled save before any delete (#9194): the rows as loaded.
+    [] e.k = "state" /\ e.cmd = "destroy" -> (J!DsMark \/ J!DsSave \/ J!DsDeleteRecord) /\ StateIs(e)
     [] e.k = "journal" /\ e.cmd = "deploy" ->
          (J!FailJournal \/ J!Settle) /\ JournalIs(e)
     [] e.k = "journal" /\ e.cmd = "rollback" -> J!RbPop /\ JournalIs(e)
-    [] e.k = "journal" /\ e.cmd = "destroy" -> J!DsDeleteState /\ JournalIs(e)
+    [] e.k = "journal" /\ e.cmd = "destroy" -> J!DsDeleteJournal /\ JournalIs(e)
     [] e.k = "delfail" -> J!SettleDelFail
     [] e.k = "kill" -> J!Crash
     [] e.k = "end" /\ e.cmd = "destroy" -> J!DsKeep
@@ -142,6 +146,10 @@ Stutter(e) ==
   \/ e.k = "end" /\ pc = "idle"
   \/ e.k = "delfail" /\ pc = "idle"   \* the settle already took SettleDelFail at its ledger forget
   \/ e.k = "delfail" /\ e.cmd = "destroy" /\ pc = "ds"   \* a refused delete changes nothing; the destroy then keeps the record (DsKeep)
+  \* A destroy's delete of a row whose resource is already gone (a killed run's
+  \* row, #9215): AWS changes nothing; DsSave then drops the row.
+  \/ e.k = "aws" /\ e.cmd = "destroy" /\ e.op = "delete" /\ pc = "ds"
+     /\ e.pid \notin aws /\ \E r \in Res : r = e.r /\ st[r] = e.pid
 
 \* An action when one explains the event, else a stutter: an event is never
 \* left to both (TLC reports any dead end as a deadlock).

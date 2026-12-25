@@ -24,6 +24,7 @@ vi.mock('../../../src/utils/logger.js', async (importOriginal) => {
 });
 
 import { acquireStackLock, type StackLockOptions } from '../../../src/cli/commands/stack-lock-guard.js';
+import { registerForceQuitFlush } from '../../../src/deployment/force-quit-journal.js';
 
 const REGION = 'us-east-1';
 
@@ -142,6 +143,55 @@ describe('acquireStackLock (go-to-k/cdkd#2174)', () => {
     // The recovery context reaches the clause, not just the name and region.
     expect(text).toContain('--state-bucket test-bucket');
     await lock.release({ failureMessage: 'x' });
+  });
+
+  it('go-to-k/cdkd#9194: with a force-quit flush registered, the SECOND signal writes it, then releases, then exits', async () => {
+    const lm = makeLockManager();
+    const order: string[] = [];
+    let land!: () => void;
+    const registration = registerForceQuitFlush(async () => {
+      order.push('flush');
+      await new Promise<void>((resolve) => (land = resolve));
+      order.push('flushed');
+      return undefined;
+    });
+    lm.releaseLock.mockImplementation(async () => {
+      order.push('release');
+    });
+    exitSpy.mockImplementation(((code: number) => {
+      order.push(`exit:${code}`);
+    }) as unknown as typeof process.exit);
+    const lock = await acquireStackLock(opts(lm));
+    const handler = newListener(before);
+    handler();
+    handler();
+    await vi.waitFor(() => expect(order).toEqual(['flush']));
+    expect(stderr.join('')).toContain('Force-quit: stack lock may not be released.');
+    land();
+    await vi.waitFor(() => expect(order).toEqual(['flush', 'flushed', 'release', 'exit:130']));
+    registration.unregister();
+    await lock.release({ failureMessage: 'x' });
+  });
+
+  it('go-to-k/cdkd#9194: a flush that never lands keeps the lock and still exits 130 within the bound', async () => {
+    const lm = makeLockManager();
+    let land!: () => void;
+    const registration = registerForceQuitFlush(
+      () => new Promise<undefined>((resolve) => (land = () => resolve(undefined)))
+    );
+    const lock = await acquireStackLock(opts(lm));
+    const handler = newListener(before);
+    const started = Date.now();
+    handler();
+    handler();
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(130), { timeout: 3000 });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+    expect(lm.releaseLock).not.toHaveBeenCalled();
+    // Settle it so the next case sees no flush in progress.
+    land();
+    await new Promise((r) => setImmediate(r));
+    registration.unregister();
+    void lock;
   });
 
   it('a first-signal notice that THROWS is swallowed, and the interrupt still counts', async () => {

@@ -85,26 +85,22 @@ const ROUTES: ReadonlyArray<{
   name: string;
   options: Record<string, unknown>;
   update: Update;
-  nothingSent: boolean;
 }> = [
   {
     name: 'Cloud Control cannot update the type',
     options: {},
-    nothingSent: true,
     update: () => Promise.reject(ccRefusal()),
   },
   {
     name: '--replace after a refused update',
     options: { replace: true },
-    nothingSent: false,
     update: (id) => Promise.reject(new ResourceUpdateNotSupportedError(TYPE, id)),
   },
   {
     name: 'the provider replaces inside its update',
     options: {},
-    nothingSent: true,
     update: async (id, _physicalId, context) => {
-      await context.beforeReplace?.();
+      await context.beforeReplace?.('create-first');
       return { physicalId: `${id}-new`, wasReplaced: true };
     },
   },
@@ -209,7 +205,7 @@ describe('a replacement the plan did not list is asked about before it runs (go-
         );
         expect(messages(error)).toContain('T was not replaced');
         expect(messages(error)).toContain('approve T with "destructive=<construct path>"');
-        expect(isRefusedBeforeApplying(error, 'T')).toBe(route.nothingSent);
+        expect(isRefusedBeforeApplying(error, 'T')).toBe(true);
         expect(approve).toHaveBeenCalledTimes(1);
         expect(provider['create']).not.toHaveBeenCalled();
         expect(provider['delete']).not.toHaveBeenCalled();

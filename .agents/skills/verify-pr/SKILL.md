@@ -136,7 +136,7 @@ Present results as a table:
 | broad / local / schema-migration integ run (when in scope) | run/n-a |
 | code review (incl. shared-utility callers) | pass/issues found/pending |
 | live-test changed behavior | pass/skipped/issues found |
-| retrospective + rule proposals | done/skipped |
+| retrospective + tooling fixes | done/skipped |
 | residual review-nit sweep (fixed / TODO-issue / won't-do) | N items / 0 unhandled |
 | every TODO carries `Session-fit` / `Severity` / `Effort` / `Estimate` | N classified / 0 open `now` |
 | auto-close audit (no `Closes (#N)` in body) | clean / N traps fixed |

@@ -270,6 +270,11 @@ gates:
       - "src/cli/commands/destroy-runner/under-lock.ts"
       - "src/cli/commands/destroy-runner/ledger-only-creates.ts"
       - "src/cli/commands/destroy-runner/superseded-schedule.ts"
+      - "src/cli/commands/destroy-runner/unsettled-marker.ts"
+      - "src/cli/commands/stack-lock-guard.ts"
+      - "src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts"
+      - "src/deployment/deploy-engine/execute/cleanup-removals.ts"
+      - "src/deployment/deploy-engine/execute/removal-marker.ts"
       - "src/cli/commands/rollback/replay.ts"
       - "src/cli/commands/rollback/ledger-hold.ts"
       - "src/cli/commands/rollback/superseded-segments.ts"
@@ -288,6 +293,7 @@ gates:
       - "src/deployment/mirrored-members.ts"
       - "src/deployment/outside-members.ts"
       - "src/deployment/rollback-executor/replay-revert-unapplied.ts"
+      - "src/deployment/rollback-executor/replay-masked-baseline.ts"
       - "src/cli/commands/import/observed-capture.ts"
       - "src/deployment/deploy-engine/dependencies.ts"
       - "src/deployment/deploy-engine/deploy-flow.ts"
@@ -489,6 +495,8 @@ gates:
       - "src/deployment/deploy-engine/unrecorded-creates.ts"
       - "src/cli/commands/destroy-runner/ledger-only-creates.ts"
       - "src/deployment/deploy-engine/name-collision.ts"
+      # unsent-update/CdkdUnsentUpdate.tla (#9195).
+      - "src/deployment/deploy-engine/replacement/run-state.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
       # reverted-version/CdkdRevertedVersion.tla (#9140).
@@ -498,6 +506,10 @@ gates:
       - "src/deployment/deploy-engine/deploy-flow/no-change.ts"
       # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
       - "src/provisioning/cloud-control/lattice-draining-targets.ts"
+      # export-index-removal/CdkdExportIndexRemoval.tla (#9202).
+      - "src/state/stack-record-removal.ts"
+      - "src/state/export-index-store.ts"
+      - "src/deployment/intrinsic-resolver/cross-stack/import-value.ts"
       # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).
       - "src/cli/commands/state/destroy.ts"
       - "src/cli/commands/state/destroy-order.ts"

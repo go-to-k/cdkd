@@ -194,6 +194,7 @@ describe('DeployEngine - a failed deploy forgets the children it never restored 
         updateForStack: vi.fn().mockResolvedValue(undefined),
         prefetch: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );
@@ -297,6 +298,7 @@ describe('DeployEngine - a failed deploy forgets the children it never restored 
           updateForStack: vi.fn().mockResolvedValue(undefined),
           prefetch: vi.fn().mockResolvedValue(undefined),
           lookup: vi.fn().mockResolvedValue(null),
+          loadCount: 1,
           patchEntry: vi.fn().mockResolvedValue(undefined),
         } as never
       );

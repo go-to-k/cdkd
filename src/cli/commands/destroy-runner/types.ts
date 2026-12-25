@@ -75,7 +75,7 @@ export interface DestroyRunnerContext {
 
   resourceTimeoutByType?: Record<string, number>;
 
-  exportIndexStore?: ExportIndexStore;
+  exportIndexStore: ExportIndexStore;
 
   allowUnsupportedTypes?: string[];
 

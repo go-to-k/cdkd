@@ -22,7 +22,7 @@ import {
 } from '../../../src/provisioning/providers/create-token-ledger.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { resetIdempotencyTokensForTests } from '../../../src/provisioning/providers/idempotency-token.js';
-import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import { RESOURCE_NOT_FOUND, type CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
@@ -85,10 +85,12 @@ export type Cmd =
       killWhen?: (step: string) => boolean;
       /** MBT: the logical ids whose delete AWS refuses (the model's DsKeep). */
       failDeleteOf?: string[];
-      /** MBT: the record's delete fails (the ledger's first, when there is one): DsKeep with nothing live. */
-      failRecordDelete?: boolean;
+      /** MBT: DsKeep with nothing live: deleteState's delete of this object fails, stopping it. */
+      failRecordDelete?: 'ledger' | 'journal' | 'record';
       /** The logical ids the app no longer declares, or no app at all (`cdkd state destroy`). */
       drop?: string[] | 'no-app';
+      /** MBT: releases each write and provider delete at the model's step, as a deploy's. */
+      hold?: RunProc['hold'] & {};
       onProc?: (proc: RunProc) => void;
     };
 
@@ -112,7 +114,7 @@ export interface RunProc extends Proc {
   crashAt: number;
   killWhen?: (step: string) => boolean;
   /** MBT: holds a provider call (`entry` at its start, `aws` before its effect) as `Proc.hold` holds a write. */
-  hold?: (call: { kind: 'put' | 'delete' | 'entry' | 'aws'; key?: string; body?: string; verb?: string; res?: string }) => Promise<void>;
+  hold?: (call: { kind: 'put' | 'delete' | 'entry' | 'aws'; key?: string; body?: string; verb?: string; res?: string; pid?: string }) => Promise<void>;
   finalSave: boolean;
   onDeath: () => void;
 }
@@ -200,6 +202,8 @@ export class World {
   ep = 0;
   /** The model's lastSuccess: the epoch of the last deploy whose success save landed. */
   lastSuccess = 0;
+  /** The model's dsGone: every physical id a destroy deleted (#9194). */
+  readonly destroyDeleted = new Set<string>();
   /** Segment identity -> the epoch of the deploy that wrote it. */
   readonly segEpoch = new Map<string, number>();
   /** Segment identities in the stored journal after the last write. */
@@ -251,6 +255,7 @@ export class World {
     this.record(proc, what, key);
     if (key === this.keys.state && proc.kind === 'deploy' && proc.finalSave) {
       this.lastSuccess = proc.ep;
+      this.checkDeployConverges();
     }
     if (key === this.keys.journal) this.journalWritten(proc);
     this.checkNoUntrackedOrphan();
@@ -336,6 +341,15 @@ export class World {
       this.violate(
         `NoStaleReplay: rollback ${kind} of ${pid} replays a segment of deploy ${newest}, older than the success of deploy ${this.lastSuccess}`
       );
+    }
+  }
+
+  /** DeployConverges (CdkdJournal.tla): a success save names no resource a destroy deleted. */
+  checkDeployConverges(): void {
+    for (const [r, record] of Object.entries(this.state()?.resources ?? {})) {
+      if (this.destroyDeleted.has(String(record.physicalId))) {
+        this.violate(`DeployConverges: the success save names ${r}=${record.physicalId}, which a destroy deleted`);
+      }
     }
   }
 
@@ -438,9 +452,18 @@ function providerFor(
           Object.assign(new Error('injected delete refusal'), { name: 'ValidationException' })
         );
       }
-      world.aws.delete(physicalId);
-      world.step(proc, `delete ${logicalId}=${physicalId}`);
+      if (proc.hold) await proc.hold({ kind: 'aws', verb: 'delete', res: logicalId, pid: physicalId });
+      if (proc.dead) return never();
+      // `(gone)`: AWS held nothing (a killed destroy's row); the model's aws is unchanged.
+      const gone = !world.aws.delete(physicalId);
+      if (proc.kind === 'destroy' && !gone) world.destroyDeleted.add(physicalId);
+      world.step(proc, `delete ${logicalId}=${physicalId}${gone ? ' (gone)' : ''}`);
       return after(undefined);
+    },
+    // What a deploy after a killed destroy reads (go-to-k/cdkd#9194): the fake AWS, not a step.
+    readCurrentState: async (physicalId: string) => {
+      if (proc.dead) return never();
+      return after(world.aws.has(physicalId) ? {} : RESOURCE_NOT_FOUND);
     },
     ...(world.tokenless === undefined
       ? {
@@ -623,7 +646,7 @@ async function rollback(world: World, proc: RunProc) {
     region: REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: {},
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: vi.fn(),
   };
   await rollbackCommand(STACK, {
@@ -642,13 +665,16 @@ async function destroy(
   world: World,
   proc: RunProc,
   failDeleteOf: readonly string[] = [],
-  failRecordDelete = false,
-  drop: string[] | 'no-app' = []
+  failRecordDelete?: 'ledger' | 'journal' | 'record',
+  drop: string[] | 'no-app' = [],
+  hold?: RunProc['hold']
 ) {
   journalHooks.provider = providerFor(world, proc, undefined, 'plain', failDeleteOf);
-  // The destroy's journal delete is best-effort; the record's delete starts
-  // with the ledger's (state-record.ts deleteState), which fails it closed.
-  if (failRecordDelete) proc.failDeleteOf = ['rollback-journal.json', 'create-tokens.json'];
+  if (hold) proc.hold = hold;
+  // deleteState deletes the ledger, the journal, then the record, each failing it closed.
+  if (failRecordDelete !== undefined) {
+    proc.failDeleteOf = { ledger: 'create-tokens.json', journal: 'rollback-journal.json', record: '/state.json' }[failRecordDelete];
+  }
   const backend = backendFor(world, proc);
   const loaded = await backend.getState(STACK, REGION);
   if (loaded === null) {
@@ -670,6 +696,7 @@ async function destroy(
     baseRegion: REGION,
     stateBucket: 'b',
     statePrefix: 'cdkd',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     skipConfirmation: true,
     stackDestroy: true,
     ...(drop !== 'no-app' && {
@@ -714,7 +741,7 @@ export async function runCommand(world: World, cmd: Cmd, index: number): Promise
       ? deploy(world, proc, cmd)
       : cmd.kind === 'rollback'
         ? rollback(world, proc)
-        : destroy(world, proc, cmd.failDeleteOf, cmd.failRecordDelete, cmd.drop)
+        : destroy(world, proc, cmd.failDeleteOf, cmd.failRecordDelete, cmd.drop, cmd.hold)
   ).then(
     () => 'ok' as const,
     (error: unknown) => {

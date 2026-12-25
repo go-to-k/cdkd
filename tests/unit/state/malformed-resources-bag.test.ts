@@ -153,6 +153,7 @@ const DIFF_RECURSIVE_ORDER = [
   'node-refusals.ts',
   'build-tree.ts',
   'stack-trees.ts',
+  'previewed-stacks.ts',
   'routes.ts',
   'tree.ts',
   'json.ts',
@@ -288,6 +289,7 @@ const DESTROY_RUNNER_ORDER = [
   'protection-refusal-hint.ts',
   'state-and-receiver.ts',
   'ledger-only-creates.ts',
+  'unsettled-marker.ts',
 ] as const;
 function destroyRunnerModules(): string[] {
   return readdirSync(join(repoRoot, DESTROY_RUNNER_DIR), { recursive: true, encoding: 'utf8' })
@@ -2551,7 +2553,7 @@ describe('the orphans container guard DOMINATES each reader (go-to-k/cdkd#3379)'
       if (file === 'src/deployment/pending-key-holds.ts') return false;
       if (file === 'src/state/logical-id-rename.ts') return false;
       // Asks only whether the container is empty; a malformed one counts as not empty.
-      if (file === 'src/state/empty-consumer-record.ts') return false;
+      if (file === 'src/state/record-holds-nothing.ts') return false;
       return /[A-Za-z]*[Ss]tate\??\.orphans\b|orphansCarriedFrom\(|orphansAfterRollback\(/.test(code(file));
     });
     const importFamily = new Set(importSourceFiles());

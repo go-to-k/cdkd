@@ -109,6 +109,7 @@ function makeCtx(opts: {
       baseRegion: REGION,
       stateBucket: 'test-bucket',
       ...(opts.statePrefix !== undefined && { statePrefix: opts.statePrefix }),
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
     } as unknown as Parameters<typeof runDestroyForStack>[2],
   };

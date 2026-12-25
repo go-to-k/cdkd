@@ -355,20 +355,33 @@ deploy time. See
 
 ## Cross-stack consumers
 
-Other stacks in the same CDK app may read this stack's outputs through
-`Fn::GetStackOutput`. Those consumers keep working after the export.
+Other stacks may read this stack's outputs through `Fn::GetStackOutput` or
+`Fn::ImportValue`. Those consumers keep working after the export; for
+`Fn::ImportValue`, only a consumer in this stack's region does.
 
 The reason is a fallback in the consumer's deploy. After the export the
 outputs live in CloudFormation. A consumer that does not find them in cdkd
 state reads them from the CloudFormation stack instead. `cdkd export` checks
-for such consumers and warns that their references now depend on that
-fallback. Pass `--strict-cross-stack` to refuse instead.
+for `Fn::GetStackOutput` consumers in the app and warns that their references
+now depend on that fallback. Pass `--strict-cross-stack` to refuse instead.
+
+With the state record, the export also removes the stack's values from the
+exports index, the file `Fn::ImportValue` reads first. So when CloudFormation
+later changes an exported value, the consumer's next `cdkd deploy` picks it
+up.
 
 ### Edge cases
 
 - **A consumer deployed with `--no-cfn-fallback`.** That consumer breaks,
   because it does not read from CloudFormation. Plan a multi-stack migration
   from the leaves up in that case.
+- **A consumer in another region.** CloudFormation exports are regional, so an
+  `Fn::ImportValue` from another region fails once cdkd no longer holds the
+  value. Read it with `Fn::GetStackOutput` and its `Region` instead.
+- **A stack an older cdkd exported.** It left the values in the exports
+  index, so an `Fn::ImportValue` consumer keeps reading the old ones. Run
+  `cdkd state orphan <stack>` once: the stack has no record any more, so the
+  command only removes those values.
 - **Consumers outside the CDK app.** cdkd cannot see them. Check those
   yourself.
 

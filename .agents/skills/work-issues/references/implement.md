@@ -73,6 +73,11 @@ done                                                               # RIGHT
   a behaviour also counts the assertions that it happens (§8-d). A gate on a
   PLANNED change (plan-time refusal, ceiling) settles every `PropertyChange`
   flag as sent / maybe / not-sent before the first review (#8781).
+  A fix to a state field with several writers (a drift baseline, its markers)
+  tables, before the first review, writer × value shape (absent, partial,
+  masked, unread, reset to `''` / `0` / `false` / `{}`) × reader with the
+  expected result, driven by one table or generated test. A row a review adds
+  means redoing the table (#9184).
   A masking fix's population is every SINK the value reaches, each `warn` that
   names the error CLASS included (a test puts the secret IN the class), and the
   lane prompt NAMES each one (#5248).
@@ -102,8 +107,7 @@ Fix in the lane's tree, matching the existing pattern (mechanics: AGENTS.md). Ma
 integ-found regression is bisected on that test (`git bisect run`), not on
 AWS (#7230). A hook's harness is `.claude/hooks/<name>.test.sh`, run by
 `run-tests.sh` from BESIDE its subject. A src file near `src-file-size-cap.test.ts`'s 1000
-lines gets a sibling module BEFORE you grow it (#6255); a RUNNING lane (§4's
-re-checks done) waiting on a peer's split builds its own new files meanwhile (#8175).
+lines gets a sibling module BEFORE you grow it (#6255).
 
 **Classify the bug before closing the design.** A value or shape mismatch
 gets the unit test alone. A BEHAVIORAL one — ordering, timing, a crash or

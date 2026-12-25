@@ -43,6 +43,7 @@ import { CloudControlProvider } from '../../../src/provisioning/cloud-control-pr
 import { deployStackRecordsView, withStackRecords } from '../../../src/deployment/stack-records-scope.js';
 import { recreateDestroyThenCreate } from '../../../src/deployment/deploy-engine/update-replace/recreate.js';
 import { replaceDeleteFirstAndRecreate } from '../../../src/deployment/deploy-engine/replacement/delete-first.js';
+import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
 import { SecretsRunState } from '../../../src/deployment/deploy-engine/masking.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -73,7 +74,7 @@ function makeDeps() {
     options: { forceStatefulRecreation: true },
     logger: stubLogger,
     secretsRun,
-    replacementRun: { retainedOldOnReplacement: new Set() },
+    replacementRun: new ReplacementRunState(),
     replacementDeps: () => deps,
     providerRegistry: { getProvider: () => new KinesisStreamProvider() },
   };
@@ -149,7 +150,7 @@ describe('a destroy-then-create replacement refuses the create before the delete
     const { deps } = makeDeps();
     await expect(
       replaceDeleteFirstAndRecreate(
-        { retainedOldOnReplacement: new Set() } as never,
+        new ReplacementRunState(),
         deps as never,
         LOGICAL_ID,
         TYPE,

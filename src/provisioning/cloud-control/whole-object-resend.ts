@@ -4,16 +4,10 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
-import {
-  isRetryableTransientError,
-  isThrottleRefusal,
-  retryClassificationText,
-} from '../../deployment/retryable-errors.js';
 import { isOpaqueHandlerFailure } from '../../deployment/retryable-errors/fresh-principal-provenance.js';
 import { displayIdent } from '../../utils/display-safe.js';
 import { withAppendedCause } from '../cc-create-only-empty-member.js';
-import { isContentRefusalCode } from '../cc-named-member-retry.js';
-import { refusalText } from '../cc-up-front-removal-fallback.js';
+import { isSettledContentRefusal, refusalText } from '../cc-up-front-removal-fallback.js';
 import { serviceStepWholeKeys } from './omics-workflow-update.js';
 import { InterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
 import { maskCallerIdentity } from './caller-identity.js';
@@ -58,22 +52,12 @@ export function objectResendOf(
   ];
 }
 
-const DENIED = /\b(?:not authori[sz]ed|unauthori[sz]ed|access ?denied(?:exception)?|forbidden)\b/i;
-
 /** Call with the final answer to the Cloud Control request, before it is wrapped. */
 export function noteRefusal(update: object, error: unknown): unknown {
   const state = stateOf(update);
   const text = refusalText(error);
   if (text === undefined) return error;
-  const code = (error as { ccErrorCode?: unknown }).ccErrorCode;
-  // The caller re-sends a transient refusal itself, and that keeps the AWS-filled members.
-  if (
-    isContentRefusalCode(code) &&
-    !isRetryableTransientError(error, retryClassificationText(error)) &&
-    !isThrottleRefusal(error) &&
-    !isOpaqueHandlerFailure(error) &&
-    !DENIED.test(text)
-  ) {
+  if (isSettledContentRefusal(error)) {
     state.refused = maskCallerIdentity(text);
   }
   // The caller recognizes an opaque refusal, which it retries for a new role, by its whole text.

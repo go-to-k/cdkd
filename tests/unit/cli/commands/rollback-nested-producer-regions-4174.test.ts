@@ -130,7 +130,7 @@ function install(stackName: string, stateExtra: Record<string, unknown>): void {
     region: 'us-east-1',
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: {},
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: vi.fn(),
   });
 }

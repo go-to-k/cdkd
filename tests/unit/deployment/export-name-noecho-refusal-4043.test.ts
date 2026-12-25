@@ -234,6 +234,7 @@ function harness(
       updateForStack,
       prefetch: vi.fn().mockResolvedValue(undefined),
       lookup: vi.fn(indexLookup),
+      loadCount: 1,
       patchEntry: vi.fn().mockResolvedValue(true),
     } as never
   );

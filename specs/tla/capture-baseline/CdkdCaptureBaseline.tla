@@ -3,7 +3,7 @@
    `cdkd drift` may claim about a record that has none (go-to-k/cdkd#8569,
    #8575), and every later writer that installs a fresh read as the baseline
    while AWS may already disagree with the record's claim (go-to-k/cdkd#8654,
-   #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141).
+   #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/s3-bucket/read-state.ts
@@ -22,6 +22,7 @@
      src/deployment/deploy-engine/observed-capture-expected.ts
      src/deployment/deploy-engine/observed-capture-unapplied.ts
      src/deployment/rollback-executor/replay-revert-unapplied.ts
+     src/deployment/rollback-executor/replay-masked-baseline.ts
      src/cli/commands/import/observed-capture.ts
 
    Code map:
@@ -92,6 +93,12 @@
                compare is warned about instead, and a later deploy takes AWS's value there as at
                any undeclared key: both are outside the model
 
+     Reset     the baseline holds a value set outside cdkd (`state refresh-observed`), and the
+               revert of another key puts AWS back at the template's (RevertResets).  A
+               record with a NoEcho value stores no read, so
+               replay-masked-baseline.ts#withRevertedPlainKeys takes the keys that are
+               back (MaskedSettled); else drift reports the revert itself
+
      Late      observed-capture-unapplied.ts#markUnappliedSentKeys, and
                replay-revert-unapplied.ts#baselineAfterRevert for a rollback: AWS
                accepts the write of the declared key and applies it after the read
@@ -141,9 +148,11 @@ EXTENDS Naturals
 \* update failed or changed route, or the revert itself moved it (#9141), "all" every one.
 \* InFlightSeeded: the baseline holds the value sent at a key AWS applies after the
 \* read (#9094; FALSE is main before it).
+\* MaskedSettled: a revert drops an accepted outside value it reset from the baseline of
+\* a record with a NoEcho value too (#9184; FALSE is main before it).
 CONSTANTS Attempts, ConfirmByGet, MarkMissed, PendingMark, CanFail, SeedExpected, Rewriters,
   RevertKeepsUntouched, UndeclaredKept, JournaledKept, VersionsKept, MovesFollowed,
-  LeftoversKept, InFlightSeeded
+  LeftoversKept, InFlightSeeded, MaskedSettled
 
 VARIABLES staleHead, readFails, phase, tries, baseline, marker, oob, report, failed,
   declOob, baseClaim, rewritten, absorbed, journaled, versioned, mirrored, leftover, late, heldOld
@@ -291,6 +300,15 @@ RevertOther ==
   /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob, journaled, versioned>>
   /\ LateSame
 
+\* The baseline holds an accepted outside value, and the revert of another key sends
+\* every property: AWS is back at the template.
+RevertResets ==
+  /\ Rewriters /\ phase = "saved" /\ leftover = "none" /\ baseline /\ ~rewritten /\ ~declOob
+  /\ mirrored' \in (IF MaskedSettled THEN {FALSE} ELSE BOOLEAN) /\ rewritten' = TRUE
+  /\ UNCHANGED <<staleHead, readFails, phase, tries, baseline, marker, oob, report, failed, declOob,
+                 baseClaim, absorbed, journaled, versioned, leftover>>
+  /\ LateSame
+
 \* A later deploy, or the revert of a failed one, sends the declared key; AWS
 \* accepts it and still shows the value it replaces to the read.
 UpdateLate ==
@@ -331,6 +349,7 @@ Drift ==
 Next == Create \/ Head \/ GiveUp \/ FailBeforeDrain \/ OutOfBand \/ Drift
   \/ DeclaredOutOfBand \/ Import \/ Refresh \/ UpdateOther \/ RevertNotTaken
   \/ RevertOther \/ RevertLeaves \/ FailedUpdate \/ KilledUpdate \/ UpdateLate \/ Land
+  \/ RevertResets
 
 Spec == Init /\ [][Next]_vars
 
@@ -349,6 +368,6 @@ StaleHeadBaselined == (phase = "done" /\ ~readFails /\ ~failed /\ ~rewritten) =>
 \* record claims (#8654, #8661).
 NoLaunderedDeclared == report = "clean" => ~declOob
 \* Drift never reports what cdkd's own write moved, which --revert would undo
-\* (#9060, #9094), beyond a value AWS has yet to apply.
+\* (#9060, #9094, #9184), beyond a value AWS has yet to apply.
 NoOwnMoveReported == report = "drifted" => (oob \/ declOob \/ leftover = "kept" \/ late = "pending")
 =============================================================================

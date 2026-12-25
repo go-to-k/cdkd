@@ -1737,6 +1737,7 @@
         "cc-write-only-create-only",
         "cognito",
         "cognito-custom-attribute-add",
+        "cognito-domain-replace-revert",
         "cognito-identity-pool",
         "cognito-lambda-triggers",
         "cognito-remove-protection-temp-password",
@@ -1789,6 +1790,10 @@
         ],
         "cognito-custom-attribute-add": [
           "l2"
+        ],
+        "cognito-domain-replace-revert": [
+          "l2",
+          "literal"
         ],
         "cognito-identity-pool": [
           "l2"
@@ -2081,6 +2086,7 @@
         "cc-protection-flip",
         "composite-stack",
         "data-pipeline",
+        "destroy-force-quit-inflight",
         "drift-revert",
         "drift-revert-autoscaling",
         "drift-unread-properties",
@@ -2142,6 +2148,9 @@
           "l2"
         ],
         "data-pipeline": [
+          "l2"
+        ],
+        "destroy-force-quit-inflight": [
           "l2"
         ],
         "drift-revert": [
@@ -2513,6 +2522,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -2849,6 +2859,9 @@
           "l1",
           "literal"
         ],
+        "nlb-private-link-enforcement-drift": [
+          "l2"
+        ],
         "nlb-quic-server-id": [
           "l2"
         ],
@@ -3073,6 +3086,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -3387,6 +3401,9 @@
         "neptune-restore": [
           "l2"
         ],
+        "nlb-private-link-enforcement-drift": [
+          "l2"
+        ],
         "nlb-quic-server-id": [
           "l2"
         ],
@@ -3672,6 +3689,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -3992,6 +4010,9 @@
         "network-firewall-keep-nat-gateways": [
           "l1",
           "literal"
+        ],
+        "nlb-private-link-enforcement-drift": [
+          "l2"
         ],
         "nlb-quic-server-id": [
           "l2"
@@ -4213,6 +4234,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -4538,6 +4560,9 @@
           "l1",
           "literal"
         ],
+        "nlb-private-link-enforcement-drift": [
+          "l2"
+        ],
         "nlb-quic-server-id": [
           "l2"
         ],
@@ -4724,6 +4749,7 @@
         "lambda-vpc-update-while-pending",
         "local-start-alb-from-state",
         "multi-stack-deps",
+        "nlb-private-link-enforcement-drift",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
         "propagation-races-2",
@@ -4945,6 +4971,9 @@
           "literal"
         ],
         "multi-stack-deps": [
+          "l2"
+        ],
+        "nlb-private-link-enforcement-drift": [
           "l2"
         ],
         "nlb-source-nat": [
@@ -5254,6 +5283,7 @@
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
         "networkmanager-nat-gateway-removal",
+        "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -5669,6 +5699,9 @@
         "networkmanager-nat-gateway-removal": [
           "literal"
         ],
+        "nlb-private-link-enforcement-drift": [
+          "l2"
+        ],
         "nlb-quic-server-id": [
           "l2"
         ],
@@ -5948,6 +5981,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -6261,6 +6295,9 @@
           "l1",
           "literal"
         ],
+        "nlb-private-link-enforcement-drift": [
+          "l2"
+        ],
         "nlb-quic-server-id": [
           "l2"
         ],
@@ -6528,6 +6565,7 @@
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
         "networkmanager-nat-gateway-removal",
+        "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -7007,6 +7045,9 @@
         "networkmanager-nat-gateway-removal": [
           "literal"
         ],
+        "nlb-private-link-enforcement-drift": [
+          "l2"
+        ],
         "nlb-quic-server-id": [
           "l2"
         ],
@@ -7315,6 +7356,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "network-firewall-keep-nat-gateways",
+        "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -7651,6 +7693,9 @@
         "network-firewall-keep-nat-gateways": [
           "l1",
           "literal"
+        ],
+        "nlb-private-link-enforcement-drift": [
+          "l2"
         ],
         "nlb-quic-server-id": [
           "l2"
@@ -8611,6 +8656,7 @@
         "local-start-alb",
         "local-start-alb-cognito-from-state",
         "local-start-alb-from-state",
+        "nlb-private-link-enforcement-drift",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "partial-create-handback",
@@ -8686,6 +8732,9 @@
         ],
         "local-start-alb-from-state": [
           "l2",
+          "literal"
+        ],
+        "nlb-private-link-enforcement-drift": [
           "literal"
         ],
         "nlb-quic-server-id": [
@@ -9685,6 +9734,7 @@
         "custom-resource-payload-types",
         "datasync-location-role",
         "deep-getatt-chains",
+        "destroy-force-quit-inflight",
         "destroy-interrupt",
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
@@ -9999,6 +10049,9 @@
         ],
         "deep-getatt-chains": [
           "l1"
+        ],
+        "destroy-force-quit-inflight": [
+          "l2"
         ],
         "destroy-interrupt": [
           "l2"
@@ -10886,6 +10939,7 @@
         "cc-removal-end-states",
         "cc-write-only-create-only",
         "create-only-resolved-move",
+        "destroy-force-quit-inflight",
         "destroy-nested-cross-region",
         "drift-revert-firehose",
         "dynamodb-globaltable-replica-settings",
@@ -10915,6 +10969,9 @@
           "l2"
         ],
         "create-only-resolved-move": [
+          "l2"
+        ],
+        "destroy-force-quit-inflight": [
           "l2"
         ],
         "destroy-nested-cross-region": [
@@ -11274,6 +11331,7 @@
         "rollback-deferred-old-gone",
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
+        "rollback-observed-baseline-refresh",
         "rollback-regenerated-secret",
         "s3-asset-deploy",
         "s3-event-notification",
@@ -11808,6 +11866,9 @@
         "rollback-inplace-revert-order": [
           "l2"
         ],
+        "rollback-observed-baseline-refresh": [
+          "l1"
+        ],
         "rollback-regenerated-secret": [
           "l2"
         ],
@@ -12239,6 +12300,7 @@
         "ecs-service-update-props",
         "elasticache-snapshot-arns",
         "export",
+        "export-stale-import",
         "fallback-recreate-children",
         "fsx-lustre",
         "full-stack-demo",
@@ -12390,6 +12452,9 @@
         ],
         "export": [
           "l2"
+        ],
+        "export-stale-import": [
+          "l1"
         ],
         "fallback-recreate-children": [
           "l1",
@@ -13756,6 +13821,7 @@
         "cc-removal-lifted-refusals",
         "cc-to-sdk-reroute",
         "cc-update-read-back-defaults",
+        "cfn-managed-dependency",
         "cloudtrail-trail",
         "cloudwatch",
         "codecommit",
@@ -13777,6 +13843,7 @@
         "eventbridge-pipes",
         "export",
         "export-common-shapes",
+        "export-stale-import",
         "full-stack-demo",
         "generated-name-lifecycle",
         "getatt-cloudtrail-appsync",
@@ -13877,6 +13944,9 @@
           "l1",
           "literal"
         ],
+        "cfn-managed-dependency": [
+          "l2"
+        ],
         "cloudtrail-trail": [
           "l2"
         ],
@@ -13943,6 +14013,9 @@
         "export-common-shapes": [
           "l2",
           "literal"
+        ],
+        "export-stale-import": [
+          "l1"
         ],
         "full-stack-demo": [
           "l2"
@@ -14236,6 +14309,7 @@
         "cc-to-sdk-reroute-common-types-11",
         "cc-write-only-create-only",
         "cc-write-only-secret-version",
+        "cfn-managed-dependency",
         "cloudwatch-anomaly-detector",
         "cloudwatch-metric-stream-default-name",
         "codedeploy-lambda-deployment-group",
@@ -14253,6 +14327,7 @@
         "depends-on-flip",
         "deploy-first-force-quit",
         "deploy-force-quit-rollback",
+        "destroy-force-quit-inflight",
         "diff-fail-on-destructive",
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
@@ -14461,6 +14536,9 @@
         "cc-write-only-secret-version": [
           "l1"
         ],
+        "cfn-managed-dependency": [
+          "l2"
+        ],
         "cloudwatch-anomaly-detector": [
           "l2"
         ],
@@ -14516,6 +14594,9 @@
           "l2"
         ],
         "deploy-force-quit-rollback": [
+          "l2"
+        ],
+        "destroy-force-quit-inflight": [
           "l2"
         ],
         "diff-fail-on-destructive": [
@@ -15117,6 +15198,7 @@
         "cc-refused-update-shapes",
         "cc-to-sdk-reroute-common-types",
         "cdk-cross-account-lookup-role",
+        "cfn-managed-dependency",
         "codecommit",
         "composite-stack",
         "conditions-and-if",
@@ -15159,6 +15241,7 @@
         "elasticsearch-domain-removal-replace",
         "eventbridge",
         "export-nested-stack",
+        "export-stale-import",
         "fallback-recreate-children",
         "getatt-fallback-guard",
         "getstackoutput-crossregion",
@@ -15307,6 +15390,9 @@
           "l1",
           "literal"
         ],
+        "cfn-managed-dependency": [
+          "l1"
+        ],
         "codecommit": [
           "l2"
         ],
@@ -15445,6 +15531,10 @@
         ],
         "export-nested-stack": [
           "l2",
+          "literal"
+        ],
+        "export-stale-import": [
+          "l1",
           "literal"
         ],
         "fallback-recreate-children": [
@@ -16470,6 +16560,7 @@
     "AWS::EC2::TransitGatewayVpcAttachment",
     "AWS::EC2::VPCCidrBlock",
     "AWS::EC2::VPCDHCPOptionsAssociation",
+    "AWS::EC2::VPCEndpointService",
     "AWS::EC2::VPCPeeringConnection",
     "AWS::EC2::VPNGateway",
     "AWS::EC2::VerifiedAccessEndpoint",

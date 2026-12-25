@@ -94,6 +94,7 @@ describe('runDestroyForStack binds the stack records around each delete (#4492)'
       baseAwsClients: {} as AwsClients,
       baseRegion: 'us-east-1',
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
     };
 

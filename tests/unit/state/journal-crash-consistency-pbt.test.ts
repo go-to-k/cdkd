@@ -86,7 +86,7 @@ const SHRINK_BUDGET_MS = 240_000;
 
 describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => {
   it(
-    'kill -9 between any two steps keeps NoUntrackedOrphan, NoStaleReplay, PopOnce and NoStaleJournal',
+    'kill -9 between any two steps keeps NoUntrackedOrphan, NoStaleReplay, PopOnce, NoStaleJournal and DeployConverges',
     async () => {
       await fc.assert(
         fc.asyncProperty(fc.array(cmdArb, { minLength: 1, maxLength: 7 }), fc.boolean(), async (cmds, base) => {
@@ -155,4 +155,105 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
       }
     }
   }, 60_000);
+
+  it('a destroy killed inside deleteState leaves no journal without its record (every kill point, #9215)', async () => {
+    let killedAfterRecordDelete = 0;
+    for (let j = 1; j <= 8; j++) {
+      for (let k = 1; k <= 14; k++) {
+        const world = await runWorld(
+          [
+            { kind: 'deploy', change: [true, true, true], failOn: 0, failMode: 'plain', crashAt: 0, deleteFails: false },
+            { kind: 'deploy', change: [true, true, true], failOn: 1, failMode: 'plain', crashAt: j, deleteFails: false },
+            { kind: 'destroy', crashAt: k },
+          ],
+          false
+        );
+        const at = `deploy killed at ${j}, destroy at ${k}\n${world.trace.join('\n')}`;
+        expect(world.s3.unexpected, at).toEqual([]);
+        expect(world.violations, at).toEqual([]);
+        if (world.state() === undefined) expect(world.segments(), at).toEqual([]);
+        if (world.state() === undefined && world.trace.includes('d2:KILL')) killedAfterRecordDelete++;
+        const after = await runWorld(
+          [
+            { kind: 'deploy', change: [true, true, true], failOn: 0, failMode: 'plain', crashAt: 0, deleteFails: false },
+            { kind: 'deploy', change: [true, true, true], failOn: 1, failMode: 'plain', crashAt: j, deleteFails: false },
+            { kind: 'destroy', crashAt: k },
+            { kind: 'deploy', change: [true, true, true], failOn: -1, crashAt: 0, deleteFails: false },
+          ],
+          false
+        );
+        expect(after.violations, `${at}\nthen a deploy`).toEqual([]);
+      }
+    }
+    // Floor: some kill lands after the record's delete, the window this case exists for.
+    expect(killedAfterRecordDelete).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('a destroy killed before an incremental save, then a rollback that re-sends its delete, keeps every invariant (every kill point)', async () => {
+    for (const failOn of [0, 1]) {
+      for (let k = 1; k <= 14; k++) {
+        const world = await runWorld(
+          [
+            { kind: 'deploy', change: [true, true, true], failOn, failMode: 'plain', crashAt: 0, deleteFails: false },
+            { kind: 'destroy', crashAt: k },
+            { kind: 'rollback', crashAt: 0 },
+          ],
+          false
+        );
+        const at = `failOn ${failOn}, destroy killed at ${k}\n${world.trace.join('\n')}`;
+        expect(world.s3.unexpected, at).toEqual([]);
+        expect(world.violations, at).toEqual([]);
+      }
+    }
+  }, 60_000);
+
+  it('a deploy after a killed destroy re-creates what the destroy deleted (every kill point, #9194)', async () => {
+    let recreated = 0;
+    for (let k = 1; k <= 12; k++) {
+      const world = await runWorld(
+        [
+          { kind: 'deploy', change: [true, true, true], failOn: -1, crashAt: 0, deleteFails: false },
+          { kind: 'destroy', crashAt: k },
+          { kind: 'deploy', change: [false, false, false], failOn: -1, crashAt: 0, deleteFails: false },
+        ],
+        false
+      );
+      const at = `destroy killed at ${k}\n${world.trace.join('\n')}`;
+      expect(world.s3.unexpected, at).toEqual([]);
+      expect(world.violations, at).toEqual([]);
+      const record = world.state();
+      expect(record, at).toBeDefined();
+      for (const r of ['A', 'B', 'C']) {
+        const pid = (record!.resources[r] as { physicalId?: string } | undefined)?.physicalId;
+        expect(pid !== undefined && world.aws.has(pid), `${r} recorded live: ${at}`).toBe(true);
+      }
+      const last = world.trace.findLastIndex((step) => step.startsWith('d2:start'));
+      if (world.trace.slice(last).some((step) => step.startsWith('d2:create '))) recreated++;
+    }
+    // Floor: kills after each of the three deletes and their saves re-create something.
+    expect(recreated).toBeGreaterThanOrEqual(3);
+  }, 60_000);
+
+  it('a deploy killed after its first save, after a killed destroy, still leaves the next one converged (#9194)', async () => {
+    for (let k = 1; k <= 12; k++) {
+      for (let j = 1; j <= 6; j++) {
+        const world = await runWorld(
+          [
+            { kind: 'deploy', change: [true, true, true], failOn: -1, crashAt: 0, deleteFails: false },
+            { kind: 'destroy', crashAt: k },
+            { kind: 'deploy', change: [false, false, false], failOn: -1, crashAt: j, deleteFails: false },
+            { kind: 'deploy', change: [false, false, false], failOn: -1, crashAt: 0, deleteFails: false },
+          ],
+          false
+        );
+        const at = `destroy killed at ${k}, deploy at ${j}\n${world.trace.join('\n')}`;
+        expect(world.s3.unexpected, at).toEqual([]);
+        expect(world.violations, at).toEqual([]);
+        for (const r of ['A', 'B', 'C']) {
+          const pid = (world.state()?.resources[r] as { physicalId?: string } | undefined)?.physicalId;
+          expect(pid !== undefined && world.aws.has(pid), `${r} recorded live: ${at}`).toBe(true);
+        }
+      }
+    }
+  }, 120_000);
 });

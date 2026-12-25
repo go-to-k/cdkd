@@ -156,13 +156,13 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
   beforeEach(() => {
     mockSaveState.mockReset().mockResolvedValue('"etag"');
     mockDeleteState.mockReset().mockResolvedValue(undefined);
-    mockRemoveStack.mockReset().mockResolvedValue(undefined);
+    mockRemoveStack.mockReset().mockResolvedValue({ ok: true, heldIn: [] });
     mockProviderDelete.mockReset();
     infoSpy.mockReset();
     warnSpy.mockReset();
   });
 
-  it('a THROWN nested-stack delete keeps the Child row, state.json AND the exports index', async () => {
+  it('a THROWN nested-stack delete keeps the Child row and state.json, and drops the exports the record no longer lists', async () => {
     mockProviderDelete.mockRejectedValue(new Error(CHILD_FAILURE_MESSAGE));
 
     const result = await runDestroyForStack(
@@ -176,7 +176,10 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
     expect(result.skippedCount).toBe(0);
 
     expect(mockDeleteState).not.toHaveBeenCalled();
-    expect(mockRemoveStack).not.toHaveBeenCalled();
+    expect(mockRemoveStack).toHaveBeenLastCalledWith('TestStack', REGION, {
+      recordIs: 'cleared',
+      rewriteIn: [REGION],
+    });
     expect(Object.keys(lastSavedState().resources)).toEqual(['Child']);
     expect(lastSavedState().resources['Child']!.physicalId).toBe(
       'arn:cdkd-local:us-east-1:123456789012:nested-stack/TestStack/Child'
@@ -272,7 +275,7 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
     expect(warn).not.toMatch(/cdkd state show /);
   });
 
-  it('a SKIPPED nested-stack delete (interrupt / child skip) preserves the same three things', async () => {
+  it('a SKIPPED nested-stack delete (interrupt / child skip) does the same', async () => {
     mockProviderDelete.mockResolvedValue({
       outcome: 'skipped',
       reason: 'nested stack TestStack~Child was interrupted',
@@ -288,7 +291,10 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
     expect(result.deletedCount).toBe(0);
     expect(result.errorCount).toBe(0);
     expect(mockDeleteState).not.toHaveBeenCalled();
-    expect(mockRemoveStack).not.toHaveBeenCalled();
+    expect(mockRemoveStack).toHaveBeenLastCalledWith('TestStack', REGION, {
+      recordIs: 'cleared',
+      rewriteIn: [REGION],
+    });
     expect(Object.keys(lastSavedState().resources)).toEqual(['Child']);
   });
 

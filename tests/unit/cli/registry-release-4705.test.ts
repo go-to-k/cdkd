@@ -37,6 +37,13 @@ describe('releaseRegistryMarkerQuietly', () => {
   });
 });
 
+const exportIndex = (order: string[]) => ({
+  removeStack: vi.fn(async (_stack: string, _region?: string, opts?: { recordIs?: string }) => {
+    order.push(opts?.recordIs === 'deleted' ? 'exports again' : 'exports');
+    return { ok: true, heldIn: [] };
+  }),
+});
+
 const exportBackend = (order: string[]) => ({
   deleteState: vi.fn(async () => {
     order.push('delete');
@@ -55,14 +62,14 @@ const exportBackend = (order: string[]) => ({
 describe('export removes the record, writes the tombstone, then releases the marker', () => {
   it('in that order (review m1: the tombstone ends the older-cdkd history license)', async () => {
     const order: string[] = [];
-    await removeExportedStackRecord(exportBackend(order), 'App', 'us-east-1', logger());
-    expect(order).toEqual(['delete', 'tombstone', 'release']);
+    await removeExportedStackRecord(exportBackend(order), exportIndex(order), 'App', 'us-east-1', logger());
+    expect(order).toEqual(['exports', 'delete', 'exports again', 'tombstone', 'release']);
   });
 
   it('a nested node gets its tombstone too, and no marker', async () => {
     const order: string[] = [];
-    await removeExportedStackRecord(exportBackend(order), 'App~Child', 'us-east-1', logger());
-    expect(order).toEqual(['delete', 'tombstone']);
+    await removeExportedStackRecord(exportBackend(order), exportIndex(order), 'App~Child', 'us-east-1', logger());
+    expect(order).toEqual(['exports', 'delete', 'exports again', 'tombstone']);
   });
 
   it('a failed record delete throws and releases nothing', async () => {
@@ -75,7 +82,7 @@ describe('export removes the record, writes the tombstone, then releases the mar
       loadRetainedRecord: vi.fn(async () => null),
       saveRetainedResources: vi.fn(async () => undefined),
     };
-    await expect(removeExportedStackRecord(backend, 'App', 'us-east-1', logger())).rejects.toThrow('denied');
+    await expect(removeExportedStackRecord(backend, exportIndex([]), 'App', 'us-east-1', logger())).rejects.toThrow('denied');
     expect(backend.ensureRetainedTombstone).not.toHaveBeenCalled();
     expect(backend.releaseRegistryMarker).not.toHaveBeenCalled();
   });

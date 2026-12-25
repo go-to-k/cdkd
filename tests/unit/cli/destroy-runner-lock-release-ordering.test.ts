@@ -89,6 +89,7 @@ function makeCtx(mockProviderDelete: ReturnType<typeof vi.fn>, current: StackSta
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
     },
   };
@@ -317,10 +318,14 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
       state,
       etag: 'e',
     });
-    // Arm on B's resource line, so that only the dispatch of A reads A's policy afterwards.
+    // Arm on B's deleted line, so that only the dispatch of A reads A's policy afterwards (the
+    // pre-delete marker save reads every record's policy before then).
     logs.info.mockImplementation((msg: unknown) => {
-      const line = String(msg);
-      if (/\bB\b/.test(line) && line.includes('AWS::DynamoDB::Table')) armed = true;
+      // eslint-disable-next-line no-control-regex
+      const line = String(msg).replace(/\u001b\[[0-9;]*m/g, '');
+      if (/✓ B \(AWS::DynamoDB::Table\) deleted/.test(line)) {
+        armed = true;
+      }
     });
 
     try {
@@ -329,7 +334,8 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
       logs.info.mockReset();
     }
 
-    expect(order).toEqual(['save', 'release']);
+    // The marker save before the first delete, then B's incremental save, then the release.
+    expect(order).toEqual(['save', 'save', 'release']);
   });
 
   function producerState(): StackState {

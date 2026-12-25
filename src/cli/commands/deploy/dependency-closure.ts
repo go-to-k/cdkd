@@ -3,39 +3,80 @@ import type { CrossStackScanStack } from '../../../analyzer/cross-stack-deps.js'
 import { stacksForDependency } from '../../stack-matcher.js';
 import type { StackLike } from '../../stack-matcher.js';
 
-type ClosureStack = CrossStackScanStack &
+export type ClosureStack = CrossStackScanStack &
   StackLike & {
     region?: string | undefined;
     stagePath?: string | undefined;
     dependencyNames: readonly string[];
   };
 
+/** Called once per dependency. Answering `false` leaves it out, with whatever only it needs. */
+type OnDependency<T> = (dependency: T, requiredBy: T) => boolean | void;
+
 /** Strong edges only: Fn::GetStackOutput is weak and never pulls an unselected producer in. */
-export function withDependencyStacks<T extends ClosureStack>(
-  selected: readonly T[],
-  allStacks: readonly T[],
-  onAdd?: (dependency: T, requiredBy: T) => void
-): T[] {
+export function dependencyWalker<T extends ClosureStack>(
+  allStacks: readonly T[]
+): (selected: readonly T[], onAdd?: OnDependency<T>) => T[] {
   const inferred = inferCrossStackDepsByStack(allStacks, { kinds: ['ImportValue'] });
   const inApp = new Set(allStacks);
-  const out = [...selected];
-  const included = new Set(selected);
-  const add = (stack: T): void => {
-    const deps = new Set<T>();
-    for (const depName of stack.dependencyNames) {
-      for (const dep of stacksForDependency(depName, stack, allStacks)) deps.add(dep);
-    }
-    for (const producer of inferred.get(stack) ?? []) {
-      if (producer !== stack && inApp.has(producer)) deps.add(producer);
-    }
-    for (const dep of deps) {
-      if (included.has(dep)) continue;
-      included.add(dep);
-      out.push(dep);
-      onAdd?.(dep, stack);
-      add(dep);
+  return (selected, onAdd) => {
+    const out = [...selected];
+    const visited = new Set(selected);
+    const add = (stack: T): void => {
+      const deps = new Set<T>();
+      for (const depName of stack.dependencyNames) {
+        for (const dep of stacksForDependency(depName, stack, allStacks)) deps.add(dep);
+      }
+      for (const producer of inferred.get(stack) ?? []) {
+        if (producer !== stack && inApp.has(producer)) deps.add(producer);
+      }
+      for (const dep of deps) {
+        if (visited.has(dep)) continue;
+        visited.add(dep);
+        if (onAdd?.(dep, stack) === false) continue;
+        out.push(dep);
+        add(dep);
+      }
+    };
+    for (const stack of selected) add(stack);
+    return out;
+  };
+}
+
+/**
+ * The stacks of `pool` that `stack` runs after. A left-out stack is not waited on, but what it
+ * depends on is, through any number of stacks outside the pool.
+ */
+export function dependenciesInPool<T extends ClosureStack>(
+  stack: T,
+  inferred: ReadonlyMap<T, ReadonlySet<T>>,
+  pool: readonly T[],
+  allStacks: readonly T[],
+  leftOut: ReadonlySet<T>
+): Set<T> {
+  const inPool = new Set(pool);
+  const visited = new Set([stack]);
+  const found = new Set<T>();
+  const visit = (from: T): void => {
+    const named = from.dependencyNames.flatMap((name) => [
+      ...stacksForDependency(name, from, pool),
+      ...(leftOut.size > 0 ? stacksForDependency(name, from, allStacks) : []),
+    ]);
+    for (const dep of [...named, ...(inferred.get(from) ?? [])]) {
+      if (visited.has(dep)) continue;
+      if (!inPool.has(dep) && from === stack && !leftOut.has(dep)) continue;
+      visited.add(dep);
+      if (inPool.has(dep)) found.add(dep);
+      else visit(dep);
     }
   };
-  for (const stack of selected) add(stack);
-  return out;
+  visit(stack);
+  return found;
+}
+
+export function withDependencyStacks<T extends ClosureStack>(
+  selected: readonly T[],
+  allStacks: readonly T[]
+): T[] {
+  return dependencyWalker(allStacks)(selected);
 }

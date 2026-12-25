@@ -56,6 +56,48 @@ trap '(exit 143); cleanup; exit 143' TERM
 
 # Not `aws s3 ls`: it exits 1 with empty output for "no keys", indistinguishable from a silenced
 # error.
+# Seconds from the first line with $2 to the first later line with $3, by the log's own timestamps.
+# Prints "none" without a start line and "unfinished" without an end line.
+seconds_between() { # usage: seconds_between <log> <start text> <end text>
+  python3 -c '
+import datetime, re, sys
+path, first, last = sys.argv[1:]
+start = None
+for line in open(path, encoding="utf-8", errors="replace"):
+    line = re.sub(r"\x1b\[[0-9;]*m", "", line)
+    stamp = re.match(r"(\d{4}-\d\d-\d\dT[\d:.]+)Z", line)
+    if not stamp:
+        continue
+    when = datetime.datetime.fromisoformat(stamp.group(1))
+    if start is None:
+        start = when if first in line else None
+    elif last in line:
+        print(int((when - start).total_seconds()))
+        sys.exit(0)
+print("none" if start is None else "unfinished")
+' "$@"
+}
+
+# #804: the custom resource delete stalled ~10 minutes in a wait for its handler function.
+assert_cr_delete_prompt() { # usage: assert_cr_delete_prompt <destroy log>
+  local took
+  took="$(seconds_between "$1" "Deleting custom resource CrProbe" "CrProbe (AWS::CloudFormation::CustomResource) deleted")"
+  case "${took}" in
+    none) echo "    NOTE: this destroy did not delete the custom resource" ;;
+    unfinished)
+      echo "FAIL: the custom resource delete started and never finished" >&2
+      exit 1
+      ;;
+    *)
+      if [ "${took}" -ge 120 ]; then
+        echo "FAIL: the custom resource delete took ${took}s (>=120s) — suggests the #804 stall regressed" >&2
+        exit 1
+      fi
+      echo "    OK: the custom resource was deleted in ${took}s"
+      ;;
+  esac
+}
+
 state_exists() {
   ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 }
@@ -313,6 +355,7 @@ echo "    first destroy exited rc=${DESTROY_RC}"
 echo "----- first destroy log (tail) -----"
 tail -n 25 "${DESTROY_LOG}" || true
 echo "------------------------------------"
+assert_cr_delete_prompt "${DESTROY_LOG}"
 
 if state_exists; then
   echo "    interrupt landed mid-destroy — asserting #816 first-Ctrl-C contract"
@@ -365,13 +408,19 @@ if state_exists; then
   fi
   echo "    OK: re-run destroy completed with rc=0 (clean resume)"
 
-  if [ "${RERUN_ELAPSED}" -ge 180 ]; then
-    echo "FAIL: re-run destroy took ${RERUN_ELAPSED}s (>=180s) — suggests the #804 CR GetFunction stall regressed" >&2
+  # AWS can take ~20 minutes to release the network interfaces of the deleted VPC function. That
+  # wait is not a stall of cdkd, so it does not count.
+  ENI_WAIT="$(seconds_between "${RERUN_LOG}" "Cleaning up Lambda VPC ENIs for function" "(AWS::Lambda::Function) deleted")"
+  case "${ENI_WAIT}" in none|unfinished) ENI_WAIT=0 ;; esac
+  RERUN_OWN=$((RERUN_ELAPSED - ENI_WAIT))
+  if [ "${RERUN_OWN}" -ge 180 ]; then
+    echo "FAIL: re-run destroy took ${RERUN_OWN}s (>=180s) besides ${ENI_WAIT}s of network interface release — suggests the #804 CR GetFunction stall regressed" >&2
     exit 1
   fi
-  echo "    OK: re-run finished in ${RERUN_ELAPSED}s (< 180s) — no 10m CR stall"
+  echo "    OK: re-run finished in ${RERUN_OWN}s (< 180s) besides ${ENI_WAIT}s of network interface release — no 10m CR stall"
 
-  if grep -E -q "currently in the following state: .?Pending|has been deleting for 1[0-9]m|waitUntilFunctionActive" "${RERUN_LOG}"; then
+  assert_cr_delete_prompt "${RERUN_LOG}"
+  if grep -E -q "currently in the following state: .?Pending|waitUntilFunctionActive" "${RERUN_LOG}"; then
     echo "FAIL: re-run log shows a long Lambda-waiter / CR stall signature (#804 regression)" >&2
     exit 1
   fi
