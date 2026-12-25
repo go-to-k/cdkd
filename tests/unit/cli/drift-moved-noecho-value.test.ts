@@ -1130,6 +1130,7 @@ describe('a secret that left its key in AWS', () => {
         expect(shows([log.lines, observedProperties], secret), saver).toBe(false);
         // The names, the numbers and the declared texts are there, a text AWS added is masked.
         const text = JSON.stringify(observedProperties);
+        for (const own of JSON.stringify(h.live).match(/65536|604800/g) ?? []) expect(text, saver).toContain(own);
         expect(text.includes('by-aws') || text.includes('AWSELBAuthSessionCookie'), saver).toBe(false);
         expect(publicOf((observedProperties!['Own'] as Bag)['Origins'])[member], saver).toBe(publicOf(h.live.model!['Own'].Origins)[member]);
         expect((await verdictOf(h, saved)).exit, saver).toBe(0);
@@ -1137,6 +1138,17 @@ describe('a secret that left its key in AWS', () => {
         const { output, exit } = await verdictOf(h, saved);
         expect([exit, shows(output, secret)], saver).toEqual([1, false]);
       }
+    });
+
+    it.each(filledRows)('%s, %s: an accept that starts a snapshot of what AWS filled saves it', async (name, kind) => {
+      const h = await deployFilled(name, kind);
+      edit(h, (live) => void (live['Own'].Comment = 'comment by hand'));
+      const output = await drift(h, h.states.get(STACK)!, ['--accept', '--yes']);
+      expect(log.lines.filter((line) => line.includes('left as recorded'))).toEqual([]);
+      const saved = mockSaveState.mock.calls.at(-1)![2];
+      expect(shows([output, log.lines, saved.resources['R']], KINDS[kind]!.secret)).toBe(false);
+      expect((saved.resources['R']!.observedProperties!['Own'] as Bag)['Comment']).toBe('comment by hand');
+      expect((await verdictOf(h, saved)).exit).toBe(0);
     });
 
     it.each(filledRows)('%s, %s: an edit by hand before the first snapshot leaves the property as recorded', async (name, kind) => {

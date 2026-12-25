@@ -276,6 +276,8 @@ These cases are not detected, and the report prints the value:
 - A value under 4 characters that was copied into a longer text or key name.
 - `true`, `false` or a number under 4 digits that was copied elsewhere while
   its own place still holds it.
+- In a first snapshot, a value that left its place in a list and is now a number
+  there, or a key name spelled like a property name, such as `DbToken`.
 - A secret that was rotated after the deploy, where the old value of its
   reference moved.
 
