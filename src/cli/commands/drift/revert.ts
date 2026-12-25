@@ -1,6 +1,7 @@
 import { resourcesWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-masked-members.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
+import { withDefinitionsMasked } from '../../../deployment/secret-redaction/off-template-echo.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -657,7 +658,7 @@ export async function runRevert(
             ...stackInstanceIdCarriedFrom(report.state),
             // The save itself checks this stack's records only.
             resources: resourcesWithoutRedactedSiblingMembers(
-              resources,
+              withDefinitionsMasked(resources),
               report.crossStackWriters?.siblings ?? {}
             ),
             outputs: movedOutputs(report.state, moves, report.stackName, logger, 'revert'),

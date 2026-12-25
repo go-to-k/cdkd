@@ -14,9 +14,9 @@ import {
   sameScalarTextAt,
   scalarChildNode as childNode,
   type ScalarNode,
+  type ScalarNodeTree,
 } from './drift-scalar-text.js';
-import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
-import { parseJsonDocument } from './drift-json-document.js';
+import { parseDocumentText, parseJsonDocument } from './drift-json-document.js';
 import { alignAwsSpellings, withoutFilledOnRead } from './drift-aws-spellings.js';
 import { alignMaskedElements } from './drift-masked-elements.js';
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
@@ -54,7 +54,7 @@ export function calculateResourceDrift(
     unionWalkPaths?: readonly string[];
     resourceType?: string;
     declaredProperties?: Record<string, unknown>;
-    sentScalarTypes?: ScalarTypeTree | undefined;
+    sentScalarTypes?: ScalarNodeTree | undefined;
     /** ARNs of the resource itself: they name the account and Region a bare name means. */
     ownArns?: readonly string[];
   }
@@ -301,11 +301,11 @@ function deepEqual(
     return a === b;
   }
   if (typeof a === 'string' && typeof b === 'object') {
-    const aDoc = parseJsonDocument(a);
+    const aDoc = parseDocumentText(a);
     return aDoc !== undefined && deepEqual(aDoc, b, stringLeafEqual);
   }
   if (typeof b === 'string' && typeof a === 'object') {
-    const bDoc = parseJsonDocument(b);
+    const bDoc = parseDocumentText(b);
     return bDoc !== undefined && deepEqual(a, bDoc, stringLeafEqual);
   }
   if (sameScalarTextAt(a, b, scalarNode)) return true;
@@ -343,13 +343,20 @@ function jsonDocumentStringsEqual(a: string, b: string): boolean {
   return bDoc !== undefined && deepEqual(aDoc, bDoc);
 }
 
+/** Parses the side that is the text of a document the other side holds as an object. */
+function documentPair(a: unknown, b: unknown, mask: string): [unknown, unknown] {
+  const isObject = (value: unknown): boolean => typeof value === 'object' && value !== null;
+  if (typeof a === 'string' && a !== mask && isObject(b)) return [parseDocumentText(a) ?? a, b];
+  if (typeof b === 'string' && isObject(a)) return [a, parseDocumentText(b) ?? b];
+  return [a, b];
+}
+
 /**
  * A mask matches any present non-null value of any type; arrays stay positional so a reorder
  * cannot hide an edit.
  */
 export function equalModuloMask(state: unknown, aws: unknown, mask: string): boolean {
-  const a = jsonForm(state);
-  const b = jsonForm(aws);
+  const [a, b] = documentPair(jsonForm(state), jsonForm(aws), mask);
   if (a === mask && b !== null && b !== undefined) return true;
   if (a === b) return true;
   if (a === null || b === null || a === undefined || b === undefined) return a === b;
@@ -376,8 +383,7 @@ export function equalModuloMarkedMask(
   isMarked: (coordinate: readonly (string | number)[]) => boolean,
   isWithinMarked: (coordinate: readonly (string | number)[]) => boolean = isMarked
 ): boolean {
-  const a = jsonForm(state);
-  const b = jsonForm(aws);
+  const [a, b] = documentPair(jsonForm(state), jsonForm(aws), mask);
   if (isMarked(coordinate) && b !== undefined && b !== null) {
     if (a === mask) return true;
     if (isWithinMarked(coordinate) ? isWhollyMask(a, mask) : sameJson(a, wholeMaskOf(b, mask))) {
