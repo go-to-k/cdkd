@@ -116,11 +116,16 @@ const updates = (): Bag[] =>
 async function runDrift(...args: string[]): Promise<void> {
   const cmd = createDriftCommand();
   cmd.exitOverride();
+  const stdout = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+    logged.lines.push(String(chunk));
+    return true;
+  });
   await cmd
     .parseAsync(['TestStack', '--state-bucket', 'b', '--region', 'us-east-1', ...args], {
       from: 'user',
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => stdout.mockRestore());
 }
 
 let exitSpy: ReturnType<typeof vi.spyOn>;
