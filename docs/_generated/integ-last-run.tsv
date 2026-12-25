@@ -455,7 +455,7 @@ listener-cert-vgw-propagation	2026-12-22T09:54:21Z	PASS	455	verify.sh	us-east-1,
 local-aws-emulator	2026-12-21T17:33:32Z	PASS	176	verify.sh	367184c94; image built from AWS official Dockerfile; rc ok, orph clean, docker sweep clean
 local-ecs-service-connect	2026-12-23T06:57:43Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-engine-role-identity	2026-12-23T07:11:20Z	PASS	86	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
-local-invoke	2026-12-23T06:58:15Z	PASS	24	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
+local-invoke	2026-12-25T03:20:56Z	PASS	35	verify.sh	rc ok, docker+creds clean (#9252)
 local-invoke-agentcore	2026-11-13T05:08:51Z	PASS	105	verify.sh	rc ok, #6160
 local-invoke-agentcore-from-state	2026-11-29T13:00:21Z	PASS	358	verify.sh	rc ok, orph clean; #7208 full sweep
 local-invoke-aws-emulator-mixed-cfn	2026-12-16T08:27:30Z	PASS	352	verify.sh	rc ok, orph clean, docker clean; step F F1+F2 #8406 #8417 at c8f93e92f (probe red at APP_JOINED)
@@ -472,17 +472,17 @@ local-invoke-provided	2026-11-05T06:47:49Z	PASS	20	verify.sh	rc ok, docker sweep
 local-invoke-python	2026-11-12T09:17:14Z	PASS	23	verify.sh	rc ok, orph clean (PR 6136)
 local-invoke-ruby	2026-11-05T06:47:04Z	PASS	20	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 invokes passed
 local-invoke-stage	2026-11-05T07:06:46Z	PASS	24	verify.sh	rc ok, docker sweep clean, orph clean (no CFn/state/log-group leftovers); run on own temp state bucket (deleted)
-local-run-task	2026-12-23T06:59:43Z	PASS	60	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
+local-run-task	2026-12-25T03:20:56Z	PASS	66	verify.sh	rc ok, docker+creds clean (#9252)
 local-run-task-awsvpc	2026-12-14T09:23:30Z	PASS	17	verify.sh	rc ok, Docker clean, awsvpc warning and bridge fallback verified
 local-run-task-cdkd-assets	2026-12-14T09:24:12Z	PASS	14	verify.sh	rc ok, Docker clean, local custom-qualifier asset built and run
 local-run-task-from-state	2026-12-16T16:12:42Z	PASS	276	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; 10c/10d at 9cb515827
-local-run-task-multi-container	2026-12-14T09:39:34Z	PASS	24	verify.sh	rc ok, Docker clean, active Docker context and volumes and failed handoff cleanup
+local-run-task-multi-container	2026-12-25T03:20:56Z	PASS	30	verify.sh	rc ok, docker+creds clean (#9252)
 local-run-task-wait	2026-12-16T06:58:07Z	PASS	110	verify.sh	rc ok, Docker clean, five arms at rebased head 5660fcadb
 local-start-agentcore	2026-12-16T08:13:59Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
 local-start-alb	2026-12-23T07:13:15Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-start-alb-cognito-from-state	2026-11-29T12:44:30Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 local-start-alb-from-state	2026-12-23T07:05:49Z	PASS	366	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
-local-start-api	2026-12-23T06:58:43Z	PASS	28	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
+local-start-api	2026-12-25T03:20:56Z	PASS	30	verify.sh	rc ok, docker+creds clean (#9252)
 local-start-api-container	2026-11-07T15:32:43Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6020 4e09ba1
 local-start-api-rest-v1-non-proxy	2026-11-12T11:22:31Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6140
 local-start-api-user-pool-authorizer	2026-11-29T12:35:41Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -769,7 +769,3 @@ wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; 
 wide-independent	2026-12-11T14:52:55Z	PASS	1094	verify.sh	rc ok, orph clean; #8061 SSM::Document SDK provider
 wide-web-functions	2026-12-23T01:10:12Z	PASS	406	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
 xray-unapplied-nested	2026-12-01T11:35:55Z	PASS	66	verify.sh	rc ok, orph clean; fails on pre-fix code (negative control)
-local-run-task 66	2026-12-25T03:20:28Z	PASS		verify.sh	rc ok, docker+creds clean (#9252)
-local-run-task-multi-container 30	2026-12-25T03:20:28Z	PASS		verify.sh	rc ok, docker+creds clean (#9252)
-local-start-api 30	2026-12-25T03:20:28Z	PASS		verify.sh	rc ok, docker+creds clean (#9252)
-local-invoke 35	2026-12-25T03:20:28Z	PASS		verify.sh	rc ok, docker+creds clean (#9252)
