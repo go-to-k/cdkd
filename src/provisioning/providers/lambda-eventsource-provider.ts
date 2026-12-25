@@ -10,6 +10,7 @@ import {
 import type { DeleteContext } from '../region-check.js';
 import type {
   CreateContext,
+  ReadCurrentStateContext,
   ResourceProvider,
   ResourceCreateResult,
   ResourceUpdateResult,
@@ -49,8 +50,6 @@ export {
   resetEventSourceMappingCreateRetryStateForTests,
 } from './lambda-eventsource/shared.js';
 
-// FilterCriteria is excluded: an undecryptable filter is dropped from the read, so absence proves
-// nothing.
 const LAMBDA_ESM_READBACK_KEYS: readonly string[] = [
   'AmazonManagedKafkaEventSourceConfig',
   'BatchSize',
@@ -59,6 +58,7 @@ const LAMBDA_ESM_READBACK_KEYS: readonly string[] = [
   'DocumentDBEventSourceConfig',
   'Enabled',
   'EventSourceArn',
+  'FilterCriteria',
   'FunctionName',
   'FunctionResponseTypes',
   'KmsKeyArn',
@@ -307,9 +307,10 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
     physicalId: string,
     logicalId: string,
     resourceType: string,
-    properties?: Record<string, unknown>
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, logicalId, resourceType, properties);
+    return readCurrentState.call(this, physicalId, logicalId, resourceType, properties, context);
   }
 
   canonicalizeDriftPair(

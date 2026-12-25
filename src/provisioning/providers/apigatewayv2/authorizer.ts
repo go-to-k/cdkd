@@ -247,12 +247,11 @@ export async function readAuthorizer(
       result['AuthorizerUri'] = resp.AuthorizerUri ?? '';
       result['AuthorizerPayloadFormatVersion'] = resp.AuthorizerPayloadFormatVersion ?? '';
 
-      if (resp.AuthorizerCredentialsArn !== undefined)
-        result['AuthorizerCredentialsArn'] = resp.AuthorizerCredentialsArn;
-      if (resp.AuthorizerResultTtlInSeconds !== undefined)
-        result['AuthorizerResultTtlInSeconds'] = resp.AuthorizerResultTtlInSeconds;
-      if (resp.EnableSimpleResponses !== undefined)
-        result['EnableSimpleResponses'] = resp.EnableSimpleResponses;
+      // AWS leaves these three out while unset; the value stands for that, and UpdateAuthorizer
+      // takes it as the reset.
+      result['AuthorizerCredentialsArn'] = resp.AuthorizerCredentialsArn ?? '';
+      result['AuthorizerResultTtlInSeconds'] = resp.AuthorizerResultTtlInSeconds ?? 0;
+      result['EnableSimpleResponses'] = resp.EnableSimpleResponses ?? false;
       if (resp.IdentityValidationExpression !== undefined)
         result['IdentityValidationExpression'] = resp.IdentityValidationExpression;
     }

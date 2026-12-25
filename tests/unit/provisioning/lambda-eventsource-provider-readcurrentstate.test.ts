@@ -54,6 +54,23 @@ describe('LambdaEventSourceMappingProvider.readCurrentState', () => {
     provider = new LambdaEventSourceMappingProvider();
   });
 
+  it.each([
+    ['could not decrypt', { FilterCriteriaError: { ErrorCode: 'KMSAccessDeniedException' } }, ['FilterCriteria']],
+    ['answers without', {}, []],
+  ])('a filter Lambda %s is unread only when it says so (#9286)', async (_label, extra, unread) => {
+    mockSend.mockResolvedValueOnce({ UUID: 'abc-123', BatchSize: 10, ...extra });
+    const unreadKeys = new Set<string>();
+    const result = await provider.readCurrentState(
+      'abc-123',
+      'Logical',
+      'AWS::Lambda::EventSourceMapping',
+      {},
+      { unreadKeys }
+    );
+    expect(result).not.toHaveProperty('FilterCriteria');
+    expect([...unreadKeys]).toEqual(unread);
+  });
+
   it('returns CFn-shaped properties (happy path, Enabled derived from State)', async () => {
     mockSend.mockResolvedValueOnce({
       UUID: 'abc-123',
