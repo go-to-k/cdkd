@@ -53,7 +53,7 @@ export class DynamoDBTablePolicyBaselineStack extends cdk.Stack {
             {
               Effect: 'Allow',
               Principal: { AWS: this.account },
-              Action: fail ? 'dynamodb:Query' : 'dynamodb:GetItem',
+              Action: fail ? 'dynamodb:Query' : 'dynamodb:Scan',
               Resource: '*',
             },
           ],

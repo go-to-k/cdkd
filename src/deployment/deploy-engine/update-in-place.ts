@@ -63,6 +63,7 @@ import {
 } from './update-in-place/unsettled-marks.js';
 import { withAcceptedWrites } from '../../utils/accepted-writes.js';
 import { previousAsSent } from '../resent-updates.js';
+import { undoSent } from '../refused-undo.js';
 import { withPendingRemovalReadds } from './update-in-place/pending-removal-readds.js';
 import { removedReferentsContext } from './update-in-place/removed-referents.js';
 import { updatePolicyContext } from './update-policy.js';
@@ -238,11 +239,20 @@ export async function updateInPlace(
           conditions,
         })
       : undefined;
+  const resent = engine.replacementRun.resentUpdates.get(logicalId);
+  const maskedLeftovers = new Set<string>();
   const previousForUpdate = previousAsSent(
     reattached?.previous ?? previousWithSecretsDropped,
     updateProps,
-    engine.replacementRun.resentUpdates.get(logicalId)
+    resent,
+    (key) => maskedLeftovers.add(key)
   );
+  if (maskedLeftovers.size > 0) {
+    const keys = [...maskedLeftovers].sort().join(', ');
+    engine.logger.warn(
+      safeMsg`${logicalId} (${resourceType}): an earlier failed update may have added an entry to ${keys} that holds a secret. cdkd keeps no copy of it, so it cannot remove it: check ${keys} in AWS and remove by hand what the template does not declare.`
+    );
+  }
   const changedForProvider = new Set(changedProperties);
   const noEchoOnlyForProvider = new Set(noEchoOnlyChangedProperties ?? []);
   for (const key of new Set([
@@ -363,68 +373,73 @@ export async function updateInPlace(
           resourceType,
           provider: updateProvider,
         });
+        let replacing = false;
+        const undo = {
+          ...unsettledIdentity,
+          previous: previousSettled,
+          desired: updateProps,
+          keys: resent?.keys ?? new Set<string>(),
+          mayResend: () => !replacing,
+          warn: (message: string) => engine.logger.warn(message),
+        };
+        const send = (previousSide: Record<string, unknown>) =>
+          updateProvider.update(
+            logicalId,
+            currentResource.physicalId,
+            resourceType,
+            removal.properties,
+            previousSide,
+            {
+              maskSecrets: createSecretMasker(updateSecrets),
+              maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
+              expectedRegion: engine.stackRegion,
+              beforeReplace: async (order) => {
+                accepted.stop();
+                replacing = true;
+                await clearForReplacement(attempts === 1);
+                if (order === 'create-first' && attempts === 1) {
+                  engine.replacementRun.noteReplacementAttempt(logicalId);
+                }
+                if (order === 'delete-first') {
+                  await engine.replacementRun.markBeforeOldDelete(logicalId);
+                }
+              },
+              beforeOldDelete: async () => {
+                try {
+                  await engine.replacementRun.markBeforeOldDelete(logicalId);
+                } catch (error) {
+                  oldDeleteWithheld = true;
+                  throw error;
+                }
+                engine.replacementRun.noteOldDeleteSent(logicalId);
+              },
+              recordedAttributes: currentResource.attributes,
+              recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
+              ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
+              ...(typedPayloadLeaves !== undefined && {
+                typedPayloadLeaves,
+                previousTypedPayloadLeaves: recordedTypedPayloadLeavesOf(currentResource),
+              }),
+              ...(currentResource.customResourceStackId !== undefined && {
+                recordedCustomResourceStackId: currentResource.customResourceStackId,
+              }),
+              ...removal.context,
+              changedProperties: changedForProvider,
+              ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
+              ...sinks,
+              ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
+              ...recordObservedContext(unsettled, currentResource),
+              ...removedReferentsContext(engine.stackRecordsView, currentResource),
+              ...(unsettledItems.size > 0 && { unsettledItems }),
+              ...(unchangedWriteOnlySecrets !== undefined && {
+                unchangedWriteOnlySecretProperties: unchangedWriteOnlySecrets,
+              }),
+              ...updatePolicy,
+              ...rollingSignalsFor(engine, logicalId),
+            }
+          );
         return withCurrentResourceSecrets(updateSecrets, () =>
-          withAcceptedWrites(accepted.note, () =>
-            updateProvider.update(
-              logicalId,
-              currentResource.physicalId,
-              resourceType,
-              removal.properties,
-              previousSettled,
-              {
-                maskSecrets: createSecretMasker(updateSecrets),
-                maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
-                expectedRegion: engine.stackRegion,
-                beforeReplace: async (order) => {
-                  accepted.stop();
-                  await clearForReplacement(attempts === 1);
-                  if (order === 'create-first' && attempts === 1) {
-                    engine.replacementRun.noteReplacementAttempt(logicalId);
-                  }
-                  if (order === 'delete-first') {
-                    await engine.replacementRun.markBeforeOldDelete(logicalId);
-                  }
-                },
-                beforeOldDelete: async () => {
-                  try {
-                    await engine.replacementRun.markBeforeOldDelete(logicalId);
-                  } catch (error) {
-                    oldDeleteWithheld = true;
-                    throw error;
-                  }
-                  engine.replacementRun.noteOldDeleteSent(logicalId);
-                },
-                recordedAttributes: currentResource.attributes,
-                recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
-                ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
-                ...(typedPayloadLeaves !== undefined && {
-                  typedPayloadLeaves,
-                  previousTypedPayloadLeaves: recordedTypedPayloadLeavesOf(currentResource),
-                }),
-                ...(currentResource.customResourceStackId !== undefined && {
-                  recordedCustomResourceStackId: currentResource.customResourceStackId,
-                }),
-                ...removal.context,
-                changedProperties: changedForProvider,
-                ...noEchoUpdateContext(
-                  engine,
-                  logicalId,
-                  noEchoOnlyForProvider,
-                  changedForProvider
-                ),
-                ...sinks,
-                ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
-                ...recordObservedContext(unsettled, currentResource),
-                ...removedReferentsContext(engine.stackRecordsView, currentResource),
-                ...(unsettledItems.size > 0 && { unsettledItems }),
-                ...(unchangedWriteOnlySecrets !== undefined && {
-                  unchangedWriteOnlySecretProperties: unchangedWriteOnlySecrets,
-                }),
-                ...updatePolicy,
-                ...rollingSignalsFor(engine, logicalId),
-              }
-            )
-          )
+          withAcceptedWrites(accepted.note, () => undoSent(undo, send))
         );
       },
       logicalId,

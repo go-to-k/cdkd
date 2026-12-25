@@ -6,42 +6,37 @@ import {
   supersededJournalSegmentsOf,
 } from '../types/state/superseded-journal-segments.js';
 import type { FailedOperation } from './rollback-executor/types.js';
+import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address.js';
+import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import { deepEqualJsonValue } from './secret-redaction/redact-path/json-equality.js';
 
 type Bag = Readonly<Record<string, unknown>>;
 
 export interface ResentUpdate {
-  readonly attempted: Bag;
-  /** The keys that update changed. */
+  /** What each failed update sent, newest first. AWS may hold any of them, or the record. */
+  readonly attempts: readonly Bag[];
+  /** The keys those updates changed. */
   readonly keys: ReadonlySet<string>;
 }
 
-function resentOf(op: FailedOperation, record: ResourceState): ResentUpdate | undefined {
-  const { attemptedProperties: attempted, previousState: before } = op;
-  if (
-    op.changeType !== 'UPDATE' ||
-    op.acceptedWrite !== true ||
-    op.replacementAttempt !== undefined ||
-    op.oldDeletedBeforeCreate === true ||
-    attempted === undefined ||
-    before === undefined ||
-    before.physicalId !== record.physicalId ||
-    before.resourceType !== record.resourceType ||
-    !deepEqualJsonValue(before.properties ?? {}, record.properties ?? {})
-  ) {
-    return undefined;
-  }
-  const recorded = record.properties ?? {};
-  const keys = [...new Set([...Object.keys(recorded), ...Object.keys(attempted)])].filter(
-    (key) => !deepEqualJsonValue(recorded[key], attempted[key])
+/** Whether the record is still the one this operation started from. */
+function startedFromRecord(op: FailedOperation, record: ResourceState): boolean {
+  const before = op.previousState;
+  return (
+    op.changeType === 'UPDATE' &&
+    op.replacementAttempt === undefined &&
+    op.oldDeletedBeforeCreate !== true &&
+    before !== undefined &&
+    before.physicalId === record.physicalId &&
+    before.resourceType === record.resourceType &&
+    deepEqualJsonValue(before.properties ?? {}, record.properties ?? {})
   );
-  return keys.length === 0 ? undefined : { attempted, keys: new Set(keys) };
 }
 
 /**
- * The updates an earlier deploy left failed after AWS accepted a write of them. The record still
- * holds the values before, so a template equal to it would look unchanged. Only the newest
- * operation on a resource counts.
+ * The updates earlier deploys left failed after AWS accepted a write of them. The record still
+ * holds the values before, so a template equal to it would look unchanged. An older one counts
+ * until the record moved: a later attempt that failed may not have replaced its values.
  */
 export function updatesToResend(
   state: Pick<StackState, 'resources' | 'supersededJournalSegments'>,
@@ -50,17 +45,39 @@ export function updatesToResend(
   const out = new Map<string, ResentUpdate>();
   if (!Array.isArray(segments)) return out;
   const stamp = supersededJournalSegmentsOf(state);
-  const decided = new Set<string>();
+  const attempts = new Map<string, Bag[]>();
+  const closed = new Set<string>();
   for (const segment of [...(segments as readonly RollbackJournalSegment[])].reverse()) {
     if (isSegmentSupersededBySuccess(stamp, segment)) continue;
-    for (const op of segment.failedOperations ?? []) {
-      if (decided.has(op.logicalId)) continue;
-      decided.add(op.logicalId);
-      if (!Object.hasOwn(state.resources, op.logicalId)) continue;
-      const resent = resentOf(op, state.resources[op.logicalId]!);
-      if (resent !== undefined) out.set(op.logicalId, resent);
+    for (const op of [...(segment.failedOperations ?? [])].reverse()) {
+      if (closed.has(op.logicalId)) continue;
+      const record = Object.hasOwn(state.resources, op.logicalId)
+        ? state.resources[op.logicalId]
+        : undefined;
+      if (record === undefined || !startedFromRecord(op, record)) closed.add(op.logicalId);
+      else if (op.acceptedWrite === true && op.attemptedProperties !== undefined) {
+        const sent = attempts.get(op.logicalId) ?? [];
+        sent.push(op.attemptedProperties);
+        attempts.set(op.logicalId, sent);
+      }
     }
-    for (const op of segment.operations ?? []) decided.add(op.logicalId);
+    for (const op of segment.operations ?? []) closed.add(op.logicalId);
+  }
+  for (const [logicalId, sent] of attempts) {
+    const record = state.resources[logicalId]!;
+    const recorded = record.properties ?? {};
+    // Those converge from what AWS holds.
+    const unsettled = unsettledPropertiesOf(record);
+    const keys = new Set(
+      sent
+        .flatMap((bag) =>
+          [...Object.keys(recorded), ...Object.keys(bag)].filter(
+            (key) => !deepEqualJsonValue(recorded[key], bag[key])
+          )
+        )
+        .filter((key) => !unsettled.has(key))
+    );
+    if (keys.size > 0) out.set(logicalId, { attempts: sent, keys });
   }
   return out;
 }
@@ -91,50 +108,108 @@ const IDENTITY_KEYS = ['Key', 'Id', 'Name', 'PolicyName', 'Sid'] as const;
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const sharesIdentity = (a: unknown, b: unknown): boolean =>
+const isMaskedEntry = (entry: unknown): boolean =>
+  isRedactedRecordedValue(entry) &&
+  !(
+    isBag(entry) &&
+    IDENTITY_KEYS.some(
+      (key) => typeof entry[key] === 'string' && !isRedactedRecordedValue(entry[key])
+    )
+  );
+
+export const sharesIdentity = (a: unknown, b: unknown): boolean =>
   isBag(a) && isBag(b) && IDENTITY_KEYS.some((key) => a[key] !== undefined && a[key] === b[key]);
 
-/** The recorded value plus the entries only the failed update had, so the update removes them. */
-function withAttemptedOnly(recorded: unknown, attempted: unknown, desired: unknown): unknown {
-  if (Array.isArray(attempted)) {
-    if (recorded !== undefined && !Array.isArray(recorded)) return recorded;
-    const known: unknown[] = [
-      ...((recorded as unknown[] | undefined) ?? []),
-      ...(Array.isArray(desired) ? (desired as unknown[]) : []),
-    ];
-    const extra = (attempted as unknown[]).filter(
-      (entry) => !known.some((k) => deepEqualJsonValue(k, entry) || sharesIdentity(k, entry))
-    );
-    return extra.length === 0
-      ? recorded
-      : [...((recorded as unknown[] | undefined) ?? []), ...extra];
-  }
-  if (!isBag(attempted) || (recorded !== undefined && !isBag(recorded))) return recorded;
-  const extra = Object.entries(attempted).filter(
-    ([key]) =>
-      !(recorded !== undefined && Object.hasOwn(recorded, key)) &&
-      !(isBag(desired) && Object.hasOwn(desired, key))
+const without = (values: readonly unknown[]): unknown[] => values.filter((v) => v !== undefined);
+
+/**
+ * A previous value that makes a provider comparing it with `desired` send all of `desired`,
+ * whichever of `held` AWS holds: an entry they do not all hold is absent or differs, and an entry
+ * any of them holds beside `desired` is there to be removed.
+ */
+function previousCovering(
+  held: readonly unknown[],
+  desired: unknown,
+  onMasked: () => void
+): unknown {
+  if (held.every((value) => deepEqualJsonValue(value, desired))) return desired;
+  const differing = held.find(
+    (value) => value !== undefined && !deepEqualJsonValue(value, desired)
   );
-  return extra.length === 0 ? recorded : { ...recorded, ...Object.fromEntries(extra) };
+  const values = without(held);
+  const covering = [...values, ...without([desired])];
+  let out: unknown = differing;
+  if (covering.every(Array.isArray))
+    out = listCovering(held as unknown[][], desired as unknown[], onMasked);
+  else if (covering.every(isBag)) out = bagCovering(held as Bag[], desired as Bag, onMasked);
+  if (!deepEqualJsonValue(out, desired)) return out;
+  // Only the order differs, or only an entry nothing may send.
+  return Array.isArray(differing)
+    ? (differing as unknown[]).filter((entry) => !isMaskedEntry(entry))
+    : differing;
+}
+
+function bagCovering(
+  held: readonly (Bag | undefined)[],
+  desired: Bag | undefined,
+  onMasked: () => void
+): unknown {
+  const keys = new Set([...held, desired].flatMap((bag) => Object.keys(bag ?? {})));
+  const out = [...keys].flatMap((key) => {
+    const value = previousCovering(
+      held.map((bag) => bag?.[key]),
+      desired?.[key],
+      onMasked
+    );
+    return value === undefined ? [] : [[key, value] as const];
+  });
+  return out.length === 0 ? undefined : Object.fromEntries(out);
+}
+
+function listCovering(
+  held: readonly (unknown[] | undefined)[],
+  desired: unknown[] | undefined,
+  onMasked: () => void
+): unknown {
+  const out: unknown[] = [];
+  const holds = (list: unknown[] | undefined, entry: unknown): boolean =>
+    list?.some((other) => deepEqualJsonValue(other, entry)) === true;
+  const others = held.flatMap((list) => list ?? []);
+  for (const entry of desired ?? []) {
+    if (held.every((list) => holds(list, entry))) out.push(entry);
+    else {
+      const other = others.find((e) => sharesIdentity(e, entry) && !deepEqualJsonValue(e, entry));
+      if (other !== undefined) out.push(other);
+    }
+  }
+  for (const entry of others) {
+    if (holds(desired, entry) || holds(out, entry)) continue;
+    if ([...out, ...(desired ?? [])].some((e) => sharesIdentity(e, entry))) continue;
+    // A masked address names nothing in AWS.
+    if (isMaskedEntry(entry)) onMasked();
+    else out.push(entry);
+  }
+  return out;
 }
 
 /**
- * The provider compares both sides, so a key the template left as recorded takes what the failed
- * update sent as its previous value. A key it changed differs already, and only gains the entries
- * the failed update alone had.
+ * The provider compares both sides, so each key a failed update changed must still differ.
+ * `onMasked` names a key where that update may have added an entry only known masked.
  */
 export function previousAsSent(
   previous: Record<string, unknown>,
   desired: Bag,
-  resent: ResentUpdate | undefined
+  resent: ResentUpdate | undefined,
+  onMasked: (key: string) => void
 ): Record<string, unknown> {
   if (resent === undefined) return previous;
   const out = { ...previous };
   for (const key of resent.keys) {
-    const attempted = resent.attempted[key];
-    const value = deepEqualJsonValue(previous[key], desired[key])
-      ? attempted
-      : withAttemptedOnly(previous[key], attempted, desired[key]);
+    const value = previousCovering(
+      [...resent.attempts.map((bag) => bag[key]), previous[key]],
+      desired[key],
+      () => onMasked(key)
+    );
     if (value === undefined) delete out[key];
     else out[key] = value;
   }

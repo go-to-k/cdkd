@@ -330,10 +330,11 @@ absent value (an older binary's journal, or a confirmed delete) keeps the
 re-create. A failed UPDATE whose own call reached AWS and marked keys
 unsettled records `ownUpdateMarked: true` (additive, no bump; #8662), so a
 later `--revert-failed` that finds its resource gone re-creates it, as the
-automatic rollback does on the run's marks. One whose write AWS accepted with
-no key marked records `acceptedWrite: true` (additive, no bump; #9326): the
-next deploy sends the template's values again. An absent value (an older binary's
-journal) leaves the record's unsettled names to decide. A create-first
+automatic rollback does on the run's marks. An absent value (an older binary's
+journal) leaves the record's unsettled names to decide. One with a write AWS
+accepted that its marks may not describe records `acceptedWrite: true`
+(additive, no bump; #9326): the next deploy sends the template's values again;
+absent, it sends only what differs from the record. A create-first
 replacement of a resource with a create-only credential (an access key rotated
 by `Serial`) records `readersPresent` (whether anything in the template or
 state reads it), and its Outputs reading the credential as
@@ -1798,7 +1799,8 @@ still changing; `Tags` keeps the record's side. After the update (the deploy,
 both rollback revert arms and `drift --revert`) the name is cleared only when
 AWS is no longer changing it and holds the requested value under drift's
 comparator (a block sent whole for #9131 instead when the confirmation above saw
-the value of each declared member AWS does not show held under another name); otherwise it stays on the new record. `drift --accept` clears it
+the value of each declared member AWS does not show held under another name),
+or shows again what it showed before the failed update (#9327); otherwise it stays on the new record. `drift --accept` clears it
 without that check: it records the live value, so record and AWS agree by
 construction. The record the update writes carries no field, which clears it.
 `recordAfterRollbackUpdate` drops it (a rollback revert, `--revert-failed`,

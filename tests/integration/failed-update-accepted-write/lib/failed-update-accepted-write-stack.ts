@@ -5,7 +5,7 @@ import type { Construct } from 'constructs';
 const awsManaged = (name: string): string => `arn:aws:iam::aws:policy/${name}`;
 
 /**
- * `fail` attaches one policy and then fails on one that does not exist. Two sibling resources
+ * `fail` and `failAgain` attach one policy and then fail on one that does not exist. Two sibling resources
  * attach policies of their own to the same role, which no revert may touch.
  */
 export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
@@ -14,6 +14,7 @@ export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
     const extra: Record<string, string[]> = {
       base: [],
       fail: ['AmazonSQSReadOnlyAccess', 'CdkdNoSuchPolicy'],
+      failAgain: ['AmazonSNSReadOnlyAccess', 'CdkdNoSuchPolicy'],
       third: ['AmazonSNSReadOnlyAccess'],
     };
     const mode = process.env.CDKD_TEST_MODE ?? 'base';

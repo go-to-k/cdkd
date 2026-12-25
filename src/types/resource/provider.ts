@@ -145,6 +145,13 @@ export interface ResourceProvider {
     context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined>;
 
+  /**
+   * `update()` calls `markUnsettled` before every write, so an unmarked key was never sent. Only
+   * for an API that refuses to write a value it already holds; otherwise leave it out, and a failed
+   * update's unmarked keys are undone too.
+   */
+  marksEveryWrite?: true;
+
   /** Must throw, not omit the key, when a read fails. */
   readUnsettled?(
     physicalId: string,

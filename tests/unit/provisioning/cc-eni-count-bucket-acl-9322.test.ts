@@ -120,7 +120,8 @@ describe('through CloudControlProvider.update', () => {
     desired: Record<string, unknown>,
     previous: Record<string, unknown>,
     live: Record<string, unknown>,
-    context = {}
+    context = {},
+    status = 'SUCCESS'
   ): Promise<unknown[]> => {
     patches.length = 0;
     let model = live;
@@ -131,12 +132,14 @@ describe('through CloudControlProvider.update', () => {
           model = { ...live, ...desired };
           return { ProgressEvent: { RequestToken: 't', OperationStatus: 'IN_PROGRESS' } };
         case 'GetResourceRequestStatusCommand':
-          return { ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'id' } };
+          return { ProgressEvent: { OperationStatus: status, Identifier: 'id' } };
         default:
           return { ResourceDescription: { Identifier: 'id', Properties: JSON.stringify(model) } };
       }
     });
-    await new CloudControlProvider().update('R', 'id', type, desired, previous, context);
+    const sent = new CloudControlProvider().update('R', 'id', type, desired, previous, context);
+    if (status === 'SUCCESS') await sent;
+    else await expect(sent).rejects.toThrow();
     return patches.flat();
   };
 
@@ -147,6 +150,14 @@ describe('through CloudControlProvider.update', () => {
   it('sends Private for a removed bucket ACL', async () => {
     const bucket = { BucketName: 'id' };
     const patch = await update('AWS::S3::Bucket', bucket, { ...bucket, AccessControl: 'LogDeliveryWrite' }, bucket);
+    expect(patch).toContainEqual({ op: 'add', path: '/AccessControl', value: 'Private' });
+  });
+
+  it('sends it again after the update that removed the ACL failed', async () => {
+    const bucket = { BucketName: 'id' };
+    // Failing right after the patch skips the minute a re-sent value is watched for.
+    const unsettled = { unsettledProperties: new Set(['AccessControl']) };
+    const patch = await update('AWS::S3::Bucket', bucket, bucket, bucket, unsettled, 'FAILED');
     expect(patch).toContainEqual({ op: 'add', path: '/AccessControl', value: 'Private' });
   });
 

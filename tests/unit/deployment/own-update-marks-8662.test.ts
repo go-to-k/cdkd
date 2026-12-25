@@ -56,14 +56,14 @@ describe('syncOwnUpdateMarks', () => {
 });
 
 describe('an update AWS accepted a write of, with no mark of its own (go-to-k/cdkd#9326)', () => {
-  it('is flagged apart from a marked one, and cleared once a revert dropped it', () => {
+  it('is flagged beside its own marks, and cleared once a revert dropped it', () => {
     const accepted = op('A', 'UPDATE');
     const both = op('B', 'UPDATE');
     const create = op('C', 'CREATE');
     const engine = marks({ B: ['X'] }, ['A', 'B', 'C']);
     expect(stampOwnUpdateMarks(engine, [accepted, both, create])).toEqual([accepted, both]);
     expect(accepted).toEqual({ ...op('A', 'UPDATE'), acceptedWrite: true });
-    expect(both).toEqual({ ...op('B', 'UPDATE'), ownUpdateMarked: true });
+    expect(both).toEqual({ ...op('B', 'UPDATE'), ownUpdateMarked: true, acceptedWrite: true });
     expect(create).toEqual(op('C', 'CREATE'));
     expect(syncOwnUpdateMarks(marks({}), [accepted])).toEqual([accepted]);
     expect(accepted).toEqual(op('A', 'UPDATE'));

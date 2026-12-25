@@ -99,9 +99,11 @@ CloudFormation rolls back a failed update.
 For some types, such as DynamoDB tables and every type cdkd updates through
 Cloud Control, cdkd records which properties may still be changing, as
 unsettled. The rollback waits for them to stop changing, up to 30 minutes,
-before it sets them back. For every other type it undoes what the failed
-update sent. Either way it removes an item the failed update added, such as
-that index, and leaves what other resources or people put on the resource.
+before it sets them back. Every other property the failed update changed is
+set back by undoing what that update sent. An item it added, such as that
+index, is removed; an item only another resource or a person added stays.
+When AWS refuses to undo part of it, because the update never got that far,
+cdkd reads the resource and undoes what AWS holds.
 
 An update AWS refused outright changed nothing, so nothing is reverted. A
 custom resource's failed update is not reverted either: do that with
@@ -126,8 +128,10 @@ When the properties are still changing after the wait, or setting them back
 fails, cdkd warns. The next deploy sends the template's values again, even
 when they equal the recorded ones, or `cdkd rollback <stack> --revert-failed`
 retries the revert. The same holds after `--no-rollback`, which reverts
-nothing. `cdkd diff` does not show such an update when the template equals
-the record.
+nothing. A plain `cdkd rollback` does not revert the failed update, and it
+clears the journal the next deploy reads: use `--revert-failed` there. When
+the template equals the record, `cdkd diff` lists only the properties recorded
+as unsettled, not the others the next deploy sends again.
 
 ### What a rollback cannot bring back
 

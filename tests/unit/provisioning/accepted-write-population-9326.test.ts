@@ -24,13 +24,46 @@ describe('an accepted write of a failed update is noted for every SDK type (go-t
 
   it.each(types.filter((type) => !answeredElsewhere(type)))('%s', (resourceType) => {
     const acceptedWrites = new Set<string>();
-    const { note } = acceptedWriteNoter({ replacementRun: { acceptedWrites } } as never, {
+    const engine = { replacementRun: { acceptedWrites }, unsettledMarks: new Map() };
+    const { note } = acceptedWriteNoter(engine as never, {
       logicalId: 'R',
       resourceType,
       provider: realAws.getProvider(resourceType),
     });
     note?.();
     expect([...acceptedWrites]).toEqual(['R']);
+  });
+});
+
+describe('a provider that marks its own keys (go-to-k/cdkd#9326)', () => {
+  // A new entry must mark before every write of its update, and its API must refuse a no-op write.
+  it('is trusted to describe the whole update only when reviewed by name', () => {
+    expect(
+      types.filter((type) => realAws.getProvider(type).marksEveryWrite === true).sort()
+    ).toEqual([
+      'AWS::DynamoDB::GlobalTable',
+      'AWS::DynamoDB::Table',
+      'AWS::Kinesis::Stream',
+      'AWS::Lambda::Function',
+    ]);
+  });
+
+  it.each([
+    ['AWS::RDS::DBInstance', ['R']],
+    ['AWS::AutoScaling::AutoScalingGroup', ['R']],
+    ['AWS::DynamoDB::Table', []],
+  ])('%s, with a key marked: %j', (resourceType, expected) => {
+    const acceptedWrites = new Set<string>();
+    const engine = {
+      replacementRun: { acceptedWrites },
+      unsettledMarks: new Map([['R', new Set(['X'])]]),
+    };
+    acceptedWriteNoter(engine as never, {
+      logicalId: 'R',
+      resourceType,
+      provider: realAws.getProvider(resourceType),
+    }).note?.();
+    expect([...acceptedWrites]).toEqual(expected);
   });
 });
 

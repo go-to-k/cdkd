@@ -1265,6 +1265,70 @@ describe('an update that fails after AWS accepted a write, in a provider that ma
     expect(warned('could not revert the failed update')).toBe(true);
   });
 
+  it('leaves a key an earlier failed deploy marked out of the revert, also when this one changed it', async () => {
+    const run = await deploy({
+      record: {
+        properties: { DeliveryStreamName: 'stream', Policy: 'p' },
+        unsettledProperties: ['Policy'],
+      },
+      template: templateOf({ ...attempted, Policy: 'q' }),
+      update: writesThenFails('UpdateServiceCommand'),
+      read: async () => ({ Policy: 'live' }),
+    });
+    expect(run.calls[1]).toMatchObject({ props: { Policy: 'p' }, prev: { Policy: 'p' } });
+    expect(run.saved?.resources['S']?.unsettledProperties).toEqual(['Policy']);
+  });
+
+  it('is not noted for what the update wrote to a new copy', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: async (_call, context) => {
+        await context?.beforeReplace?.('create-first');
+        accept('CreateServiceCommand');
+        throw failure('the new copy failed');
+      },
+      options: { noRollback: true },
+    });
+    expect(run.calls).toHaveLength(1);
+    expect(failedOps(run)[0]).not.toHaveProperty('acceptedWrite');
+  });
+
+  it('is forgotten once a retry of the update succeeded', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: async (call) => {
+        accept('UpdateServiceCommand');
+        if (call === 0) throw Object.assign(new Error('slow down'), { name: 'ThrottlingException' });
+      },
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls).toHaveLength(2);
+    expect(run.segments).toHaveLength(0);
+  });
+
+  it('is undone from what AWS holds when AWS refuses to undo it all', async () => {
+    const run = await deploy({
+      record: { properties: { DeliveryStreamName: 'stream', Cidrs: ['a'] } },
+      template: templateOf({ DeliveryStreamName: 'stream', Cidrs: ['a', 'open', 'bad'] }),
+      update: async (call) => {
+        if (call === 0) {
+          accept('AuthorizeSecurityGroupIngressCommand');
+          throw failure('bad is malformed');
+        }
+        if (call === 1)
+          throw Object.assign(failure('bad is malformed'), { $metadata: { httpStatusCode: 400 } });
+      },
+      read: async () => ({ Cidrs: ['a', 'open', 'someone else'] }),
+    });
+    expect(run.calls.map((c) => c.prev['Cidrs'])).toEqual([
+      ['a'],
+      ['a', 'open', 'bad'],
+      ['a', 'open'],
+    ]);
+    expect(keptForRevertFailed(run)).toBe(false);
+    expect(warned('AWS refused to undo all')).toBe(true);
+  });
+
   it('under --no-rollback goes to the journal, and the old template is then sent again', async () => {
     const first = await leftFailed();
     expect(first.calls).toHaveLength(1);
@@ -1337,31 +1401,47 @@ describe('an update that fails after AWS accepted a write, in a provider that ma
     expect(keptForRevertFailed(run)).toBe(true);
   });
 
-  it('a provider with a transition hook keeps to the keys it marked itself', async () => {
-    const run = await deploy({
+  // An RDS instance: the modify marks nothing, the role calls after it mark AssociatedRoles.
+  const partlyMarked = (options: Record<string, unknown>, live?: Record<string, unknown>) =>
+    deploy({
       template: templateOf({
         DeliveryStreamName: 'stream',
         [ENC]: { KeyType: 'AWS_OWNED_CMK' },
-        Tags: [{ Key: 'a', Value: 'b' }],
+        Size: 20,
       }),
-      update: async (_call, context) => {
+      record: { properties: { DeliveryStreamName: 'stream', Size: 10 } },
+      update: async (call, context) => {
+        if (call > 0) return;
+        accept('ModifyDBInstanceCommand');
         context?.markUnsettled?.(ENC);
-        accept('StartDeliveryStreamEncryptionCommand', 'FirehoseClient');
-        throw failure('ENABLING_FAILED');
+        throw failure('the role was refused');
       },
       moving: () => [],
-      options: { noRollback: true },
+      live: () => live ?? {},
+      options,
     });
+
+  it('undoes the unmarked keys from what was sent and the marked one from AWS', async () => {
+    const run = await partlyMarked({}, { [ENC]: { KeyType: 'LIVE' } });
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls[1]).toMatchObject({
+      props: { Size: 10 },
+      prev: { Size: 20, [ENC]: { KeyType: 'LIVE' } },
+    });
+    expect(run.calls[1]?.context?.unsettledProperties).toEqual(new Set([ENC]));
+  });
+
+  it('keeps both words in the journal under --no-rollback', async () => {
+    const run = await partlyMarked({ noRollback: true });
     expect(run.saved?.resources['S']?.unsettledProperties).toEqual([ENC]);
-    expect(failedOps(run)[0]).toMatchObject({ ownUpdateMarked: true });
-    expect(failedOps(run)[0]).not.toHaveProperty('acceptedWrite');
+    expect(failedOps(run)[0]).toMatchObject({ ownUpdateMarked: true, acceptedWrite: true });
   });
 });
 
 describe('acceptedWriteNoter', () => {
   const noted = (resourceType: string, provider: object = {}, replaced = false): boolean => {
     const acceptedWrites = new Set<string>();
-    const noter = acceptedWriteNoter({ replacementRun: { acceptedWrites } } as never, {
+    const noter = acceptedWriteNoter({ replacementRun: { acceptedWrites }, unsettledMarks: new Map() } as never, {
       logicalId: 'R',
       resourceType,
       provider: provider as never,

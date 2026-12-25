@@ -13,11 +13,9 @@ export function ranOwnUpdateMarks(
 
 type MarkedBy = Pick<DeployEngine, 'unsettledMarks' | 'replacementRun'>;
 
-/** Whether only the accepted write itself, no mark of the provider's, tells what may be left. */
+/** Whether AWS accepted a write that the provider's own marks may not describe. */
 export function ranAcceptedWrite(engine: MarkedBy, logicalId: string): boolean {
-  return (
-    engine.replacementRun.acceptedWrites.has(logicalId) && !ranOwnUpdateMarks(engine, logicalId)
-  );
+  return engine.replacementRun.acceptedWrites.has(logicalId);
 }
 
 type RunFlags = Pick<FailedOperation, 'ownUpdateMarked' | 'acceptedWrite'>;

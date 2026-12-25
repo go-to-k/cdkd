@@ -44,7 +44,7 @@ interface Identity {
   recordedProperties: Record<string, unknown>;
 }
 
-async function readLive(
+export async function readLive(
   args: Identity & {
     desired?: Record<string, unknown>;
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;

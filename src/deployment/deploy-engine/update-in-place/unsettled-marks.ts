@@ -97,7 +97,7 @@ export function unsettledMarkSinks(
  * belong to its own resources, and a custom resource's handler answers for its own.
  */
 export function acceptedWriteNoter(
-  engine: Pick<DeployEngine, 'replacementRun'>,
+  engine: Pick<DeployEngine, 'replacementRun' | 'unsettledMarks'>,
   update: { logicalId: string; resourceType: string; provider: ResourceProvider }
 ): { note: (() => void) | undefined; stop: () => void } {
   // The writes after a provider starts its own replacement go to the new copy.
@@ -114,6 +114,11 @@ export function acceptedWriteNoter(
   }
   return {
     note: () => {
+      if (
+        update.provider.marksEveryWrite === true &&
+        (engine.unsettledMarks.get(update.logicalId)?.size ?? 0) > 0
+      )
+        return;
       if (!replacing) engine.replacementRun.acceptedWrites.add(update.logicalId);
     },
     stop,

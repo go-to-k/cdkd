@@ -81,7 +81,9 @@
                     (resent-updates.ts#updatesToResend); before, only a
                     provider that marked its own keys was reverted.  `uns`
                     stands for that note here.  Not modelled: a custom
-                    resource and a nested stack, which note nothing.
+                    resource and a nested stack, which note nothing, and
+                    the read and second send after AWS refuses the undo
+                    (refused-undo.ts#undoSent, pinned by unit tests).
 
      ReportApplied  the handler made the whole change and reported a failure;
                     the read does not show it yet (`lag`).

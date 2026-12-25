@@ -57,9 +57,9 @@ deploy() { # usage: deploy <mode> [args...]
   CDKD_TEST_MODE="${mode}" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
 }
 
-deploy_failing() { # usage: deploy_failing [args...]
+deploy_failing() { # usage: deploy_failing <mode> [args...]
   local rc=0
-  deploy fail "$@" >"${LOG}" 2>&1 || rc=$?
+  deploy "$@" >"${LOG}" 2>&1 || rc=$?
   cat "${LOG}"
   if [ "${rc}" = "0" ] || ! grep -q 'Failed to update IAM role Role: NoSuchEntity' "${LOG}"; then
     echo "FAIL: the update did not fail on the policy that does not exist (rc=${rc}); the arm was not exercised" >&2
@@ -87,11 +87,11 @@ ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}/state.json" - --region "
 expect_policies "after the first deploy" AmazonS3ReadOnlyAccess
 
 echo "==> Phase 2: the update fails after one attach (automatic rollback)"
-deploy_failing
+deploy_failing fail
 expect_policies "after the automatic rollback" AmazonS3ReadOnlyAccess
 
 echo "==> Phase 3: the same under --no-rollback, then the old template"
-deploy_failing --no-rollback
+deploy_failing fail --no-rollback
 expect_policies "after the failed deploy" AmazonS3ReadOnlyAccess AmazonSQSReadOnlyAccess
 deploy base
 expect_policies "after the old template" AmazonS3ReadOnlyAccess
@@ -99,12 +99,18 @@ deploy base >"${LOG}" 2>&1
 grep -q 'No changes detected' "${LOG}" || { cat "${LOG}"; echo "FAIL: a second deploy of the same template still found changes" >&2; exit 1; }
 
 echo "==> Phase 4: the same under --no-rollback, then a third template"
-deploy_failing --no-rollback
+deploy_failing fail --no-rollback
 expect_policies "after the failed deploy" AmazonS3ReadOnlyAccess AmazonSQSReadOnlyAccess
 deploy third
 expect_policies "after the third template" AmazonS3ReadOnlyAccess AmazonSNSReadOnlyAccess
 
-echo "==> Phase 5: destroy"
+echo "==> Phase 5: two failures in a row under --no-rollback, then the first template"
+deploy_failing fail --no-rollback
+deploy_failing failAgain --no-rollback
+deploy base
+expect_policies "after the first template again" AmazonS3ReadOnlyAccess
+
+echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "the role is still there after destroy" aws iam get-role --role-name "${ROLE}"
 assert_gone "the state is still there after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/state.json"

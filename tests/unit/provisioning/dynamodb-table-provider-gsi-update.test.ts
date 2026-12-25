@@ -313,6 +313,20 @@ describe('DynamoDBTableProvider GSI in-place update', () => {
       expect(findCalls(UpdateTableCommand)).toHaveLength(0);
     });
 
+    it('treats another NonKeyAttributes order as unchanged (issue #9327)', async () => {
+      await provider.update(
+        'L',
+        TABLE_NAME,
+        TYPE,
+        table(readbackOrdered),
+        table({
+          ...readbackOrdered,
+          Projection: { ProjectionType: 'INCLUDE', NonKeyAttributes: ['b', 'a'] },
+        })
+      );
+      expect(findCalls(UpdateTableCommand)).toHaveLength(0);
+    });
+
     it('still throws on a real Projection change', async () => {
       await expect(
         provider.update(
