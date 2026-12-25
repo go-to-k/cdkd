@@ -1043,12 +1043,21 @@ describe('a secret that left its key in AWS', () => {
               const own = valueOf(item) === secret && reference !== undefined ? reference : '***';
               return isText(item) ? own : { ...item, Value: own };
             });
+            const sortedKeys = (items: unknown[]): string[] =>
+              items.map((item) => JSON.stringify(item, isText(item) ? undefined : Object.keys(item as Bag).sort()));
+            const masksAt = (from: any, live: any): unknown =>
+              valueOf(from) !== '***' ? live : isText(live) ? '***' : { ...live, Value: '***' };
             const sorted = (items: unknown[]): string[] =>
               items.map((item) => JSON.stringify(item, isText(item) ? undefined : Object.keys(item as Bag).sort())).sort();
             const masks = held.filter((item) => valueOf(item) === '***').length;
             const isSame =
               (masks <= secrets.length || masks === held.map(valueOf).filter((value) => !isReference(value)).length) && JSON.stringify(sorted(hidden)) === JSON.stringify(sorted(held));
-            if (isSilent && !isReported && !isSame) {
+            // Or only texts at the places of the masks differ, which drift does not compare.
+            const current = editedList(h.live.model);
+            const isAtPlaces =
+              current.length === held.length &&
+              JSON.stringify(sortedKeys(current.map((live, i) => masksAt(held[i], live)))) === JSON.stringify(sortedKeys(held));
+            if (isSilent && !isReported && !isSame && !isAtPlaces) {
               throw new Error(`silent: ${JSON.stringify([said, state.resources['R'], saved.resources['R']!.observedProperties, before.model, h.live.model])}`);
             }
             const [again] = await save(saved);
