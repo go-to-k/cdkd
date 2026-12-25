@@ -81,6 +81,7 @@ import {
   mustSendHeld,
   noteProvenHeld,
   noteUnmovedReads,
+  readsMovedUnread,
   recordUnsentUpdate,
 } from './record-unsent.js';
 import { updatePolicyReplacementRefusal } from '../update-policy.js';
@@ -202,6 +203,7 @@ export async function provisionUpdate(
   const mayTakeNoChangeSkip =
     unchangedApartFromHeal &&
     !readsMovedVersion &&
+    !readsMovedUnread(resolved, readMoveOf) &&
     change.nestedChildHeal !== true &&
     change.nestedStackTagsChanged !== true &&
     change.nestedOutputsRead !== true &&

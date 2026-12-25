@@ -134,23 +134,36 @@ const OUTPUTS: Record<string, unknown> = {
   chain: attr('K2', 'Value'),
   parameter: { Ref: 'In' },
 };
+/** What stands beside Y in the parent: a second reader the change adds, or a reader of Y. */
+const BESIDE: Record<string, (late: boolean) => object> = {
+  nothing: () => ({}),
+  'a new reader': (late) => (late ? { N: ssm(attr('Child', 'Outputs.O')) } : {}),
+  'a reader of Y': () => ({ N: ssm(attr('Y', 'Url')) }),
+};
 const EVENTS = ['edit', 'edit, K lost', 'edit, Y lost', 'edit, Y refused', 'move', 'move, K refused'];
 const ROWS = cross(
   cross(each('passed', Object.keys(PASSED)), each('shape', Object.keys(SHAPES))),
   cross(
-    cross(each('output', Object.keys(OUTPUTS)), each('kms', [true, false])),
+    cross(
+      cross(each('output', Object.keys(OUTPUTS)), each('beside', Object.keys(BESIDE))),
+      each('kms', [true, false])
+    ),
     cross(each('noRollback', [true, false]), each('event', EVENTS))
   )
 );
-const through = (row: (typeof ROWS)[number], which: string, edit: string): Stack => {
+const through = (row: (typeof ROWS)[number], which: string, edit: string, late = false): Stack => {
   const { value, parameters } = PASSED[row.passed]!(which);
   return [
     {
       ...(parameters && { Parameters: parameters }),
-      Resources: { Child: nested(edit, value), Y: ssm(attr('Child', 'Outputs.O')) },
+      Resources: {
+        Child: nested(edit, value),
+        Y: ssm(attr('Child', 'Outputs.O')),
+        ...BESIDE[row.beside]!(late),
+      },
     },
     {
-      ...NO_ECHO,
+      Parameters: { In: { Type: 'String', ...(parameters && { NoEcho: true }) } },
       Resources: {
         K: ssm(SHAPES[row.shape]!({ Ref: 'In' }), edit),
         K2: ssm(attr('K', 'Value')),
@@ -161,23 +174,24 @@ const through = (row: (typeof ROWS)[number], which: string, edit: string): Stack
 };
 
 it.each(ROWS)(
-  'a nested output: $event, $passed, $shape, $output, KMS $kms, noRollback $noRollback',
+  'a nested output beside $beside: $event, $passed, $shape, $output, KMS $kms, noRollback $noRollback',
   async (row) => {
     const [edit, failure] = row.event.split(', ');
     const h = started(row);
     expect(await run(h, through(row, 'db', 'a'))).toBe('');
     // An edit of K sends the whole resource, with a secret rotated since.
     if (edit === 'edit') VALUES['db'] = ROTATED;
-    const target = through(row, edit === 'move' ? 'other' : 'db', edit === 'move' ? 'a' : 'b');
+    const target = through(row, edit === 'move' ? 'other' : 'db', edit === 'move' ? 'a' : 'b', true);
+    const said: string[] = [];
     if (failure !== undefined) {
       const [id, how] = failure.split(' ') as [string, string];
       (how === 'lost' ? h.appliedThenFailed : h.refused).add(id);
       expect(await run(h, target, { noRollback: row.noRollback })).not.toBe('');
+      said.push(...WARNED);
       h.appliedThenFailed.clear();
       h.refused.clear();
       expectNoSecret(h);
     }
-    const said: string[] = [];
     for (let deploys = 0; deploys < 4; deploys++) {
       expect(await run(h, target)).toBe('');
       said.push(...WARNED);
@@ -192,6 +206,9 @@ it.each(ROWS)(
       ['K', shown(secret)],
       ['K2', shown(secret)],
       ['Y', row.output === 'parameter' ? secret : shown(secret)],
+      ...(row.beside === 'a new reader'
+        ? [['N', row.output === 'parameter' ? secret : shown(secret)] as const]
+        : []),
     ] as const) {
       if (valueOf(h, id) === wanted) continue;
       expect(said.some((text) => text.startsWith(`${id}: Value was not sent`)), `${id} is stale without a word`).toBe(true);
@@ -315,5 +332,70 @@ it.each(cross(each('passed', Object.keys(PASSED)), each('output', Object.keys(OU
     expect(h.reads).toBe(6);
     expect(CALLS).toEqual({ lookups: 0, kms: passed === 'noecho' ? 1 : 0 });
     expect(JSON.stringify([...h.states])).toBe(before);
+  }
+);
+
+const select = (index: number, delimiter: string, value: unknown): object => ({
+  'Fn::Select': [index, { 'Fn::Split': [delimiter, value] }],
+});
+
+it('a failed update that a rollback cannot take back is sent by the next deploy', async () => {
+  const h = started({ readsBack: true });
+  const flat = (index: number, edit: string): Stack => [
+    {
+      Resources: {
+        P: ssm({ 'Fn::Sub': ['s-${V}', { V: reference('db') }] }, edit),
+        R: ssm(select(index, 'a', attr('P', 'Alias'))),
+      },
+    },
+  ];
+  expect(await run(h, flat(1, 'a'))).toBe('');
+  const before = valueOf(h, 'R');
+  h.appliedThenFailed.add('R');
+  expect(await run(h, flat(6, 'b'), { noRollback: true })).not.toBe('');
+  h.appliedThenFailed.clear();
+  expect(valueOf(h, 'R')).not.toBe(before);
+  await expect(h.rollback({ revertFailed: true })).rejects.toThrow(/1 failed operation/);
+  expect(await run(h, flat(1, 'a'))).toBe('');
+  expect(h.sent).toEqual(['update R']);
+  expect(valueOf(h, 'R')).toBe(before);
+  expect(await run(h, flat(1, 'a'))).toBe('');
+  expect(h.sent).toEqual([]);
+  expectNoSecret(h);
+});
+
+it.each(
+  cross(
+    cross(each('kms', [true, false]), each('text', ['whole', 'joined'])),
+    each('attribute', ['Value', 'Alias'])
+  )
+)(
+  'a nested output cut elsewhere and back again: $text, $attribute, KMS $kms',
+  async ({ kms, text, attribute }) => {
+    const h = started({ kms });
+    const stack = (index: number): Stack => [
+      {
+        Resources: {
+          Child: nested(String(index), reference('db')),
+          R: ssm(attr('Child', 'Outputs.O')),
+        },
+      },
+      {
+        ...NO_ECHO,
+        Resources: { P: ssm(text === 'whole' ? { Ref: 'In' } : { 'Fn::Sub': 's-${In}' }) },
+        Outputs: { O: { Value: select(index, 'a', attr('P', attribute)) } },
+      },
+    ];
+    expect(await run(h, stack(1))).toBe('');
+    const before = valueOf(h, 'R');
+    const there = await run(h, stack(6));
+    // The child is not sent, so only its record could give the piece of `Alias`.
+    if (there !== '') expect(there).toMatch(/Cannot resolve Child\.Outputs\.O for R\b/);
+    expect(there === '').toBe(attribute === 'Value' || text === 'whole' || !kms);
+    const wanted = there === '' ? FIRST.split('a')[6] : before;
+    expect(valueOf(h, 'R')).toBe(wanted);
+    const back = await run(h, stack(1));
+    expect([back, valueOf(h, 'R')]).toEqual(['', before]);
+    expectNoSecret(h);
   }
 );

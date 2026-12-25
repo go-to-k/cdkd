@@ -246,6 +246,7 @@ export function noteChildOutputs(
   const keys = new Map<string, SecretMove>();
   const rewritten = new Map<string, SecretMove>();
   const earlier = new Map<string, SecretMove>();
+  let builtAnew = false;
   // Another template may give an output of the same resources another value.
   const sameTemplate = !(change.propertyChanges ?? []).some(({ path }) => path === 'TemplateURL');
   for (const name of names) {
@@ -269,7 +270,12 @@ export function noteChildOutputs(
     } else {
       const text = partsOf(is)[1];
       const sameText = sameTemplate || (text !== undefined && text === partsOf(was)[1]);
-      keys.set(name, sameText && !inDoubt.has(keyOf(name)) ? 'same' : 'unknown');
+      builtAnew ||= !sameText;
+      const rebuilt = !sameText && text !== undefined && partsOf(was)[1] !== undefined;
+      keys.set(
+        name,
+        rebuilt ? 'moved' : sameText && !inDoubt.has(keyOf(name)) ? 'same' : 'unknown'
+      );
     }
   }
   const unsent = ran?.changedNothing === true;
@@ -289,7 +295,8 @@ export function noteChildOutputs(
     engine,
     logicalId,
     settled ? new Map(names.map((name) => [name, 'same'])) : keys,
-    !settled && !(unsent && earlier.size === 0 && names.every((name) => known(name))),
+    !settled &&
+      (builtAnew || !(unsent && earlier.size === 0 && names.every((name) => known(name)))),
     rewritten
   );
   return settled;

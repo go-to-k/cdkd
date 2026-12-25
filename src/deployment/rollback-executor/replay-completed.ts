@@ -95,6 +95,8 @@ export async function replayRollbackUnbound(
      */
     inlinePolicyWriters?: RollbackInlinePolicyWriters;
     failedOperations?: readonly FailedOperation[] | undefined;
+    /** Failed updates this run reverts, before or after: a reader that stays behind keeps its mark. */
+    revertedFailures?: readonly FailedOperation[];
     onSuperseded?: (entry: SupersededResourceRecord) => void;
     onSupersededSettled?: (entry: SupersededResourceRecord) => void;
     movedIdCleanups?: MovedIdCleanupQueue;

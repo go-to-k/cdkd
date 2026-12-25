@@ -13,6 +13,7 @@ import {
 import type { FreshNoEchoLeaf } from '../../secret-redaction.js';
 import { liveHoldsFreshLeaves, type FreshNoEchoReadback } from '../../deploy-value-equality.js';
 import { readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
+import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
@@ -45,6 +46,19 @@ export function recordUnsentUpdate(
       engine.secretsRun.perResourceInputFingerprints.get(logicalId)
     );
   }
+}
+
+/** Whether a read that gave only the mask is known to have moved: two equal masks prove nothing. */
+export function readsMovedUnread(
+  { context, resolvedProps }: Pick<ResolvedUpdateInputs, 'context' | 'resolvedProps'>,
+  moveOf: (key: string) => SecretMove
+): boolean {
+  return (
+    (context.redactedAttributeReads?.length ?? 0) > 0 &&
+    Object.entries(resolvedProps).some(
+      ([key, value]) => holdsMaskLeaf(value) && moveOf(key) === 'moved'
+    )
+  );
 }
 
 /** Call for a resource not sent because AWS holds its secrets: they serve its readers. */
