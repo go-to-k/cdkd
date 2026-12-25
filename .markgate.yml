@@ -516,8 +516,9 @@ gates:
       - "src/state/stack-record-removal.ts"
       - "src/state/export-index-store.ts"
       - "src/deployment/intrinsic-resolver/cross-stack/import-value.ts"
-      # import-destroy-race/CdkdImportDestroyRace.tla (#9203); its other cited files are listed above.
+      # import-destroy-race/CdkdImportDestroyRace.tla (#9203, #9308); its other cited files are listed above.
       - "src/deployment/deploy-engine/import-producer-recheck.ts"
+      - "src/deployment/deploy-engine/deploy-flow/plan-checks.ts"
       # events-index/CdkdEventsIndex.tla (#9293).
       - "src/state/deployment-events-store.ts"
       # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).

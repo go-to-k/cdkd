@@ -1,8 +1,9 @@
 import { isCloudFormationImport } from '../intrinsic-resolver/cross-stack/import-value.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import type { LockManager } from '../../state/lock-manager.js';
+import { lockRetiresExport } from '../../state/lock-manager/shared.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
-import { importableOutputKeys, type StateImportEntry } from '../../types/state.js';
+import { importableOutputKeys, type LockInfo, type StateImportEntry } from '../../types/state.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe } from '../../utils/display-safe.js';
@@ -18,7 +19,8 @@ export interface ImportRecheckDeps {
 /**
  * A producer destroy scans consumer records under its lock and deletes the record before it
  * releases the lock, so a consumer that reads the lock and then the record after its own save
- * always sees one side of the destroy.
+ * always sees one side of the destroy. A producer deploy that removes or changes an export lists
+ * it in its lock before its scan, for the same reason.
  */
 export class ImportProducerRecheck {
   private readonly started = new Set<string>();
@@ -86,6 +88,7 @@ export class ImportProducerRecheck {
         });
       }
     };
+    let unchecked = entries;
     try {
       // The record read must start only after the lock read returns: read together, a destroy's
       // record delete and lock release can both fall between them.
@@ -93,31 +96,35 @@ export class ImportProducerRecheck {
       const locks = await Promise.all(
         lockNames.map((name) => this.deps.lockManager.getLockInfo(name, sourceRegion))
       );
-      if (
-        locks.some(
-          (lock) =>
-            lock !== null &&
-            lock.operation === 'destroy' &&
-            !this.deps.lockManager.isLockExpired(lock)
-        )
-      ) {
+      const live = locks.filter(
+        (lock): lock is LockInfo => lock !== null && !this.deps.lockManager.isLockExpired(lock)
+      );
+      if (live.some((lock) => lock.operation === 'destroy')) {
         refuse('destroying');
         return;
       }
+      // A producer deploy lists these before its consumer scan and keeps them until it releases the
+      // lock, after the save that drops them (go-to-k/cdkd#9308).
+      const retiring = entries.filter((e) =>
+        live.some((lock) => lockRetiresExport(lock, e.exportName))
+      );
+      refuse('export-retiring', retiring);
+      unchecked = entries.filter((e) => !retiring.includes(e));
+      if (unchecked.length === 0) return;
       const record = await this.deps.stateBackend.getState(sourceStack, sourceRegion, {
         readOnly: true,
       });
       if (record === null) {
-        refuse('gone');
+        refuse('gone', unchecked);
         return;
       }
       const exported = new Set(importableOutputKeys(record.state));
       refuse(
         'export-removed',
-        entries.filter((e) => !exported.has(e.exportName))
+        unchecked.filter((e) => !exported.has(e.exportName))
       );
     } catch (error) {
-      refuse('unreadable', entries, displaySafe(describeAwsFailure(error).summary));
+      refuse('unreadable', unchecked, displaySafe(describeAwsFailure(error).summary));
     }
   }
 }

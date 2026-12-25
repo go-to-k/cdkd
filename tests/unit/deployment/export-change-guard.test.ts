@@ -241,6 +241,7 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
       },
       resolver: { resolve: vi.fn().mockResolvedValue(OLD_ARN) },
       stateBackend: { listStacks, getState },
+      lockManager: { listRetiringExports: vi.fn().mockResolvedValue(undefined) },
       stackRegion: 'us-east-1',
       logger: { debug: vi.fn(), warn: vi.fn() },
     } as unknown as DeployEngine;
@@ -824,6 +825,7 @@ describe('refuseDeferredExportChanges (#6865)', () => {
     const engine = {
       options: { inRunStacks: new Set(inRun.map((n) => inRunStackKey(n, 'us-east-1'))) },
       stateBackend: { listStacks, getState },
+      lockManager: { listRetiringExports: vi.fn().mockResolvedValue(undefined) },
       stackRegion: 'us-east-1',
       logger: { debug: vi.fn(), warn: vi.fn() },
     } as unknown as DeployEngine;

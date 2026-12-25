@@ -1,5 +1,6 @@
 import type { LockManager } from '../lock-manager.js';
 import type { LockInfo } from '../../types/state.js';
+import { LockError } from '../../utils/error-handler.js';
 import { stackRef, errorDetail, type HeldLock } from './shared.js';
 import { noteStackLockAcquired } from '../stack-lock-epochs.js';
 
@@ -51,10 +52,16 @@ export function trackHeldLock(
   this.startRenewal(held);
 }
 
-export async function doRenewLock(this: LockManager, held: HeldLock): Promise<void> {
+export async function doRenewLock(
+  this: LockManager,
+  held: HeldLock,
+  body?: Pick<LockInfo, 'retiringExports'>
+): Promise<void> {
   const currentEtag = held.etag;
   if (currentEtag === undefined) return;
-  const renewed: LockInfo = { ...held.info, expiresAt: Date.now() + this.ttlMs };
+  // Spread held.info: a renewal that drops `retiringExports` lets a consumer import an export this
+  // deploy is removing (go-to-k/cdkd#9308).
+  const renewed: LockInfo = { ...held.info, ...body, expiresAt: Date.now() + this.ttlMs };
   try {
     const etag = await this.putLockObject(held.key, renewed, { IfMatch: currentEtag });
     if (etag === undefined) {
@@ -132,4 +139,42 @@ export async function adoptOwnWrite(
       `holds this process's own renewal -- adopting it and continuing`
   );
   return true;
+}
+
+/**
+ * Names in the held lock the exports this run removes or changes, before it scans for their
+ * importers; a consumer deploy refuses an import the unexpired lock lists (go-to-k/cdkd#9308). The
+ * write is a renewal carrying the names, so it makes no call when every name is already listed.
+ */
+export async function listRetiringExports(
+  this: LockManager,
+  stackName: string,
+  region: string,
+  exportNames: readonly string[]
+): Promise<void> {
+  const held = this.heldLocks.get(this.getLockKey(stackName, region));
+  const refuse = (why: string): LockError =>
+    new LockError(
+      `Cannot record in the lock of stack ${stackRef(stackName, region)} the exports this deploy removes or changes: ` +
+        `${why}. A consumer deploy could import one of them before this deploy drops it, so the ` +
+        `deploy stops here. Re-run the deploy.`
+    );
+  if (held === undefined || held.releasing !== undefined) {
+    throw refuse('this process does not hold that lock');
+  }
+  while (held.renewing !== undefined) await held.renewing.catch(() => undefined);
+  const listed = new Set(held.info.retiringExports ?? []);
+  if (exportNames.every((name) => listed.has(name))) return;
+  if (held.lost) throw refuse('this process lost the lock');
+  if (held.etag === undefined) throw refuse('the lock version this process wrote is unknown');
+  const names = [...listed, ...exportNames.filter((name) => !listed.has(name))];
+  const writing = this.doRenewLock(held, { retiringExports: names }).finally(() => {
+    held.renewing = undefined;
+  });
+  held.renewing = writing;
+  await writing;
+  const written = new Set(held.info.retiringExports ?? []);
+  if (held.lost || !names.every((name) => written.has(name))) {
+    throw refuse(held.lost ? 'this process lost the lock' : 'the lock write failed');
+  }
 }

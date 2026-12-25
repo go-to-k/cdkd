@@ -63,8 +63,9 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
   ['deleteLock', 'release', 3],
   ['purgeLockVersions', 'release', 2],
   ['trackHeldLock', 'renewal', 1],
-  ['doRenewLock', 'renewal', 1],
+  ['doRenewLock', 'renewal', 2],
   ['adoptOwnWrite', 'renewal', 2],
+  ['listRetiringExports', 'renewal', 3],
 ];
 
 /** Methods whose bodies stay on the class. */
