@@ -38,7 +38,7 @@ interface StackState {
   nestedStackTags?: Record<string, Record<string, string>>; // no bump: row -> child's applied stack tags (#6871)
   signalReceiverStackId?: string; // no bump: CFn signal receiver's StackId, AWS::StackId's value; destroy deletes it (#6705)
   supersededJournalSegments?: { timestamp: number; runId?: string }[]; // no bump: journal segments a SUCCESS save superseded; only success saves write it, never a failure save; `cdkd rollback` keeps only their proven orphans (#7524)
-  destroyUnsettled?: { since: number; inFlight?: string[]; checkedAt?: number }; // no bump (#9194): unfinished destroy; carried by all; a finished destroy or a deploy settling each suspect clears it
+  destroyUnsettled?: { since: number; inFlight?: string[]; checkedAt?; by?: 'deploy' }; // no bump (#9194): unfinished destroy or removal pass; all carry it; its end or a deploy settling each suspect clears it
   lastModified: number;
 }
 
@@ -66,7 +66,7 @@ interface ResourceState {
   metadata?: Record<string, unknown>;
   deletionPolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate'; // v5+
   updateReplacePolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate'; // v5+
-  provisionedBy?: 'sdk' | 'cc-api'; // v7+: routing layer (absent = SDK; NOT pinned — routing re-decides)
+  provisionedBy?: 'sdk' | 'cc-api'; // v7+: routing layer (absent = SDK; NOT pinned: re-decided)
   observedBaselineRefused?: true; // v10+: import refused a baseline; no writer may synthesize one from `properties`
   observedBaselineRefusalReason?: 'unverifiable-parameter' | 'incomplete-resolution'; // no bump: only the first survives an in-place UPDATE
   noEchoLeaves?: (string | number)[][]; // v11+: coordinates in `properties` stored `***` for a NoEcho parameter / declared-NoEcho GetAtt
@@ -117,7 +117,7 @@ Values are `unknown`: a LIST `Fn::GetAtt` persists a JSON **array**. Without `--
 
 So an attribute-only flip is an UPDATE with no provider call.
 
-Destroy reads them through `shouldRetainResource(deletionPolicy)`: `cdkd destroy` takes `state.deletionPolicy ?? template...DeletionPolicy`; template-less `cdkd state destroy` reads state only (pre-v5: deletes all).
+Via `shouldRetainResource`, `destroy` / `state destroy` read the RECORD (CFn: deployed policy; pre-v5 deletes all), bar a ledger-only create (template first); a deploy's removal falls back to the template.
 
 `Snapshot` is honored by final-snapshot gating at both sites (`src/provisioning/final-snapshot.ts`, [provider-delete-path.md](provider-delete-path.md)); an uncovered shape refuses, `--skip-final-snapshot` opts out. `UpdateReplacePolicy: Snapshot` applies to replacement / recreate deletes.
 

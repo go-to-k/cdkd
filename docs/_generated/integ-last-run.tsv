@@ -77,7 +77,7 @@ cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clean
 cc-kept-removal-omission	2026-12-24T14:34:39Z	PASS	513	verify.sh	PR 9116 (#9131, #9134): rc ok, orph clean
-cc-late-apply-rollback	2026-12-24T17:06:09Z	PASS	1620	verify.sh	#9108: late-revert-refused + failed-update control arms, rc ok, orph clean
+cc-late-apply-rollback	2026-12-24T22:23:32Z	PASS	1726	verify.sh	rc ok, orph clean, all 12 arms (arm 11 partial-revert stamp)
 cc-model-dependent-deletes	2026-12-12T15:20:23Z	PASS	230	verify.sh	final sha 015bd939f rc 0 orph clean
 cc-mrsc-global-table-destroy	2026-12-23T01:10:12Z	PASS	380	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
 cc-nat-secondary-count	2026-12-16T02:53:16Z	PASS	445	verify.sh	us-east-1; count and explicit zero reverted in place, 5 deleted, 0 errors, 0 orphans; all own S3 versions purged
@@ -194,7 +194,7 @@ deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#748
 destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 destroy-data-guard	2026-12-23T15:21:40Z	PASS	105	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 destroy-failed-delete-keeps-dependencies	2026-12-01T18:59:05Z	PASS	80	verify.sh	rc ok, orph clean; #7540 DAG no-dispatch-after-failure
-destroy-force-quit-inflight	2026-12-24T23:24:04Z	PASS	261	verify.sh	rc ok, orph clean, kill+force-quit arms
+destroy-force-quit-inflight	2026-12-25T01:12:13Z	PASS	341	verify.sh	rc ok, orph clean, destroy+removal kill/force-quit arms
 destroy-interrupt	2026-12-24T21:30:48Z	PASS	480	verify.sh	PR 9205: rc ok, orph clean
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-nested-cross-region	2026-12-24T20:42:51Z	PASS	260	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
@@ -291,7 +291,7 @@ ecs-service-gateway-connectors	2026-12-17T18:18:00Z	PASS	927	verify.sh	rc ok, or
 ecs-service-update-props	2026-12-23T15:08:34Z	PASS	1252	verify.sh	rc ok, orph clean
 ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 efs-immutable-replacement	2026-12-24T16:27:38Z	PASS	95	verify.sh	PR #9168; rc ok, orph clean
-efs-lambda	2026-11-29T01:27:38Z	PASS	467	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
+efs-lambda	2026-12-24T19:58:27Z	PASS	563	verify.sh	rc ok, orph clean; #9193 pre-delete VPC detach accepted
 efs-replication	2026-12-17T17:32:44Z	PASS	1603	verify.sh	rc ok, orph clean, e95918b49
 efs-standalone	2026-12-23T01:01:37Z	PASS	817	verify.sh	rc ok, orph clean; #8955 at 496e3071a; own bucket
 eks-service-omissions	2026-12-22T10:57:38Z	PASS	1092	verify.sh	us-east-1: rc 0, incl. node group Version upgrade and removal arm; destroy 10 deleted, 0 errors, 0 orphans
@@ -406,7 +406,7 @@ infra-security	2026-11-29T11:19:39Z	PASS	207	verify.sh	rc ok, orph clean; #7208 
 inline-parent-move	2026-12-22T20:36:12Z	PASS	453	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 inplace-attr-propagation	2026-12-24T05:01:34Z	PASS	70	verify.sh	PR 9089 at 7eb96dda50: rc ok, orph clean
 intrinsic-functions	2026-11-29T13:02:13Z	PASS	28	standard	rc ok, orph clean; #7208 full sweep
-intrinsics-torture	2026-11-29T13:00:54Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
+intrinsics-torture	2026-12-25T03:01:23Z	PASS	60	verify.sh	rc ok, orph clean
 intrinsics-torture-2	2026-11-29T13:01:42Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 iot-ecs-daemon-default-name	2026-12-24T12:37:50Z	PASS	256	verify.sh	rc ok, orph clean; PR 9125 at 18ac9d10cb
 iot-topic-rule-role	2026-12-21T09:00:31Z	PASS	1052	verify.sh	rc ok, orph clean; #8799 Phase 4 + §8-d probe RED

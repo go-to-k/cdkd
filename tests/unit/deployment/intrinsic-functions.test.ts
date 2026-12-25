@@ -571,6 +571,48 @@ describe('IntrinsicFunctionResolver - Fn::GetAZs', () => {
     expect(mockEc2Send).toHaveBeenCalledTimes(1);
   });
 
+  it('asks EC2 for Availability Zones only via a zone-type filter (#9254)', async () => {
+    const context: ResolverContext = { template: { Resources: {} }, resources: {} };
+    await resolver.resolve({ 'Fn::GetAZs': '' }, context);
+
+    const input = mockEc2Send.mock.calls[0]![0]!.input as {
+      Filters: { Name: string; Values: string[] }[];
+    };
+    expect(input.Filters.find((f) => f.Name === 'zone-type')?.Values).toEqual([
+      'availability-zone',
+    ]);
+  });
+
+  it('drops Local and Wavelength Zones from the answer, keeping sorted order (#9254)', async () => {
+    mockEc2Send.mockResolvedValue({
+      AvailabilityZones: [
+        { ZoneName: 'us-west-2b', State: 'available', ZoneType: 'availability-zone' },
+        { ZoneName: 'us-west-2-lax-1a', State: 'available', ZoneType: 'local-zone' },
+        { ZoneName: 'us-west-2-wl1-sea-wlz-1', State: 'available', ZoneType: 'wavelength-zone' },
+        { ZoneName: 'us-west-2a', State: 'available', ZoneType: 'availability-zone' },
+      ],
+    });
+    const context: ResolverContext = { template: { Resources: {} }, resources: {} };
+
+    const result = await resolver.resolve({ 'Fn::GetAZs': '' }, context);
+
+    expect(result).toEqual(['us-west-2a', 'us-west-2b']);
+  });
+
+  it('keeps an entry that carries no ZoneType (#9254)', async () => {
+    mockEc2Send.mockResolvedValue({
+      AvailabilityZones: [
+        { ZoneName: 'us-east-1b', State: 'available' },
+        { ZoneName: 'us-east-1a', State: 'available', ZoneType: 'availability-zone' },
+      ],
+    });
+    const context: ResolverContext = { template: { Resources: {} }, resources: {} };
+
+    const result = await resolver.resolve({ 'Fn::GetAZs': '' }, context);
+
+    expect(result).toEqual(['us-east-1a', 'us-east-1b']);
+  });
+
   it('should resolve Fn::GetAZs with explicit region', async () => {
     mockEc2Send.mockResolvedValue({
       AvailabilityZones: [

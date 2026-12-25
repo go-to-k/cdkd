@@ -1,7 +1,9 @@
 # destroy-force-quit-inflight
 
 Integration test for a `cdkd destroy` stopped while deletes are in flight
-(issue [#9194](https://github.com/go-to-k/cdkd/issues/9194)).
+(issue [#9194](https://github.com/go-to-k/cdkd/issues/9194)), and for a
+`cdkd deploy` stopped while its cleanup deletes a resource removed from the
+template (issue [#9207](https://github.com/go-to-k/cdkd/issues/9207)).
 
 ## Setup
 
@@ -32,6 +34,22 @@ still reports stay named for the next deploy). `CDKD_INTEG_DESTROY_STOP_MODES`
 already deleted the queue, the arm waits 65 s, since SQS holds a deleted
 queue's name for 60 s. Before the fix the
 deploy reported the deleted resources unchanged and the stream was missing.
+
+Then two removal-cleanup arms each deploy with `CDKD_TEST_DROP_STREAM=true`
+(the stream removed) in the background, wait for `Deleting 1 resource(s)` and
+for AWS to report the stream no longer `ACTIVE`, and stop the deploy
+(force-quit: exit `130`; `kill -KILL`: exit `137`). `state.json` must keep the
+stream's record named by a `destroyUnsettled` marker with `by: "deploy"` (the
+force-quit narrows `inFlight` to the stream alone). After the stream's delete
+settles, a deploy with the stream back must print exactly one
+`was deleted by an earlier cdkd deploy; re-creating it.` line, the stream
+must exist, and `state.json` must carry no marker. The marker verdict is
+checked after the re-add, so a pre-fix run fails on its symptom: the deploy
+reports no changes and the stream stays missing.
+`CDKD_INTEG_REMOVAL_STOP_MODES` (`force-quit`, `kill`) runs one arm alone, and
+`none` for either variable skips that group, so
+`CDKD_INTEG_DESTROY_STOP_MODES=none CDKD_INTEG_REMOVAL_STOP_MODES=kill` runs the
+removal kill arm by itself.
 
 Finally a destroy runs to completion and every resource and `state.json` are
 asserted gone.

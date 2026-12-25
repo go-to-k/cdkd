@@ -742,6 +742,9 @@ the removed version it points at (issue
 before the old copy of a replaced one it used. A top-level deploy that fails
 sends none of these deletes: its rollback takes the old resources back and
 leaves the removed ones, which it has no operation for, alive and recorded.
+Before its first removal delete a pass records those removals in the stack's
+state, so a deploy killed mid-delete leaves their records marked for the next
+deploy's existence reads (issue [#9207](https://github.com/go-to-k/cdkd/issues/9207)).
 A child's queued pass deletes its removals in the child's name scope and
 nested-stack context, and its one conditional write also drops each deleted
 removal's record (while the fresh read still records it as deleted) and

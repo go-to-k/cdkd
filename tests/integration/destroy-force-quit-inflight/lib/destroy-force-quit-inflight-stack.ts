@@ -17,11 +17,14 @@ export class DestroyForceQuitInflightStack extends cdk.Stack {
       billingMode: ddb.BillingMode.PAY_PER_REQUEST,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
-    new kinesis.Stream(this, 'Stream', {
-      streamName: `${this.stackName}-stream`,
-      shardCount: 1,
-      removalPolicy: cdk.RemovalPolicy.DESTROY,
-    });
+    // CDKD_TEST_DROP_STREAM=true removes the stream from the template (the removal-cleanup arms).
+    if (process.env.CDKD_TEST_DROP_STREAM !== 'true') {
+      new kinesis.Stream(this, 'Stream', {
+        streamName: `${this.stackName}-stream`,
+        shardCount: 1,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      });
+    }
     const queue = new sqs.Queue(this, 'Q', { queueName: `${this.stackName}-queue` });
     const role = new iam.Role(this, 'SchedRole', {
       roleName: `${this.stackName}-role`,

@@ -1,3 +1,5 @@
+import type { HostPortOverrides } from '../../../local/ecs-task-runner/host-ports.js';
+
 export interface LocalRunTaskOptions {
   app?: string;
   output: string;
@@ -12,6 +14,7 @@ export interface LocalRunTaskOptions {
   cluster: string;
   envVars?: string;
   containerHost: string;
+  hostPort?: HostPortOverrides;
   assumeTaskRole?: string | boolean;
   emulateRoleVia?: string;
   pull: boolean;

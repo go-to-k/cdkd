@@ -59,7 +59,7 @@ vi.mock('../../../src/local/ecs-task-resolver.js', async (importOriginal) => ({
     stack: { stackName: 'CdkdUnitStack', region: 'us-east-1' },
     taskDefinitionLogicalId: 'TaskDef',
     family: 'cdkd-unit-family',
-    containers: [{ name: 'app', environment: {}, image: { kind: 'cdk-asset' } }],
+    containers: [{ name: 'app', environment: {}, portMappings: [], image: { kind: 'cdk-asset' } }],
     taskRoleArn: undefined,
   })),
   detectEcsImageResolutionNeeds: vi.fn(() => ({ needsCrossStackResolver: false })),
