@@ -185,6 +185,21 @@ describe('a snapshot captured before the member was read from its version', () =
     expect(JSON.stringify(healed)).not.toContain('plaintext');
   });
 
+  it.each([
+    ['a masked description removed since', {}, { Revision: 3 }, ['Description']],
+    ['a mask a declared literal replaced', { Description: 'd' }, { Revision: 3, Description: 'd' }, []],
+  ])('drops %s, with its masked position', async (_n, declared, latest, unset) => {
+    const old = record({ Name: 'c', ...declared }, { ...model(latest), Description: '***' }, {
+      observedMaskedLeaves: [['Description']],
+      ccUnsetKeysAtCapture: [],
+    });
+    const healed = withCurrentVersionSnapshot(old);
+    expect(healed.observedProperties).toEqual({ Name: 'c', ...declared });
+    expect(healed.observedMaskedLeaves).toEqual([]);
+    expect(healed.ccUnsetKeysAtCapture).toEqual(unset);
+    expect(await drift(healed, model(latest))).toEqual([]);
+  });
+
   it('leaves every other record as it is', () => {
     const other = { ...record({}, model({ Description: 'x' })), resourceType: 'AWS::Test::Type' };
     for (const odd of [other, record({}, model()), { resourceType: TYPE }, null, 'x']) {

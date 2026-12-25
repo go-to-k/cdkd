@@ -400,7 +400,7 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     fn: 'withCurrentVersionSnapshot',
     count: 1,
     kind: 'stored-rewrite',
-    reason: 'a stored MSK snapshot takes the description its own latest revision held at capture (#9269)',
+    reason: 'a stored MSK snapshot takes the description its own latest revision held, or keeps the reference or mask the record holds (#9269)',
   },
   {
     file: 'src/provisioning/readback-key-aliases.ts',

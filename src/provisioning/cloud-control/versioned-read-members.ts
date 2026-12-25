@@ -54,8 +54,15 @@ export function withCurrentVersionSnapshot<T>(record: T): T {
   const kept = new Set<string>();
   // A capture stores a declared reference or mask as the record declares it.
   for (const member of row.members) {
-    if (isBag(declared) && standsForValue(declared[member])) healed[member] = declared[member];
-    else if (standsForValue(snapshot[member])) healed[member] = snapshot[member];
+    const literal = isBag(declared) ? declared[member] : undefined;
+    if (isBag(declared) && standsForValue(literal)) healed[member] = declared[member];
+    // Only a value the version holds can be the one masked; the declared literal is not a secret.
+    else if (
+      standsForValue(snapshot[member]) &&
+      Object.hasOwn(healed, member) &&
+      healed[member] !== literal
+    )
+      healed[member] = snapshot[member];
     else continue;
     kept.add(member);
   }
