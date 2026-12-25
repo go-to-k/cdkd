@@ -53,27 +53,16 @@ export function isCdkBootstrapRepoName(name: string): boolean {
 }
 
 /** Called before any AWS call; `flag` names where the value came from. */
-export function refuseCdkBootstrapName(
-  kind: 'bucket' | 'repo' | 'state-bucket',
-  name: string,
-  flag: string
-): void {
+export function refuseCdkBootstrapName(kind: 'bucket' | 'repo', name: string, flag: string): void {
   const cdkShaped = kind === 'repo' ? isCdkBootstrapRepoName(name) : isCdkBootstrapBucketName(name);
   if (!cdkShaped) return;
-  const what =
-    kind === 'repo'
-      ? 'the container-asset repository'
-      : kind === 'bucket'
-        ? 'the asset bucket'
-        : 'the state bucket';
+  const what = kind === 'repo' ? 'the container-asset repository' : 'the asset bucket';
   throw new CdkdError(
     `${flag} ${quotedIfPlain(name, 'value')} has the shape of AWS CDK bootstrap storage, which the ` +
       `CDKToolkit CloudFormation stack owns. cdkd refuses to use it as ${what}: ${gcCommand()} and ` +
       `${destroyCommand()} delete what cdkd owns, and would delete CDK assets. Choose a ` +
-      `name that does not start with 'cdk-<qualifier>-'.` +
-      (kind === 'state-bucket'
-        ? ''
-        : ' To keep publishing to the CDK bootstrap storage, bootstrap with --no-assets.'),
+      `name that does not start with 'cdk-<qualifier>-'. To keep publishing to the CDK ` +
+      `bootstrap storage, bootstrap with --no-assets.`,
     'ASSET_STORAGE_CDK_BOOTSTRAP_NAME'
   );
 }
@@ -427,9 +416,13 @@ async function cloudFormationOwner(
 ): Promise<string | undefined> {
   try {
     const out = await cfn.send(new DescribeStackResourcesCommand({ PhysicalResourceId: name }));
-    const stack = out.StackResources?.[0]?.StackName;
-    if (stack !== undefined)
-      return `stack ${quotedIfPlain(stack, 'with a name that is not plain')}`;
+    // Any listed resource means a stack manages it, whatever the reply leaves out.
+    if ((out.StackResources ?? []).length > 0) {
+      const stack = out.StackResources![0]!.StackName;
+      return stack === undefined
+        ? 'a CloudFormation stack'
+        : `stack ${quotedIfPlain(stack, 'with a name that is not plain')}`;
+    }
   } catch (error) {
     const err = error as { name?: string; message?: string };
     const notManaged = err.name === 'ValidationError' && /does not exist/i.test(err.message ?? '');

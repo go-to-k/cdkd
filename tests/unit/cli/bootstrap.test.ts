@@ -328,19 +328,6 @@ describe('cdkd bootstrap', () => {
     expect(mockStsSend).not.toHaveBeenCalled();
   });
 
-  it('refuses a CDK bootstrap name for --state-bucket before any AWS call', async () => {
-    await expect(
-      runBootstrap([
-        '--region',
-        'us-east-1',
-        '--state-bucket',
-        'cdk-hnb659fds-assets-123456789012-us-east-1',
-      ])
-    ).rejects.toMatchObject({ code: 'ASSET_STORAGE_CDK_BOOTSTRAP_NAME' });
-    expect(mockS3Send).not.toHaveBeenCalled();
-    expect(mockStsSend).not.toHaveBeenCalled();
-  });
-
   it('leaves a CDK-shaped --asset-bucket to ensureAssetStorage, which knows the marker', async () => {
     scriptStateBucket(false);
 

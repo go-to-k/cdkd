@@ -29,7 +29,6 @@ import {
   validateAssetBucketName,
   validateContainerRepoName,
   ADOPT_EXISTING_ASSET_STORAGE_FLAG,
-  refuseCdkBootstrapName,
   type BootstrapMarker,
 } from '../../assets/asset-storage.js';
 import { S3StateBackend } from '../../state/s3-state-backend.js';
@@ -614,9 +613,6 @@ export function createBootstrapCommand(): Command {
         }
         // CDK-shaped --asset-bucket / --container-repo are refused by ensureAssetStorage, which
         // knows whether the region's marker already names them.
-        if (options.stateBucket !== undefined) {
-          refuseCdkBootstrapName('state-bucket', options.stateBucket, '--state-bucket');
-        }
         if (options.stateKmsKeyId !== undefined && options.stateKmsKeyId.trim() === '') {
           throw new CdkdError(
             '--state-kms-key-id needs a KMS key id, ARN or alias.',

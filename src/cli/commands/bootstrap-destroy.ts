@@ -21,7 +21,6 @@ import {
   assertAssetBucketRegion,
   assertAssetStorageOwned,
   isCrossRegionRedirect,
-  refuseCdkBootstrapName,
 } from '../../assets/asset-storage.js';
 import { getDefaultStateBucketName } from '../config-loader.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -359,9 +358,6 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
   const identity = await accountClients.sts.send(new GetCallerIdentityCommand({}));
   const accountId = identity.Account!;
   const bucketName = options.stateBucket ?? getDefaultStateBucketName(accountId);
-  if (options.includeStateBucket) {
-    refuseCdkBootstrapName('state-bucket', bucketName, '--state-bucket');
-  }
 
   // Release via destroyClient(): the backend may replace its client on a cross-region rebuild.
   let region = effective.region;

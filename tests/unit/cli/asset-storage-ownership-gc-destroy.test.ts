@@ -317,22 +317,6 @@ describe.each(Object.keys(commands) as (keyof typeof commands)[])('cdkd %s', (co
   });
 });
 
-describe('bootstrap --destroy --include-state-bucket', () => {
-  it('refuses a CDK-shaped state bucket before any AWS call past the identity', async () => {
-    await expect(
-      bootstrapDestroyCommand({
-        stateBucket: 'cdk-hnb659fds-assets-123456789012-us-east-1',
-        region: 'us-east-1',
-        force: true,
-        includeStateBucket: true,
-        yes: true,
-        verbose: false,
-      })
-    ).rejects.toMatchObject({ code: 'ASSET_STORAGE_CDK_BOOTSTRAP_NAME' });
-    expect(h.calls).toEqual([]);
-  });
-});
-
 describe('every asset-storage delete site is covered by the matrix above', () => {
   // A new file sending one of these must run the ownership check first and join the matrix.
   const DELETE_COMMANDS = /new (DeleteObjectsCommand|DeleteBucketCommand|DeleteRepositoryCommand|BatchDeleteImageCommand)\(/;

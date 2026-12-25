@@ -124,6 +124,7 @@ function run(
     adoptExisting?: boolean;
     markerBody?: string;
     stateBucketName?: string;
+    noCloudFormation?: boolean;
   } = {}
 ) {
   const putRawObject = vi.fn().mockResolvedValue(undefined);
@@ -142,7 +143,7 @@ function run(
     ...(opts.containerRepoName !== undefined && { containerRepoName: opts.containerRepoName }),
     ...(opts.adoptExisting === true && { adoptExisting: true }),
     ...(opts.stateBucketName !== undefined && { stateBucketName: opts.stateBucketName }),
-    cloudFormation: cloudFormation as never,
+    ...(opts.noCloudFormation !== true && { cloudFormation: cloudFormation as never }),
   });
   const marker = () => {
     const [key, body] = putRawObject.mock.calls[0]! as [string, string];
@@ -278,6 +279,51 @@ describe('a legacy marker naming CDK-shaped storage is decided by CloudFormation
       code: 'ASSET_STORAGE_OWNERSHIP_UNREAD',
       message: expect.stringMatching(/cloudformation:DescribeStackResources/),
     });
+    expect(writes()).toEqual([]);
+  });
+
+  it('a listed resource without a stack name still counts as CloudFormation-owned', async () => {
+    mockCfnSend.mockResolvedValue({ StackResources: [{}] });
+    script({ bucketExists: true, repoExists: true, bucketTags: [], repoTags: [] });
+    const { promise } = run({ markerBody: cdkMarker });
+    await expect(promise).rejects.toMatchObject({ code: 'ASSET_STORAGE_NOT_OWNED' });
+    expect(writes()).toEqual([]);
+  });
+
+  it('does not trust a ValidationError that is not "does not exist"', async () => {
+    mockCfnSend.mockRejectedValue(
+      Object.assign(new Error('1 validation error detected'), { name: 'ValidationError' })
+    );
+    script({ bucketExists: true, repoExists: true, bucketTags: [], repoTags: [] });
+    const { promise, putRawObject } = run({ markerBody: cdkMarker });
+    await expect(promise).rejects.toThrow(/validation error/);
+    expect(writes()).toEqual([]);
+    expect(putRawObject).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when CloudFormation does not manage the bucket but its tags cannot be read', async () => {
+    mockCfnSend.mockImplementation(async (c: { input: { PhysicalResourceId: string } }) => {
+      throw notManaged(c.input.PhysicalResourceId);
+    });
+    script({
+      bucketExists: true,
+      repoExists: true,
+      bucketTags: Object.assign(new Error('denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } }),
+      repoTags: [],
+    });
+    const { promise, putRawObject } = run({ markerBody: cdkMarker });
+    await expect(promise).rejects.toMatchObject({
+      code: 'ASSET_STORAGE_OWNERSHIP_UNREAD',
+      message: expect.stringMatching(/s3:GetBucketTagging/),
+    });
+    expect(writes()).toEqual([]);
+    expect(putRawObject).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the caller gave no CloudFormation client', async () => {
+    script({ bucketExists: true, repoExists: true, bucketTags: [], repoTags: [] });
+    const { promise } = run({ markerBody: cdkMarker, noCloudFormation: true });
+    await expect(promise).rejects.toMatchObject({ code: 'ASSET_STORAGE_OWNERSHIP_UNREAD' });
     expect(writes()).toEqual([]);
   });
 
