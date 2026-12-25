@@ -33,6 +33,8 @@ import {
   withAliasesRead,
 } from '../cc-read-model-aliases.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
+import { filledListNames } from './filled-list-members.js';
+import { neverAppliesUpdate, withNeverAppliedSettled } from './never-applied-updates.js';
 import { respelledWatch, type RespelledWatch } from './whole-object-resend.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
@@ -220,10 +222,12 @@ export async function confirmLateApplyRevert(
   const serviceTagged =
     input.resourceType === SEGMENT_TYPE || SERVICE_TAG_TYPES.has(input.resourceType);
   const segmentTags = (name: string) => name === 'Tags' && (serviceTagged || omics);
-  const unsettled = new Set([
-    ...(context?.unsettledProperties ?? []),
-    ...unsettledAliasNames(input.resourceType, context?.unsettledProperties),
-  ]);
+  const unsettled = new Set(
+    [
+      ...(context?.unsettledProperties ?? []),
+      ...unsettledAliasNames(input.resourceType, context?.unsettledProperties),
+    ].filter((name) => !neverAppliesUpdate(input.resourceType, name))
+  );
   const removals = new Set(confirmableRemovals(input.resourceType, desired, unsettled));
   const kept = CC_SWITCHES.get(input.resourceType);
   if (
@@ -380,7 +384,10 @@ export async function confirmLateApplyRevert(
           withConfirmed(result, names, desired),
           names,
           live,
-          input.respelled?.held(LATE_APPLY_STABLE_MS)
+          [
+            ...(input.respelled?.held(LATE_APPLY_STABLE_MS) ?? []),
+            ...(await filledListNames(input.resourceType, names, desired, live, context)),
+          ]
         );
       }
     } else {
@@ -592,7 +599,7 @@ export async function confirmedUpdate(
     const switchNote = await switchWarning(ids, result, () => read(false));
     if (switchNote !== undefined) ids.log.warn(switchNote);
     confirmed = elb !== undefined && !(result.leftUnsettled ?? []).includes('Policies');
-    return result;
+    return withNeverAppliedSettled(ids.resourceType, result, ids.context);
   } catch (error) {
     if (current === ids.physicalId) throw error;
     markMovedIdentifier(error, ids.logicalId, ids.resourceType, current);
