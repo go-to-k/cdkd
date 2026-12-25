@@ -28,7 +28,8 @@ vi.mock('../../../src/deployment/deploy-engine.js', () => ({
   DEFAULT_RESOURCE_WARN_AFTER_MS: 5 * 60 * 1000,
   DEFAULT_RESOURCE_TIMEOUT_MS: 30 * 60 * 1000,
 }));
-vi.mock('../../../src/cli/commands/destroy-runner.js', () => ({ runDestroyForStack: vi.fn() }));
+const { runDestroyMock } = vi.hoisted(() => ({ runDestroyMock: vi.fn() }));
+vi.mock('../../../src/cli/commands/destroy-runner.js', () => ({ runDestroyForStack: runDestroyMock }));
 
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import {
@@ -186,5 +187,28 @@ describe('nested CREATE over an existing child record (go-to-k/cdkd#9241)', () =
     await expect(guarded.getState('P~A', REGION)).resolves.not.toBeNull();
     await guarded.saveState('P~A~G', REGION, childRecord('P~A~G', {}));
     expect(b.read('P~A~G', REGION)).toBeDefined();
+  });
+});
+
+describe('nested delete of an inert detached copy (go-to-k/cdkd#9241)', () => {
+  it('refuses while the source of the same lifetime exists, before destroying anything', async () => {
+    const b = new FakeDetachBackend();
+    const id = '0b9a1f4e-2c3d-4e5f-8a9b-0c1d2e3f4a5b';
+    b.put(childRecord('N~G', { ...TABLE }, { stackInstanceId: id, detachedFrom: { stackName: 'P~A~G', region: REGION } } as never));
+    b.put(childRecord('P~A~G', { ...TABLE }, { stackInstanceId: id }));
+    const ctx = { ...ctxFor(b), parentStackName: 'N', exportIndexStore: {} } as NestedStackProviderContext;
+    const del = (): Promise<unknown> =>
+      withNestedStackContext(ctx, () =>
+        new NestedStackProvider().delete('G', 'arn', TYPE, {})
+      ).then(
+        (r) => r,
+        (e: unknown) => e
+      );
+    expect(((await del()) as Error).message).toMatch(/has not finished keeping/);
+    expect(runDestroyMock).not.toHaveBeenCalled();
+    await b.deleteState('P~A~G', REGION);
+    runDestroyMock.mockResolvedValue({ errorCount: 0, skippedCount: 0, blockedCount: 0, interrupted: false, stateDeleted: true, journaledOrphanSkips: 0, retrySkippedCount: 0 });
+    await del();
+    expect(runDestroyMock).toHaveBeenCalledTimes(1);
   });
 });
