@@ -155,6 +155,7 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
       stateBackend as never,
       {
         acquireLockWithRetry: () => Promise.resolve(true),
+        listRetiringExports: async () => undefined,
         releaseLock: () => Promise.resolve(undefined),
       } as never,
       new DagBuilder(),

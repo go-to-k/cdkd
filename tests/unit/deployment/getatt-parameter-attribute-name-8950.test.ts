@@ -126,7 +126,7 @@ async function deploy(
   };
   const engine = new DeployEngine(
     backend(displayName) as never,
-    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
+    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn(), listRetiringExports: vi.fn(async () => undefined) } as never,
     new DagBuilder(),
     new DiffCalculator(),
     {

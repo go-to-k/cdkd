@@ -1659,6 +1659,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-revert-untouched-list-entries",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert-vpc",
       "annotated": true,
       "scenarios": [
@@ -5660,6 +5665,7 @@
     "drift-revert-nested-write-only",
     "drift-revert-readback-placeholders",
     "drift-revert-storage-lens",
+    "drift-revert-untouched-list-entries",
     "drift-rotation-schedule-revert",
     "drift-s3-fresh-bucket-baseline",
     "drift-sdk-unset-keys",

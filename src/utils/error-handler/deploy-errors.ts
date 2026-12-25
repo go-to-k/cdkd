@@ -283,12 +283,14 @@ export interface RetiringImport {
   exportName: string;
   producerStack: string;
   producerRegion: string;
-  reason: 'destroying' | 'gone' | 'export-removed' | 'unreadable';
+  reason: 'destroying' | 'export-retiring' | 'gone' | 'export-removed' | 'unreadable';
   detail?: string;
 }
 
 const RETIRING_REASON: Record<RetiringImport['reason'], string> = {
   destroying: 'another cdkd process is destroying that stack',
+  'export-retiring':
+    'a cdkd deploy of that stack is removing or changing this export (its lock lists it)',
   gone: 'that stack has no cdkd state record any more',
   'export-removed': 'that stack no longer exports it',
   unreadable: "that stack's lock or state could not be read",
@@ -313,16 +315,17 @@ export class ImportedProducerRetiredError extends CdkdError {
     const unreadableOnly = imports.every((i) => i.reason === 'unreadable');
     super(
       `Stack ${quotedOrDescribed(consumerStack, 'stack name')} (${plainOrDescribed(consumerRegion, 'region')}) ` +
-        `recorded a Fn::ImportValue its producer may be retiring, so a producer destroy may not ` +
-        `have seen this import:\n${lines.join('\n')}\n\n` +
+        `recorded a Fn::ImportValue its producer may be retiring, so a producer destroy or deploy ` +
+        `may not have seen this import:\n${lines.join('\n')}\n\n` +
         (afterFinalSave
           ? `This deploy's changes are in place and its record names the import. `
           : `This deploy stopped there and is handled as any failed deploy (rolled back unless ` +
             `--no-rollback). `) +
         (unreadableOnly
           ? `Re-run the deploy.`
-          : `Once the producer's destroy has finished, deploy the producer again (or remove the ` +
-            `Fn::ImportValue from this stack's template), then re-run this deploy.`),
+          : `Once the producer's destroy or deploy has finished, re-run this deploy; if the producer's ` +
+            `record or export is gone by then, deploy the producer again with the export (or remove ` +
+            `the Fn::ImportValue from this stack's template) first.`),
       'IMPORTED_PRODUCER_RETIRED'
     );
     this.consumerStack = consumerStack;
