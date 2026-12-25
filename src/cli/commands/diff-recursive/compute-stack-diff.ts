@@ -24,7 +24,10 @@ import {
   type RecordedSecretValues,
   noEchoOutputsComparison,
 } from '../../../deployment/secret-redaction.js';
-import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
+import type {
+  CrossStackRead,
+  ResolverContext,
+} from '../../../deployment/intrinsic-resolver/context.js';
 import {
   noEchoComparisonForTemplate,
   noEchoSourcesOf,
@@ -51,7 +54,6 @@ import { changeChecks } from './allow-change.js';
 import { movedPermissionReads, withoutInputs } from './moved-permissions.js';
 import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
-import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
 import { producerStatesFrom } from './producer-states-from.js';
 import type { RedactedAttributeRead } from '../../../deployment/intrinsic-resolver/context/refusals.js';
 import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
@@ -80,6 +82,7 @@ import {
 import {
   bindParametersAndConditions,
   conditionsWithout,
+  once,
   unknownConditionNames,
   warnConditionsOverResolvedText,
   warnMovedConditions,
@@ -118,11 +121,6 @@ import { noteNoEchoMoves, noteUnchangedNoEchoReaders } from './noecho-notes.js';
 import { heldVersionSources } from '../../../deployment/same-content-versions.js';
 
 type BoundInputs = Awaited<ReturnType<typeof bindParametersAndConditions>>;
-
-function once<T>(run: () => Promise<T>): () => Promise<T> {
-  let result: Promise<T> | undefined;
-  return () => (result ??= run());
-}
 
 export async function computeStackDiff(
   loadedState: StackState,

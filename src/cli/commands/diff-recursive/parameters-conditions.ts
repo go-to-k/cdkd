@@ -550,3 +550,8 @@ export const conditionsWithout = (
   left: (name: string) => boolean
 ): Record<string, boolean> =>
   Object.fromEntries(Object.entries(conditions).filter(([name]) => !left(name)));
+
+export function once<T>(run: () => Promise<T>): () => Promise<T> {
+  let result: Promise<T> | undefined;
+  return () => (result ??= run());
+}
