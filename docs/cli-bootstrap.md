@@ -463,6 +463,15 @@ works as before. This check needs `cloudformation:DescribeStackResources`
 and refuses with `ASSET_STORAGE_OWNERSHIP_UNREAD` when it cannot be made.
 Deploys never run it.
 
+A stack deleted with its bucket retained still counts. `DescribeStackResources`
+keeps listing the resource (as `DELETE_SKIPPED`) for 90 days, and the
+`aws:cloudformation:*` tags stay on the bucket. So a marker naming such a
+bucket stays refused. Delete the marker object (the refusal prints the
+command), bootstrap cdkd storage under another name, and empty and delete the
+retained bucket yourself if you no longer need it. `--adopt-existing-asset-storage`
+does not take a bucket or repository carrying `aws:cloudformation:*` tags
+either; it reads them from the tag listing it already makes.
+
 `cdkd gc` and `cdkd bootstrap --destroy` check ownership before they list or
 delete anything. A marker written by this cdkd records whether the tag is on
 the storage; when it is, they read the tag, which needs `s3:GetBucketTagging`

@@ -125,7 +125,7 @@ export async function readRepoOwnershipTagByArn(
   const tags = out.tags ?? [];
   return hasOwnershipTag(tags)
     ? { status: 'tagged', arn }
-    : { status: 'untagged', tagSet: [], arn };
+    : { status: 'untagged', tagSet: tags.map((t) => ({ Key: t.Key, Value: t.Value })), arn };
 }
 
 function hasOwnershipTag(
@@ -262,7 +262,12 @@ export async function adoptionBasis(args: {
     throw notOwnedAtBootstrapError(args.kind, args.name, 'unreadable', error as Error);
   }
   if (read.status === 'tagged') return 'tagged';
-  if (args.adopt) return 'flag';
+  if (args.adopt) {
+    // The flag vouches for leftover cdkd storage, never for a stack's resource.
+    const stack = cloudFormationTagOwner(read.status === 'untagged' ? read.tagSet : []);
+    if (stack !== undefined) throw stackManagedAtAdoptError(args.kind, args.name, stack);
+    return 'flag';
+  }
   throw notOwnedAtBootstrapError(
     args.kind,
     args.name,
@@ -395,7 +400,10 @@ export async function refuseUnownableMarker(
         `${commandShown(command)} on it: that would delete what the stack manages, such as CDK ` +
         `assets. Delete the marker object itself (not with ${destroyCommand()}); deploys then ` +
         `publish to the CDK bootstrap storage, and ${bootstrapCommand()} can create cdkd-owned ` +
-        `storage under another name.` +
+        `storage under another name. This holds after the stack is deleted with the storage ` +
+        `retained too: CloudFormation keeps listing the resource for 90 days and its ` +
+        `aws:cloudformation:* tags stay; empty and delete the retained storage yourself if it is ` +
+        `no longer needed.` +
         dropMarker,
       'ASSET_STORAGE_NOT_OWNED'
     );
@@ -449,10 +457,36 @@ async function cloudFormationOwner(
     }
     throw cfnUnreadError(kind, name, args.command, 's3:GetBucketTagging', error);
   }
-  const stackTag = tags.find(
-    (t) => t.Key === 'aws:cloudformation:stack-name' || t.Key === 'aws:cloudformation:logical-id'
+  return cloudFormationTagOwner(tags);
+}
+
+/** The stack the resource's `aws:cloudformation:*` tags name, described for a message. */
+function cloudFormationTagOwner(
+  tags: ReadonlyArray<{ Key?: string | undefined; Value?: string | undefined }>
+): string | undefined {
+  const stackName = tags.find((t) => t.Key === 'aws:cloudformation:stack-name')?.Value;
+  if (stackName !== undefined) {
+    return `stack ${quotedIfPlain(stackName, 'with a name that is not plain')}`;
+  }
+  return tags.some((t) => t.Key === 'aws:cloudformation:logical-id')
+    ? 'tagged by a CloudFormation stack'
+    : undefined;
+}
+
+function stackManagedAtAdoptError(kind: 'bucket' | 'repo', name: string, stack: string): CdkdError {
+  const subject =
+    kind === 'bucket'
+      ? `Asset bucket ${quotedIfPlain(name, 'named by --asset-bucket')}`
+      : `Container-asset repository ${quotedIfPlain(name, 'named by --container-repo')}`;
+  return new CdkdError(
+    `${subject} carries CloudFormation's aws:cloudformation:* tags (${stack}), so a stack ` +
+      `manages it. Refusing to adopt it, even with ${ADOPT_EXISTING_ASSET_STORAGE_FLAG}: ` +
+      `${gcCommand()} and ${destroyCommand()} would delete what the stack manages. Use a ` +
+      `name nothing uses yet. These tags stay on a resource the stack deleted with a retain ` +
+      `policy, so a retained bucket or repository is refused too; empty and delete it yourself if ` +
+      `it is no longer needed.`,
+    'ASSET_STORAGE_NOT_OWNED'
   );
-  return stackTag === undefined ? undefined : 'tagged by a CloudFormation stack';
 }
 
 function cfnUnreadError(

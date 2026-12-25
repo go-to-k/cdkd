@@ -445,6 +445,46 @@ describe('an existing bucket / repository nobody vouches for is refused', () => 
     expect(writes()).toEqual([]);
   });
 
+  it('even with the flag, refuses a bucket CloudFormation tags as its own, with no extra call', async () => {
+    script({
+      bucketExists: true,
+      repoExists: false,
+      bucketTags: [
+        { Key: 'aws:cloudformation:stack-name', Value: 'CDKToolkit' },
+        { Key: 'aws:cloudformation:logical-id', Value: 'StagingBucket' },
+      ],
+      repoTags: [],
+    });
+    const { promise, putRawObject } = run({ assetBucketName: CUSTOM_BUCKET, adoptExisting: true });
+    await expect(promise).rejects.toMatchObject({
+      code: 'ASSET_STORAGE_NOT_OWNED',
+      message: expect.stringMatching(/stack 'CDKToolkit'[\s\S]*even with --adopt-existing-asset-storage/),
+    });
+    expect(mockS3Send.mock.calls.filter((c) => c[0]._type === 'GetBucketTagging')).toHaveLength(1);
+    expect(mockCfnSend).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
+    expect(putRawObject).not.toHaveBeenCalled();
+  });
+
+  it('even with the flag, refuses a repository CloudFormation tags as its own', async () => {
+    script({
+      bucketExists: false,
+      repoExists: true,
+      bucketTags: [],
+      repoTags: [{ Key: 'aws:cloudformation:stack-name', Value: 'SomeStack' }],
+    });
+    const { promise } = run({ containerRepoName: CUSTOM_REPO, adoptExisting: true });
+    await expect(promise).rejects.toMatchObject({ code: 'ASSET_STORAGE_NOT_OWNED' });
+    expect(writes()).toEqual([]);
+  });
+
+  it('with the flag, still adopts a bucket whose only tags are the user’s own', async () => {
+    script({ bucketExists: true, repoExists: false, bucketTags: [{ Key: 'aws-team', Value: 'x' }], repoTags: [] });
+    const { promise, marker } = run({ assetBucketName: CUSTOM_BUCKET, adoptExisting: true });
+    await promise;
+    expect(marker().assetBucketTagged).toBe(true);
+  });
+
   it('with the flag, adopts a bucket whose tags cannot be read', async () => {
     script({ bucketExists: true, repoExists: false, bucketTags: awsError('AccessDenied', 403), repoTags: [] });
     const { promise, marker } = run({ assetBucketName: CUSTOM_BUCKET, adoptExisting: true });
