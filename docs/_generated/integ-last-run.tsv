@@ -317,8 +317,6 @@ eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; 
 eventbus-policy	2026-12-24T06:44:16Z	PASS	331	verify.sh	PR for #9082 on the 77b81271f build: rc ok, orph clean
 eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e38efcf9c; orph clean
 export	2026-12-25T08:49:23Z	PASS	886	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
-export-common-shapes	2026-12-15T13:42:43Z	PASS	315	verify.sh	862a2ecf9 rc ok, orph clean
-export	2026-12-24T21:22:27Z	PASS	941	verify.sh	PR 9205: rc ok, orph clean
 export-common-shapes	2026-12-25T05:14:39Z	PASS	323	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
 export-imported-bucket-notification	2026-12-01T10:33:57Z	PASS	200	verify.sh	rc ok, orph clean; foreign rule asserted as config only
 export-nested-stack	2026-12-25T05:18:58Z	PASS	256	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
@@ -393,7 +391,6 @@ import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-cfn-drift	2026-12-23T16:42:39Z	PASS	290	verify.sh	rc ok, orph clean, #9034 #9045
 import-migrate-cross-stack-protect	2026-12-25T08:49:23Z	PASS	719	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
-import-migrate-cross-stack-protect	2026-12-25T03:26:01Z	PASS	1057	verify.sh	rc ok, orph clean; PR #9201 (pair D; discrimination probe red at pair D)
 import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#7478 PR #7485 at 2b7a87916 (adds the plain-import arm); own state bucket; rc ok, orph clean
 import-migrate-pending-change	2026-12-15T22:15:58Z	PASS	160	verify.sh	rc ok, orph clean; role and policy identity preserved
 import-migrate-removed-resource	2026-12-23T16:46:56Z	PASS	251	verify.sh	rc ok, orph clean, #9034 #9045
@@ -425,7 +422,6 @@ kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refu
 lakeformation-data-lake-settings	2026-12-23T16:42:00Z	PASS	171	verify.sh	PR 9012 (part of 9018 at d67336d29)
 lakeformation-role-switch	2026-12-22T10:03:16Z	PASS	201	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 lambda	2026-12-25T08:49:23Z	PASS	119	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
-lambda	2026-12-25T05:07:39Z	PASS	138	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
 lambda-accelerator-config	2026-12-24T12:16:52Z	PASS	1083	verify.sh	PR #9136; rc ok, orph clean
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep

@@ -5,6 +5,7 @@ import {
   type UnreadableConsumer,
 } from '../utils/error-handler.js';
 import { consumerHoldsNothing, type EmptyConsumerReader } from './empty-consumer-record.js';
+import { producerRecordKey } from './record-keys.js';
 
 /**
  * Never trust the persistent exports index: a stale one can miss a consumer and let a destroy
@@ -67,7 +68,7 @@ export async function refuseDestroyOfImportedProducer(
     (stackName, region) => unreadable.push({ stackName, region })
   );
   if (consumers.length > 0 || unreadable.length > 0) {
-    const key = (u: UnreadableConsumer): string => `${u.stackName}\0${u.region}`;
+    const key = (u: UnreadableConsumer): string => producerRecordKey(u.stackName, u.region);
     unreadable.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
     throw new StackHasActiveImportsError(producerStack, producerRegion, consumers, { unreadable });
   }
