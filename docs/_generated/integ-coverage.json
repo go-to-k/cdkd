@@ -16400,6 +16400,7 @@
       "resourceType": "AWS::WAFv2::WebACL",
       "integs": [
         "cc-to-sdk-reroute-common-types-10",
+        "drift-no-snapshot-spellings",
         "getatt-iam-waf-s3vectors-evaluator",
         "import-attribute-readback-final",
         "unrecognized-key-autoroute",
@@ -16410,6 +16411,9 @@
         "cc-to-sdk-reroute-common-types-10": [
           "l1",
           "literal"
+        ],
+        "drift-no-snapshot-spellings": [
+          "l1"
         ],
         "getatt-iam-waf-s3vectors-evaluator": [
           "l1",

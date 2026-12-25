@@ -56,6 +56,7 @@ import {
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { SECRET_MASK, redactForState } from '../../../src/deployment/secret-redaction.js';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+import { alignReplicaReadLimits } from '../../../src/provisioning/providers/dynamodb-globaltable/replica-read-limits.js';
 import { withUnreadFromBaseline } from '../../../src/provisioning/unread-keys.js';
 import type { ReadCurrentStateContext } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -566,6 +567,16 @@ it('a replica AWS is still creating without its limits is not compared', async (
   // Once it shows them, a moved one is reported.
   world.table = 25;
   expect(await drift(declared, undefined)).toMatchObject({ changes: [{}], unread: [] });
+});
+
+it('completes an older snapshot beside the other members its index holds', () => {
+  const insights = { ContributorInsightsSpecification: { Enabled: true } };
+  const table = (index: Bag): Bag => ({
+    Replicas: [{ Region: REMOTE, GlobalSecondaryIndexes: [{ IndexName: 'byG', ...index }] }],
+  });
+  const declared = table({ ...insights, ...limit(15) });
+  const { baseline } = alignReplicaReadLimits(table(insights), declared, declared, 'us-east-1');
+  expect(baseline).toEqual(declared);
 });
 
 describe('the update and cdkd diff, which compare templates', () => {

@@ -182,8 +182,11 @@ drift either, with or without a snapshot:
   `BucketKeyEnabled: false` on a bucket encryption rule, `Essential: true` on
   an ECS container or `Type: PLAINTEXT` on a CodeBuild environment variable
 - a value AWS picks for a list element that leaves it out: the start time of a
-  DLM schedule and the Availability Zone of a load balancer target. With a
-  snapshot, a later change of it is reported
+  DLM schedule, the Availability Zone of a load balancer target, the id of an
+  S3 replication or S3 Express lifecycle rule, the file system an EFS
+  replication creates, the volumes of an EMR instance fleet, the version of a
+  document an SSM document requires, and the launch template name or id an Auto
+  Scaling override leaves out. With a snapshot, a later change of it is reported
 - a list AWS returns in its own order, such as the scopes of a Cognito app
   client or the headers of a CloudFront cache policy
 - a value in another letter case, such as an SES event type
@@ -204,6 +207,8 @@ drift either, with or without a snapshot:
   ECS service, the function of a Lambda alias or function URL, the encryption
   key of a CodeBuild project, the target of a KMS alias, the instance profile
   of an EC2 instance and the role of a Glue crawler
+- the revision an ECS service runs when its `TaskDefinition` names only the
+  family
 
 An ARN in another account or Region is reported, and so is a filled-in member
 that no longer holds the default. For the buckets and log groups of a Security
@@ -214,11 +219,9 @@ Without a snapshot, a property you set that AWS never returns is not compared
 either, such as the `Comment` of a record set or the `Tags` of a virtual MFA
 device. If AWS does return a value there, it is compared.
 
-Three more are reported because the read cannot show whether the value is yours.
+Two more are reported because the read cannot show whether the value is yours.
 `cdkd state refresh-observed` clears them; an ordinary deploy does not:
 
-- an ECS service whose template names a task definition family without a
-  revision (naming the revision also clears it)
 - a state machine whose template names its definition by `DefinitionS3Location`
 - a KMS alias whose template names a multi-Region key by ARN: every Region's
   replica has the same key id
