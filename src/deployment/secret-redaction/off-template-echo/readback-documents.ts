@@ -1,10 +1,12 @@
+import { createHash } from 'node:crypto';
 import {
   replaceAtCoordinates,
   valueAtCoordinate,
   type NoEchoCoordinate,
 } from '../noecho-leaves.js';
 import { SECRET_MASK } from '../pairs.js';
-import { isMaskLeaf } from '../recorded-secrecy.js';
+import { isMaskLeaf, mentionsMask } from '../recorded-secrecy.js';
+import { isScalar } from '../scalar-text.js';
 import { RENDERED_DEFINITION_KEYS } from '../redact-path/definition.js';
 import { dynamicReferenceTokens } from '../redact-path/reference-tokens.js';
 import { maskedStringLeaves } from '../removed-secret-keys.js';
@@ -18,6 +20,7 @@ import {
   declaredTreeOf,
   holdsSecretsInValuesOnly,
   isMarkedTree,
+  losesASecret,
   markedDocumentOf,
   placedDocument,
   spellsEach,
@@ -87,6 +90,38 @@ export function withDocumentsParsed(
   return parsed.length === 0 ? properties : replaceAtCoordinates(properties, parsed);
 }
 
+/**
+ * Stands for the parsed documents of `bag` whose secrets nothing can place again: the record holds
+ * the text as the mask, or the parsed form lost one. Undefined when it has none.
+ */
+export function documentProofOf(
+  properties: Record<string, unknown>,
+  bag: Record<string, unknown>,
+  isSecretReference: SecretReferenceTest = secretReferenceTest()
+): string | undefined {
+  const coordinates = [
+    ...maskedStringLeaves(properties, isMaskLeaf),
+    ...secretReferenceLeaves(properties, isSecretReference)
+      .filter(({ text }) => losesASecret(text, isSecretReference))
+      .map(({ coordinate }) => coordinate),
+  ];
+  const keys = new Set(
+    coordinates
+      .filter((coordinate) =>
+        possiblePathsOf(bag, properties, coordinate, isSecretReference, true).some((path) => {
+          const held = valueAtCoordinate(bag, path);
+          return held !== null && typeof held === 'object';
+        })
+      )
+      .map(([key]) => String(key))
+  );
+  if (keys.size === 0) return undefined;
+  const held = [...keys].map((key) => [key, bag[key]]);
+  return createHash('sha256')
+    .update(JSON.stringify(['documents', ...held]))
+    .digest('hex');
+}
+
 /** Returns its first argument, with a mask or a recorded reference where a document holds a secret. */
 export function withDocumentsMasked(
   bag: Record<string, unknown>,
@@ -94,7 +129,9 @@ export function withDocumentsMasked(
   evidence: DefinitionEvidence,
   onHidden: (path: readonly (string | number)[]) => void = () => undefined
 ): Record<string, unknown> {
-  const { isSecretReference, sent, source, secretTexts, isEditable } = evidence;
+  const { isSecretReference, sent, source, secretTexts, isEditable, proof } = evidence;
+  const isProven =
+    proof !== undefined && proof === documentProofOf(properties, bag, isSecretReference);
   let out = bag;
   const put = (at: readonly (string | number)[], next: unknown): void => {
     const held = valueAtCoordinate(out, at);
@@ -136,16 +173,20 @@ export function withDocumentsMasked(
       sent: typeof raw === 'string' && raw !== text ? raw : undefined,
       secretTexts,
       isEditable,
+      isProven,
     };
     if (at !== undefined) {
       put(at, placedDocument(text, valueAtCoordinate(out, at), own));
       continue;
     }
-    if (!isMarkedTree(markedDocumentOf(text, isSecretReference))) continue;
-    // Nothing names the item, so each one that may hold the document is taken for it.
+    const isDocument = isMarkedTree(markedDocumentOf(text, isSecretReference));
+    // Nothing names the item, so each one that may hold the document or value is taken for it.
     for (const place of possiblePathsOf(out, properties, coordinate, isSecretReference, true)) {
       const held = valueAtCoordinate(out, place);
-      if (held !== null && typeof held === 'object') put(place, placedDocument(text, held, own));
+      if (typeof held === 'number' || typeof held === 'boolean') put(place, SECRET_MASK);
+      else if (isDocument && held !== null && typeof held === 'object') {
+        put(place, placedDocument(text, held, own));
+      }
     }
   }
   for (const coordinate of maskedStringLeaves(properties, isMaskLeaf)) {
@@ -155,22 +196,31 @@ export function withDocumentsMasked(
       put(above, SECRET_MASK);
       continue;
     }
-    // No walk masks a key. Only a write tells whether the document has a secret in one.
-    const raw = valueAtCoordinate(sent, coordinate);
-    if (typeof raw !== 'string' || isMaskLeaf(raw)) continue;
     const at = readbackPathOf(out, properties, coordinate, isSecretReference);
     const places =
       at === undefined
         ? possiblePathsOf(out, properties, coordinate, isSecretReference, true)
         : [at];
+    const raw = valueAtCoordinate(sent, coordinate);
+    const isSent = typeof raw === 'string' && !isMaskLeaf(raw);
+    for (const place of places) {
+      const held = valueAtCoordinate(out, place);
+      // The other passes judge a text by what was sent.
+      if (!isScalar(held) || (typeof held === 'string' && (isSent || mentionsMask(held)))) continue;
+      out = replaceAtCoordinates(out, [{ coordinate: place, value: SECRET_MASK }]);
+      if (sent !== undefined) onHidden(place);
+    }
     const trees = places.filter((place) => {
       const held = valueAtCoordinate(out, place);
       return held !== null && typeof held === 'object';
     });
-    if (trees.length === 0) continue;
-    // A short secret is in no list of texts, so every part the template fills counts as one.
-    const spans = filledSpansOf(raw, valueAtCoordinate(source, coordinate));
-    if (spans !== undefined && holdsSecretsInValuesOnly(raw, spans)) continue;
+    if (trees.length === 0 || isProven) continue;
+    // No walk masks a key, and only a write tells whether the document has a secret in one.
+    if (isSent) {
+      // A short secret is in no list of texts, so every part the template fills counts as one.
+      const spans = filledSpansOf(raw, valueAtCoordinate(source, coordinate));
+      if (spans !== undefined && holdsSecretsInValuesOnly(raw, spans)) continue;
+    }
     for (const place of trees) put(place, SECRET_MASK);
   }
   return out;

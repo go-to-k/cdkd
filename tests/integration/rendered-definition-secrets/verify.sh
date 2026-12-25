@@ -278,9 +278,10 @@ assert_holds "Phase 1 live definition of TextMachine (pin)" "$(machine_definitio
 assert_holds "Phase 1 live definition of TextMachine (long)" "$(machine_definition "${TEXT_ARN}")" "x-${LONG}-y"
 assert_holds "Phase 1 live definition of FilledMachine (piece)" "$(machine_definition "${FILLED_ARN}")" "x-${PIECE}-y"
 assert_holds "Phase 1 live definition of FilledFlow (piece)" "$(flow_definition)" "x-${PIECE}-y"
-assert_eq "Phase 1 the members AWS adds to the flow" '[[],[],[]]' "$(flow_definition | jq -c '
+assert_eq "Phase 1 the members AWS adds to the flow" '[[],[],[],[]]' "$(flow_definition | jq -c '
   (.Nodes | map({key: .Name, value: .}) | from_entries) as $n
-  | [$n.In.Inputs, $n.Out.Outputs, $n.Pr.Configuration.Prompt.SourceConfiguration.Inline.TemplateConfiguration.Text.InputVariables]')"
+  | $n.Pr.Configuration.Prompt.SourceConfiguration.Inline as $prompt
+  | [$n.In.Inputs, $n.Out.Outputs, $prompt.TemplateConfiguration.Text.InputVariables, $prompt.InferenceConfiguration.Text.StopSequences]')"
 assert_holds "Phase 1 live content of Doc (pin)" "$(document_content)" "x-${PIN}-y"
 assert_no_secret "Phase 1 state.json" "$(state_json)"
 assert_eq "Phase 1 observed public text of Doc" "as-is" "$(observed_document .description)"

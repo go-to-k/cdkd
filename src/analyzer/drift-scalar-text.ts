@@ -2,9 +2,15 @@
  * Only identical text is one value ("07" is not 7), and only at schema-typed scalars; free-form
  * JSON keeps its types.
  */
-import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
+import { isScalar, spellsScalar } from '../deployment/secret-redaction/scalar-text.js';
 
-export type ScalarNode = ScalarTypeTree | string | undefined;
+export { isScalar };
+
+export interface ScalarNodeTree {
+  readonly [segment: string]: ScalarNodeTree | string;
+}
+
+export type ScalarNode = ScalarNodeTree | string | undefined;
 
 export function scalarChildNode(node: ScalarNode, segment: string): ScalarNode {
   if (node === undefined || typeof node === 'string' || !Object.hasOwn(node, segment))
@@ -13,8 +19,12 @@ export function scalarChildNode(node: ScalarNode, segment: string): ScalarNode {
 }
 
 export function sameScalarTextAt(a: unknown, b: unknown, node: ScalarNode): boolean {
+  if (node === RESOLVED_REFERENCE) return typeof a === 'string' && spellsScalar(a, b);
   return typeof node === 'string' && sameScalarText(a, b);
 }
+
+/** Marks a text of the state side that a secret reference resolved to. */
+export const RESOLVED_REFERENCE = 'resolved reference';
 
 export function sameScalarText(a: unknown, b: unknown): boolean {
   return isScalar(a) && isScalar(b) && typeof a !== typeof b && scalarText(a) === scalarText(b);
@@ -22,8 +32,4 @@ export function sameScalarText(a: unknown, b: unknown): boolean {
 
 export function scalarText(value: string | number | boolean): string {
   return typeof value === 'string' ? value : String(value);
-}
-
-export function isScalar(value: unknown): value is string | number | boolean {
-  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 }

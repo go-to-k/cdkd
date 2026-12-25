@@ -88,8 +88,14 @@ The same applies to any property declared as JSON or YAML text that AWS reads
 back as an object, such as `Content` of `AWS::SSM::Document` or a policy
 document. A secret reference in it is found at its place, and an edit beside it
 is reported. The document is hidden whole when the secret ends its own text or
-stands in a key or a comment, or when AWS returns the document as text in another
-spelling and a secret in it is under 4 characters or is held only as `***`.
+stands in a key, or when AWS returns the document as text in another spelling
+and a secret in it is under 4 characters or is held only as `***`. A snapshot
+from an earlier version can hold a part of a secret or a `NoEcho` value in such a
+document; drift hides that document whole until the next deploy that saves the
+stack.
+
+When AWS returns a secret as a number or `true` / `false`, such as a port, state
+records the reference. Drift compares what it resolves to with the number.
 
 Two moves of a value that state holds only as `***` are not detected, and the
 report prints it:

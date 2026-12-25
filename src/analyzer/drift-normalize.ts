@@ -4,8 +4,7 @@
  */
 
 import { hasPlainPrototype, nullPrototypeRecord } from '../utils/own-keys.js';
-import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
-import { scalarChildNode, type ScalarNode } from './drift-scalar-text.js';
+import { scalarChildNode, type ScalarNode, type ScalarNodeTree } from './drift-scalar-text.js';
 
 export function canonicalizeTagListsDeep(
   v: unknown,
@@ -209,7 +208,7 @@ export function matchesPathPrefix(path: string, entries: readonly string[]): boo
 export function canonicalizeUnorderedArraysAtPaths(
   v: unknown,
   paths: readonly string[],
-  scalarTypes?: ScalarTypeTree
+  scalarTypes?: ScalarNodeTree
 ): unknown {
   if (paths.length === 0) return v;
   return walkUnordered(v, '', paths, scalarTypes);
@@ -240,7 +239,7 @@ export const MAP_KEY_SEGMENT = '<key>';
 export const NESTED_ARRAY_SEGMENT = '<item>';
 
 interface UnorderedMatcher {
-  readonly scalarTypes?: ScalarTypeTree | undefined;
+  readonly scalarTypes?: ScalarNodeTree | undefined;
   readonly plain: readonly string[];
   readonly tokened: ReadonlyArray<{
     readonly segments: readonly string[];
@@ -250,7 +249,7 @@ interface UnorderedMatcher {
 
 export function unorderedMatcher(
   paths: readonly string[],
-  scalarTypes?: ScalarTypeTree
+  scalarTypes?: ScalarNodeTree
 ): UnorderedMatcher {
   const plain: string[] = [];
   const tokened: Array<{ segments: string[]; leafOnly: boolean }> = [];
@@ -291,7 +290,7 @@ function walkUnordered(
   v: unknown,
   path: string,
   paths: readonly string[],
-  scalarTypes?: ScalarTypeTree
+  scalarTypes?: ScalarNodeTree
 ): unknown {
   return walkUnorderedAt(
     v,
@@ -302,7 +301,7 @@ function walkUnordered(
   );
 }
 
-function typedScalarList(tree: ScalarTypeTree | undefined, segments: readonly string[]): boolean {
+function typedScalarList(tree: ScalarNodeTree | undefined, segments: readonly string[]): boolean {
   let node: ScalarNode = tree;
   for (const segment of segments) {
     if (segment === NESTED_ARRAY_SEGMENT) {

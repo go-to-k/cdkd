@@ -203,6 +203,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     provider,
     logger,
     comparisonBaseline,
+    recordedBaseline: baseline,
     aws,
     resolvePrincipalUniqueId,
     ...(readContext && { readContext }),

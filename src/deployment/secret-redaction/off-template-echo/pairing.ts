@@ -1,3 +1,4 @@
+import { isScalar } from '../scalar-text.js';
 import { identityKeyFor } from '../identity-keys.js';
 import type { NoEchoCoordinate } from '../noecho-leaves.js';
 import { mentionsMask, opensDynamicReferenceTo } from '../recorded-secrecy.js';
@@ -72,7 +73,7 @@ export function corroborates(
   if (typeof recorded === 'string') {
     if (mentionsMask(recorded)) return true;
     if (dynamicReferenceTokens(recorded).some((token) => isSecretReference(token))) {
-      return typeof live === 'string';
+      return isScalar(live);
     }
     return live === recorded;
   }

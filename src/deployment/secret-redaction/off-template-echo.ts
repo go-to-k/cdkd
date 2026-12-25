@@ -22,7 +22,7 @@ import {
 } from './off-template-echo/pairing.js';
 import {
   isRenderedKey,
-  documentKeysOf,
+  documentProofOf,
   withDocumentsMasked,
 } from './off-template-echo/readback-documents.js';
 import { isMaskLeaf, mentionsMask, opensDynamicReferenceTo } from './recorded-secrecy.js';
@@ -51,6 +51,7 @@ export {
 } from './off-template-echo/pairing.js';
 export {
   documentKeysOf,
+  documentProofOf,
   treesOfTexts,
   withDocumentsMasked,
   withDocumentsParsed,
@@ -669,9 +670,12 @@ export function leavesInOrderOf(
   });
 }
 
-function holdsDocument(properties: Record<string, unknown>): boolean {
+/** Whether a snapshot of an earlier version may show a secret of `properties`. */
+function mayShowASecret(properties: Record<string, unknown>): boolean {
   return (
-    isRenderedElsewhere(properties) || documentKeysOf(properties, secretReferenceTest()).size > 0
+    isRenderedElsewhere(properties) ||
+    maskedStringLeaves(properties, isMaskLeaf).length > 0 ||
+    secretReferenceLeaves(properties, secretReferenceTest()).length > 0
   );
 }
 
@@ -682,7 +686,7 @@ export function withDefinitionsMasked<R extends OffTemplateEchoRecord>(
   return Object.fromEntries(
     Object.entries(resources).map(([id, record]) => [
       id,
-      record.observedProperties !== undefined && holdsDocument(record.properties ?? {})
+      record.observedProperties !== undefined && mayShowASecret(record.properties ?? {})
         ? withOffTemplateEchoesMasked(record, {})
         : record,
     ])
@@ -748,7 +752,10 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     unsent,
   });
   const previous = JSON.stringify(observedMaskedLeavesOf(record) ?? []);
-  const proof = isDefinitionProven ? provenDefinitionHashOf(bag, isDefinitionAsSent) : undefined;
+  // This pass hid each document it could not vouch for.
+  const proof = isDefinitionProven
+    ? provenDefinitionHashOf(bag, isDefinitionAsSent)
+    : documentProofOf(record.properties ?? {}, bag);
   if (
     bag === observed &&
     JSON.stringify(leaves) === previous &&

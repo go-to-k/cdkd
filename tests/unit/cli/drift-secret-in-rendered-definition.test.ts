@@ -7,7 +7,7 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 const log = vi.hoisted(() => ({ lines: [] as string[] }));
 const VALUES = vi.hoisted(
   () =>
-    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531', shortpiece: 'someuser-w6V', breaker: 'q","leak":"tail9999', port: '5432', shortport: '80', flag: 'true', portpiece: 'x-5432', newline: 'a\nleak: tail7777' }) as Record<string, string>
+    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531', shortpiece: 'someuser-w6V', breaker: 'q","leak":"tail9999', port: '5432', shortport: '80', flag: 'true', portpiece: 'x-5432', newline: 'a\nleak: tail7777', float: '17.50', negative: '-4417', long6: '640917' }) as Record<string, string>
 );
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -37,6 +37,11 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
         SecretString: VALUES[command.input.SecretId],
         ARN: `arn:${command.input.SecretId}`,
         VersionId: '00000000-0000-4000-8000-000000000001',
+      }),
+    },
+    ssm: {
+      send: async (command: { input: { Name: string } }) => ({
+        Parameter: { Name: command.input.Name, Value: VALUES[command.input.Name], Type: 'SecureString', Version: 1 },
       }),
     },
   }),
@@ -569,6 +574,35 @@ describe('a secret in a definition the service reads back rendered', () => {
     'a YAML comment': '# @\nplain: as-is\n',
     'a member another one replaces': '{"plain":"@","plain":"as-is"}',
   };
+  it('compares a document with a reference in a YAML comment only', async () => {
+    const h = await movedReadbackHarness(ROUTES.document);
+    const properties = { Content: `# ${ref('pin')}\nplain: as-is\n`, DocumentFormat: 'YAML' };
+    for (const other of ['one', 'two', 'three']) await h.deploy(properties, { other });
+    EDITS['public text edited in AWS']!(h, '');
+    expect((await verdictOf(h, ROUTES.document, h.states.get(STACK)!)).isDrifted).toBe(true);
+  });
+
+  it.each(Object.keys(KINDS))('reports a member AWS adds beside a masked %s', async (name) => {
+    const h = await movedReadbackHarness(ROUTES.document);
+    for (const other of ['one', 'two']) {
+      await h.deploy({ Content: joined(KINDS[name]!.value) }, { extra: EXTRA, other });
+    }
+    const state = h.states.get(STACK)!;
+    editLive(h, (t) => t.replace('{', '{"Comment":"added-in-aws",'));
+    const { isDrifted } = await verdictOf(h, ROUTES.document, state);
+    expect(isDrifted).toBe(!name.includes('ends its text'));
+  });
+
+  it('saves a document whose alias stands inside its own anchor', async () => {
+    const h = await movedReadbackHarness(ROUTES.document);
+    const Content = `plain: as-is\na: &x\n  token: ${ref('pin')}\n  own: *x\n`;
+    // The reader gives the text back, as it holds no tree JSON can spell.
+    (h.provider as Bag)['readCurrentState'] = async () => ({ Name: 'd', Content: h.live.definition });
+    await h.deploy({ Content, DocumentFormat: 'YAML' });
+    expect(h.states.get(STACK)!.resources['R']!.observedProperties).toBeDefined();
+    expect(shows(h.states.get(STACK), VALUES['pin']!)).toBe(false);
+  });
+
   const NEWLINE_KINDS: Record<string, Kind> = {
     'value that holds a line': { value: ref('newline'), secret: 'tail7777', rotates: 'newline' },
     'NoEcho value that holds a line': { value: { Ref: 'Pn' }, secret: 'tail6666' },
@@ -613,6 +647,10 @@ describe('a secret in a definition the service reads back rendered', () => {
     };
     const shape = { route: ROUTES.document, declare };
     expect(await leaksOfDrift(h, shape, kind, state, edits)).toEqual([]);
+    const old = await savedInClear(h, ROUTES.document, state);
+    expect((await verdictOf(h, ROUTES.document, old)).isDrifted).toBe(false);
+    expect(await leaksOfDrift(h, shape, kind, old, edits)).toEqual([]);
+    expect(await leaksOfSaves(h, declare, kind.secret, old)).toEqual([]);
   });
 
   const SHOWN = ROWS.filter(([, , shape]) => shape.route !== ROUTES.echo);
@@ -736,6 +774,18 @@ describe('a secret in a definition the service reads back rendered', () => {
     expect(verdicts).toEqual({ one: same, two: same, three: same, accept });
   });
 
+  // Without a snapshot the template is all there is to compare, and this service returns more or less.
+  const REWRITTEN = /^policy the service/;
+  it.each(DOCUMENT_ROWS)('%s, %s: an unchanged stack without a snapshot is no drift', async (...row) => {
+    const [shapeName, , shape, kind] = row;
+    const h = await movedReadbackHarness(shape.route);
+    await h.deploy(shape.declare(kind.value), { capture: false, extra: EXTRA });
+    const { exit, isDrifted } = await verdictOf(h, shape.route, h.states.get(STACK)!);
+    const isHeldAsMask = h.states.get(STACK)!.resources['R']!.properties!['Content'] === '***';
+    if (REWRITTEN.test(shapeName) && !isHeldAsMask) return;
+    expect({ exit, isDrifted }).toEqual({ exit: 0, isDrifted: false });
+  });
+
   it.each(['Inputs', 'Outputs', 'InputVariables', 'StopSequences'])(
     'an empty list of %s, which only the service adds, leaves the flow comparable',
     async (added) => {
@@ -764,50 +814,151 @@ describe('a secret in a definition the service reads back rendered', () => {
     }
   );
 
-  const SCALARS: Record<string, unknown> = {
-    'number of a reference': ref('port'),
-    'short number of a reference': ref('shortport'),
-    'boolean of a reference': ref('flag'),
-    'number of a piece': piece(ref('portpiece')),
-    'number of a NoEcho parameter': { Ref: 'Pport' },
-    'boolean of a NoEcho parameter': { Ref: 'Pflag' },
+  /** The secret by the scalar AWS returns it as. */
+  const SCALARS: Record<string, string> = {
+    'short number': 'shortport',
+    'four digits': 'port',
+    'six digits': 'long6',
+    float: 'float',
+    'negative number': 'negative',
+    boolean: 'flag',
+  };
+  const SCALAR_KINDS: Record<string, (name: string) => unknown> = {
+    secretsmanager: ref,
+    'ssm-secure': (name) => `{{resolve:ssm-secure:${name}}}`,
+    'ssm SecureString': (name) => `{{resolve:ssm:${name}}}`,
+    'Fn::Join of one part': (name) => ({ 'Fn::Join': ['', [ref(name)]] }),
+    'Fn::Sub': (name) => ({ 'Fn::Sub': ref(name) }),
+    NoEcho: (name) => ({ Ref: `P${name}` }),
+    piece: (name) => ({ 'Fn::Select': [1, { 'Fn::Split': ['|', ref(`${name}|piece`)] }] }),
+  };
+  const SCALAR_EXTRA = {
+    Parameters: Object.fromEntries(
+      Object.values(SCALARS).map((name) => [
+        `P${name}`,
+        { Type: 'String', NoEcho: true, Default: VALUES[name] },
+      ])
+    ),
   };
   const PLACES: Record<string, (value: unknown) => Bag> = {
     'a property': (value) => ({ Port: value }),
     'a map': (value) => ({ Rule: { FromPort: value, Text: 'as-is' } }),
     'a named list': (value) => ({ Rules: [{ Name: 'a', FromPort: value }, { Name: 'b' }] }),
     'a list': (value) => ({ Ports: [value, 'as-is'] }),
+    'a list without names': (value) => ({ Rules: [{ Own: [{ FromPort: value }], Text: 'as-is' }] }),
   };
-  it.each(
-    Object.keys(SCALARS).flatMap((kind) => Object.keys(PLACES).map((place) => [kind, place] as const))
-  )('a %s in %s that reads back as one is no drift after any save', async (kind, place) => {
-    const typed = (value: unknown): unknown =>
-      JSON.parse(JSON.stringify(value), (_key, item) =>
-        ['5432', '80', 'true'].includes(item) ? JSON.parse(item) : item
-      );
-    const route: Route = {
-      type: 'AWS::Bedrock::Prompt',
-      provisionedBy: 'cc-api',
-      render: (sent) => typed(sent) as Bag,
-    };
-    const h = await movedReadbackHarness(route);
-    const properties = PLACES[place]!(SCALARS[kind]);
-    const exits: Record<string, number> = {};
-    for (const other of ['one', 'two', 'three']) {
-      await h.deploy(properties, { extra: EXTRA, other });
-      exits[other] = (await verdictOf(h, route, h.states.get(STACK)!)).exit;
-    }
-    if (kind.endsWith('of a reference')) {
-      // What stands beside the reference is as it was sent, so an edit of it is seen.
-      const live = h.live.model!;
-      h.live.model = JSON.parse(JSON.stringify(live).replace(/5432|80|true/, '91')) as Bag;
-      expect((await verdictOf(h, route, h.states.get(STACK)!)).isDrifted).toBe(true);
-      h.live.model = live;
-    }
-    const accepted = await acceptedBeside(h, route, h.states.get(STACK)!);
-    exits['accept'] = (await verdictOf(h, route, accepted)).exit;
-    expect(exits).toEqual({ one: 0, two: 0, three: 0, accept: 0 });
+  const scalarRoute = (text: string): Route => ({
+    type: 'AWS::Bedrock::Prompt',
+    provisionedBy: 'cc-api',
+    render: (sent) =>
+      JSON.parse(JSON.stringify(sent), (_key, item) =>
+        item === text ? (JSON.parse(text) as unknown) : item
+      ) as Bag,
   });
+  const SCALAR_ROWS = Object.keys(SCALARS).flatMap((scalar) =>
+    Object.keys(SCALAR_KINDS).flatMap((kind) =>
+      Object.keys(PLACES).map((place) => [scalar, kind, place] as const)
+    )
+  );
+  beforeEach(() => {
+    for (const name of Object.values(SCALARS)) VALUES[`${name}|piece`] = `x|${VALUES[name]}`;
+  });
+  /** Whether a number or boolean, or a text around it, is the secret. */
+  const holdsScalar = (value: unknown, secret: string): boolean =>
+    Array.isArray(value)
+      ? value.some((item) => holdsScalar(item, secret))
+      : value !== null && typeof value === 'object'
+        ? Object.values(value).some((item) => holdsScalar(item, secret))
+        : [secret, String(JSON.parse(secret))].includes(String(value));
+  it.each(SCALAR_ROWS)('%s, %s in %s: nothing saves it, and only an edit is drift', async (scalar, kind, place) => {
+    const secret = VALUES[SCALARS[scalar]!]!;
+    const route = scalarRoute(secret);
+    const h = await movedReadbackHarness(route);
+    const properties = PLACES[place]!(SCALAR_KINDS[kind]!(SCALARS[scalar]!));
+    const wrong: string[] = [];
+    const check = async (save: string, state: StackState): Promise<void> => {
+      const { observedProperties } = state.resources['R']!;
+      if (observedProperties === undefined) wrong.push(`${save}: no snapshot`);
+      if (holdsScalar(observedProperties, secret)) wrong.push(`${save}: saved`);
+      const { exit, isDrifted } = await verdictOf(h, route, state);
+      if (exit !== 0 || isDrifted) wrong.push(`${save}: exit ${exit}`);
+    };
+    for (const other of ['one', 'two', 'three']) {
+      await h.deploy(properties, { extra: SCALAR_EXTRA, other });
+      await check(other, h.states.get(STACK)!);
+    }
+    const state = h.states.get(STACK)!;
+    const provider = h.provider as ResourceProvider;
+    const read = provider.readCurrentState;
+    await check('accept', await acceptedBeside(h, route, state));
+    provider.readCurrentState = read;
+    const live = h.live.model!;
+    const isKept = !['NoEcho', 'piece'].includes(kind);
+    const edits: Record<string, [Bag, boolean]> = {
+      // `***` tells nothing of the value it stands for.
+      'the value': [
+        JSON.parse(JSON.stringify(live).replace(String(JSON.parse(secret)), '9191')) as Bag,
+        isKept,
+      ],
+      // A masked value in a list without names masks each item.
+      'its neighbour': [
+        JSON.parse(JSON.stringify(live).replace('as-is', 'changed')) as Bag,
+        isKept || place !== 'a list',
+      ],
+    };
+    for (const [name, [edited, isSeen]] of Object.entries(edits)) {
+      if (JSON.stringify(edited) === JSON.stringify(live)) continue;
+      h.live.model = edited;
+      for (const mode of MODES) {
+        h.live.model = structuredClone(edited);
+        const at = `${name} ${mode[0] ?? 'plain'}`;
+        exitSpy.mockClear();
+        const output = await drift(h, route, state, mode);
+        if (mode[0] === '--revert' && isKept) {
+          const exit = exitSpy.mock.calls[0]?.[0] ?? 0;
+          if (exit !== 0) wrong.push(`${at}: exit ${String(exit)}`);
+        }
+        if (mode[0] === '--json' && isSeen && !output.includes('"awsValue"')) wrong.push(`${at}: silent`);
+        // A digit or word this short stands in any text.
+        if (scalar !== 'short number' && scalar !== 'boolean') {
+          const text = String(JSON.parse(secret));
+          if (output.includes(text)) wrong.push(`${at}: output`);
+          if (log.lines.some((line) => line.includes(text))) wrong.push(`${at}: log`);
+        }
+        const saved = mockSaveState.mock.calls.at(-1)?.[2] as StackState | undefined;
+        if (holdsScalar(saved?.resources['R']!.observedProperties, secret)) wrong.push(`${at}: saved`);
+      }
+    }
+    // A record of an earlier version holds what AWS returned.
+    h.live.model = live;
+    const old = structuredClone(state);
+    old.resources['R']!.observedProperties = structuredClone(live);
+    delete old.resources['R']!.observedMaskedLeaves;
+    h.states.set(STACK, old);
+    h.refuse = true;
+    h.journal.length = 0;
+    await h.deploy({ ...properties, Extra: 'x' }, { extra: SCALAR_EXTRA, other: 'four' }).catch(() => undefined);
+    h.refuse = false;
+    if (h.journal.length === 0) wrong.push('refused: no journal');
+    for (const [, record] of recordsIn(h.journal)) {
+      if (holdsScalar(record['observedProperties'], secret)) wrong.push('refused: journal');
+    }
+    h.states.set(STACK, structuredClone(old));
+    await h.deploy(properties, { extra: SCALAR_EXTRA, other: 'five' });
+    await check('healed', h.states.get(STACK)!);
+    expect([...new Set(wrong)]).toEqual([]);
+  });
+
+  /** Each record a journal holds. */
+  const recordsIn = (value: unknown): [string, Bag][] =>
+    value === null || typeof value !== 'object'
+      ? []
+      : Object.entries(value).flatMap(([key, item]) => [
+          ...(item !== null && typeof item === 'object' && 'observedProperties' in item
+            ? [[key, item as Bag] as [string, Bag]]
+            : []),
+          ...recordsIn(item),
+        ]);
 
   it('shows a definition whole once a deploy takes its secret out', async () => {
     for (const shape of Object.values(SHAPES).filter(({ route }) => route !== ROUTES.echo)) {
@@ -1012,25 +1163,49 @@ describe('a secret in a definition the service reads back rendered', () => {
     }
   );
 
-  // Every version masked a part or an encoding in a text it was declared in.
-  const SAVED_IN_CLEAR = DOCUMENT_ROWS.filter(
-    ([name, , , { value }]) => typeof value === 'string' || name === 'object read back as text'
-  );
-  it.each(SAVED_IN_CLEAR)(
+  /** `state` with a snapshot that holds what AWS returned, as earlier versions left it. */
+  const savedInClear = async (h: MovedHarness, route: Route, state: StackState): Promise<StackState> => {
+    const old = structuredClone(state);
+    const record = old.resources['R']!;
+    record.observedProperties = structuredClone(
+      await (h.provider as ResourceProvider).readCurrentState!('d', 'R', route.type)
+    ) as Bag;
+    delete record.observedMaskedLeaves;
+    delete record.provenDefinitionHash;
+    return old;
+  };
+  /** Where the copy a refused update journals and the next save of `old` show the secret. */
+  const leaksOfSaves = async (
+    h: MovedHarness,
+    declare: () => Bag,
+    secret: string,
+    old: StackState
+  ): Promise<string[]> => {
+    const leaks: string[] = [];
+    h.states.set(STACK, structuredClone(old));
+    h.journal.length = 0;
+    h.refuse = true;
+    await h.deploy({ ...declare(), Tags: [{ Key: 'a', Value: 'b' }] }, { extra: EXTRA, other: 'x' }).catch(() => undefined);
+    h.refuse = false;
+    if (h.journal.length === 0) leaks.push('no journal');
+    if (shows(h.journal, secret)) leaks.push('journal');
+    h.states.set(STACK, structuredClone(old));
+    await h.deploy(declare(), { extra: EXTRA, other: 'next' });
+    if (shows(h.states.get(STACK), secret)) leaks.push('next save');
+    return leaks;
+  };
+  it.each(DOCUMENT_ROWS)(
     '%s, %s: a snapshot an earlier version saved is not printed, and the next save masks it',
     async (...row) => {
       const [, , shape, kind] = row;
       const h = await movedReadbackHarness(shape.route);
       await h.deploy(shape.declare(kind.value), { extra: EXTRA });
-      const state = h.states.get(STACK)!;
-      const record = state.resources['R']!;
-      const read = await (h.provider as ResourceProvider).readCurrentState!('d', 'R', shape.route.type);
-      record.observedProperties = structuredClone(read) as Bag;
-      delete record.observedMaskedLeaves;
-      expect((await verdictOf(h, shape.route, state)).isDrifted).toBe(false);
-      expect(await leaksOfDrift(h, shape, kind, state)).toEqual([]);
-      await h.deploy(shape.declare(kind.value), { extra: EXTRA, other: 'two' });
-      expect(shows(h.states.get(STACK), kind.secret)).toBe(false);
+      const old = await savedInClear(h, shape.route, h.states.get(STACK)!);
+      expect((await verdictOf(h, shape.route, old)).isDrifted).toBe(false);
+      expect(await leaksOfDrift(h, shape, kind, old)).toEqual([]);
+      expect(await leaksOfSaves(h, () => shape.declare(kind.value), kind.secret, old)).toEqual([]);
+      const { exit, isDrifted } = await verdictOf(h, shape.route, h.states.get(STACK)!);
+      expect({ exit, isDrifted }).toEqual({ exit: 0, isDrifted: false });
     }
   );
 

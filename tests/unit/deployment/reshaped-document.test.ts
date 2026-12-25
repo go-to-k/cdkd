@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { secretReferenceTest, withDefinitionsMasked } from '../../../src/deployment/secret-redaction/off-template-echo.js';
 import { withDocumentsMasked } from '../../../src/deployment/secret-redaction/off-template-echo/readback-documents.js';
 import { placedDocument } from '../../../src/deployment/secret-redaction/reshaped-document.js';
+import { spellsScalar } from '../../../src/deployment/secret-redaction/scalar-text.js';
 
 const isSecretReference = secretReferenceTest();
 const REF = '{{resolve:secretsmanager:s}}';
@@ -26,6 +27,46 @@ describe('a document read back in another form', () => {
     const [yaml, json] = [`pin: ${REF}\nb: 2\n`, `{"pin":${REF},"b":2}`];
     expect(place(yaml, { pin: 907, b: 2 }, 'pin: 907\nb: 2\n')).toEqual({ pin: '***', b: 2 });
     expect(place(json, { pin: 907, b: 2 }, '{"pin":907,"b":2}')).toEqual({ pin: '***', b: 2 });
+  });
+
+  it('records a reference for the number or boolean it spells, and no other value', () => {
+    expect(place(REF, 8443, '8443')).toBe(REF);
+    expect(place(REF, true, 'TRUE')).toBe(REF);
+    expect(place(REF, 8443)).toBe(REF);
+    expect(place(REF, 9000, '8443')).toBe('***');
+    expect(place(`{"a":"${REF}"}`, 8443, '{"a":"8443"}')).toBe('***');
+    expect(spellsScalar(' ', 0)).toBe(false);
+    expect(spellsScalar('17.50', 17.5)).toBe(true);
+  });
+
+  it('hides a JSON document that names one member twice', () => {
+    const json = `{"a":"x-${REF}","a":"t"}`;
+    expect(place(json, { a: 'x-q7Z' }, '{"a":"x-q7Z","a":"t"}')).toBe('***');
+  });
+
+  it('judges a value where the template holds the mask', () => {
+    const hidden: unknown[] = [];
+    const masked = (held: unknown, sent?: unknown): unknown =>
+      withDocumentsMasked(
+        { D: held },
+        { D: '***' },
+        { isSecretReference, sent: sent === undefined ? undefined : { D: sent } },
+        (path) => hidden.push(path)
+      )['D'];
+    expect(masked('q7Z')).toBe('***');
+    expect(masked('x-***')).toBe('x-***');
+    expect(hidden).toEqual([]);
+    expect(masked('other', 'q7Z')).toBe('other');
+    expect(masked(8443, '8443')).toBe('***');
+    expect(hidden).toEqual([['D']]);
+  });
+
+  it('masks each number of a list in which nothing names the item', () => {
+    const properties = { Ports: [{ Port: REF }, { Port: 1 }] };
+    const held = { Ports: [{ Port: 1 }, { Port: 8443 }, { Port: 2 }] };
+    expect(JSON.stringify(withDocumentsMasked(held, properties, { isSecretReference }))).not.toContain(
+      '8443'
+    );
   });
 
   it('keeps a member the service adds to what was sent, and none it cannot vouch for', () => {

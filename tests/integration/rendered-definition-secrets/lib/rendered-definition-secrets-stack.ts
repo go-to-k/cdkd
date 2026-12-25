@@ -78,6 +78,8 @@ export class RenderedDefinitionSecretsStack extends cdk.Stack {
                   Inline: {
                     ModelId: 'amazon.nova-lite-v1:0',
                     TemplateType: 'TEXT',
+                    // AWS adds an empty StopSequences to it.
+                    InferenceConfiguration: { Text: {} },
                     TemplateConfiguration: {
                       // Without its InputVariables, which AWS adds empty.
                       Text: { Text: 'x-${Piece}-y {{topic}}' },

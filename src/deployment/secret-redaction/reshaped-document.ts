@@ -1,4 +1,5 @@
 import { parse as parseYaml } from 'yaml';
+import { isScalar, spellsScalar } from './scalar-text.js';
 import { SECRET_MASK } from './pairs.js';
 import { dynamicReferenceTokens } from './redact-path/reference-tokens.js';
 import { isMaskLeaf } from './recorded-secrecy.js';
@@ -110,6 +111,12 @@ export function declaredTreeOf(
   return isTree(parsed) ? parsed : undefined;
 }
 
+/** Whether `declared` is a document with a secret the parsed form does not show. */
+export function losesASecret(declared: string, isSecretReference: SecretTest): boolean {
+  const marked = markedDocumentOf(declared, isSecretReference);
+  return marked !== undefined && isTree(marked.parsed) && !holdsEveryMark(marked);
+}
+
 export function isMarkedTree(marked: MarkedDefinition | undefined): boolean {
   return marked !== undefined && isTree(marked.parsed);
 }
@@ -121,6 +128,8 @@ export interface DocumentEvidence {
   readonly secretTexts?: readonly string[] | undefined;
   /** Whether no write put `held` there, so a key of it may be a secret that moved. */
   readonly isEditable?: boolean | undefined;
+  /** Whether the save that wrote `held` saw where each secret of it stood. */
+  readonly isProven?: boolean | undefined;
 }
 
 function hasOtherKeys(marked: unknown, held: unknown): boolean {
@@ -140,21 +149,30 @@ function hasOtherKeys(marked: unknown, held: unknown): boolean {
 export function placedDocument(
   declared: string,
   held: unknown,
-  { isSecretReference, sent, secretTexts, isEditable }: DocumentEvidence
+  { isSecretReference, sent, secretTexts, isEditable, isProven }: DocumentEvidence
 ): unknown {
   if (held === undefined || held === null || isMaskLeaf(held)) return held;
   const marked = markedDocumentOf(declared, isSecretReference);
   if (marked === undefined) return held;
   if (!isTree(held)) {
-    // A text that is no document may come back as the number or boolean it spells.
+    if (typeof held !== 'string') {
+      // A text that is no document may come back as the number or boolean it spells.
+      const isItself = sent === undefined || spellsScalar(sent, held);
+      return isScalar(held) && !isTree(marked.parsed) && isItself ? declared : SECRET_MASK;
+    }
     if (!isTree(marked.parsed)) return held;
-    if (typeof held !== 'string') return SECRET_MASK;
     return spellsEach(tokensOf(declared, isSecretReference), held) ? held : SECRET_MASK;
   }
   if (marked.parsed === undefined) return SECRET_MASK;
   // No document to place: the baseline walk masks each leaf at an unsent reference.
   if (sent === undefined && !isTree(marked.parsed)) return held;
-  if (!holdsEveryMark(marked)) return SECRET_MASK;
+  if (!holdsEveryMark(marked)) {
+    // No reader returns a YAML comment. A JSON one may keep the member that was replaced.
+    const isComment =
+      parsedJson(marked.text) === undefined &&
+      (isProven || (sent !== undefined && hasSameShape(marked.parsed, parsedDocument(sent))));
+    if (!isComment) return SECRET_MASK;
+  }
   if (isEditable && hasOtherKeys(marked.parsed, held)) return SECRET_MASK;
   const { places, texts } = placesOfMarked(marked);
   const isClean = places.every(({ path, harmless = [] }) => {
