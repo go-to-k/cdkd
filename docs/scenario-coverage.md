@@ -357,6 +357,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`ecr-scanning`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecr-scanning/)
 - [`ecs-cluster-capacity-settings`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-cluster-capacity-settings/)
 - [`ecs-gateway-role-propagation`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-gateway-role-propagation/)
+- [`ecs-hook-role-late-refusal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-hook-role-late-refusal/)
 - [`ecs-schedule-targets`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-schedule-targets/)
 - [`ecs-service-circuit-breaker-rollback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-circuit-breaker-rollback/)
 - [`ecs-service-crash-loop`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-crash-loop/)
