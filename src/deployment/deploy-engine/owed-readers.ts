@@ -36,29 +36,35 @@ export function noteOwedReaders(
   const anew = replaced || isCustomResourceType(change.resourceType);
   const verdict = run.sentVerdicts.get(logicalId);
   if (verdict?.sent === false || (!anew && verdict === undefined)) return;
-  const moveOf = (attribute: string | undefined): SecretMove =>
-    worstMove([anew ? 'unknown' : 'same', secretMoveOf(engine, logicalId, attribute) ?? 'same']);
+  const sentMoveOf: MoveOf = (attribute) => secretMoveOf(engine, logicalId, attribute) ?? 'same';
+  const moveOf: MoveOf = (attribute) =>
+    worstMove([anew ? 'unknown' : 'same', sentMoveOf(attribute)]);
   noteMovedOutputs(engine, logicalId, template, conditions, moveOf);
-  const owed = maskedReadersOf(logicalId, resources, template, conditions, moveOf);
+  const owed = maskedReadersOf(logicalId, resources, template, conditions, moveOf, sentMoveOf);
   if (owed.size > 0) run.owedReaders.set(logicalId, owed);
 }
+
+type MoveOf = (attribute: string | undefined) => SecretMove;
 
 function maskedReadersOf(
   logicalId: string,
   resources: Readonly<Record<string, ResourceState>>,
   template: CloudFormationTemplate,
   conditions: Record<string, boolean> | undefined,
-  moveOf: (attribute: string | undefined) => SecretMove
+  moveOf: MoveOf,
+  /** For a reader recorded in plain text: the producer held no secret before. */
+  plainMoveOf: MoveOf = () => 'same'
 ): Map<string, Map<string, SecretResend['move']>> {
   const found = new Map<string, Map<string, SecretResend['move']>>();
   for (const [reader, record] of Object.entries(resources)) {
     if (reader === logicalId || !Object.hasOwn(template.Resources, reader)) continue;
     const desired = template.Resources[reader]?.Properties ?? {};
     for (const [key, value] of Object.entries(record.properties ?? {})) {
-      if (!holdsMaskLeaf(value) || !Object.hasOwn(desired, key)) continue;
+      if (!Object.hasOwn(desired, key)) continue;
+      const readMoveOf = holdsMaskLeaf(value) ? moveOf : plainMoveOf;
       const moves: SecretMove[] = [];
       eachAttributeRead(takenFnIfArms(desired[key], conditions ?? {}), (target, attribute) => {
-        if (target === logicalId) moves.push(moveOf(attribute));
+        if (target === logicalId) moves.push(readMoveOf(attribute));
       });
       const move = worstMove(moves);
       if (move !== 'same') found.set(reader, (found.get(reader) ?? new Map()).set(key, move));
@@ -113,9 +119,7 @@ export function warnOfOwedReaders(
   for (const [producer, readers] of engine.secretsRun.owedReaders) {
     for (const [reader, keys] of readers) {
       const at = left.get(reader) ?? { keys: new Set(), producers: new Set() };
-      for (const key of keys.keys()) {
-        if (holdsMaskLeaf(context.resources[reader]?.properties?.[key])) at.keys.add(key);
-      }
+      for (const key of keys.keys()) at.keys.add(key);
       at.producers.add(producer);
       if (at.keys.size > 0) left.set(reader, at);
     }
