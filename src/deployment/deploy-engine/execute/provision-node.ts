@@ -4,6 +4,7 @@ import {
 } from '../../masked-property-fingerprints.js';
 import type { JournaledSecretMove } from '../../rollback-executor/secret-moves.js';
 import { maskedInputSources } from '../resolver-context.js';
+import { runAgainForOwed } from '../../secret-resends.js';
 import { dropReadersOfARewrite, noteOwedReaders } from '../owed-readers.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
 import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
@@ -23,6 +24,8 @@ import type { CompletedOperation } from '../../rollback-executor/types.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import {
   isRefusedBeforeApplying,
+  isRefusedByAws,
+  nestedStackOwes,
   markRefusedBeforeApplying,
   noteChildProgress,
 } from '../../prior-attempt-scope.js';
@@ -205,7 +208,21 @@ export async function provisionCreateUpdateNode(
     engine.interruptCause ??= 'sibling-failure';
     // Must run before any later save, so a sibling's save persists what this update left
     // unsettled.
+    const refusedByAws =
+      change.changeType === 'UPDATE' &&
+      !engine.unsettledMarks.get(logicalId)?.size &&
+      isRefusedByAws(provisionError, logicalId);
+    if (refusedByAws) engine.secretsRun.refusedByAws.add(logicalId);
+    else if (
+      change.changeType === 'UPDATE' &&
+      engine.secretsRun.sentVerdicts.get(logicalId)?.keys.size !== 0
+    ) {
+      engine.secretsRun.updateInDoubt = true;
+    }
     if (change.changeType === 'UPDATE') recordUnsettledMarks(engine, newResources, logicalId);
+    if (nestedStackOwes(provisionError) && newResources[logicalId] !== undefined) {
+      newResources[logicalId] = runAgainForOwed(newResources[logicalId]!);
+    }
     if (change.changeType === 'UPDATE' && newResources[logicalId] !== undefined) {
       newResources[logicalId] = recordAfterMovedFailure(
         newResources[logicalId]!,
@@ -303,6 +320,7 @@ export async function provisionCreateUpdateNode(
           : ('create-first' as const),
       }),
       ...secretMovesField(engine, logicalId, change, previousState),
+      ...(refusedByAws && { refusedByAws }),
       ...(!refused && {
         attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
       }),

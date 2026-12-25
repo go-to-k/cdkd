@@ -1,5 +1,6 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
-import type { ReplayMoves } from './plan/classify.js';
+import { movesHiddenByMasks, type ReplayMoves } from './plan/classify.js';
+import { sentNowNote } from './replay-noecho.js';
 import { ownRecord } from './replay-failed-checks.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
@@ -9,6 +10,7 @@ import type { ResourceState, StackOrphanRecord } from '../../types/state.js';
 import { carryLogOnlyValues, type RecordedSecretValues } from '../secret-redaction.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import {
+  holdsReplayValues,
   type CompletedOperation,
   type RollbackExecutorContext,
   type RollbackReplayResult,
@@ -57,7 +59,13 @@ export async function replaySingle(
   onFailure?: (error: unknown) => boolean,
   discardedProducers?: ReadonlySet<string>
 ): Promise<void> {
-  const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, movedView);
+  const action = classifyRollbackOp(
+    op,
+    stateResources,
+    orphanLogicalIds,
+    movedView,
+    holdsReplayValues(ctx, op.logicalId)
+  );
   const { logger } = ctx;
   const secrets: RecordedSecretValues = new Map();
   const deployBag = ctx.logOnlyNeedlesFor?.(op.logicalId);
@@ -116,7 +124,13 @@ export async function replaySingle(
       }
 
       case 'skip-already-done': {
-        logger.debug(`  Rollback: ${safe(op.logicalId)} already reverted, skipping`);
+        const current = ownRecord(stateResources, op.logicalId);
+        const kept = current === undefined ? [] : movesHiddenByMasks(op, current);
+        if (kept.length > 0) {
+          logger.warn(
+            `  Rollback: ${safe(op.logicalId)} was not sent${sentNowNote(new Set(kept), [])}`
+          );
+        } else logger.debug(`  Rollback: ${safe(op.logicalId)} already reverted, skipping`);
         return;
       }
 

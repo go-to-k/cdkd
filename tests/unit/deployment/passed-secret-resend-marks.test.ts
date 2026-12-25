@@ -167,7 +167,7 @@ describe('the mark of a reader that was not sent', () => {
   it.each([
     ['its own edit', 'written'],
     ['its producer', 'producer'],
-  ] as const)('a producer whose restore is refused still owes its readers: moved by %s', async (_name, how) => {
+  ] as const)('a producer that keeps what the deploy sent still owes its readers: moved by %s', async (_name, how) => {
     // Its masks compare equal to the earlier record's.
     const state = { P: masked('old'), R: reader(resend('P')) };
     const { failures, update } = await rollback(
@@ -175,7 +175,7 @@ describe('the mark of a reader that was not sent', () => {
       { previousState: masked('old'), secretMoves: { Value: how } },
       { Value: 'what AWS holds now', Description: 'old' }
     );
-    expect([failures, update.mock.calls.length]).toEqual([1, 0]);
+    expect([failures, update.mock.calls.length]).toEqual([0, 0]);
     expect((markOf(state.R) !== undefined)).toBe(true);
   });
 
@@ -208,7 +208,7 @@ describe('the mark of a reader that was not sent', () => {
         recordEvent: () => undefined,
       } as unknown as RollbackExecutorContext
     );
-    expect(lines.join('\n')).toContain('the deploy changed Value');
+    expect(lines.join('\n')).toContain('R was not sent; Value keeps the value AWS holds now');
     expect(lines.join('\n')).not.toContain('R already reverted');
     expect(secretResendOf(state.R, 'Value')?.move).toBe(move);
   });

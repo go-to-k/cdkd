@@ -7,6 +7,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
+import { secretResendOf } from '../../../src/deployment/secret-resends.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { resetAccountInfoCache } from '../../../src/deployment/intrinsic-function-resolver.js';
 
@@ -245,28 +246,30 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
   });
 
   describe('a property the deploy itself changed', () => {
-    const refusal = 'the deploy changed Value';
     const run = async (
       edit: (state: Record<string, ResourceState>, op: CompletedOperation) => void
-    ): Promise<{ update: ReturnType<typeof vi.fn>; failures: number }> => {
+    ): Promise<{ update: ReturnType<typeof vi.fn>; failures: number; state: Record<string, ResourceState> }> => {
       const update = vi.fn().mockResolvedValue({ physicalId: 'phys', wasReplaced: false });
       const readCurrentState = vi.fn().mockResolvedValue({ Name: '/app/token', Value: LIVE });
       const { state, ops } = marked();
       edit(state, ops[0]!);
       const { failures } = await replayRollback(ops, state, 'S', makeCtx({ update, readCurrentState }));
-      return { update, failures };
+      return { update, failures, state };
     };
     const prints = (before: string, after: string) => (state: Record<string, ResourceState>, op: CompletedOperation): void => {
       (op.previousState as { maskedPropertyFingerprints?: unknown }).maskedPropertyFingerprints = { Value: `sha256:${before}` };
       (state['Param'] as { maskedPropertyFingerprints?: unknown }).maskedPropertyFingerprints = { Value: `sha256:${after}` };
     };
 
-    it.each<[string, (state: Record<string, ResourceState>, op: CompletedOperation) => void]>([
-      ['named by the journal', (_state, op) => void (op.secretMoves = { Value: 'written' })],
-      ['told by the fingerprints, in an older journal', prints('a', 'b')],
-      ['now a literal, in an older journal', (state) => void (state['Param']!.properties['Value'] = 'literal')],
+    it.each<
+      [string, 'marked' | 'its text differs' | 'as an older cdkd', (state: Record<string, ResourceState>, op: CompletedOperation) => void]
+    >([
+      ['named by the journal', 'marked', (_state, op) => void (op.secretMoves = { Value: 'written' })],
+      ['told by the fingerprints, in an older journal', 'marked', prints('a', 'b')],
+      ['now a literal, in an older journal', 'as an older cdkd', (state) => void (state['Param']!.properties['Value'] = 'literal')],
       [
         'the only change, named by the journal, without a fingerprint',
+        'its text differs',
         (state, op) => {
           op.secretMoves = { Value: 'written' };
           state['Param']!.properties['Description'] = 'old';
@@ -274,6 +277,7 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
       ],
       [
         'the only change, returned by a producer while the template stood still',
+        'its text differs',
         (state, op) => {
           prints('a', 'a')(state, op);
           op.secretMoves = { Value: 'producer' };
@@ -282,17 +286,22 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
       ],
       [
         'the only change, in an older journal',
+        'as an older cdkd',
         (state, op) => {
           prints('a', 'b')(state, op);
           state['Param']!.properties['Description'] = 'old';
         },
       ],
-    ])('%s: refused, and nothing is sent', async (_name, edit) => {
-      const { update, failures } = await run(edit);
-      expect(failures).toBe(1);
-      expect(update).not.toHaveBeenCalled();
-      expect(lines.join('\n')).toContain(refusal);
-      expect(lines.join('\n')).not.toMatch(/Param (restored|already reverted)/);
+    ])('%s: never reported as put back: %s', async (_name, left, edit) => {
+      const { update, failures, state } = await run(edit);
+      expect(failures).toBe(0);
+      for (const call of update.mock.calls) expect((call[3] as Record<string, unknown>)['Value']).toBe(LIVE);
+      const text = lines.join('\n');
+      if (update.mock.calls.length > 0) expect(text).toContain('Param restored successfully; Value keeps');
+      else if (left !== 'as an older cdkd') expect(text).toContain('Param was not sent; Value keeps');
+      // Where nothing was sent, the record keeps the hash of the deploy's text, so the next deploy sends.
+      expect(secretResendOf(state['Param'], 'Value') !== undefined).toBe(left === 'marked');
+      expect(JSON.stringify(state)).not.toContain(LIVE);
     });
 
     it.each<[string, (state: Record<string, ResourceState>, op: CompletedOperation) => void]>([
@@ -598,9 +607,9 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
     });
 
     it.each([
-      ['went to a replacement copy: the old one still holds it', 'old-untouched', 0],
-      ['may have been applied: refused', undefined, 1],
-    ] as const)('a moved value whose update %s', async (_label, replacementAttempt, failures) => {
+      ['went to a replacement copy: the old one still holds it', 'old-untouched'],
+      ['may have been applied: it is kept, named and marked', undefined],
+    ] as const)('a moved value whose update %s', async (_label, replacementAttempt) => {
       const update = vi.fn().mockResolvedValue({ physicalId: 'phys', wasReplaced: false });
       const readCurrentState = vi.fn().mockResolvedValue({ Name: '/app/token', Value: LIVE });
       const { prev, state } = marked();
@@ -625,11 +634,10 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
         {}
       );
 
-      expect(result.failures).toBe(failures);
-      expect(update.mock.calls.map((call) => (call[3] as Record<string, unknown>)['Value'])).toEqual(
-        failures === 0 ? [LIVE] : []
-      );
-      if (failures === 1) expect(lines.join('\n')).toContain('the deploy changed Value');
+      expect(result.failures).toBe(0);
+      expect(update.mock.calls.map((call) => (call[3] as Record<string, unknown>)['Value'])).toEqual([LIVE]);
+      expect(lines.join('\n')).toContain('Value keeps the value AWS holds now');
+      expect(secretResendOf(state['Param'], 'Value') !== undefined).toBe(replacementAttempt === undefined);
     });
 
     it('--revert-failed refuses an unreadable leaf too, sending nothing', async () => {

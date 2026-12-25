@@ -594,7 +594,6 @@ const ENTRY_POINTS: EntryPoint[] = [
         noEchoLeaves: [['MasterUserPassword']],
       } as never;
       return substituteMarkedNoEchoLeaves({
-        op: {},
         desired: { MasterUserPassword: '***' },
         baseline: record,
         live: record,
@@ -805,7 +804,6 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
             noEchoLeaves: [['MasterUserPassword']],
           } as never;
           return substituteMarkedNoEchoLeaves({
-            op: {},
             desired: { MasterUserPassword: '***' },
             baseline: record,
             live: record,

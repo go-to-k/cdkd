@@ -331,3 +331,25 @@ export function settleChildOutputGenerations(
   }
   engine.secretsRun.childOutputGenerations.clear();
 }
+
+/** What a nested stack's run tells the stack above about its outputs. */
+export function outputsOfChild(
+  child: DeployEngine,
+  template: CloudFormationTemplate
+):
+  | Pick<NestedChildUnaddressed, 'outputGenerations' | 'outputsInDoubt' | 'outputsOfParameters'>
+  | undefined {
+  return (
+    child.secretsRun && {
+      outputGenerations: withOutputTexts(child.secretsRun.outputGenerations, template),
+      outputsInDoubt: outputsInDoubt(child, template),
+      outputsOfParameters: outputsOfParameters(child, template),
+    }
+  );
+}
+
+/** What the automatic rollback of a failed run left behind. */
+export const leftByRollback = (engine: DeployEngine): { undone: boolean; owing: boolean } => ({
+  undone: engine.secretsRun?.updatesUndone === true,
+  owing: engine.secretsRun?.owing === true,
+});

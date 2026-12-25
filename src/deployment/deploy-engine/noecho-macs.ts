@@ -20,7 +20,10 @@ import {
 import { noEchoPositionSources } from './noecho.js';
 import { DROPPED_PASSED_SECRET_MACS } from '../passed-secret-marks.js';
 import { withSecretResends } from '../secret-resends.js';
-import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../secret-redaction/recorded-secrecy.js';
 import type { SecretResend } from '../../types/state/resource-state.js';
 import { readsOnlyNoEchoParameters } from './update/noecho-macs.js';
 
@@ -257,7 +260,7 @@ export function carriedNoEchoMacs(
  * the mark makes the next deploy send the key, and with it the readers.
  */
 export function dropFailedUpdateMacs(
-  engine: Pick<DeployEngine, 'noEchoRun' | 'secretsRun'>,
+  engine: Pick<DeployEngine, 'noEchoRun' | 'secretsRun' | 'replacementRun'>,
   resources: Record<string, ResourceState>,
   only?: string
 ): void {
@@ -274,16 +277,27 @@ export function dropFailedUpdateMacs(
     sources ??= noEchoPositionSources(run, resources);
     for (const key of sent) {
       const move = keys?.get(key) ?? 'unknown';
-      if (move !== 'same' && holdsMaskLeaf(record.properties?.[key])) {
-        // A rollback that puts every producer back undoes the move; a parameter has none.
+      const recorded = record.properties?.[key];
+      if (move !== 'same' && (holdsMaskLeaf(recorded) || valueMentionsDynamicReference(recorded))) {
+        // After a refusal, a rollback that puts every producer back undoes the move; a parameter
+        // has none.
+        const refused = engine.secretsRun.refusedByAws.has(logicalId);
         const producers = new Set<string>();
-        if (noEchoMacParametersOf(desired?.[key], sources).length === 0) {
-          eachAttributeRead(desired?.[key], (id) => void producers.add(id));
+        // The rollback of a nested stack tells whether it undid all of it.
+        const undoable = refused || record.resourceType === 'AWS::CloudFormation::Stack';
+        if (undoable && noEchoMacParametersOf(desired?.[key], sources).length === 0) {
+          eachAttributeRead(desired?.[key], (id) => {
+            const planned = engine.replacementRun.plan?.get(id)?.changeType;
+            if (planned !== 'NO_CHANGE') producers.add(id);
+          });
         }
-        marks.push([
-          key,
-          { move, ...(producers.size > 0 && { producers: [...producers].sort() }) },
-        ]);
+        // A refused property written as its own reference reads as it is.
+        if (!refused || producers.size > 0 || holdsMaskLeaf(recorded)) {
+          marks.push([
+            key,
+            { move, ...(producers.size > 0 && { producers: [...producers].sort() }) },
+          ]);
+        }
       }
       if (!Object.hasOwn(macs, key) || (move === 'same' && keys?.has(key) === true)) continue;
       // The key must never read as a record that never had a passed-secret member.

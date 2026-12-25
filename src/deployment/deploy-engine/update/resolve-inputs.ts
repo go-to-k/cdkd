@@ -393,6 +393,7 @@ export async function resolveUpdateInputs(
     staleCoordinates,
     comparisonCoordinates,
     movedMasked,
+    inputFingerprintOf: fingerprints,
     /** Whether the value is written from the same references and public text as the one sent. */
     sameText: async (key: string): Promise<boolean> =>
       (await valueTextVerdict(currentResource, key, fingerprints)) === 'same',

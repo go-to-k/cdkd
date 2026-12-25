@@ -154,7 +154,6 @@ for (const { path, member } of shapes) {
       const read = wrap(path, responses(['400', '200', '500'], false));
       const readCurrentState = vi.fn().mockResolvedValue(read);
       const out = await substituteMarkedNoEchoLeaves({
-        op: { secretMoves: {} },
         desired: properties, baseline: record, live: { ...record, properties: read }, logicalId: 'Method',
         ctx: { region: 'us-east-1', providerRegistry: { getProviderFor: () => ({ provider: { readCurrentState } }) } } as never,
         secrets: new Map(), routedVia: ['sdk'], stackName: 'App',

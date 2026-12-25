@@ -64,6 +64,7 @@ import {
 } from './replay-retry.js';
 import {
   maskRestoredNoEchoRecord,
+  runAgainWhereOwing,
   sentNowNote,
   substituteMarkedNoEchoLeaves,
 } from './replay-noecho.js';
@@ -509,7 +510,6 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       sending,
       sentNow
     ),
-    op: { secretMoves: op.secretMoves },
     baseline: sending,
     live: current,
     logicalId: op.logicalId,
@@ -706,7 +706,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     noEcho.substituted
   );
   stateResources[op.logicalId] = await withUnprovenUnsettled(
-    stateResources[op.logicalId]!,
+    runAgainWhereOwing(stateResources[op.logicalId]!, op.logicalId),
     {
       provider,
       logicalId: op.logicalId,
@@ -749,15 +749,12 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       mask(`  Rollback: ${safe(op.logicalId)} restored, ${updatePartialMessage(rollbackPartial)}`)
     );
   } else {
-    if (noEcho.substituted.length > 0) {
-      (s.result.leftAsHeld ??= new Map()).set(
-        op.logicalId,
-        new Set(noEcho.substituted.map(({ coordinate }) => String(coordinate[0])))
-      );
-    }
-    if (sentNow.size === 0 && noEcho.substituted.length === 0) {
-      (s.result.putBack ??= new Set()).add(op.logicalId);
-    }
+    const leftAsHeld = new Set([
+      ...sentNow,
+      ...noEcho.substituted.map(({ coordinate }) => String(coordinate[0])),
+    ]);
+    if (leftAsHeld.size > 0) (s.result.leftAsHeld ??= new Map()).set(op.logicalId, leftAsHeld);
+    else (s.result.putBack ??= new Set()).add(op.logicalId);
     logger.info(
       `  Rollback: ${safe(op.logicalId)} restored successfully${sentNowNote(sentNow, noEcho.substituted)}`
     );

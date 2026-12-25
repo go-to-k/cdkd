@@ -1,4 +1,6 @@
-import { isPublicParameter } from '../../deployment/recreate-target-readers.js';
+import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-target-readers.js';
+import { noteOwedRow, publicPartsUnchanged } from '../../deployment/owed-public-parts.js';
+import { secretResendOf } from '../../deployment/secret-resends.js';
 import { plannableNameParameter, visitComputedGetAtts } from '../getatt-attribute-names.js';
 import { getAttRefsForPromotion } from './in-place-promotion.js';
 import { heldVersionSources, holdVersions } from '../../deployment/same-content-versions.js';
@@ -564,6 +566,17 @@ export async function calculateDiff(
         this.logger.debug(
           safeMsg`${logicalId}: ${key} is recorded masked and its template expression or a resolved input changed`
         );
+      }
+      for (const pc of propertyChanges) {
+        if (secretResendOf(currentResource, pc.path) === undefined) continue;
+        const unchanged = publicPartsUnchanged(currentResource, pc.path, {
+          recorded: currentCompared[pc.path],
+          value: desiredMasked[pc.path],
+          template: takenFnIfArms(rawDesiredProps[pc.path], scalarConversion?.conditions ?? {}),
+          inputFingerprint: await maskedFingerprinter?.(pc.path),
+          recordedAttributesOf: (id) => currentResources[id]?.attributes,
+        });
+        if (unchanged) noteOwedRow(pc);
       }
       // A key left unsettled by a failed update may hold either value in AWS, so re-send it even
       // if template and record agree.

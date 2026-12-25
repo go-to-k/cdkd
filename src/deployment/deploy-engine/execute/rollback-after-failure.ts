@@ -32,9 +32,13 @@ import { deleteKeptKeyCommand } from '../../stack-access-keys.js';
 import type { SettledNestedRows } from '../../nested-child-journal.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import { retiredAfterRollback, type RolledBackCreate } from '../../../state/name-generation.js';
-import { secretResendOf } from '../../secret-resends.js';
+import { owesSecret, secretResendOf } from '../../secret-resends.js';
 import { settleChildOutputGenerations } from '../output-generations.js';
-import { restoredProducers, unrevertedMoves } from '../../rollback-executor/restored-producers.js';
+import {
+  leavesHiddenMoves,
+  restoredProducers,
+  unrevertedMoves,
+} from '../../rollback-executor/restored-producers.js';
 import { dropUnsettledMarks, recordUnsettledMarks } from './helpers.js';
 import {
   journalOwnUpdateMarks,
@@ -252,6 +256,11 @@ export async function rollbackFailedDeploy(
     );
     replayedClean =
       rollbackResult.failures === 0 && rollbackResult.skipped === 0 && !rollbackResult.interrupted;
+    engine.secretsRun.owing = owesSecret(newResources);
+    engine.secretsRun.updatesUndone =
+      replayedClean &&
+      !engine.secretsRun.updateInDoubt &&
+      !leavesHiddenMoves(completedOperations, rollbackResult.putBack);
     for (const id of restoredProducers(
       completedOperations,
       beforeRollback,

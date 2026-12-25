@@ -1,4 +1,6 @@
+import { owesSecret } from './secret-resends.js';
 import type { HeldValue } from './rollback-executor/types.js';
+import { leavesHiddenMoves, leavesSecretInDoubt } from './rollback-executor/restored-producers.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 /**
@@ -252,6 +254,12 @@ export type SettledNestedRows = Map<string, SettledNestedRows>;
 export interface NestedRevertRun {
   readonly runId: string | undefined;
   readonly settled: SettledNestedRows;
+  /** The updated resources this revert put back. */
+  readonly restored: Set<string>;
+  /** The nested stacks it put back, but for updates AWS refused. */
+  readonly undone: Set<string>;
+  /** The nested stacks that keep a resource still owed a secret. */
+  readonly owing: Set<string>;
   /** Whether every stack above has a journal that can replay the row again. */
   readonly journaled: boolean;
   warnings: number;
@@ -284,6 +292,9 @@ export function withNestedRevertRun<T>(
   const run: NestedRevertRun = {
     runId,
     settled: new Map(),
+    restored: new Set(),
+    undone: new Set(),
+    owing: new Set(),
     journaled: journaled && (revertRunStorage.getStore()?.journaled ?? true),
     warnings: 0,
   };
@@ -739,6 +750,8 @@ async function revertNestedChildScoped(args: {
     const noteFailures = trackNestedRevert(childStackName, region);
     let failures = 0;
     let warnings = 0;
+    /** What stays as the failed deploy left it, but for updates AWS refused. */
+    let left = 0;
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
     const settledBelow: SettledNestedRows = new Map();
     const childLedger = ledgerForStack(ctx.stateBackend, childStackName, region);
@@ -821,12 +834,16 @@ async function revertNestedChildScoped(args: {
                       replayRollback(split.replay, stateResources, childStackName, execCtx, {
                         ...options,
                         failedOperations: segment.failedOperations,
-                        // The failed update of a reader that stays behind.
-                        keepsMark: (id) =>
-                          [...(failed ?? []), ...failedOps.left].some((op) => op.logicalId === id),
                       })
                   );
                   for (const [id, below] of inner.settled) settledBelow.set(id, below);
+                  left +=
+                    replayed.failures +
+                    replayed.warnings +
+                    inner.warnings +
+                    (below?.warnings ?? 0) +
+                    (below?.remainingFailedOps ?? []).filter(leavesSecretInDoubt).length +
+                    Number(leavesHiddenMoves(split.replay, replayed.putBack));
                   return {
                     ...replayed,
                     failures: replayed.failures + (below?.failures ?? 0),
@@ -840,6 +857,7 @@ async function revertNestedChildScoped(args: {
       );
       failures += result.failures;
       warnings += result.warnings + split.displaced.length;
+      left += split.displaced.length;
       recordDisplacedSkips(execCtx.recordEvent, childStackName, split.displaced);
       for (const op of split.displaced) {
         logger.warn(
@@ -848,6 +866,12 @@ async function revertNestedChildScoped(args: {
             'not reverted, check that resource by hand'
         );
       }
+    }
+    if (left === 0 && !failedOps.left.some(leavesSecretInDoubt)) {
+      run.undone.add(logicalId);
+    }
+    if (owesSecret(stateResources)) {
+      run.owing.add(logicalId);
     }
     warnings += failedOps.left.length;
     for (const op of failedOps.left) logger.warn(childFailedOpLeftWarning(op, childStackName));

@@ -125,6 +125,8 @@ export interface FailedOperation {
   attemptedProperties?: Record<string, unknown> | undefined;
   /** As on `CompletedOperation`. */
   secretMoves?: Record<string, JournaledSecretMove> | undefined;
+  /** AWS refused the update: it holds the secrets from before. */
+  refusedByAws?: true | undefined;
   /**
    * attemptedProperties were for a replacement copy: the resource physicalId names never got them,
    * so a revert must not read them as what AWS holds.
@@ -281,3 +283,7 @@ export type OldTypeSources = Pick<
   CompletedOperation,
   'resourceType' | 'previousResourceType' | 'previousState'
 >;
+
+export function holdsReplayValues(ctx: RollbackExecutorContext, logicalId: string): boolean {
+  return (ctx.heldValuesFor?.(logicalId)?.size ?? 0) > 0;
+}

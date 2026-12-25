@@ -15,7 +15,6 @@ import type { FreshNoEchoLeaf } from '../../secret-redaction.js';
 import { liveHoldsFreshLeaves, type FreshNoEchoReadback } from '../../deploy-value-equality.js';
 import { readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
-import { takenFnIfArms } from '../../recreate-target-readers.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { withSplitTextRecorded } from './settle-split-pieces.js';
@@ -101,20 +100,25 @@ export function noteUnmovedReads(
  */
 export async function heldReaderKeys(
   engine: Pick<DeployEngine, 'secretsRun' | 'replacementRun'>,
+  logicalId: string,
   record: ResourceState,
   resolved: Pick<ResolvedUpdateInputs, 'resourceType' | 'resolvedProps' | 'sameTextOverProducers'>,
-  desired: Readonly<Record<string, unknown>>,
-  conditions: Record<string, boolean> | undefined,
   proofs: {
+    /** Of a property, with the arms of its conditions taken. */
+    source: (key: string) => unknown;
     leavesAt: (key: string) => readonly FreshNoEchoLeaf[];
     settled: (key: string) => boolean;
     versionMoveOf: (key: string, valueProven: boolean) => SecretMove;
     readOnce: () => Promise<FreshNoEchoReadback>;
+    /** False where the resource is sent anyway: then only what costs no read is told. */
+    mayHold: boolean;
   }
 ): Promise<{ byText: string[]; byRead: string[] }> {
   const byText: string[] = [];
   const byRead: string[] = [];
-  const mayRead = unsentProducers(engine, (move) => move === 'unknown').length > 0;
+  if (!proofs.mayHold && leftByFailedRun(engine, logicalId)) return { byText, byRead };
+  const mayRead =
+    proofs.mayHold && unsentProducers(engine, (move) => move === 'unknown').length > 0;
   const unsent = new Set([
     ...engine.secretsRun.unchangedChildRuns,
     ...unsentProducers(engine, () => true),
@@ -124,7 +128,7 @@ export async function heldReaderKeys(
     if (leaves.length === 0) continue;
     if (
       secretResendOf(record, key) === undefined &&
-      secretMoveReadBy(engine, desired[key], conditions, secretRotationOf) === 'same' &&
+      secretMoveReadBy(engine, proofs.source(key), undefined, secretRotationOf) === 'same' &&
       proofs.versionMoveOf(key, true) === 'same' &&
       (await resolved.sameTextOverProducers(key))
     ) {
@@ -132,8 +136,8 @@ export async function heldReaderKeys(
       continue;
     }
     if (!mayRead || proofs.settled(key)) continue;
-    const source = takenFnIfArms(desired[key], conditions ?? {});
-    if (!readsOnlyUnchangedChildren(source, unsent, engine.replacementRun.plan)) continue;
+    if (!readsOnlyUnchangedChildren(proofs.source(key), unsent, engine.replacementRun.plan))
+      continue;
     const read = await proofs.readOnce();
     if ('failure' in read || !Object.hasOwn(read.live, key)) continue;
     if (liveHoldsFreshLeaves(read.live, resolved, key, leaves)) byRead.push(key);

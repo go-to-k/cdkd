@@ -363,7 +363,7 @@ it.each(['one stack', 'a nested stack'])(
     expect(await run(h, flat(6, 'b'), { noRollback: true })).not.toBe('');
     h.appliedThenFailed.clear();
     expect(valueOf(h, 'R')).not.toBe(before);
-    await expect(h.rollback({ revertFailed: true })).rejects.toThrow(/1 (failed )?operation/);
+    await h.rollback({ revertFailed: true });
     expect(await run(h, flat(1, 'a'))).toBe('');
     expect(h.sent.filter((s) => s.endsWith(' R'))).toEqual(['update R']);
     expect(valueOf(h, 'R')).toBe(before);

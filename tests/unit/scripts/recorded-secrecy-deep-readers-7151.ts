@@ -436,7 +436,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "the live readback (`readCurrentState`), not a record: a hit refuses the replay",
   },
-  "src/deployment/rollback-executor/replay-noecho.ts#substituteMarkedNoEchoLeaves#holdsMaskLeaf(valueAtCoordinate(desired, coordinate))": {
+  "src/deployment/rollback-executor/replay-noecho.ts#masked#holdsMaskLeaf(valueAtCoordinate(desired, coordinate))": {
     count: 1,
     why: "BOTH: the coordinates are the baseline's `noEchoLeaves`; a marked plaintext leaf is the real value to send, and a wider match would overwrite it with a live read",
   },
@@ -733,9 +733,9 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: an attribute that is already stored text is left to the recorded path; it records no secret from it",
   },
-  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#noteFreshSecretEcho#valueMentionsDynamicReference(value)": {
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#holdsReferenceTextOnly#valueMentionsDynamicReference(value)": {
     count: 1,
-    why: "go-to-k/cdkd#9160: an attribute that is already stored text is left to the recorded path; it records no secret from it",
+    why: "go-to-k/cdkd#9160: text that names a reference and holds no known secret is left to the recorded path; it records no secret from it",
   },
   "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#noteUnreadReference#carriesSecretMask(recorded)": {
     count: 1,

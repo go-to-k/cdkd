@@ -1,7 +1,8 @@
 import type { DeployEngine } from '../../deploy-engine.js';
-import type { ResourceChange, ResourceState } from '../../../types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState } from '../../../types/state.js';
 import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { isOwedOnly } from '../../create-only-credential-reads.js';
+import { publicPartsUnchanged } from '../../owed-public-parts.js';
 import { recreateDirectionFor } from '../routing.js';
 import type { resolveUpdateInputs } from './resolve-inputs.js';
 import { eachAttributeRead } from '../../nested-output-reads.js';
@@ -43,8 +44,18 @@ export async function leavesCredentialReads(
     return false;
   }
   const rows = change.propertyChanges ?? [];
-  if (!rows.every((pc) => pc.inPlacePropagated === true || isOwedOnly(pc, record, desired))) {
-    return false;
+  const asRecorded = async (pc: PropertyChange): Promise<boolean> =>
+    publicPartsUnchanged(record, pc.path, {
+      recorded: record.properties?.[pc.path],
+      value: resolved.resolvedProps[pc.path],
+      template: takenFnIfArms(desired[pc.path], update.conditions ?? {}),
+      inputFingerprint: await resolved.inputFingerprintOf?.(pc.path),
+      recordedAttributesOf: (id) => update.stateResources[id]?.attributes,
+    });
+  for (const pc of rows) {
+    const owedOnly =
+      pc.inPlacePropagated === true ? await asRecorded(pc) : isOwedOnly(pc, record, desired);
+    if (!owedOnly) return false;
   }
   const isCredential = async (target: string | undefined, name: string | undefined) => {
     if (target === undefined || name === undefined) return false;

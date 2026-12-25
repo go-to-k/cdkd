@@ -2,8 +2,13 @@ import type { ResourceState } from '../../types/state.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { withSecretResends } from '../secret-resends.js';
 import type { SecretResend } from '../../types/state/resource-state.js';
-import { hiddenMovesOf } from './secret-moves.js';
-import type { CompletedOperation } from './types.js';
+import { hiddenMovesOf, type JournaledSecretMove } from './secret-moves.js';
+import { maskedPropertyFingerprintsOf } from '../masked-property-fingerprints.js';
+import type { CompletedOperation, FailedOperation } from './types.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../secret-redaction/recorded-secrecy.js';
 
 /**
  * The producers of `ops` whose rollback put their properties back. A restore writes a new record:
@@ -31,6 +36,33 @@ export function restoredProducers(
   );
 }
 
+/** Whether a failed update that stays behind may have left another secret: it sent one. */
+export function leavesSecretInDoubt(
+  op: Pick<
+    FailedOperation,
+    'refusedByAws' | 'replacementAttempt' | 'secretMoves' | 'previousState' | 'attemptedProperties'
+  >
+): boolean {
+  if (op.refusedByAws === true || op.replacementAttempt === 'old-untouched') return false;
+  if (op.secretMoves === undefined || op.attemptedProperties === undefined) return true;
+  const hidden = (value: unknown): boolean =>
+    holdsMaskLeaf(value) || valueMentionsDynamicReference(value);
+  return Object.entries(op.secretMoves).some(
+    ([key, how]) =>
+      how !== 'written' ||
+      hidden(op.previousState?.properties?.[key]) ||
+      hidden(op.attemptedProperties?.[key])
+  );
+}
+
+/** Whether AWS still holds, for one of `ops`, a value two equal masks hide. */
+export function leavesHiddenMoves(
+  ops: readonly CompletedOperation[],
+  putBack: ReadonlySet<string> = new Set()
+): boolean {
+  return ops.some((op) => hiddenMovesOf(op).length > 0 && !putBack.has(op.logicalId));
+}
+
 /**
  * Marks each reader that no longer agrees with its producer: it kept what the producer returned to
  * the deploy and the rollback put the producer back, or the other way round.
@@ -56,8 +88,13 @@ export function markUnrevertedReaders(
     const kept = reads.filter((id) => updated.has(id) && !restored.has(id)).sort();
     resources[logicalId] = withSecretResends(
       record,
-      hiddenMovesOf(op).flatMap(([key, how]): Array<[string, SecretResend]> => {
-        if (!revertedKeys(key)) return anyRestored ? [[key, { move: 'unknown' }]] : [];
+      movesOf(op, before[logicalId]).flatMap(([key, how]): Array<[string, SecretResend]> => {
+        if (!revertedKeys(key)) {
+          // The record shows the earlier text again, and AWS still holds what the new one gave.
+          const textPutBack = how === 'written' && record !== before[logicalId];
+          return anyRestored || textPutBack ? [[key, { move: 'unknown' }]] : [];
+        }
+        if (how === 'written') return [];
         return kept.length === 0
           ? []
           : [[key, { move: how === 'producer' ? 'moved' : 'unknown', producers: kept }]];
@@ -66,7 +103,19 @@ export function markUnrevertedReaders(
   }
 }
 
+/** The journal of an older cdkd names no moved property; the saved records then tell. */
+function movesOf(
+  op: CompletedOperation,
+  after: ResourceState | undefined
+): Array<[string, JournaledSecretMove]> {
+  if (op.secretMoves !== undefined) return Object.entries(op.secretMoves);
+  const earlier = maskedPropertyFingerprintsOf(op.previousState ?? {});
+  return [...maskedPropertyFingerprintsOf(after ?? {})].flatMap(([key, text]) =>
+    earlier.has(key) && earlier.get(key) !== text ? [[key, 'written']] : []
+  );
+}
+
 /** The marks for what this update sent and its rollback could not show as put back. */
 export function unrevertedMoves(op: CompletedOperation): Array<[string, SecretResend]> {
-  return hiddenMovesOf(op).map(([key]) => [key, { move: 'unknown' }]);
+  return movesOf(op, undefined).map(([key]) => [key, { move: 'unknown' }]);
 }

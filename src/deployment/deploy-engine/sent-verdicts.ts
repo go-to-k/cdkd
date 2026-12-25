@@ -84,9 +84,10 @@ export function secretMoveReadBy(
   let unhandled = false;
   eachAttributeRead(takenFnIfArms(source, conditions ?? {}), (producer, name) => {
     // A handler that ran may return anything.
-    const type = engine.replacementRun.plan?.get(producer)?.resourceType;
+    const planned = engine.replacementRun.plan?.get(producer);
+    const ran = planned !== undefined && planned.changeType !== 'NO_CHANGE';
     const move =
-      type !== undefined && isCustomResourceType(type) ? 'moved' : moveOf(engine, producer, name);
+      ran && isCustomResourceType(planned.resourceType) ? 'moved' : moveOf(engine, producer, name);
     if (move === undefined) unhandled = true;
     else moves.push(move);
   });

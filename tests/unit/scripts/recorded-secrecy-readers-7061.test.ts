@@ -934,13 +934,9 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'go-to-k/cdkd#9160: an attribute named only at deploy; a hit REFUSES the reader (fails closed)',
   },
-  'src/deployment/rollback-executor/plan/classify.ts#maskHidesMove#holdsMaskLeaf(current.properties[key])': {
-    count: 2,
-    why: 'go-to-k/cdkd#9160: needs a moved key as well; a hit sends the operation to the replay, which refuses or restores it, instead of skipping it as already reverted',
-  },
-  'src/deployment/rollback-executor/replay-noecho.ts#movedKeyTest#holdsMaskLeaf(live.properties[key])': {
+  'src/deployment/rollback-executor/plan/classify.ts#movesHiddenByMasks#holdsMaskLeaf(current.properties[key])': {
     count: 1,
-    why: 'go-to-k/cdkd#9160: asked only for a leaf the baseline holds masked, in a journal without `secretMoves`; a live side that is no mask is a value the deploy put there, so it only REFUSES (fails closed)',
+    why: 'go-to-k/cdkd#9160: needs a moved key as well; a hit replays the operation where this process holds the earlier value, or names the property in a warning; it never unmasks',
   },
   'src/deployment/deploy-engine/rollback/adopt-orphans.ts#redactOperationsForJournal#holdsMaskLeaf(before)': {
     count: 1,
@@ -1215,9 +1211,25 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'a hit names the resource a refusal tells the user to change; it never unmasks',
   },
-  'src/deployment/deploy-engine/noecho-macs.ts#dropFailedUpdateMacs#holdsMaskLeaf(record.properties?.[key])': {
+  'src/deployment/deploy-engine/noecho-macs.ts#dropFailedUpdateMacs#holdsMaskLeaf(recorded)': {
+    count: 2,
+    why: 'a hit marks a key whose failed update may have reached AWS for sending; it never unmasks',
+  },
+  'src/deployment/deploy-engine/noecho-macs.ts#dropFailedUpdateMacs#valueMentionsDynamicReference(recorded)': {
     count: 1,
     why: 'a hit marks a key whose failed update may have reached AWS for sending; it never unmasks',
+  },
+  'src/deployment/rollback-executor/restored-producers.ts#hidden#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'a hit keeps the mark of a nested stack whose failed update may have left another secret; it never unmasks',
+  },
+  'src/deployment/rollback-executor/restored-producers.ts#hidden#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a hit keeps the mark of a nested stack whose failed update may have left another secret; it never unmasks',
+  },
+  'src/deployment/owed-public-parts.ts#publicPartsUnchanged#holdsMaskLeaf(held)': {
+    count: 1,
+    why: 'a miss means a public attribute, whose move a masked text cannot show: the property is then sent or refused, never left; it never unmasks',
   },
   'src/deployment/deploy-engine/output-generations.ts#noteChildOutputs#holdsMaskLeaf(recorded)': {
     count: 1,

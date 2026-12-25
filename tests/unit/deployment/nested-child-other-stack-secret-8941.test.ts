@@ -141,7 +141,7 @@ async function run(
     logicalId: 'Child',
     childStackName: STACK,
     region: REGION,
-    run: { runId: 'r', settled: new Map(), journaled: true, warnings: 0 },
+    run: { runId: 'r', settled: new Map(), restored: new Set(), undone: new Set(), journaled: true, warnings: 0 },
     logger: getLogger(),
   });
 }

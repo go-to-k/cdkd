@@ -8,6 +8,7 @@ import {
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
 import { secretResendOf } from './secret-resends.js';
+import { isOwedRow } from './owed-public-parts.js';
 import { displayIdent } from '../utils/display-safe.js';
 import {
   maskedPropertyFingerprint,
@@ -156,13 +157,14 @@ function withoutOwedRows(
   return left.length === rows.length ? change : { ...change, propertyChanges: left };
 }
 
-/** Whether only a mark says that `pc` may have to be sent: its text is the recorded one. */
+/** Whether only a mark says that `pc` may have to be sent: all else in it is the recorded value. */
 export function isOwedOnly(
   pc: PropertyChange,
   record: ResourceState,
   properties: Readonly<Record<string, unknown>> | undefined
 ): boolean {
   return (
+    isOwedRow(pc) &&
     !pc.requiresReplacement &&
     holdsMaskLeaf(pc.oldValue) &&
     secretResendOf(record, pc.path) !== undefined &&

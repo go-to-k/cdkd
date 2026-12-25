@@ -112,7 +112,10 @@ export function secretSplitHarness(): Harness {
   const refuse = (id: string): void => {
     if (killed) throw new Error('the run was killed');
     if (h.refused.has(id)) {
-      throw Object.assign(new Error('refused by AWS'), { name: 'ValidationException' });
+      throw Object.assign(new Error('refused by AWS'), {
+        name: 'ValidationException',
+        $metadata: { httpStatusCode: 400 },
+      });
     }
   };
   const applied = (id: string): void => {

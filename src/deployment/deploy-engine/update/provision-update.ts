@@ -1,3 +1,4 @@
+import { takenFnIfArms } from '../../recreate-target-readers.js';
 import { unfinishedChildSkippedWarning } from '../../unfinished-nested-children.js';
 import type { DeployEngine, ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
@@ -553,21 +554,19 @@ export async function provisionUpdate(
     }
   }
 
-  const heldByText = new Set<string>();
-  if (
+  const mayHold =
     mayTakeNoChangeSkip &&
-    !suppliesSentReader(logicalId, engine.replacementRun.plan, template, conditions)
-  ) {
-    const held = await heldReaderKeys(engine, currentResource, resolved, desiredProps, conditions, {
-      leavesAt: otherFreshAt,
-      settled: (key) => noEchoHeldPaths.has(key) || pendingParameterLeaves.has(key),
-      versionMoveOf,
-      readOnce,
-    });
-    for (const key of [...held.byText, ...held.byRead]) noEchoHeldPaths.add(key);
-    for (const key of held.byText) heldByText.add(key);
-    for (const key of held.byRead) readHeldPaths.add(key);
-  }
+    !suppliesSentReader(logicalId, engine.replacementRun.plan, template, conditions);
+  const held = await heldReaderKeys(engine, logicalId, currentResource, resolved, {
+    source: (key) => takenFnIfArms(desiredProps[key], conditions ?? {}),
+    leavesAt: otherFreshAt,
+    settled: (key) => noEchoHeldPaths.has(key) || pendingParameterLeaves.has(key),
+    versionMoveOf,
+    readOnce,
+    mayHold,
+  });
+  if (mayHold) for (const key of [...held.byText, ...held.byRead]) noEchoHeldPaths.add(key);
+  for (const key of held.byRead) readHeldPaths.add(key);
 
   const parameterSettledPaths = new Set<string>();
   const parameterHeldKeys = new Set<string>();
@@ -729,7 +728,7 @@ export async function provisionUpdate(
     ...macInputs,
     candidates: new Set(pendingParameterLeaves.keys()),
   });
-  const provenSame = new Set([...macConfirmedPaths, ...fedByParameters.confirmed, ...heldByText]);
+  const provenSame = new Set([...macConfirmedPaths, ...fedByParameters.confirmed, ...held.byText]);
   for (const key of fedByParameters.readsOther) {
     if (await resolved.inputsUnmoved(key)) provenSame.add(key);
   }

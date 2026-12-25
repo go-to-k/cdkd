@@ -578,7 +578,11 @@ describe('dropFailedUpdateMacs: a failed update loses only the handed keys\' MAC
   ] as const)('marks what AWS may hold, and nothing for a value proven %s', (move, macs, marks) => {
     const engine = {
       noEchoRun: { noEchoMacSent: new Map([['R', new Set(['Value'])]]) },
-      secretsRun: { sentVerdicts: new Map([['R', { keys: new Map([['Value', move]]), rest: move, sent: true }]]) },
+      secretsRun: {
+        sentVerdicts: new Map([['R', { keys: new Map([['Value', move]]), rest: move, sent: true }]]),
+        refusedByAws: new Set(),
+      },
+      replacementRun: {},
     } as never;
     const resources = {
       R: { physicalId: 'p', resourceType: 'T', properties: { Value: '***' }, noEchoValueMacs: { Value: { P: 'a' } } },

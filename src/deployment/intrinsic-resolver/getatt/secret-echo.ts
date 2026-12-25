@@ -74,6 +74,18 @@ function derivedTextIn(value: unknown, stored: unknown): string[] | undefined {
   return found;
 }
 
+/** Whether `value` names a reference, sent as its text, and holds the plaintext of none. */
+function holdsReferenceTextOnly(value: unknown, secrets: RecordedSecretValues): boolean {
+  if (!valueMentionsDynamicReference(value)) return false;
+  const leaves = scalarLeaves(value);
+  return ![...secrets].some(
+    ([plaintext, form]) =>
+      form.startsWith('{{resolve:') &&
+      plaintext.length >= MIN_NEEDLE_LENGTH &&
+      leaves.some((leaf) => leaf.includes(plaintext))
+  );
+}
+
 function carryConsumedPairs(
   source: unknown,
   from: RecordedSecretValues,
@@ -195,7 +207,7 @@ export function noteFreshSecretEcho(
   if (!carriesInheritedRedaction(producer) && derivedSecretTextOf(producer).size === 0) {
     return false;
   }
-  if (value === undefined || carriesSecretMask(value) || valueMentionsDynamicReference(value)) {
+  if (value === undefined || carriesSecretMask(value) || holdsReferenceTextOnly(value, producer)) {
     return false;
   }
   const record = Object.hasOwn(context.resources, logicalId)

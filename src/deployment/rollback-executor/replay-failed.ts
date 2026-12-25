@@ -76,7 +76,8 @@ import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-remo
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
-import { maskRestoredNoEchoRecord, sentNowNote, substituteMarkedNoEchoLeaves } from './replay-noecho.js'; // prettier-ignore
+import { marksAfterFailure, maskRestoredNoEchoRecord,
+  runAgainWhereOwing, sentNowNote, substituteMarkedNoEchoLeaves } from './replay-noecho.js'; // prettier-ignore
 import { safeMsg } from '../../utils/display-safe.js';
 import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
@@ -662,7 +663,6 @@ export async function replayFailedOperationsUnbound(
               sending,
               sentNow
             ),
-            op: undoneOp,
             baseline: sending,
             live: current,
             logicalId: op.logicalId,
@@ -858,10 +858,10 @@ export async function replayFailedOperationsUnbound(
             ),
             prev,
             noEcho.substituted,
-            op.secretMoves
+            marksAfterFailure(op, current)
           );
           stateResources[op.logicalId] = await withUnprovenUnsettled(
-            stateResources[op.logicalId]!,
+            runAgainWhereOwing(stateResources[op.logicalId]!, op.logicalId),
             {
               provider,
               logicalId: op.logicalId,

@@ -48,6 +48,7 @@ import {
   revertReferences,
 } from './plan.js';
 import { isReplacementOp, withRecreatedId } from './plan/classify.js';
+import { holdsReplayValues } from './types.js';
 import { safe, shownLogicalId } from './messages.js';
 import {
   forwardRevisionValues,
@@ -349,7 +350,13 @@ export async function replayRollbackUnbound(
           };
     const action =
       op.changeType === 'UPDATE'
-        ? classifyRollbackOp(replayed, stateResources, orphanLogicalIds, movedView)
+        ? classifyRollbackOp(
+            replayed,
+            stateResources,
+            orphanLogicalIds,
+            movedView,
+            holdsReplayValues(ctx, op.logicalId)
+          )
         : '';
     const reverses = REVERSAL_ACTIONS.has(action);
     noteEarlierReplayCopy(op, action, forwardRecord, stateResources, orphanLogicalIds, ctx);

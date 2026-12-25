@@ -1,3 +1,4 @@
+import { unsettledPropertiesOf, withUnsettledProperties } from '../state/unsettled-properties.js';
 import type { SecretResend } from '../types/state/resource-state.js';
 import type { ResourceState } from '../types/state.js';
 
@@ -19,9 +20,12 @@ export function secretResendOf(record: unknown, key: string): SecretResend | und
   };
 }
 
+/** The marks this process wrote where the record had none. */
+const ownMarks = new WeakSet<object>();
+
 /**
  * `record` with `marks`, so that the next deploy sends those keys or names them. One an earlier run
- * left is not undone with what this run did.
+ * left is not undone with what this run did; two of this run are undone with the producers of both.
  */
 export function withSecretResends(
   record: ResourceState,
@@ -30,14 +34,34 @@ export function withSecretResends(
   const next: Record<string, SecretResend> = {};
   for (const [key, mark] of marks) {
     const earlier = secretResendOf(record, key);
-    next[key] =
-      earlier === undefined
-        ? mark
-        : { move: earlier.move === 'moved' || mark.move === 'moved' ? 'moved' : 'unknown' };
+    const own = earlier === undefined || ownMarks.has(record.secretResends?.[key] ?? {});
+    const producers = own && mark.producers && (earlier ? earlier.producers : []);
+    next[key] = {
+      move: earlier?.move === 'moved' || mark.move === 'moved' ? 'moved' : 'unknown',
+      ...(producers && { producers: [...new Set([...producers, ...mark.producers!])].sort() }),
+    };
+    if (own) ownMarks.add(next[key]);
   }
   return Object.keys(next).length === 0
     ? record
     : { ...record, secretResends: { ...record.secretResends, ...next } };
+}
+
+/** Whether one of `resources`, or one of a nested stack among them, is still owed a secret. */
+export function owesSecret(resources: Readonly<Record<string, ResourceState>>): boolean {
+  return Object.values(resources).some(
+    (record) =>
+      record?.secretResends !== undefined ||
+      (record?.resourceType === 'AWS::CloudFormation::Stack' &&
+        unsettledPropertiesOf(record).has('TemplateURL'))
+  );
+}
+
+/** The row of a nested stack that owes a secret: the next deploy runs it, for this or its own mark. */
+export function runAgainForOwed(record: ResourceState): ResourceState {
+  return record.secretResends === undefined
+    ? withUnsettledProperties(record, ['TemplateURL'])
+    : record;
 }
 
 /** `record` without the marks `drop` names. */

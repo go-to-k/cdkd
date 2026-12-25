@@ -255,7 +255,6 @@ describe('a NoEcho rollback replay never substitutes the placeholder (go-to-k/cd
         const readCurrentState = vi.fn(async () => bagWith(row.path, row.placeholder));
         await expect(
           substituteMarkedNoEchoLeaves({
-            op: {},
             desired: bagWith(row.path, '***'),
             baseline: record,
             live: record,

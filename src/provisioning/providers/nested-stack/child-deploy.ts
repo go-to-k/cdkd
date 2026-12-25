@@ -1,7 +1,6 @@
 import {
-  outputsInDoubt,
-  outputsOfParameters,
-  withOutputTexts,
+  outputsOfChild,
+  leftByRollback,
 } from '../../../deployment/deploy-engine/output-generations.js';
 import type { NestedStackProvider } from '../nested-stack-provider.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -102,17 +101,11 @@ export async function runChildDeploy(
   const outcome = await withChildJournalProbe(childStackName, () =>
     withNestedStackContext(childCtx, () => childEngine.deploy(childStackName, childTemplate))
   );
-  if ('error' in outcome) throw markStackBoundary(outcome.error, outcome.leftNothing);
+  if ('error' in outcome) {
+    throw markStackBoundary(outcome.error, outcome.leftNothing, leftByRollback(childEngine));
+  }
   const childResult = outcome.result;
-  noteChildRun(
-    parentCtx,
-    childResult,
-    childEngine.secretsRun && {
-      outputGenerations: withOutputTexts(childEngine.secretsRun.outputGenerations, childTemplate),
-      outputsInDoubt: outputsInDoubt(childEngine, childTemplate),
-      outputsOfParameters: outputsOfParameters(childEngine, childTemplate),
-    }
-  );
+  noteChildRun(parentCtx, childResult, outputsOfChild(childEngine, childTemplate));
   return childResult.deleteSkipped + (childResult.queuedRemovals ?? 0);
 }
 

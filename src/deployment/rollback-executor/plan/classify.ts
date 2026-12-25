@@ -1,6 +1,4 @@
-import { hiddenMovesOf, movedKeysOf } from '../secret-moves.js';
 import { holdsMaskLeaf, mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
-import { maskedPropertyFingerprintsOf } from '../../masked-property-fingerprints.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import type { ResourceState } from '../../../types/state.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
@@ -278,30 +276,18 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
-/** Two masks compare equal whatever they stand for: the fingerprints tell a property that moved. */
-function maskHidesMove(
-  op: CompletedOperation,
-  previous: ResourceState,
-  current: ResourceState
-): boolean {
-  const before = maskedPropertyFingerprintsOf(previous);
-  const after = maskedPropertyFingerprintsOf(current);
-  // The two records are the same whether or not such a property went back, so the replay decides.
-  if (hiddenMovesOf(op).some(([key]) => holdsMaskLeaf(current.properties[key]))) return true;
-  const moved = movedKeysOf(op) ?? [...before.keys()].filter((key) => after.has(key));
-  return moved.some(
-    (key) =>
-      holdsMaskLeaf(current.properties[key]) &&
-      // Without fingerprints nothing shows the property went back, so the replay decides.
-      (!before.has(key) || before.get(key) !== after.get(key))
-  );
+/** The properties whose move two equal records do not show: a mask looks the same for every value. */
+export function movesHiddenByMasks(op: CompletedOperation, current: ResourceState): string[] {
+  return Object.keys(op.secretMoves ?? {}).filter((key) => holdsMaskLeaf(current.properties[key]));
 }
 
 export function classifyRollbackOp(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string>,
-  moves: ReplayMoves = NO_MOVES
+  moves: ReplayMoves = NO_MOVES,
+  /** Whether this process still has values the records mask: only then can such a move go back. */
+  holdsValues = false
 ): RollbackActionKind {
   const replacement = isReplacementOp(op);
 
@@ -375,7 +361,7 @@ export function classifyRollbackOp(
     op.previousState &&
     deepEqual(current.properties, op.previousState.properties) &&
     unsettledPropertiesOf(current).size === 0 &&
-    !maskHidesMove(op, op.previousState, current)
+    !(holdsValues && movesHiddenByMasks(op, current).length > 0)
   ) {
     if (templatePoliciesDiffer(current, op.previousState)) return 'restore-policies';
     return 'skip-already-done';

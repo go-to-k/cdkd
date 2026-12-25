@@ -25,6 +25,7 @@ import {
   raiseSyntheticRow,
   siblingsOf,
 } from './shared.js';
+import { dropOwedRow } from '../../deployment/owed-public-parts.js';
 
 /** Rows only a `NoEcho` parameter's re-check drives: they appear on every deploy. */
 const recheckRows = new WeakSet<PropertyChange>();
@@ -201,6 +202,13 @@ export function promoteInPlaceAttributeDependents(
         }
       }
       if (ownChange) {
+        const publicMove = [...getAttRefs].some(([id, attrs]) =>
+          [...attrs].some(
+            (attr) =>
+              id !== dependentId && !holdsSecret(id, attr) && listedMove(id, new Set([attr]))
+          )
+        );
+        if (own !== undefined && publicMove) dropOwedRow(own);
         if (matched) markNewValueKnownAfterDeploy(change, propKey, this.replacementRules);
         continue;
       }

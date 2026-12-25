@@ -217,7 +217,7 @@ export function suppliesSentReader(
 
 /** Says which readers this deploy left behind: the plan ran before their producer was sent. */
 export function warnOfOwedReaders(
-  engine: Pick<DeployEngine, 'secretsRun' | 'logger'>,
+  engine: Pick<DeployEngine, 'secretsRun' | 'logger' | 'options'>,
   context: Parameters<typeof suppliersOf>[1]
 ): void {
   const left = new Map<string, { keys: Set<string>; producers: Set<string> }>();
@@ -246,7 +246,9 @@ export function warnOfOwedReaders(
     ].join(', ');
     engine.logger.warn(
       safeMsg`${displayIdent(reader)}: ${shown(keys)} was not sent: it reads ${shown(producers)}, which this deploy updated, and the secret there may have changed. ` +
-        `The next deploy sends it, or refuses where it cannot read the value again. To be sure, ` +
+        (engine.options.parentStackInfo !== undefined
+          ? 'A later deploy runs this nested stack only if something in it or its parameters changes. To send the value, '
+          : 'The next deploy sends it, or refuses where it cannot read the value again. To be sure, ') +
         safeMsg`change a property of ${change} in that deploy (for a custom resource, a nonce; for an ` +
         `access key, its Serial).`
     );

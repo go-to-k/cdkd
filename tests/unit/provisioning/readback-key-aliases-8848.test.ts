@@ -310,7 +310,6 @@ describe('a template that switches the spelling', () => {
   ])('is rolled back with the NoEcho value AWS holds, %s from %s', async (restored, current) => {
     const baseline = record({ [restored]: block('***') }, { noEchoLeaves: [[restored, 'Prefix']] });
     const { desired } = await substituteMarkedNoEchoLeaves({
-      op: {},
       desired: structuredClone(baseline.properties!),
       baseline,
       live: record({ [current]: block('***') }, { noEchoLeaves: [[current, 'Prefix']] }),

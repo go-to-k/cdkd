@@ -99,6 +99,14 @@ export class SecretsRunState {
   provenHeldKeys = new Map<string, ReadonlySet<string>>();
   /** Per resource, the masked keys whose mark every save of this run writes: not put back, or not sent. */
   unrevertedReaders = new Map<string, ReadonlyMap<string, SecretResend>>();
+  /** Resources whose update AWS refused: they hold the secrets from before. */
+  refusedByAws = new Set<string>();
+  /** An update failed that AWS may have applied. */
+  updateInDoubt = false;
+  /** The automatic rollback put every update back, and AWS applied none of the failed ones. */
+  updatesUndone = false;
+  /** After it, a resource is still owed a secret. */
+  owing = false;
   /** Nested stacks whose run changed nothing. */
   unchangedChildRuns = new Set<string>();
   /**

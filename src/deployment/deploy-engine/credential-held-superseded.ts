@@ -24,6 +24,9 @@ const ownerUserIdOf = (entry: SupersededResourceRecord): string | undefined => {
 const isHeld = (entry: SupersededResourceRecord): boolean =>
   entry.heldForCredentialReaders !== undefined;
 
+export const asHeld = (rows: Iterable<SupersededResourceRecord>): SupersededResourceRecord[] =>
+  [...rows].map((row) => ({ heldForCredentialReaders: { holders: [] }, ...row }));
+
 /** Per deploy: the held rows IAM reported gone at its start, by logical and physical id. */
 const goneAtStart = new WeakMap<object, Promise<Set<string>>>();
 const ownerRecorded = new WeakSet<object>();
@@ -141,11 +144,13 @@ export async function credentialHeldCopies(
   carried: readonly SupersededResourceRecord[],
   host?: Pick<StackState, 'supersededResources'>,
   dropped?: Set<SupersededResourceRecord>,
-  logger?: Pick<Logger, 'info'>
+  logger?: Pick<Logger, 'info'>,
+  /** Kept too, for a reader this stack still has. */
+  owed: ReadonlySet<SupersededResourceRecord> = new Set()
 ): Promise<Set<SupersededResourceRecord>> {
   const held = carried.filter(isHeld);
-  const unsent = new Set(held);
-  if (held.length === 0) return unsent;
+  const unsent = new Set([...held, ...owed]);
+  if (unsent.size === 0) return unsent;
   const gone = await goneAtStart.get(engine);
   for (const entry of held) {
     if (gone?.has(rowKey(entry)) !== true) continue;
@@ -158,7 +163,8 @@ export async function credentialHeldCopies(
   for (const entry of carried) {
     if (entry.state?.resourceType !== 'AWS::IAM::User') continue;
     // Also a key dropped this run: its user goes at the next deploy, which `cdkd diff` previews.
-    if (heldKeysOfUser(held, entry.state.physicalId).length > 0) unsent.add(entry);
+    if (heldKeysOfUser([...held, ...asHeld(owed)], entry.state.physicalId).length > 0)
+      unsent.add(entry);
   }
   return unsent;
 }
