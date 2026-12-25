@@ -130,9 +130,11 @@ describe('warnConsumersOfRenamedMigration (#9199)', () => {
     async (_name, { name }) => {
       const stateBackend = backend({ Cons: consumer('imports', name, REGION) });
       const ctx = { stateBackend: stateBackend as never, baseRegion: REGION };
-      expect(await scanActiveConsumers(name, REGION, ctx)).toHaveLength(1);
+      const onUnreadable = vi.fn();
+      expect(await scanActiveConsumers(name, REGION, ctx, onUnreadable)).toHaveLength(1);
       const renamed = name === CFN ? NEW : name.replace(CFN, NEW);
-      expect(await scanActiveConsumers(renamed, REGION, ctx)).toEqual([]);
+      expect(await scanActiveConsumers(renamed, REGION, ctx, onUnreadable)).toEqual([]);
+      expect(onUnreadable).not.toHaveBeenCalled();
     }
   );
 
