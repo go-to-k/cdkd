@@ -393,6 +393,7 @@ up.
 | --- | --- |
 | `0` | The stack was handed over and cdkd state was deleted. A declined prompt and `--dry-run` also exit `0`. |
 | `1` | Any failure: a blocked resource, a rejected changeset, an AWS authentication error, a held lock, or a prompt on a non-interactive stdin. |
+| `130` | The export was interrupted (Ctrl-C or SIGTERM). |
 
 ## Related
 
