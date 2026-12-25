@@ -174,6 +174,14 @@ export const EXEMPTIONS: readonly Exemption[] = [
       'and adds none',
   },
   {
+    file: 'src/provisioning/cloud-control/versioned-read-members.ts',
+    fn: 'withCurrentVersionSnapshot',
+    count: 1,
+    reason:
+      'a state or journal load (go-to-k/cdkd#9269) takes one member from another stored member, or keeps the ' +
+      'reference or mask the record holds there; a masked position moves with its value',
+  },
+  {
     file: 'src/provisioning/readback-key-aliases.ts',
     fn: 'withSnapshotUnderDeclaredKeys',
     count: 1,
@@ -402,6 +410,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 1,
     kind: 'stored-rewrite',
     reason: 'an API Gateway Method baseline stored in the SDK shape takes CloudFormation\'s names and response lists (#8690)',
+  },
+  {
+    file: 'src/provisioning/cloud-control/versioned-read-members.ts',
+    fn: 'withCurrentVersionSnapshot',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a stored MSK snapshot takes the description its own latest revision held, or keeps the reference or mask the record holds (#9269)',
   },
   {
     file: 'src/provisioning/readback-key-aliases.ts',

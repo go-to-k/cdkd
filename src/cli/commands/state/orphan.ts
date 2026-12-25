@@ -44,7 +44,14 @@ import {
   registerAllProviders,
 } from '../../../provisioning/register-providers.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
-import { orphanPrintingBag, printRewriteSummary, printUnresolvable } from '../orphan.js';
+import {
+  orphanPrintingBag,
+  printKeptOldKeys,
+  printReleasedOldCopies,
+  printRewriteSummary,
+  printUnresolvable,
+} from '../orphan.js';
+import { orphanableIds } from '../../../deployment/superseded-resources.js';
 import { rewriteResourceReferences } from '../../../analyzer/orphan-rewriter.js';
 import { releaseRegistryMarkerQuietly } from '../registry-release.js';
 import {
@@ -414,14 +421,13 @@ async function stateOrphanResources(
       refuseMalformedResourceAttributesForOrphan(state, logicalIds, stackName, region, recovery);
       refuseMalformedOrphansForOrphan(state, stackName, region, recovery);
 
-      const missing = logicalIds.filter((id) => !Object.hasOwn(state.resources, id));
+      const orphanable = orphanableIds(state);
+      const missing = logicalIds.filter((id) => !orphanable.has(id));
       if (missing.length > 0) {
         throw new Error(
           `Resource(s) not in state for ${describedStackRef(ref)}: ` +
             `${missing.map((id) => displayIdent(id)).join(', ')}.\n` +
-            `Available logical IDs: ${Object.keys(state.resources)
-              .map((id) => displayIdent(id))
-              .join(', ')}`
+            `Available logical IDs: ${[...orphanable].map((id) => displayIdent(id)).join(', ')}`
         );
       }
 
@@ -507,6 +513,8 @@ async function stateOrphanResources(
               `the original intrinsic was left in place where the cache also lacked the value.`
           );
         }
+        printReleasedOldCopies(result.releasedOldCopies);
+        printKeptOldKeys(result.state, logicalIds);
         return result;
       });
 

@@ -15,6 +15,7 @@ export function rethrowIfThrottled(error: unknown): void {
   if (isThrottlingError(error)) throw error;
 }
 
+/** Never unref the timer: the caller awaits it, and Node ends a command whose loop drains. */
 export function backoffSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve) => {
     if (signal?.aborted === true) {
@@ -22,7 +23,6 @@ export function backoffSleep(ms: number, signal: AbortSignal | undefined): Promi
       return;
     }
     const timer = setTimeout(done, ms);
-    timer.unref?.();
     signal?.addEventListener('abort', done, { once: true });
     function done(): void {
       clearTimeout(timer);

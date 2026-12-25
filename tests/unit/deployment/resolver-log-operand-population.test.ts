@@ -67,6 +67,10 @@ const NOT_AN_OPERAND: Readonly<Record<string, string>> = {
   'describeAvailableOutputs(resolver, Object.keys(cfnOutputs), context)': "the producer's OUTPUT NAMES",
   'describeAvailableOutputs(resolver, Object.keys(outputs), context)': "the producer's OUTPUT NAMES",
   'stack-output.ts: readRoleArn': 'the lookup role ARN cdkd derives from the account id',
+  // go-to-k/cdkd#9170: the nested-stack walk's warning.
+  "cfn-fallback.ts: proseQuoted(cdkdRemedy('cdkd import', '--migrate-from-cloudformation'), '`')": REMEDY,
+  'cfn-fallback.ts: subject': "the caller's logOperand-bound display of the export or stack it read",
+  'cfn-fallback.ts: describeAwsFailure(error).summary': "the walk's failure: an AWS error's class with AWS's message withheld, or a cdkd or SDK client-side message built from no operand",
   'stack-state.ts: UNSHOWABLE_VALUE': 'the description constant',
   'describeOperandShape(resolver, resolvedIndex, context)': 'routes its value through logOperand itself',
   'describeOperandShape(resolver, selectArgs, context)': 'routes its value through logOperand itself',

@@ -43,6 +43,13 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'NOT a persisted read (go-to-k/cdkd#9150): a local alias in `settleUnreadKeysAtCapture`, and ' +
       'the in-memory copy `withFailedTagCaptureUnread` hands the comparator, without its `Tags`.',
   },
+  'src/provisioning/cloud-control/versioned-read-members.ts': {
+    sites: 2,
+    why:
+      'NOT an AWS read (go-to-k/cdkd#9269): a loaded record\'s own snapshot with one member taken ' +
+      'from the version object it stores, or left at the reference or mask the record holds, and ' +
+      'on a save the same snapshot without that object. No leaf arrives from outside the record.',
+  },
   'src/cli/commands/state/refresh-observed-stack.ts': {
     sites: 2,
     why:
@@ -333,7 +340,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(48);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(49);
     expect(Object.keys(EXPECTED)).toHaveLength(32);
   });
 

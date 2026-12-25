@@ -193,8 +193,11 @@ The record matters once the producer moves to cdkd. After
 `cdkd import <producer> --migrate-from-cloudformation`, which keeps the stack's
 name, `cdkd destroy <producer>` and `cdkd state destroy <producer>` refuse
 while the consumer still reads the export through `Fn::ImportValue`, as for a
-producer cdkd deployed. A producer an older cdkd imported, whose record lists
-no exports, is protected after its first `cdkd deploy` or a new import.
+producer cdkd deployed. An export declared in a nested stack of the producer
+is recorded under the name its migrated record takes, `<producer>~<logicalId>`,
+so it is protected the same way. A producer an older cdkd imported, whose
+record lists no exports, is protected after its first `cdkd deploy` or a new
+import.
 
 ## Edge cases
 
@@ -204,7 +207,10 @@ The credentials that deploy the consumer need `cloudformation:ListExports`
 and `cloudformation:DescribeStacks`. Without them, cdkd prints a warning and
 then fails with the same not-found error it gives for a value that does not
 exist. Without `cloudformation:DescribeStacks`, cdkd also cannot tell that a
-dependency in the same app is managed by CloudFormation, and deploys it.
+dependency in the same app is managed by CloudFormation, and deploys it. A
+value read from a nested stack also needs `cloudformation:DescribeStackResources`
+on its parent, to learn the record name. Without it, cdkd warns and records the
+nested stack's own CloudFormation name, which no migrated record carries.
 
 ### The producer is in another account
 

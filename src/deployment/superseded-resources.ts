@@ -321,6 +321,33 @@ export function dropHeldSuperseded(
   }
 }
 
+/**
+ * Drops the entries of logical ids the user takes out of the stack, or the next deploy deletes those
+ * copies. A key kept for readers stays: its entry alone protects it, and no deploy deletes it.
+ */
+export function releaseSuperseded(
+  host: Pick<StackState, 'supersededResources'>,
+  logicalIds: ReadonlySet<string>
+): SupersededResourceRecord[] {
+  const released = supersededResourcesOf(host).filter(
+    (entry) => logicalIds.has(entry.logicalId) && entry.heldForCredentialReaders === undefined
+  );
+  for (const entry of released) removeSuperseded(host, entry);
+  return released;
+}
+
+/** Also an id whose own record is gone while an old copy still waits for its delete. */
+export function orphanableIds(
+  state: Pick<StackState, 'resources' | 'supersededResources'>
+): Set<string> {
+  return new Set([
+    ...Object.keys(state.resources),
+    ...supersededResourcesOf(state)
+      .filter((entry) => entry.heldForCredentialReaders === undefined)
+      .map((entry) => entry.logicalId),
+  ]);
+}
+
 export function recordsToReplay(
   state: Pick<StackState, 'resources' | 'supersededResources'>
 ): Record<string, ResourceState> {

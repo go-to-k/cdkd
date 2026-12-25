@@ -384,6 +384,31 @@ describe('DeployEngine - effectiveProperties overrides what is recorded in state
     });
   });
 
+  describe('the engine passes --pin-cc-api ids to the diff (#9300)', () => {
+    it('only for the stack the ids were given for', async () => {
+      mockStateBackend.getState.mockResolvedValue({ state: priorState(), etag: 'etag-old' });
+      mockDiffCalculator.calculateDiff.mockResolvedValue(new Map<string, ResourceChange>());
+      const pinned = (pinStack: string) =>
+        new DeployEngine(
+          mockStateBackend as never,
+          mockLockManager as never,
+          mockDagBuilder as never,
+          mockDiffCalculator as never,
+          mockProviderRegistry as never,
+          { dryRun: false, pinCcApi: { stackName: pinStack, logicalIds: new Set(['MyRoute']) } },
+          'us-east-1'
+        );
+
+      await pinned(stackName).deploy(stackName, template);
+      expect([...(mockDiffCalculator.calculateDiff.mock.calls.at(-1)![17] as Set<string>)]).toEqual([
+        'MyRoute',
+      ]);
+
+      await pinned('OtherStack').deploy(stackName, template);
+      expect(mockDiffCalculator.calculateDiff.mock.calls.at(-1)![17]).toBeUndefined();
+    });
+  });
+
   describe('the field REPLACES rather than merges', () => {
     it('a key present in the desired bag but absent from effectiveProperties is dropped', async () => {
       // A merge implementation would silently pass every assertion above (the

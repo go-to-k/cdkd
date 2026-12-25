@@ -49,6 +49,7 @@ import { injectiveKey } from '../../state/record-keys.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import type { ReadProvenanceSources } from '../read-provenance-promotion.js';
 import { DiffCalculator } from '../diff-calculator.js';
+import { wouldReturnToSdkProvider } from '../../provisioning/provider-registry.js';
 import {
   generatedNameInScope,
   withoutEmptyNestedName,
@@ -124,7 +125,9 @@ export async function calculateDiff(
   prefixRenames?: ReadonlyMap<string, PrefixRenameDirection>,
   scalarConversion?: DiffScalarConversion,
   /** Parameters a parent feeds from NoEcho values, for a caller that passes no `freshParameters`. */
-  withheldNames?: ReadonlySet<string>
+  withheldNames?: ReadonlySet<string>,
+  /** Logical ids `--pin-cc-api` keeps on Cloud Control for this deploy. */
+  pinnedToCcApi?: ReadonlySet<string>
 ): Promise<Map<string, ResourceChange>> {
   const changes = new Map<string, ResourceChange>();
 
@@ -259,9 +262,20 @@ export async function calculateDiff(
               )
             : recordedForCompare
         );
-        const desiredPropsForCompare = canonicalizeProperties
-          ? canonicalizeProperties(desiredResource.Type, desiredAfterDrops)
-          : desiredAfterDrops;
+        // Cloud Control sends and records the bag unfolded, so a record staying there compares unfolded.
+        const staysOnCloudControl =
+          !sdkRouted &&
+          !wouldReturnToSdkProvider({
+            resourceType: desiredResource.Type,
+            desiredProperties: resolvedDesiredProps,
+            previousProperties: currentResource.properties,
+            allowedUnsupportedProperties,
+            forceCcApi: pinnedToCcApi?.has(logicalId) === true,
+          });
+        const desiredPropsForCompare =
+          canonicalizeProperties && !staysOnCloudControl
+            ? canonicalizeProperties(desiredResource.Type, desiredAfterDrops)
+            : desiredAfterDrops;
         const currentPropsForCompare =
           canonicalizeProperties && sdkRouted
             ? canonicalizeProperties(desiredResource.Type, currentAfterDrops)

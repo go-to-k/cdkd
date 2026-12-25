@@ -244,10 +244,26 @@ export async function resolveImportValue(
   if (resolver.cfnFallback) {
     const cfnExport = await resolver.cfnFallbackCache.lookupCfnExport(exportName, context);
     if (cfnExport) {
-      // Recorded so the producer is protected once it moves to cdkd under the same name.
-      const exportingStack = cfnStackNameOfStackId(cfnExport.exportingStackId);
-      if (exportingStack !== undefined) {
-        recordImport(resolver, context, exportName, exportingStack, resolver.resolverRegion);
+      // Recorded under the record name the producer takes once migrated to cdkd (#9170).
+      const { exportingStackId } = cfnExport;
+      const exportingStack = cfnStackNameOfStackId(exportingStackId);
+      if (
+        exportingStackId !== undefined &&
+        exportingStack !== undefined &&
+        context.recordedImports
+      ) {
+        const recordName = await resolver.cfnFallbackCache.recordNameOfCfnStack(
+          exportingStackId,
+          resolver.resolverRegion,
+          `Fn::ImportValue ${quotedRender(loggedExportName, "'")}`
+        );
+        recordImport(
+          resolver,
+          context,
+          exportName,
+          recordName ?? exportingStack,
+          resolver.resolverRegion
+        );
       }
       // not-in-class(cfnExport.exportingStackId ? `; exporting stack:
       // ${cfnExport.exportingStackId}` : ''): AWS-assigned stack ARN. Never log the export value.

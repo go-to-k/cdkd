@@ -3394,6 +3394,11 @@
       "scenarios": []
     },
     {
+      "name": "orphan-replaced-resource",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "orphan-resource",
       "annotated": true,
       "scenarios": []
@@ -3950,6 +3955,11 @@
     },
     {
       "name": "route53resolver-rule",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "s3-acl-cc-move-diff",
       "annotated": false,
       "scenarios": []
     },
@@ -5812,6 +5822,7 @@
     "opensearch-domain-aiml",
     "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
+    "orphan-replaced-resource",
     "parameter-held-reference",
     "partial-create-handback",
     "pcs-cluster-serial-create",
@@ -5890,6 +5901,7 @@
     "rollback-stacked-renames",
     "rollback-type-change-same-id",
     "route53resolver-rule",
+    "s3-acl-cc-move-diff",
     "s3-analytics-inventory",
     "s3-bucket-policy-existing",
     "s3-event-notification",

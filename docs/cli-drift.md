@@ -185,6 +185,10 @@ what the omission means, so drift does not report that either. A live
 system's own ARN as `Resource` to a statement without one, and drift does not
 report that.
 
+Without a snapshot, an empty list AWS adds to a list element is not drift on any
+type, such as `Configurations: []` on an EMR Serverless application's
+`RuntimeConfiguration`.
+
 For the types cdkd has measured, a value AWS only writes differently is not
 drift either, with or without a snapshot:
 
@@ -438,6 +442,11 @@ or `cdkd state refresh-observed` records one. After such an update, a policy tha
 was already there is reported as added. The statement AWS adds to a log group's
 policy when a service delivers logs to it (`AWSLogDeliveryWrite…`) is not drift,
 and a revert keeps it.
+
+An on-demand read limit (`ReadOnDemandThroughputSettings`) of a global table
+replica outside the deploy Region, or of its index, is compared only when your
+template declares it. A declared limit that was removed in AWS shows as
+`MaxReadRequestUnits: -1`, which means no limit.
 
 A role, user or group whose template does not set `ManagedPolicyArns` or
 `Policies` (or, on a role or user, `PermissionsBoundary`; on a user,
