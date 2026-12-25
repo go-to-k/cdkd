@@ -16,6 +16,14 @@ export function noteUnreadKeys(
   for (const key of keys) context?.unreadKeys?.add(key);
 }
 
+/** Not asked for, because the record keeps as a secret what the read needs: no re-run clears it. */
+export function noteSecretKeys(
+  context: Pick<ReadCurrentStateContext, 'secretKeys'> | undefined,
+  keys: readonly string[]
+): void {
+  for (const key of keys) context?.secretKeys?.add(key);
+}
+
 /** One element of a list key: `<key>[<member>=<value>]`. The rest of the list is still compared. */
 export function noteUnreadElement(
   context: Pick<ReadCurrentStateContext, 'unreadKeys'> | undefined,

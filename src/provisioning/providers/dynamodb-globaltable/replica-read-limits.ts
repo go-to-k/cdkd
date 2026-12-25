@@ -3,7 +3,7 @@ import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { coerceCfnInteger } from '../../config-shape.js';
 import { indexEntriesByName } from '../../dynamodb-contributor-insights.js';
-import { noteUnreadKeys } from '../../unread-keys.js';
+import { noteSecretKeys } from '../../unread-keys.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { asRecord } from './capacity.js';
 import { strictFor } from './projection.js';
@@ -21,12 +21,19 @@ type Bag = Record<string, unknown>;
 const INDEXES = 'GlobalSecondaryIndexes';
 
 function declaredLimit(holder: unknown): Bag | undefined {
-  const units = coerceCfnInteger(asRecord(asRecord(holder)?.[LIMIT])?.['MaxReadRequestUnits']);
+  const units = coerceCfnInteger(unitsOf(holder));
   return units === undefined ? undefined : { MaxReadRequestUnits: units };
 }
 
 const hidesTableLimit = (properties: Bag | undefined, region: unknown): boolean =>
   typeof region === 'string' && recordHides(localReplicaEntry(properties ?? {}, region)?.[LIMIT]);
+
+const unitsOf = (holder: unknown): unknown =>
+  asRecord(asRecord(holder)?.[LIMIT])?.['MaxReadRequestUnits'];
+
+/** In the declared type: the redaction puts a reference back only over a string. */
+const spelledAs = (units: number, declared: unknown): unknown =>
+  typeof declared === 'string' ? String(units) : units;
 
 /**
  * The declared read limits of a replica in another Region, from that Region's own description: the
@@ -37,7 +44,8 @@ export function attachDeclaredReplicaReadLimits(
   entry: Bag,
   regional: TableDescription | undefined,
   properties: Bag | undefined,
-  context: ReadCurrentStateContext | undefined
+  context: ReadCurrentStateContext | undefined,
+  replica: { served: boolean; notRead: () => void }
 ): void {
   const region = entry['Region'];
   if (regional === undefined || typeof region !== 'string') return;
@@ -48,7 +56,7 @@ export function attachDeclaredReplicaReadLimits(
     indexes: fromRecord && recordHidesIndexMember(properties, region, LIMIT),
   };
   if (hidden.table || hidden.indexes) {
-    noteUnreadKeys(context, [
+    noteSecretKeys(context, [
       ...(hidden.table ? [`Replicas (${LIMIT}, ${region})`] : []),
       ...(hidden.indexes ? [`Replicas (index ${LIMIT}, ${region})`] : []),
     ]);
@@ -57,45 +65,77 @@ export function attachDeclaredReplicaReadLimits(
     );
   }
   const declared = (sides ?? [properties?.['Replicas']]).flatMap((side) => {
-    const replica = localReplicaEntry({ Replicas: side }, region);
-    return replica === undefined ? [] : [replica];
+    const entries = localReplicaEntry({ Replicas: side }, region);
+    return entries === undefined ? [] : [entries];
   });
-  // No limit is spelled as the value that asks for none, so that it differs from "not read".
-  const live = (units: number | undefined): Bag | undefined =>
-    units === undefined && strictFor('Replicas')
-      ? undefined
-      : { MaxReadRequestUnits: units ?? ON_DEMAND_LIMIT_RESET };
-  if (!hidden.table && declared.some((replica) => declaredLimit(replica) !== undefined)) {
-    const limit = live(regional.OnDemandThroughput?.MaxReadRequestUnits);
-    if (limit !== undefined) entry[LIMIT] = limit;
+  const strict = strictFor('Replicas');
+  let missing = false;
+  const read = (holders: unknown[], answered: number | undefined): Bag | undefined => {
+    const holder = holders.find((one) => declaredLimit(one) !== undefined);
+    if (holder === undefined) return undefined;
+    const raw = unitsOf(holder);
+    // An answer right after the write can be the replaced one, and a later one another writer's.
+    if (context?.afterOwnWrite === true) return { MaxReadRequestUnits: raw };
+    const units = answered === ON_DEMAND_LIMIT_RESET ? undefined : answered;
+    if (units !== undefined) return { MaxReadRequestUnits: spelledAs(units, raw) };
+    if (strict && declaredLimit(holders[0])?.['MaxReadRequestUnits'] !== ON_DEMAND_LIMIT_RESET) {
+      return undefined;
+    }
+    missing = true;
+    // No limit is spelled as the value that asks for none, so that it differs from "not read".
+    return { MaxReadRequestUnits: spelledAs(ON_DEMAND_LIMIT_RESET, raw) };
+  };
+  const limit = hidden.table
+    ? undefined
+    : read(declared, regional.OnDemandThroughput?.MaxReadRequestUnits);
+  const byName = declared.map((entry) => indexEntriesByName(entry[INDEXES]));
+  const indexes = hidden.indexes
+    ? []
+    : (regional.GlobalSecondaryIndexes ?? []).flatMap((index) => {
+        if (index.IndexName === undefined) return [];
+        const name = index.IndexName;
+        const indexLimit = read(
+          byName.map((entries) => entries.get(name)),
+          index.OnDemandThroughput?.MaxReadRequestUnits
+        );
+        return indexLimit === undefined ? [] : [{ IndexName: name, [LIMIT]: indexLimit }];
+      });
+  // A replica AWS is still creating may not show its limits yet.
+  if (missing && !replica.served) {
+    replica.notRead();
+    return;
   }
-  if (hidden.indexes) return;
-  const limited = new Set(
-    declared.flatMap((replica) =>
-      [...indexEntriesByName(replica[INDEXES])]
-        .filter(([, index]) => declaredLimit(index) !== undefined)
-        .map(([name]) => name)
-    )
-  );
-  const indexes = (regional.GlobalSecondaryIndexes ?? []).flatMap((index) => {
-    if (index.IndexName === undefined || !limited.has(index.IndexName)) return [];
-    const limit = live(index.OnDemandThroughput?.MaxReadRequestUnits);
-    return limit === undefined ? [] : [{ IndexName: index.IndexName, [LIMIT]: limit }];
-  });
+  if (limit !== undefined) entry[LIMIT] = limit;
   if (indexes.length > 0) entry[INDEXES] = indexes;
 }
 
-function withoutHiddenLimits(bag: Bag, properties: Bag | undefined, localRegion: string): Bag {
+/** A limit in digits as the number it means, on both sides. */
+function withNumericLimit(holder: Bag): Bag {
+  const limit = typeof unitsOf(holder) === 'string' ? declaredLimit(holder) : undefined;
+  return limit === undefined
+    ? holder
+    : { ...holder, [LIMIT]: { ...asRecord(holder[LIMIT]), ...limit } };
+}
+
+function comparable(bag: Bag, properties: Bag | undefined, localRegion: string): Bag {
   const replicas = bag['Replicas'];
   if (!Array.isArray(replicas)) return bag;
   const kept = replicas.map((replica: unknown) => {
     const entry = asRecord(replica);
     const region = entry?.['Region'];
     if (entry === undefined || region === localRegion) return replica;
-    let next = entry;
+    let next = withNumericLimit(entry);
     if (LIMIT in entry && hidesTableLimit(properties, region)) {
       const { [LIMIT]: _hidden, ...rest } = entry;
       next = rest;
+    }
+    const indexes: unknown = next[INDEXES];
+    if (Array.isArray(indexes) && indexes.some((index) => typeof unitsOf(index) === 'string')) {
+      const numeric = indexes.map((index: unknown) => {
+        const one = asRecord(index);
+        return one === undefined ? index : withNumericLimit(one);
+      });
+      next = { ...next, [INDEXES]: numeric };
     }
     const [stripped] = withoutHiddenIndexMember({ Replicas: [next] }, properties, LIMIT)[
       'Replicas'
@@ -115,8 +155,8 @@ export function alignReplicaReadLimits(
   properties: Bag | undefined,
   localRegion: string
 ): { baseline: Bag; aws: Bag } {
-  const baseline = withoutHiddenLimits(rawBaseline, properties, localRegion);
-  const aws = withoutHiddenLimits(rawAws, properties, localRegion);
+  const baseline = comparable(rawBaseline, properties, localRegion);
+  const aws = comparable(rawAws, properties, localRegion);
   const replicas = baseline['Replicas'];
   if (!Array.isArray(replicas)) return { baseline, aws };
   const completed = replicas.map((replica: unknown) => {
@@ -153,4 +193,23 @@ export function alignReplicaReadLimits(
       : baseline,
     aws,
   };
+}
+
+/** An index that names nothing but itself declares nothing; CDK renders one per replica. */
+export function withoutBareReplicaIndexes(bag: Bag): Bag {
+  const replicas = bag['Replicas'];
+  if (!Array.isArray(replicas)) return bag;
+  const kept = replicas.map((replica: unknown) => {
+    const entry = asRecord(replica);
+    const indexes: unknown = entry?.[INDEXES];
+    if (entry === undefined || !Array.isArray(indexes)) return replica;
+    const holding = indexes.filter((index: unknown) => {
+      const keys = Object.keys(asRecord(index) ?? {});
+      return keys.length !== 1 || keys[0] !== 'IndexName';
+    });
+    if (holding.length === indexes.length) return replica;
+    const { [INDEXES]: _indexes, ...rest } = entry;
+    return holding.length > 0 ? { ...rest, [INDEXES]: holding } : rest;
+  });
+  return kept.some((replica, i) => replica !== replicas[i]) ? { ...bag, Replicas: kept } : bag;
 }

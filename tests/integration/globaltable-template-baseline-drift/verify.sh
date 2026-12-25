@@ -104,7 +104,7 @@ assert_indexed_clean() { # usage: assert_indexed_clean <phase> <json file>
 # The replica's effective read limits in its own Region: "<table>|<byG>".
 replica_limits() {
   aws dynamodb describe-table --table-name "${LIMITED}" --region "${REPLICA_REGION}" --output json |
-    jq -r '.Table | "\(.OnDemandThroughput.MaxReadRequestUnits)|\(.GlobalSecondaryIndexes[0].OnDemandThroughput.MaxReadRequestUnits)"'
+    jq -r '.Table | "\(.OnDemandThroughput.MaxReadRequestUnits)|\(.GlobalSecondaryIndexes[] | select(.IndexName == "byG") | .OnDemandThroughput.MaxReadRequestUnits)"'
 }
 
 wait_limits() { # usage: wait_limits <table>|<byG>
@@ -212,10 +212,10 @@ cleanup() {
     fi
   fi
   if aws dynamodb describe-table --table-name "${LIMITED}" --region "${REGION}" >/dev/null 2>&1; then
-    # DynamoDB refuses to delete a table that still has a replica.
-    aws dynamodb update-table --table-name "${LIMITED}" --region "${REGION}" \
-      --replica-updates "Delete={RegionName=${REPLICA_REGION}}" >/dev/null 2>&1
+    # DynamoDB refuses to delete a table that still has a replica, and either call while it updates.
     for _ in $(seq 1 60); do
+      aws dynamodb update-table --table-name "${LIMITED}" --region "${REGION}" \
+        --replica-updates "Delete={RegionName=${REPLICA_REGION}}" >/dev/null 2>&1
       if aws dynamodb delete-table --table-name "${LIMITED}" --region "${REGION}" >/dev/null 2>&1; then break; fi
       sleep 10
     done
@@ -302,9 +302,9 @@ echo "    drift clean; the change reported, and --revert turned them back on"
 echo "==> Phase 1f: read limits of a replica in ${REPLICA_REGION}: recorded, no drift"
 wait_limits "20|40"
 if ! aws dynamodb describe-table --table-name "${LIMITED}" --region "${REGION}" --output json |
-  jq -e '.Table.Replicas[0] | .OnDemandThroughputOverride.MaxReadRequestUnits == 20
-    and .GlobalSecondaryIndexes[0].OnDemandThroughputOverride == null' >/dev/null; then
-  echo "FAIL: Phase 1f premise: ${REGION} should list an override for the table's limit and none for the index's, which equals its own" >&2
+  jq -e '.Table.Replicas[0].OnDemandThroughputOverride.MaxReadRequestUnits == 20
+    and .Table.OnDemandThroughput.MaxReadRequestUnits == 50' >/dev/null; then
+  echo "FAIL: Phase 1f premise: ${REGION} should list its own limit and the replica's" >&2
   exit 1
 fi
 if ! aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e --arg lid "${LIMITED_ID}" --arg region "${REPLICA_REGION}" '

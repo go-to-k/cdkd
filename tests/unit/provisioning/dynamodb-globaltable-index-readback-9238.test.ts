@@ -185,10 +185,12 @@ async function drift(
   observed?: Bag,
   /** What the command compares: the baseline with its secret references resolved. */
   baseline = observed ?? properties
-): Promise<{ paths: string[]; unread: string[] }> {
+): Promise<{ paths: string[]; unread: string[]; secret?: string[] }> {
   const unreadKeys = new Set<string>();
+  const secretKeys = new Set<string>();
   const context: ReadCurrentStateContext = {
     unreadKeys,
+    secretKeys,
     ...(observed && { driftBaseline: observed }),
   };
   const aws = withUnreadFromBaseline(await read(properties, context), baseline, unreadKeys);
@@ -206,7 +208,11 @@ async function drift(
     readContext: context,
     resolvePrincipalUniqueId: async () => undefined,
   });
-  return { paths: changes.map((change) => change.path), unread: [...unreadKeys].sort() };
+  return {
+    paths: changes.map((change) => change.path),
+    unread: [...unreadKeys].sort(),
+    ...(secretKeys.size > 0 && { secret: [...secretKeys].sort() }),
+  };
 }
 
 const insightReads = (): string[] =>
@@ -370,6 +376,18 @@ describe('replica index ContributorInsightsSpecification', () => {
     }
   });
 
+  it('is no drift for an index a replica lists by its name alone, as CDK renders it', async () => {
+    for (const insights of [undefined, { ContributorInsightsSpecification: { Enabled: true } }]) {
+      const declared = template();
+      for (const replica of declared['Replicas'] as Bag[]) {
+        replica['GlobalSecondaryIndexes'] = [{ IndexName: 'byG', ...insights }, { IndexName: 'byH' }];
+      }
+      for (const observed of [undefined, await read(declared), await olderSnapshot(declared)]) {
+        expect((await drift(declared, observed)).paths).toEqual([]);
+      }
+    }
+  });
+
   it('is no drift for a replica whose own disabled block names a mode', async () => {
     const declared = template();
     for (const replica of declared['Replicas'] as Bag[]) {
@@ -449,7 +467,7 @@ describe('replica index ContributorInsightsSpecification', () => {
         { IndexName: name, ContributorInsightsSpecification: spec },
       ];
     }
-    const unread = [UNREAD, UNREAD.replace('eu-west-1', 'us-east-1')];
+    const secret = [UNREAD, UNREAD.replace('eu-west-1', 'us-east-1')];
     mockSend.mockClear();
     for (const [observed, compared] of [
       [undefined, resolved],
@@ -457,7 +475,11 @@ describe('replica index ContributorInsightsSpecification', () => {
       [await olderSnapshot(resolved), undefined],
     ] as const) {
       mockSend.mockClear();
-      expect(await drift(recorded, observed, compared)).toEqual({ paths: [], unread });
+      expect(await drift(recorded, observed, compared)).toEqual({
+        paths: [],
+        unread: [],
+        secret,
+      });
       expect(insightReads()).toEqual([]);
     }
     expect(warn.mock.calls.flat().join('\n')).toContain('keeps the name or the block of one as a');

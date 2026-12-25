@@ -5,7 +5,7 @@ import * as ddb from 'aws-cdk-lib/aws-dynamodb';
 /**
  * The replica declares only its region on purpose: the test needs read-back members the template
  * never declared. The second table declares the index members, the third the read limits of a replica
- * in another Region: its index limit equals the deploy Region's, which AWS then lists no override for.
+ * in another Region. Its `byH` names nothing but itself on each replica, as CDK's TableV2 renders it.
  * covers: AWS::DynamoDB::GlobalTable
  */
 export class GlobalTableTemplateBaselineDriftStack extends cdk.Stack {
@@ -66,23 +66,21 @@ export class GlobalTableTemplateBaselineDriftStack extends cdk.Stack {
       })),
       keySchema: [key('pk', 'HASH')],
       streamSpecification: { streamViewType: 'NEW_AND_OLD_IMAGES' },
-      globalSecondaryIndexes: [
-        {
-          indexName: 'byG',
-          keySchema: [key('g', 'HASH')],
-          projection: { projectionType: 'ALL' },
-        },
-      ],
+      globalSecondaryIndexes: ['byG', 'byH'].map((indexName) => ({
+        indexName,
+        keySchema: [key('g', 'HASH')],
+        projection: { projectionType: 'ALL' },
+      })),
       replicas: [
         {
           region: this.region,
           ...readLimit(50),
-          globalSecondaryIndexes: [{ indexName: 'byG', ...readLimit(40) }],
+          globalSecondaryIndexes: [{ indexName: 'byG', ...readLimit(40) }, { indexName: 'byH' }],
         },
         {
           region: process.env.REPLICA_REGION ?? 'us-west-2',
           ...readLimit(20),
-          globalSecondaryIndexes: [{ indexName: 'byG', ...readLimit(40) }],
+          globalSecondaryIndexes: [{ indexName: 'byG', ...readLimit(40) }, { indexName: 'byH' }],
         },
       ],
     });

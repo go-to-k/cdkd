@@ -330,7 +330,8 @@ export async function readCurrentState(
                   entry,
                   regional.Table,
                   properties,
-                  context
+                  context,
+                  { served, notRead }
                 );
               }
               protection = regional.Table?.DeletionProtectionEnabled;

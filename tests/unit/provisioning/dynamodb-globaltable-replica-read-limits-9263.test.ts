@@ -54,7 +54,7 @@ import {
   stillReportedAfterAccept,
 } from '../../../src/cli/commands/drift/accept.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
-import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
+import { SECRET_MASK, redactForState } from '../../../src/deployment/secret-redaction.js';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { withUnreadFromBaseline } from '../../../src/provisioning/unread-keys.js';
 import type { ReadCurrentStateContext } from '../../../src/types/resource.js';
@@ -74,6 +74,9 @@ const INDEX_UNREAD = `Replicas (index ReadOnDemandThroughputSettings, ${REMOTE})
 interface World {
   table: number | undefined;
   index: number | undefined;
+  local?: number;
+  insights?: string;
+  status?: string;
   billing: string;
   failure?: Error;
 }
@@ -92,7 +95,7 @@ const byG = (): Bag => ({
 function serve(): void {
   mockSend.mockImplementation(async (cmd: Command, region = 'us-east-1') => {
     const units =
-      region === REMOTE ? { table: world.table, index: world.index } : { table: 50, index: 50 };
+      region === REMOTE ? { table: world.table, index: world.index } : { table: world.local ?? 50, index: 50 };
     const override = (value: number | undefined): Bag =>
       value === 50 ? {} : { OnDemandThroughputOverride: { MaxReadRequestUnits: value ?? -1 } };
     const own = (value: number | undefined): Bag => ({
@@ -120,7 +123,7 @@ function serve(): void {
             Replicas: [
               {
                 RegionName: region === REMOTE ? 'us-east-1' : REMOTE,
-                ReplicaStatus: 'ACTIVE',
+                ReplicaStatus: world.status ?? 'ACTIVE',
                 ...override(world.table),
                 GlobalSecondaryIndexes: [{ IndexName: 'byG', ...override(world.index) }],
               },
@@ -133,7 +136,10 @@ function serve(): void {
       case 'DescribeTimeToLiveCommand':
         return { TimeToLiveDescription: { TimeToLiveStatus: 'DISABLED' } };
       case 'DescribeContributorInsightsCommand':
-        return { ContributorInsightsStatus: 'DISABLED' };
+        return {
+          ContributorInsightsStatus:
+            cmd.input['IndexName'] === undefined ? 'DISABLED' : (world.insights ?? 'DISABLED'),
+        };
       case 'DescribeContinuousBackupsCommand':
         return {
           ContinuousBackupsDescription: {
@@ -198,10 +204,12 @@ async function drift(
   observed?: Bag,
   /** What the command compares: the baseline with its secret references resolved. */
   baseline = observed ?? properties
-): Promise<{ changes: PropertyDrift[]; unread: string[]; aws: Bag }> {
+): Promise<{ changes: PropertyDrift[]; unread: string[]; secret: string[]; aws: Bag }> {
   const unreadKeys = new Set<string>();
+  const secretKeys = new Set<string>();
   const context: ReadCurrentStateContext = {
     unreadKeys,
+    secretKeys,
     ...(observed && { driftBaseline: observed }),
   };
   const aws = withUnreadFromBaseline(await read(properties, context), baseline, unreadKeys);
@@ -219,7 +227,7 @@ async function drift(
     readContext: context,
     resolvePrincipalUniqueId: async () => undefined,
   });
-  return { changes, unread: [...unreadKeys].sort(), aws };
+  return { changes, unread: [...unreadKeys].sort(), secret: [...secretKeys].sort(), aws };
 }
 
 /** The replica updates one `update()` sends to the deploy Region. */
@@ -292,6 +300,29 @@ describe('the read', () => {
     });
   });
 
+  it('spells a limit as the template does, so that a reference is put back over it', async () => {
+    const secret = { ...template('20', '15') };
+    const live = await read(secret);
+    expect(remote(live)).toMatchObject(limit('20'));
+    const recorded = template(TOKEN, '15');
+    const stored = redactForState(live, {
+      provenance: 'template-derived',
+      secrets: new Map([['20', TOKEN]]) as never,
+      source: recorded,
+      generation: 'same-generation',
+    });
+    expect(remote(stored)).toMatchObject(limit(TOKEN));
+  });
+
+  it('records the sent limits after its own write, whatever AWS still answers', async () => {
+    world = { ...world, table: 30, index: undefined };
+    const live = await read(template(20, 15), { afterOwnWrite: true, unreadKeys: new Set() });
+    expect(remote(live)).toMatchObject({
+      ...limit(20),
+      GlobalSecondaryIndexes: [{ IndexName: 'byG', ...limit(15) }],
+    });
+  });
+
   it('answers none for a table that is not on demand', async () => {
     world.billing = 'PROVISIONED';
     expect(remote(await read(template(20, 15)))).not.toHaveProperty(
@@ -318,6 +349,18 @@ describe('the read', () => {
     const live = await unsettled(template(20, 15), template());
     expect(live).not.toHaveProperty('ReadOnDemandThroughputSettings');
     expect(live).not.toHaveProperty('GlobalSecondaryIndexes');
+    // A declared -1 has settled there, and a -1 AWS still lists for a dropped limit is none.
+    expect(await unsettled(template(20, 15), template(-1, -1))).toMatchObject({
+      ...limit(-1),
+      GlobalSecondaryIndexes: [{ IndexName: 'byG', ...limit(-1) }],
+    });
+    world = { ...world, table: -1, index: -1 };
+    expect(await unsettled(template(20, 15), template())).not.toHaveProperty(
+      'ReadOnDemandThroughputSettings'
+    );
+    // The sides are resolved values, though one of them came from the record.
+    world = { ...world, table: 20, index: 15 };
+    expect(await unsettled(template(TOKEN, TOKEN), template(20, 15))).toMatchObject(limit(20));
   });
 });
 
@@ -366,6 +409,62 @@ describe.each(BASELINES)('cdkd drift with %s', (_name, snapshot) => {
     }
   );
 
+  it('compares an index that declares a limit and insights', async () => {
+    const both = {
+      IndexName: 'byG',
+      ...limit(15),
+      ContributorInsightsSpecification: { Enabled: true },
+    };
+    const declared = template(20);
+    remote(declared)['GlobalSecondaryIndexes'] = [both];
+    world.insights = 'ENABLED';
+    const observed = await snapshot(declared);
+    expect((await drift(declared, observed)).changes).toEqual([]);
+    if (observed !== undefined) {
+      const insightsOnly: Bag = { ...both };
+      delete insightsOnly['ReadOnDemandThroughputSettings'];
+      const partly = structuredClone(observed);
+      remote(partly)['GlobalSecondaryIndexes'] = [insightsOnly];
+      expect((await drift(declared, partly)).changes).toEqual([]);
+    }
+    world.index = 25;
+    expect((await drift(declared, observed)).changes).toHaveLength(1);
+  });
+
+  it('is clean after the template turned the numbers into strings', async () => {
+    const observed = await snapshot(template(20, 15));
+    expect((await drift(template('20', '15'), observed)).changes).toEqual([]);
+  });
+
+  it('is clean where CDK lists the index by its name alone', async () => {
+    for (const table of [undefined, 20]) {
+      const declared = template(table);
+      for (const replica of declared['Replicas'] as Bag[]) {
+        replica['GlobalSecondaryIndexes'] ??= [{ IndexName: 'byG' }];
+      }
+      expect((await drift(declared, await snapshot(declared))).changes).toEqual([]);
+    }
+  });
+
+  it('still compares the limit of the deploy Region the record keeps as a reference', async () => {
+    const resolved = template(20, 15);
+    const recorded = structuredClone(resolved);
+    Object.assign((recorded['Replicas'] as Bag[])[0]!, limit(TOKEN));
+    const observed = await snapshot(resolved);
+    world.local = 55;
+    expect((await drift(recorded, observed, observed ?? resolved)).changes).toHaveLength(1);
+  });
+
+  it('puts both Regions back after a change in the replica Region, which moves both', async () => {
+    const declared = template(20, 15);
+    const observed = await snapshot(declared);
+    world = { ...world, table: 25, local: 25 };
+    const updates = await reverted(declared, observed);
+    expect(updates).toHaveLength(2);
+    expect(updates[0]).toMatchObject({ OnDemandThroughput: { MaxReadRequestUnits: 50 } });
+    expect(updates[1]).toEqual(updateOf(20, 15));
+  });
+
   it('stays silent for a limit the template does not declare', async () => {
     const declared = template();
     const observed = await snapshot(declared);
@@ -382,13 +481,13 @@ describe.each(BASELINES)('cdkd drift with %s', (_name, snapshot) => {
     ['the index name', 20, 15, TOKEN, [INDEX_UNREAD]],
   ])(
     'does not compare, nor send, %s the record keeps as %s',
-    async (what, table, index, name, unread) => {
+    async (what, table, index, name, secret) => {
       const resolved = template(20, 15);
       const recorded = template(table, index, name);
       const observed = await snapshot(resolved);
       world = what === 'the table limit' ? { ...world, table: 25 } : { ...world, index: 25 };
       const result = await drift(recorded, observed, observed ?? recorded);
-      expect({ changes: result.changes, unread: result.unread }).toEqual({ changes: [], unread });
+      expect(result).toMatchObject({ changes: [], unread: [], secret });
       expect(warn.mock.calls.flat().join('\n')).toContain('as a secret');
       expect(warn.mock.calls.flat().join('\n')).not.toContain('byG');
 
@@ -400,16 +499,34 @@ describe.each(BASELINES)('cdkd drift with %s', (_name, snapshot) => {
   );
 });
 
+it('a limit read as -1 holds a declared -1, for the members AWS mirrors', async () => {
+  const declared = template(-1, 15);
+  const members = await provider().getMirroredMembers!(TYPE, declared, [], declared);
+  const table = members.find(
+    ({ path }) =>
+      path[1] !== undefined &&
+      (path[1] as { is?: string }).is === REMOTE &&
+      path[2] === 'ReadOnDemandThroughputSettings'
+  )!;
+  expect([{ MaxReadRequestUnits: -1 }, undefined].map(table.holdsDeclared)).toEqual([true, true]);
+  expect(table.holdsDeclared({ MaxReadRequestUnits: 25 })).toBe(false);
+});
+
 it('a replica that was not read is not compared', async () => {
   const declared = template(20, 15);
   const baselines = [undefined, await read(declared), await older(declared)];
-  const serveActive = mockSend.getMockImplementation()!;
-  mockSend.mockImplementation(async (cmd: Command, region?: string) => {
-    const answer = (await serveActive(cmd, region)) as { Table?: { Replicas: Bag[] } };
-    if (answer.Table) answer.Table.Replicas[0]!['ReplicaStatus'] = 'CREATING';
-    return answer;
-  });
+  world.status = 'CREATING';
   world.failure = Object.assign(new Error('no'), { name: 'AccessDeniedException' });
+  for (const observed of baselines) {
+    const { changes, unread } = await drift(declared, observed);
+    expect({ changes, unread }).toEqual({ changes: [], unread: [`Replicas[Region=${REMOTE}]`] });
+  }
+});
+
+it('a replica AWS is still creating without its limits is not compared', async () => {
+  const declared = template(20, 15);
+  const baselines = [undefined, await read(declared), await older(declared)];
+  world = { ...world, status: 'CREATING', table: undefined, index: undefined };
   for (const observed of baselines) {
     const { changes, unread } = await drift(declared, observed);
     expect({ changes, unread }).toEqual({ changes: [], unread: [`Replicas[Region=${REMOTE}]`] });

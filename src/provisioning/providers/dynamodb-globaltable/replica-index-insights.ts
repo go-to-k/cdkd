@@ -13,7 +13,7 @@ import {
   readContributorInsightsSpec,
 } from '../../dynamodb-contributor-insights.js';
 import { reverseMapReplicaContributorInsights } from '../../dynamodb-replica-settings.js';
-import { noteUnreadKeys, unreadCause } from '../../unread-keys.js';
+import { noteSecretKeys, noteUnreadKeys, unreadCause } from '../../unread-keys.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { asRecord } from './capacity.js';
 import { strictFor } from './projection.js';
@@ -89,7 +89,7 @@ export async function attachDeclaredReplicaIndexInsights(
     for (const { Region: region } of read.replicas) {
       if (!recordHidesIndexMember(properties, region, CONTRIBUTOR_INSIGHTS_KEY)) continue;
       unreadable.add(region);
-      noteUnreadKeys(context, [unreadLabel(region as string)]);
+      noteSecretKeys(context, [unreadLabel(region as string)]);
       this.logger.warn(
         safeMsg`The ${CONTRIBUTOR_INSIGHTS_KEY} of the indexes of the ${region as string} replica of ${tableName} is not compared: the state record keeps the name or the block of one as a secret, so cdkd cannot tell which index or value is meant.`
       );
