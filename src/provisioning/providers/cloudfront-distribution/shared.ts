@@ -1,3 +1,4 @@
+import { coerceCfnBoolean } from '../../config-shape.js';
 import { isPlainImportValue, VALUE_NOT_SHOWN } from '../../import-helpers.js';
 
 /**
@@ -35,6 +36,7 @@ export const REMOVAL_RESET_DEFAULTS: Record<string, unknown> = {
   Aliases: { Quantity: 0, Items: [] },
   CacheBehaviors: { Quantity: 0, Items: [] },
   Comment: '',
+  ContinuousDeploymentPolicyId: '',
   CustomErrorResponses: { Quantity: 0, Items: [] },
   DefaultRootObject: '',
   HttpVersion: 'http1.1',
@@ -46,6 +48,21 @@ export const REMOVAL_RESET_DEFAULTS: Record<string, unknown> = {
   ViewerCertificate: { CloudFrontDefaultCertificate: true, MinimumProtocolVersion: 'TLSv1' },
   WebACLId: '',
 };
+
+/** Members with no off value: UpdateDistribution clears each when the config lacks it. */
+export const REMOVAL_OMITTED_MEMBERS: ReadonlySet<string> = new Set([
+  'CacheTagConfig',
+  'ConnectionFunctionAssociation',
+  'ViewerMtlsConfig',
+]);
+
+/**
+ * CloudFront writes a staging distribution's own policy id when a policy names it, and refuses an
+ * update that changes it.
+ */
+export function isStagingConfig(config: Readonly<Record<string, unknown>>): boolean {
+  return coerceCfnBoolean(config['Staging']) === true;
+}
 
 export const LEGACY_TTL_DEFAULTS = { MinTTL: 0, DefaultTTL: 86400, MaxTTL: 31536000 } as const;
 

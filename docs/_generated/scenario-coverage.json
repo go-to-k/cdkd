@@ -1067,6 +1067,11 @@
       "scenarios": []
     },
     {
+      "name": "cloudfront-continuous-deployment",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cloudfront-function-url",
       "annotated": true,
       "scenarios": [
@@ -3397,6 +3402,11 @@
       "scenarios": []
     },
     {
+      "name": "orphan-replaced-resource",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "orphan-resource",
       "annotated": true,
       "scenarios": []
@@ -3948,6 +3958,11 @@
     },
     {
       "name": "route53resolver-rule",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "s3-acl-cc-move-diff",
       "annotated": false,
       "scenarios": []
     },
@@ -5541,6 +5556,7 @@
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
     "cfn-managed-dependency",
+    "cloudfront-continuous-deployment",
     "cloudtrail-trail",
     "cloudwatch-metric-stream-default-name",
     "codebuild-drift-readback",
@@ -5811,6 +5827,7 @@
     "opensearch-domain-aiml",
     "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
+    "orphan-replaced-resource",
     "partial-create-handback",
     "pcs-cluster-serial-create",
     "perf-cross-backend-check",
@@ -5888,6 +5905,7 @@
     "rollback-stacked-renames",
     "rollback-type-change-same-id",
     "route53resolver-rule",
+    "s3-acl-cc-move-diff",
     "s3-analytics-inventory",
     "s3-bucket-policy-existing",
     "s3-event-notification",

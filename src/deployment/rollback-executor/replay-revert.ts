@@ -64,7 +64,7 @@ import {
 } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
-import { putBackAfter } from './replay-put-back.js';
+import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import {
   keepRecordedCcRemovals,
   classifyRevert,
@@ -588,7 +588,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
             expectedRegion: ctx.region,
             replayingState: true,
             markAttempted: owed.markAttempted,
-            restoredObservedProperties: restored.observedProperties,
+            ...restoredObservedContext(restored),
             ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
             recordedAttributes: current.attributes,
             recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,

@@ -106,6 +106,15 @@ export class ReplacementRulesRegistry {
     );
   }
 
+  /** False for a classified property that an update always writes in place, whatever its value. */
+  canReplace(resourceType: string, propertyPath: string): boolean {
+    const rule = this.rules.get(resourceType);
+    if (!rule) return false;
+    if (rule.replacementProperties.has(propertyPath)) return true;
+    if (rule.updateableProperties?.has(propertyPath)) return false;
+    return rule.conditionalReplacements?.has(propertyPath) ?? false;
+  }
+
   private initializeRules(): void {
     return initializeRules.call(this);
   }

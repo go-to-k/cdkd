@@ -248,8 +248,8 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   onto it. A RED check may be a peer's just-merged content: fetch,
   rebase, re-run. A GREEN one may predate a peer's new ratchet or behaviour (no
   up-to-date branch is required): before EVERY merge, trial-merge `origin/main`
-  locally, regenerate, require `git status --porcelain` empty, `vp test run` the
-  PR's test files (and, over a schema refresh, those reading its snapshots,
+  locally, regenerate, require `git status --porcelain` empty, `vp test run`
+  the PR's test files (`gotchas.md`'s EMPTY-list form only; and, over a schema refresh, those reading its snapshots,
   #8202), then reset (#5685).
 
 - **Merge the release PR from `<MAIN_CHECKOUT>`**, or any tree whose branch

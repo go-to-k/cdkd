@@ -7,6 +7,7 @@ import { LockManager } from '../../../state/lock-manager.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { formatLockOperation, formatLockOwner } from '../../../state/lock-contention-message.js';
 import { type LockRecoveryContext } from '../../../state/lock-contention-message.js';
+import { lockHolderLiveness } from '../../../state/lock-holder-liveness.js';
 import type { ExportIndexStore } from '../../../state/export-index-store.js';
 import { commandExportIndex } from '../../export-index.js';
 import { setAwsClients, AwsClients } from '../../../utils/aws-clients.js';
@@ -144,14 +145,18 @@ export async function warnOnLiveForeignLock(
       : `${plainOrDescribed(stackName, 'stack name')} (legacy lock key)`;
     const owner = info.owner ? formatLockOwner(info.owner) : '';
     const operation = info.operation ? `, operation: ${formatLockOperation(info.operation)}` : '';
+    const liveness = owner && expiryKnown ? lockHolderLiveness(info.owner) : undefined;
     logger.warn(
       safeMsg`Force-releasing a LIVE lock on ${where} ` +
         safeMsg`${owner ? `held by ${owner}${operation}` : 'held by an unnamed holder'}. ` +
-        (owner && expiryKnown
+        (liveness?.state === 'running'
           ? `That process is still running and will keep writing; its next state write `
-          : expiryKnown
-            ? `The lock has not expired, so a process may still be writing; its next state write `
-            : `The lock records no readable expiry, so a process may still be writing; its next state write `) +
+          : liveness?.state === 'gone'
+            ? safeMsg`No process ${liveness.pid} is running on this machine, so that run was probably ` +
+              `killed or crashed; if it is still writing after all, its next state write `
+            : expiryKnown
+              ? `The lock has not expired, so a process may still be writing; its next state write `
+              : `The lock records no readable expiry, so a process may still be writing; its next state write `) +
         `may recreate the record being removed here.`
     );
   } catch {

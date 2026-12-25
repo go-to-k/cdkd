@@ -220,7 +220,10 @@ async function checkReplacementNameChange(
           `${subject} requires replacement, and the name it asks for is held. ` +
             `${renderReplacementNameChange(change, input.createProps, input.oldResourceType)}. Since ${adoptsText}, creating the replacement ` +
             `would take that resource over. Nothing was created or deleted. ` +
-            ownStateRecordRemedy(ownRecord, input.stackName)
+            ownStateRecordRemedy(ownRecord, input.stackName, {
+              ...deps.deployStateResources(),
+              [logicalId]: currentResource,
+            })
         ),
         'NAMED_REPLACEMENT_COLLISION'
       )

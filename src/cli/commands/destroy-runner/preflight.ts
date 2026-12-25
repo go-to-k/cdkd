@@ -367,8 +367,7 @@ export async function announceOrphansAndConfirm({
     logger.info(
       `\n${orphansAtDestroy.length} resource(s) are still in AWS from an earlier failed deploy. ` +
         `cdkd left them there because their DeletionPolicy is Retain (CDK's ` +
-        `RemovalPolicy.RETAIN), and has been tracking them so a later deploy of this stack ` +
-        `could adopt them back instead of colliding with their names.`
+        `RemovalPolicy.RETAIN), and has been tracking them.`
     );
     logger.info(
       `Destroying this stack deletes that record. The resources stay in AWS, may continue to ` +

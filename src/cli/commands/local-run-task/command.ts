@@ -154,6 +154,8 @@ async function runTask(
   // outlives the run.
   let channelsInFlight: ReturnType<typeof resolveTaskCredentialChannels> | undefined;
   let credsHostPath: string | undefined;
+  // `--keep-running` kept the containers, which still mount the file: hand it over, never remove it.
+  let credsRetained = false;
 
   let cleanupPromise: Promise<void> | undefined;
   const cleanup = async (): Promise<void> => {
@@ -162,6 +164,16 @@ async function runTask(
         const disposeCreds = async (): Promise<void> => {
           const settled = channels ?? (await channelsInFlight?.catch(() => undefined));
           if (!settled?.profileCredsFile) return;
+          if (credsRetained) {
+            settled.profileCredsFile.release();
+            const hostPath = displayIdent(settled.profileCredsFile.hostPath);
+            getLogger().info(
+              identity
+                ? `The mounted AWS credentials file stays at ${hostPath} until stop-task removes it.`
+                : strandedProfileCredentialsNotice(settled.profileCredsFile.hostPath)!
+            );
+            return;
+          }
           try {
             await settled.profileCredsFile.dispose();
             credsHostPath = undefined;
@@ -174,13 +186,15 @@ async function runTask(
           }
         };
         try {
-          // Dispose credentials before the log drain: a second ^C there force-exits and would
-          // strand them.
+          // Dispose credentials before the log drain, which a second ^C cuts short.
           await cleanupEcsRun(state, {
             keepRunning: options.keepRunning && !options.detach,
             retainTask: () => {
               if (!identity) {
                 if (state.startedContainers?.length) {
+                  credsRetained = true;
+                  // Now, not at the dispose: a second ^C before it would remove the file at exit.
+                  channels?.profileCredsFile?.release();
                   const notice = strandedWiringNotice(keepWiringTempDirs());
                   if (notice) getLogger().info(notice);
                 }
@@ -196,6 +210,8 @@ async function runTask(
                 process.exitCode ||= 1;
                 return false;
               }
+              credsRetained = true;
+              channels?.profileCredsFile?.release();
               announce(identity);
               return true;
             },
@@ -303,13 +319,8 @@ async function runTask(
     const onShutdownSignal = (signal: ShutdownSignal): void => {
       signalCount += 1;
       if (signalCount >= 2) {
-        // `process.exit` skips cleanup; use `credsHostPath`, since `channels` is unset while the
-        // file is still being written.
-        const stranded = strandedProfileCredentialsNotice(credsHostPath);
-        writeStderr(
-          `${forceExitLead(signal, firstSignal)}; container cleanup skipped.` +
-            `${stranded ? ` ${stranded}` : ''}\n`
-        );
+        // The credentials file needs no notice: its exit listener removes it, or names it.
+        writeStderr(`${forceExitLead(signal, firstSignal)}; container cleanup skipped.\n`);
         process.exit(shutdownSignalExitCode(signal));
       }
       firstSignal = signal;
@@ -489,6 +500,7 @@ async function runTask(
       if (identity)
         recordTaskKeepingWiring(identity, result.state, channels.profileCredsFile?.hostPath);
       detachedSuccessfully = true;
+      channels.profileCredsFile?.release();
       if (identity) announce(identity);
       if (!identity) {
         if (channels.profileCredsFile)

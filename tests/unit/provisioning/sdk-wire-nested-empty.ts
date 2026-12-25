@@ -11,6 +11,8 @@ export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string,
     // UpdateDistribution takes the whole config; '' is the documented "none".
     'DistributionConfig.DefaultRootObject UpdateDistributionCommand DistributionConfig.DefaultRootObject':
       '#7683',
+    'DistributionConfig.ContinuousDeploymentPolicyId UpdateDistributionCommand DistributionConfig.ContinuousDeploymentPolicyId':
+      '#7683',
     'DistributionConfig.WebACLId UpdateDistributionCommand DistributionConfig.WebACLId': '#7683',
   },
   'AWS::DynamoDB::Table': {

@@ -1494,6 +1494,7 @@
         "bench-cdk-sample",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-update-read-back-defaults",
+        "cloudfront-continuous-deployment",
         "cloudfront-function-url",
         "drift-revert-cloudfront-dependents",
         "local-engine-role-identity",
@@ -1513,6 +1514,9 @@
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
+        ],
+        "cloudfront-continuous-deployment": [
+          "l1"
         ],
         "cloudfront-function-url": [
           "l2"
@@ -2115,6 +2119,7 @@
         "local-run-task-from-state",
         "multi-resource",
         "multi-stack-deps",
+        "orphan-replaced-resource",
         "perf-cross-backend-check",
         "refactor-command",
         "refactor-move",
@@ -2246,6 +2251,9 @@
           "l2"
         ],
         "multi-stack-deps": [
+          "l2"
+        ],
+        "orphan-replaced-resource": [
           "l2"
         ],
         "perf-cross-backend-check": [
@@ -11320,6 +11328,7 @@
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "nodejs-function",
+        "orphan-replaced-resource",
         "orphan-resource",
         "pipes-input-template-removal",
         "propagation-races-2",
@@ -11821,6 +11830,9 @@
         ],
         "nodejs-function": [
           "literal"
+        ],
+        "orphan-replaced-resource": [
+          "l2"
         ],
         "orphan-resource": [
           "l2"
@@ -13201,6 +13213,7 @@
         "rollback-leftover-settings",
         "rollback-observed-baseline-refresh",
         "rollback-replay-effective-props",
+        "s3-acl-cc-move-diff",
         "s3-analytics-inventory",
         "s3-autodelete-objects-disable",
         "s3-bucket-policy-existing",
@@ -13481,6 +13494,9 @@
         ],
         "rollback-replay-effective-props": [
           "l1"
+        ],
+        "s3-acl-cc-move-diff": [
+          "l2"
         ],
         "s3-analytics-inventory": [
           "l1"
@@ -13872,6 +13888,7 @@
         "nested-stack-3level",
         "noecho-named-producer",
         "noecho-parameter-masking",
+        "orphan-replaced-resource",
         "partial-create-handback",
         "perf-cross-backend-check",
         "recreate-sns-topic-subscriptions",
@@ -14088,6 +14105,9 @@
           "l1",
           "literal"
         ],
+        "orphan-replaced-resource": [
+          "l2"
+        ],
         "partial-create-handback": [
           "l1",
           "literal"
@@ -14301,6 +14321,7 @@
         "appsync",
         "appsync-schema-update-drift",
         "asg-update-policy",
+        "athena-workgroup-update",
         "basic",
         "batch-jobdefinition-ref",
         "bench-cdk-sample",
@@ -14319,6 +14340,7 @@
         "cc-write-only-create-only",
         "cc-write-only-secret-version",
         "cfn-managed-dependency",
+        "cloudfront-continuous-deployment",
         "cloudwatch-anomaly-detector",
         "cloudwatch-metric-stream-default-name",
         "codedeploy-lambda-deployment-group",
@@ -14405,6 +14427,7 @@
         "noecho-named-producer",
         "noecho-parameter-masking",
         "noecho-restapi-body-mac",
+        "orphan-replaced-resource",
         "perf-cross-backend-check",
         "pipes-fix-forward-orphan",
         "pipes-input-template-removal",
@@ -14491,6 +14514,10 @@
         "asg-update-policy": [
           "l1"
         ],
+        "athena-workgroup-update": [
+          "l1",
+          "literal"
+        ],
         "basic": [
           "l1"
         ],
@@ -14547,6 +14574,9 @@
         ],
         "cfn-managed-dependency": [
           "l2"
+        ],
+        "cloudfront-continuous-deployment": [
+          "l1"
         ],
         "cloudwatch-anomaly-detector": [
           "l2"
@@ -14833,6 +14863,10 @@
           "l1"
         ],
         "noecho-restapi-body-mac": [
+          "l2"
+        ],
+        "orphan-replaced-resource": [
+          "l1",
           "l2"
         ],
         "perf-cross-backend-check": [
@@ -16034,6 +16068,7 @@
         "local-invoke-from-state",
         "local-run-task-from-state",
         "nested-stack-transform",
+        "orphan-replaced-resource",
         "output-never-resolved-diff",
         "remote-nested-stack-refusal",
         "replacement-immutable-name",
@@ -16165,6 +16200,9 @@
           "l2"
         ],
         "nested-stack-transform": [
+          "l2"
+        ],
+        "orphan-replaced-resource": [
           "l2"
         ],
         "output-never-resolved-diff": [
@@ -16504,6 +16542,7 @@
     "AWS::CloudFormation::HookTypeConfig",
     "AWS::CloudFormation::StackSet",
     "AWS::CloudFront::CachePolicy",
+    "AWS::CloudFront::ContinuousDeploymentPolicy",
     "AWS::CloudFront::Function",
     "AWS::CloudFront::KeyValueStore",
     "AWS::CloudFront::OriginRequestPolicy",
@@ -16597,6 +16636,7 @@
     "AWS::EKS::Addon",
     "AWS::EKS::Cluster",
     "AWS::EKS::Nodegroup",
+    "AWS::EMRServerless::Application",
     "AWS::ElastiCache::ParameterGroup",
     "AWS::ElastiCache::ReplicationGroup",
     "AWS::ElastiCache::ServerlessCache",

@@ -185,6 +185,10 @@ what the omission means, so drift does not report that either. A live
 system's own ARN as `Resource` to a statement without one, and drift does not
 report that.
 
+Without a snapshot, an empty list AWS adds to a list element is not drift on any
+type, such as `Configurations: []` on an EMR Serverless application's
+`RuntimeConfiguration`.
+
 For the types cdkd has measured, a value AWS only writes differently is not
 drift either, with or without a snapshot:
 
@@ -439,6 +443,11 @@ was already there is reported as added. The statement AWS adds to a log group's
 policy when a service delivers logs to it (`AWSLogDeliveryWrite…`) is not drift,
 and a revert keeps it.
 
+An on-demand read limit (`ReadOnDemandThroughputSettings`) of a global table
+replica outside the deploy Region, or of its index, is compared only when your
+template declares it. A declared limit that was removed in AWS shows as
+`MaxReadRequestUnits: -1`, which means no limit.
+
 A role, user or group whose template does not set `ManagedPolicyArns` or
 `Policies` (or, on a role or user, `PermissionsBoundary`; on a user,
 `Groups`) holds none in AWS either, so drift compares each of them anyway, on either baseline. A
@@ -588,6 +597,7 @@ property:
 | `AWS::EC2::VolumeAttachment`, `NetworkInterfaceAttachment` | an `AWS::EC2::Instance`'s `Volumes` / `NetworkInterfaces`, where cdkd reads the instance through Cloud Control | that volume or interface (matched by id) |
 | `AWS::AutoScaling::LifecycleHook` | `AWS::AutoScaling::AutoScalingGroup` `LifecycleHookSpecificationList` | that hook (matched by name) |
 | `AWS::EMR::InstanceGroupConfig`, `InstanceFleetConfig` | `AWS::EMR::Cluster` `Instances` task groups and fleets | that group (matched by name and instance type) or fleet (by name) |
+| `AWS::CloudFront::ContinuousDeploymentPolicy` | the staging `AWS::CloudFront::Distribution`'s `ContinuousDeploymentPolicyId` (CloudFront writes it) | the id of every distribution with `Staging: true`; the primary's is compared |
 | `AWS::Route53::QueryLoggingConfig` | `AWS::Route53::HostedZone` `QueryLoggingConfig` | the config, unless the zone's template sets it |
 | `AWS::AccessAnalyzer::ArchiveRule` | `AWS::AccessAnalyzer::Analyzer` `ArchiveRules` | that rule (matched by name) |
 

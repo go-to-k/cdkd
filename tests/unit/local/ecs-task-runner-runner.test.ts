@@ -1613,7 +1613,7 @@ describe('runEcsTask — container log drain (issue #4480)', () => {
     expect(captured.events).toContain('rm c2');
   });
 
-  it('runs afterContainersStopped under keepRunning too, stopping no container', async () => {
+  it('does not run afterContainersStopped when keepRunning retains the containers', async () => {
     const state = createEcsRunState();
     let ran = 0;
     await cleanupEcsRun(state, {
@@ -1622,7 +1622,8 @@ describe('runEcsTask — container log drain (issue #4480)', () => {
         ran += 1;
       },
     });
-    expect(ran).toBe(1);
+    // The containers still run and mount what the hook would remove.
+    expect(ran).toBe(0);
   });
 
   it('stops every container, then drains its follower, and only then removes it', async () => {

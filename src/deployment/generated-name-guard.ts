@@ -275,7 +275,7 @@ export class GeneratedNameGuard {
     let allArrived!: () => void;
     const arrived = new Promise<void>((resolve) => (allArrived = resolve));
     const window = new Promise<void>((resolve) => {
-      setTimeout(resolve, GROUP_WINDOW_MS).unref?.();
+      setTimeout(resolve, GROUP_WINDOW_MS);
     });
     this.groupInFlight = Promise.race([arrived, window]);
     const arrive = (): void => {
@@ -765,13 +765,16 @@ export class GeneratedNameGuard {
   private sleepUnlessInterrupted(ms: number, watch: InterruptWatch): Promise<void> {
     if (watch.isInterrupted()) return Promise.resolve();
     let timer: ReturnType<typeof setInterval> | undefined;
+    const slept = new AbortController();
     const interrupted = new Promise<void>((resolve) => {
       timer = setInterval(() => {
         if (watch.isInterrupted()) resolve();
       }, 200);
-      timer.unref?.();
     });
-    return Promise.race([this.timing.sleep(ms), interrupted]).finally(() => clearInterval(timer));
+    return Promise.race([this.timing.sleep(ms, slept.signal), interrupted]).finally(() => {
+      clearInterval(timer);
+      slept.abort();
+    });
   }
 }
 

@@ -160,7 +160,7 @@ record, and a tag of another owner can go without a warning.
 ## the deploy warns that an update goes out without a declared property
 
 ```
-MyResource: this update goes out without the declared SomeProperty, which Cloud Control does not report for this resource, so AWS may drop or ignore it. After the deploy, check SomeProperty on the resource in AWS (go-to-k/cdkd#9007).
+MyResource: this update goes out without the declared SomeProperty, which Cloud Control does not report for this resource, so AWS may drop or ignore it. Afterwards, check SomeProperty on the resource in AWS (go-to-k/cdkd#9007).
 ```
 
 Cloud Control applies an update to what it reads from AWS. When that read

@@ -53,6 +53,8 @@ const LEAVES: Readonly<Record<string, string>> = {
   'src/deployment/stack-records-scope.ts':
     'drops sibling-owned members; a dropped key the list names stays unset to this record',
   'src/provisioning/readback-key-aliases.ts': 'respells a key of an earlier record, never saved',
+  'src/provisioning/cloud-control/versioned-read-members.ts':
+    'on load, takes a member from the version object an earlier read stored, and lists it when that version holds none (go-to-k/cdkd#9269)',
   'src/deployment/deploy-engine/observed-capture-expected.ts':
     "the deploy-start refresh's install, called from the drain, which stamps the list right after it (go-to-k/cdkd#8661)",
   'src/deployment/deploy-engine/observed-capture-unapplied.ts':
@@ -95,6 +97,8 @@ describe('who writes the unset-key list (#8224)', () => {
     // An unread key is not an unset one, so unread-keys.ts only takes keys out of the list.
     expect(assigners).toEqual([
       'src/provisioning/cc-unset-at-capture.ts',
+      // The earlier read held a stale value there, so it never listed the key.
+      'src/provisioning/cloud-control/versioned-read-members.ts',
       'src/provisioning/unread-keys.ts',
     ]);
     expect(code.get('src/provisioning/unread-keys.ts')).toMatch(

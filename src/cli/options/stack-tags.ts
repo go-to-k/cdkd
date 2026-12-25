@@ -4,7 +4,8 @@
  */
 import { Option } from 'commander';
 import { CdkdError } from '../../utils/error-handler.js';
-import { displayIdent } from '../../utils/display-safe.js';
+import { markNonRetryable } from '../../deployment/retryable-errors/marks.js';
+import { displayIdent, displayStackName } from '../../utils/display-safe.js';
 import { defineOwnKey, nullPrototypeRecord } from '../../utils/own-keys.js';
 import { loadCdkJson } from '../config-loader.js';
 import { collectRepeated } from '../options.js';
@@ -77,6 +78,59 @@ function cdkJsonTags(configured: unknown): Record<string, string> | undefined {
     defineOwnKey(tags, key, value);
   }
   return configured.length > 0 ? tags : undefined;
+}
+
+export const CFN_STACK_TAG_LIMITS = {
+  maxTags: 50,
+  maxKeyLength: 128,
+  maxValueLength: 256,
+} as const;
+
+/** Counted in code points; a value is never printed. */
+export function stackTagsProblem(tags: Readonly<Record<string, string>>): string | undefined {
+  // cfn-verdict: stack-tags-cfn-limits (dated in scripts/cfn-verdicts.ts, #9296)
+  const entries = Object.entries(tags);
+  if (entries.length > CFN_STACK_TAG_LIMITS.maxTags) {
+    return `${entries.length} stack tags, over CloudFormation's limit of ${CFN_STACK_TAG_LIMITS.maxTags}`;
+  }
+  for (const [key, value] of entries) {
+    const keyLength = [...key].length;
+    const valueLength = [...value].length;
+    if (/^aws:/i.test(key)) {
+      return `the stack tag key ${displayIdent(key)} starts with "aws:", which AWS reserves`;
+    }
+    if (keyLength === 0 || keyLength > CFN_STACK_TAG_LIMITS.maxKeyLength) {
+      return `a stack tag key is ${keyLength} characters long (CloudFormation takes 1 to ${CFN_STACK_TAG_LIMITS.maxKeyLength}): ${displayIdent([...key].slice(0, 40).join(''))}`;
+    }
+    if (valueLength === 0 || valueLength > CFN_STACK_TAG_LIMITS.maxValueLength) {
+      return `the value of stack tag ${displayIdent(key)} is ${valueLength} characters long (CloudFormation takes 1 to ${CFN_STACK_TAG_LIMITS.maxValueLength})`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Runs before any AWS write: CloudFormation refuses these tags before it changes a resource.
+ * cfn-verdict: stack-tags-cfn-limits (dated in scripts/cfn-verdicts.ts, #9296)
+ */
+export function refuseInvalidStackTags(
+  stacks: readonly { stackName: string; tags?: Readonly<Record<string, string>> | undefined }[],
+  override: Readonly<Record<string, string>> | undefined
+): void {
+  for (const stack of stacks) {
+    const tags = override ?? stack.tags;
+    if (tags === undefined) continue;
+    const problem = stackTagsProblem(tags);
+    if (problem === undefined) continue;
+    const source =
+      override !== undefined ? '--tags / cdk.json "tags"' : "the stack's tags (StackProps.tags)";
+    throw markNonRetryable(
+      invalid(
+        `Stack ${displayStackName(stack.stackName)}: ${problem}, in ${source}. CloudFormation refuses such a stack; ` +
+          'fix the tags and run the command again. Nothing has been published or provisioned.'
+      )
+    );
+  }
 }
 
 export function resolveStackTagsOverride(

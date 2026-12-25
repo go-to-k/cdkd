@@ -125,7 +125,7 @@ Replace `cdkd-state-123456789012` with the name of your state bucket.
       "Effect": "Allow",
       "Action": [
         "cloudformation:DescribeType", "cloudformation:ListExports",
-        "cloudformation:DescribeStacks"
+        "cloudformation:DescribeStacks", "cloudformation:DescribeStackResources"
       ],
       "Resource": "*"
     },
@@ -204,8 +204,13 @@ retrying a held lock 3 times at 2-second intervals. The other commands that
 write state fail on the first attempt, with a different message:
 
 ```text
-Could not acquire lock for stack MyStack (us-east-1) — held by alice@host:4242, operation: deploy, expires in 12m4s. That process is still running — wait for it to finish. Only if you are certain it is gone, run: cdkd force-unlock MyStack --stack-region us-east-1
+Could not acquire lock for stack MyStack (us-east-1) — held by alice@host:4242, operation: deploy, expires in 12m4s. If that run is still working, wait for it to finish. Only if you are certain it is gone, run: cdkd force-unlock MyStack --stack-region us-east-1
 ```
+
+When the holder ran on this machine, cdkd checks its process. Once it is
+gone, both messages add `No process <pid> is running on this machine`: the run
+was killed or crashed. While it runs, the second message says
+`That process is still running` instead.
 
 Those commands are `cdkd destroy`, `cdkd state destroy`, `cdkd import`,
 `cdkd export`, `cdkd orphan`, `cdkd drift --accept`, `cdkd drift --revert` and

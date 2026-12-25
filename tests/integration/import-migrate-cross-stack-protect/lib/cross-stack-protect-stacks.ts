@@ -30,3 +30,31 @@ export class ConsumerStack extends cdk.Stack {
     });
   }
 }
+
+/** Pair D (#9170): the queue and its Export live in a nested stack of the producer. */
+export class NestedProducerStack extends cdk.Stack {
+  static readonly EXPORT_NAME = 'CdkdMigXsDQueueUrl';
+
+  constructor(scope: Construct, id: string, props: cdk.StackProps) {
+    super(scope, id, props);
+    const inner = new cdk.NestedStack(this, 'Inner');
+    const queue = new sqs.Queue(inner, 'MigQueue', {
+      queueName: `cdkd-integ-migxs-d-${this.region}`,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    new cdk.CfnOutput(inner, 'QueueUrlExport', {
+      value: queue.queueUrl,
+      exportName: NestedProducerStack.EXPORT_NAME,
+    });
+  }
+}
+
+export class NestedConsumerStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props: cdk.StackProps) {
+    super(scope, id, props);
+    new ssm.StringParameter(this, 'MigParam', {
+      parameterName: '/cdkd-integ/migxs/d/queue-url',
+      stringValue: cdk.Fn.importValue(NestedProducerStack.EXPORT_NAME),
+    });
+  }
+}

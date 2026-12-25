@@ -264,6 +264,9 @@ gates:
       - "src/analyzer/dag-builder.ts"
       - "src/cli/commands/deploy/helpers.ts"
       - "src/cli/commands/local-profile-credentials-file.ts"
+      - "src/cli/commands/local-invoke/command.ts"
+      - "src/cli/commands/local-invoke-agentcore/command.ts"
+      - "src/cli/commands/local-start-api/command.ts"
       - "src/cli/commands/local-run-task/command.ts"
       - "src/cli/commands/destroy-runner/delete-dag.ts"
       - "src/cli/commands/destroy-runner/delete-resource.ts"
@@ -434,6 +437,7 @@ gates:
       - "src/deployment/optional-resource-deadline.ts"
       - "src/deployment/own-delete-deadline.ts"
       - "src/deployment/deploy-engine/superseded-retry.ts"
+      - "src/deployment/guard-read-retry.ts"
       - "src/provisioning/cloud-control/datasync-secret-move.ts"
       - "src/provisioning/cloud-control/handler-settle.ts"
       - "src/provisioning/cloud-control/delete-false-not-found.ts"
@@ -512,6 +516,8 @@ gates:
       - "src/state/stack-record-removal.ts"
       - "src/state/export-index-store.ts"
       - "src/deployment/intrinsic-resolver/cross-stack/import-value.ts"
+      # events-index/CdkdEventsIndex.tla (#9293).
+      - "src/state/deployment-events-store.ts"
       # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).
       - "src/cli/commands/state/destroy.ts"
       - "src/cli/commands/state/destroy-order.ts"

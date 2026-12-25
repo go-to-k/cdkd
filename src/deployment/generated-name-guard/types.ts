@@ -3,6 +3,7 @@ import type { ProvisionedBy } from '../../provisioning/provider-registry.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import type { RollbackJournal } from '../../types/rollback-journal.js';
 import type { RetainedResource } from '../../state/s3-state-backend.js';
+import { backoffSleep } from '../guard-read-retry.js';
 
 export type GeneratedNameVerdict =
   | { kind: 'free' }
@@ -62,7 +63,8 @@ export interface GeneratedNameGuardInput {
 
 export interface GuardTiming {
   now(): number;
-  sleep(ms: number): Promise<void>;
+  /** Ends early on `signal`, so an interrupted cooldown does not hold the process open. */
+  sleep(ms: number, signal?: AbortSignal): Promise<void>;
   cooldownMs: number;
   cooldownStepMs: number;
 }
@@ -71,11 +73,7 @@ export const GROUP_WINDOW_MS = 15;
 
 export const DEFAULT_TIMING: GuardTiming = {
   now: () => Date.now(),
-  // Unref'd so an interrupted cooldown never holds the process open.
-  sleep: (ms) =>
-    new Promise((resolve) => {
-      setTimeout(resolve, ms).unref?.();
-    }),
+  sleep: backoffSleep,
   // SQS keeps a deleted queue's name for 60s; S3 answers for a just-deleted bucket about as long.
   cooldownMs: 65_000,
   cooldownStepMs: 10_000,

@@ -334,6 +334,12 @@ after 15 minutes or past the resource deadline. CloudFormation completes the
 same update. Before this, the failure handed the half-applied change to the
 rollback.
 
+Deleting an `AWS::CloudFront::ContinuousDeploymentPolicy` waits in every mode
+while its staging distribution is still deploying: CloudFront refuses the
+delete until then. cdkd says so and sends the delete again every 15 seconds,
+for up to 15 minutes, or `--resource-timeout` if that is longer. A destroy
+does the same.
+
 A Lambda-backed custom resource is one wait that every mode keeps. Just before
 cdkd invokes the Lambda function behind an
 `AWS::CloudFormation::CustomResource`, it waits for the function to be

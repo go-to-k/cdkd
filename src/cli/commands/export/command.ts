@@ -743,6 +743,7 @@ export async function exportCommand(
         exportIndexStore,
         resolvedStackName,
         targetRegion,
+        state,
         logger
       );
       if (typeof state.signalReceiverStackId === 'string') {
