@@ -47,7 +47,7 @@ import { writeRecordedMapping } from './overrides.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
 import { resolveImportedProperties } from './resolve-properties.js';
 import { recordImportedOutputs } from './outputs.js';
-import { withNestedOutputAttributes } from './nested-outputs.js';
+import { outputsMayReadNestedStacks, withNestedOutputAttributes } from './nested-outputs.js';
 import { warnConsumersOfRenamedMigration } from './renamed-migration-consumers.js';
 import type { ExportIndexStore } from '../../../state/export-index-store.js';
 import { refuseImportPropertyViolations } from './required-properties.js';
@@ -702,13 +702,13 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       deployedTemplate,
       stackInfo.nestedTemplates
     );
-  const walksChildren =
+  // An output reading a nested stack's runs once the children's records hold theirs.
+  const outputsAfterChildren =
     migrationCfnStackName !== undefined &&
     migrationTree !== undefined &&
     accountIdForNestedSynth !== undefined &&
-    migrationTree.nested.size > 0;
-  // An output can read a nested stack's: the pass runs once the children's records hold theirs.
-  const importedOutputs = walksChildren ? undefined : await recordOutputs();
+    outputsMayReadNestedStacks(recordTemplate, migrationTree.nested.keys());
+  const importedOutputs = outputsAfterChildren ? undefined : await recordOutputs();
   await recordImportOnRollbackJournal(
     stateBackend,
     stackInfo.stackName,
@@ -777,7 +777,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         captureOptions.refused,
         savedEtag
       );
-      if (walksChildren) {
+      if (outputsAfterChildren) {
         const outputs = await withNestedOutputAttributes(stackState, childRecords, recordOutputs);
         await stateBackend.saveState(stackInfo.stackName, targetRegion, stackState, {
           expectedEtag: etag,

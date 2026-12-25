@@ -52,7 +52,11 @@ import { captureObservedForImportedResources } from './observed-capture.js';
 import { collectImportableResources, mergeCfnDerivedOverrides } from './overrides.js';
 import { resolveImportedProperties } from './resolve-properties.js';
 import { recordImportedOutputs } from './outputs.js';
-import { childParametersFromParentRecord, withNestedOutputAttributes } from './nested-outputs.js';
+import {
+  childParametersFromParentRecord,
+  outputsMayReadNestedStacks,
+  withNestedOutputAttributes,
+} from './nested-outputs.js';
 import type { ExportIndexStore } from '../../../state/export-index-store.js';
 import {
   deployedPropertiesOf,
@@ -584,8 +588,12 @@ export async function importNestedStackChildrenRecursive(args: {
           grandchildTemplates,
           { parameters: childBinding.parameters }
         );
-      // A child whose own children follow reads their outputs: its pass runs after them.
-      const childOutputs = childTreeNode.nested.size > 0 ? undefined : await recordChildOutputs();
+      // An output reading a grandchild's runs once the grandchildren's records hold theirs.
+      const outputsAfterGrandchildren = outputsMayReadNestedStacks(
+        childBinding.template,
+        childTreeNode.nested.keys()
+      );
+      const childOutputs = outputsAfterGrandchildren ? undefined : await recordChildOutputs();
       await recordImportOnRollbackJournal(
         stateBackend,
         childStackName,
@@ -646,15 +654,17 @@ export async function importNestedStackChildrenRecursive(args: {
           captureOptions.refused,
           savedEtag
         );
-        const outputs = await withNestedOutputAttributes(
-          childStackState,
-          grandchildRecords,
-          recordChildOutputs
-        );
-        await stateBackend.saveState(childStackName, childRegion, childStackState, {
-          expectedEtag: etag,
-        });
-        await outputs.publish(childStackState);
+        if (outputsAfterGrandchildren) {
+          const outputs = await withNestedOutputAttributes(
+            childStackState,
+            grandchildRecords,
+            recordChildOutputs
+          );
+          await stateBackend.saveState(childStackName, childRegion, childStackState, {
+            expectedEtag: etag,
+          });
+          await outputs.publish(childStackState);
+        }
       }
       args.childRecords.set(childLogicalId, childStackState);
     } finally {

@@ -8515,6 +8515,8 @@ describe('cdkd import', () => {
       expect(mockPrepareRetirement).not.toHaveBeenCalled();
     });
 
+    // Property twin of ExportsServed (specs/tla/migrate-nested-outputs/CdkdMigrateNestedOutputs.tla:95):
+    // once the walk ends, the child's and the parent's records carry the exports CloudFormation had.
     describe("migrated nested stacks' Outputs (go-to-k/cdkd#9198)", () => {
       type Saved = {
         outputs?: Record<string, unknown>;
@@ -8664,6 +8666,9 @@ describe('cdkd import', () => {
         const { state } = lastSave('P~Child');
         expect(state.outputs).toEqual({ QueueUrl: QUEUE_URL, ChildQueueUrl: QUEUE_URL });
         expect(state.exportNames).toEqual(['ChildQueueUrl']);
+        // No output reads a nested stack: each record is written once, as before.
+        const saved = mockSaveState.mock.calls.map((c) => (c as unknown[])[0]);
+        expect(saved).toEqual(['P', 'P~Child']);
       });
 
       it('binds the parameter the parent passes, not its Default', async () => {
@@ -8757,10 +8762,12 @@ describe('cdkd import', () => {
         expect(root.order).toBeGreaterThan(child.order);
       });
 
-      it("leaves the root's export set unknown when the child output it reads is masked", async () => {
+      it.each([
+        ['a dynamic reference', '{{resolve:secretsmanager:s:SecretString:k}}'],
+        ['a masked value', { 'Fn::Join': ['', ['x', '***']] }],
+      ])("leaves the root's export set unknown when the child output it reads is %s", async (_n, value) => {
         scenario({
-          childOutputs: { QueueRef: { Value: { Ref: 'BucketParam' } } },
-          childParameters: { BucketParam: '***' },
+          childOutputs: { QueueRef: { Value: value } },
           rootOutputs: {
             ReExport: {
               Value: { 'Fn::GetAtt': ['Child', 'Outputs.QueueRef'] },

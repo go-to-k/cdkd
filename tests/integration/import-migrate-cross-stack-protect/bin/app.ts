@@ -4,7 +4,11 @@ import {
   ConsumerStack,
   NestedConsumerStack,
   NestedProducerStack,
+  ParentFedConsumerStack,
+  ParentFedProducerStack,
   ProducerStack,
+  RenamedConsumerStack,
+  RenamedProducerStack,
 } from '../lib/cross-stack-protect-stacks.ts';
 
 const app = new cdk.App();
@@ -18,3 +22,16 @@ for (const order of ['A', 'B', 'C'] as const) {
 // Pair D: the export is declared in the producer's nested stack (#9170).
 const nestedProducer = new NestedProducerStack(app, 'CdkdMigXsDProd', { env });
 new NestedConsumerStack(app, 'CdkdMigXsDCons', { env }).addDependency(nestedProducer);
+// Pair E: the nested export reads a parameter its parent passes; the parent re-exports a nested
+// output (#9198).
+const parentFedProducer = new ParentFedProducerStack(app, 'CdkdMigXsEProd', { env });
+new ParentFedConsumerStack(app, 'CdkdMigXsECons', {
+  env,
+  innerQueue: parentFedProducer.innerQueue,
+}).addDependency(parentFedProducer);
+// Pair F: CloudFormation holds the producer under another name than the CDK app gives it (#9199).
+const renamedProducer = new RenamedProducerStack(app, 'CdkdMigXsFProd', {
+  env,
+  ...(app.node.tryGetContext('migxsFCfnName') === 'true' && { stackName: 'CdkdMigXsFProdCfn' }),
+});
+new RenamedConsumerStack(app, 'CdkdMigXsFCons', { env }).addDependency(renamedProducer);

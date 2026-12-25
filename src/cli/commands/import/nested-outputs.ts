@@ -87,6 +87,29 @@ export function plainNestedOutputAttributes(childRecord: StackState): Record<str
 }
 
 /**
+ * Whether an Output may read a nested stack's outputs: its JSON names one of `nestedLogicalIds`
+ * as a `Fn::GetAtt` target (either form) or a `Fn::Sub` variable. Over-approximates, so the caller only ever
+ * runs the pass later than it needs to.
+ */
+export function outputsMayReadNestedStacks(
+  template: CloudFormationTemplate,
+  nestedLogicalIds: Iterable<string>
+): boolean {
+  const outputs = JSON.stringify(template.Outputs ?? {});
+  for (const id of nestedLogicalIds) {
+    const quoted = JSON.stringify(id);
+    if (
+      outputs.includes(quoted) ||
+      outputs.includes(`${quoted.slice(0, -1)}.`) ||
+      outputs.includes(`\${${id}.`)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Runs `pass` with each migrated child's plain outputs as its nested-stack row's attributes, then
  * puts the rows' recorded attributes back: the record keeps what the import read.
  */
