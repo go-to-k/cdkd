@@ -297,36 +297,41 @@ aws s3tables delete-table-bucket --table-bucket-arn "${BUCKET_ARN}" --region "${
 aws kinesis wait stream-not-exists --stream-name "${STREAM_NAME}" --region "${REGION}"
 assert_gone "Bucket still answers after delete-table-bucket" \
   aws s3tables get-table-bucket --table-bucket-arn "${BUCKET_ARN}" --region "${REGION}"
-check_marked_update() { # usage: check_marked_update <mode> <logicalId> <type>
-  local log="${LOG_DIR}/phase5b-$1.log" rc start took
-  start=$(date +%s)
-  set +e
-  CDKD_TEST_UPDATE="update,$1" node "${LOCAL_DIST}" deploy "${STACK}" \
-    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
-    --resource-timeout "$3=5m" >"${log}" 2>&1
-  rc=$?
-  set -e
-  took=$(($(date +%s) - start))
-  cat "${log}"
-  if [ "${rc}" -eq 0 ] || ! grep -qF "Failed to update $2" "${log}"; then
-    echo "FAIL: the deploy did not fail on $2's update (rc=${rc})" >&2
+check_marked_update() { # usage: check_marked_update <log> <rc> <seconds> <logicalId> <type>
+  cat "$1"
+  if [ "$2" -eq 0 ] || ! grep -qF "Failed to update $4" "$1"; then
+    echo "FAIL: the deploy did not fail on $4's update (rc=$2)" >&2
     exit 1
   fi
-  if ! grep -qF "$2 ($3): AWS reports this resource no longer exists (deleted outside cdkd)" "${log}"; then
-    echo "FAIL (#9318): $2 was not named as deleted outside cdkd" >&2
+  if ! grep -qF "$4 ($5): AWS reports this resource no longer exists (deleted outside cdkd)" "$1"; then
+    echo "FAIL (#9318): $4 was not named as deleted outside cdkd" >&2
     exit 1
   fi
-  if grep -qE 'to settle before reverting|re-creating|--revert-failed' "${log}"; then
-    echo "FAIL (#9318): the rollback waited for, re-created or offered to revert the deleted $2" >&2
+  if grep -qE 'to settle before reverting|re-creating|--revert-failed' "$1"; then
+    echo "FAIL (#9318): the rollback waited for, re-created or offered to revert the deleted $4" >&2
     exit 1
   fi
-  if [ "${took}" -gt 240 ]; then
-    echo "FAIL (#9318): the failed deploy of $2 took ${took}s" >&2
+  if [ "$3" -gt 240 ]; then
+    echo "FAIL (#9318): the failed deploy of $4 took $3s" >&2
     exit 1
   fi
 }
-check_marked_update stream Stream AWS::Kinesis::Stream
-check_marked_update bucket Bucket AWS::S3Tables::TableBucket
+START=$(date +%s)
+set +e
+CDKD_TEST_UPDATE=update,stream node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --resource-timeout AWS::Kinesis::Stream=5m >"${LOG_DIR}/phase5b-stream.log" 2>&1
+RC=$?
+set -e
+check_marked_update "${LOG_DIR}/phase5b-stream.log" "${RC}" $(($(date +%s) - START)) Stream AWS::Kinesis::Stream
+START=$(date +%s)
+set +e
+CDKD_TEST_UPDATE=update,bucket node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --resource-timeout AWS::S3Tables::TableBucket=5m >"${LOG_DIR}/phase5b-bucket.log" 2>&1
+RC=$?
+set -e
+check_marked_update "${LOG_DIR}/phase5b-bucket.log" "${RC}" $(($(date +%s) - START)) Bucket AWS::S3Tables::TableBucket
 assert_gone "(#9318) the rollback re-created the deleted Stream" \
   aws kinesis describe-stream-summary --stream-name "${STREAM_NAME}" --region "${REGION}"
 assert_gone "(#9318) the rollback re-created the deleted Bucket" \
