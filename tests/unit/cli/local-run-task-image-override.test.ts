@@ -113,7 +113,7 @@ function makeTask(image: unknown, extra: Record<string, unknown> = {}): unknown 
     taskDefinitionLogicalId: 'TD',
     resource: { Type: 'AWS::ECS::TaskDefinition', Metadata: { 'aws:cdk:path': 'S/Api/Resource' } },
     family: 'fam',
-    containers: [{ name: 'app', essential: true, environment: {}, image }],
+    containers: [{ name: 'app', essential: true, environment: {}, portMappings: [], image }],
     ...extra,
   };
 }
@@ -296,7 +296,7 @@ describe('localRunTaskCommand — same-stack ECR images (go-to-k/cdkd#5768)', ()
       { kind: 'cdk-asset' },
       {
         containers: [
-          { name: 'app', essential: true, environment: {}, image: { kind: 'cdk-asset' } },
+          { name: 'app', essential: true, environment: {}, portMappings: [], image: { kind: 'cdk-asset' } },
           sidecar,
         ],
       }
@@ -315,7 +315,7 @@ describe('localRunTaskCommand — same-stack ECR images (go-to-k/cdkd#5768)', ()
       { kind: 'public', uri: 'nginx' },
       {
         containers: [
-          { name: 'app', essential: true, environment: {}, image: { kind: 'public', uri: 'nginx' } },
+          { name: 'app', essential: true, environment: {}, portMappings: [], image: { kind: 'public', uri: 'nginx' } },
           sidecar,
         ],
       }

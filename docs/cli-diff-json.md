@@ -43,6 +43,8 @@ cdkd diff --all --json | jq '.[] | select(.changes != []) | .stack'
       }
     ],
     "outputChanges": [],
+    "adoptedOrphans": [],
+    "blocking": [],
     "unreadable": [],
     "unreadableContainers": [],
     "unreadableOrphans": [],
@@ -61,6 +63,8 @@ one.
 | --- | --- |
 | `changes` | One entry per changed resource. |
 | `outputChanges` | One entry per changed stack output. |
+| `adoptedOrphans` | Logical IDs the deploy would [adopt from a rollback orphan](cli-diff.md#adopted-from-a-rollback-orphan). |
+| `blocking` | Why the deploy would refuse this stack, one message each; any entry makes the diff [exit `3`](cli-diff.md#exit-3-the-deploy-would-refuse). |
 | `destructiveChanges` | All destructive changes, including those allowed by `--allow-change`. |
 | `keptOldCopies` | Present when the deploy keeps an old copy an earlier deploy replaced, because a stack outside the selection still uses it: `logicalId`, `resourceType`, `constructPath` when recorded, and `heldBy`, the stacks that still use it. |
 | `ownNameHolders` | Present when a replacement re-creates an old copy an earlier deploy replaced and still keeps, under its name: one warning per replacement, as the text output prints it. |
@@ -85,7 +89,8 @@ below appear only when they apply:
 | `attributeChanges` | At least one attribute changes. |
 | `nestedChildHeal` | `true` on a nested stack the deploy updates only so that its own deploy fixes an SSM parameter name an older cdkd recorded with a leading `/`. |
 | `nestedStackTagsChanged` | `true` on a nested stack the deploy updates because its [stack tags](cli-deploy.md#stack-tags) changed, so its resources get the new tags. |
-| `providerReplacement` | An `UPDATE` the deploy carries out by deleting the resource and creating it again; the value says why. |
+| `providerReplacement` | An `UPDATE` the deploy carries out by replacing the resource although no property row says so; the value says why. With `updateUnsupported: may`, the deploy may not replace it. |
+| `updateUnsupported` | `providerReplacement` is present because AWS cannot update the type in place: `will`, or `may` when only the deploy can tell whether anything changes. |
 | `prefixRename` | An `UPDATE` that renames an IAM role or managed policy because the run's [stack-name prefix setting](cli-deploy-tuning-name-migration.md) derives its declared name in the other form: `drops-prefix` or `adds-prefix`. The deploy replaces it, creating the new one first. |
 | `ccApi` | The resource would go through the Cloud Control API. |
 | `movedTo` | A `DELETE` that [`cdkd refactor`](cli-refactor.md) would keep: `{ "stackName", "logicalId" }` of where the resource reappears. |
@@ -188,8 +193,8 @@ What each impact means is under
 ## `children`
 
 `children` holds one record per nested stack, in the same shape as the record
-for a top-level stack. It is filled only with `--recursive` or
-`--fail-on=destructive`, and is empty otherwise.
+for a top-level stack. It is filled only with `--recursive`,
+`--fail-on=destructive` or `--fail-on=broadening`, and is empty otherwise.
 
 ## The three `unreadable` fields
 

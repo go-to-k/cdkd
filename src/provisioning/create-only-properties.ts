@@ -29,6 +29,13 @@ export function createOnlyLookupFellBack(resourceType: string): boolean {
   return fellBackTypes.has(resourceType);
 }
 
+const noUpdateHandlerTypes = new Set<string>();
+
+/** Known only once the type's create-only paths were read from the live registry. */
+export function hasNoUpdateHandler(resourceType: string): boolean {
+  return noUpdateHandlerTypes.has(resourceType);
+}
+
 interface InFlightLookup {
   readonly scheduled: ScheduledTask<DescribeTypeCommandOutput>;
   awaited: boolean;
@@ -38,6 +45,7 @@ export function clearCreateOnlyPropertiesCache(): void {
   createOnlyPropertiesCache.clear();
   inFlightLookups.clear();
   fellBackTypes.clear();
+  noUpdateHandlerTypes.clear();
 }
 
 export function getCreateOnlyPropertyPaths(
@@ -125,7 +133,10 @@ function lookupCreateOnlyPropertyPaths(
   const lookup: InFlightLookup = { scheduled, awaited: !background };
   inFlightLookups.set(resourceType, lookup);
   const entry: Promise<ReadonlyArray<readonly string[]>> = scheduled.promise
-    .then((response) => parseCreateOnlyResponse(resourceType, response.Schema))
+    .then((response) => {
+      if (response.ProvisioningType === 'IMMUTABLE') noUpdateHandlerTypes.add(resourceType);
+      return parseCreateOnlyResponse(resourceType, response.Schema);
+    })
     .catch((error: unknown) => {
       if (error instanceof BackgroundTaskCancelledError) return [];
       if (createOnlyPropertiesCache.get(resourceType) === entry) {

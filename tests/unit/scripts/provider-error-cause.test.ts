@@ -11,6 +11,7 @@
 import { spawnSync } from 'node:child_process';
 import {
   cpSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -19,7 +20,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { afterAll, afterEach, describe, expect, it } from 'vite-plus/test';
 
 import {
   analyzeFile,
@@ -36,16 +37,27 @@ const REPO_ROOT = resolve(import.meta.dirname, '../../..');
 const SCRIPT = join(REPO_ROOT, 'scripts/check-provider-error-cause.ts');
 const SRC_DIR = join(REPO_ROOT, 'src');
 const PROVIDERS = 'provisioning/providers';
-// Every probe below copies the whole of `src/` and runs the critic over it.
+// Every probe below runs the critic over a whole copy of `src/`.
 const SPAWN_TIMEOUT_MS = CONTENDED_CASE_TIMEOUT_MS;
 
 const scratchDirs: string[] = [];
 
+/** Original texts of the files the running probe edited, by absolute path. */
+const edited = new Map<string, string>();
+
+let sharedCopy: string | undefined;
+
 afterEach(() => {
+  for (const [path, text] of edited) writeFileSync(path, text);
+  edited.clear();
   while (scratchDirs.length > 0) {
     const dir = scratchDirs.pop();
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
+});
+
+afterAll(() => {
+  if (sharedCopy !== undefined) rmSync(sharedCopy, { recursive: true, force: true });
 });
 
 function scratch(prefix: string): string {
@@ -54,25 +66,39 @@ function scratch(prefix: string): string {
   return dir;
 }
 
-/** A throwaway COPY of the real `src/` tree, for mutation probes. */
-function copySrcTree(): string {
-  const dest = join(scratch('cdkd-cause-probe-'), 'src');
+function copySrcInto(parent: string): string {
+  const dest = join(parent, 'src');
   cpSync(SRC_DIR, dest, { recursive: true });
   return dest;
 }
 
-function mutate(dir: string, file: string, from: string, to: string): void {
-  const path = join(dir, file);
+/**
+ * One COPY of the real `src/` tree for every probe. Change it only through `edit`, which
+ * `afterEach` undoes; a probe that adds or removes files takes its own `copySrcInto(scratch(...))`.
+ */
+function copySrcTree(): string {
+  sharedCopy ??= mkdtempSync(join(tmpdir(), 'cdkd-cause-probe-'));
+  const dest = join(sharedCopy, 'src');
+  return existsSync(dest) ? dest : copySrcInto(sharedCopy);
+}
+
+function edit(path: string, change: (text: string) => string): void {
   const text = readFileSync(path, 'utf8');
-  // A probe anchored on a non-unique string proves nothing about WHICH site
-  // moved, so uniqueness is asserted rather than assumed.
-  expect(text.split(from).length - 1, `probe anchor must be unique in ${file}`).toBe(1);
-  writeFileSync(path, text.replace(from, to));
+  if (!edited.has(path)) edited.set(path, text);
+  writeFileSync(path, change(text));
+}
+
+function mutate(dir: string, file: string, from: string, to: string): void {
+  edit(join(dir, file), (text) => {
+    // A probe anchored on a non-unique string proves nothing about WHICH site
+    // moved, so uniqueness is asserted rather than assumed.
+    expect(text.split(from).length - 1, `probe anchor must be unique in ${file}`).toBe(1);
+    return text.replace(from, to);
+  });
 }
 
 function append(dir: string, file: string, text: string): void {
-  const path = join(dir, file);
-  writeFileSync(path, `${readFileSync(path, 'utf8')}\n${text}\n`);
+  edit(join(dir, file), (original) => `${original}\n${text}\n`);
 }
 
 interface RunResult {
@@ -92,7 +118,7 @@ function run(args: readonly string[], script = SCRIPT): RunResult {
 }
 
 // The probes run the CLI IN-PROCESS (`runCritic` is `main` with its output
-// captured): each probe still scans a whole fresh copy of `src/` from disk, but
+// captured): each probe still scans a whole copy of `src/` from disk, but
 // the critic's parse and analysis memos carry across probes, so only the files
 // a probe mutated (and their split-provider families) are re-analysed. The
 // entrypoint block below still spawns the real script.
@@ -917,7 +943,7 @@ describe('provider error-cause critic — probes against the REAL src/ tree', ()
   }, SPAWN_TIMEOUT_MS);
 
   it('FAILS the providers-subtree floor when that subtree drops out of an otherwise large scan', () => {
-    const dir = copySrcTree();
+    const dir = copySrcInto(scratch('cdkd-cause-floor-'));
     rmSync(join(dir, PROVIDERS), { recursive: true, force: true });
     const { status, stderr } = runCheck(dir);
     expect(status).toBe(1);

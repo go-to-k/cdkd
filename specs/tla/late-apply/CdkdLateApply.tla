@@ -25,6 +25,10 @@
      src/deployment/unsettled-convergence.ts
      src/deployment/deploy-engine/observed-capture.ts
      src/deployment/deploy-engine/observed-capture-unapplied.ts
+     src/cli/commands/drift/revert-unapplied-mark.ts
+     src/cli/commands/drift/revert-deploy-sent.ts
+     src/cli/commands/drift/report-json.ts
+     src/state/unsettled-properties.ts
 
    ONE resource R routed through Cloud Control, ONE property P.  AWS holds
    `visible` (what a read returns) and `pending` (an accepted write not yet
@@ -123,6 +127,9 @@
      A8  The record's value of P is a template's, never one copied from an
          AWS read (`awsReadRecordedKeys`: an import or a kept live removal,
          #8724); such a value is replaced by the read as before.
+     A9  Under "sent", P's value is unmasked, holds no dynamic reference, is
+         compared by drift's own normalization and is no ELBv2 attribute
+         list; the revert never refuses such a P this way (#9108 residue).
 
    FORWARD REMOVAL ON THE CLOUD CONTROL ROUTE (#8493).  A forward removal
    whose read-back lags is recorded applied (A6); the rollback's re-add was a
@@ -211,9 +218,26 @@
      RevertKeepsRemoval the same for a deploy that removed P.
    LV.cfg ("gate") holds RevertKeepsDeploy; LV-prefix.cfg ("nogate", main
    before #9108) violates it: a deploy's read lags, the record keeps A, B
-   lands, drift reports B and the revert sends A back.  LV-removal.cfg
-   violates RevertKeepsRemoval on main (#9108 case 2, open): a removal whose
-   read lags is recorded applied (A6) over a snapshot that still holds P. *)
+   lands, drift reports B and the revert sends A back.
+   PartialRevert: a revert of the resource's OTHER keys refuses P and
+   rebuilds the record's marks by name (revert-unapplied-mark.ts#withUnappliedMarksKept,
+   revert-unapplied-mark.ts#withRevertMarks), keeping P's mark and, in "gate"
+   (main), its `late` note (unsettled-properties.ts#withUnsettledReplacedKeysOf).
+   `drift --accept`'s rebuild of another key's mark is the same action
+   (report-json.ts#settleUnsettled).  LV-partial-prefix.cfg ("dropstamp", main before
+   the fix) violates RevertKeepsDeploy: the rebuild drops `late`, and the
+   next revert sends A back.  LV-removal.cfg ("gate", main before cases 2-4)
+   violates RevertKeepsRemoval: a removal whose read lags is recorded applied
+   (A6) over a snapshot that still holds P.
+   "sent" (main, #9108 cases 2-4): the revert also refuses P while AWS holds
+   the record's value, the value the deploy sent (revert-deploy-sent.ts#deploySentKeys).
+   A removed P counts only on the Cloud Control route (`Detect` stands for
+   it): there the record names a removal its read still showed
+   (`ccRemovalShownKeys`, removal-shown-keys.ts); an SDK route keeps no such
+   name, so its lagging removal stays open.  LV-removal-sent.cfg holds both
+   properties; LV-sent.cfg (an SDK route, no drain mark: a drain that cannot
+   tell the late value from AWS's spelling, #9108 cases 3-4) holds
+   RevertKeepsDeploy, and LV-sent-prefix.cfg ("gate") violates it. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm,
@@ -373,7 +397,8 @@ Land ==
 \* `cdkd drift --revert` of P (#9108): AWS differs from the snapshot.
 RevertRefused ==
   \/ rec.uns /\ rec.val # rec.obs
-  \/ DriftRevertMode = "gate" /\ rec.uns /\ rec.late
+  \/ DriftRevertMode \in {"gate", "dropstamp", "sent"} /\ rec.uns /\ rec.late
+  \/ DriftRevertMode = "sent" /\ visible = rec.val /\ (rec.val # Removed \/ Detect)
 
 DriftRevert ==
   /\ DriftRevertMode # "none"
@@ -388,6 +413,14 @@ DriftRevert ==
   /\ fresh' = FALSE
   /\ UNCHANGED <<pending, phase, seg, n, rbGoal, goal>>
 
+\* A revert of another key (not modelled, A1) while P is refused.
+PartialRevert ==
+  /\ DriftRevertMode # "none"
+  /\ RevertRefused
+  /\ rec' = [rec EXCEPT !.late = @ /\ DriftRevertMode # "dropstamp"]
+  /\ fresh' = FALSE
+  /\ UNCHANGED <<visible, pending, phase, seg, n, rbGoal, goal, undone, undoneRemoval>>
+
 LagSet == IF Lags THEN BOOLEAN ELSE {FALSE}
 
 Next ==
@@ -398,6 +431,7 @@ Next ==
   \/ \E l \in LagSet, ok \in BOOLEAN : ManualRollback(l, ok)
   \/ Land
   \/ DriftRevert
+  \/ PartialRevert
 
 Spec == Init /\ [][Next]_vars
 

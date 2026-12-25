@@ -120,12 +120,16 @@ function stateWith(extra: { drifted?: Partial<ResourceState>; settled?: Partial<
 async function runDrift(
   state: StackState,
   flags: string[],
-  update: (context?: UpdateContext) => Promise<unknown> = async () => ({ physicalId: 'drifted', attributes: {} }),
+  update: (context?: UpdateContext, properties?: Record<string, unknown>) => Promise<unknown> = async () => ({
+    physicalId: 'drifted',
+    attributes: {},
+  }),
   inTransition?: (
     names: ReadonlySet<string>,
     recordedProperties?: Record<string, unknown>
   ) => Promise<ReadonlySet<string>>,
-  revertLands = true
+  revertLands = true,
+  awsOf?: (physicalId: string, reverted: boolean) => Record<string, unknown>
 ): Promise<{
   stdout: string;
   saved: StackState | undefined;
@@ -139,7 +143,9 @@ async function runDrift(
   let reverted = false;
   mockGetState.mockResolvedValue({ state, etag: '"etag-1"' });
   const read = async (physicalId: string) =>
-    physicalId === 'drifted' && !(reverted && revertLands)
+    awsOf !== undefined
+      ? awsOf(physicalId, reverted && revertLands)
+      : physicalId === 'drifted' && !(reverted && revertLands)
       ? { DeliveryStreamName: 'drifted', DeliveryStreamType: 'KinesisStreamAsSource' }
       : { DeliveryStreamName: physicalId, DeliveryStreamType: 'DirectPut' };
   mockGetProvider.mockImplementation(() => ({
@@ -151,7 +157,7 @@ async function runDrift(
     },
     update: vi.fn(async (...sent: unknown[]) => {
       updates++;
-      const result = await update(sent[5] as UpdateContext | undefined);
+      const result = await update(sent[5] as UpdateContext | undefined, sent[3] as Record<string, unknown>);
       reverted = true;
       return result;
     }),
@@ -267,5 +273,98 @@ describe('drift --revert of a value AWS applied after the deploy read it (go-to-
     );
     expect(updates).toBe(0);
     expect(stdout).toContain(`refused to revert ${LATE}: AWS may apply`);
+  });
+
+  describe('a revert of the resource\'s other keys keeps the refused key\'s stamp', () => {
+    const KEY_TYPE = 'KeyType';
+    /** The deploy landed `KinesisStreamAsSource`; ENC drifted out of band and the revert puts it back. */
+    const awsOf =
+      (encLanded: boolean) =>
+      (physicalId: string, reverted: boolean): Record<string, unknown> =>
+        physicalId === 'drifted'
+          ? {
+              DeliveryStreamName: 'drifted',
+              [LATE]: 'KinesisStreamAsSource',
+              [ENC]: { [KEY_TYPE]: reverted || encLanded ? 'AWS_OWNED_CMK' : 'CUSTOMER_MANAGED_CMK' },
+            }
+          : { DeliveryStreamName: physicalId, DeliveryStreamType: 'DirectPut' };
+    const stamped = (more: Partial<ResourceState>): Partial<ResourceState> => ({
+      properties: { DeliveryStreamName: 'drifted', [LATE]: 'DirectPut', [ENC]: { [KEY_TYPE]: 'AWS_OWNED_CMK' } },
+      observedProperties: { DeliveryStreamName: 'drifted', [LATE]: 'DirectPut', [ENC]: { [KEY_TYPE]: 'AWS_OWNED_CMK' } },
+      unsettledReplacedKeys: [LATE],
+      ...more,
+    });
+
+    async function twoReverts(
+      record: Partial<ResourceState>,
+      rebuilds: boolean,
+      update?: (context?: UpdateContext, properties?: Record<string, unknown>) => Promise<unknown>
+    ): Promise<{ first: StackState; sent: Array<Record<string, unknown>> }> {
+      const sent: Array<Record<string, unknown>> = [];
+      const initial = stateWith({ drifted: record });
+      const first = await runDrift(
+        initial,
+        ['--revert', '--yes'],
+        async (context, properties) => {
+          sent.push(properties ?? {});
+          return update !== undefined ? update(context, properties) : { physicalId: 'drifted', attributes: {} };
+        },
+        undefined,
+        true,
+        awsOf(false)
+      );
+      expect(first.updates).toBe(1);
+      expect(sent[0]?.[ENC]).toEqual({ [KEY_TYPE]: 'AWS_OWNED_CMK' });
+      expect(sent[0]?.[LATE]).not.toBe('DirectPut');
+      expect(first.stdout).toContain(`refused to revert ${LATE}: AWS may apply the last deploy's value`);
+      // A revert that rebuilds no mark leaves the state as it was.
+      expect(first.saved !== undefined).toBe(rebuilds);
+      const after = first.saved ?? initial;
+      const record1 = after.resources['Drifted']!;
+      expect(record1.unsettledProperties).toContain(LATE);
+      expect(record1.unsettledReplacedKeys).toEqual([LATE]);
+
+      logLines.length = 0;
+      mockSaveState.mockClear();
+      const second = await runDrift(after, ['--revert', '--yes'], undefined, undefined, true, awsOf(true));
+      expect(second.updates).toBe(0);
+      expect(second.stdout).toContain(`refused to revert ${LATE}: AWS may apply the last deploy's value`);
+      return { first: after, sent };
+    }
+
+    it('when the revert settles a failed update\'s mark on another key', async () => {
+      await twoReverts(stamped({ unsettledProperties: [ENC, LATE].sort() }), true);
+    });
+
+    it('when the revert\'s own update leaves another key unsettled', async () => {
+      const { first } = await twoReverts(stamped({ unsettledProperties: [LATE] }), true, async () => ({
+        physicalId: 'drifted',
+        attributes: {},
+        leftUnsettled: [ENC],
+      }));
+      expect(first.resources['Drifted']?.unsettledProperties).toEqual([ENC, LATE].sort());
+    });
+
+    it('when the drift is the only change besides the stamped key', async () => {
+      await twoReverts(stamped({ unsettledProperties: [LATE] }), false);
+    });
+  });
+
+  it('drift --accept keeps the stamp of a key it leaves unsettled', async () => {
+    const { saved } = await runDrift(
+      stateWith({
+        drifted: {
+          properties: { DeliveryStreamName: 'renamed', DeliveryStreamType: 'DirectPut' },
+          unsettledProperties: ['DeliveryStreamName', LATE],
+          unsettledReplacedKeys: [LATE],
+        },
+      }),
+      ['--accept', '--yes'],
+      undefined,
+      async () => new Set([LATE])
+    );
+    expect(saved).toBeDefined();
+    expect(saved!.resources['Drifted']?.unsettledProperties).toEqual([LATE]);
+    expect(saved!.resources['Drifted']?.unsettledReplacedKeys).toEqual([LATE]);
   });
 });

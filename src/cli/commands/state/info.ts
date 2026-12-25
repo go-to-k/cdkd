@@ -33,6 +33,7 @@ import { BOOTSTRAP_MARKER_PREFIX, parseBootstrapMarker } from '../../../assets/a
 import type { StackState } from '../../../types/state.js';
 import { expectedOwnerParam } from '../../../utils/expected-bucket-owner.js';
 import { rebuildClientForBucketRegion } from '../../../utils/bucket-region-client.js';
+import { writeStdout } from '../../../utils/terminal-write.js';
 
 function formatBucketSource(source: StateBucketSource): string {
   switch (source) {
@@ -290,7 +291,7 @@ async function stateInfoCommand(options: {
         );
       }
     }
-    process.stdout.write(`${lines.join('\n')}\n`);
+    writeStdout(`${lines.join('\n')}\n`);
   } finally {
     // The original `awsClients.s3` is shared and owned by `awsClients.destroy()`.
     regionCorrectedS3?.destroy();

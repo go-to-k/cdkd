@@ -37,6 +37,7 @@ import {
   displayDriftValue,
   reportHeading,
 } from './report.js';
+import { writeStderr, writeStdout } from '../../../utils/terminal-write.js';
 
 const GRANT_REMOVAL_VERB: Readonly<Record<string, string>> = {
   ManagedPolicyArns: 'detaches managed policy',
@@ -137,13 +138,13 @@ export function humanTextSink(json: boolean | undefined): HumanTextSink {
   return json
     ? {
         write: (chunk: string): void => {
-          process.stderr.write(chunk);
+          writeStderr(chunk);
         },
         stream: process.stderr,
       }
     : {
         write: (chunk: string): void => {
-          process.stdout.write(chunk);
+          writeStdout(chunk);
         },
         stream: process.stdout,
       };

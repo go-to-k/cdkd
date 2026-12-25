@@ -77,6 +77,24 @@ above and names the earlier deploy in its messages:
 | Added back to the template, and gone from AWS | Re-creates it, printing `<id> (<type>) was deleted by an earlier cdkd deploy; re-creating it.` |
 | Still left out of the template | Plans its delete again. |
 
+A replacement can delete the old resource while its record still names it:
+
+- before creating the new one (a type AWS links one at a time, `--replace`
+  over a held name, `--recreate-via-*`, a type that cannot be updated in place);
+- after creating the new one, when its delete cannot wait for the end of the
+  deploy (an IAM inline policy, a new copy keeping the old physical id, or a
+  record holding `NoEcho` values);
+- inside the resource's own update (an IAM role or managed policy, an ACM
+  certificate, an API Gateway resource).
+
+Before that delete the deploy records the resource in the state: one state
+write, shared by such deletes that start together. A deploy killed before the
+new record is saved, or a failed one whose old resource is gone, leaves the
+next deploy checking it as above, the change reverted or not. It re-creates
+the resource when AWS reports the old one gone, with the same
+`was deleted by an earlier cdkd deploy; re-creating it.` line, and refuses as
+in the table when AWS cannot be read.
+
 ### Edge cases
 
 - **A signal just after a stack is picked up.** For a short time after cdkd

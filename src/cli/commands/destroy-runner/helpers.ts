@@ -130,7 +130,8 @@ export async function releaseRegistryMarkerAfterDestroy(
 export function holdsSameResourcesAs(snapshot: StackState, current: StackState): boolean {
   return (
     isDeepStrictEqual(snapshot.resources, current.resources) &&
-    isDeepStrictEqual(snapshot.supersededResources, current.supersededResources)
+    isDeepStrictEqual(snapshot.supersededResources, current.supersededResources) &&
+    isDeepStrictEqual(snapshot.orphans, current.orphans)
   );
 }
 

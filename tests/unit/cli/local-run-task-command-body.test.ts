@@ -126,7 +126,7 @@ vi.mock('../../../src/local/ecs-task-resolver.js', async (importOriginal) => ({
     taskDefinitionLogicalId: 'TaskDef',
     family: 'cdkd-unit-family',
     // A local CDK asset image: `--image-override` has nothing pinned to cover.
-    containers: [{ name: 'app', environment: {}, image: { kind: 'cdk-asset' } }],
+    containers: [{ name: 'app', environment: {}, portMappings: [], image: { kind: 'cdk-asset' } }],
     taskRoleArn: undefined,
   })),
   detectEcsImageResolutionNeeds: vi.fn(() => ({ needsCrossStackResolver: false })),
@@ -1455,5 +1455,27 @@ describe('localRunTaskCommand body: SIGTERM tears down what SIGINT does (go-to-k
 
     expect(during).toBe(before + 1);
     expect(process.listeners('SIGTERM').length).toBe(before);
+  });
+});
+
+describe('localRunTaskCommand body: --host-port', () => {
+  it('hands the runner a task whose port mapping carries the moved host port', async () => {
+    const { resolveEcsTaskTarget } = await import('../../../src/local/ecs-task-resolver.js');
+    const resolved = vi.mocked(resolveEcsTaskTarget)(
+      undefined as never,
+      undefined as never,
+      undefined as never
+    );
+    resolved.containers[0]!.portMappings = [{ containerPort: 80, protocol: 'tcp' }];
+    vi.mocked(resolveEcsTaskTarget).mockReturnValueOnce(resolved);
+
+    await runTask(['--host-port', '80=8080']);
+
+    const [task, runOpts] = runEcsTaskMock.mock.calls[0] as [
+      { containers: Array<{ portMappings: Array<{ hostPort?: number }> }> },
+      { hostPortOverrides?: Record<number, number> },
+    ];
+    expect(task.containers[0]?.portMappings[0]?.hostPort).toBe(8080);
+    expect(runOpts.hostPortOverrides).toEqual({ 80: 8080 });
   });
 });

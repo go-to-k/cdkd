@@ -80,6 +80,14 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       environment: { ...project.environment, environmentVariables: [{ name: 'A', value: 'a' }] },
       secondaryArtifacts: [
         { type: 'S3', artifactIdentifier: 'art', location: artifacts.ref, name: 'out' },
+        { type: 'S3', artifactIdentifier: 'unnamed', location: artifacts.ref },
+      ],
+      secondarySources: [
+        {
+          type: 'GITHUB',
+          sourceIdentifier: 'pub',
+          location: 'https://github.com/aws/aws-cdk.git',
+        },
       ],
       encryptionKey: 'alias/aws/s3',
     });
@@ -108,7 +116,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
   }
 
   private addCompute(role: iam.Role): void {
-    const code = { zipFile: 'def h(e, c): return 1' };
+    const code = { zipFile: 'def h(e, c): return {"hookStatus": "SUCCEEDED"}' };
     const runtime = { runtime: 'python3.13', handler: 'index.h', role: role.roleArn };
     const fn = new lambda.CfnFunction(this, 'Fn', { ...runtime, code, deadLetterConfig: {} });
     const version = new lambda.CfnVersion(this, 'FnVersion', { functionName: fn.ref });
@@ -178,8 +186,62 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
           roleArn: role.roleArn,
           ecsParameters: { taskDefinitionArn: fargate.ref },
         },
+        {
+          id: 'strategy',
+          arn: cluster.attrArn,
+          roleArn: role.roleArn,
+          ecsParameters: {
+            taskDefinitionArn: fargate.ref,
+            capacityProviderStrategy: [{ capacityProvider: 'FARGATE' }],
+            networkConfiguration: { awsVpcConfiguration: { subnets } },
+          },
+        },
       ],
     });
+    new scheduler.CfnSchedule(this, 'TaskSchedule', {
+      flexibleTimeWindow: { mode: 'OFF' },
+      scheduleExpression: 'rate(1 day)',
+      state: 'DISABLED',
+      target: {
+        arn: cluster.attrArn,
+        roleArn: role.roleArn,
+        ecsParameters: {
+          taskDefinitionArn: fargate.ref,
+          capacityProviderStrategy: [{ capacityProvider: 'FARGATE' }],
+          networkConfiguration: { awsvpcConfiguration: { subnets } },
+        },
+      },
+    });
+    const hookRole = new iam.Role(this, 'HookRole', {
+      assumedBy: new iam.ServicePrincipal('ecs.amazonaws.com'),
+      inlinePolicies: {
+        invoke: new iam.PolicyDocument({
+          statements: [
+            new iam.PolicyStatement({
+              actions: ['lambda:InvokeFunction'],
+              resources: [fn.attrArn, `${fn.attrArn}:*`],
+            }),
+          ],
+        }),
+      },
+    });
+    const family = new ecs.CfnService(this, 'FamilyService', {
+      cluster: cluster.ref,
+      taskDefinition: `${NAME}-fargate`,
+      desiredCount: 0,
+      launchType: 'FARGATE',
+      networkConfiguration: { awsvpcConfiguration: { subnets } },
+      deploymentConfiguration: {
+        lifecycleHooks: [
+          {
+            hookTargetArn: fn.attrArn,
+            roleArn: hookRole.roleArn,
+            lifecycleStages: ['PRE_SCALE_UP'],
+          },
+        ],
+      },
+    });
+    family.addDependency(fargate);
     new ecs.CfnService(this, 'SpotService', {
       cluster: cluster.ref,
       taskDefinition: fargate.ref,
@@ -305,6 +367,25 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         },
       ],
     });
+    new autoscaling.CfnAutoScalingGroup(this, 'MixedScaling', {
+      minSize: '0',
+      maxSize: '0',
+      vpcZoneIdentifier: vpc.publicSubnets.map((s) => s.subnetId),
+      mixedInstancesPolicy: {
+        launchTemplate: {
+          launchTemplateSpecification: {
+            launchTemplateId: template.ref,
+            version: template.attrLatestVersionNumber,
+          },
+          overrides: [
+            {
+              instanceType: 't3.micro',
+              launchTemplateSpecification: { launchTemplateId: template.ref, version: '1' },
+            },
+          ],
+        },
+      },
+    });
     new dlm.CfnLifecyclePolicy(this, 'Snapshots', {
       description: 'd',
       state: 'DISABLED',
@@ -322,7 +403,10 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
             name: 'weekly',
             createRule: { cronExpression: 'cron(0 0 ? * 1 *)' },
             retainRule: { count: 3 },
-            crossRegionCopyRules: [{ target: 'us-west-2', encrypted: false }],
+            crossRegionCopyRules: [
+              { target: 'us-west-2', encrypted: false },
+              { target: 'us-east-2', encrypted: true },
+            ],
           },
         ],
       },
@@ -370,6 +454,14 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     const closed = new ec2.CfnSecurityGroup(this, 'EgressGroup', {
       groupDescription: 'd',
       vpcId: vpc.vpcId,
+      securityGroupIngress: [
+        {
+          ipProtocol: 'tcp',
+          fromPort: 443,
+          toPort: 443,
+          sourceSecurityGroupId: group.securityGroupId,
+        },
+      ],
     });
     new ec2.CfnSecurityGroupEgress(this, 'Egress', {
       groupId: closed.attrGroupId,
@@ -473,6 +565,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       ipAddressVersion: 'IPV4',
       addresses: ['203.0.113.0/24', '192.0.2.0/24', '198.51.100.0/24'],
     });
+    this.addWebAcl();
     new batch.CfnJobDefinition(this, 'BatchJob', {
       type: 'container',
       ecsProperties: {
@@ -505,6 +598,51 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
           },
         ],
       }),
+    });
+  }
+
+  /** One statement per nesting level, each leaving out the fragment's fallback behavior. */
+  private addWebAcl(): void {
+    const fragment = {
+      byteMatchStatement: {
+        fieldToMatch: { uriFragment: {} },
+        positionalConstraint: 'EXACTLY',
+        searchString: 'x',
+        textTransformations: [{ priority: 0, type: 'NONE' }],
+      },
+    };
+    const statements: Record<string, wafv2.CfnWebACL.StatementProperty> = {
+      own: fragment,
+      not: { notStatement: { statement: fragment } },
+      and: { andStatement: { statements: [fragment, fragment] } },
+      or: { orStatement: { statements: [fragment, fragment] } },
+      rate: {
+        rateBasedStatement: { aggregateKeyType: 'IP', limit: 100, scopeDownStatement: fragment },
+      },
+      managed: {
+        managedRuleGroupStatement: {
+          vendorName: 'AWS',
+          name: 'AWSManagedRulesAmazonIpReputationList',
+          scopeDownStatement: fragment,
+        },
+      },
+    };
+    const visibilityConfig = (metricName: string) => ({
+      cloudWatchMetricsEnabled: false,
+      sampledRequestsEnabled: false,
+      metricName,
+    });
+    new wafv2.CfnWebACL(this, 'WebAcl', {
+      scope: 'REGIONAL',
+      defaultAction: { allow: {} },
+      visibilityConfig: visibilityConfig('acl'),
+      rules: Object.entries(statements).map(([name, statement], priority) => ({
+        name,
+        priority,
+        statement,
+        visibilityConfig: visibilityConfig(name),
+        ...(name === 'managed' ? { overrideAction: { none: {} } } : { action: { count: {} } }),
+      })),
     });
   }
 

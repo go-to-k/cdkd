@@ -42,6 +42,7 @@ import {
   warnUnreadableTreeNodes,
 } from './show-containers.js';
 import { withoutRecordedOidcSecrets } from '../../../provisioning/providers/elbv2/oidc-secret.js';
+import { writeStdout } from '../../../utils/terminal-write.js';
 
 async function stateShowCommand(
   stackName: string,
@@ -123,7 +124,7 @@ export async function printStackShow(
 
     repairTreeForTextRender(treeWithLocks, logger, renderRecovery(options, setup));
     const lines = renderTreeWithChildren(treeWithLocks, borrowed);
-    process.stdout.write(`${lines.join('\n')}\n`);
+    writeStdout(`${lines.join('\n')}\n`);
     return;
   }
 
@@ -150,9 +151,7 @@ export async function printStackShow(
     logger,
     renderRecovery(options, setup)
   );
-  process.stdout.write(
-    `${renderStateBlock(stateResult.state, lockInfo, true, segments).join('\n')}\n`
-  );
+  writeStdout(`${renderStateBlock(stateResult.state, lockInfo, true, segments).join('\n')}\n`);
 }
 
 /** Callers must run repairRecordForTextRender over the record first. */
