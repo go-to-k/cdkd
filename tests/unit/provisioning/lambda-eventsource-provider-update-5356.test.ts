@@ -76,6 +76,26 @@ describe('LambdaEventSourceMappingProvider (issue #5356)', () => {
     provider = new LambdaEventSourceMappingProvider();
   });
 
+  it.each([
+    ['a revert', { desiredFromAwsReadback: true }, 5, undefined],
+    ['a revert that changes it', { desiredFromAwsReadback: true }, 6, 6],
+    ['a deploy', undefined, 5, 5],
+  ])('FilterCriteria on %s (#9286)', async (_label, context, held, sent) => {
+    const filter = (n: number) => ({ Filters: [{ Pattern: `{"n":[${n}]}` }] });
+    const wanted = sent ?? held;
+    await provider.update(
+      'M',
+      UUID,
+      TYPE,
+      { ...MQ, BatchSize: 10, FilterCriteria: filter(wanted) },
+      { ...MQ, BatchSize: 20, FilterCriteria: filter(context && sent !== undefined ? 5 : wanted) },
+      context
+    );
+    const input = inputOf(UpdateEventSourceMappingCommand);
+    expect(input?.['BatchSize']).toBe(10);
+    expect(input?.['FilterCriteria']).toEqual(sent === undefined ? undefined : filter(sent));
+  });
+
   it('sends a declared MaximumBatchingWindowInSeconds of 0 on create', async () => {
     await provider.create('Esm', TYPE, { ...KAFKA, Topics: ['t'], MaximumBatchingWindowInSeconds: 0 });
     expect(inputOf(CreateEventSourceMappingCommand)).toHaveProperty(
