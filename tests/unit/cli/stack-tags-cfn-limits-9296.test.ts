@@ -24,7 +24,7 @@ describe('stackTagsProblem (#9296)', () => {
     ['a one-character key and value', { k: 'v' }],
     ['a key with aws: inside, not as a prefix', { 'team:aws:x': 'v' }],
     ['a key starting with "aws" but no colon', { awsAccount: 'v' }],
-    ['multi-byte characters counted as code points', { ['🏷'.repeat(maxKeyLength)]: '値'.repeat(maxValueLength) }],
+    ['multi-byte characters counted as code points', { ['🏷'.repeat(maxKeyLength)]: '\u5024'.repeat(maxValueLength) }],
   ];
   it.each(accepted)('accepts %s', (_label, tags) => {
     expect(stackTagsProblem(tags)).toBeUndefined();
