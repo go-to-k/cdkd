@@ -92,6 +92,9 @@ BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
 # lost-child-readers/CdkdLostChildReaders.tla.
 CI_CONFIGS="$CI_CONFIGS lost-child-readers/L"
 BUG_CONFIGS="$BUG_CONFIGS lost-child-readers/L-prefix:ReaderOnLiveChild"
+# migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).
+CI_CONFIGS="$CI_CONFIGS migrate-nested-outputs/M"
+BUG_CONFIGS="$BUG_CONFIGS migrate-nested-outputs/M-prefix:ExportsServed migrate-nested-outputs/M-root-prefix:ExportsServed"
 # lost-resolvers/CdkdLostResolvers.tla.
 CI_CONFIGS="$CI_CONFIGS lost-resolvers/LR"
 BUG_CONFIGS="$BUG_CONFIGS lost-resolvers/LR-prefix:ResolverBackOrNamed"
@@ -300,6 +303,7 @@ module_for() {
     topic-recreate) echo CdkdTopicRecreate.tla ;;
     lost-child-readers) echo CdkdLostChildReaders.tla ;;
     lost-resolvers) echo CdkdLostResolvers.tla ;;
+    migrate-nested-outputs) echo CdkdMigrateNestedOutputs.tla ;;
     regenerated-secret) echo CdkdRegeneratedSecret.tla ;;
     band-recreate) echo CdkdBandRecreate.tla ;;
     gc-scan) echo CdkdGcScan.tla ;;
