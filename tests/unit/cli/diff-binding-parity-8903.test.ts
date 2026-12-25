@@ -213,6 +213,7 @@ async function deployRefusal(template: CloudFormationTemplate): Promise<string |
     backend as never,
     {
       acquireLockWithRetry: vi.fn(async () => undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn(async () => undefined),
     } as never,
     new DagBuilder({ relaxCdkVpcDefensiveDeps: true }),

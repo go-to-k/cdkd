@@ -221,6 +221,7 @@ function buildEngine(opts: {
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
   };
   const creates = opts.creates ?? [];

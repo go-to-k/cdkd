@@ -73,6 +73,7 @@ record takes it:
 | `timestamp` | When the lock was taken, in Unix milliseconds |
 | `expiresAt` | The time by which the holder must renew the lock |
 | `operation` | The command holding the lock, such as `deploy` |
+| `retiringExports` | Present only while a deploy removes or changes exports: their names. A deploy of another stack that imports one of them stops until the lock is released or expires |
 
 ## How long a lock is held
 

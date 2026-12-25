@@ -186,6 +186,7 @@ describe('DeployEngine - Export.Name key-space guards (issue #1919)', () => {
     };
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

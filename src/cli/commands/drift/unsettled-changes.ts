@@ -7,6 +7,7 @@ import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { unsettledPropertiesOf } from '../../../state/unsettled-properties.js';
 import { comparableRecordedValue } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
+import { withoutUntouchedListEntries } from '../../../deployment/deploy-engine/untouched-list-entries.js';
 import {
   sentDesiredOf,
   sentValueComparator,
@@ -48,7 +49,21 @@ export async function withUnsettledRecordChanges(args: {
     );
     const sent = sentDesiredOf(cmp, properties);
     const added = keys
-      .filter((key) => sentValueUnheld(cmp, key, properties, sent, aws))
+      .filter((key) =>
+        sentValueUnheld(
+          cmp,
+          key,
+          properties,
+          sent,
+          withoutUntouchedListEntries(
+            resource.resourceType,
+            key,
+            aws,
+            resource.observedProperties ?? {},
+            properties
+          )
+        )
+      )
       .map((key) => ({ path: key, stateValue: properties[key], awsValue: aws[key] }));
     return [...changes, ...added];
   } catch {

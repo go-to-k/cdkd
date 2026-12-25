@@ -63,8 +63,9 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
   ['deleteLock', 'release', 3],
   ['purgeLockVersions', 'release', 2],
   ['trackHeldLock', 'renewal', 1],
-  ['doRenewLock', 'renewal', 1],
+  ['doRenewLock', 'renewal', 2],
   ['adoptOwnWrite', 'renewal', 2],
+  ['listRetiringExports', 'renewal', 3],
 ];
 
 /** Methods whose bodies stay on the class. */
@@ -166,9 +167,19 @@ describe('lock-manager.ts re-exports what it always exported', () => {
     expect(entry.RELEASED_LOCK_REACQUIRE_LIMIT).toBe(3);
   });
 
+  it('lockRetiresExport is the companion value, for the import recheck outside the class (#9308)', () => {
+    expect(entry.lockRetiresExport).toBe(shared.lockRetiresExport);
+  });
+
   it('exports exactly the names it did before the split', () => {
     expect(Object.keys(entry).sort()).toEqual(
-      ['LockManager', 'RELEASED_LOCK_REACQUIRE_LIMIT', 'abandonedRunHorizon', 'isLockInfoExpired'].sort()
+      [
+        'LockManager',
+        'RELEASED_LOCK_REACQUIRE_LIMIT',
+        'abandonedRunHorizon',
+        'isLockInfoExpired',
+        'lockRetiresExport',
+      ].sort()
     );
   });
 });
