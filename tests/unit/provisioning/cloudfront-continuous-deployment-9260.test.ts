@@ -176,6 +176,16 @@ describe('a rollback of a deploy that declared a member set outside the template
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("cannot restore 'ViewerMtlsConfig'"));
   });
 
+  it.each([
+    ['CacheBehaviors', [{ PathPattern: '/api/*', TargetOriginId: 'api' }], { PathPattern: '/new/*' }],
+    ['OriginGroups', { Quantity: 1, Items: [{ Id: 'group' }] }, { Id: 'new' }],
+  ])('does not put back %s, which can name an origin the template lacks', async (key, was, item) => {
+    const live = { [key]: { Quantity: 1, Items: [item] } };
+    const declared = { [key]: key === 'CacheBehaviors' ? [item] : live[key] };
+    const sent = await sentConfig(live, {}, declared, replay({ [key]: was }));
+    expect(sent[key]).toEqual(REMOVAL_RESET_DEFAULTS[key]);
+  });
+
   it('a deploy ignores what was recorded', async () => {
     const sent = await sentConfig({ WebACLId: 'arn:new' }, {}, { WebACLId: 'arn:new' }, {
       restoredObservedProperties: { DistributionConfig: { WebACLId: 'arn:old' } },

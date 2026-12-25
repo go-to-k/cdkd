@@ -8,6 +8,9 @@ import {
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
+/** They name origins, which come from the template, so an earlier value can name a missing one. */
+const NAMES_ORIGINS: ReadonlySet<string> = new Set(['CacheBehaviors', 'OriginGroups']);
+
 export function mergeUpdateConfig(
   this: CloudFrontDistributionProvider,
   currentConfig: Record<string, unknown>,
@@ -34,9 +37,11 @@ export function mergeUpdateConfig(
     if (Object.hasOwn(templateSdk, key) || key === 'CallerReference') continue;
     if (!mayFill(liveShape?.topLevel, key)) continue;
     const cfnKey = cfnNameOf(key);
-    const hasReset = Object.hasOwn(REMOVAL_RESET_DEFAULTS, key) || REMOVAL_OMITTED_MEMBERS.has(key);
+    const restorable =
+      (Object.hasOwn(REMOVAL_RESET_DEFAULTS, key) || REMOVAL_OMITTED_MEMBERS.has(key)) &&
+      !NAMES_ORIGINS.has(key);
     // A rollback puts back a value set outside the template before the undone deploy.
-    if (hasReset && isRecord(observedConfig) && observedConfig[cfnKey] != null) {
+    if (restorable && isRecord(observedConfig) && observedConfig[cfnKey] != null) {
       const observed = observedConfig[cfnKey];
       if (isRedactedRecordedValue(observed)) {
         this.logger.warn(
