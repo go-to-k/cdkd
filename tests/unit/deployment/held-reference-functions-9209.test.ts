@@ -26,7 +26,7 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
 );
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
-import { aws, kms, resetDoubles } from './_held-reference-doubles.js';
+import { aws, kms, logged, resetDoubles } from './_held-reference-doubles.js';
 import { SECRET, SHORT as OTHER, type Bag } from './_held-reference-harness.js';
 import { World } from './_held-reference-world.js';
 
@@ -79,7 +79,7 @@ const FUNCTION = 'AWS::Lambda::Function';
 
 interface Setting {
   source: string;
-  /** Beside a NoEcho value, which needs the KMS key. */
+  /** Beside a NoEcho value, which only the KMS key can compare. */
   beside: boolean;
 }
 
@@ -137,20 +137,37 @@ const LEVELS: Record<string, Level> = {
   }),
 };
 
-const chains: Array<[string, (read: unknown) => unknown]> = Object.entries(SHAPES).flatMap(
-  ([outer, wrap]) => [
-    [outer, wrap] as [string, typeof wrap],
-    ...Object.entries(SHAPES)
-      .filter(([inner]) => outer !== 'Fn::Cidr' || !['Fn::Base64', 'Fn::Join', 'Fn::Sub'].includes(inner))
-      .map(([inner, within]) => [`${outer}(${inner})`, (read) => wrap(within(read))] as [string, typeof wrap]),
-  ]
+type Wrap = (read: unknown) => unknown;
+const single = Object.entries(SHAPES);
+const pairs: Array<[string, Wrap]> = single.flatMap(([outer, wrap]) =>
+  single
+    // An address range is read from an address only.
+    .filter(([inner]) => outer !== 'Fn::Cidr' || !['Fn::Base64', 'Fn::Join', 'Fn::Sub'].includes(inner))
+    .map(([inner, within]) => [`${outer}(${inner})`, (read) => wrap(within(read))] as [string, Wrap])
 );
+const readBy = (chain: string): string[] =>
+  Object.keys(SOURCES).filter((s) => !(chain.includes('Cidr') && s.includes('placeholder')));
 
-const settings = [true, false].flatMap((usable) =>
-  [true, false].flatMap((reported) =>
-    [false, true].map((beside) => ({ usable, reported, beside }))
-  )
+const SETTINGS = [true, false].flatMap((usable) =>
+  [true, false].flatMap((reported) => [false, true].map((beside) => ({ usable, reported, beside })))
 );
+type Kms = (typeof SETTINGS)[number];
+
+interface Row extends Setting, Kms {
+  chain: string;
+  wrap: Wrap;
+}
+const ROWS: Row[] = [
+  ...single.flatMap(([chain, wrap]) =>
+    readBy(chain).flatMap((source) => SETTINGS.map((s) => ({ chain, wrap, source, ...s })))
+  ),
+  // Without the key and with the property reported, only the recorded texts show a move.
+  ...pairs.flatMap(([chain, wrap], at) => {
+    const sources = readBy(chain);
+    const source = sources[at % sources.length]!;
+    return [{ chain, wrap, source, usable: false, reported: true, beside: at % 2 === 0 }];
+  }),
+];
 
 beforeEach(resetDoubles);
 
@@ -165,41 +182,105 @@ const valuesFor = (chain: string): { long: string; short: string } =>
     : { long: 'firstly-a-secret', short: 'another-b-secret' };
 const live = (w: World): unknown => (w.live.get('F')!['Environment'] as Bag)['Variables'];
 
-describe.each(Object.keys(LEVELS))('%s', (level) => {
-  describe.each(settings)('key $usable, reported $reported, beside NoEcho $beside', (setting) => {
-    const rows = chains.flatMap(([chain, wrap]) =>
-      Object.keys(SOURCES)
-        .filter((source) => !(chain.includes('Cidr') && source.includes('placeholder')))
-        .map((source) => [chain, source, wrap] as const)
-    );
-    it.each(rows)('%s over %s', async (chain, source, wrap) => {
-      kms.usable = setting.usable;
-      const world = (): World => new World(setting.reported ? [] : ['Environment']);
-      const at = (w: World, text: string): Bag =>
-        LEVELS[level]!(w, wrap, text, { source, beside: setting.beside });
-      const before = valuesFor(chain);
-      aws.secret = { ...before };
-      const w = world();
-      expect(await w.deploy(at(w, SECRET))).toBeUndefined();
-      const log: Bag = {};
-      const run = async (step: string, text: string): Promise<void> => {
-        const { changed } = await w.diff(at(w, text));
-        const error = await w.deploy(at(w, text));
-        log[step] = `${error === undefined ? '' : String(error)}${w.sent.length} ${changed.join(',')}`;
-      };
-      await run('same', SECRET);
-      const old = structuredClone(live(w));
-      await run('moved', OTHER);
+/** Deploys the template with `text`, and gives what was sent and what the diff announced. */
+async function over(level: string, row: Row) {
+  kms.usable = row.usable;
+  aws.secret = valuesFor(row.chain);
+  const world = (): World => new World(row.reported ? [] : ['Environment']);
+  const w = world();
+  const run = async (text: string, target = w): Promise<{ sent: number; changed: string[] }> => {
+    const template = LEVELS[level]!(target, row.wrap, text, row);
+    const { changed } = target.states.size === 0 ? { changed: [] } : await target.diff(template);
+    expect(await target.deploy(template)).toBeUndefined();
+    const written = JSON.stringify(target.written);
+    for (const secret of [...Object.values(aws.secret), 'hidden-literal-x']) {
+      expect(written).not.toContain(secret);
+      expect(written).not.toContain(Buffer.from(secret).toString('base64'));
+    }
+    return { sent: target.sent.length, changed };
+  };
+  expect(await run(SECRET)).toMatchObject({ sent: 1 });
+  return {
+    w,
+    run,
+    rightValue: async (text: string): Promise<unknown> => {
       const fresh = world();
-      await fresh.deploy(at(fresh, OTHER));
-      log['right'] = JSON.stringify(live(w)) === JSON.stringify(live(fresh));
-      expect(live(fresh)).not.toEqual(old);
-      await run('settled', OTHER);
-      aws.secret = { ...before, short: before.short.replace('30', '40').replace('b', 'c') };
-      await run('rotated', OTHER);
-      if (process.env['DBG_REC']) log['rec'] = [...w.states].map(([n, st]) => [n, Object.values(st.resources).map(({ observedProperties: _, ...r }) => r)]);
-      const { appendFileSync } = await import('node:fs');
-      appendFileSync(process.env['DBG_OUT']!, `${level}|${JSON.stringify(setting)}|${chain}|${source}|${JSON.stringify(log)}\n`);
-    });
+      await run(text, fresh);
+      return live(fresh);
+    },
+  };
+}
+
+/** Beside a NoEcho value AWS does not report, nothing shows that the property is unchanged. */
+const isUnproven = (row: Row): boolean => row.beside && !row.reported;
+
+describe.each(Object.keys(LEVELS))('%s', (level) => {
+  const label = (row: Row): string =>
+    `${row.chain} over ${row.source}, key ${row.usable}, reported ${row.reported}, beside NoEcho ${row.beside}`;
+
+  it.each(ROWS.map((row) => [label(row), row] as const))('%s', async (_label, row) => {
+    const { w, run, rightValue } = await over(level, row);
+    if (!isUnproven(row)) expect((await run(SECRET)).sent).toBe(0);
+
+    const moved = await run(OTHER);
+    expect(moved.sent).toBe(1);
+    expect(moved.changed).not.toEqual([]);
+    expect(live(w)).toEqual(await rightValue(OTHER));
+    if (isUnproven(row)) return;
+    expect((await run(OTHER)).sent).toBe(0);
+
+    // A nested stack that is given a value sends a newer version of it, however it is spelled.
+    if (level.includes('given')) return;
+    const { long, short } = valuesFor(row.chain);
+    aws.secret = { long, short: short.replace('30', '40').replace('b', 'c') };
+    expect((await run(OTHER)).sent).toBe(0);
   });
+
+  const older = ROWS.filter((row) => !row.beside && !row.chain.includes('('));
+  it.each(older.map((row) => [label(row), row] as const))(
+    'a record without the texts, %s',
+    async (_label, row) => {
+      const { w, run, rightValue } = await over(level, row);
+      for (const { resources } of w.states.values()) {
+        for (const record of Object.values(resources)) {
+          delete record.maskedPropertySpelledFingerprints;
+        }
+      }
+      const warned = (): number =>
+        logged.warn.filter((line) => /did not record which secret|passed as a secret/.test(line))
+          .length;
+      const first = await run(OTHER);
+      // A record that does not show what was sent is never a reason to send, or to replace.
+      if (first.sent === 0) expect(warned()).toBeGreaterThan(0);
+      else expect(live(w)).toEqual(await rightValue(OTHER));
+      expect((await run(OTHER)).sent).toBe(0);
+      expect((await run(SECRET)).sent).toBe(1);
+      expect(live(w)).toEqual(await rightValue(SECRET));
+    }
+  );
 });
+
+it.each(['Fn::Base64', 'Fn::Join', 'Fn::Cidr'])(
+  'an unchanged record without the texts of %s is warned of once',
+  async (chain) => {
+    const row: Row = {
+      chain,
+      wrap: SHAPES[chain]!,
+      source: 'Ref',
+      usable: true,
+      reported: true,
+      beside: false,
+    };
+    const { w, run } = await over('the stack', row);
+    const warned = (): string[] =>
+      logged.warn.filter((line) => line.includes('did not record which secret'));
+    const record = w.states.get('R')!.resources['F']!;
+    const isMasked = JSON.stringify(record.properties).includes('***');
+    delete record.maskedPropertySpelledFingerprints;
+    expect((await run(SECRET)).sent).toBe(0);
+    expect(warned()).toHaveLength(isMasked ? 1 : 0);
+    expect((await run(SECRET)).sent).toBe(0);
+    expect(warned()).toEqual([]);
+    expect((await run(OTHER)).sent).toBe(1);
+  }
+);
