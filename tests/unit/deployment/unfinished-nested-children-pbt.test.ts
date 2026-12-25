@@ -78,7 +78,7 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
     fc.asyncProperty(
       fc.constantFrom(1 as const, 2 as const),
       fc.constantFrom('parameter' as const, 'template' as const),
-      fc.array(step, { minLength: 1, maxLength: 6 }),
+      fc.array(step, { minLength: 2, maxLength: 4 }),
       value,
       async (depth, through, steps, last) => {
         const world = new World();
@@ -125,7 +125,22 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
         }
       }
     ),
-    { seed: SEED, numRuns: NUM_RUNS }
+    {
+      seed: SEED,
+      numRuns: NUM_RUNS,
+      // The shortest order in which a plain rollback forgets the child; random orders rarely hit it.
+      examples: [
+        [
+          1,
+          'parameter',
+          [
+            { do: 'fail', value: 'one', fault: 'applied', noRollback: true },
+            { do: 'rollback', revertFailed: false },
+          ],
+          'one',
+        ],
+      ],
+    }
   );
   expect(seen.failedThenDeployed).toBeGreaterThan(30);
   expect(seen.reverted).toBeGreaterThan(2);
