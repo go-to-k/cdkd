@@ -44,12 +44,14 @@ import type { ImportRow } from './types.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import type { SupersededResourceRecord } from '../../../types/state.js';
 import { CdkdError } from '../../../utils/error-handler.js';
+import { supersedeSentCreates } from '../../../provisioning/providers/create-token-ledger.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import {
   customResourceStackIdField,
   recordedCustomResourceStackIdOf,
 } from '../../../provisioning/custom-resource-stack-id.js';
+import { carriedVersions } from '../../../deployment/same-content-versions.js';
 import { migratedStackIdFor } from './migrated-stack-ids.js';
 
 /**
@@ -117,6 +119,7 @@ export async function recordImportOnRollbackJournal(
       ? [{ logicalId, physicalId, resourceType }]
       : [];
   });
+  await supersedeSentCreates(stateBackend, stackName, region, logicalIds, resources);
   let marked: string[];
   try {
     marked = await stateBackend.markRollbackJournalImported(
@@ -527,6 +530,10 @@ export function buildStackState(
       resourceType: row.resourceType,
       properties: tmplResource.Properties ?? {},
       attributes,
+      ...carriedVersions(
+        { physicalId: row.physicalId, resourceType: row.resourceType, attributes },
+        prior
+      ),
       // `noEchoLeaves` is not carried: `properties` is rebuilt from the template, so old
       // coordinates don't apply.
       ...noEchoAttributeNamesCarried(

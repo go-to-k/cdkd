@@ -8,6 +8,7 @@ import { logTextOfLeaf, regionLogText } from './masking.js';
 import { getCrossAccountStackState, getSameAccountStackState } from './stack-state.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
 import { recordCredentialNeedlesOfState } from './cross-stack/producer-credentials.js';
+import { recordHoldsNothing } from '../../state/record-holds-nothing.js';
 import { hasReadableOutputs } from '../../state/malformed-resources-bag.js';
 import { S3StateBackend } from '../../state/s3-state-backend.js';
 import { canonicalizeRegion, sameRegion } from '../../utils/aws-partition.js';
@@ -294,51 +295,54 @@ export async function resolveGetStackOutput(
       context
     );
   }
-  if (!stateData) {
-    if (!roleArn && resolver.cfnFallback) {
-      const cfnOutputs = await resolver.cfnFallbackCache.lookupCfnStackOutputs(
-        stackName,
-        region,
-        context,
-        loggedRegionText
-      );
-      if (cfnOutputs) {
-        // Object.hasOwn, not `in`: outputName is template-controlled (e.g. "constructor").
-        if (!Object.hasOwn(cfnOutputs, outputName)) {
-          const available = describeAvailableOutputs(resolver, Object.keys(cfnOutputs), context);
-          throw markNonRetryable(
-            new Error(
-              `Fn::GetStackOutput: output ${loggedOutputName} not found in CloudFormation stack ` +
-                `${loggedStackName} (${displayIdent(loggedRegion)}). Available outputs: ${available}`
-            )
-          );
-        }
-        const value = cfnOutputs[outputName];
-        // Never log the value: a CFn output has not passed through cdkd's redaction.
-        resolver.logger.info(
-          `Resolved Fn::GetStackOutput: StackName=${loggedStackName}, Region=${loggedRegion}, ` +
-            `OutputName=${loggedOutputName} ` +
-            `(from CloudFormation stack outputs; weak reference — producer is not cdkd-managed)`
+  // A rolled-back first deploy leaves a record that holds nothing: it answers as if absent.
+  const askCfn =
+    !roleArn && resolver.cfnFallback && (!stateData || recordHoldsNothing(stateData.state));
+  if (askCfn) {
+    const cfnOutputs = await resolver.cfnFallbackCache.lookupCfnStackOutputs(
+      stackName,
+      region,
+      context,
+      loggedRegionText
+    );
+    if (cfnOutputs) {
+      // Object.hasOwn, not `in`: outputName is template-controlled (e.g. "constructor").
+      if (!Object.hasOwn(cfnOutputs, outputName)) {
+        const available = describeAvailableOutputs(resolver, Object.keys(cfnOutputs), context);
+        throw markNonRetryable(
+          new Error(
+            `Fn::GetStackOutput: output ${loggedOutputName} not found in CloudFormation stack ` +
+              `${loggedStackName} (${displayIdent(loggedRegion)}). Available outputs: ${available}`
+          )
         );
-        // Recorded under the record name the producer takes once migrated to cdkd (#9170); not
-        // re-resolved.
-        const recordName = context.recordedOutputReads
-          ? await resolver.cfnFallbackCache.recordNameOfReadStack(
-              stackName,
-              region,
-              `Fn::GetStackOutput ${loggedStackName}`
-            )
-          : undefined;
-        recordOutputRead(
-          resolver,
-          context,
-          recordName ?? cfnStackNameOfStackId(stackName) ?? stackName,
-          region,
-          outputName
-        );
-        return value;
       }
+      const value = cfnOutputs[outputName];
+      // Never log the value: a CFn output has not passed through cdkd's redaction.
+      resolver.logger.info(
+        `Resolved Fn::GetStackOutput: StackName=${loggedStackName}, Region=${loggedRegion}, ` +
+          `OutputName=${loggedOutputName} ` +
+          `(from CloudFormation stack outputs; weak reference — producer is not cdkd-managed)`
+      );
+      // Recorded under the record name the producer takes once migrated to cdkd (#9170); not
+      // re-resolved.
+      const recordName = context.recordedOutputReads
+        ? await resolver.cfnFallbackCache.recordNameOfReadStack(
+            stackName,
+            region,
+            `Fn::GetStackOutput ${loggedStackName}`
+          )
+        : undefined;
+      recordOutputRead(
+        resolver,
+        context,
+        recordName ?? cfnStackNameOfStackId(stackName) ?? stackName,
+        region,
+        outputName
+      );
+      return value;
     }
+  }
+  if (!stateData) {
     // Not markNonRetryable: the CFn fallback swallows any lookup failure, throttles included, so
     // this miss may be transient.
     // cdkd-arn-display: the SECOND substitution of this statement
@@ -383,12 +387,12 @@ export async function resolveGetStackOutput(
   const outputs = stateData.state.outputs ?? {};
   if (!Object.hasOwn(outputs, outputName)) {
     const available = describeAvailableOutputs(resolver, Object.keys(outputs), context);
-    throw markNonRetryable(
-      new Error(
-        `Fn::GetStackOutput: output ${loggedOutputName} not found in stack ${loggedStackName} (${displayIdent(loggedRegion)}). ` +
-          `Available outputs: ${available}`
-      )
+    const missing = new Error(
+      `Fn::GetStackOutput: output ${loggedOutputName} not found in stack ${loggedStackName} (${displayIdent(loggedRegion)}). ` +
+        `Available outputs: ${available}`
     );
+    // The CloudFormation lookup swallows a transient failure, so its miss may be one.
+    throw askCfn ? missing : markNonRetryable(missing);
   }
 
   const value = outputs[outputName];

@@ -32,11 +32,14 @@ const DECISIONS: Record<string, number> = {
   'src/cli/commands/destroy-runner/helpers.ts': 2,
   'src/cli/commands/destroy-runner/ledger-only-creates.ts': 1,
   'src/cli/commands/destroy-runner/run.ts': 2,
+  'src/cli/commands/destroy-runner/unsettled-marker.ts': 2,
   'src/cli/commands/import/deployed-only.ts': 3,
   'src/deployment/cc-create-keys.ts': 1,
   'src/deployment/deploy-engine/delete.ts': 2,
   'src/deployment/deploy-engine/deploy-flow/change-summary.ts': 1,
+  'src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts': 1,
   'src/deployment/deploy-engine/deploy-flow/plan-checks.ts': 1,
+  'src/deployment/deploy-engine/execute/cleanup-removals.ts': 1,
   'src/deployment/deploy-engine/execute/force-quit-flush.ts': 1,
   'src/deployment/deploy-engine/execute/helpers.ts': 2,
   'src/deployment/deploy-engine/execute/provision-node.ts': 1,
@@ -87,10 +90,16 @@ const REVIEWED: Record<string, string> = {
   'src/cli/commands/destroy-runner/helpers.ts': 'counts and journal reads only',
   'src/cli/commands/destroy-runner/ledger-only-creates.ts': 'create-token ledger types only',
   'src/cli/commands/destroy-runner/run.ts': 'binds the writer for the destroy scope',
+  'src/cli/commands/destroy-runner/unsettled-marker.ts':
+    'a kept record is never suspect: it decides the marker, never drops a record',
   'src/cli/commands/import/deployed-only.ts': 'import planning; records nothing it drops',
   'src/deployment/cc-create-keys.ts': 'Cloud Control create index; no record dropped',
   'src/deployment/deploy-engine/deploy-flow/change-summary.ts': 'display only',
+  'src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts':
+    'a kept record is never read: only a record AWS reports gone is dropped',
   'src/deployment/deploy-engine/deploy-flow/plan-checks.ts': 'plan refusals only',
+  'src/deployment/deploy-engine/execute/cleanup-removals.ts':
+    'a kept record is never suspect: it decides the marker, never drops a record',
   'src/deployment/deploy-engine/execute/force-quit-flush.ts':
     'flushes a replacement the Retain arm already kept',
   'src/deployment/deploy-engine/execute/helpers.ts': 'journal classification only',

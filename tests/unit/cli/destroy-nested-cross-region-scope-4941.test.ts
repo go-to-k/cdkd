@@ -195,6 +195,7 @@ describe('cdkd destroy of a cross-region stack with a nested child (go-to-k/cdkd
       accountId: '123456789012',
       awsClients: callerClients,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     } as NestedStackProviderContext;
     return withNestedStackContext(nestedCtx, () =>
       runDestroyForStack(PARENT, parentState, {
@@ -204,6 +205,7 @@ describe('cdkd destroy of a cross-region stack with a nested child (go-to-k/cdkd
         baseAwsClients: callerClients,
         baseRegion: CLI_REGION,
         stateBucket: 'test-bucket',
+        exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
         skipConfirmation: true,
         stackDestroy: true,
       })

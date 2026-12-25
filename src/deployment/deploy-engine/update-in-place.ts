@@ -1,4 +1,5 @@
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
+import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
 import { rollingSignalsFor, warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
@@ -24,6 +25,7 @@ import { isPinnedToCcApi, preparePropertiesForCcApi } from './routing.js';
 import { extractTemplateAttributes, propertiesToRecord } from './record-shape.js';
 import {
   stillUnsettledFields,
+  unsettledReplacedField,
   unsettledItemsOf,
   unsettledPropertiesOf,
   leftUnsettledItemsOf,
@@ -88,6 +90,7 @@ import {
 } from './update-in-place/update-failure-remedy.js';
 import { writeOnlySecretsForUpdate } from './update-in-place/write-only-secret-skip.js';
 import { baselinePendingField } from '../observed-capture-missed.js';
+import { takeCurrentVersions, versionsAfterUpdate } from '../same-content-versions.js';
 
 export async function updateInPlace(
   engine: DeployEngine,
@@ -138,7 +141,7 @@ export async function updateInPlace(
     updateReplacePolicy: 'Delete' | 'Retain' | 'Snapshot' | undefined;
     updateSecrets: RecordedSecretValues;
     reattach?: boolean;
-    askBeforeUpdateReplaces?: () => Promise<void>;
+    askBeforeUpdateReplaces?: (nothingSent: boolean) => Promise<void>;
   }
 ): Promise<ResourceOutcomeSignal | void> {
   // A Cloud Control record stays there unless the routing decision sets sdkMigration; an SDK
@@ -187,8 +190,8 @@ export async function updateInPlace(
           )
         )
       : resolvedProps;
-  const clearForReplacement = async () => {
-    await askBeforeUpdateReplaces?.();
+  const clearForReplacement = async (nothingSent: boolean) => {
+    await askBeforeUpdateReplaces?.(nothingSent);
     return clearExportsForReplacement(engine, {
       stackName,
       logicalId,
@@ -333,12 +336,15 @@ export async function updateInPlace(
     desired: removal.properties,
     secrets: updateSecrets,
   });
+  // An earlier attempt may have written before it failed, so only a first one proves nothing was sent.
+  let attempts = 0;
   try {
     result = await engine.withRetry(
-      () =>
+      () => {
+        attempts++;
         // Bind the secrets scope on update too, or an existing nested stack persists the parent's
         // plaintext.
-        withCurrentResourceSecrets(updateSecrets, () =>
+        return withCurrentResourceSecrets(updateSecrets, () =>
           updateProvider.update(
             logicalId,
             currentResource.physicalId,
@@ -349,7 +355,13 @@ export async function updateInPlace(
               maskSecrets: createSecretMasker(updateSecrets),
               maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
               expectedRegion: engine.stackRegion,
-              beforeReplace: async () => void (await clearForReplacement()),
+              beforeReplace: async (order) => {
+                await clearForReplacement(attempts === 1);
+                if (order === 'create-first' && attempts === 1) {
+                  engine.replacementRun.noteReplacementAttempt(logicalId);
+                }
+              },
+              beforeOldDelete: () => engine.replacementRun.noteOldDeleteSent(logicalId),
               recordedAttributes: currentResource.attributes,
               recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
               ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
@@ -375,7 +387,8 @@ export async function updateInPlace(
               ...rollingSignalsFor(engine, logicalId),
             }
           )
-        ),
+        );
+      },
       logicalId,
       undefined,
       undefined,
@@ -415,6 +428,8 @@ export async function updateInPlace(
     const ccUnsupported = isUpdateUnsupportedError(updateError, logicalId);
     const typedUnsupported = updateError instanceof ResourceUpdateNotSupportedError;
     const replaceOptIn = typedUnsupported && engine.options.replace === true;
+    const sentNothing = attempts === 1 && (ccUnsupported || typedUnsupported);
+    if (sentNothing && updateError instanceof Error) markRefusedBeforeApplying(updateError);
     // Do not replace in the deploy that rewrote the record's id form: rollback would read a
     // same-name replacement as renamed and go create-first.
     if (
@@ -436,7 +451,8 @@ export async function updateInPlace(
       );
     }
     if (ccUnsupported || replaceOptIn) {
-      const exportClearance = await clearForReplacement();
+      if (sentNothing) engine.replacementRun.noteReplacementAttempt(logicalId);
+      const exportClearance = await clearForReplacement(sentNothing);
       const fallbackStackInstanceId = getCurrentStackInstanceId();
       const fallbackGeneration =
         fallbackStackInstanceId === undefined
@@ -445,6 +461,7 @@ export async function updateInPlace(
       if (fallbackGeneration !== undefined) {
         engine.replacementRun.attemptedNameGeneration.set(logicalId, fallbackGeneration);
       }
+      takeCurrentVersions(resolvedProps);
       const replaceFallback = () =>
         replaceFallbackFor(engine, {
           exportClearance,
@@ -642,6 +659,12 @@ export async function updateInPlace(
       currentResource
     ),
     ...(carriedAttributes && { attributes: carriedAttributes }),
+    ...(!result.wasReplaced &&
+      versionsAfterUpdate(
+        { physicalId: result.physicalId, resourceType, attributes: carriedAttributes ?? {} },
+        currentResource,
+        resolvedProps
+      )),
     ...secretNamedAttributesField(
       result,
       result.attributes === undefined && !result.wasReplaced ? currentResource : undefined
@@ -669,6 +692,7 @@ export async function updateInPlace(
         recordedUnsettled,
         new Map<string, Iterable<string>>([...heldItems, ...leftUnsettledItemsOf(result)])
       ),
+      ...unsettledReplacedField(recordedUnsettled, result, resolvedProps, recordedProperties),
     }),
     ...(keepsParameterRefusal && {
       observedBaselineRefused: true as const,

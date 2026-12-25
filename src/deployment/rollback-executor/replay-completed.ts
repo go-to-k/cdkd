@@ -57,6 +57,7 @@ import {
   readersLeftOnOldRevision,
   replayMovesOf,
   revertMayMoveRevision,
+  noteHeldRecord,
   withRevisionReaderProperties,
   type RevisionMoves,
 } from './revision-readers.js';
@@ -511,6 +512,7 @@ export async function replayRollbackUnbound(
         physicalId: record.physicalId,
         previousState: record,
       };
+      noteHeldRecord(readerOp, stateResources[logicalId]);
       await replaySingle(
         readerOp,
         stateResources,
@@ -715,7 +717,11 @@ export async function replayRollbackUnbound(
   }
 
   if (!sweepOnly) {
-    ctx.logger.info('Rollback completed. Some resources may remain if deletion failed.');
+    ctx.logger.info(
+      result.interrupted
+        ? 'Rollback interrupted before it tried every operation.'
+        : 'Rollback completed. Some resources may remain if deletion failed.'
+    );
     ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
   }
   if (unrestoredSecrets.size > 0) result.unrestoredSecrets = unrestoredSecrets;

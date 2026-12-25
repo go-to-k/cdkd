@@ -445,6 +445,18 @@ export function journaledPreviousState(op: CompletedOperation): ResourceState | 
   return journaledPrevious.get(op) ?? op.previousState;
 }
 
+const heldRecords = new WeakMap<CompletedOperation, ResourceState>();
+
+/** `op` sends a reader's record with moved values; `held` is the record before they moved. */
+export function noteHeldRecord(op: CompletedOperation, held: ResourceState | undefined): void {
+  if (held !== undefined) heldRecords.set(op, held);
+}
+
+/** The record whose content the versions before the deploy have. */
+export function heldRecordOf(op: CompletedOperation): ResourceState | undefined {
+  return heldRecords.get(op) ?? journaledPreviousState(op);
+}
+
 export function readersLeftOnOldRevision(
   stateResources: Record<string, ResourceState>,
   moves: ReadonlyMap<string, ReadonlyMap<string, string>>

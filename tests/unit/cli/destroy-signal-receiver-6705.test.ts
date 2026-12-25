@@ -107,6 +107,7 @@ function makeCtx(state: StackState, providerDelete: ReturnType<typeof vi.fn>) {
       baseAwsClients: { cloudFormation } as unknown as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
     },
   };

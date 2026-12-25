@@ -1,0 +1,442 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+
+cd "$(dirname "$0")"
+
+export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
+
+STACK="CdkdDestroyForceQuitInflight"
+REGION="${AWS_REGION:-us-east-1}"
+PREFIX="cdkd/${STACK}/${REGION}"
+STATE_KEY="${PREFIX}/state.json"
+LOCK_KEY="${PREFIX}/lock.json"
+
+TABLE_NAME="${STACK}-table"
+STREAM_NAME="${STACK}-stream"
+QUEUE_NAME="${STACK}-queue"
+ROLE_NAME="${STACK}-role"
+GROUP_NAME="${STACK}-grp"
+SCHED_NAME="${STACK}-sched"
+
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+LOG_DIR=""
+DESTROY_PID=""
+
+sweep_unrecorded_leftovers() {
+  (
+    set +eu
+    case "${STACK}" in
+      CdkdDestroyForceQuitInflight) ;;
+      *)
+        echo "WARN: teardown sweep refused: unexpected stack name '${STACK}'" >&2
+        exit 0
+        ;;
+    esac
+    aws scheduler delete-schedule --region "${REGION}" --name "${SCHED_NAME}" \
+      --group-name "${GROUP_NAME}" >/dev/null 2>&1
+    aws scheduler delete-schedule-group --region "${REGION}" --name "${GROUP_NAME}" >/dev/null 2>&1
+    aws dynamodb delete-table --region "${REGION}" --table-name "${TABLE_NAME}" >/dev/null 2>&1
+    aws kinesis delete-stream --region "${REGION}" --stream-name "${STREAM_NAME}" \
+      --enforce-consumer-deletion >/dev/null 2>&1
+    local url
+    url="$(aws sqs get-queue-url --region "${REGION}" --queue-name "${QUEUE_NAME}" \
+      --query QueueUrl --output text 2>/dev/null)"
+    [ -n "${url}" ] && [ "${url}" != "None" ] \
+      && aws sqs delete-queue --region "${REGION}" --queue-url "${url}" >/dev/null 2>&1
+    local pol
+    for pol in $(aws iam list-role-policies --role-name "${ROLE_NAME}" \
+      --query 'PolicyNames[]' --output text 2>/dev/null); do
+      aws iam delete-role-policy --role-name "${ROLE_NAME}" --policy-name "${pol}" >/dev/null 2>&1
+    done
+    aws iam delete-role --role-name "${ROLE_NAME}" >/dev/null 2>&1
+  )
+}
+
+cleanup() {
+  echo "==> Cleanup: dropping any leftover destroy, lock, stack and state"
+  set +eu
+  if [ -n "${DESTROY_PID}" ] && kill -0 "${DESTROY_PID}" 2>/dev/null; then
+    kill -KILL "${DESTROY_PID}" 2>/dev/null
+    wait "${DESTROY_PID}" 2>/dev/null
+  fi
+  if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
+    node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
+      --stack-region "${REGION}" --yes >/dev/null 2>&1
+    if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
+      node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+        --region "${REGION}" --force >/dev/null 2>&1
+    fi
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
+      --region "${REGION}" --yes >/dev/null 2>&1
+    aws s3 rm "s3://${STATE_BUCKET}/${PREFIX}/" --recursive >/dev/null 2>&1
+  fi
+  sweep_unrecorded_leftovers
+  [ -n "${LOG_DIR}" ] && rm -rf "${LOG_DIR}"
+  set -eu
+}
+
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+state_body() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"
+}
+
+strip_ansi() {
+  sed 's/\x1b\[[0-9;]*m//g' "$1"
+}
+
+# A resource still DELETING reads as present: let the deletes the destroy sent finish first. SQS
+# refuses a deleted queue's name for 60 s.
+wait_deletes_settle() {
+  local waited=0 table stream
+  if gone_probe aws sqs get-queue-url --region "${REGION}" --queue-name "${QUEUE_NAME}"; then
+    echo "    queue deleted: waiting 65 s before its name is free again"
+    sleep 65
+  fi
+  while true; do
+    table="gone"
+    if ! gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}"; then
+      table="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
+        --query Table.TableStatus --output text)" || return 1
+    fi
+    stream="gone"
+    if ! gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}"; then
+      stream="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" \
+        --query StreamDescriptionSummary.StreamStatus --output text)" || return 1
+    fi
+    if [ "${table}" != "DELETING" ] && [ "${stream}" != "DELETING" ]; then
+      echo "    table: ${table}, stream: ${stream}"
+      return 0
+    fi
+    if [ "${waited}" -ge 300 ]; then
+      echo "FAIL: the table or stream was still DELETING after 300 s" >&2
+      exit 1
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+}
+
+assert_all_live() { # usage: assert_all_live <phase>
+  local phase="$1" status n body
+  status="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
+    --query Table.TableStatus --output text)" || return 1
+  [ "${status}" = "ACTIVE" ] || { echo "FAIL: ${phase}: table status ${status}, expected ACTIVE" >&2; exit 1; }
+  status="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" \
+    --query StreamDescriptionSummary.StreamStatus --output text)" || return 1
+  [ "${status}" = "ACTIVE" ] || { echo "FAIL: ${phase}: stream status ${status}, expected ACTIVE" >&2; exit 1; }
+  aws sqs get-queue-url --region "${REGION}" --queue-name "${QUEUE_NAME}" >/dev/null \
+    || { echo "FAIL: ${phase}: queue ${QUEUE_NAME} missing" >&2; exit 1; }
+  aws iam get-role --role-name "${ROLE_NAME}" >/dev/null \
+    || { echo "FAIL: ${phase}: role ${ROLE_NAME} missing" >&2; exit 1; }
+  n="$(aws iam list-role-policies --role-name "${ROLE_NAME}" --query 'length(PolicyNames)' --output text)" || return 1
+  [ "${n}" -ge 1 ] || { echo "FAIL: ${phase}: role ${ROLE_NAME} has no inline policy" >&2; exit 1; }
+  aws scheduler get-schedule-group --region "${REGION}" --name "${GROUP_NAME}" >/dev/null \
+    || { echo "FAIL: ${phase}: schedule group ${GROUP_NAME} missing" >&2; exit 1; }
+  aws scheduler get-schedule --region "${REGION}" --name "${SCHED_NAME}" --group-name "${GROUP_NAME}" >/dev/null \
+    || { echo "FAIL: ${phase}: schedule ${SCHED_NAME} missing" >&2; exit 1; }
+  body="$(state_body)" || { echo "FAIL: ${phase}: state.json unreadable" >&2; exit 1; }
+  if ! jq -e '
+    [.resources[].resourceType] as $t
+    | all("AWS::DynamoDB::Table", "AWS::Kinesis::Stream", "AWS::SQS::Queue", "AWS::IAM::Role",
+          "AWS::IAM::Policy", "AWS::Scheduler::ScheduleGroup", "AWS::Scheduler::Schedule";
+          . as $want | ($t | index($want)) != null)
+  ' <<<"${body}" >/dev/null; then
+    echo "FAIL: ${phase}: state.json lacks a record of a declared resource type" >&2
+    exit 1
+  fi
+  # A suspect AWS still reports stays named for the next deploy; an all-records marker must not.
+  if jq -e 'has("destroyUnsettled") and ((.destroyUnsettled.inFlight | type) != "array")' <<<"${body}" >/dev/null; then
+    echo "FAIL: ${phase}: state.json still marks every record suspect after the deploy" >&2
+    exit 1
+  fi
+  echo "    OK: ${phase}: every resource exists in AWS and in state, and no record is left unchecked"
+}
+
+run_interrupted_destroy() { # usage: run_interrupted_destroy kill|force-quit
+  local mode="$1" log="${LOG_DIR}/destroy-$1.log" rc waited=0
+  node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --force >"${log}" 2>&1 &
+  DESTROY_PID=$!
+  while ! grep -qE '✓ .* deleted' <<<"$(strip_ansi "${log}")"; do
+    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
+      echo "FAIL: ${mode}: the destroy exited before any resource printed deleted" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    if [ "${waited}" -ge 300 ]; then
+      echo "FAIL: ${mode}: no deleted line within 300 s" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    sleep 0.5
+    waited=$((waited + 1))
+  done
+  if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
+    echo "FAIL: ${mode}: the destroy finished before it could be interrupted" >&2
+    exit 1
+  fi
+  if [ "${mode}" = "kill" ]; then
+    kill -KILL "${DESTROY_PID}"
+  else
+    kill -INT "${DESTROY_PID}"
+    sleep 0.2
+    kill -INT "${DESTROY_PID}"
+  fi
+  rc=0
+  wait "${DESTROY_PID}" || rc=$?
+  DESTROY_PID=""
+  echo "    destroy output (rc ${rc}):"
+  sed 's/^/      | /' "${log}"
+  if [ "${mode}" = "kill" ] && [ "${rc}" -ne 137 ]; then
+    echo "FAIL: kill: the destroy exited ${rc}, expected 137" >&2
+    exit 1
+  fi
+  if [ "${mode}" = "force-quit" ]; then
+    if [ "${rc}" -ne 130 ]; then
+      echo "FAIL: force-quit: the destroy exited ${rc}, expected 130" >&2
+      exit 1
+    fi
+    if ! grep -qF 'Force-quit: stack lock may not be released.' "${log}"; then
+      echo "FAIL: force-quit: the destroy did not print the force-quit line" >&2
+      exit 1
+    fi
+  fi
+}
+
+assert_marked() { # usage: assert_marked kill|force-quit
+  local body
+  body="$(state_body)" || { echo "FAIL: $1: no state.json after the interrupted destroy" >&2; exit 1; }
+  if ! jq -e '.destroyUnsettled | type == "object"' <<<"${body}" >/dev/null; then
+    echo "FAIL: $1: state.json carries no destroyUnsettled marker after the interrupted destroy" >&2
+    exit 1
+  fi
+  if [ "$1" = "kill" ] && ! jq -e '.destroyUnsettled | has("inFlight") | not' <<<"${body}" >/dev/null; then
+    echo "FAIL: kill: the marker names in-flight deletes, though a kill writes nothing" >&2
+    exit 1
+  fi
+  if [ "$1" = "force-quit" ] && ! jq -e '(.destroyUnsettled.inFlight | type == "array") and (.destroyUnsettled.inFlight | length >= 1)' <<<"${body}" >/dev/null; then
+    echo "FAIL: force-quit: the marker names no in-flight delete: $(jq -c '.destroyUnsettled' <<<"${body}")" >&2
+    exit 1
+  fi
+  echo "    OK: $1: state.json carries $(jq -c '.destroyUnsettled | del(.since)' <<<"${body}")"
+}
+
+redeploy_and_assert() { # usage: redeploy_and_assert kill|force-quit
+  local log="${LOG_DIR}/deploy-$1.log" n
+  if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}" >/dev/null 2>&1; then
+    node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
+      --stack-region "${REGION}" --yes
+  fi
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes >"${log}" 2>&1 || {
+    echo "FAIL: $1: the deploy after the interrupted destroy failed:" >&2
+    cat "${log}" >&2
+    exit 1
+  }
+  sed 's/^/      | /' "${log}"
+  n="$(grep -cF 'was deleted by an interrupted cdkd destroy; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
+  if [ "${n}" -lt 1 ]; then
+    echo "FAIL: $1: the deploy re-created nothing the interrupted destroy deleted" >&2
+    exit 1
+  fi
+  echo "    OK: $1: the deploy re-created ${n} resource(s) the interrupted destroy deleted"
+  assert_all_live "$1" || { echo "FAIL: $1: an AWS read failed while checking the resources" >&2; exit 1; }
+}
+
+# A deploy removing the stream, stopped once AWS reports the stream DELETING while the deploy's
+# cleanup still waits on that delete (#9207).
+run_interrupted_removal() { # usage: run_interrupted_removal kill|force-quit
+  local mode="$1" log="${LOG_DIR}/removal-$1.log" rc waited=0 status
+  CDKD_TEST_DROP_STREAM=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes >"${log}" 2>&1 &
+  DESTROY_PID=$!
+  while true; do
+    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
+      echo "FAIL: removal-${mode}: the deploy exited before the stream's delete could be interrupted" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    if grep -qF 'Deleting 1 resource(s)' <<<"$(strip_ansi "${log}")"; then
+      status="gone"
+      if ! gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}"; then
+        status="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" \
+          --query StreamDescriptionSummary.StreamStatus --output text)" || return 1
+      fi
+      [ "${status}" = "ACTIVE" ] || break
+    fi
+    if [ "${waited}" -ge 600 ]; then
+      echo "FAIL: removal-${mode}: the stream's delete did not start within 300 s" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    sleep 0.5
+    waited=$((waited + 1))
+  done
+  if [ "${mode}" = "kill" ]; then
+    kill -KILL "${DESTROY_PID}"
+  else
+    kill -INT "${DESTROY_PID}"
+    sleep 0.2
+    kill -INT "${DESTROY_PID}"
+  fi
+  rc=0
+  wait "${DESTROY_PID}" || rc=$?
+  DESTROY_PID=""
+  echo "    deploy output (rc ${rc}, stream ${status} at the stop):"
+  sed 's/^/      | /' "${log}"
+  if [ "${mode}" = "kill" ] && [ "${rc}" -ne 137 ]; then
+    echo "FAIL: removal-kill: the deploy exited ${rc}, expected 137" >&2
+    exit 1
+  fi
+  if [ "${mode}" = "force-quit" ] && [ "${rc}" -ne 130 ]; then
+    echo "FAIL: removal-force-quit: the deploy exited ${rc}, expected 130" >&2
+    exit 1
+  fi
+}
+
+# Before the redeploy clears it: the stream's record kept, named by a deploy marker. Prints the
+# verdict line; the arm fails on it after the symptom check, so a pre-fix run reaches the symptom.
+removal_marker_verdict() { # usage: removal_marker_verdict kill|force-quit
+  local body id
+  body="$(state_body)" || { echo "FAIL: removal-$1: no state.json after the interrupted deploy"; return 0; }
+  id="$(jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::Kinesis::Stream") | .key] | .[0] // ""' <<<"${body}")" \
+    || { echo "FAIL: removal-$1: state.json is not readable JSON"; return 0; }
+  if [ -z "${id}" ]; then
+    echo "FAIL: removal-$1: the stream's record left state before the stop, so nothing was interrupted"
+    return 0
+  fi
+  if ! jq -e --arg id "${id}" '.destroyUnsettled.by == "deploy" and ((.destroyUnsettled.inFlight // []) | index($id)) != null' <<<"${body}" >/dev/null; then
+    echo "FAIL: removal-$1: state.json keeps ${id} with no deploy marker naming it: $(jq -c '.destroyUnsettled // null' <<<"${body}")"
+    return 0
+  fi
+  if [ "$1" = "force-quit" ] && ! jq -e --arg id "${id}" '.destroyUnsettled.inFlight == [$id]' <<<"${body}" >/dev/null; then
+    echo "FAIL: removal-force-quit: the force-quit did not narrow the marker to ${id}: $(jq -c '.destroyUnsettled' <<<"${body}")"
+    return 0
+  fi
+  echo "OK: removal-$1: state.json keeps ${id}, marked $(jq -c '.destroyUnsettled | del(.since)' <<<"${body}")"
+}
+
+redeploy_after_removal() { # usage: redeploy_after_removal kill|force-quit
+  local log="${LOG_DIR}/readd-$1.log" n
+  if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}" >/dev/null 2>&1; then
+    node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
+      --stack-region "${REGION}" --yes
+  fi
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes >"${log}" 2>&1 || {
+    echo "FAIL: removal-$1: the deploy adding the stream back failed:" >&2
+    cat "${log}" >&2
+    exit 1
+  }
+  sed 's/^/      | /' "${log}"
+  if gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}"; then
+    echo "FAIL: removal-$1: the deploy adding the stream back left it missing from AWS" >&2
+    exit 1
+  fi
+  n="$(grep -cF 'was deleted by an earlier cdkd deploy; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
+  if [ "${n}" -ne 1 ]; then
+    echo "FAIL: removal-$1: expected 1 re-created line naming the interrupted deploy, got ${n}" >&2
+    exit 1
+  fi
+  echo "    OK: removal-$1: the deploy re-created the stream the interrupted deploy deleted"
+  assert_all_live "removal-$1" || { echo "FAIL: removal-$1: an AWS read failed while checking the resources" >&2; exit 1; }
+  if jq -e 'has("destroyUnsettled")' <<<"$(state_body)" >/dev/null; then
+    echo "FAIL: removal-$1: state.json still carries a marker after the deploy settled it" >&2
+    exit 1
+  fi
+}
+
+if [ -z "${STATE_BUCKET:-}" ]; then
+  echo "FAIL: STATE_BUCKET env var is required" >&2
+  exit 1
+fi
+if [ ! -f "${LOCAL_DIST}" ]; then
+  echo "FAIL: local binary not built at ${LOCAL_DIST} - run 'vp run build' from repo root first" >&2
+  exit 1
+fi
+
+echo "==> Installing fixture deps"
+if [ ! -d node_modules ]; then
+  pnpm install --ignore-workspace --prefer-offline
+fi
+
+echo "==> Pre-run cleanup"
+cleanup
+LOG_DIR="$(mktemp -d)"
+
+echo "==> Phase 1: deploy"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_all_live "initial deploy" || { echo "FAIL: initial deploy: an AWS read failed while checking the resources" >&2; exit 1; }
+
+# CDKD_INTEG_DESTROY_STOP_MODES runs one arm alone (a pre-fix probe reaches the second arm this way);
+# `none` runs none of them.
+for mode in ${CDKD_INTEG_DESTROY_STOP_MODES:-kill force-quit}; do
+  [ "${mode}" = "none" ] && continue
+  case "${mode}" in kill|force-quit) ;; *) echo "FAIL: unknown stop mode '${mode}'" >&2; exit 1 ;; esac
+  echo "==> Phase: destroy interrupted by ${mode} after the first deleted line"
+  run_interrupted_destroy "${mode}"
+  assert_marked "${mode}"
+  wait_deletes_settle
+  echo "==> Phase: deploy after the ${mode}"
+  redeploy_and_assert "${mode}"
+done
+
+# CDKD_INTEG_REMOVAL_STOP_MODES likewise for the removal-cleanup arms (#9207).
+for mode in ${CDKD_INTEG_REMOVAL_STOP_MODES:-force-quit kill}; do
+  [ "${mode}" = "none" ] && continue
+  case "${mode}" in kill|force-quit) ;; *) echo "FAIL: unknown removal stop mode '${mode}'" >&2; exit 1 ;; esac
+  echo "==> Phase: deploy removing the stream, interrupted by ${mode} while AWS deletes it"
+  run_interrupted_removal "${mode}"
+  verdict="$(removal_marker_verdict "${mode}")"
+  echo "    ${verdict}"
+  wait_deletes_settle
+  echo "==> Phase: deploy adding the stream back after the ${mode}"
+  redeploy_after_removal "${mode}"
+  case "${verdict}" in FAIL:*) echo "${verdict}" >&2; exit 1 ;; esac
+done
+
+echo "==> Final: destroy to completion"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "state.json still present after the final destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+assert_gone "table ${TABLE_NAME} left after destroy" \
+  aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}"
+assert_gone "stream ${STREAM_NAME} left after destroy" \
+  aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}"
+assert_gone "queue ${QUEUE_NAME} left after destroy" \
+  aws sqs get-queue-url --region "${REGION}" --queue-name "${QUEUE_NAME}"
+assert_gone "role ${ROLE_NAME} left after destroy" \
+  aws iam get-role --role-name "${ROLE_NAME}"
+assert_gone "schedule ${SCHED_NAME} left after destroy" \
+  aws scheduler get-schedule --region "${REGION}" --name "${SCHED_NAME}" --group-name "${GROUP_NAME}"
+assert_gone "schedule group ${GROUP_NAME} left after destroy" \
+  aws scheduler get-schedule-group --region "${REGION}" --name "${GROUP_NAME}"
+echo "    OK: every resource and state.json are gone"
+
+echo ""
+echo "[verify] PASS"

@@ -311,7 +311,7 @@ export async function updateSecurityGroupIngress(
     );
   }
 
-  await beforeReplace?.();
+  await beforeReplace?.('delete-first');
   try {
     if (keptFor !== undefined) {
       this.logger.info(

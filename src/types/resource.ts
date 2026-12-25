@@ -19,6 +19,8 @@ export type {
   SecretMasker,
   SecretMaskingContext,
   UpdateContext,
+  DeclaredMembers,
+  DeclaredNode,
   RollingSignalWatch,
   InlinePolicyPrincipalKind,
   InlinePolicyClaimed,

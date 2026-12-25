@@ -27,6 +27,7 @@ import {
   ANOMALY_DETECTOR_TYPE,
 } from '../provisioning/anomaly-detector-id.js';
 import { takenFnIfArms } from './recreate-target-readers.js';
+import { heldVersionSources, holdVersion } from './same-content-versions.js';
 import { importableOutputKeys } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { producerRecordKey } from '../state/record-keys.js';
@@ -230,7 +231,13 @@ async function valueMayChange(
   if (holdsDynamicReference(read)) return touchesChangedResource ? 'changed' : 'unchanged';
   let desired: unknown;
   try {
-    desired = await resolve(output.Value);
+    desired = await holdVersion(
+      output.Value,
+      await resolve(output.Value),
+      publishedValue,
+      heldVersionSources(resources ?? {}),
+      resolve
+    );
   } catch {
     return touchesChangedResource ? 'changed' : 'unchanged';
   }
@@ -338,18 +345,26 @@ export function isCustomResourceType(type: string): boolean {
 export async function findChangedDeferredExports(
   deferred: readonly AffectedExport[],
   currentState: Pick<StackState, 'outputs'>,
-  resolve: (value: unknown) => Promise<unknown>
+  resolve: (value: unknown) => Promise<unknown>,
+  /** The records after the updates. */
+  resources?: StackState['resources']
 ): Promise<AffectedExport[]> {
   const changed: AffectedExport[] = [];
   for (const entry of deferred) {
     if (entry.reason !== 'deferred') continue;
+    const publishedValue = currentState.outputs[entry.exportName];
     let value: unknown;
     try {
-      value = await resolve(entry.value);
+      value = await holdVersion(
+        entry.value,
+        await resolve(entry.value),
+        publishedValue,
+        heldVersionSources(resources ?? {}),
+        resolve
+      );
     } catch {
       value = undefined;
     }
-    const publishedValue = currentState.outputs[entry.exportName];
     if (
       value === undefined ||
       (!isDeepStrictEqual(value, publishedValue) &&

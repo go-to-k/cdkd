@@ -179,8 +179,11 @@ For the types cdkd has measured, a value AWS only writes differently is not
 drift either, with or without a snapshot:
 
 - a member AWS fills in on a list element with its default, such as
-  `BucketKeyEnabled: false` on a bucket encryption rule or `Essential: true` on
-  an ECS container
+  `BucketKeyEnabled: false` on a bucket encryption rule, `Essential: true` on
+  an ECS container or `Type: PLAINTEXT` on a CodeBuild environment variable
+- a value AWS picks for a list element that leaves it out: the start time of a
+  DLM schedule and the Availability Zone of a load balancer target. With a
+  snapshot, a later change of it is reported
 - a list AWS returns in its own order, such as the scopes of a Cognito app
   client or the headers of a CloudFront cache policy
 - a value in another letter case, such as an SES event type
@@ -237,7 +240,9 @@ the deploy itself failed before recording that snapshot (a failed
 compared
 ([`captureMissed`](cli-drift-not-compared.md#capturemissed-the-read-after-a-deploy-failed))
 instead of clean, until `cdkd state refresh-observed` or the next deploy takes
-one.
+one. When only one of the calls that read a resource failed, drift names the
+properties it returns as not compared
+([`propertyNotRead`](cli-drift-not-compared.md#propertynotread-aws-did-not-return-a-property)).
 
 An update can report success without AWS taking a value: Cloud Map keeps a
 service's `DnsConfig.RoutingPolicy`, as CloudFormation does. When the read right
@@ -254,7 +259,12 @@ deploy applies it (each deploy sends it again). `--revert` sends the value once
 more, and exits 2 and keeps the property unsettled if AWS still does not hold it.
 With a snapshot that holds AWS's value (an older cdkd took it, or the resource is
 deployed through Cloud Control), `--revert` refuses the property and exits 2, but
-still tries the other drifted properties. A removed property, a value
+still tries the other drifted properties. A Cloud Control update whose read
+right after it still shows the previous value keeps that value in state and
+records the property as unsettled; once AWS applies the sent value, drift
+reports it, and `--revert` refuses the property and exits 2, since a revert
+would undo the deploy: `cdkd deploy` sends the template's value again,
+`--accept` records what AWS holds. A removed property, a value
 holding a dynamic reference or a mask, and a property the read cannot return
 are never recorded this way. Neither is one the provider reports AWS is
 still applying, nor any under `--no-wait`: the snapshot holds the sent value
@@ -406,6 +416,15 @@ sets it on the `AWS::ECR::Repository`. Lambda can write a repository policy
 itself when a function pulls its image from the repository, so drift does not
 read a policy your template does not declare, and `--revert` and `--accept`
 leave it alone.
+
+A policy added outside the stack to an `AWS::DynamoDB::GlobalTable` replica or
+its stream, an `AWS::EC2::VPCEndpoint` or an `AWS::Logs::LogGroup`, is drift when your template
+declares none, and `--revert` removes it. A baseline recorded before cdkd read
+these policies says nothing about them: they are compared once the next update
+or `cdkd state refresh-observed` records one. After such an update, a policy that
+was already there is reported as added. The statement AWS adds to a log group's
+policy when a service delivers logs to it (`AWSLogDeliveryWrite…`) is not drift,
+and a revert keeps it.
 
 A role, user or group whose template does not set `ManagedPolicyArns` or
 `Policies` (or, on a role or user, `PermissionsBoundary`; on a user,

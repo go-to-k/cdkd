@@ -391,7 +391,7 @@ export async function updateRoute(
       'its route table or destination differs from the route its physical id names'
     );
   }
-  await context?.beforeReplace?.();
+  await context?.beforeReplace?.('delete-first');
   try {
     await this.deleteRoute(
       logicalId,

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import {
   approveLateReplacement,
   requireDeploymentApproval,
+  requireOldCopiesApproval,
 } from '../../../src/deployment/deployment-approval.js';
 import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-engine/options.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
@@ -75,6 +76,52 @@ describe('requireDeploymentApproval', () => {
     await expect(run('any-change', [change('Q', 'CREATE')], approve)).resolves.toBe(true);
   });
 
+  describe('says whether an allowChange rule can help (go-to-k/cdkd#9118)', () => {
+    const SERVERLESS = 'AWS::Serverless::Application';
+    it.each([
+      ['destructive', [change('Q', 'DELETE')], true],
+      ['destructive', [change('N', 'DELETE', NESTED)], false],
+      ['destructive', [change('N', 'DELETE', SERVERLESS)], false],
+      ['destructive', [change('N', 'DELETE', NESTED), change('Q', 'DELETE')], true],
+      ['destructive', [change('N', 'DELETE', NESTED), change('Q', 'CREATE')], false],
+      ['any-change', [change('Q', 'CREATE')], true],
+      ['any-change', [change('N', 'CREATE', NESTED)], false],
+      ['any-change', [change('N', 'DELETE', NESTED), change('Q', 'UPDATE')], true],
+    ] as const)('%s, case %#', async (level, changes, helps) => {
+      await run(level, changes, approve);
+      expect(approve.mock.calls[0]![0].allowChangeCanHelp === true).toBe(helps);
+      // The real filter agrees: a rule for every type leaves fewer changes exactly when it helps.
+      const { changes: left } = new ChangeAllowance(['**::**']).filter({
+        check: level,
+        changes: changes.filter((c) => level === 'any-change' || c.changeType !== 'CREATE'),
+        records: Object.fromEntries(changes.map((c) => [c.logicalId, rec(c.resourceType)])),
+      });
+      const before = changes.filter((c) => level === 'any-change' || c.changeType !== 'CREATE');
+      expect(left.length < before.length).toBe(helps);
+    });
+
+    it.each([
+      ['destructive', NESTED, 'AWS::SQS::Queue'],
+      ['any-change', NESTED, 'AWS::SQS::Queue'],
+      ['destructive', 'AWS::SQS::Queue', NESTED],
+    ] as const)('%s: not when the type changes from %s to %s', async (level, from, to) => {
+      await run(level, [change('N', 'UPDATE', to)], approve, { records: { N: rec(from) } });
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(approve.mock.calls[0]![0].allowChangeCanHelp).toBeUndefined();
+    });
+
+    it('does not when only an old copy is deleted', async () => {
+      const state = { supersededResources: [{ logicalId: 'Q', state: rec() }], resources: {} };
+      await requireOldCopiesApproval({
+        options: { requireApproval: 'destructive', approveDeployment: approve },
+        stackName: 'S',
+        state: state as unknown as StackState,
+      });
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(approve.mock.calls[0]![0].allowChangeCanHelp).toBeUndefined();
+    });
+  });
+
   describe('broadening (go-to-k/cdkd#4601)', () => {
     const doc = (...actions: string[]) => ({
       Version: '2012-10-17',
@@ -113,6 +160,7 @@ describe('requireDeploymentApproval', () => {
       const request = approve.mock.calls[0]![0];
       expect(request.securityChanges).toContain('s3:DeleteObject');
       expect(request.securityChanges).not.toContain('s3:PutObject');
+      expect(request.allowChangeCanHelp).toBe(true);
       expect(request.allowedChanges).toContain('S/Role/Policy');
       expect(request.allowedChanges).not.toContain('s3:PutObject');
       expect(reportAllowed).not.toHaveBeenCalled();
@@ -458,6 +506,46 @@ describe('requireDeploymentApproval', () => {
       await expect(inner).rejects.toMatchObject({ code: 'DEPLOY_APPROVAL_AFTER_TIMEOUT' });
       expect(asked).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('the replacements that need no question later (go-to-k/cdkd#9171)', () => {
+  const row = (certain: boolean) => ({
+    path: 'QueueName',
+    oldValue: 'a',
+    newValue: 'b',
+    requiresReplacement: true,
+    ...(!certain && { inPlacePropagated: true as const }),
+  });
+
+  it.each([
+    { certain: true, rule: undefined, oldCopy: false, listed: ['Q'] },
+    { certain: false, rule: undefined, oldCopy: false, listed: ['Q'] },
+    { certain: true, rule: 'AWS::SQS::Queue#QueueName', oldCopy: false, listed: ['Q'] },
+    { certain: false, rule: 'AWS::SQS::Queue#QueueName', oldCopy: false, listed: [] },
+    { certain: true, rule: 'AWS::SQS::Queue', oldCopy: false, listed: ['Q'] },
+    { certain: false, rule: 'AWS::SQS::Queue', oldCopy: false, listed: ['Q'] },
+    { certain: true, rule: 'AWS::SQS::Queue', oldCopy: true, listed: ['Q'] },
+  ])('certain $certain, rule $rule, old copy $oldCopy: $listed', async (c) => {
+    const leaveForLater = vi.fn();
+    await requireDeploymentApproval({
+      options: {
+        requireApproval: 'destructive',
+        approveDeployment: async () => true,
+        allowChange: c.rule === undefined ? undefined : new ChangeAllowance([c.rule]),
+      },
+      stackName: 'S',
+      changes: [{ ...change('Q', 'UPDATE'), propertyChanges: [row(c.certain)] }],
+      records: { Q: rec() },
+      ...(c.oldCopy && {
+        supersededResources: [
+          { logicalId: 'Q', supersededAt: 1, state: { ...rec(), physicalId: 'old' } },
+        ],
+      }),
+      template: { Resources: {} },
+      leaveForLater,
+    });
+    expect([...(leaveForLater.mock.calls[0]![1] as Set<string>)]).toEqual(c.listed);
   });
 });
 

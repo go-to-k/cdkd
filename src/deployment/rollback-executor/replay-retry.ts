@@ -46,6 +46,7 @@ import {
   splitUnhandledRemovals,
 } from '../unsettled-convergence.js';
 import { type RollbackExecutorContext } from './types.js';
+import { type RevertProof, withRevertedVersions } from '../same-content-versions.js';
 import { keepRecordedIdentity } from '../recorded-identity-attributes.js';
 import { safe } from './messages.js';
 import { withoutVersionAttestation } from '../reference-provenance-record.js';
@@ -354,9 +355,10 @@ export async function deleteWithRollbackRetry<T>(
 export function recordAfterRollbackUpdate(
   restored: ResourceState,
   result: ResourceUpdateResult | undefined,
-  onDiffering?: (attribute: string) => void
+  onDiffering?: (attribute: string) => void,
+  proof?: RevertProof
 ): ResourceState {
-  const record = withoutVersionAttestation(
+  const recorded = withoutVersionAttestation(
     withoutNoEchoValueMacs(
       withUnsettledItems(
         withUnsettledProperties(
@@ -369,6 +371,7 @@ export function recordAfterRollbackUpdate(
       )
     )
   );
+  const record = withRevertedVersions(recorded, result?.wasReplaced === true ? undefined : proof);
   if (result?.wasReplaced !== true) return record;
   const { undeclaredWrittenKeys: _oldResourceNames, ...replaced } = record;
   return markReplacedByRevert(replaced as ResourceState);
@@ -387,7 +390,7 @@ function withoutNoEchoValueMacs(record: ResourceState): ResourceState {
 function recordAfterRollbackUpdateUnsettled(
   restored: ResourceState,
   result: ResourceUpdateResult | undefined,
-  onDiffering?: (attribute: string) => void
+  onDiffering: ((attribute: string) => void) | undefined
 ): ResourceState {
   if (result === undefined) return restored;
   const returned = result.attributes;
@@ -428,10 +431,7 @@ function recordAfterRollbackUpdateUnsettled(
         : keepRecordedIdentity(
             restored.resourceType,
             restored.attributes,
-            {
-              ...restored.attributes,
-              ...returned,
-            },
+            { ...restored.attributes, ...returned },
             onDiffering
           ),
     }),
@@ -479,5 +479,9 @@ export async function preflightWithRollbackRetry(
 export function restoredOnUpdatedId(prev: ResourceState, current: ResourceState): ResourceState {
   return prev.physicalId === current.physicalId
     ? prev
-    : { ...prev, physicalId: current.physicalId, attributes: current.attributes ?? {} };
+    : {
+        ...prev,
+        physicalId: current.physicalId,
+        attributes: current.attributes ?? {},
+      };
 }

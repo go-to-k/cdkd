@@ -125,6 +125,7 @@ export async function replaceDeleteFirstAndRecreate(
   // The final snapshot can take minutes.
   stopIfAsked();
   let deleteResult: void | ResourceDeleteResult;
+  run.noteOldDeleteSent(logicalId);
   try {
     deleteResult = await withPrintingSecrets(secrets, () =>
       oldDeleteProvider.delete(
@@ -151,6 +152,7 @@ export async function replaceDeleteFirstAndRecreate(
       )
     );
   } catch (deleteError) {
+    run.noteOldDeleteFailed(logicalId, deleteError);
     // Chain the error as cause (keeps retry markers and AWS metadata), masked like the message.
     const shownSecrets = unionOfSecretBags([
       secrets,

@@ -586,7 +586,7 @@ describe('inFlightOperationsAsFailed', () => {
       {
         engine: {
           attemptedResolvedProps: new Map([['Changed', attempted]]),
-          replacementRun: { oldDeletedBeforeCreate: new Set(['Changed']) },
+          replacementRun: { oldDeletedBeforeCreate: new Set(['Changed']), replacementAttemptField: () => ({ replacementAttempt: 'old-delete-sent' }) },
         } as never,
         currentState: {
           resources: {
@@ -614,7 +614,9 @@ describe('inFlightOperationsAsFailed', () => {
       // Its replacement already deleted the old resource: `--revert-failed`
       // takes the skip-failed-replaced-deleted path, not an update to it.
       oldDeletedBeforeCreate: true,
+      replacementAttempt: 'old-delete-sent',
     });
+    expect(deleted).not.toHaveProperty('replacementAttempt');
     expect(deleted).toMatchObject({
       changeType: 'DELETE',
       physicalId: 'phys-Removed',

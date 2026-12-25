@@ -28,6 +28,7 @@ import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
 import { exportNamesChanged, outputsDependOnPendingChanges } from '../../export-change-guard.js';
 import { resolveTemplateOutputs } from '../../../analyzer/outputs-diff.js';
 import { outputMapsEqual } from '../../deploy-value-equality.js';
+import { heldVersionSources } from '../../same-content-versions.js';
 
 async function outputsMayChange(
   engine: DeployEngine,
@@ -66,7 +67,8 @@ async function outputsMayChange(
         engine.options.parameters
       ),
       ...(sources && { noEchoNameSources: sources }),
-    }
+    },
+    heldVersionSources(state.resources)
   );
   if (resolved.resolutionFailed || !outputMapsEqual(state.outputs ?? {}, resolved.outputs)) {
     return true;
@@ -183,8 +185,9 @@ export async function prepareChangeExecution(
     outputsMayChange: (targets) =>
       outputsMayChange(engine, currentState, changes, diffResolverContext, targets),
     reportAllowed: (message) => engine.logger.info(message),
-    leaveForLater: (unasked) => {
+    leaveForLater: (unasked, listed) => {
       engine.replacementRun.unaskedReplacements = unasked;
+      engine.replacementRun.listedReplacements = listed;
     },
     stackName,
     changes: changes.values(),

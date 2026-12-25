@@ -60,6 +60,7 @@ import {
 import { displacedKeyRecorder } from '../../retained-readoption.js';
 import { pendingHoldRows } from '../../pending-key-holds.js';
 import { savePendingHolds } from './pre-rollback-state.js';
+import { withoutUnheldVersions } from '../../same-content-versions.js';
 
 export function interruptedRemedy(parentStack: string | undefined, stackName: string): string {
   if (parentStack === undefined) return partialStateRemedy(stackName);
@@ -148,7 +149,8 @@ export async function rollbackFailedDeploy(
     }
   };
 
-  const ownRunMarked = (op: FailedOperation): boolean => ranOwnUpdateMarks(engine, op.logicalId);
+  const ownRunMarked = (op: FailedOperation): boolean =>
+    ranOwnUpdateMarks(engine, op.logicalId) || op.replacementAttempt === 'old-delete-sent';
 
   // Judge a wrapped InterruptedError by interruptCause, not its class: a nested child's
   // sibling-failure one must still roll back.
@@ -253,11 +255,11 @@ export async function rollbackFailedDeploy(
     if (autoRollbackJournaled && !autoRollbackClean) {
       await journalOwnUpdateMarks(engine, stackName, ownMarksChanged);
     }
-    if (
-      rollbackResult.interrupted &&
-      rollbackResult.failures === 0 &&
-      rollbackResult.skipped === 0
-    ) {
+    if (rollbackResult.interrupted) {
+      // Without the flag that command drops the record of the failed operation unreverted.
+      const needsFlag = rollbackResult.remainingFailedOps.some(
+        (op) => !revertFailedHasNothingToDo(op)
+      );
       const remedy = autoRollbackJournaled
         ? recoveryHint(
             engine.rollbackDeps(),
@@ -269,6 +271,7 @@ export async function rollbackFailedDeploy(
                   ).split('~')[0]!,
                   hole: 'stack',
                 },
+                ...(needsFlag ? [{ literal: '--revert-failed' }] : []),
               ]).command
           )
         : '';
@@ -318,6 +321,11 @@ export async function rollbackFailedDeploy(
     rollbackRemainingFailedOps = rollbackResult.remainingFailedOps;
     rollbackRevisionMoves = rollbackResult.revisionMoves;
     rollbackRegeneratedSecrets = rollbackResult.regeneratedSecrets;
+  }
+
+  // Only once every reader is back: one left forward may still return to an earlier version.
+  if (autoRollbackClean) {
+    Object.assign(newResources, withoutUnheldVersions(newResources, currentState));
   }
 
   // If rollback deleted resources, state must reflect it, or the next deploy thinks they still

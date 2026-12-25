@@ -1,3 +1,4 @@
+import { noteUnreadKeys } from '../../unread-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 import { DescribeServiceRevisionsCommand } from '@aws-sdk/client-ecs';
 import type { ECSProvider } from '../ecs-provider.js';
@@ -147,7 +148,8 @@ export async function readDeclaredRevisionConfigs(
     ...undeclared,
   ];
   if (keys.length === 0) return {};
-  const notRead = (cause: string): Bag => {
+  const notRead = (cause: string, unread: readonly string[] = keys): Bag => {
+    noteUnreadKeys(context, unread);
     const once = JSON.stringify([serviceKey, keys, cause]);
     if (!warnedNotRead.has(once)) {
       warnedNotRead.add(once);
@@ -172,7 +174,12 @@ export async function readDeclaredRevisionConfigs(
       ? currentRevisions[0]?.arn
       : undefined);
   if (revisionArn === undefined) {
-    return notRead("no current service revision is the primary deployment's, nor the only one");
+    // A service without revisions (another deployment controller) has nothing left unread.
+    const hasRevisions = (currentRevisions?.length ?? 0) > 0;
+    return notRead(
+      "no current service revision is the primary deployment's, nor the only one",
+      hasRevisions ? keys : keys.filter((key) => !undeclared.includes(key))
+    );
   }
   let revision: { monitoring?: unknown; gatewayConnectors?: unknown[] | undefined } | undefined;
   try {

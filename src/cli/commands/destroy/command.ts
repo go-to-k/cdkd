@@ -9,11 +9,9 @@ import {
   exportInferredRegionForSdk,
   foldRegionOption,
   legacyStateBucketFallbackRegion,
-  reconcileExportIndexRegion,
   resolveEffectiveRegion,
   stackRegionResolver,
   stateWithRegion,
-  withOtherIndexRemoval,
 } from '../../region-options.js';
 import {
   NestedStackChildDirectDestroyError,
@@ -26,7 +24,7 @@ import type { LockRecoveryContext } from '../../../state/lock-contention-message
 import type { DeploymentRunResult } from '../../../types/deployment-events.js';
 import { startRunRecorder, recordRunFailed } from '../deployment-events-run.js';
 import { DeploymentEventsReader } from '../../../state/deployment-events-store.js';
-import { ExportIndexStore } from '../../../state/export-index-store.js';
+import { commandExportIndex } from '../../export-index.js';
 import { LockManager } from '../../../state/lock-manager.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import {
@@ -158,27 +156,13 @@ export async function destroyCommand(
     stateBackendForCleanup = stateBackend;
     await stateBackend.verifyBucketExists();
     const lockManager = new LockManager(awsClients.s3, stateConfig);
-    const runIndexRegion = await reconcileExportIndexRegion({
+    const exportIndexStore = await commandExportIndex({
       effective: effectiveRegion,
-      probe: stateBackend,
-      statePrefix: options.statePrefix,
-      logger,
-    });
-    const newIndexStore = (indexRegion: string): ExportIndexStore =>
-      new ExportIndexStore(
-        awsClients.s3,
-        stateBucket,
-        options.statePrefix,
-        indexRegion,
-        stateBackend,
-        { profile: options.profile }
-      );
-    const exportIndexStore = withOtherIndexRemoval(newIndexStore(runIndexRegion), {
-      effective: effectiveRegion,
-      runIndexRegion,
-      statePrefix: options.statePrefix,
-      probe: stateBackend,
-      createStore: newIndexStore,
+      s3: awsClients.s3,
+      bucket: stateBucket,
+      prefix: options.statePrefix,
+      profile: options.profile,
+      stateBackend,
       logger,
     });
     const regionForStack = stackRegionResolver({

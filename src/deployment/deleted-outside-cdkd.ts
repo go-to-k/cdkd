@@ -54,12 +54,51 @@ export async function failedUpdateResourceIsGone(
  * resource.
  */
 export function removedByOwnUpdate(
-  op: Pick<FailedOperation, 'ownUpdateMarked' | 'previousState'>,
+  op: Pick<FailedOperation, 'ownUpdateMarked' | 'previousState' | 'replacementAttempt'>,
   record: ResourceState | undefined
 ): boolean {
-  if (op.ownUpdateMarked === true) return true;
+  if (op.ownUpdateMarked === true || op.replacementAttempt === 'old-delete-sent') return true;
   const before = unsettledPropertiesOf(op.previousState);
   return [...unsettledPropertiesOf(record)].some((name) => !before.has(name));
+}
+
+/** For a live resource whose delete was sent and is not proven to have changed nothing. */
+function unprovenOldDeleteMessage(): string {
+  return (
+    `the replacement tried to delete this resource, and cdkd cannot prove that the attempt ` +
+    `changed nothing. AWS did not report the resource as gone, but it may have lost settings or ` +
+    `may still be deleting, so cdkd does not report it as reverted. Compare it with ` +
+    `${proseQuoted(cdkdRemedy('cdkd drift'))}, put back what is missing with ` +
+    `${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))}, and then run ` +
+    `${proseQuoted(cdkdRemedy('cdkd deploy'))}. If AWS deletes it, run this rollback again: it ` +
+    `creates the resource again when cdkd can read that it is gone.`
+  );
+}
+
+/**
+ * Whether the attempted properties went to a replacement copy only. A force-quit can journal the
+ * new copy's id: that copy did get them.
+ */
+export function replacedOldResource(
+  op: Pick<FailedOperation, 'replacementAttempt' | 'physicalId' | 'previousState'>
+): boolean {
+  return op.replacementAttempt !== undefined && op.physicalId === op.previousState?.physicalId;
+}
+
+export async function assertOldResourceIntact(
+  deps: DeletedOutsideReadDeps,
+  op: FailedOperation,
+  current: ResourceState,
+  fromRecord: boolean
+): Promise<void> {
+  // A later segment may have moved the record to another copy: the old id says nothing of it.
+  if (current.physicalId !== op.physicalId) return;
+  if (await failedUpdateResourceIsGone(deps, op)) {
+    throw new Error('AWS reports that the resource being replaced no longer exists.');
+  }
+  if (!fromRecord && op.replacementAttempt === 'old-delete-sent') {
+    throw new Error(unprovenOldDeleteMessage());
+  }
 }
 
 export async function partitionDeletedOutsideCdkd(

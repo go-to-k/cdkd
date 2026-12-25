@@ -1,5 +1,9 @@
 import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
 import { type S3StateBackend } from '../../../state/s3-state-backend.js';
+import {
+  removeStackRecord,
+  type StackExportsRemover,
+} from '../../../state/stack-record-removal.js';
 import { type StackState } from '../../../types/state.js';
 import { type TemplateFormat } from '../../yaml-cfn.js';
 import { releaseRegistryMarkerQuietly } from '../registry-release.js';
@@ -25,13 +29,19 @@ export async function removeExportedStackRecord(
     | 'saveRetainedResources'
     | 'ensureRetainedTombstone'
   >,
+  exportIndex: StackExportsRemover,
   stackName: string,
   region: string,
   logger: { warn(message: string): void; debug(message: string): void }
 ): Promise<void> {
-  await stateBackend.deleteState(stackName, region);
+  const { indexSettled } = await removeStackRecord(stateBackend, exportIndex, {
+    stackName,
+    region,
+    mayPublish: true,
+  });
   await recordRetainedForReadoption(stateBackend, stackName, region, [], logger);
   await releaseRegistryMarkerQuietly(stateBackend, stackName, region, logger);
+  await indexSettled;
 }
 
 export interface PerStackPlan {

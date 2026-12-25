@@ -36,6 +36,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => ({ ...logger, child: () => logger }) };
 });
 
+import type { ReadCurrentStateContext } from '../../../src/types/resource.js';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 
 const TYPE = 'AWS::DynamoDB::GlobalTable';
@@ -268,5 +269,73 @@ describe('DynamoDB GlobalTable readCurrentState sub-read failures (go-to-k/cdkd#
         TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 },
       },
     });
+  });
+});
+
+describe('an undeclared replica policy (#9152)', () => {
+  const bare = { TableName: 't1', Replicas: [{ Region: 'us-east-1' }] };
+  const readWith = async (context: Record<string, unknown>) =>
+    replica(
+      (await makeProvider().readCurrentState(
+        't1',
+        'G',
+        TYPE,
+        bare,
+        context as unknown as ReadCurrentStateContext
+      )) as Record<string, unknown>,
+      'us-east-1'
+    );
+  const policyReads = () =>
+    localSend.mock.calls.filter(([c]) => c.constructor.name === 'GetResourcePolicyCommand').length;
+
+  beforeEach(() => {
+    localSend.mockReset().mockImplementation(regionStub(undefined, denied));
+    remoteSend.mockReset().mockImplementation(regionStub(undefined, denied));
+    autoScalingSend.mockReset().mockImplementation(autoScalingStub(false));
+  });
+
+  it('is read for a drift, and costs a deploy no call', async () => {
+    expect(await readWith({ unreadKeys: new Set() })).toHaveProperty('ResourcePolicy');
+    localSend.mockClear();
+    expect(await readWith({ afterOwnWrite: true })).not.toHaveProperty('ResourcePolicy');
+    expect(policyReads()).toBe(0);
+  });
+
+  const POLICY = { PolicyDocument: { Statement: [{ Sid: 'Kept' }] } };
+  const held = { Replicas: [{ Region: 'us-east-1', ResourcePolicy: POLICY }] };
+
+  it('an accepted one is read once after a deploy, and one the deploy removed is not', async () => {
+    const own = { afterOwnWrite: true, previousBaseline: held };
+    expect(await readWith({ ...own, previousProperties: bare })).toHaveProperty('ResourcePolicy');
+    expect(policyReads()).toBe(1);
+    expect(await readWith({ ...own, previousProperties: held })).not.toHaveProperty('ResourcePolicy');
+    expect(policyReads()).toBe(1);
+  });
+
+  it.each([
+    ['throttled', () => Object.assign(new Error('slow'), { name: 'ThrottlingException' })],
+    ['not-found', () => new ResourceNotFoundException({ message: 'x', $metadata: {} })],
+  ])('a %s read after a deploy keeps an accepted one', async (_label, failure) => {
+    localSend.mockImplementation(regionStub('GetResourcePolicyCommand', failure));
+    const unreadKeys = new Set<string>();
+    const own = { afterOwnWrite: true, previousBaseline: held, previousProperties: bare, unreadKeys };
+    expect((await readWith(own))['ResourcePolicy']).toEqual(POLICY);
+    expect(unreadKeys.size).toBe(1);
+  });
+
+  it('a denied read keeps the recorded policy, and the next read compares it again', async () => {
+    localSend.mockImplementation(regionStub('GetResourcePolicyCommand', denied));
+    const unreadKeys = new Set<string>();
+    expect((await readWith({ unreadKeys, driftBaseline: held }))['ResourcePolicy']).toEqual(POLICY);
+    localSend.mockReset().mockImplementation(regionStub(undefined, denied));
+    await readWith({ unreadKeys: new Set(), driftBaseline: held, unreadAtCapture: [...unreadKeys] });
+    expect(policyReads()).toBe(1);
+  });
+
+  it('a denied read is noted and leaves the policy out', async () => {
+    localSend.mockImplementation(regionStub('GetResourcePolicyCommand', denied));
+    const unreadKeys = new Set<string>();
+    expect(await readWith({ unreadKeys })).not.toHaveProperty('ResourcePolicy');
+    expect([...unreadKeys].join()).toMatch(/^Replicas \(.+, us-east-1\)$/);
   });
 });

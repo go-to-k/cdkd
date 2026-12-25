@@ -38,6 +38,7 @@ entry has a `cause` field holding one of the names below.
 | [`refused`](#refused-a-secret-reference-with-no-region) | Part | Yes |
 | [`uncertifiedBaseline`](#uncertifiedbaseline-a-masked-secret-position) | Part | Yes |
 | [`captureMissed`](#capturemissed-the-read-after-a-deploy-failed) | Part | Yes |
+| [`propertyNotRead`](#propertynotread-aws-did-not-return-a-property) | Part | Yes |
 | [`unresolvedToken`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
 | [`noEchoParameter`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
 | [`maskedEcho`](#unresolvedtoken-noechoparameter-and-maskedecho-permanent-causes) | Part | No |
@@ -120,6 +121,27 @@ the resource is.
 
 Run `cdkd deploy` for the stack. The cause and the fix are explained under
 [A masked position cdkd could not certify](cli-drift-secrets.md#a-masked-position-cdkd-could-not-certify).
+
+### `propertyNotRead`: AWS did not return a property
+
+One resource can take several AWS calls to read, for example `glue:GetJob` for
+a job and `glue:GetTags` for its tags. When a secondary call fails, usually
+because the credentials lack its permission, drift names the properties it could
+not read, compares every other one, and prints a warning naming the permission
+to allow. `cdkd drift --revert` leaves those properties as AWS holds them.
+
+The call can also have failed earlier, when cdkd recorded the resource's drift
+baseline after a deploy or an import. A property the template sets is then
+compared with the template. The exception is a Glue resource whose baseline from
+an earlier version holds no tags although the template sets some: its tags are
+reported with this cause. One the template does not set is reported with this
+cause until a baseline is recorded that holds it. A name such as
+`Replicas[Region=us-west-2]` means that one element of the list. Allow the permission, then
+run:
+
+```bash
+cdkd state refresh-observed MyStack
+```
 
 ### `captureMissed`: the read after a deploy failed
 
@@ -279,6 +301,7 @@ of the report.
 | A NAT gateway's secondary private IP addresses when you specify only `SecondaryPrivateIpAddressCount` | AWS chooses the addresses. Drift compares the count and Cloud Control restores it on `--revert`. |
 | A NAT gateway's secondary address count when you specify only `SecondaryPrivateIpAddresses` | Drift compares the addresses you specified and Cloud Control restores them on `--revert`. |
 | A tag whose key starts with `aws:` | CDK and AWS add these. |
+| A Network Load Balancer's `EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic` missing on one side and `on` on the other | `on` is the default, and AWS returns it only while an endpoint service uses the load balancer. `off` is always reported. |
 | An ELBv2 attribute AWS stopped returning | AWS changes that set on its own. |
 | A name with the stack-name prefix | It is the same name. |
 | An IAM user's `PasswordResetRequired` cleared where the template sets `true` | IAM clears it when the user sets a new password at sign-in. The reverse is still drift. |

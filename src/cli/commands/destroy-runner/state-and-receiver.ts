@@ -1,12 +1,15 @@
 import { deleteSignalReceiver } from '../../../deployment/deploy-engine/signal-receiver.js';
 import { noEchoMacKeyRetireNotes } from '../../../deployment/noecho-mac-key-retire.js';
+import { type ExportsRemoval, removeStackRecord } from '../../../state/stack-record-removal.js';
+import { mayPublishImportedExports } from './helpers.js';
 import type { DeleteResourceFrame } from './delete-resource.js';
 
 export async function deleteStateAndReceiver(
   frame: Pick<DeleteResourceFrame, 'ctx' | 'state' | 'stackName' | 'logger' | 'destroyAwsClients'>,
   region: string,
-  deletedKeys: ReadonlySet<string> = new Set()
-): Promise<true> {
+  deletedKeys: ReadonlySet<string> = new Set(),
+  exportsDropped?: Promise<ExportsRemoval>
+): ReturnType<typeof removeStackRecord> {
   const { ctx, state, stackName, logger } = frame;
   if (typeof state.signalReceiverStackId === 'string') {
     await deleteSignalReceiver(
@@ -15,10 +18,11 @@ export async function deleteStateAndReceiver(
       logger
     );
   }
-  await ctx.stateBackend.deleteState(
-    stackName,
-    region,
-    ...(deletedKeys.size > 0 ? [{ deletedKeys }] : [])
+  const removal = await removeStackRecord(
+    ctx.stateBackend,
+    ctx.exportIndexStore,
+    { stackName, region, mayPublish: mayPublishImportedExports(state), exportsDropped },
+    deletedKeys.size > 0 ? { deletedKeys } : undefined
   );
   logger.debug('State deleted');
   const notes = await noEchoMacKeyRetireNotes(
@@ -32,5 +36,5 @@ export async function deleteStateAndReceiver(
     (message) => logger.debug(message)
   );
   for (const note of notes) logger.info(note);
-  return true;
+  return removal;
 }

@@ -1,4 +1,5 @@
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import {
@@ -208,7 +209,7 @@ export class CfnFallbackCache {
             `The CloudFormation stack behind ${subject} is a nested stack its parent does not list ` +
               `(${describeAwsFailure(error).summary}), so the read is recorded under its own name and ` +
               `does not protect it once its root stack is migrated with ` +
-              `\`cdkd import --migrate-from-cloudformation\`. If the parent stack is being updated, ` +
+              `${proseQuoted(cdkdRemedy('cdkd import', '--migrate-from-cloudformation'), '`')}. If the parent stack is being updated, ` +
               `deploy this stack again once that update finishes.`
           );
       } else {
@@ -218,7 +219,7 @@ export class CfnFallbackCache {
           .warn(
             `Could not tell whether the CloudFormation stack behind ${subject} is a nested stack ` +
               `(${describeAwsFailure(error).summary}). The read is recorded under that stack's own ` +
-              `name, so once its root stack is migrated with \`cdkd import --migrate-from-cloudformation\`, ` +
+              `name, so once its root stack is migrated with ${proseQuoted(cdkdRemedy('cdkd import', '--migrate-from-cloudformation'), '`')}, ` +
               `destroying the root is not refused while this stack reads it. Grant ` +
               `cloudformation:DescribeStacks and cloudformation:DescribeStackResources.`
           );

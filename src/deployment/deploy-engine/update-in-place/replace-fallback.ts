@@ -269,6 +269,7 @@ export async function replaceFallbackFor(
       secretNameBagFor(engine.secretsRun, logicalId),
     ]);
     let fallbackDeleteResult: void | ResourceDeleteResult = undefined;
+    engine.replacementRun.noteOldDeleteSent(logicalId);
     try {
       fallbackDeleteResult = await withPrintingSecrets(updateSecrets, () =>
         updateProvider.delete(
@@ -318,6 +319,7 @@ export async function replaceFallbackFor(
           safeMsg`Old resource ${logicalId} already gone, proceeding with CREATE`
         );
       } else {
+        engine.replacementRun.noteOldDeleteFailed(logicalId, deleteError);
         throw markRethrownDeleteFailure(deleteError);
       }
     }

@@ -261,7 +261,7 @@ export function samePolicyDocument(left: string, right: string): boolean {
 
 /**
  * keepOnRemoval exists for drift --revert (omission may mean unread) and rollback (disabling PITR
- * deletes every recovery point).
+ * deletes every recovery point). A revert that proved the policy unset sends null for it.
  */
 export function planReplicaSettingOps(
   desired: Record<string, unknown> | undefined,
@@ -364,14 +364,15 @@ export function planReplicaSettingOps(
     replaced: boolean,
     put: (document: string) => ReplicaSettingOp,
     del: ReplicaSettingOp,
-    setting: ReplicaSetting
+    setting: ReplicaSetting,
+    cleared: boolean
   ): void => {
     if (want.kind === 'unusable') {
       onUnusable(want.reason);
       return;
     }
     if (want.kind === 'absent') {
-      if (had.kind !== 'absent' && removes(setting)) ops.push(del);
+      if (had.kind !== 'absent' && (cleared || removes(setting))) ops.push(del);
       return;
     }
     if (!replaced && had.kind === 'usable' && samePolicyDocument(had.document, want.document)) {
@@ -385,7 +386,8 @@ export function planReplicaSettingOps(
     false,
     (document) => ({ kind: 'putTablePolicy', document }),
     { kind: 'deleteTablePolicy' },
-    'tablePolicy'
+    'tablePolicy',
+    desired?.[TABLE_POLICY_KEY] === null
   );
   policyOps(
     readStreamPolicy(desired),
@@ -393,7 +395,8 @@ export function planReplicaSettingOps(
     options.streamReplaced === true,
     (document) => ({ kind: 'putStreamPolicy', document }),
     { kind: 'deleteStreamPolicy' },
-    'streamPolicy'
+    'streamPolicy',
+    desired?.[REPLICA_STREAM_KEY] === null
   );
 
   if (options.tableIndexNames !== undefined) {

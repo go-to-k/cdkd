@@ -1,3 +1,4 @@
+import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   GlueClient,
@@ -434,7 +435,9 @@ export async function crawlerReadCurrentState(
   this: GlueCrawlerProvider,
   physicalId: string,
   _logicalId: string,
-  _resourceType: string
+  _resourceType: string,
+  _properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let crawler;
   try {
@@ -474,13 +477,17 @@ export async function crawlerReadCurrentState(
     Configuration: crawler.Configuration ?? '',
     CrawlerSecurityConfiguration: crawler.CrawlerSecurityConfiguration ?? '',
   };
-  result['Tags'] = await fetchGlueTags(
-    this.getClient(),
-    this.getStsClient(),
-    'crawler',
-    crawler.Name ?? physicalId,
-    this.cachedAccountId,
-    this.logger
+  Object.assign(
+    result,
+    await fetchGlueTags(
+      this.getClient(),
+      this.getStsClient(),
+      'crawler',
+      crawler.Name ?? physicalId,
+      this.cachedAccountId,
+      this.logger,
+      context
+    )
   );
   return result;
 }

@@ -117,6 +117,7 @@ describe('runDestroyForStack guard-indeterminate accounting (issue #2301)', () =
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       ...(withRecorder && {
         eventRecorder: {

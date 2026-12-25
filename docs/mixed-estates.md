@@ -44,10 +44,110 @@ cdk deploy SharedStack
 cdkd deploy AppStack
 ```
 
+## Both stacks in one CDK app
+
+`cdkd deploy AppStack` also deploys the stacks `AppStack` depends on, when they
+are in the same app. A stack CloudFormation manages is the exception: cdkd
+leaves it alone and prints a line that says so.
+
+```text
+SharedStack (us-east-1) stays with CloudFormation, which manages it: ...
+```
+
+This applies to a stack that meets all three conditions:
+
+- It is only added as a dependency. You did not name it, and `--all` did not
+  select it.
+- cdkd holds nothing of it: it has no cdkd state, or only the empty record that
+  a rolled-back first deploy leaves.
+- CloudFormation has it in that stack's region, and the stack was created
+  successfully or is being created.
+
+`cdkd diff AppStack` and `cdkd validate AppStack` leave it out in the same way.
+
+The stacks that only `SharedStack` depends on are left alone too. Deploy
+`SharedStack` with `cdk deploy` before `AppStack` when both change.
+
+> [!WARNING]
+> `cdkd deploy SharedStack` and `cdkd deploy --all` still deploy it with cdkd,
+> which creates a second copy of its resources. The stacks that import from it
+> then read the copy's values. To move the stack to cdkd without a copy, use
+> [`cdkd import --migrate-from-cloudformation`](import.md).
+
+If cdkd cannot ask CloudFormation, it prints a warning and deploys the
+dependency. Pass `-e` to deploy only the stacks you name.
+
+### What an unfinished deploy left
+
+The line can add that an earlier `cdkd deploy` of the producer may not have
+finished. Its run history shows what that deploy started:
+
+```bash
+cdkd events SharedStack                  # find the run
+cdkd events SharedStack --run '<runId>'
+```
+
+Look for a create with no outcome, or one the rollback did not undo, also in a
+nested stack. A run that was killed can miss its last two seconds. Before you
+delete a resource by hand, check that it is not CloudFormation's own. Repeat the command for each nested
+stack it lists:
+
+```bash
+aws cloudformation list-stack-resources --stack-name SharedStack
+```
+
+> [!WARNING]
+> Do not run `cdkd deploy SharedStack` to clean up. It makes a second copy of
+> the stack's resources.
+
+### If cdkd already made a second copy
+
+An older cdkd deployed the producer whenever a consumer needed it. You have a
+second copy when both of these answer for the same stack:
+
+```bash
+cdkd state resources SharedStack
+aws cloudformation describe-stacks --stack-name SharedStack
+```
+
+The consumers cdkd deployed read the copy's values, and go on doing so while
+cdkd has state for the producer. Free them before you destroy the copy:
+
+- `cdkd destroy SharedStack` also destroys every deployed stack that declares a
+  dependency on it, which the CDK adds when one stack uses a value of another.
+- `cdkd destroy SharedStack -e` destroys only the copy, and is refused while a
+  consumer still imports from it with `Fn::ImportValue`.
+
+If the consumer can be deleted and created again, destroy both. This also takes
+every other deployed stack that declares a dependency on either; the command
+lists them before it asks. Deploy those again too.
+
+```bash
+cdkd destroy AppStack SharedStack   # deletes the consumer, then cdkd's copy
+cdkd deploy AppStack                # reads CloudFormation's values
+```
+
+To keep the consumer's resources:
+
+1. In the CDK code of `AppStack`, replace each value it takes from
+   `SharedStack` with the literal value of CloudFormation's stack, from
+   `Outputs` in the `describe-stacks` answer.
+2. Run `cdkd deploy AppStack -e`. The consumer now uses CloudFormation's
+   resources, and its state no longer imports from the copy.
+3. Run `cdkd destroy SharedStack -e`. It deletes only the copy. Without `-e` it
+   would delete `AppStack` too. Free every other consumer the same way first.
+4. Restore the CDK code and run `cdkd deploy AppStack`. It reads the same
+   values from CloudFormation.
+
+> [!WARNING]
+> Data written to the copy, such as messages in a queue or rows in a table, is
+> deleted with it. Move it before you destroy the copy. A change of value can
+> also replace a consumer's resource: check with `cdkd diff AppStack`.
+
 ## How cdkd finds the value
 
 cdkd looks for the value in its own state first, and asks CloudFormation only
-when it is not there:
+when it is not there, or when the producer's record holds nothing:
 
 ```text diagram=guide-mixed-estates
   Fn::ImportValue / Fn::GetStackOutput in a stack cdkd deploys
@@ -106,10 +206,11 @@ import.
 The credentials that deploy the consumer need `cloudformation:ListExports`
 and `cloudformation:DescribeStacks`. Without them, cdkd prints a warning and
 then fails with the same not-found error it gives for a value that does not
-exist. A value read from a nested stack also needs
-`cloudformation:DescribeStackResources` on its parent, to learn the record
-name. Without it, cdkd warns and records the nested stack's own
-CloudFormation name, which no migrated record carries.
+exist. Without `cloudformation:DescribeStacks`, cdkd also cannot tell that a
+dependency in the same app is managed by CloudFormation, and deploys it. A
+value read from a nested stack also needs `cloudformation:DescribeStackResources`
+on its parent, to learn the record name. Without it, cdkd warns and records the
+nested stack's own CloudFormation name, which no migrated record carries.
 
 ### The producer is in another account
 
@@ -121,7 +222,15 @@ be a cdkd stack.
 
 After you export a cdkd stack to CloudFormation, the stacks that consume its
 outputs keep working. They now find the values through the CloudFormation
-lookup.
+lookup, and follow them when CloudFormation changes them. The same holds after
+`cdkd state orphan`, once a CloudFormation stack exports the name.
+
+If an older cdkd exported or orphaned the stack, a consumer's
+`Fn::ImportValue` can still get the value cdkd recorded before. Run
+`cdkd state orphan <producer>` once to clear it.
+
+An `Fn::ImportValue` from another region fails after the export, because
+CloudFormation exports are regional.
 
 ## Turn the CloudFormation lookup off: `--no-cfn-fallback`
 
@@ -136,6 +245,10 @@ state only. There are two reasons to use it:
 - The deploy role can do without the two CloudFormation permissions.
 - A mistyped export name fails immediately. Without the flag, the mistyped
   name could match an unrelated CloudFormation export.
+
+The flag also stops cdkd from checking whether CloudFormation manages a
+dependency, so `cdkd deploy AppStack --no-cfn-fallback` deploys every stack
+`AppStack` depends on. Add `-e` to leave them out.
 
 Pass the flag to `cdkd diff` as well, so that the preview and the deploy
 resolve references the same way.

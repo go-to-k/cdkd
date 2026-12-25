@@ -1,3 +1,4 @@
+import { removeStackRecord } from '../../../state/stack-record-removal.js';
 import {
   refuseUnreadableKeyJournal,
   refuseUnsettledKeyHolds,
@@ -297,7 +298,11 @@ export async function destroyEmptyStack({
       result,
     });
     if (keptForLedger) return result;
-    await ctx.stateBackend.deleteState(stackName, regionForState);
+    const { indexSettled } = await removeStackRecord(ctx.stateBackend, ctx.exportIndexStore, {
+      stackName,
+      region: regionForState,
+      mayPublish: true,
+    });
     result.stateDeleted = true;
     logger.info(`${green('✓')} State deleted`);
     await Promise.all([
@@ -305,6 +310,7 @@ export async function destroyEmptyStack({
         () => purgeStateHistoryIfOptedIn(ctx, stackName, regionForState)
       ),
       releaseRegistryMarkerAfterDestroy(ctx, stackName, regionForState, logger),
+      indexSettled,
     ]);
     await afterStateDeleted?.();
   } finally {

@@ -1559,3 +1559,23 @@ describe('DynamoDB GlobalTable replica settings writes (go-to-k/cdkd#5365)', () 
     });
   });
 });
+
+describe('a policy a revert proved unset', () => {
+  const policy = { ResourcePolicy: { PolicyDocument: { Statement: [] } } };
+  const held = { ...policy, ReplicaStreamSpecification: policy };
+  const plan = (desired: Record<string, unknown>) =>
+    planReplicaSettingOps(
+      desired,
+      held,
+      { fresh: false, keepOnRemoval: new Set(['tablePolicy', 'streamPolicy'] as const) },
+      vi.fn()
+    ).map((op) => op.kind);
+
+  it('is deleted for a null member, and kept for a missing one', () => {
+    expect(plan({ ResourcePolicy: null, ReplicaStreamSpecification: null })).toEqual([
+      'deleteTablePolicy',
+      'deleteStreamPolicy',
+    ]);
+    expect(plan({})).toEqual([]);
+  });
+});

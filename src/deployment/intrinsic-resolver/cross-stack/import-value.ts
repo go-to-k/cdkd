@@ -141,6 +141,7 @@ export async function resolveImportValue(
     }
   }
 
+  const scannedAt = context.exportIndex?.loadCount;
   const allStacks = await context.stateBackend.listStacks();
   resolver.logger.debug(
     `Found ${allStacks.length} state record(s) to search for export: ${loggedExportName}`
@@ -195,14 +196,14 @@ export async function resolveImportValue(
           `Resolved Fn::ImportValue: ${loggedExportName} (from stack: ${displayMasked(resolver, refStack, context)} / ${displayMasked(resolver, lookupRegion, context)}; ` +
             `${carriesDynamicReference(value) ? 'redacted dynamic reference' : 'literal value'})`
         );
-        if (context.exportIndex) {
+        if (context.exportIndex && scannedAt !== undefined) {
           const scanned: ExportIndexEntry = {
             value,
             producerStack: refStack,
             producerRegion: lookupRegion,
             ...(credentialValueJudgeOf(state)(value) && { credential: true as const }),
           };
-          context.exportIndex.patchEntry(exportName, scanned).catch((err) => {
+          context.exportIndex.patchEntry(exportName, scanned, { scannedAt }).catch((err) => {
             resolver.logger.debug(
               `Failed to patch exports index for ` +
                 `${quotedRender(logOperand(resolver, exportName, context, { render: 'plain' }), "'", 'an export whose name is not a plain identifier')}: ` +

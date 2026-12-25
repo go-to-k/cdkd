@@ -6,7 +6,7 @@ import type { DeployEngine } from '../deploy-engine.js';
 /**
  * After a deploy succeeds: warns of each resource an earlier, unfinished deploy may have made
  * under a derived name that no record now holds, then forgets it. Call before
- * `forgetRecordedCreateTokens`, which drops a recorded id's intent unread.
+ * `forgetSettledCreates`, which drops a recorded id's intent unread.
  */
 export async function warnOfUnrecordedCreates(
   engine: DeployEngine,

@@ -1,3 +1,5 @@
+import { glueTagsNotRead } from './shared.js';
+import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import {
   GlueClient,
   GetTagsCommand,
@@ -8,7 +10,6 @@ import {
   EntityNotFoundException,
 } from '@aws-sdk/client-glue';
 import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
-import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
@@ -266,7 +267,9 @@ export async function workflowReadCurrentState(
   this: GlueWorkflowProvider,
   physicalId: string,
   _logicalId: string,
-  _resourceType: string
+  _resourceType: string,
+  _properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let workflow;
   try {
@@ -291,16 +294,12 @@ export async function workflowReadCurrentState(
   }
 
   const arn = await this.buildWorkflowArn(physicalId);
-  let tags: Array<{ Key: string; Value: string }> = [];
   try {
     const tagResp = await this.getClient().send(new GetTagsCommand({ ResourceArn: arn }));
-    tags = normalizeAwsTagsToCfn(tagResp.Tags);
+    result['Tags'] = normalizeAwsTagsToCfn(tagResp.Tags);
   } catch (err) {
-    this.logger.debug(
-      `GetTags failed for Glue Workflow ${physicalId}: ${describeAwsFailure(err).detail}`
-    );
+    glueTagsNotRead(err, 'workflow', this.logger, context);
   }
-  result['Tags'] = tags;
 
   return result;
 }

@@ -1,3 +1,4 @@
+import type { ReadCurrentStateContext } from '../types/resource.js';
 import { CloudControlClient, type ProgressEvent } from '@aws-sdk/client-cloudcontrol';
 import type { AwsAccountInfo } from '../deployment/intrinsic-function-resolver.js';
 import { getAwsClients } from '../utils/aws-clients.js';
@@ -908,9 +909,10 @@ export class CloudControlProvider implements ResourceProvider {
     physicalId: string,
     _logicalId: string,
     resourceType: string,
-    _properties?: Record<string, unknown>
+    _properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, resourceType, _properties);
+    return readCurrentState.call(this, physicalId, _logicalId, resourceType, _properties, context);
   }
 
   readResourceAbsence(

@@ -104,6 +104,7 @@ describe('runDestroyForStack names deletion protection on a refused delete (#685
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       ...(removeProtection !== undefined && { removeProtection }),
       state,

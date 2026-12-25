@@ -1,3 +1,8 @@
+import {
+  settleUnreadKeysAtCapture,
+  unreadKeyOf,
+  withUnreadFromBaseline,
+} from '../../provisioning/unread-keys.js';
 import { holdsOnlyReadOnlyMembers } from '../../provisioning/cc-read-only-removal-proof.js';
 import { isDeepStrictEqual } from 'node:util';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
@@ -15,6 +20,7 @@ import {
   isCapturedEmpty,
   listAcceptedRemovals,
   stampCcUnsetKeysAtCapture,
+  stampProviderOf,
 } from '../../provisioning/cc-unset-at-capture.js';
 import {
   isReplacedByRevert,
@@ -46,8 +52,10 @@ import {
   changedBefore,
   changedOutside,
   forwardLeftovers,
+  isEarlierSpelling,
   isPutBack,
   isSetBy,
+  isUnmoved,
   movedByPutBack,
   possibleLeftovers,
   stillLeft,
@@ -60,7 +68,11 @@ import {
   type LeftoverBags,
 } from './forward-leftovers.js';
 import { type PriorBaseline, withPriorSnapshot } from './prior-baseline.js';
+import { withRevertedPlainKeys } from './replay-masked-baseline.js';
+import { withVersionsPutBack } from '../same-content-versions.js';
 import { baselineAfterRevert } from './replay-revert-unapplied.js';
+import { OWN_WRITE_REREAD_DELAYS_MS } from '../../provisioning/settle-after-own-write.js';
+import { deadlineSleep } from '../resource-deadline.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import {
   createSecretMasker,
@@ -75,6 +87,9 @@ import {
 export interface ObservedBaselineRefresh {
   provider: ResourceProvider;
   routedTo?: ResourceState['provisionedBy'];
+  providerRegistry?: Parameters<typeof stampProviderOf>[0] | undefined;
+  /** Values the revert sent that the restored template does not declare. */
+  sentBeside?: Readonly<Record<string, unknown>> | undefined;
   op: {
     readonly logicalId: string;
     readonly resourceType: string;
@@ -120,8 +135,9 @@ export interface ObservedBaselineRefresh {
  */
 export async function withRefreshedObservedBaseline(
   replayed: ResourceState,
-  refresh: ObservedBaselineRefresh
+  reverted: ObservedBaselineRefresh
 ): Promise<ResourceState> {
+  const refresh = onRecordedRoute(replayed, reverted);
   const { provider, restored } = refresh;
   let record = await withNewestSnapshot(replayed, refresh);
   // A change accepted since the failed deploy: the template still holds the value before it.
@@ -151,7 +167,13 @@ export async function withRefreshedObservedBaseline(
     refresh.noEcho.substituted.length > 0 ||
     maskedLeafCoordinatesOf(restored.properties).length > 0 ||
     maskedLeafCoordinatesOf(record.observedProperties).length > 0;
-  if (lookOnly || prior !== undefined) {
+  const settlesPlainKeys =
+    lookOnly &&
+    replayed.observedProperties !== undefined &&
+    refresh.recreated !== true &&
+    !isReplacedByRevert(record) &&
+    !isOtherRoute(record, refresh, undefined);
+  if ((lookOnly && !settlesPlainKeys) || prior !== undefined) {
     const bags = leftoverBagsOf(record, refresh, undefined, prior);
     const known =
       carriedOf(record, refresh).length > 0 ||
@@ -171,8 +193,10 @@ export async function withRefreshedObservedBaseline(
     refresh.op.logicalId
   );
   const undone = refresh.op.attemptedProperties ?? refresh.op.properties;
-  const readLive = (): Promise<Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined> =>
-    withCurrentResourceSecrets(refresh.secrets, () =>
+  const unreadIn = new WeakMap<object, ReadonlySet<string>>();
+  const readLive = async (): Promise<Read> => {
+    readContext.unreadKeys?.clear();
+    const answer = await withCurrentResourceSecrets(refresh.secrets, () =>
       refresh.inScope(() =>
         readCurrentState(
           record.physicalId,
@@ -183,10 +207,18 @@ export async function withRefreshedObservedBaseline(
             ...readContext,
             afterOwnWrite: true,
             ...(undone !== undefined && { previousProperties: undone }),
+            ...(refresh.recreated !== true &&
+              !isReplacedByRevert(record) &&
+              record.observedProperties !== undefined && {
+                previousBaseline: record.observedProperties,
+              }),
           }
         )
       )
     );
+    if (typeof answer === 'object') unreadIn.set(answer, new Set(readContext.unreadKeys));
+    return answer;
+  };
   let observed: Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined;
   let leftovers: ForwardLeftover[] = [];
   let putBack: PutBack = { sent: false, unsettled: [] };
@@ -206,11 +238,13 @@ export async function withRefreshedObservedBaseline(
       if (putBack.sent) {
         const before = leftovers;
         const first = leftoverBagsOf(record, refresh, readContext.siblings, prior, observed);
-        const again = await readLive();
+        const again = await settledRead(await readLive(), putBack, readLive, refresh);
         if (again !== undefined && again !== RESOURCE_NOT_FOUND) {
           observed = again;
           leftovers = leftoversIn(again, record, refresh, readContext.siblings, prior);
-          const moved = first === undefined ? [] : movedByPutBack(first, again, before);
+          const earlier = record.observedProperties ?? {};
+          const read = withUnreadFromBaseline(again, earlier, unreadIn.get(again) ?? new Set());
+          const moved = first === undefined ? [] : movedByPutBack(first, read, before);
           leftovers.push(...moved);
           warnMoved(moved, refresh);
           putBack.unsettled = putBack.unsettled.filter((name) => {
@@ -244,9 +278,27 @@ export async function withRefreshedObservedBaseline(
     }
     return unread(unreadRecord, refresh, observed === RESOURCE_NOT_FOUND);
   }
+  // A later read that failed is not the one kept.
+  const unreadKeys = unreadIn.get(observed) ?? new Set();
   if (lookOnly || (prior !== undefined && leftovers.length === 0)) {
     warnLeftovers(leftovers, record, refresh, unreadRecord.observedProperties !== undefined);
-    return afterPutBack(unread(unreadRecord, refresh), putBack);
+    const settled = settlesPlainKeys
+      ? await withRevertedPlainKeys({
+          logicalId: refresh.op.logicalId,
+          record,
+          read: observed,
+          reverted: revertedBags(refresh),
+          keptAsIs: new Set([
+            ...leftovers.flatMap(({ path }) => (typeof path[0] === 'string' ? [path[0]] : [])),
+            ...putBack.unsettled,
+            ...[...unreadKeys].map(unreadKeyOf),
+          ]),
+          secrets: refresh.secrets,
+          provider,
+          readContext,
+        })
+      : unreadRecord;
+    return afterPutBack(unread(settled, refresh), putBack);
   }
   const inPlace = refresh.recreated !== true && !isReplacedByRevert(record);
   // Now, not only at the save: this rollback may delete the sibling's record before it.
@@ -294,7 +346,10 @@ export async function withRefreshedObservedBaseline(
   }
   warnLeftovers(leftovers, record, refresh, true);
   let held = inPlace
-    ? withoutDroppedTags(observed, revertedBags(refresh), record.properties)
+    ? withoutDroppedTags(observed, revertedBags(refresh), {
+        ...record.properties,
+        ...refresh.sentBeside,
+      })
     : observed;
   const { otherStacks } = refresh;
   const reading = {
@@ -368,11 +423,56 @@ export async function withRefreshedObservedBaseline(
   const stamped = { ...afterPutBack(refreshed, putBack) };
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   stampUndeclaredWrittenKeys(stamped, writtenKeys);
+  settleUnreadKeysAtCapture(stamped, unreadKeys, inPlace ? record : undefined);
   return stamped;
+}
+
+/**
+ * The refresh through the route the restored record names, which read its snapshot and which
+ * `cdkd drift` reads by. The failed deploy can have moved the resource to the other one.
+ */
+function onRecordedRoute(
+  record: ResourceState,
+  refresh: ObservedBaselineRefresh
+): ObservedBaselineRefresh {
+  const { providerRegistry } = refresh;
+  if (providerRegistry === undefined || !isOtherRoute(record, refresh, undefined)) return refresh;
+  if (refresh.recreated === true || isReplacedByRevert(record)) return refresh;
+  const own = stampProviderOf(providerRegistry, record);
+  if (own?.provisionedBy !== record.provisionedBy || !own?.provider.readCurrentState)
+    return refresh;
+  // The put-back runs through the revert's route, which can spell the earlier value otherwise.
+  return { ...refresh, provider: own.provider, routedTo: own.provisionedBy, resend: undefined };
+}
+
+type Read = Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined;
+
+/** `first`, read again while it holds none of what the second update sent: AWS can answer late. */
+async function settledRead(
+  first: Read,
+  { result, sentBack = [] }: PutBack,
+  read: () => Promise<Read>,
+  { isInterrupted }: ObservedBaselineRefresh
+): Promise<Read> {
+  let answer = first;
+  const left = new Set(withLeftUnsettled([], result));
+  const waited = sentBack.filter(({ path }) => !left.has(path[0] as string));
+  for (const delayMs of OWN_WRITE_REREAD_DELAYS_MS) {
+    if (answer === undefined || answer === RESOURCE_NOT_FOUND || isInterrupted?.() === true) break;
+    const held = answer;
+    if (!waited.some((one) => isUnmoved(held, one) && !isPutBack(held, one))) break;
+    await deadlineSleep(delayMs);
+    const next = await read().catch(() => undefined);
+    if (next === undefined) break;
+    answer = next;
+  }
+  return answer;
 }
 
 interface PutBack {
   sent: boolean;
+  /** What an accepted second update sent. */
+  sentBack?: readonly ForwardLeftover[] | undefined;
   unsettled: string[];
   result?: ResourceUpdateResult | undefined;
 }
@@ -380,15 +480,15 @@ interface PutBack {
 /** The caller redacts the attributes with the rest of the record. */
 function afterPutBack(record: ResourceState, { unsettled, result }: PutBack): ResourceState {
   const settled = unsettled.length === 0 ? record : withUnsettledProperties(record, unsettled);
-  return result?.attributes === undefined
-    ? settled
-    : {
-        ...settled,
-        attributes: keepRecordedIdentity(record.resourceType, record.attributes, {
-          ...record.attributes,
-          ...result.attributes,
-        }),
-      };
+  if (result?.attributes === undefined) return settled;
+  const next = {
+    ...settled,
+    attributes: keepRecordedIdentity(record.resourceType, record.attributes, {
+      ...record.attributes,
+      ...result.attributes,
+    }),
+  };
+  return withVersionsPutBack(next, record, unsettled.length === 0);
 }
 
 type Siblings = ReturnType<typeof buildReadCurrentStateContext>['siblings'];
@@ -414,7 +514,11 @@ function leftoversIn(
   ];
   const before = refresh.applied === true ? changedBefore(bags) : [];
   const newer = stillLeft(carriedOf(record, refresh), bags, own);
-  return [...own, ...newer, ...stillLeft(before, bags, [...own, ...newer])];
+  const { provider } = refresh;
+  const canonicalize = provider.canonicalizeDriftProperties?.bind(provider, record.resourceType);
+  return [...own, ...newer, ...stillLeft(before, bags, [...own, ...newer])].filter(
+    (left) => !isEarlierSpelling(live, left, canonicalize)
+  );
 }
 
 /** What the reverts of newer deploys left, per run: the state bag is one object through it. */
@@ -450,6 +554,17 @@ const isOtherRoute = (
     record.provisionedBy !== undefined &&
     routedTo !== record.provisionedBy);
 
+/** Whether `current`'s snapshot is of the same resource, read through the route this one uses. */
+const isReadAlike = (
+  current: ResourceState | undefined,
+  record: ResourceState,
+  { routedTo }: ObservedBaselineRefresh
+): boolean =>
+  current?.physicalId === record.physicalId &&
+  (routedTo === undefined ||
+    current.provisionedBy === undefined ||
+    current.provisionedBy === routedTo);
+
 /** Undefined for a new resource, which holds nothing of the failed deploy's. */
 function leftoverBagsOf(
   record: ResourceState,
@@ -481,11 +596,14 @@ function leftoverBagsOf(
   const forward = [
     ...revertedBags(refresh).map((bag) => (names ? pick(bag, [...names]) : bag)),
     resolved,
+    // The automatic revert of a failed update starts from the record, which lacks what it sent.
+    ...(names ? [refresh.op.attemptedProperties] : []),
   ].map(sendable);
   return {
     resourceType,
     desired: refresh.desiredProps,
     forward,
+    // A match proves what is left on any route, so another route's spelling only misses one.
     forwardRead:
       (current?.physicalId === record.physicalId || undefined) && current?.observedProperties,
     earlier: record.observedProperties,
@@ -550,7 +668,7 @@ async function putBackLeftovers(
     sent = true;
     const result = await resend(desired, previous, (name) => marked.add(name));
     if (result) recordNoEchoAttributeValues(result, refresh.secrets, desired);
-    return { sent, unsettled: withLeftUnsettled([], result), result };
+    return { sent, sentBack: sendable, unsettled: withLeftUnsettled([], result), result };
   } catch (err) {
     logger.debug(
       safeMsg`Rollback: ${mask(op.logicalId)}: the update putting those settings back failed: ${asIsMessage(mask(describeAwsFailure(err).detail))}.`
@@ -568,12 +686,19 @@ function warnLeftovers(
 ): void {
   const { op, mask, logger } = refresh;
   carryLeftovers(leftovers, record, refresh);
-  const say = (left: readonly ForwardLeftover[], next: string): void => {
-    if (left.length === 0) return;
-    (logger.warn ?? logger.debug).call(
-      logger,
-      safeMsg`Rollback: ${mask(op.logicalId)} (${mask(op.resourceType)}): AWS still holds what the failed deploy left at ${mask(left.map(leftoverName).join(', '))}, which the restored template does not declare. ${asIsMessage(next)} (go-to-k/cdkd#9067).`
-    );
+  const say = (all: readonly ForwardLeftover[], next: string): void => {
+    for (const reset of [undefined, true] as const) {
+      const left = all.filter((one) => one.reset === reset);
+      if (left.length === 0) continue;
+      const what =
+        reset === true
+          ? 'the rollback left AWS at another value than before the failed deploy at'
+          : 'AWS still holds what the failed deploy left at';
+      (logger.warn ?? logger.debug).call(
+        logger,
+        safeMsg`Rollback: ${mask(op.logicalId)} (${mask(op.resourceType)}): ${asIsMessage(what)} ${mask(left.map(leftoverName).join(', '))}, which the restored template does not declare. ${asIsMessage(next)} (go-to-k/cdkd#9067).`
+      );
+    }
   };
   const news = leftovers.filter(({ known }) => known !== true);
   const declare = 'declare the value you want there and deploy';
@@ -642,8 +767,8 @@ async function withNewestSnapshot(
     isReplacedByRevert(record) ||
     record.observedBaselineRefused === true ||
     now === undefined ||
-    current?.physicalId !== record.physicalId ||
-    current.observedBaselineRefused === true ||
+    !isReadAlike(current, record, refresh) ||
+    current?.observedBaselineRefused === true ||
     (before === undefined && maskedLeafCoordinatesOf(now).length > 0)
   ) {
     return record;
@@ -750,6 +875,7 @@ function withoutReplacedBaseline(record: ResourceState): ResourceState {
     noEchoValueMacs: _staleMacs,
     ccReadModelOmittedKeys: _staleReadModelKeys,
     ccUnsetKeysAtCapture: _staleUnsetKeys,
+    unreadKeysAtCapture: _staleUnreadKeys,
     lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     undeclaredWrittenKeys: _staleWrittenKeys,
     observedCaptureMissed: _staleCaptureMissed,

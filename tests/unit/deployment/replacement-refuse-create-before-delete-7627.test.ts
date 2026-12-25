@@ -55,6 +55,7 @@ import { REFUSE_CREATE_CASES } from './replacement-refuse-create-cases-7627.js';
 import { recreateDestroyThenCreate } from '../../../src/deployment/deploy-engine/update-replace/recreate.js';
 import { replaceDeleteFirstAndRecreate } from '../../../src/deployment/deploy-engine/replacement/delete-first.js';
 import { replaceFallbackFor } from '../../../src/deployment/deploy-engine/update-in-place/replace-fallback.js';
+import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
 import { SecretsRunState } from '../../../src/deployment/deploy-engine/masking.js';
 import { getCurrentResourceSecrets } from '../../../src/deployment/resource-secrets-scope.js';
 import { isLogMuted } from '../../../src/utils/log-mute.js';
@@ -91,7 +92,7 @@ function engineFor(provider: ResourceProvider) {
     logger: stubLogger,
     secretsRun,
     noEchoRun: { noEchoConditions: undefined },
-    replacementRun: { retainedOldOnReplacement: new Set() },
+    replacementRun: new ReplacementRunState(),
     replacementDeps: () => deps,
     providerRegistry: registry,
     withRetry,
@@ -151,7 +152,7 @@ const ARMS: Record<
     oldResourceType = resourceType,
   }) =>
     replaceDeleteFirstAndRecreate(
-      { retainedOldOnReplacement: new Set() } as never,
+      new ReplacementRunState(),
       engineFor(provider).deps as never,
       LOGICAL_ID,
       resourceType,

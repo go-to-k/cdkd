@@ -50,6 +50,11 @@ const EMR_CREATE_ONLY: UnsetRevertVerdict = {
 const M_9015 = { measuredOn: '2026-12-23', evidence: '#9015' } as const;
 const SG_MAX_RULES: UnsetRevertVerdict = { ...M_9015, verdict: 'reset-by-operation' };
 
+const BY_OPERATION_9152: UnsetRevertVerdict = {
+  measuredOn: '2026-12-24',
+  evidence: '#9152',
+  verdict: 'reset-by-operation',
+};
 const M_8878 = { measuredOn: '2026-12-22', evidence: '#8878' } as const;
 
 const DATA_LAKE_SHARED: UnsetRevertVerdict = {
@@ -205,6 +210,15 @@ export const UNSET_REVERT_VERDICTS: Readonly<
       },
     ],
     ['AWS::ECS::TaskDefinition', { Tags: ECS_UNTAGGED }],
+    ['AWS::DynamoDB::Table', { ResourcePolicy: BY_OPERATION_9152 }],
+    ['AWS::EC2::VPCEndpoint', { PolicyDocument: BY_OPERATION_9152 }],
+    ['AWS::EFS::FileSystem', { FileSystemPolicy: BY_OPERATION_9152 }],
+    ['AWS::Glue::Connection', { Tags: BY_OPERATION_9152 }],
+    ['AWS::Glue::Crawler', { Tags: BY_OPERATION_9152 }],
+    ['AWS::Glue::Job', { Tags: BY_OPERATION_9152 }],
+    ['AWS::Glue::Trigger', { Tags: BY_OPERATION_9152 }],
+    ['AWS::Glue::Workflow', { Tags: BY_OPERATION_9152 }],
+    ['AWS::Logs::LogGroup', { ResourcePolicyDocument: BY_OPERATION_9152 }],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],
     ['AWS::SNS::Subscription', { FilterPolicy: BY_OPERATION }],
     ['AWS::Lambda::Function', { ReservedConcurrentExecutions: BY_OPERATION }],
@@ -268,7 +282,11 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     ],
     [
       'AWS::ApiGateway::RestApi',
-      { Description: BY_EMPTY_STRING, MinimumCompressionSize: BY_EMPTY_STRING },
+      {
+        Description: BY_EMPTY_STRING,
+        MinimumCompressionSize: BY_EMPTY_STRING,
+        Policy: { ...BY_OPERATION_9152, verdict: 'reset-by-value', value: '' },
+      },
     ],
   ]),
 };

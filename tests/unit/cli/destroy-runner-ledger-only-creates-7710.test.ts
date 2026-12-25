@@ -121,6 +121,7 @@ function harness(current: StackState, ledger: CreateTokenLedgerDoc) {
     baseAwsClients: {},
     baseRegion: REGION,
     stateBucket: 'b',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     skipConfirmation: true,
     noEchoReresolver: {
       templateOf: () => ({
@@ -185,6 +186,42 @@ describe('runDestroyForStack and the creates only the ledger names (go-to-k/cdkd
     expect(h.order.filter((o) => o !== 'saveState')).toEqual(['delete fs-rec', 'deleteState']);
     expect(result.stateDeleted).toBe(true);
   });
+
+  it.each([
+    ['typed', true],
+    ['untyped', true],
+    ['typed', false],
+  ] as const)(
+    'main path: a repeated destroy settles the FSx entry the first one asked about (%s, ledger written: %s; go-to-k/cdkd#9145)',
+    async (kind, written) => {
+      const row = { ...bucket, resourceType: FSX, physicalId: 'fs-mine' };
+      const current = state({ Fsx: row, Bucket: bucket });
+      const doc = ledgerOf(['Fsx']);
+      if (kind === 'typed') doc.sent['Fsx']!.resourceType = FSX;
+      const h = harness(current, doc);
+      const live = new Set(['fs-mine', 'fs-stranger']);
+      let saved = doc;
+      h.stateBackend.loadCreateTokenLedger.mockImplementation(async () => structuredClone(saved));
+      h.stateBackend.saveCreateTokenLedger.mockImplementation((async (_s: string, _r: string, next: CreateTokenLedgerDoc) => {
+        if (!written) throw new Error('SlowDown');
+        saved = structuredClone(next);
+      }) as never);
+      providers.byType[FSX] = {
+        findCreatedSince: async () => [...live].map((id) => ({ id, afterSend: true })),
+        createdResourceExists: async (_t: string, id: string) => live.has(id),
+        delete: async (_id: string, physicalId: string) => void live.delete(physicalId),
+      };
+      const s3 = providers.byType['AWS::S3::Bucket'] as { delete: ReturnType<typeof vi.fn> };
+      if (written) s3.delete.mockRejectedValueOnce(new Error('BucketNotEmpty'));
+      const first = await runDestroyForStack('S', current, h.ctx);
+      expect(live).toEqual(new Set(['fs-stranger']));
+      expect(first.stateDeleted).toBe(!written);
+      if (!written) return;
+      const left = state({ Bucket: bucket });
+      h.stateBackend.getState.mockResolvedValue({ state: left, etag: 'e' });
+      expect((await runDestroyForStack('S', left, h.ctx)).stateDeleted).toBe(true);
+    }
+  );
 
   it('main path: a killed replacement -- the token finds a file system the record does not name', async () => {
     const current = state({ Fs: { ...bucket, resourceType: EFS, physicalId: 'fs-old' } });

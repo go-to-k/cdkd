@@ -78,6 +78,7 @@ import {
 
 const READBACK_KEYS: readonly string[] = [
   'IpAddressType',
+  'PolicyDocument',
   'PrivateDnsEnabled',
   'ResourceConfigurationArn',
   'RouteTableIds',

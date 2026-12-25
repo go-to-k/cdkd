@@ -107,8 +107,9 @@
          measured 13-43 s), and a failed read never counts as held
          (late-apply-settle.ts, unit-tested branch by branch).  A write
          landing later than the window is outside the model.
-     A4  `drift --revert` is outside the model: its update refuses an
-         unapplied member (update.ts#applyUpdateInIdLogScope) instead of keeping it.
+     A4  `drift --revert`'s own update is not modelled: it refuses an
+         unapplied member (update.ts#applyUpdateInIdLogScope) instead of keeping it,
+         so DriftRevert lands at once (#9108 below).
      A6  DetectRemoval stays FALSE in LA.cfg (main): #7099's detector leaves
          a removal out, as CloudFormation keeps some removed values by design.
          #8493 (revert) and #8509 (deploy) confirm the re-add instead.
@@ -191,21 +192,43 @@
    (Drops = "any") holds RecordTruthful; DR-add-prefix.cfg (DrainAdd FALSE,
    main before the TLC witness) violates it: P absent, the template adds it,
    the write is dropped, and the record says it settled.
-   `Lags` = FALSE keeps every read-back current (DR); TRUE elsewhere. *)
+   `Lags` = FALSE keeps every read-back current (DR); TRUE elsewhere.
+
+   DRIFT REVERT OF A LATE WRITE (#9108).  `DriftRevertMode` # "none" adds
+   `cdkd drift --revert` (DriftRevert): once no write is pending and AWS
+   differs from the record's snapshot, it sends the snapshot and clears the
+   mark (the revert's convergence), unless it refuses P:
+   an unsettled P whose record value the snapshot does not hold (#8610,
+   observed-capture-unapplied.ts#unappliedMarkKeys), or, "gate" (main), an
+   unsettled P the deploy's update left with the value it replaced
+   (`late`: `unsettledReplacedKeys`, written by update-in-place.ts#updateInPlace
+   and read by observed-capture-unapplied.ts#unappliedMarkKeys).
+   A failed update's mark is no `late` mark, and a rollback's record never
+   carries one (its record is rebuilt, replay-retry.ts#recordAfterRollbackUpdate).
+     RevertKeepsDeploy  no drift revert sends a value other than the one
+                        AWS took from the last deploy whose update of R
+                        reported success (`goal`), while AWS holds it.
+     RevertKeepsRemoval the same for a deploy that removed P.
+   LV.cfg ("gate") holds RevertKeepsDeploy; LV-prefix.cfg ("nogate", main
+   before #9108) violates it: a deploy's read lags, the record keeps A, B
+   lands, drift reports B and the revert sends A back.  LV-removal.cfg
+   violates RevertKeepsRemoval on main (#9108 case 2, open): a removal whose
+   read lags is recorded applied (A6) over a snapshot that still holds P. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm,
           Detect, Removed, InitUnsettled, ProveRemoval, ConfirmRemoval,
           DetectRemoval, ConfirmForwardRemoval, ConfirmReadd,
-          DrainMark, Drops, Lags, DrainAdd
+          DrainMark, Drops, Lags, DrainAdd, DriftRevertMode
 
 None == "none"
-Rec(v, u) == [val |-> v, uns |-> u, obs |-> v]
+Rec(v, u) == [val |-> v, uns |-> u, obs |-> v, late |-> FALSE]
 \* `obs`: the record's snapshot of P, the read-back right after its update.
-RecO(v, u, o) == [val |-> v, uns |-> u, obs |-> o]
+\* `late`: P is in `unsettledReplacedKeys` (#9108).
+RecO(v, u, o) == [val |-> v, uns |-> u, obs |-> o, late |-> FALSE]
 
-VARIABLES visible, pending, rec, phase, seg, n, rbGoal, fresh
-vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh>>
+VARIABLES visible, pending, rec, phase, seg, n, rbGoal, fresh, goal, undone, undoneRemoval
+vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh, goal, undone, undoneRemoval>>
 
 \* ------------------------------------------------- one Cloud Control update
 \* <<visible', pending', record'>> of an update of desired d from record r
@@ -213,7 +236,8 @@ vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh>>
 \* not.  cdkd sends when its previous side differs from d or P is unsettled;
 \* the handler then applies the patch to ITS OWN read (vis, which lags a
 \* pending write too) and writes only when that changes something.
-Update(d, r, u, lagged, drop, vis, pend) ==
+\* `stamp`: a deploy's record notes a kept previous value (`late`); a rollback's does not.
+Update(d, r, u, lagged, drop, vis, pend, stamp) ==
   LET settled == IF u THEN vis ELSE r.val                \* the convergence read
       \* The re-sender adds only a name the desired side declares: a removal
       \* is sent only as the generator's `remove` (unapplied-update.ts#resender).
@@ -231,7 +255,8 @@ Update(d, r, u, lagged, drop, vis, pend) ==
       val1 == IF flagged THEN r.val ELSE d
       \* #8453: before the fix a removed name was proven by the call.
       uns1 == (MarkUnsettled /\ flagged) \/ (u /\ read # d /\ (ProveRemoval \/ d # Removed))
-  IN <<vis1, pend1, RecO(val1, uns1, read)>>
+      late1 == stamp /\ MarkUnsettled /\ flagged /\ val1 # d
+  IN <<vis1, pend1, [RecO(val1, uns1, read) EXCEPT !.late = late1]>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
 \* next deploy) is confirmed (late-apply-settle.ts#confirmLateApplyRevert;
@@ -244,12 +269,14 @@ Update(d, r, u, lagged, drop, vis, pend) ==
 \* shows it gone; before, the confirmation skipped every name the desired side
 \* omits (late-apply-settle.ts, confirmableRemovals).
 \* <<visible', pending', record', succeeded>>.
+\* At the bound a deploy's record notes a kept previous value too
+\* (late-apply-settle.ts#confirmLateApplyRevert's `leftUnsettled`).
 CUpdate(d, r, u, lagged, drop, ok, revert, vis, pend) ==
-  LET up == Update(d, r, u, lagged, drop, vis, pend) IN
+  LET up == Update(d, r, u, lagged, drop, vis, pend, ~revert) IN
   IF ~(Confirm /\ Resend /\ u /\ (d # Removed \/ ConfirmRemoval)) THEN <<up[1], up[2], up[3], TRUE>>
   ELSE IF ok THEN <<d, None, Rec(d, FALSE), TRUE>>
   ELSE IF revert THEN <<up[1], up[2], [r EXCEPT !.uns = TRUE], FALSE>>
-  ELSE <<up[1], up[2], [up[3] EXCEPT !.uns = TRUE], TRUE>>
+  ELSE <<up[1], up[2], [up[3] EXCEPT !.uns = TRUE, !.late = (up[3].val # d)], TRUE>>
 
 \* The plan's verdict on the completed op, then the revert:
 \* <<visible', pending', record', restored>>.
@@ -272,6 +299,9 @@ Init ==
   /\ n = 0
   /\ rbGoal = None
   /\ fresh = FALSE
+  /\ goal = None
+  /\ undone = FALSE
+  /\ undoneRemoval = FALSE
 
 \* #8509 (ConfirmReadd = TRUE, main): a deploy re-adding P the record omits
 \* while its snapshot still shows P (a removal whose read-back lagged) names P
@@ -320,6 +350,8 @@ Deploy(t, out, lag1, lag2, ok1, ok2, drop, hide) ==
         /\ seg' = IF fwd[4] /\ out # "ok" THEN rec ELSE seg
         /\ rbGoal' = IF restored THEN rec.val ELSE None
         /\ fresh' = (~rb /\ rec.uns)
+        /\ goal' = IF DriftRevertMode # "none" /\ fwd[4] /\ out # "failRb" THEN t ELSE None
+  /\ UNCHANGED <<undone, undoneRemoval>>
 
 ManualRollback(lagged, ok) ==
   /\ phase = "noRb"
@@ -327,15 +359,34 @@ ManualRollback(lagged, ok) ==
      /\ visible' = rv[1] /\ pending' = rv[2] /\ rec' = rv[3]
      /\ phase' = IF rv[4] THEN "idle" ELSE "noRb"
      /\ rbGoal' = IF rv[4] THEN seg.val ELSE None
+     /\ goal' = IF rv[4] THEN None ELSE goal
   /\ fresh' = FALSE
-  /\ UNCHANGED <<seg, n>>
+  /\ UNCHANGED <<seg, n, undone, undoneRemoval>>
 
 Land ==
   /\ pending # None
   /\ visible' = pending
   /\ pending' = None
   /\ fresh' = FALSE
-  /\ UNCHANGED <<rec, phase, seg, n, rbGoal>>
+  /\ UNCHANGED <<rec, phase, seg, n, rbGoal, goal, undone, undoneRemoval>>
+
+\* `cdkd drift --revert` of P (#9108): AWS differs from the snapshot.
+RevertRefused ==
+  \/ rec.uns /\ rec.val # rec.obs
+  \/ DriftRevertMode = "gate" /\ rec.uns /\ rec.late
+
+DriftRevert ==
+  /\ DriftRevertMode # "none"
+  /\ pending = None
+  /\ visible # rec.obs
+  /\ ~RevertRefused
+  /\ visible' = rec.obs
+  /\ rec' = [rec EXCEPT !.uns = FALSE, !.late = FALSE]
+  /\ LET undoes == goal # None /\ visible = goal /\ rec.obs # goal IN
+     /\ undone' = (undone \/ (undoes /\ goal # Removed))
+     /\ undoneRemoval' = (undoneRemoval \/ (undoes /\ goal = Removed))
+  /\ fresh' = FALSE
+  /\ UNCHANGED <<pending, phase, seg, n, rbGoal, goal>>
 
 LagSet == IF Lags THEN BOOLEAN ELSE {FALSE}
 
@@ -346,6 +397,7 @@ Next ==
        Deploy(t, out, l1, l2, k1, k2, drop, hide)
   \/ \E l \in LagSet, ok \in BOOLEAN : ManualRollback(l, ok)
   \/ Land
+  \/ DriftRevert
 
 Spec == Init /\ [][Next]_vars
 
@@ -353,13 +405,20 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
   /\ visible \in Vals
   /\ pending \in Vals \cup {None}
-  /\ rec.val \in Vals /\ rec.uns \in BOOLEAN /\ rec.obs \in Vals
+  /\ rec.val \in Vals /\ rec.uns \in BOOLEAN /\ rec.obs \in Vals /\ rec.late \in BOOLEAN
   /\ rbGoal \in Vals \cup {None}
   /\ fresh \in BOOLEAN
+  /\ goal \in Vals \cup {None}
+  /\ undone \in BOOLEAN
+  /\ undoneRemoval \in BOOLEAN
 
 RollbackRestores == (rbGoal # None /\ pending = None) => visible = rbGoal
 
 RecordTruthful == (pending = None /\ ~rec.uns) => visible = rec.val
 
 SettledShown == (fresh /\ ~rec.uns) => visible = rec.val
+
+RevertKeepsDeploy == ~undone
+
+RevertKeepsRemoval == ~undoneRemoval
 =============================================================================
