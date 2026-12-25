@@ -343,6 +343,24 @@ UNSETTLED="$(config_unsettled)"
 assert_eq "arm 5: configuration unsettledProperties after the removal" "" "${UNSETTLED}"
 echo "    OK: the removal was confirmed and sent again over the late write"
 
+echo "==> Arm 5b (old-snapshot): a snapshot an earlier cdkd stored holds the first description; loading it takes the latest revision's"
+SEEDED="$(state_json | jq '
+  .resources |= with_entries(
+    if .value.resourceType == "AWS::MSK::Configuration" then
+      .value.observedProperties += {Description: "config base", LatestRevision: {Revision: 4}}
+      | (if .value.ccUnsetKeysAtCapture then .value.ccUnsetKeysAtCapture -= ["Description"] else . end)
+    else . end)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+assert_eq "arm 5b: seeded snapshot (premise)" "config base|4" "$(state_json | jq -r '.resources[]
+  | select(.resourceType == "AWS::MSK::Configuration") | .observedProperties | "\(.Description)|\(.LatestRevision.Revision)"')"
+DRIFT_JSON="$(mktemp)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_JSON}" || true
+assert_eq "arm 5b: drift compared the configuration, and found none" "Config" \
+  "$(jq -r '[.[] | .clean[]? | (.logicalId? // .) | select(. == "Config")] | join(",")' "${DRIFT_JSON}")"
+rm -f "${DRIFT_JSON}"
+echo "    OK: the old snapshot's first description is not reported as drift"
+
 echo "==> Arm 6 (forward-removal-revert): a --no-rollback deploy removes the description; cdkd rollback re-adds it while the removal lands late"
 wait_desc() { # usage: wait_desc "<what>" "<expected>" -- poll AWS up to 90 s
   for _ in $(seq 1 45); do
