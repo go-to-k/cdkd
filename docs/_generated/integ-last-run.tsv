@@ -769,3 +769,7 @@ wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; 
 wide-independent	2026-12-11T14:52:55Z	PASS	1094	verify.sh	rc ok, orph clean; #8061 SSM::Document SDK provider
 wide-web-functions	2026-12-23T01:10:12Z	PASS	406	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
 xray-unapplied-nested	2026-12-01T11:35:55Z	PASS	66	verify.sh	rc ok, orph clean; fails on pre-fix code (negative control)
+local-run-task 66	2026-12-25T03:20:28Z	PASS		verify.sh	rc ok, docker+creds clean (#9252)
+local-run-task-multi-container 30	2026-12-25T03:20:28Z	PASS		verify.sh	rc ok, docker+creds clean (#9252)
+local-start-api 30	2026-12-25T03:20:28Z	PASS		verify.sh	rc ok, docker+creds clean (#9252)
+local-invoke 35	2026-12-25T03:20:28Z	PASS		verify.sh	rc ok, docker+creds clean (#9252)
