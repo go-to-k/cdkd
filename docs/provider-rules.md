@@ -428,7 +428,15 @@ implementation. Three details are worth copying:
     its leftover on the next attempt, also marks that error `markNonRetryable`
     (`AWS::IAM::AccessKey`): the engine's retry would make another resource,
     and the journal names one per failed CREATE. Like any mark, only after its
-    own cleanup failed, so a transient failure stays retryable. `withRetry`
+    own cleanup failed, so a transient failure stays retryable. The engine
+    replays a marked error only for a type the provider declares in
+    `resumingCreateTypes` (its replay adopts its own leftover or re-sends a
+    stable idempotency token) or `idempotentCreateTypes`; any other marked
+    error fails the create with its own cause, since the replay would send the
+    create again over what it made (issue
+    [#9344](https://github.com/go-to-k/cdkd/issues/9344); every mark site is
+    classified in `tests/unit/deployment/created-replay-class-9344.test.ts`).
+    For a declared type, `withRetry`
     stops by itself only once a replay's mark shares no comma-separated member
     with the earlier one, after the second resource is made; a create that
     knowingly replaces its leftover stamps `markSupersedesEarlierCreate` (KMS)
