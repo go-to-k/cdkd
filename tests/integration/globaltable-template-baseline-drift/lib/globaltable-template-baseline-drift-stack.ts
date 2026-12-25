@@ -5,7 +5,8 @@ import * as ddb from 'aws-cdk-lib/aws-dynamodb';
 /**
  * The replica declares only its region on purpose: the test needs read-back members the template
  * never declared. The second table declares the index members, the third the read limits of a replica
- * in another Region. Its `byH` names nothing but itself on each replica, as CDK's TableV2 renders it.
+ * in another Region. There its `byH` names nothing but itself, as CDK's TableV2 renders it.
+ * `LIMIT_STEP` 1 changes the deploy Region's limits alone, 2 drops the other replica's index limit.
  * covers: AWS::DynamoDB::GlobalTable
  */
 export class GlobalTableTemplateBaselineDriftStack extends cdk.Stack {
@@ -57,6 +58,7 @@ export class GlobalTableTemplateBaselineDriftStack extends cdk.Stack {
     const readLimit = (maxReadRequestUnits: number) => ({
       readOnDemandThroughputSettings: { maxReadRequestUnits },
     });
+    const step = Number(process.env.LIMIT_STEP ?? '0');
     const limited = new ddb.CfnGlobalTable(this, 'LimitedTable', {
       tableName: `${this.stackName}-limited`,
       billingMode: 'PAY_PER_REQUEST',
@@ -74,13 +76,19 @@ export class GlobalTableTemplateBaselineDriftStack extends cdk.Stack {
       replicas: [
         {
           region: this.region,
-          ...readLimit(50),
-          globalSecondaryIndexes: [{ indexName: 'byG', ...readLimit(40) }, { indexName: 'byH' }],
+          ...readLimit(step > 0 ? 55 : 50),
+          globalSecondaryIndexes: [
+            { indexName: 'byG', ...readLimit(step > 0 ? 45 : 40) },
+            { indexName: 'byH', ...readLimit(30) },
+          ],
         },
         {
           region: process.env.REPLICA_REGION ?? 'us-west-2',
           ...readLimit(20),
-          globalSecondaryIndexes: [{ indexName: 'byG', ...readLimit(40) }, { indexName: 'byH' }],
+          globalSecondaryIndexes: [
+            { indexName: 'byG', ...(step < 2 && readLimit(40)) },
+            { indexName: 'byH' },
+          ],
         },
       ],
     });

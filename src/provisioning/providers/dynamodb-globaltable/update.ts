@@ -653,6 +653,7 @@ export async function updateInScope(
       gsiHandledByBillingFlip: p1.gsiHandledByBillingFlip,
       vectorIndexPlan: p0.vectorIndexPlan,
       autoScalingApplied: p1.autoScalingApplied,
+      staysReplicated: p0.staysReplicated,
       addedReplicaRegions: p2.addedReplicaRegions,
       replicaKeepOnRemoval: p2.replicaKeepOnRemoval,
       context,

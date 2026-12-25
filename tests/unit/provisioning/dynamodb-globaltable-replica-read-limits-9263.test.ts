@@ -485,7 +485,9 @@ describe.each(BASELINES)('cdkd drift with %s', (_name, snapshot) => {
     world = { ...world, table: 25, local: 25 };
     const updates = await reverted(declared, observed);
     expect(updates).toHaveLength(2);
-    expect(updates[0]).toMatchObject({ OnDemandThroughput: { MaxReadRequestUnits: 50 } });
+    expect(updates[0]).toEqual({
+      Update: { RegionName: 'us-east-1', OnDemandThroughputOverride: { MaxReadRequestUnits: 50 } },
+    });
     expect(updates[1]).toEqual(updateOf(20, 15));
   });
 
