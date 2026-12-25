@@ -81,6 +81,7 @@ import {
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import { bindLegacyStackAssetParameters } from '../../../assets/legacy-synthesizer-assets.js';
 import { runPerStackImportLoop } from './per-stack-loop.js';
+import { commandExportIndex } from '../../export-index.js';
 import { removeExportedStackRecord } from './per-stack-plan.js';
 import {
   preDeleteListingLines,
@@ -156,6 +157,15 @@ export async function exportCommand(
     });
     await stateBackend.verifyBucketExists();
     const lockManager = new LockManager(awsClients.s3, stateConfig);
+    const exportIndexStore = await commandExportIndex({
+      effective: effectiveRegion,
+      s3: awsClients.s3,
+      bucket: stateBucket,
+      prefix: options.statePrefix,
+      profile: options.profile,
+      stateBackend,
+      logger,
+    });
 
     let template: Record<string, unknown>;
     let legacyAssetStack: StackInfo | undefined;
@@ -438,6 +448,7 @@ export async function exportCommand(
             ec2Client: awsClients.ec2,
             ssmClient: awsClients.ssm,
             stateBackend,
+            exportIndexStore,
             lockManager,
             uploadOpts: {
               stateBucket,
@@ -727,7 +738,13 @@ export async function exportCommand(
       );
 
       // Delete state only after phase 2, so a phase-2 failure stays recoverable.
-      await removeExportedStackRecord(stateBackend, resolvedStackName, targetRegion, logger);
+      await removeExportedStackRecord(
+        stateBackend,
+        exportIndexStore,
+        resolvedStackName,
+        targetRegion,
+        logger
+      );
       if (typeof state.signalReceiverStackId === 'string') {
         await deleteSignalReceiver(awsClients.cloudFormation, state.signalReceiverStackId, logger);
       }

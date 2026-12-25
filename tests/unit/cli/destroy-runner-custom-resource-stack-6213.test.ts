@@ -89,6 +89,7 @@ describe('runDestroyForStack binds the stack for the custom-resource runtime (#6
       baseAwsClients: {} as AwsClients,
       baseRegion: 'us-east-1',
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
     } as never);
 

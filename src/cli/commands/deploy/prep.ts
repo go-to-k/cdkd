@@ -1,13 +1,9 @@
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
-import { ExportIndexStore } from '../../../state/export-index-store.js';
+import type { ExportIndexStore } from '../../../state/export-index-store.js';
+import { commandExportIndex } from '../../export-index.js';
 import type { AwsClients } from '../../../utils/aws-clients.js';
 import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
-import {
-  legacyStateBucketFallbackRegion,
-  reconcileExportIndexRegion,
-  withOtherIndexRemoval,
-  type EffectiveRegion,
-} from '../../region-options.js';
+import { legacyStateBucketFallbackRegion, type EffectiveRegion } from '../../region-options.js';
 import {
   resolveStateBucketWithDefaultAndSource,
   stateBucketExistenceConfirmed,
@@ -58,27 +54,13 @@ export async function prepareStateInfra(args: {
     existenceAlreadyProbed: stateBucketExistenceConfirmed(resolvedStateBucket),
   });
 
-  const runIndexRegion = await reconcileExportIndexRegion({
+  const exportIndexStore = await commandExportIndex({
     effective: effectiveRegion,
-    probe: preflightStateBackend,
-    statePrefix: options.statePrefix,
-    logger,
-  });
-  const newIndexStore = (indexRegion: string): ExportIndexStore =>
-    new ExportIndexStore(
-      awsClients.s3,
-      stateBucket,
-      options.statePrefix,
-      indexRegion,
-      preflightStateBackend,
-      { profile: options.profile }
-    );
-  const exportIndexStore = withOtherIndexRemoval(newIndexStore(runIndexRegion), {
-    effective: effectiveRegion,
-    runIndexRegion,
-    statePrefix: options.statePrefix,
-    probe: preflightStateBackend,
-    createStore: newIndexStore,
+    s3: awsClients.s3,
+    bucket: stateBucket,
+    prefix: options.statePrefix,
+    profile: options.profile,
+    stateBackend: preflightStateBackend,
     logger,
   });
   return { stateBucket, preflightStateBackend, exportIndexStore };

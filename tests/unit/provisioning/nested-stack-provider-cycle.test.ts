@@ -92,6 +92,7 @@ function makeContext(rows: Record<string, string>): NestedStackProviderContext {
     accountId: '123456789012',
     awsClients: {} as NestedStackProviderContext['awsClients'],
     stateBucket: 'cdkd-state-test',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     dagBuilder: {} as NestedStackProviderContext['dagBuilder'],
     diffCalculator: {} as NestedStackProviderContext['diffCalculator'],
     options: { concurrency: 1 },

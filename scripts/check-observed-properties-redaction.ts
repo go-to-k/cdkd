@@ -294,6 +294,15 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     reason: 'cdkd import: a migrated row against its deployed properties (#8654), a plain row against its reconciled ones, a kept record against its earlier baseline',
   },
   {
+    file: 'src/deployment/rollback-executor/replay-masked-baseline.ts',
+    fn: 'withRevertedPlainKeys',
+    count: 1,
+    kind: 'post-own-write',
+    reason:
+      'the read right after a rollback\'s own revert, of a record with a NoEcho value: only a declared key both comparisons find back at the ' +
+      'template, or an undeclared one read as unset, replaces the earlier baseline (#9184)',
+  },
+  {
     file: 'src/deployment/deploy-engine/observed-capture-expected.ts',
     fn: 'installExpectedBaseline',
     count: 1,

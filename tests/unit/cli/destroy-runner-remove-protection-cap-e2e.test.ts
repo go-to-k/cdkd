@@ -133,6 +133,7 @@ describe('runDestroyForStack + LogsLogGroupProvider: compensation at the attempt
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       removeProtection: true,
     };

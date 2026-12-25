@@ -22,7 +22,7 @@ import {
 } from '../../../src/provisioning/providers/create-token-ledger.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { resetIdempotencyTokensForTests } from '../../../src/provisioning/providers/idempotency-token.js';
-import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import { RESOURCE_NOT_FOUND, type CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
@@ -202,6 +202,8 @@ export class World {
   ep = 0;
   /** The model's lastSuccess: the epoch of the last deploy whose success save landed. */
   lastSuccess = 0;
+  /** The model's dsGone: every physical id a destroy deleted (#9194). */
+  readonly destroyDeleted = new Set<string>();
   /** Segment identity -> the epoch of the deploy that wrote it. */
   readonly segEpoch = new Map<string, number>();
   /** Segment identities in the stored journal after the last write. */
@@ -253,6 +255,7 @@ export class World {
     this.record(proc, what, key);
     if (key === this.keys.state && proc.kind === 'deploy' && proc.finalSave) {
       this.lastSuccess = proc.ep;
+      this.checkDeployConverges();
     }
     if (key === this.keys.journal) this.journalWritten(proc);
     this.checkNoUntrackedOrphan();
@@ -338,6 +341,15 @@ export class World {
       this.violate(
         `NoStaleReplay: rollback ${kind} of ${pid} replays a segment of deploy ${newest}, older than the success of deploy ${this.lastSuccess}`
       );
+    }
+  }
+
+  /** DeployConverges (CdkdJournal.tla): a success save names no resource a destroy deleted. */
+  checkDeployConverges(): void {
+    for (const [r, record] of Object.entries(this.state()?.resources ?? {})) {
+      if (this.destroyDeleted.has(String(record.physicalId))) {
+        this.violate(`DeployConverges: the success save names ${r}=${record.physicalId}, which a destroy deleted`);
+      }
     }
   }
 
@@ -444,8 +456,14 @@ function providerFor(
       if (proc.dead) return never();
       // `(gone)`: AWS held nothing (a killed destroy's row); the model's aws is unchanged.
       const gone = !world.aws.delete(physicalId);
+      if (proc.kind === 'destroy' && !gone) world.destroyDeleted.add(physicalId);
       world.step(proc, `delete ${logicalId}=${physicalId}${gone ? ' (gone)' : ''}`);
       return after(undefined);
+    },
+    // What a deploy after a killed destroy reads (go-to-k/cdkd#9194): the fake AWS, not a step.
+    readCurrentState: async (physicalId: string) => {
+      if (proc.dead) return never();
+      return after(world.aws.has(physicalId) ? {} : RESOURCE_NOT_FOUND);
     },
     ...(world.tokenless === undefined
       ? {
@@ -628,7 +646,7 @@ async function rollback(world: World, proc: RunProc) {
     region: REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: {},
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: vi.fn(),
   };
   await rollbackCommand(STACK, {
@@ -678,6 +696,7 @@ async function destroy(
     baseRegion: REGION,
     stateBucket: 'b',
     statePrefix: 'cdkd',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     skipConfirmation: true,
     stackDestroy: true,
     ...(drop !== 'no-app' && {

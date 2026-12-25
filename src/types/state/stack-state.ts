@@ -114,7 +114,23 @@ export interface StackState {
    */
   supersededJournalSegments?: SupersededJournalSegment[];
 
+  /**
+   * A destroy, or a deploy's removal deletes, that has not finished: its records may name resources it deleted. Malformed = every
+   * record suspect; only a deploy whose reads settle every suspect clears it.
+   */
+  destroyUnsettled?: DestroyUnsettledMarker;
+
   lastModified: number;
+}
+
+export interface DestroyUnsettledMarker {
+  since: number;
+  /** Deletes sent and not settled at a force-quit; absent = every record is suspect. */
+  inFlight?: string[];
+  /** Set by a deploy that read every suspect: the ones left were read present. */
+  checkedAt?: number;
+  /** Only a deploy's deletes of resources removed from its template are suspect. */
+  by?: 'deploy';
 }
 
 /** Metadata only: never store a secret value or a hash of one. */

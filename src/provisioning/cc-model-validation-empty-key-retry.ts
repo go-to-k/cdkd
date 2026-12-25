@@ -323,6 +323,7 @@ export function retryDebugLogs(
   onFeatureKeysSent: (ops: readonly JsonPatchOp[]) => void;
   onUpFrontRemovalsDropped: (paths: readonly string[]) => void;
   onKeptUndeclaredRemoved: (paths: readonly string[]) => void;
+  onExclusiveSiblingsRemoved: (paths: readonly string[]) => void;
   onUnreadDeclared: (input: UnreadDeclaredInput) => void;
 } {
   return {
@@ -504,6 +505,9 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   onRemovalRefused?: (paths: readonly string[]) => void;
   onUpFrontRemovalsDropped?: (paths: readonly string[]) => void;
   onKeptUndeclaredRemoved?: (paths: readonly string[]) => void;
+  onExclusiveSiblingsRemoved?: (paths: readonly string[]) => void;
+  /** The template side of a drift revert, whose `desired` is a read-back. */
+  declaredMembers?: Readonly<Record<string, unknown>> | undefined;
   /** Template bags only: never for drift revert (read-back bag) or a protection flip. */
   retryNamedUndeclaredMembers?: boolean;
   namedRemovable?: () => Promise<RemovableMember | undefined>;
@@ -610,7 +614,14 @@ export async function sendWithEmptyKeyRetry<T>(args: {
     ) as typeof args;
     const using = stalled === undefined ? args : { ...announcedWhenSent, send: guarded };
     const empty = parseEmptyMemberRefusals(error) !== undefined;
-    const fallbacks = unnamedRefusalFallbacks(error, empty, from, removals, base, using);
+    const { resourceType } = using;
+    const namedRemovable =
+      using.namedRemovable ??
+      (resourceType === undefined ? undefined : () => schemaNamedRemovableMembers(resourceType));
+    const fallbacks = unnamedRefusalFallbacks(error, empty, from, removals, base, {
+      ...using,
+      ...(namedRemovable && { namedRemovable }),
+    });
     return retryEmptyMemberRefusal(using, from, error).catch(fallbacks);
   };
   // The engine classifies an error by its text too: only what AWS answered to it may stand there.

@@ -33,8 +33,22 @@ vi.mock('../../../src/cli/config-loader.js', () => ({
   resolveUseCdkBootstrapAssets: vi.fn(() => false),
 }));
 
+const inCloudFormation = vi.hoisted(() => new Set<string>());
+const asked = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/aws-clients.js', () => ({
-  AwsClients: vi.fn(() => ({ s3: {}, destroy: vi.fn() })),
+  AwsClients: vi.fn(() => ({
+    s3: {},
+    destroy: vi.fn(),
+    cloudFormation: {
+      send: vi.fn(async ({ input }: { input: { StackName: string } }) => {
+        asked.push(input.StackName);
+        if (inCloudFormation.has(input.StackName)) {
+          return { Stacks: [{ StackStatus: 'CREATE_COMPLETE' }] };
+        }
+        throw Object.assign(new Error('Stack does not exist'), { name: 'ValidationError' });
+      }),
+    },
+  })),
   setAwsClients: vi.fn(),
   getAwsClients: vi.fn(() => ({ destroy: vi.fn() })),
 }));
@@ -134,6 +148,8 @@ describe('cdkd diff takes the stacks a named one depends on, as cdkd deploy does
   };
 
   beforeEach(() => {
+    inCloudFormation.clear();
+    asked.length = 0;
     // Only TopStack has a record: its queue is replaced by the rename.
     state.current = {
       version: 16,
@@ -188,5 +204,30 @@ describe('cdkd diff takes the stacks a named one depends on, as cdkd deploy does
     const leftOut = said().split('\n').filter((line) => line.includes('Unused') && !line.includes('No changes'));
     expect(leftOut.join('\n')).not.toContain(STACK);
     expect(leftOut.length).toBeGreaterThan(0);
+  });
+
+  it('leaves out a dependency CloudFormation manages, with what only it needs, and says so', async () => {
+    synthesized(appStack('Consumer', 'c', ['Mid']), appStack('Mid', 'm', [STACK]), appStack(STACK, 'new'));
+    inCloudFormation.add('Mid');
+    expect(await runDiff(['Consumer', '--fail-on', 'destructive'])).toBe('');
+    expect(lastExitCode).toBeUndefined();
+    expect(said()).toContain('Mid (us-east-1) stays with CloudFormation');
+    expect(said()).not.toContain('Including dependency stack');
+  });
+
+  it('takes it under --no-cfn-fallback, whose deploy asks CloudFormation nothing', async () => {
+    synthesized(appStack('Consumer', 'c', ['Mid']), appStack('Mid', 'm', [STACK]), appStack(STACK, 'new'));
+    inCloudFormation.add('Mid');
+    await runDiff(['Consumer', '--fail-on', 'destructive', '--no-cfn-fallback']);
+    expect(lastExitCode).toBe(1);
+    expect(asked).toEqual([]);
+  });
+
+  it('asks CloudFormation nothing with -e, or when every stack is named', async () => {
+    synthesized(appStack('Consumer', 'c', [STACK]), appStack(STACK, 'new'));
+    inCloudFormation.add(STACK);
+    await runDiff(['Consumer', '-e']);
+    await runDiff(['Consumer', STACK]);
+    expect(asked).toEqual([]);
   });
 });

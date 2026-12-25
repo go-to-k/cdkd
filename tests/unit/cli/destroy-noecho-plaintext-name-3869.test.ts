@@ -170,6 +170,7 @@ function makeCtx(providerDelete: ReturnType<typeof vi.fn>, withTemplate: boolean
     baseAwsClients: {} as AwsClients,
     baseRegion: REGION,
     stateBucket: 'test-bucket',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     skipConfirmation: true,
     skipFinalSnapshot: true,
     ...(withTemplate && {
@@ -527,6 +528,7 @@ describe('the NoEcho binding at destroy (go-to-k/cdkd#3869)', () => {
     try {
       result = await runDestroyForStack('NoEchoStack', preV11State(), {
         ...makeCtx(vi.fn(), false),
+        exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
         skipConfirmation: false,
         noEchoReresolver: {
           printingNoEchoValues,

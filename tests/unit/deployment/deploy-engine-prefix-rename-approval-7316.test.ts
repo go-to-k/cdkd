@@ -117,6 +117,7 @@ describe('DeployEngine --require-approval destructive and the prefix migration (
         updateForStack: vi.fn().mockResolvedValue(undefined),
         prefetch: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

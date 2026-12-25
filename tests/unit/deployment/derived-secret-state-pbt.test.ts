@@ -602,6 +602,7 @@ function harness(): Harness {
           : undefined
       )
     ),
+    loadCount: 1,
     patchEntry: vi.fn().mockResolvedValue(true),
     updateForStack: vi.fn((...args: unknown[]) => {
       artifacts.written.push({ where: 'exports index', json: JSON.stringify(args.slice(0, 3)) });

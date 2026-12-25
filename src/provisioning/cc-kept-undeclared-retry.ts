@@ -5,6 +5,11 @@ import { isPlainObject, isPrefix, parsePointer } from './cc-patch-model.js';
 import { refusalText, sendWithoutUpFrontRemovals } from './cc-up-front-removal-fallback.js';
 import { firstRefusalBehind } from './cloud-control/read-model-reconcile.js';
 import {
+  exclusiveSiblingLog,
+  sendWithoutExclusiveSiblings,
+  type ExclusiveSiblingHooks,
+} from './cc-exclusive-sibling-retry.js';
+import {
   sendWithoutUndeclaredSubtrees,
   type UndeclaredSubtreeHooks,
 } from './cc-undeclared-subtree-retry.js';
@@ -121,8 +126,9 @@ export async function sendWithoutKeptUndeclared<T>(
 export function keptUndeclaredLog(
   logicalId: string,
   warn: (line: string) => void
-): Required<KeptUndeclaredHooks> {
+): Required<KeptUndeclaredHooks & ExclusiveSiblingHooks> {
   return {
+    ...exclusiveSiblingLog(logicalId, warn),
     onKeptUndeclaredRemoved: (paths) =>
       warn(
         `${logicalId}: the update was refused without naming a member; re-sending it once without ${paths.map((p) => displayIdent(p)).join(', ')}, which the template does not declare and whose removal AWS is measured to ignore, as CloudFormation's template-only request omits them (go-to-k/cdkd#8729)`
@@ -140,9 +146,10 @@ export function unnamedRefusalFallbacks<T>(
   patch: readonly JsonPatchOp[],
   upFrontRemovals: readonly JsonPatchOp[],
   base: readonly JsonPatchOp[],
-  args: Parameters<typeof sendWithoutKeptUndeclared<T>>[4] & {
-    onUpFrontRemovalsDropped?: (paths: readonly string[]) => void;
-  }
+  args: Parameters<typeof sendWithoutKeptUndeclared<T>>[4] &
+    Parameters<typeof sendWithoutExclusiveSiblings<T>>[3] & {
+      onUpFrontRemovalsDropped?: (paths: readonly string[]) => void;
+    }
 ): (thrown: unknown) => Promise<T> {
   const earlier = (thrown: unknown): Promise<T> =>
     sendWithoutKeptUndeclared(thrown, error, emptyMemberRefusal, patch, args).catch(
@@ -174,6 +181,10 @@ export function unnamedRefusalFallbacks<T>(
       .catch((last: unknown) => {
         if (thrown !== error || emptyMemberRefusal) throw last;
         return sendWithoutUndeclaredSubtrees(error, last, patch, args);
+      })
+      .catch((last: unknown) => {
+        if (thrown !== error || emptyMemberRefusal) throw last;
+        return sendWithoutExclusiveSiblings(error, last, patch, args);
       })
       .catch((last: unknown) => {
         const first = firstRefusalBehind(last);

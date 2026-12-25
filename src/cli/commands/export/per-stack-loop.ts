@@ -8,6 +8,7 @@ import { type Parameter } from '@aws-sdk/client-cloudformation';
 import { withSharedDrainBudget } from '../../../deployment/drain-budget.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import type { StackExportsRemover } from '../../../state/stack-record-removal.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { LockManager } from '../../../state/lock-manager.js';
 import {
@@ -80,6 +81,7 @@ export interface RunPerStackImportLoopDeps {
    */
   ssmClient: AwsClients['ssm'];
   stateBackend: S3StateBackend;
+  exportIndexStore: StackExportsRemover;
   lockManager: LockManager;
   uploadOpts: ChangeSetUploadOpts;
   lockOwner: string;

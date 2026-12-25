@@ -180,7 +180,7 @@ describe('cdkd state orphan and the registry (go-to-k/cdkd#4705)', () => {
 
   it('a pure legacy record whose region listing fails: warned, never fatal', async () => {
     backend.listStacks.mockResolvedValue([{ stackName: 'App' }]);
-    backend.listRawKeys.mockRejectedValueOnce(new Error('AccessDenied'));
+    backend.listRawKeys.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('AccessDenied'));
     await expect(orphan(['App'])).resolves.toBeUndefined();
     expect(backend.deleteLegacyState).toHaveBeenCalledWith('App');
     expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/Could not look for a kept-resource record of App/));

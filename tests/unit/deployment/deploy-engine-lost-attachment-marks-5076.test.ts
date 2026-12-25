@@ -176,6 +176,7 @@ describe('the lost-attachment rebuild keeps the record bag\'s marks (go-to-k/cdk
         updateForStack: vi.fn().mockResolvedValue(undefined),
         prefetch: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

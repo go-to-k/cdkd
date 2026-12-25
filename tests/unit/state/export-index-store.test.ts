@@ -367,6 +367,14 @@ describe('ExportIndexStore', () => {
       expect(bare).not.toContain('--state-prefix');
     });
 
+    it('commandExportIndex hands every store it builds the profile', async () => {
+      const { readFileSync } = await import('node:fs');
+      const source = readFileSync(new URL('../../../src/cli/export-index.ts', import.meta.url), 'utf8');
+      const calls = source.split('new ExportIndexStore(').slice(1);
+      expect(calls).toHaveLength(2);
+      for (const call of calls) expect(call.slice(0, call.indexOf(')'))).toMatch(/\bprofile\b/);
+    });
+
     it('every command constructing a store hands it the run\'s --profile (go-to-k/cdkd#4159)', async () => {
       const { readFileSync } = await import('node:fs');
       const { readStateSource } = await import('../cli/_state-source.js');
@@ -388,6 +396,8 @@ describe('ExportIndexStore', () => {
         // any sibling module counts against the family's single site
         // (`setupStateBackend`).
         [STATE_FAMILY, 'options.profile'],
+        ['src/cli/commands/import/command.ts', 'options.profile'],
+        ['src/cli/commands/export/command.ts', 'options.profile'],
         ['src/cli/commands/local-state-loader.ts', 'opts.profile'],
       ];
       for (const [file, profile] of sites) {
@@ -401,10 +411,10 @@ describe('ExportIndexStore', () => {
               : file === 'src/cli/commands/scrub{,/**}.ts'
                 ? readScrubSource()
                 : readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
-        const calls = source.split('new ExportIndexStore(').slice(1);
+        const calls = source.split(/new ExportIndexStore\(|await commandExportIndex\(/).slice(1);
         expect(calls, file).toHaveLength(1);
         const args = calls[0]!.slice(0, calls[0]!.indexOf(');'));
-        expect(args, file).toMatch(new RegExp(`\\{ profile: ${profile.replace('.', '\\.')} \\}\\s*$`));
+        expect(args, file).toMatch(new RegExp(`\\bprofile: ${profile.replace('.', '\\.')}\\b`));
       }
     });
 
@@ -829,13 +839,7 @@ describe('ExportIndexStore', () => {
     });
   });
 
-  /**
-   * go-to-k/cdkd#2100 (review n11): the CLI removes a destroyed stack's
-   * entries from the OTHER candidate index file of an inferred region with
-   * this. It must never CREATE that file — `removeStack` rebuilds and writes a
-   * missing one, which would change which file later commands pick.
-   */
-  describe('removeStackIfPresent', () => {
+  describe('removeStack never creates or rebuilds the file', () => {
     it('does nothing at all when the file is missing: no rebuild, no PUT', async () => {
       const sent: string[] = [];
       const s3 = mockS3(async (cmd) => {
@@ -848,7 +852,7 @@ describe('ExportIndexStore', () => {
       const backend = mockBackend([{ stackName: 'S', region: 'us-east-1' }]);
       const store = new ExportIndexStore(s3, 'b', 'cdkd', 'us-east-1', backend);
 
-      await store.removeStackIfPresent('S', 'us-east-1');
+      await store.removeStack('S', 'us-east-1');
 
       expect(sent.filter((c) => c !== 'GetBucketLocationCommand')).toEqual(['GetObjectCommand']);
     });
@@ -880,7 +884,7 @@ describe('ExportIndexStore', () => {
       });
       const store = new ExportIndexStore(s3, 'b', 'cdkd', 'us-east-1', mockBackend([]));
 
-      await store.removeStackIfPresent('S', 'ap-northeast-1');
+      await store.removeStack('S', 'ap-northeast-1');
 
       expect(put!.body.exports['Gone']).toBeUndefined();
       expect(put!.body.exports['Keep']).toBeDefined();
@@ -897,7 +901,7 @@ describe('ExportIndexStore', () => {
         return {};
       });
       const store = new ExportIndexStore(s3, 'b', 'cdkd', 'us-east-1', mockBackend([]));
-      await store.removeStackIfPresent('S', 'us-east-1');
+      await store.removeStack('S', 'us-east-1');
       expect(putCount).toBe(0);
     });
   });
@@ -1067,11 +1071,12 @@ describe('ExportIndexStore', () => {
       });
       const store = new ExportIndexStore(s3, 'b', 'cdkd', 'us-east-1', mockBackend([]));
 
+      await store.prefetch();
       await store.patchEntry('Drift', {
         value: 'd',
         producerStack: 'Y',
         producerRegion: 'us-east-1',
-      });
+      }, { scannedAt: store.loadCount });
 
       expect(put!.exports['Existing']).toBeDefined();
       expect(put!.exports['Drift']).toEqual({
@@ -1319,7 +1324,7 @@ describe('ExportIndexStore.ensureClientForBucket — region rebuild (issue #819)
     vi.clearAllMocks();
   });
 
-  it('writes the index through a region-corrected client when the bucket region differs (pre-fix: 301 PermanentRedirect on removeStack)', async () => {
+  it('reads the index through a region-corrected client when the bucket region differs (pre-fix: 301 PermanentRedirect on removeStack)', async () => {
     const { resolveBucketRegion } = await import('../../../src/utils/aws-region-resolver.js');
     // Bucket lives in us-west-2; the supplied client was created for us-east-1.
     vi.mocked(resolveBucketRegion).mockResolvedValue('us-west-2');
@@ -1335,8 +1340,7 @@ describe('ExportIndexStore.ensureClientForBucket — region rebuild (issue #819)
       })
     );
 
-    // The rebuilt (us-west-2) client serves the index: a 404 GET (no index yet)
-    // triggers a rebuild PUT, then removeStack's no-op short-circuits.
+    // The rebuilt (us-west-2) client serves the index: a 404 GET (no index yet).
     const rebuiltSend = vi.fn(async (cmd: { constructor: { name: string } }) => {
       if (cmd.constructor.name === 'GetObjectCommand') {
         throw Object.assign(new Error('NoSuchKey'), {

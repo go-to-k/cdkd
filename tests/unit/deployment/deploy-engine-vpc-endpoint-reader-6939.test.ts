@@ -174,6 +174,7 @@ describe('DeployEngine - a reader of VPC endpoint NetworkInterfaceIds (#6939)', 
         updateForStack: () => Promise.resolve(undefined),
         prefetch: () => Promise.resolve(undefined),
         lookup: () => Promise.resolve(null),
+        loadCount: 1,
         patchEntry: () => Promise.resolve(undefined),
       } as never
     );

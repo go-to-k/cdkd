@@ -121,6 +121,7 @@ function harness(current: StackState, ledger: CreateTokenLedgerDoc) {
     baseAwsClients: {},
     baseRegion: REGION,
     stateBucket: 'b',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     skipConfirmation: true,
     noEchoReresolver: {
       templateOf: () => ({
