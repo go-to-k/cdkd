@@ -54,12 +54,14 @@ export function withoutSecretResends<R extends { secretResends?: unknown }>(
   return (left.length > 0 ? { ...rest, secretResends: Object.fromEntries(left) } : rest) as R;
 }
 
-/** `record` without the marks whose producers are all in `restored`. */
+/** `record` without the marks whose producers are all in `restored`, except those `kept` names. */
 export function withoutRestoredResends<R extends { secretResends?: unknown }>(
   record: R,
-  restored: ReadonlySet<string>
+  restored: ReadonlySet<string>,
+  kept: (key: string) => boolean = () => false
 ): R {
   return withoutSecretResends(record, (key) => {
+    if (kept(key)) return false;
     const producers = secretResendOf(record, key)?.producers;
     return producers !== undefined && producers.every((id) => restored.has(id));
   });

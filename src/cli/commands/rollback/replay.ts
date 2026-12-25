@@ -778,7 +778,11 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                         orphanLogicalIds,
                         orphanedReaders: orphaned,
                         failedOperations: failedForGuard,
-                        revertedFailures: [...failedToReplay, ...deferredReaders, ...lateRecreates],
+                        // The failed update of a reader that stays behind.
+                        keepsMark: (id) =>
+                          [...failedToReplay, ...deferredReaders, ...lateRecreates].some(
+                            (op) => op.logicalId === id
+                          ),
                         reversalUpstreams: movedByFailedOps,
                         heldReaders: heldFromSweep(
                           [...deferredReaders, ...lateRecreates],

@@ -89,9 +89,9 @@ export async function replayRollback(
             const restored = restoredProducers(ops, before, records, result.putBack);
             const replayed = { ...records };
             markUnrevertedReaders(ops, before, records, restored, result.leftAsHeld);
-            const own = new Set(args[4]?.revertedFailures?.map(({ logicalId }) => logicalId));
             for (const [id, record] of restored.size > 0 ? Object.entries(records) : []) {
-              if (!own.has(id)) records[id] = withoutRestoredResends(record, restored);
+              const kept = (key: string): boolean => args[4]?.keepsMark?.(id, key) === true;
+              records[id] = withoutRestoredResends(record, restored, kept);
             }
             const marked = Object.keys(records).some((id) => records[id] !== replayed[id]);
             return marked ? { ...result, marked: true } : result;

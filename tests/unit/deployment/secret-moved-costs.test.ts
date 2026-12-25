@@ -450,3 +450,42 @@ it('a reader of a nested output beside its own rotated secret is sent with a cha
   expect(h.sent).toEqual([]);
   expectNoSecret(h);
 });
+
+it.each(['Alias', 'Url'])(
+  'the step a refusal names reaches every reader of %s, also after a retry was rolled back',
+  async (attribute) => {
+    const h = started({ readsBack: true });
+    const stack = (which: string, edit = 'a'): Stack => {
+      const { value, parameters } = PASSED['noecho']!(which);
+      return [
+        {
+          Parameters: parameters,
+          Resources: {
+            Child: nested(edit, value),
+            Y: ssm(attr('Child', 'Outputs.O')),
+            N: ssm(attr('Child', 'Outputs.O')),
+          },
+        },
+        {
+          ...NO_ECHO,
+          Resources: { K: ssm({ Ref: 'In' }, edit) },
+          Outputs: { O: { Value: attr('K', attribute) } },
+        },
+      ];
+    };
+    expect(await run(h, stack('db'))).toBe('');
+    h.refused.add('Y');
+    expect(await run(h, stack('other'), { noRollback: true })).not.toBe('');
+    h.refused.clear();
+    for (let retries = 0; retries < 2; retries++) {
+      expect(await run(h, stack('other'))).toMatch(/change a property of the nested stack's producer/);
+    }
+    expect(await run(h, stack('other', 'b'))).toBe('');
+    expect(h.sent.sort()).toEqual(['update K', 'update N', 'update Y']);
+    const wanted = attribute === 'Url' ? `https://h/${VALUES['other']}` : VALUES['other'];
+    expect([valueOf(h, 'Y'), valueOf(h, 'N')]).toEqual([wanted, wanted]);
+    expect(await run(h, stack('other', 'b'))).toBe('');
+    expect(h.sent).toEqual([]);
+    expectNoSecret(h);
+  }
+);

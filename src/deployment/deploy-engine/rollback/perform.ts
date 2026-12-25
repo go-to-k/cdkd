@@ -1,3 +1,4 @@
+import { secretResendOf } from '../../secret-resends.js';
 import { warnOfFailedReadersBehind } from '../../rollback-executor/readers-behind.js';
 import {
   regeneratedRevision,
@@ -287,6 +288,10 @@ async function performRollbackBody(
             isInterrupted: () => deps.userInterrupted(),
             revisionMoves,
             reversalUpstreams: failedFirst?.movedUpstreams ?? [],
+            // An earlier run left that mark.
+            keepsMark: (id, key) =>
+              Object.hasOwn(previousState.resources, id) &&
+              secretResendOf(previousState.resources[id], key) !== undefined,
             heldReaders: heldFromSweep(lateOps, failedOperations, stateResources),
             ...(lateOps.length > 0 && {
               lateFailedOps: { ops: lateOps, run: replayLateRecreates },
