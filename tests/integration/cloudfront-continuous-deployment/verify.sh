@@ -113,6 +113,11 @@ grep -qE 'Primary \(AWS::CloudFront::Distribution\) updated' "${OUT}" \
   || fail "premise: the failed deploy did not update the primary first"
 GOT="$(dist_field "${PRIMARY}" CacheTagConfig.HeaderName)"
 expect_eq "${GOT}" "x-cdkd-old" "Phase 1b: the header after the rollback"
+# CloudFront refuses to attach a policy to a primary that keeps the header.
+RAW="$(aws cloudfront get-distribution-config --id "${PRIMARY}" --output json)"
+aws cloudfront update-distribution --id "${PRIMARY}" --if-match "$(jq -r .ETag <<<"${RAW}")" \
+  --distribution-config "$(jq -c '.DistributionConfig | del(.CacheTagConfig)' <<<"${RAW}")" >/dev/null
+run_rc 0 "Phase 1b second refresh" state refresh-observed "${STACK}" --yes
 
 echo "==> Phase 2: add the staging distribution and its policy"
 run_rc 0 "Phase 2" deploy "${STACK}" --yes
