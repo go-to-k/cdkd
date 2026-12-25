@@ -124,14 +124,6 @@ export const UPDATE_PATH_ALLOW_LIST: ReadonlyMap<string, AllowListEntry> = new M
     },
   ],
   [
-    'AWS::CloudFormation::Stack#TemplateURL',
-    {
-      rationale:
-        "informational: the update deploys the child from the assembly's local template " +
-        "(Metadata['aws:asset:path']), so a changed child template is applied without reading the URL",
-    },
-  ],
-  [
     'AWS::Glue::SecurityConfiguration#EncryptionConfiguration',
     {
       rationale:

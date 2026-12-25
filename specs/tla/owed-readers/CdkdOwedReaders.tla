@@ -52,7 +52,9 @@
 
    Not modelled: a rotation behind a public edit of the producer, or inside a
    nested stack (deploy-engine/producer-moves.ts, output-generations.ts), which
-   marks the readers the same way; a create-only reader, which is replaced only
+   marks the readers the same way; the row of a nested stack whose rollback left
+   such a mark, which makes the next deploy run that stack
+   (secret-resends.ts#runAgainForOwed); a create-only reader, which is replaced only
    where the move is proven, else kept, named and marked; and
    `rollback --revert-failed` of a reader whose own update failed, which sends
    back what AWS holds and marks it. *)

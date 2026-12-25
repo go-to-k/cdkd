@@ -47,20 +47,23 @@ export function withSecretResends(
     : { ...record, secretResends: { ...record.secretResends, ...next } };
 }
 
+/** Every nested stack has it, and one left unsettled is sent again. */
+const RUN_AGAIN_KEY = 'TemplateURL';
+
 /** Whether one of `resources`, or one of a nested stack among them, is still owed a secret. */
 export function owesSecret(resources: Readonly<Record<string, ResourceState>>): boolean {
   return Object.values(resources).some(
     (record) =>
       record?.secretResends !== undefined ||
       (record?.resourceType === 'AWS::CloudFormation::Stack' &&
-        unsettledPropertiesOf(record).has('TemplateURL'))
+        unsettledPropertiesOf(record).has(RUN_AGAIN_KEY))
   );
 }
 
 /** The row of a nested stack that owes a secret: the next deploy runs it, for this or its own mark. */
 export function runAgainForOwed(record: ResourceState): ResourceState {
   return record.secretResends === undefined
-    ? withUnsettledProperties(record, ['TemplateURL'])
+    ? withUnsettledProperties(record, [RUN_AGAIN_KEY])
     : record;
 }
 

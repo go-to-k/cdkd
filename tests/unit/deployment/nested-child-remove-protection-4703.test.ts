@@ -144,7 +144,7 @@ function harness(ctxExtra: Record<string, unknown>, others: Record<string, unkno
     ...ctxExtra,
   };
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-  const run: NestedRevertRun = { runId: 'r', settled: new Map(), restored: new Set(), undone: new Set(), journaled: true, warnings: 0 };
+  const run: NestedRevertRun = { runId: 'r', settled: new Map(), restored: new Set(), undone: new Set(), owing: new Set(), journaled: true, warnings: 0 };
   const revert = () =>
     revertNestedChildFromJournal({
       ctx: ctx as never,
