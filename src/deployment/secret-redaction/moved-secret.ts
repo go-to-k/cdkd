@@ -1,4 +1,4 @@
-import { isDeepStrictEqual } from 'node:util';
+import { identityKeyFor } from './identity-keys.js';
 import { replaceAtCoordinates } from './noecho-leaves.js';
 import { SECRET_MASK } from './pairs.js';
 import { isMaskLeaf, mentionsMask } from './recorded-secrecy.js';
@@ -42,6 +42,8 @@ export interface MovedSecretTest {
   isPlace(path: Path): boolean;
   /** Whether a secret of the property `key` is missing from its place. */
   isLost(key: string): boolean;
+  /** Whether AWS returned `text` at `path` in a list, as a secret or what may be one. */
+  isFoundInList(path: Path, text: string): boolean;
 }
 
 function childAt(value: unknown, segment: string | number): unknown {
@@ -118,6 +120,27 @@ function mayBeItem(item: unknown, own: unknown): boolean {
   );
 }
 
+/** Whether the template may declare `item` as `own`: AWS may add members to it. */
+function mayDeclare(own: unknown, item: unknown, isSecretText: (text: string) => boolean): boolean {
+  if (isMaskLeaf(item)) return true;
+  if (Array.isArray(own)) {
+    return (
+      Array.isArray(item) &&
+      item.length === own.length &&
+      own.every((child, i) => mayDeclare(child, item[i], isSecretText))
+    );
+  }
+  if (isPlainObject(own)) {
+    return (
+      isPlainObject(item) &&
+      Object.entries(own).every(
+        ([key, child]) => Object.hasOwn(item, key) && mayDeclare(child, item[key], isSecretText)
+      )
+    );
+  }
+  return own === item && !(typeof own === 'string' && isSecretText(own));
+}
+
 export function movedSecretTest(
   record: MovedSecretRecord,
   live: Bag,
@@ -188,73 +211,148 @@ export function movedSecretTest(
     if (value === undefined) lost.add(key);
     else gone.set(key, [...(gone.get(key) ?? []), value]);
   };
+  /** The places below a list where AWS returned a secret, or what may be one. */
+  const foundInLists = new Set<string>();
+  const isInList = (path: Path): boolean => path.some((segment) => typeof segment === 'number');
+  /** Another pass masks the value of a reference, and tells whether it could place it. */
+  const noteFound = (key: string, leaf: unknown, livePath: Path): void => {
+    if (isMaskLeaf(leaf)) foundInLists.add(JSON.stringify([key, ...livePath]));
+  };
+  const learnAt = (key: string, leaf: unknown, now: unknown, path: Path, livePath: Path): void => {
+    recorded.add(String(leaf));
+    const value = resolvedAt(key, path);
+    if (value !== undefined && publicTokens?.has(value) !== true && !COMMON_VALUE.test(value)) {
+      (mentionsMask(String(leaf)) ? needles : known).add(value);
+    }
+    if (!isInList(path)) places.add(JSON.stringify([key, ...path]));
+    if (!learn(key, now, leaf)) miss(key, path, leaf);
+    else if (isInList(path)) noteFound(key, leaf, livePath);
+  };
+  /** Finds each secret of `held` in `now`, the value AWS returned for the same place. */
+  const locate = (
+    key: string,
+    [held, now, declared]: readonly [unknown, unknown, unknown],
+    path: Path,
+    livePath: Path
+  ): void => {
+    if (secretLeavesOf(held).length === 0) return;
+    if (isPlainObject(held)) {
+      for (const [own, child] of Object.entries(held)) {
+        locate(
+          key,
+          [child, childAt(now, own), childAt(declared, own)],
+          [...path, own],
+          [...livePath, own]
+        );
+      }
+    } else if (Array.isArray(held)) {
+      const live: readonly unknown[] = Array.isArray(now) ? now : [];
+      for (const { index, at, others, own } of pairedItems(key, held, live, declared)) {
+        const item = at === undefined ? undefined : live[at];
+        locate(key, [held[index], item, own], [...path, index], [...livePath, at ?? -1]);
+        for (const { place, leaf } of others) {
+          learn(key, valueAt(live, place), leaf);
+          noteFound(key, leaf, [...livePath, ...place]);
+        }
+      }
+    } else if (!isDeclaredText(declared, now)) learnAt(key, held, now, path, livePath);
+  };
+  /** Whether a snapshot masks a text here that the template declares in clear. */
+  const isDeclaredText = (declared: unknown, now: unknown): boolean =>
+    typeof declared === 'string' && !isSecretText(declared) && declared === now;
+  /**
+   * Each item of `held` with a secret: where AWS returned it, and what the template declares for it.
+   * `others` are the leaves of more items that may be it, in a list that names none.
+   */
+  const pairedItems = (
+    key: string,
+    held: readonly unknown[],
+    live: readonly unknown[],
+    declared: unknown
+  ): {
+    index: number;
+    at: number | undefined;
+    others: { place: Path; leaf: unknown }[];
+    own: unknown;
+  }[] => {
+    const template: readonly unknown[] = Array.isArray(declared) ? declared : [];
+    const items = held.map((item, index) => {
+      const leaves = secretLeavesOf(item);
+      const hidden = leaves.map((leaf) => ({ coordinate: ['item', ...leaf], value: SECRET_MASK }));
+      return { index, leaves, item: replaceAtCoordinates({ item }, hidden)['item'] };
+    });
+    // Without names a snapshot masks each item that may be the secret one: the template tells them.
+    const ownOf = new Map<number, unknown>();
+    for (const isAtIndex of [true, false]) {
+      for (const [i, own] of template.entries()) {
+        if ([...ownOf.values()].includes(own)) continue;
+        const isIt = items.find(
+          ({ index, item }) =>
+            !ownOf.has(index) && (!isAtIndex || index === i) && mayDeclare(own, item, isSecretText)
+        );
+        if (isIt) ownOf.set(isIt.index, own);
+      }
+    }
+    const isPublic = ({ index, leaves }: (typeof items)[number]): boolean =>
+      leaves.length === 0 || (ownOf.has(index) && secretLeavesOf(ownOf.get(index)).length === 0);
+    const open = new Set(live.keys());
+    const pairs = new Map<number, number>();
+    const pair = (index: number, at: number | undefined): void => {
+      if (at !== undefined && open.delete(at)) pairs.set(index, at);
+    };
+    const find = (isIt: (own: unknown) => boolean): number | undefined =>
+      [...open].find((at) => isIt(live[at]));
+    const id = identityKeyFor(live, held);
+    if (id !== undefined) {
+      for (const { index, item } of items) {
+        const name = childAt(item, id);
+        pair(
+          index,
+          find((own) => childAt(own, id) === name)
+        );
+      }
+    }
+    for (const own of items.filter(isPublic)) {
+      if (pairs.has(own.index)) continue;
+      const item = own.leaves.length === 0 ? own.item : ownOf.get(own.index);
+      pair(
+        own.index,
+        find((other) => mayBeItem(item, other))
+      );
+    }
+    const mayHold = (own: unknown, leaves: readonly Path[]): boolean =>
+      leaves.every((leaf) => {
+        const nested = leaf.findIndex((segment) => typeof segment === 'number');
+        const at = valueAt(own, nested < 0 ? leaf : leaf.slice(0, nested));
+        if (nested >= 0) return Array.isArray(at);
+        return at !== undefined && at !== null && !textsOf(key).has(String(at as string));
+      });
+    const secretItems = items.filter((own) => !isPublic(own));
+    const candidates = new Map<number, number[]>();
+    for (const isWhole of [true, false]) {
+      for (const { index, item, leaves } of secretItems) {
+        if (pairs.has(index)) continue;
+        const isIt = (at: number): boolean =>
+          mayHold(live[at], leaves) && (!isWhole || mayBeItem(item, live[at]));
+        const all = [...open].filter(isIt);
+        candidates.set(index, all);
+        pair(index, all.includes(index) ? index : all[0]);
+      }
+    }
+    return secretItems.map(({ index, leaves }) => {
+      const at = pairs.get(index);
+      const others = (candidates.get(index) ?? [])
+        .filter((other) => open.has(other))
+        .flatMap((other) =>
+          leaves.map((leaf) => ({ place: [other, ...leaf], leaf: valueAt(held[index], leaf) }))
+        );
+      return { index, at, others, own: ownOf.get(index) };
+    });
+  };
   for (const [key, stored] of Object.entries(baseline)) {
     if (live[key] === undefined || live[key] === null || isNeverRead([key], neverRead)) continue;
     const held = withoutNeverRead(stored, [key], neverRead);
-    const lists = new Set<string>();
-    for (const path of secretLeavesOf(held)) {
-      const leaf = valueAt(held, path);
-      recorded.add(String(leaf));
-      const value = resolvedAt(key, path);
-      if (value !== undefined && publicTokens?.has(value) !== true && !COMMON_VALUE.test(value)) {
-        (mentionsMask(String(leaf)) ? needles : known).add(value);
-      }
-      const listed = path.findIndex((segment) => typeof segment === 'number');
-      if (listed < 0) {
-        places.add(JSON.stringify([key, ...path]));
-        if (!learn(key, valueAt(live[key], path), leaf)) miss(key, path, leaf);
-        continue;
-      }
-      const listPath = path.slice(0, listed);
-      const id = JSON.stringify(listPath);
-      if (lists.has(id)) continue;
-      lists.add(id);
-      const now = valueAt(live[key], listPath);
-      const items = (valueAt(held, listPath) as unknown[]).map((item, at) => ({
-        stored: item,
-        at,
-        item: replaceAtCoordinates(
-          { item },
-          secretLeavesOf(item).map((leaf) => ({
-            coordinate: ['item', ...leaf],
-            value: SECRET_MASK,
-          }))
-        )['item'],
-        leaves: secretLeavesOf(item),
-      }));
-      // The items may come back in another order, and beside the secret an item may be edited.
-      const open = Array.isArray(now) ? [...(now as unknown[])] : [];
-      const take = (isIt: (own: unknown) => boolean): { own: unknown } | undefined => {
-        const at = open.findIndex(isIt);
-        return at < 0 ? undefined : { own: open.splice(at, 1)[0] };
-      };
-      const same = (item: unknown) => take((own) => mayBeItem(item, own));
-      for (const { item, leaves } of items) if (leaves.length === 0) same(item);
-      const secretItems = items.filter(({ leaves }) => leaves.length > 0);
-      // A list without names is masked at each item that may be the secret one.
-      const declared = valueAt(properties[key], listPath);
-      for (const own of Array.isArray(declared) ? (declared as unknown[]) : []) {
-        if (
-          secretLeavesOf(own).length > 0 ||
-          items.some(({ item }) => isDeepStrictEqual(own, item))
-        ) {
-          continue;
-        }
-        const at = secretItems.findIndex(({ item }) => mayBeItem(item, own));
-        if (at >= 0 && same(own) !== undefined) secretItems.splice(at, 1);
-      }
-      const found = secretItems.map(({ item }) => same(item));
-      for (const [i, { leaves, stored, at: index }] of secretItems.entries()) {
-        const pair =
-          found[i] ?? take((own) => leaves.every((leaf) => valueAt(own, leaf) !== undefined));
-        for (const at of leaves) {
-          const leaf = valueAt(stored, at);
-          if (!learn(key, valueAt(pair?.own, at), leaf)) {
-            miss(key, [...listPath, index, ...at], leaf);
-          }
-        }
-      }
-    }
+    locate(key, [held, live[key], properties[key]], [], []);
   }
   const partsOf = (texts: ReadonlySet<string>): string[] =>
     [...texts].filter((own) => own.length >= MIN_PART_LENGTH);
@@ -274,6 +372,11 @@ export function movedSecretTest(
   return {
     name: (key, own) => isStray(key, own, true),
     isPlace,
+    // The bag of a caller can have the order of the snapshot, so the place alone is no proof.
+    isFoundInList: (path, text) =>
+      placed?.has(String(path[0])) !== true &&
+      foundInLists.has(JSON.stringify(path)) &&
+      String(valueAt(live, path) as string) === text,
     isLost: (key) => lost.has(key) && placed?.has(key) !== true,
     value: (path, value) => {
       const key = String(path[0]);
@@ -283,6 +386,15 @@ export function movedSecretTest(
       return isFound;
     },
   };
+}
+
+/** Where `bag` shows a secret below a list, whose items AWS may return in any order. */
+export function listedSecretsIn(bag: Bag, test: MovedSecretTest): (string | number)[][] {
+  const found: (string | number)[][] = [];
+  eachText(bag, (text, path, isName) => {
+    if (!isName && !isMaskLeaf(text) && test.isFoundInList(path, text)) found.push([...path]);
+  });
+  return found;
 }
 
 /** The top-level properties of `bag` that show what may be such a secret. */

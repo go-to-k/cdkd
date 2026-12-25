@@ -742,6 +742,73 @@ describe('a secret that left its key in AWS', () => {
     expect(wrong).toEqual([]);
   });
 
+  describe('in a list whose items share the place of the secret', () => {
+    const H = (value: unknown): Bag => ({ Headers: [{ HeaderValue: value }], Timeout: 5 });
+    const LISTS: Record<string, { items: (secret: unknown) => unknown[]; added: unknown; touch: (item: any, text: string) => unknown }> = {
+      named: {
+        items: (secret) => [{ Id: 'web', ...H('public') }, { Id: 'api', ...H(secret) }],
+        added: { Id: 'new', ...H('put by hand') },
+        touch: (item) => ({ ...item, Timeout: 6 }),
+      },
+      unnamed: {
+        items: (secret) => [H('public'), H(secret)],
+        added: H('put by hand'),
+        touch: (item) => ({ ...item, Timeout: 6 }),
+      },
+      texts: {
+        items: (secret) => ['public', secret],
+        added: 'put by hand',
+        touch: (_item, text) => text,
+      },
+    };
+    type Change = (items: any[], list: (typeof LISTS)[string]) => unknown[];
+    const EDITS: Record<string, Change> = {
+      none: (items) => items,
+      'the public one edited': ([one, two], { touch }) => [touch(one, 'put by hand'), two],
+      'both edited': ([one, two], { touch }) => [touch(one, 'put by hand'), touch(two, two)],
+      reordered: ([one, two]) => [two, one],
+      'one added first': (items, { added }) => [added, ...items],
+      'one added last': (items, { added }) => [...items, added],
+      'the public one removed': ([, two]) => [two],
+    };
+    const rows = Object.keys(LISTS).flatMap((list) =>
+      ['NoEcho parameter', 'piece', 'base64', 'reference'].flatMap((kind) =>
+        [true, false].flatMap((capture) => Object.keys(EDITS).map((name) => [list, kind, capture, name] as const))
+      )
+    );
+    it.each(rows)('%s, %s, snapshot %s, %s: takes no public text for the secret', async (...row) => {
+      const [listName, kindName, capture, name] = row;
+      const list = LISTS[listName]!;
+      const { value, secret } = KINDS[kindName]!;
+      const h = await movedReadbackHarness(PLAIN_ROUTE);
+      await h.deploy({ Own: { Origins: list.items(value), Comment: 'as-is' } }, { capture, extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      edit(h, (live) => {
+        live['Own'].Origins = EDITS[name]!(live['Own'].Origins, list);
+        live['Own'].Comment = 'comment by hand';
+      });
+      const { output, exit } = await verdictOf(h, state);
+      expect({ exit, isShown: output.includes('comment by hand'), leaks: shows(output, secret) }).toEqual({
+        exit: 1,
+        isShown: true,
+        leaks: false,
+      });
+      const saves: [string, StackState][] = [];
+      await drift(h, state, ['--accept', '--yes']);
+      saves.push(['accept', mockSaveState.mock.calls.at(-1)![2]]);
+      for (const saver of SAVERS) saves.push([saver, await savedBy(saver, h, state)]);
+      const own = saves.map(([saver, saved]) => {
+        const { observedProperties } = saved.resources['R']!;
+        return [saver, observedProperties!['Own'].Comment, shows(observedProperties, secret)];
+      });
+      expect(own).toEqual(saves.map(([saver]) => [saver, 'comment by hand', false]));
+      for (const [saver, saved] of saves) {
+        // Against a snapshot an accept declines the list that holds the secret.
+        if (saver !== 'accept' || !capture) expect((await verdictOf(h, saved)).exit, saver).not.toBe(1);
+      }
+    });
+  });
+
   it('says that a re-read left a property as recorded', async () => {
     const h = await movedReadbackHarness(PLAIN_ROUTE);
     await h.deploy({ Own: { TOKEN: { Ref: 'Pw' } } }, { extra: EXTRA });

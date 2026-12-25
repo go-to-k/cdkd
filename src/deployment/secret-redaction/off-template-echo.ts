@@ -33,7 +33,13 @@ import {
   removedKeyOf,
   type PriorSecretRecord,
 } from './removed-secret-keys.js';
-import { movedSecretTest, propertiesWithMovedSecrets, recordedProperty } from './moved-secret.js';
+import {
+  movedSecretTest,
+  listedSecretsIn,
+  propertiesWithMovedSecrets,
+  recordedProperty,
+  type MovedSecretTest,
+} from './moved-secret.js';
 import { RENDERED_DEFINITION_KEYS } from './redact-path/definition.js';
 import {
   isRenderedElsewhere,
@@ -594,14 +600,17 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     masked,
     kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate))
   );
-  const recorded = recordedInstead(remasked, input, isSecretReference);
+  const moved = movedTestOf(input, isSecretReference);
+  const inLists = moved === undefined ? [] : listedSecretsIn(remasked, moved);
+  const withLists = inLists.length === 0 ? remasked : maskAtCoordinates(remasked, inLists);
+  const recorded = recordedInstead(withLists, input, moved);
   const isListed = (at: NoEchoCoordinate): boolean => at.some((own) => typeof own === 'number');
   const isRead = (at: NoEchoCoordinate): boolean => !recorded.has(String(at[0]));
   return {
-    bag: withPropertiesReplaced(remasked, recorded),
+    bag: withPropertiesReplaced(withLists, recorded),
     leaves: canonicalCoordinates([
       // A list left as recorded has the order of the record.
-      ...[...kept, ...hits].filter((at) => isRead(at) || !isListed(at)),
+      ...[...kept, ...hits, ...inLists].filter((at) => isRead(at) || !isListed(at)),
       ...(observedMaskedLeavesOf({ observedMaskedLeaves: input.moved?.maskedLeaves }) ?? []).filter(
         (at) => !isRead(at) && isFromSnapshot(input, String(at[0]))
       ),
@@ -612,6 +621,25 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   };
 }
 
+/** Finds what may be a secret that left its place, if a caller asks for it. */
+function movedTestOf(
+  { bag, readback = bag, properties, moved, publicTokens }: OffTemplateEchoInput,
+  isSecretReference: SecretReferenceTest
+): MovedSecretTest | undefined {
+  if (moved === undefined) return undefined;
+  return movedSecretTest(
+    {
+      baseline: moved.snapshot ?? properties,
+      properties,
+      neverRead: moved.neverRead,
+      publicTokens,
+      placed: new Set(isRenderedElsewhere(properties) ? RENDERED_DEFINITION_KEYS : []),
+    },
+    readback,
+    isSecretReference
+  );
+}
+
 /**
  * The properties of `bag` in which some text may be a secret that left its place, each with its
  * recorded value. A mask there would hide every later edit.
@@ -619,28 +647,16 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
 function recordedInstead(
   bag: Record<string, unknown>,
   input: OffTemplateEchoInput,
-  isSecretReference: SecretReferenceTest
+  test: MovedSecretTest | undefined
 ): ReadonlyMap<string, unknown> {
-  const { readback = input.bag, properties, moved, publicTokens } = input;
-  if (moved === undefined) return new Map();
-  const { snapshot, neverRead } = moved;
-  const test = movedSecretTest(
-    {
-      baseline: snapshot ?? properties,
-      properties,
-      neverRead,
-      publicTokens,
-      placed: new Set(isRenderedElsewhere(properties) ? RENDERED_DEFINITION_KEYS : []),
-    },
-    readback,
-    isSecretReference
-  );
+  if (test === undefined || input.moved === undefined) return new Map();
+  const { snapshot, neverRead } = input.moved;
   return new Map(
     propertiesWithMovedSecrets(bag, test).map((key) => [
       key,
       isFromSnapshot(input, key)
         ? snapshot![key]
-        : recordedProperty(key, { baseline: properties, neverRead }),
+        : recordedProperty(key, { baseline: input.properties, neverRead }),
     ])
   );
 }
