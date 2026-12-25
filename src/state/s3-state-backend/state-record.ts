@@ -34,6 +34,7 @@ import { keyMayHaveVersions, listVersionedSubdirectories } from '../earlier-stat
 import { StateError, normalizeAwsError } from '../../utils/error-handler.js';
 import { keepKeyEntries, keptKeysOfFiles } from './kept-keys.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
+import { withoutVersionObjects } from '../../provisioning/cloud-control/versioned-read-members.js';
 import { missingStateBucketRemedy } from '../../utils/missing-state-bucket-remedy.js';
 import { bodyMayCarryReferences, markTokenFreeState } from '../token-free-state.js';
 import {
@@ -327,7 +328,9 @@ export async function saveState(
     region,
   };
   const body = noteAndMaskCreateOnlyCredentials(
-    withoutSeenRedactedSiblings(this.redactedSiblingsSeen, stackName, region, unmasked)
+    withoutVersionObjects(
+      withoutSeenRedactedSiblings(this.redactedSiblingsSeen, stackName, region, unmasked)
+    )
   );
   const ownWriteSlot = ownStateWriteSlot(this.config.bucket, newKey);
   let bodySent: string | undefined;

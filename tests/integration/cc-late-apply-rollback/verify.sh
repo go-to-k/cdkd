@@ -233,12 +233,12 @@ FILLED="$(aws cloudcontrol get-resource --type-name AWS::EMRServerless::Applicat
   | jq -c '.RuntimeConfiguration[0].Configurations')"
 assert_eq "arm 2b: Cloud Control fills Configurations in (premise)" "[]" "${FILLED}"
 assert_eq "arm 2b: AWS value after the rollback" "2" "$(app_cores)"
-assert_eq "arm 2b: record unsettledProperties after the rollback" "" "$(app_unsettled)"
+UNSETTLED="$(app_unsettled)"
+assert_eq "arm 2b: record unsettledProperties after the rollback" "" "${UNSETTLED}"
 DRIFT_JSON="$(mktemp)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_JSON}" || true
-assert_eq "arm 2b: drift checked the stack (premise)" "true" "$(jq 'length > 0' "${DRIFT_JSON}")"
-assert_eq "arm 2b: drift on the untouched application" "0" \
-  "$(jq '[.[] | .drifted[]? | select(.logicalId == "App")] | length' "${DRIFT_JSON}")"
+assert_eq "arm 2b: drift compared the application and the configuration, and found none" "App,Config" \
+  "$(jq -r '[.[] | .clean[]? | (.logicalId? // .) | select(. == "App" or . == "Config")] | sort | join(",")' "${DRIFT_JSON}")"
 rm -f "${DRIFT_JSON}"
 echo "    OK: no unsettled name and no drift on the application"
 
@@ -247,7 +247,8 @@ CONFIG_ARN="$(state_json | jq -r '[.resources[] | select(.resourceType == "AWS::
 [ -n "${CONFIG_ARN}" ] || { echo "FAIL: arm 2c: no configuration ARN in state" >&2; exit 1; }
 assert_eq "arm 2c: revisions after the deploy, its change and the rollback" \
   "config base|config changed|config base" "$(config_revisions)"
-assert_eq "arm 2c: record unsettledProperties" "" "$(config_unsettled)"
+UNSETTLED="$(config_unsettled)"
+assert_eq "arm 2c: record unsettledProperties" "" "${UNSETTLED}"
 echo "    OK: the change and its rollback made one revision each"
 
 echo "==> Arm 3 (automatic-rollback): AWS at B out of band, record A + unsettled, failing deploy of C"
@@ -338,7 +339,8 @@ case "$(unsettled_of)" in
 esac
 assert_eq "arm 5: the removed description is gone from the latest configuration revision" \
   "config base|config changed|config base|" "$(config_revisions)"
-assert_eq "arm 5: configuration unsettledProperties after the removal" "" "$(config_unsettled)"
+UNSETTLED="$(config_unsettled)"
+assert_eq "arm 5: configuration unsettledProperties after the removal" "" "${UNSETTLED}"
 echo "    OK: the removal was confirmed and sent again over the late write"
 
 echo "==> Arm 6 (forward-removal-revert): a --no-rollback deploy removes the description; cdkd rollback re-adds it while the removal lands late"
@@ -642,7 +644,7 @@ case "${APP_STATE}" in
   TERMINATED|*ResourceNotFoundException*) ;;
   *) echo "FAIL: application ${APP_ID} still exists after destroy (${APP_STATE})" >&2; exit 1 ;;
 esac
-assert_gone "configuration ${CONFIG_ARN} still exists after destroy" \
+assert_gone_within 120 "configuration ${CONFIG_ARN} still exists after destroy" \
   aws kafka describe-configuration --arn "${CONFIG_ARN}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"

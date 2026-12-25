@@ -19,10 +19,11 @@ const MODULES = readdirSync(DIR, { recursive: true, encoding: 'utf8' })
 /** Vitest cannot interrupt a synchronous spawn, so the spawn needs the case's timeout too. */
 const LOAD_TIMEOUT_MS = 30_000;
 
-/** Each must stay import-free, so copying it beside the split cannot hide a cycle. */
+/** Each may import only another one listed here, so copying it beside the split cannot hide a cycle. */
 const LEAF_DEPENDENCIES = [
   'utils/display-safe.ts',
   'provisioning/readback-key-aliases.ts',
+  'provisioning/cloud-control/versioned-read-members.ts',
   'provisioning/create-only-credential-attributes.ts',
 ];
 

@@ -1,10 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import {
   CURRENT_VERSION_MEMBERS,
   withCurrentVersionMembers,
+  withCurrentVersionSnapshot,
 } from '../../../src/provisioning/cloud-control/versioned-read-members.js';
 
 const TYPE = 'AWS::MSK::Configuration';
@@ -19,6 +23,7 @@ describe('withCurrentVersionMembers', () => {
     ['a changed description', { Revision: 2, Description: 'second' }, 'second'],
     ['a removed description', { Revision: 3 }, undefined],
     ['a null description', { Revision: 3, Description: null }, undefined],
+    ['an empty description', { Revision: 3, Description: '' }, ''],
     ['the first revision', { Revision: 1, Description: 'first' }, 'first'],
   ])('reads %s from the latest revision', (_name, latest, expected) => {
     const out = withCurrentVersionMembers(TYPE, model(latest));
@@ -48,6 +53,85 @@ describe('withCurrentVersionMembers', () => {
     expect(await provider.readCcResourceModel(TYPE, 'arn')).toMatchObject({
       Description: 'second',
     });
+  });
+});
+
+describe('a snapshot captured before the member was read from its version', () => {
+  const record = (properties: object, observedProperties: object, extra: object = {}) =>
+    ({ resourceType: TYPE, physicalId: 'arn', properties, observedProperties, ...extra }) as
+      unknown as ResourceState;
+  const drift = (resource: ResourceState, aws: Record<string, unknown>) =>
+    computeDriftChanges({
+      resource,
+      logicalId: 'Config',
+      provider: new CloudControlProvider(),
+      comparisonBaseline: resource.observedProperties ?? {},
+      aws: withCurrentVersionMembers(TYPE, aws),
+      resolvePrincipalUniqueId: async () => undefined,
+      readOnlyPathsLookup: Promise.resolve([]),
+    } as unknown as Parameters<typeof computeDriftChanges>[0]);
+
+  /** What S3 holds after a save of the record, and the record a later load answers. */
+  async function saveAndLoad(resource: ResourceState): Promise<ResourceState> {
+    let body = '';
+    const send = async (command: { input: { Body?: string } }): Promise<unknown> => {
+      if (command.input.Body !== undefined) body = command.input.Body;
+      return { ETag: '"e"', Body: { transformToString: async () => body } };
+    };
+    const client = { send, config: { region: async () => 'us-east-1' } };
+    const backend = new S3StateBackend(client as never, { bucket: 'b', prefix: 'cdkd' });
+    Object.assign(backend, { ensureClientForBucket: async () => undefined });
+    const state = { version: 3, resources: { Config: resource }, outputs: {} };
+    await backend.saveState('S', 'us-east-1', state as unknown as StackState);
+    return (await backend.getState('S', 'us-east-1'))!.state.resources['Config']!;
+  }
+
+  it.each([
+    ['changed', { Description: 'second' }, { Revision: 2, Description: 'second' }],
+    ['removed', {}, { Revision: 3 }],
+    ['never changed', { Description: 'first' }, { Revision: 1, Description: 'first' }],
+  ])('%s: no drift while AWS is untouched, and drift once it moves', async (_n, props, latest) => {
+    const old = record({ Name: 'c', ...props }, model(latest), {
+      provisionedBy: 'cc-api',
+      ccUnsetKeysAtCapture: ['ServerProperties'],
+    });
+    const healed = withCurrentVersionSnapshot(old);
+    expect(healed.observedProperties).toEqual({ Name: 'c', ...props });
+    expect(await drift(healed, model(latest))).toEqual([]);
+    const moved = await drift(healed, model({ Revision: 9, Description: 'by hand' }));
+    expect(moved.map((c) => [c.path, c.stateValue ?? null, c.awsValue])).toEqual([
+      ['Description', (props as { Description?: string }).Description ?? null, 'by hand'],
+    ]);
+  });
+
+  it('an accepted value survives a save and a load', async () => {
+    const accepted = record({ Name: 'c' }, { ...model({ Revision: 2 }), Description: 'accepted' }, {
+      observedMaskedLeaves: [['Name'], ['LatestRevision', 'Description']],
+    });
+    const loaded = await saveAndLoad(accepted);
+    expect(loaded.observedProperties).toEqual({ Name: 'c', Description: 'accepted' });
+    expect(loaded.observedMaskedLeaves).toEqual([['Name']]);
+  });
+
+  it('moves the masked positions with the value, and never plaintext over a mask', () => {
+    const masked = { Revision: 2, Description: '***' };
+    const both = record({}, { ...model(masked), Description: '***' }, {
+      observedMaskedLeaves: [['Description'], ['LatestRevision', 'Description'], ['Name']],
+    });
+    const out = withCurrentVersionSnapshot(both);
+    expect(out.observedProperties).toEqual({ Name: 'c', Description: '***' });
+    expect(out.observedMaskedLeaves).toEqual([['Name'], ['Description']]);
+    const plain = record({}, { ...model({ Description: 'text' }), Description: '***' }, {
+      observedMaskedLeaves: [['Description']],
+    });
+    expect(withCurrentVersionSnapshot(plain)).toBe(plain);
+  });
+
+  it('leaves every other record as it is', () => {
+    const other = { ...record({}, model({ Description: 'x' })), resourceType: 'AWS::Test::Type' };
+    for (const odd of [other, record({}, model()), { resourceType: TYPE }, null, 'x']) {
+      expect(withCurrentVersionSnapshot(odd)).toBe(odd);
+    }
   });
 });
 

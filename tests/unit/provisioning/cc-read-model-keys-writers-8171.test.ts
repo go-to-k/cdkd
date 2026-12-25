@@ -51,6 +51,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
   'src/deployment/stack-records-scope.ts':
     'drops sibling-owned members from the drift baseline; the own-write key list is separate',
   'src/provisioning/readback-key-aliases.ts': 'respells a key of an earlier record, never saved',
+  'src/provisioning/cloud-control/versioned-read-members.ts':
+    'on load, takes a member from the version object an earlier read stored: no own write (go-to-k/cdkd#9269)',
   'src/deployment/deploy-engine/observed-capture-expected.ts':
     "the deploy-start refresh's install (go-to-k/cdkd#8661): no own write, so no key list",
   'src/deployment/deploy-engine/observed-capture-unapplied.ts':

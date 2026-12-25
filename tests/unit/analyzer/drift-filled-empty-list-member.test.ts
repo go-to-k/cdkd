@@ -59,6 +59,39 @@ describe.each(Object.entries(CONTAINERS))('an undeclared member of an element: %
   });
 });
 
+describe('an unordered list, sorted before it is compared', () => {
+  const unordered = (declared: Json, live: Json, snapshot = false): number =>
+    calculateResourceDrift(
+      { Prop: declared },
+      { Prop: live },
+      { unorderedPaths: ['Prop'], unionWalkObjects: snapshot }
+    ).length;
+  const declared: Json = [{ N: 'b' }, { N: 'a', X: ['x'] }];
+
+  it('pairs an element AWS filled with the declared one', () => {
+    expect(unordered(declared, [{ N: 'a', X: ['x'] }, { A: [], N: 'b' }])).toBe(0);
+    expect(unordered(declared, [{ N: 'a', X: ['y'] }, { A: [], N: 'b' }])).toBe(1);
+  });
+
+  it('keeps a snapshot exact, in any order', () => {
+    const filled: Json = [{ N: 'b' }, { A: [], N: 'b' }];
+    expect(unordered(filled, [...(filled as Json[])].reverse(), true)).toBe(0);
+    expect(unordered(filled, [{ N: 'b' }, { N: 'b' }], true)).toBe(1);
+  });
+});
+
+it('a number AWS spells as text still matches beside a filled list', () => {
+  const compare = (live: Json): number =>
+    calculateResourceDrift(
+      { Prop: [{ Count: 2 }] },
+      { Prop: live },
+      { sentScalarTypes: { Prop: { '[]': { Count: 'i' } } } }
+    ).length;
+  expect(compare([{ Count: '2' }])).toBe(0);
+  expect(compare([{ Count: '2', Extra: [] }])).toBe(0);
+  expect(compare([{ Count: '3', Extra: [] }])).toBe(1);
+});
+
 it('an empty list element is not dropped', () => {
   expect(drifts([['x']], [['x'], []])).toBe(1);
 });

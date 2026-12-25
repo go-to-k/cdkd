@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import ts from 'typescript-v6';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import { isolatedChildEnv, writeSourceLoaderHooks } from '../source-loader-hooks.js';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..');
@@ -17,6 +18,22 @@ const SRC = join(REPO_ROOT, 'src');
 
 /** Refs its timer again once a command awaits it; `promoted-backoff-exit.test.ts` runs that. */
 const REFS_ON_AWAIT = ['provisioning/describe-type.ts'];
+
+/**
+ * Reviewed: the scan below sees only an unref inside the executor, so a file that unrefs anywhere
+ * else is added here once nothing awaits that timer alone (a heartbeat, a renderer, or an abort
+ * timer or poll beside a pending call).
+ */
+const NOT_AWAITED = [
+  'deployment/deploy-engine/deploy-flow/used-assets-check.ts',
+  'deployment/noecho-mac-key-notice.ts',
+  'deployment/noecho-value-macs.ts',
+  'provisioning/cloud-control/create-slot.ts',
+  'state/deployment-events-store.ts',
+  'state/gc-marker.ts',
+  'state/lock-manager.ts',
+  'utils/live-renderer.ts',
+];
 
 /** Lines calling `.unref` inside a `new Promise(...)` executor: whoever awaits it waits on that. */
 function unrefsInsidePromise(fileName: string, text: string): number[] {
@@ -66,7 +83,11 @@ describe('no awaited wait sits on an unref timer (#9247)', () => {
     expect(hits.filter((h) => !REFS_ON_AWAIT.includes(h.split(':')[0]!))).toEqual([]);
     // The exempt file must still be one the scan would report.
     expect(hits.map((h) => h.split(':')[0])).toEqual(REFS_ON_AWAIT);
-  }, 30_000);
+    const unrefs = files
+      .filter((file) => /\.unref\b/.test(readFileSync(file, 'utf8')))
+      .map((file) => relative(SRC, file));
+    expect(unrefs.sort()).toEqual([...REFS_ON_AWAIT, ...NOT_AWAITED].sort());
+  }, CONTENDED_CASE_TIMEOUT_MS);
 });
 
 const scratchDirs: string[] = [];
@@ -111,9 +132,9 @@ runCli(async () => {${WAITS[name]}
     const proc = spawnSync(
       process.execPath,
       ['--experimental-strip-types', '--no-warnings', '--import', pathToFileURL(hooks).href, script],
-      { encoding: 'utf8', cwd: REPO_ROOT, timeout: 30_000, env: isolatedChildEnv() }
+      { encoding: 'utf8', cwd: REPO_ROOT, timeout: CONTENDED_CASE_TIMEOUT_MS, env: isolatedChildEnv() }
     );
     expect(proc.stdout, proc.stderr).toContain('finished');
     expect(proc.status, proc.stderr).toBe(0);
-  }, 35_000);
+  }, CONTENDED_CASE_TIMEOUT_MS + 5_000);
 });

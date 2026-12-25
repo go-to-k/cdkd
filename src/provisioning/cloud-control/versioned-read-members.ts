@@ -1,24 +1,108 @@
-type Model = Record<string, unknown>;
+type Bag = Record<string, unknown>;
 
 /**
  * Updatable top-level members a read returns as the first version holds them, mapped to the
- * read-only object holding the current version's.
+ * read-only object holding the current version's. Must stay a LEAF.
  */
 export const CURRENT_VERSION_MEMBERS: ReadonlyMap<
   string,
   { readonly current: string; readonly members: readonly string[] }
 > = new Map([['AWS::MSK::Configuration', { current: 'LatestRevision', members: ['Description'] }]]);
 
+function isBag(value: unknown): value is Bag {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function rowOf(resourceType: unknown) {
+  return typeof resourceType === 'string' ? CURRENT_VERSION_MEMBERS.get(resourceType) : undefined;
+}
+
 /** `model` with those members as the current version holds them: absent where it holds none. */
-export function withCurrentVersionMembers(resourceType: string, model: Model): Model {
-  const row = CURRENT_VERSION_MEMBERS.get(resourceType);
+export function withCurrentVersionMembers(resourceType: string, model: Bag): Bag {
+  const row = rowOf(resourceType);
   const current = row === undefined ? undefined : model[row.current];
-  if (row === undefined || typeof current !== 'object' || current === null) return model;
+  if (row === undefined || !isBag(current)) return model;
   const out = { ...model };
   for (const member of row.members) {
-    const value = (current as Model)[member];
+    const value = current[member];
     if (value === undefined || value === null) delete out[member];
     else out[member] = value;
   }
   return out;
+}
+
+/**
+ * A stored snapshot that still holds the version object was captured before the members were read
+ * from it. Dropping the object marks the snapshot as healed: `--accept` moves a member alone.
+ */
+export function withCurrentVersionSnapshot<T>(record: T): T {
+  if (!isBag(record)) return record;
+  const row = rowOf(record['resourceType']);
+  const snapshot = record['observedProperties'];
+  if (row === undefined || !isBag(snapshot) || !isBag(snapshot[row.current])) return record;
+  const { [row.current]: _version, ...healed } = withCurrentVersionMembers(
+    record['resourceType'] as string,
+    snapshot
+  );
+  const unset = record['ccUnsetKeysAtCapture'];
+  const declared = record['properties'];
+  const nowUnset = row.members.filter(
+    (member) =>
+      !Object.hasOwn(healed, member) && !(isBag(declared) && Object.hasOwn(declared, member))
+  );
+  const next = {
+    ...record,
+    observedProperties: healed,
+    ...(Array.isArray(unset) && {
+      ccUnsetKeysAtCapture: [...new Set([...(unset as string[]), ...nowUnset])].sort(),
+    }),
+  };
+  const leaves = record['observedMaskedLeaves'];
+  if (!Array.isArray(leaves)) return next;
+  const maskedAt = (path: readonly unknown[]): boolean =>
+    leaves.some((leaf) => Array.isArray(leaf) && path.every((segment, i) => leaf[i] === segment));
+  const nested = row.members.filter((member) => maskedAt([row.current, member]));
+  // The version object's copy is in plaintext: do not move it to where the record masks it.
+  if (row.members.some((member) => maskedAt([member]) && !nested.includes(member))) return record;
+  return {
+    ...next,
+    observedMaskedLeaves: [
+      ...leaves.filter(
+        (leaf) =>
+          !Array.isArray(leaf) ||
+          (leaf[0] !== row.current && !row.members.includes(leaf[0] as string))
+      ),
+      ...nested.map((member) => [member]),
+    ],
+  };
+}
+
+function withoutVersionObject<T>(record: T): T {
+  if (!isBag(record)) return record;
+  const row = rowOf(record['resourceType']);
+  const snapshot = record['observedProperties'];
+  if (row === undefined || !isBag(snapshot) || !Object.hasOwn(snapshot, row.current)) return record;
+  const { [row.current]: _version, ...kept } = snapshot;
+  const leaves = record['observedMaskedLeaves'];
+  return {
+    ...record,
+    observedProperties: kept,
+    ...(Array.isArray(leaves) && {
+      observedMaskedLeaves: leaves.filter(
+        (leaf) => !Array.isArray(leaf) || leaf[0] !== row.current
+      ),
+    }),
+  };
+}
+
+/** For a save: a kept version object would make the next load take its members again. */
+export function withoutVersionObjects<T extends { resources?: unknown }>(state: T): T {
+  const resources = state.resources;
+  if (!isBag(resources)) return state;
+  let next: Bag | undefined;
+  for (const [logicalId, record] of Object.entries(resources)) {
+    const kept = withoutVersionObject(record);
+    if (kept !== record) (next ??= { ...resources })[logicalId] = kept;
+  }
+  return next === undefined ? state : { ...state, resources: next };
 }

@@ -1284,7 +1284,7 @@ cc-api AWS::MSK::BatchScramSecret ClusterArn SecretArnList
 cc-api AWS::MSK::Channel ChannelName EncryptionConfiguration IcebergDestinationConfiguration LoggingInfo S3DestinationConfiguration TopicConfigurationList
 cc-api AWS::MSK::Cluster BrokerNodeGroupInfo ClientAuthentication ClusterName ConfigurationInfo KafkaVersion NumberOfBrokerNodes Rebalancing StorageMode
 cc-api AWS::MSK::ClusterPolicy ClusterArn Policy
-cc-api AWS::MSK::Configuration Description KafkaVersionsList LatestRevision Name
+cc-api AWS::MSK::Configuration KafkaVersionsList LatestRevision Name
 cc-api AWS::MSK::Replicator Description KafkaClusters LogDelivery ReplicationInfoList ReplicatorName ServiceExecutionRoleArn
 cc-api AWS::MSK::ServerlessCluster ClientAuthentication ClusterName Tags VpcConfigs
 cc-api AWS::MSK::Topic ClusterArn PartitionCount ReplicationFactor TopicName

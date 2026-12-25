@@ -1293,10 +1293,11 @@ describe('review rounds H and S', () => {
       delete interruptWatchTestSeam.commandOwnsInterrupts;
     });
     it('the waiting create fails with the interrupt, without waiting out the step', async () => {
-      // A sleep that never ends: only the interrupt can end the wait.
+      // A sleep that ends only on its signal: only the interrupt can end the wait.
       let clock = 0;
+      const signals: (AbortSignal | undefined)[] = [];
       // The clock moves only so that a wait that ignores the interrupt still ends.
-      const t = { now: () => (clock += 1_000), sleep: () => new Promise<void>(() => undefined), cooldownMs: 65_000, cooldownStepMs: 10_000 };
+      const t = { now: () => (clock += 1_000), sleep: (_ms: number, signal?: AbortSignal) => { signals.push(signal); return new Promise<void>(() => undefined); }, cooldownMs: 65_000, cooldownStepMs: 10_000 };
       const guard = GeneratedNameGuard.start(
         inputOf([create('A', QUEUE)], { [QUEUE]: providerOf({ 'gen-A': URL }) }, { timing: t })
       )!;
@@ -1304,12 +1305,15 @@ describe('review rounds H and S', () => {
       for (let i = 0; i < 50 && process.listeners('SIGINT').length === baseline.length; i++) {
         await new Promise((r) => setImmediate(r));
       }
+      for (let i = 0; i < 50 && signals.length === 0; i++) await new Promise((r) => setImmediate(r));
       for (const listener of process.listeners('SIGINT').filter((l) => !baseline.includes(l))) {
         (listener as unknown as () => void)();
       }
       const v = await verdict;
       expect(v.kind).toBe('failed');
       expect(isInterruptedWaitError((v as { error: unknown }).error)).toBe(true);
+      // The sleep's timer holds the process, so the interrupt has to end it too.
+      expect(signals.map((signal) => signal?.aborted)).toEqual([true]);
     });
   });
 });
