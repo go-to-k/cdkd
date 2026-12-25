@@ -3864,6 +3864,28 @@ describe('cdkd import', () => {
     expect(infoSpy).toHaveBeenCalledWith('Import cancelled.');
   });
 
+  it('the confirmation prompt renders the stack name without control characters', async () => {
+    const tmpl = template({
+      MyBucket: {
+        Type: 'AWS::S3::Bucket',
+        Properties: {},
+        Metadata: { 'aws:cdk:path': 'S/MyBucket' },
+      },
+    });
+    mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S\u0007', tmpl)] });
+    mockHasProvider.mockReturnValue(true);
+    mockGetProvider.mockReturnValue({
+      import: vi.fn(async () => ({ physicalId: 'b', attributes: {} })),
+    });
+    readlineQuestion.mockResolvedValue('n');
+
+    await runImport(['import', '--app', 'x']);
+
+    expect(readlineQuestion).toHaveBeenCalledWith(
+      'Write state for S (us-east-1) with 1 resource(s)? [y/N] '
+    );
+  });
+
   it('REFUSES a non-interactive run, naming -y / --yes', async () => {
     setStdinIsTty(undefined);
     const tmpl = template({

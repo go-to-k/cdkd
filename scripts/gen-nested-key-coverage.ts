@@ -1177,19 +1177,24 @@ export function collectWriteEvidence(
     ts.isCatchClause(n) ||
     ts.isFunctionLike(n);
 
+  const declarationsByScope = new Map<ts.Node, ReadonlyMap<string, ts.VariableDeclaration>>();
+
   const declaredDirectlyIn = (scope: ts.Node, name: string): ts.VariableDeclaration | undefined => {
-    let found: ts.VariableDeclaration | undefined;
-    const visit = (n: ts.Node): void => {
-      if (found !== undefined) return;
-      if (isBindingScope(n)) return;
-      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name) {
-        found = n;
-        return;
-      }
-      ts.forEachChild(n, visit);
-    };
-    ts.forEachChild(scope, visit);
-    return found;
+    let declared = declarationsByScope.get(scope);
+    if (declared === undefined) {
+      const found = new Map<string, ts.VariableDeclaration>();
+      const visit = (n: ts.Node): void => {
+        if (isBindingScope(n)) return;
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && !found.has(n.name.text)) {
+          found.set(n.name.text, n);
+        }
+        ts.forEachChild(n, visit);
+      };
+      ts.forEachChild(scope, visit);
+      declared = found;
+      declarationsByScope.set(scope, declared);
+    }
+    return declared.get(name);
   };
 
   function declarationOf(id: ts.Identifier): ts.Node | undefined {

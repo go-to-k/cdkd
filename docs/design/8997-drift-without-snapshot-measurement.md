@@ -11,9 +11,17 @@ unlisted: true
 
 **What a result covers.** The properties the fixtures declare, with the values they declare. A property no fixture sets is not measured, even on a type listed here.
 
-**Members a list element leaves out** ([#9183](https://github.com/go-to-k/cdkd/issues/9183), us-east-1, 2026-12-25). A second run declared only the required members of 30 types' list elements. 13 types read back a member the template omits; each has a row now. `tests/fixtures/drift-omitted-list-members-9183.json` lists, per type with an SDK provider, the members measured to stay absent and those not measured yet ([#9186](https://github.com/go-to-k/cdkd/issues/9186)).
+**Members a list element leaves out** ([#9183](https://github.com/go-to-k/cdkd/issues/9183), us-east-1, 2026-12-25). A second run declared only the required members of 30 types' list elements. 13 types read back a member the template omits; each has a row now. `tests/fixtures/drift-omitted-list-members-9183.json` lists, per type with an SDK provider, the outcome for every other member.
 
-**Where the knowledge lives.** `src/analyzer/drift-aws-spellings.ts`, `src/analyzer/drift-array-element-members.ts`, `src/provisioning/positional-list-classification.ts` and `src/provisioning/never-read-properties.ts`. `src/analyzer/drift-verbatim-paths.ts` holds the policy texts. Add a row from a measurement, never from a guess. Each holds the exact value AWS fills in, except what AWS picks per resource: the size and IOPS of a Lightsail disk, the start time of a DLM schedule and the zone of a load balancer target. The measured values are in `tests/fixtures/drift-measured-pairs-8997.json`.
+A third run ([#9186](https://github.com/go-to-k/cdkd/issues/9186), 2026-12-25, us-east-1, us-east-2 and us-west-2) deployed the 62 types with an SDK provider the first two left. Each member ended as one of:
+
+- a row in `src`: AWS fills it in, and drift reported it;
+- `clean`: an untouched stack reads as no drift, because AWS leaves the member out, or because cdkd's read completes or skips it;
+- `refused`: AWS, or cdkd before it, does not take the element without the member;
+- `reported`: AWS drops the element, such as an ECS environment entry without a `Value`, or picks a value that depends on the element's own key, such as an ELBv2 attribute without one. Drift reports it;
+- `unmeasured`: AWS needs a third-party credential to take the element.
+
+**Where the knowledge lives.** `src/analyzer/drift-aws-spellings.ts`, `src/analyzer/drift-array-element-members.ts`, `src/provisioning/positional-list-classification.ts` and `src/provisioning/never-read-properties.ts`. `src/analyzer/drift-verbatim-paths.ts` holds the policy texts. Add a row from a measurement, never from a guess. Each holds the exact value AWS fills in, except what AWS picks per resource: the members of `FILLED_ON_READ` with `ANY_VALUE`, such as the start time of a DLM schedule or the volumes of an EMR instance fleet. Those compare only against a snapshot. The measured values are in `tests/fixtures/drift-measured-pairs-8997.json`.
 
 ## Measured: false drift found, now fixed (59 types)
 

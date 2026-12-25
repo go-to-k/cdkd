@@ -5,6 +5,7 @@ import {
   waitUntilStackUpdateComplete,
 } from '@aws-sdk/client-cloudformation';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { confirmOrRefuse } from '../confirm-prompt.js';
@@ -121,7 +122,7 @@ export async function prepareCloudFormationStackRetirement(
     try {
       proceed = await confirmPrompt(
         `Set DeletionPolicy=Retain and UpdateReplacePolicy=Retain on every resource in ` +
-          `CloudFormation stack '${cfnStackName}', and delete the stack once cdkd state ` +
+          safeMsg`CloudFormation stack '${cfnStackName}', and delete the stack once cdkd state ` +
           `is written? AWS resources will NOT be deleted.`
       );
     } finally {

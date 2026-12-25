@@ -16,6 +16,7 @@ import { resolveApp } from '../config-loader.js';
 import { matchStacks, renderNoStackMatch, stacksForDependency } from '../stack-matcher.js';
 import { toYaml } from '../../utils/yaml.js';
 import { displaySafe, stringifyJsonPayload } from '../../utils/display-safe.js';
+import { writeStdout } from '../../utils/terminal-write.js';
 
 interface LongStackRecord {
   id: string;
@@ -162,7 +163,7 @@ async function listCommand(
   }
 
   for (const stack of sorted) {
-    process.stdout.write(`${formatDisplayId(stack)}\n`);
+    writeStdout(`${formatDisplayId(stack)}\n`);
   }
 }
 
