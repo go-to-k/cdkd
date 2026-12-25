@@ -112,8 +112,6 @@ export function promoteInPlaceAttributeDependents(
       ? 'moved'
       : 'unknown';
   };
-  const moves = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
-    listedMove(upstreamId, attrs) || hiddenMove(upstreamId, attrs) !== undefined;
 
   for (const [dependentId, perProp] of rawGetAttRefs) {
     const resource = desiredTemplate.Resources[dependentId];
@@ -170,7 +168,9 @@ export function promoteInPlaceAttributeDependents(
               getAttRefsForPromotion,
               echoesSecret,
               (id, attr) =>
-                id !== dependentId && !onlyRechecks(changes.get(id)) && moves(id, new Set([attr]))
+                id !== dependentId &&
+                !onlyRechecks(changes.get(id)) &&
+                listedMove(id, new Set([attr]))
             ),
             recorded: change.currentProperties?.[propKey],
           },

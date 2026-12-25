@@ -183,6 +183,31 @@ describe('a stamp that does not cover the producer, whose producer this deploy c
   });
 });
 
+it.each(PROPERTIES)('%s: moved text beside a part AWS returns is no proof', async (property) => {
+  const child = stack(
+    { W: READERS[property]({ Ref: 'In' }) },
+    { Parameters: { In: { Type: 'String' } } }
+  );
+  const parent = (id: string): CloudFormationTemplate =>
+    stack({
+      A: READERS.Value('a'),
+      B: READERS.Value('b'),
+      Child: {
+        Type: 'AWS::CloudFormation::Stack',
+        Properties: {
+          TemplateURL: 'u',
+          Parameters: { In: join({ 'Fn::GetAtt': [id, 'Arn'] }, cut(DB)) },
+        },
+      },
+    });
+  const h = started();
+  h.echo = (properties) => ({ ...properties, Arn: 'arn:one' });
+  KMS.down = true;
+  await h.deploy(parent('A'), {}, child);
+  await h.deploy(parent('B'), {}, child);
+  expect(h.sent).toEqual(property === 'Value' ? ['update W'] : []);
+});
+
 describe('a record without the text of the whole value', () => {
   it.each([true, false])('an unchanged deploy adds it once, and a change adds none: %s', async (same) => {
     const template = (secret: string, z: string): CloudFormationTemplate =>
@@ -214,6 +239,22 @@ it('a public part of the producer beside a parameter that holds a secret reaches
     expect(h.sent).toEqual(['update W', 'update J']);
     expect(h.live.get('J')!['Value']).toBe(`${VALUES['db']}/y/${VALUES['api']}`);
   }
+});
+
+it('longer text a condition selects is read again from an unchanged producer', async () => {
+  const template = (part: string): CloudFormationTemplate =>
+    stack(
+      {
+        W: READERS.Value({ 'Fn::If': ['On', join('pre', DB), 'off'] }),
+        J: READERS.Value(join(attribute('W'), part)),
+      },
+      { Conditions: { On: { 'Fn::Equals': ['a', 'a'] } } }
+    );
+  const h = started();
+  await h.deploy(template('x'));
+  await h.deploy(template('y'));
+  expect(h.sent).toEqual(['update J']);
+  expect(h.live.get('J')!['Value']).toBe(`pre/${VALUES['db']}/y`);
 });
 
 it('a whole secret too short to search for is masked in the attributes of its reader', async () => {
