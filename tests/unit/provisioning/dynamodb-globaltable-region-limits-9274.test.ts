@@ -560,11 +560,11 @@ describe('a drift --revert of a table-wide change', () => {
   });
 });
 
-describe("a replica's index limit that the template", () => {
+describe("a replica's limit that the template", () => {
   const from: Declared = { ...BASE, there: { table: 20, index: 15 } };
   const settings = { MaxReadRequestUnits: 10 };
   it.each<[string, unknown, number | undefined]>([
-    ['empties', [{ IndexName: 'byG', ReadOnDemandThroughputSettings: {} }], undefined],
+    ['empties, for an index', [{ IndexName: 'byG', ReadOnDemandThroughputSettings: {} }], undefined],
     ['hides with the list', '***', 15],
     ['hides with the name', [{ IndexName: '***', ReadOnDemandThroughputSettings: settings }], 15],
   ])('%s', async (_what, list, want) => {
@@ -574,6 +574,14 @@ describe("a replica's index limit that the template", () => {
     // A hidden index name fails elsewhere in the update; the limit must survive that too.
     await update(to, template(from)).catch(() => undefined);
     expect(world.regions.get(THERE)!.indexes['byG']).toBe(want);
+  });
+
+  it('empties, for the table', async () => {
+    const to = template(from);
+    (to['Replicas'] as Bag[])[1]!['ReadOnDemandThroughputSettings'] = {};
+    world = new FakeTable(expected(from), from);
+    await update(to, template(from));
+    expect(world.regions.get(THERE)!.table).toBeUndefined();
   });
 });
 

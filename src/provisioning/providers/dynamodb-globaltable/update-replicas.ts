@@ -23,6 +23,7 @@ import {
   deepEqual,
 } from './gsi-diff.js';
 import {
+  declaresReadLimit,
   droppedIndexLimits,
   readLimitsOf,
   sendOwnRegionLimits,
@@ -316,7 +317,7 @@ export async function updatePhaseReplicas(
       if (
         oldReplicaOverrides.OnDemandThroughputOverride?.MaxReadRequestUnits !== undefined &&
         updateAction.OnDemandThroughputOverride === undefined &&
-        !declaresReplicaMember(replica, 'ReadOnDemandThroughputSettings')
+        !declaresReadLimit(replica)
       ) {
         updateAction.OnDemandThroughputOverride = {
           MaxReadRequestUnits: REPLICA_ON_DEMAND_OVERRIDE_RESET,
@@ -561,11 +562,3 @@ export async function sendNewIndexReads(
 }
 
 export const REPLICA_ON_DEMAND_OVERRIDE_RESET = -1;
-
-function declaresReplicaMember(replica: unknown, member: string): boolean {
-  return (
-    replica !== null &&
-    typeof replica === 'object' &&
-    (replica as Record<string, unknown>)[member] !== undefined
-  );
-}

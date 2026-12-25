@@ -113,7 +113,7 @@ export async function sendOwnRegionLimits(
 }
 
 /** By raw presence: a value cdkd cannot read is still declared. An empty block asks for none. */
-function declaresReadLimit(holder: unknown): boolean {
+export function declaresReadLimit(holder: unknown): boolean {
   const entry = asRecord(holder);
   return ['ReadOnDemandThroughputSettings', 'OnDemandThroughputOverride'].some((key) => {
     const block = entry?.[key];
