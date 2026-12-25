@@ -113,18 +113,76 @@ describe('a snapshot captured before the member was read from its version', () =
     expect(loaded.observedMaskedLeaves).toEqual([['Name']]);
   });
 
-  it('moves the masked positions with the value, and never plaintext over a mask', () => {
-    const masked = { Revision: 2, Description: '***' };
-    const both = record({}, { ...model(masked), Description: '***' }, {
-      observedMaskedLeaves: [['Description'], ['LatestRevision', 'Description'], ['Name']],
-    });
-    const out = withCurrentVersionSnapshot(both);
+  it('is healed when state and the rollback journal are loaded', async () => {
+    const old = record({ Name: 'c', Description: 'second' }, model({ Revision: 2, Description: 'second' }));
+    const bodies: Record<string, unknown> = {
+      'state.json': { version: 3, stackName: 'S', region: 'us-east-1', resources: { C: old }, outputs: {} },
+      'rollback-journal.json': {
+        journalVersion: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [
+          {
+            runId: 'r',
+            timestamp: 0,
+            operations: [
+              { logicalId: 'C', changeType: 'UPDATE', resourceType: TYPE, physicalId: 'arn', previousState: old },
+            ],
+          },
+        ],
+      },
+    };
+    const send = async (command: { input: { Key?: string } }): Promise<unknown> => {
+      const name = command.input.Key?.split('/').at(-1) ?? '';
+      return { ETag: '"e"', Body: { transformToString: async () => JSON.stringify(bodies[name]) } };
+    };
+    const client = { send, config: { region: async () => 'us-east-1' } };
+    const backend = new S3StateBackend(client as never, { bucket: 'b', prefix: 'cdkd' });
+    Object.assign(backend, { ensureClientForBucket: async () => undefined });
+    const healed = { Name: 'c', Description: 'second' };
+    const state = (await backend.getState('S', 'us-east-1'))!.state;
+    expect(state.resources['C']!.observedProperties).toEqual(healed);
+    const journal = (await backend.loadRollbackJournal('S', 'us-east-1'))!;
+    expect(journal.segments[0]!.operations[0]!.previousState!.observedProperties).toEqual(healed);
+  });
+
+  it('lists as unset only a member the record does not declare', () => {
+    const unset = (properties: object): string[] | undefined =>
+      withCurrentVersionSnapshot(
+        record(properties, model({ Revision: 3 }), { ccUnsetKeysAtCapture: ['ServerProperties'] })
+      ).ccUnsetKeysAtCapture;
+    expect(unset({ Name: 'c' })).toEqual(['Description', 'ServerProperties']);
+    expect(unset({ Name: 'c', Description: 'd' })).toEqual(['ServerProperties']);
+  });
+
+  it('moves the masked position of a value only the version object masks', () => {
+    const out = withCurrentVersionSnapshot(
+      record({}, model({ Revision: 2, Description: '***' }), {
+        observedMaskedLeaves: [['LatestRevision', 'Description'], ['Name']],
+      })
+    );
     expect(out.observedProperties).toEqual({ Name: 'c', Description: '***' });
     expect(out.observedMaskedLeaves).toEqual([['Name'], ['Description']]);
-    const plain = record({}, { ...model({ Description: 'text' }), Description: '***' }, {
-      observedMaskedLeaves: [['Description']],
-    });
-    expect(withCurrentVersionSnapshot(plain)).toBe(plain);
+  });
+
+  const REFERENCE = '{{resolve:secretsmanager:s:SecretString:d}}';
+  it.each([
+    ['a reference', REFERENCE, REFERENCE, '***', [['LatestRevision', 'Description']], []],
+    ['a reference, echo unmasked', REFERENCE, REFERENCE, 'plaintext', [], []],
+    ['a reference replacing a literal', REFERENCE, 'first', 'plaintext', [], []],
+    ['a NoEcho value, echo unmasked', '***', '***', 'plaintext', undefined, undefined],
+    ['a masked echo alone', 'other', '***', 'plaintext', [['Description']], [['Description']]],
+  ])('keeps %s, never the version text', async (_n, declared, top, version, before, after) => {
+    const snapshot = { ...model({ Revision: 2, Description: version }), Description: top };
+    const healed = withCurrentVersionSnapshot(
+      record({ Name: 'c', Description: declared }, snapshot, {
+        ...(before !== undefined && { observedMaskedLeaves: before }),
+      })
+    );
+    const spelled = declared === 'other' ? top : declared;
+    expect(healed.observedProperties).toEqual({ Name: 'c', Description: spelled });
+    expect(healed.observedMaskedLeaves).toEqual(after);
+    expect(JSON.stringify(healed)).not.toContain('plaintext');
   });
 
   it('leaves every other record as it is', () => {

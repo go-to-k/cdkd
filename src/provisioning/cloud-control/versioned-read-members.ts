@@ -31,6 +31,11 @@ export function withCurrentVersionMembers(resourceType: string, model: Bag): Bag
   return out;
 }
 
+/** Text the state keeps in place of a value: never swap in what another member holds. */
+function standsForValue(value: unknown): boolean {
+  return typeof value === 'string' && (value.includes('{{resolve:') || value.includes('***'));
+}
+
 /**
  * A stored snapshot that still holds the version object was captured before the members were read
  * from it. Dropping the object marks the snapshot as healed: `--accept` moves a member alone.
@@ -46,6 +51,14 @@ export function withCurrentVersionSnapshot<T>(record: T): T {
   );
   const unset = record['ccUnsetKeysAtCapture'];
   const declared = record['properties'];
+  const kept = new Set<string>();
+  // A capture stores a declared reference or mask as the record declares it.
+  for (const member of row.members) {
+    if (isBag(declared) && standsForValue(declared[member])) healed[member] = declared[member];
+    else if (standsForValue(snapshot[member])) healed[member] = snapshot[member];
+    else continue;
+    kept.add(member);
+  }
   const nowUnset = row.members.filter(
     (member) =>
       !Object.hasOwn(healed, member) && !(isBag(declared) && Object.hasOwn(declared, member))
@@ -59,20 +72,21 @@ export function withCurrentVersionSnapshot<T>(record: T): T {
   };
   const leaves = record['observedMaskedLeaves'];
   if (!Array.isArray(leaves)) return next;
-  const maskedAt = (path: readonly unknown[]): boolean =>
-    leaves.some((leaf) => Array.isArray(leaf) && path.every((segment, i) => leaf[i] === segment));
-  const nested = row.members.filter((member) => maskedAt([row.current, member]));
-  // The version object's copy is in plaintext: do not move it to where the record masks it.
-  if (row.members.some((member) => maskedAt([member]) && !nested.includes(member))) return record;
+  const moved = row.members.filter(
+    (member) =>
+      !kept.has(member) &&
+      leaves.some((leaf) => Array.isArray(leaf) && leaf[0] === row.current && leaf[1] === member)
+  );
   return {
     ...next,
     observedMaskedLeaves: [
       ...leaves.filter(
         (leaf) =>
           !Array.isArray(leaf) ||
-          (leaf[0] !== row.current && !row.members.includes(leaf[0] as string))
+          (leaf[0] !== row.current &&
+            (kept.has(leaf[0] as string) || !row.members.includes(leaf[0] as string)))
       ),
-      ...nested.map((member) => [member]),
+      ...moved.map((member) => [member]),
     ],
   };
 }

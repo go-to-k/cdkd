@@ -20,20 +20,20 @@ const SRC = join(REPO_ROOT, 'src');
 const REFS_ON_AWAIT = ['provisioning/describe-type.ts'];
 
 /**
- * Reviewed: the scan below sees only an unref inside the executor, so a file that unrefs anywhere
- * else is added here once nothing awaits that timer alone (a heartbeat, a renderer, or an abort
+ * Reviewed: the scan below sees only an unref inside the executor, so each file's unrefs anywhere
+ * else are counted here once nothing awaits that timer alone (a heartbeat, a renderer, or an abort
  * timer or poll beside a pending call).
  */
-const NOT_AWAITED = [
-  'deployment/deploy-engine/deploy-flow/used-assets-check.ts',
-  'deployment/noecho-mac-key-notice.ts',
-  'deployment/noecho-value-macs.ts',
-  'provisioning/cloud-control/create-slot.ts',
-  'state/deployment-events-store.ts',
-  'state/gc-marker.ts',
-  'state/lock-manager.ts',
-  'utils/live-renderer.ts',
-];
+const NOT_AWAITED = {
+  'deployment/deploy-engine/deploy-flow/used-assets-check.ts': 1,
+  'deployment/noecho-mac-key-notice.ts': 2,
+  'deployment/noecho-value-macs.ts': 1,
+  'provisioning/cloud-control/create-slot.ts': 1,
+  'state/deployment-events-store.ts': 1,
+  'state/gc-marker.ts': 1,
+  'state/lock-manager.ts': 1,
+  'utils/live-renderer.ts': 2,
+};
 
 /** Lines calling `.unref` inside a `new Promise(...)` executor: whoever awaits it waits on that. */
 function unrefsInsidePromise(fileName: string, text: string): number[] {
@@ -83,10 +83,13 @@ describe('no awaited wait sits on an unref timer (#9247)', () => {
     expect(hits.filter((h) => !REFS_ON_AWAIT.includes(h.split(':')[0]!))).toEqual([]);
     // The exempt file must still be one the scan would report.
     expect(hits.map((h) => h.split(':')[0])).toEqual(REFS_ON_AWAIT);
-    const unrefs = files
-      .filter((file) => /\.unref\b/.test(readFileSync(file, 'utf8')))
-      .map((file) => relative(SRC, file));
-    expect(unrefs.sort()).toEqual([...REFS_ON_AWAIT, ...NOT_AWAITED].sort());
+    const unrefs = Object.fromEntries(
+      files.flatMap((file) => {
+        const count = readFileSync(file, 'utf8').match(/\.unref\b/g)?.length;
+        return count === undefined ? [] : [[relative(SRC, file), count]];
+      })
+    );
+    expect(unrefs).toEqual({ 'provisioning/describe-type.ts': 1, ...NOT_AWAITED });
   }, CONTENDED_CASE_TIMEOUT_MS);
 });
 
