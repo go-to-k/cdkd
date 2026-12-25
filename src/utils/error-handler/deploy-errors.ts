@@ -203,18 +203,44 @@ function exportNamePhrase(exportName: string): string {
   return shown ? `export '${shown}'` : 'an export whose name is not a plain identifier';
 }
 
+export interface UnreadableConsumer {
+  stackName: string;
+  region: string;
+}
+
+/** An unreadable record may hold an importer, so both the deploy and the destroy refuse on one. */
+function unreadableConsumersBlock(
+  unreadable: ReadonlyArray<UnreadableConsumer>,
+  imported: string
+): string {
+  if (unreadable.length === 0) return '';
+  return (
+    `The state of these stacks could not be read, so cdkd cannot rule out that they import\n` +
+    `${imported}:\n` +
+    unreadable
+      .map(
+        (u) =>
+          `  - ${plainOrDescribed(u.stackName, 'stack name')} (${plainOrDescribed(u.region, 'region')})`
+      )
+      .join('\n') +
+    `\nCheck that their records can be read (${pasteableCommand('cdkd state show', [{ hole: 'stack' }]).command}), then retry.\n\n`
+  );
+}
+
 export class StackHasActiveImportsError extends CdkdError {
   readonly exitCode: number = 2;
   public readonly producerStack: string;
   public readonly producerRegion: string;
   public readonly consumers: ActiveImportConsumer[];
+  public readonly unreadable: ReadonlyArray<UnreadableConsumer>;
 
   constructor(
     producerStack: string,
     producerRegion: string,
     consumers: ActiveImportConsumer[],
-    cause?: Error
+    opts: { unreadable?: ReadonlyArray<UnreadableConsumer>; cause?: Error } = {}
   ) {
+    const unreadable = opts.unreadable ?? [];
     // Values come from the state bucket (untrusted): print them plain or described, never inside
     // raw quotes.
     const lines = consumers.map(
@@ -224,24 +250,30 @@ export class StackHasActiveImportsError extends CdkdError {
     );
     super(
       `Cannot destroy stack ${quotedOrDescribed(producerStack, 'stack name')} (${plainOrDescribed(producerRegion, 'region')}): ` +
-        `the following stacks still import its outputs via Fn::ImportValue:\n` +
-        `${lines.join('\n')}\n\n` +
+        (lines.length > 0
+          ? `the following stacks still import its outputs via Fn::ImportValue:\n` +
+            `${lines.join('\n')}\n\n`
+          : `other stacks may still import its outputs via Fn::ImportValue.\n\n`) +
+        unreadableConsumersBlock(unreadable, 'its outputs') +
         `This matches CloudFormation's strong-reference semantics — exports are\n` +
         `protected as long as a consumer references them.\n\n` +
-        `To proceed:\n` +
-        `  1. Destroy the consumer first: ${pasteableCommand('cdkd destroy', [{ hole: 'consumer-stack' }]).command}\n` +
-        `  2. Or remove the Fn::ImportValue from the consumer's template\n` +
-        `     (e.g. inline the value, or refactor) and re-deploy the consumer,\n` +
-        `     then retry this destroy.\n\n` +
+        (lines.length > 0
+          ? `To proceed:\n` +
+            `  1. Destroy the consumer first: ${pasteableCommand('cdkd destroy', [{ hole: 'consumer-stack' }]).command}\n` +
+            `  2. Or remove the Fn::ImportValue from the consumer's template\n` +
+            `     (e.g. inline the value, or refactor) and re-deploy the consumer,\n` +
+            `     then retry this destroy.\n\n`
+          : '') +
         `Note: cdkd's Fn::GetStackOutput intrinsic is a weak alternative that\n` +
         `does NOT protect the producer — use it when you intentionally want\n` +
         `the producer to be deletable independently of consumers.`,
       'STACK_HAS_ACTIVE_IMPORTS',
-      cause
+      opts.cause
     );
     this.producerStack = producerStack;
     this.producerRegion = producerRegion;
     this.consumers = consumers;
+    this.unreadable = unreadable;
     this.name = 'StackHasActiveImportsError';
     Object.setPrototypeOf(this, StackHasActiveImportsError.prototype);
   }
@@ -308,14 +340,14 @@ export class ExportInUseError extends CdkdError {
   public readonly producerStack: string;
   public readonly producerRegion: string;
   public readonly changes: InUseExportChange[];
-  public readonly unreadable: ReadonlyArray<{ stackName: string; region: string }>;
+  public readonly unreadable: ReadonlyArray<UnreadableConsumer>;
 
   constructor(
     producerStack: string,
     producerRegion: string,
     changes: InUseExportChange[],
     opts: {
-      unreadable?: ReadonlyArray<{ stackName: string; region: string }>;
+      unreadable?: ReadonlyArray<UnreadableConsumer>;
       affectedExportNames?: readonly string[];
       nested?: boolean;
       afterProvisioning?: boolean;
@@ -338,18 +370,11 @@ export class ExportInUseError extends CdkdError {
         `imports ${exportNamePhrase(c.exportName)}, which this deploy would ` +
         (c.reason === 'removed' ? 'remove' : 'change')
     );
-    const unreadableBlock =
-      unreadable.length === 0
-        ? ''
-        : `The state of these stacks could not be read, so cdkd cannot rule out that they import\n` +
-          `${(opts.affectedExportNames ?? []).map((n) => exportNamePhrase(n)).join(', ') || 'an export this deploy changes'}:\n` +
-          unreadable
-            .map(
-              (u) =>
-                `  - ${plainOrDescribed(u.stackName, 'stack name')} (${plainOrDescribed(u.region, 'region')})`
-            )
-            .join('\n') +
-          `\nCheck that their records can be read (${pasteableCommand('cdkd state show', [{ hole: 'stack' }]).command}), then retry.\n\n`;
+    const unreadableBlock = unreadableConsumersBlock(
+      unreadable,
+      (opts.affectedExportNames ?? []).map((n) => exportNamePhrase(n)).join(', ') ||
+        'an export this deploy changes'
+    );
     super(
       `Cannot deploy stack ${quotedOrDescribed(producerStack, 'stack name')} (${plainOrDescribed(producerRegion, 'region')}): ` +
         `this deploy would change or remove exports that other stacks may still import via Fn::ImportValue.\n` +
