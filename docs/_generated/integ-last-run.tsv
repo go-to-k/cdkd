@@ -194,7 +194,7 @@ deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#748
 destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 destroy-data-guard	2026-12-23T15:21:40Z	PASS	105	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 destroy-failed-delete-keeps-dependencies	2026-12-01T18:59:05Z	PASS	80	verify.sh	rc ok, orph clean; #7540 DAG no-dispatch-after-failure
-destroy-force-quit-inflight	2026-12-24T23:24:04Z	PASS	261	verify.sh	rc ok, orph clean, kill+force-quit arms
+destroy-force-quit-inflight	2026-12-25T01:12:13Z	PASS	341	verify.sh	rc ok, orph clean, destroy+removal kill/force-quit arms
 destroy-interrupt	2026-12-24T21:30:48Z	PASS	480	verify.sh	PR 9205: rc ok, orph clean
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-nested-cross-region	2026-12-24T20:42:51Z	PASS	260	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
@@ -291,7 +291,7 @@ ecs-service-gateway-connectors	2026-12-17T18:18:00Z	PASS	927	verify.sh	rc ok, or
 ecs-service-update-props	2026-12-23T15:08:34Z	PASS	1252	verify.sh	rc ok, orph clean
 ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 efs-immutable-replacement	2026-12-24T16:27:38Z	PASS	95	verify.sh	PR #9168; rc ok, orph clean
-efs-lambda	2026-11-29T01:27:38Z	PASS	467	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
+efs-lambda	2026-12-24T19:58:27Z	PASS	563	verify.sh	rc ok, orph clean; #9193 pre-delete VPC detach accepted
 efs-replication	2026-12-17T17:32:44Z	PASS	1603	verify.sh	rc ok, orph clean, e95918b49
 efs-standalone	2026-12-23T01:01:37Z	PASS	817	verify.sh	rc ok, orph clean; #8955 at 496e3071a; own bucket
 eks-service-omissions	2026-12-22T10:57:38Z	PASS	1092	verify.sh	us-east-1: rc 0, incl. node group Version upgrade and removal arm; destroy 10 deleted, 0 errors, 0 orphans

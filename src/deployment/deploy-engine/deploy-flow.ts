@@ -251,7 +251,8 @@ export async function doDeployWithPrefetch(
           withPrintingSecrets(secretNameBagFor(engine.secretsRun, logicalId), read),
       },
       stackName,
-      currentState
+      currentState,
+      new Set(Object.keys(template.Resources ?? {}))
     );
     if (droppedByDestroy > 0) loadedNameGenerations = nameGenerationsOf(currentState);
     heldKeyRead = settleHeldCredentialCopies(engine, stackName, currentState);

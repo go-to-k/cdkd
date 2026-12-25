@@ -39,6 +39,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/deploy-engine/deploy-flow/change-summary.ts': 1,
   'src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts': 1,
   'src/deployment/deploy-engine/deploy-flow/plan-checks.ts': 1,
+  'src/deployment/deploy-engine/execute/cleanup-removals.ts': 1,
   'src/deployment/deploy-engine/execute/force-quit-flush.ts': 1,
   'src/deployment/deploy-engine/execute/helpers.ts': 2,
   'src/deployment/deploy-engine/execute/provision-node.ts': 1,
@@ -97,6 +98,8 @@ const REVIEWED: Record<string, string> = {
   'src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts':
     'a kept record is never read: only a record AWS reports gone is dropped',
   'src/deployment/deploy-engine/deploy-flow/plan-checks.ts': 'plan refusals only',
+  'src/deployment/deploy-engine/execute/cleanup-removals.ts':
+    'a kept record is never suspect: it decides the marker, never drops a record',
   'src/deployment/deploy-engine/execute/force-quit-flush.ts':
     'flushes a replacement the Retain arm already kept',
   'src/deployment/deploy-engine/execute/helpers.ts': 'journal classification only',

@@ -65,6 +65,7 @@ import { pruneStoppedSiblingMembersBestEffort } from './observed-capture.js';
 import { refuseDeferredExportChanges } from './deploy-flow/plan-checks.js';
 import { type ForceQuitFlushRegistrar, withForceQuitFlushScope } from '../force-quit-journal.js';
 import { forceQuitFlusher } from './execute/force-quit-flush.js';
+import { RemovalMarking } from './execute/removal-marker.js';
 import type { AffectedExport } from '../export-change-guard.js';
 import { retryStateSaveOverOwnWrite } from '../../state/state-save-conflict.js';
 import { StateError } from '../../utils/error-handler.js';
@@ -568,7 +569,25 @@ async function executeDeploymentBody(
   }
   if (!(await forceQuit.takeOver())) throw new InterruptedError('user');
   const removals = removalCleanup(run);
-  if (removals !== undefined) registerForceQuitFlush(cleanupPassFlusher(engine, () => saveChain));
+  const marking = removals === undefined ? undefined : new RemovalMarking(removals);
+  const saveMarker = (): Promise<void> => {
+    const save = saveChain.then(() => savePartialState('removal deletes (marker)'));
+    saveChain = save.catch(() => undefined);
+    return save;
+  };
+  if (removals !== undefined) {
+    registerForceQuitFlush(
+      cleanupPassFlusher(
+        engine,
+        () => saveChain,
+        () => {
+          if (!marking!.started) return Promise.resolve();
+          marking!.settle(currentState, newResources, removals.progress.inFlight);
+          return saveMarker();
+        }
+      )
+    );
+  }
 
   // Cleanup deletes must follow output resolution, so an output-failure journal never covers
   // deletes already made.
@@ -622,9 +641,19 @@ async function executeDeploymentBody(
     } else {
       try {
         try {
+          if (marking !== undefined) {
+            actualCounts.deleteSkipped += await marking.start(
+              currentState,
+              (logicalId) => Object.hasOwn(newResources, logicalId),
+              saveMarker,
+              engine.logger,
+              stackName
+            );
+          }
           await cleanup(carriedSuperseded, actualCounts);
           actualCounts.deleteSkipped += engine.replacementRun.refusedOldCopies;
         } finally {
+          marking?.settle(currentState, newResources);
           await timePhase(phaseScope, 'wait for queued saves (cleanup)', () => saveChain);
         }
       } catch (cleanupError) {

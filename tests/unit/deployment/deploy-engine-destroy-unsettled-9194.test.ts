@@ -205,7 +205,14 @@ describe('cdkd deploy after an interrupted destroy (go-to-k/cdkd#9194)', () => {
         : { state: makeState({ stackName: name, destroyUnsettled: { since: 1 } }), etag: 'c' }
     );
     provider.readCurrentState.mockResolvedValue({ Value: 'x' });
-    await expect(makeEngine().deploy(STACK, template)).rejects.toMatchObject({
+    // go-to-k/cdkd#9207: only a declared suspect refuses on an unreadable read.
+    const declaring: CloudFormationTemplate = {
+      Resources: {
+        ...template.Resources,
+        Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'u' } },
+      },
+    };
+    await expect(makeEngine().deploy(STACK, declaring)).rejects.toMatchObject({
       code: 'DEPLOY_DESTROY_UNSETTLED_UNREADABLE',
     });
     expect(stateBackend.getState).toHaveBeenCalledWith(`${STACK}~Child`, REGION);
