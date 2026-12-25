@@ -67,6 +67,7 @@ import {
   gsiImmutableMembersChanged,
   lsiListOrEmpty,
 } from './gsi-diff.js';
+import { canonicalizeStaleIndexList } from '../dynamodb-table/indexes.js';
 import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { applyRegionalTarget, retryLeftTargets } from './scaling-leftovers.js';
@@ -337,8 +338,8 @@ export async function updateInScope(
   }
   if (
     !deepEqual(
-      lsiListOrEmpty(properties['LocalSecondaryIndexes']),
-      lsiListOrEmpty(previousProperties['LocalSecondaryIndexes'])
+      canonicalizeStaleIndexList(lsiListOrEmpty(properties['LocalSecondaryIndexes'])),
+      canonicalizeStaleIndexList(lsiListOrEmpty(previousProperties['LocalSecondaryIndexes']))
     )
   ) {
     throw new ResourceUpdateNotSupportedError(

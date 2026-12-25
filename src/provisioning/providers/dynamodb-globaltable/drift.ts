@@ -3,7 +3,11 @@ import { coerceWarmThroughput } from '../../dynamodb-warm-throughput.js';
 import { canonicalizePre5381ReplicaBaseline } from '../../dynamodb-replica-settings.js';
 import { DRIFT_STRIPPED_INDEX_MEMBERS } from './projection.js';
 import { completeCapacityBaseline } from './capacity-baseline.js';
-import { desiredIndexEntriesByName } from '../dynamodb-table/indexes.js';
+import { completeReplicaIndexInsightsBaseline } from './replica-index-insights.js';
+import {
+  canonicalizeStaleIndexList,
+  desiredIndexEntriesByName,
+} from '../dynamodb-table/indexes.js';
 import { isPlainCapacityBlock } from '../dynamodb-table/table-helpers.js';
 import { sentWarmThroughputMembers } from '../dynamodb-table/warm-throughput.js';
 import {
@@ -58,7 +62,26 @@ export function getDriftUnorderedPaths(
   this: DynamoDBGlobalTableProvider,
   _resourceType: string
 ): string[] {
-  return ['AttributeDefinitions', 'Replicas[]', 'VectorIndexes'];
+  return [
+    'AttributeDefinitions',
+    'GlobalSecondaryIndexes[]',
+    'LocalSecondaryIndexes[]',
+    'Replicas[]',
+    'Replicas.GlobalSecondaryIndexes[]',
+    'VectorIndexes',
+  ];
+}
+
+/** Old records hold raw SDK descriptions of the local indexes, counters included. */
+export function canonicalizeDriftProperties(
+  this: DynamoDBGlobalTableProvider,
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  if (resourceType !== 'AWS::DynamoDB::GlobalTable') return properties;
+  const recorded = properties['LocalSecondaryIndexes'];
+  const indexes = canonicalizeStaleIndexList(recorded);
+  return indexes === recorded ? properties : { ...properties, LocalSecondaryIndexes: indexes };
 }
 
 /**
@@ -154,7 +177,7 @@ export async function canonicalizeDriftPair(
     driftLookupsBarred() ? Promise.resolve(undefined) : this.kmsKeyManager(arn)
   );
   const capacity = completeCapacityBaseline(keyed, aws, properties);
-  return capacity === baseline ? { baseline, aws } : { baseline: capacity, aws };
+  return { baseline: completeReplicaIndexInsightsBaseline(capacity, aws, properties), aws };
 }
 
 /** AWS returns nothing for a table without encryption; a baseline taken from the template says so. */

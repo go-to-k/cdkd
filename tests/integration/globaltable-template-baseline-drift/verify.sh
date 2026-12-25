@@ -30,6 +30,8 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 TABLE="${STACK}-table"
 LOGICAL_ID="BaselineTable"
+INDEXED="${STACK}-indexed"
+INDEXED_ID="IndexedTable"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
@@ -48,6 +50,58 @@ wait_settled() {
   done
   echo "FAIL: table did not settle (table='${tbl}' replicas='${reps}')" >&2
   exit 1
+}
+
+wait_index_insights() { # usage: wait_index_insights <ENABLED|DISABLED>
+  local i status=""
+  for i in $(seq 1 60); do
+    status="$(aws dynamodb describe-contributor-insights --table-name "${INDEXED}" --index-name byG \
+      --region "${REGION}" --query ContributorInsightsStatus --output text)" || return 1
+    if [ "${status}" = "$1" ]; then return 0; fi
+    sleep 5
+  done
+  echo "FAIL: Contributor Insights of ${INDEXED}/byG is '${status}', expected $1" >&2
+  exit 1
+}
+
+rewrite_state() { # usage: rewrite_state <jq filter>, over the state on S3
+  if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/lock.json"; then
+    echo "FAIL: a lock is held on ${STACK}; the state rewrite needs none" >&2
+    exit 1
+  fi
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK_DIR}/before.json" >/dev/null
+  jq "$1" "${WORK_DIR}/before.json" >"${WORK_DIR}/after.json"
+  aws s3 cp "${WORK_DIR}/after.json" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
+}
+
+assert_indexed_clean() { # usage: assert_indexed_clean <phase> <json file>
+  local rc
+  rc="$(run_drift "$2")"
+  if [ "${rc}" != "0" ] || ! jq -e --arg lid "${INDEXED_ID}" \
+    'length > 0 and any(.[]; any(.clean[]?; .logicalId == $lid))' "$2" >/dev/null; then
+    echo "FAIL: $1: drift exited ${rc} and did not report ${INDEXED_ID} as compared and clean" >&2
+    cat "$2" "$2.err" >&2
+    exit 1
+  fi
+  if grep -q "was not read" "$2.err"; then
+    echo "FAIL: $1: a member of ${INDEXED_ID} was not read" >&2
+    cat "$2.err" >&2
+    exit 1
+  fi
+}
+
+assert_insights_drift() { # usage: assert_insights_drift <phase> <json file>
+  local rc
+  rc="$(run_drift "$2")"
+  if [ "${rc}" != "1" ] || ! jq -e --arg lid "${INDEXED_ID}" \
+    'any(.[]; any(.drifted[]?; .logicalId == $lid and (.changes | length == 1)
+      and .changes[0].path == "Replicas" and .changes[0].awsValue[0].GlobalSecondaryIndexes
+        == [{IndexName: "byG", ContributorInsightsSpecification: {Enabled: false}}]))' \
+    "$2" >/dev/null; then
+    echo "FAIL: $1: drift exited ${rc}; expected exit 1 with Replicas alone, naming the disabled insights of byG" >&2
+    cat "$2" "$2.err" >&2
+    exit 1
+  fi
 }
 
 drift_paths() { # usage: drift_paths <json file>
@@ -92,6 +146,11 @@ cleanup() {
       echo "WARN: cleanup could not delete ${TABLE} in ${REGION}; delete it by hand" >&2
     fi
   fi
+  if ! out="$(aws dynamodb delete-table --table-name "${INDEXED}" --region "${REGION}" 2>&1)"; then
+    if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+      echo "WARN: cleanup could not delete ${INDEXED} in ${REGION}; delete it by hand" >&2
+    fi
+  fi
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -128,6 +187,47 @@ if [ "${SSE_TYPE}" != "KMS" ]; then
   exit 1
 fi
 echo "    table on KMS SSE"
+
+echo "==> Phase 1b: indexed table, snapshot of this cdkd: no computed member recorded, no drift"
+wait_index_insights ENABLED
+if ! aws dynamodb describe-table --table-name "${INDEXED}" --region "${REGION}" --output json |
+  jq -e '.Table.LocalSecondaryIndexes | length == 2 and all(.[]; has("ItemCount") and has("IndexArn"))' >/dev/null; then
+  echo "FAIL: Phase 1b premise: AWS does not answer the local indexes with their counters" >&2
+  exit 1
+fi
+if ! aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e --arg lid "${INDEXED_ID}" '
+  .resources[$lid].observedProperties
+  | (.LocalSecondaryIndexes | length == 2 and all(.[]; keys - ["IndexName", "KeySchema", "Projection"] == []))
+    and .Replicas[0].GlobalSecondaryIndexes
+      == [{IndexName: "byG", ContributorInsightsSpecification: {Enabled: true}}]' >/dev/null; then
+  echo "FAIL: Phase 1b: the snapshot holds a computed index member, or lacks the replica index's insights" >&2
+  exit 1
+fi
+assert_indexed_clean "Phase 1b" "${WORK_DIR}/drift1b.json"
+echo "    snapshot holds declarable members only, drift clean"
+
+echo "==> Phase 1c: indexed table, snapshot of an older cdkd: counters that moved, no index insights"
+rewrite_state "(.resources.${INDEXED_ID}.observedProperties) |= (
+  .LocalSecondaryIndexes |= map(. + {IndexSizeBytes: 700, ItemCount: 7, IndexArn: \"arn:old\"})
+  | .Replicas |= map(del(.GlobalSecondaryIndexes)))"
+assert_indexed_clean "Phase 1c" "${WORK_DIR}/drift1c.json"
+echo "    drift clean"
+
+echo "==> Phase 1d: insights of the replica index turned off out of band must drift"
+aws dynamodb update-contributor-insights --table-name "${INDEXED}" --index-name byG \
+  --contributor-insights-action DISABLE --region "${REGION}" >/dev/null
+wait_index_insights DISABLED
+assert_insights_drift "Phase 1d (older snapshot)" "${WORK_DIR}/drift1d.json"
+rewrite_state "del(.resources.${INDEXED_ID}.observedProperties)"
+assert_insights_drift "Phase 1d (no snapshot)" "${WORK_DIR}/drift1d2.json"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+wait_index_insights ENABLED
+echo "    reported with both baselines, and --revert turned them back on"
+
+echo "==> Phase 1e: indexed table without a snapshot: no drift"
+rewrite_state "del(.resources.${INDEXED_ID}.observedProperties)"
+assert_indexed_clean "Phase 1e" "${WORK_DIR}/drift1e.json"
+echo "    drift clean"
 
 echo "==> Phase 2: strip the table's observedProperties (template-bag baseline)"
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/lock.json"; then
@@ -198,9 +298,10 @@ wait_settled
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "table ${TABLE} still exists in ${REGION} after destroy" aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"
+assert_gone "table ${INDEXED} still exists in ${REGION} after destroy" aws dynamodb describe-table --table-name "${INDEXED}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    table and state gone"
 
 trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
-echo "[verify] PASS — GlobalTable drift on a template-bag baseline: AWS defaults and the AWS managed key read as no drift, a real change still drifts (issues #5789, #5790), all 5 phases passed"
+echo "[verify] PASS — GlobalTable drift on a template-bag baseline: AWS defaults and the AWS managed key read as no drift, a real change still drifts (issues #5789, #5790); index counters and replica index insights likewise (issue #9238); all phases passed"
