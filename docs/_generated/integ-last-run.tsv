@@ -141,7 +141,7 @@ codebuild-drift-readback	2026-12-17T09:33:56Z	PASS	140	verify.sh	rc ok, orph cle
 codebuild-project	2026-12-21T09:16:15Z	PASS	240	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
 codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_REPO / _CONNECTION_ARN unset
 codecommit	2026-12-23T06:29:38Z	PASS	195	verify.sh	PR 8984 at 4d89617d; rc ok, orph clean; own bucket
-codedeploy-lambda-deployment-group	2026-12-22T11:55:53Z	PASS	1287	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1; run1 FAIL was a host network outage
+codedeploy-lambda-deployment-group	2026-12-25T06:43:34Z	PASS	1489	verify.sh	rc ok, orph clean; Phase 2b drift after deployment (#9282)
 cognito	2026-12-19T13:41:55Z	PASS	305	verify.sh	rc ok, orph clean (#8656 EMAIL_OTP create 7b/9b)
 cognito-custom-attribute-add	2026-12-24T07:45:25Z	PASS	290	verify.sh	PR #9120; rc ok, orph clean
 cognito-domain-replace-revert	2026-12-24T20:38:53Z	PASS	105	verify.sh	#9195: rc ok, orph clean
@@ -403,7 +403,7 @@ import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph
 import-retain-destroy	2026-12-24T03:13:21Z	PASS	130	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
 import-rule-event-bus	2026-12-23T16:48:03Z	PASS	65	verify.sh	rc ok, orph clean, #9034 #9045
 import-secret-observed	2026-12-24T04:06:20Z	PASS	155	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
-import-value-strong-ref	2026-12-24T20:36:17Z	PASS	306	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
+import-value-strong-ref	2026-12-25T10:15:23Z	PASS	341	verify.sh	PR 9309 at e28d059b86: rc ok, orph clean
 importvalue-chain	2026-12-25T02:39:30Z	PASS	125	verify.sh	rc ok, orph clean; PR #9200 after #9192
 infra-security	2026-11-29T11:19:39Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 inline-parent-move	2026-12-22T20:36:12Z	PASS	453	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
