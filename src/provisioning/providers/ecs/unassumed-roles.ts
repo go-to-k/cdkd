@@ -22,7 +22,7 @@ const EVENT_LAG_MS = 3_000;
 
 /** The roles ECS said it could not assume, from texts ordered newest first. */
 export function unassumedRolesIn(newestFirst: readonly string[]): UnassumedRole[] {
-  const found = new Map<string, UnassumedRole>();
+  const found: UnassumedRole[] = [];
   let tasksStartedSince = false;
   for (const text of newestFirst) {
     if (TASKS_STARTED.test(text)) tasksStartedSince = true;
@@ -36,9 +36,11 @@ export function unassumedRolesIn(newestFirst: readonly string[]): UnassumedRole[
       roleArn: arn.replace(/[.,]$/, ''),
       principal: forTask ? 'ecs-tasks' : 'ecs',
     };
-    found.set(`${role.principal} ${role.roleArn}`, role);
+    if (!found.some((f) => f.roleArn === role.roleArn && f.principal === role.principal)) {
+      found.push(role);
+    }
   }
-  return [...found.values()];
+  return found;
 }
 
 /**

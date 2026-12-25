@@ -387,7 +387,7 @@ export async function withRetry<T>(
 
       if (lateRoleRetry) {
         opts.logger?.warn?.(
-          `${shownId}: AWS could not use an IAM role this deploy had just written; trying again in ${delay / 1000}s`
+          safeMsg`${shownId}: AWS could not use an IAM role this deploy had just written; trying again in ${delay / 1000}s`
         );
       }
 
