@@ -25,6 +25,8 @@ const registered = new Set<Entry>();
 
 const journalWrites = new Map<Promise<unknown>, string | undefined>();
 
+let latestFlush: Promise<string[]> | undefined;
+
 export function trackJournalWrite<T>(write: Promise<T>, stackName?: string): Promise<T> {
   // A test double may answer a bare value.
   const tracked = Promise.resolve(write);
@@ -84,14 +86,29 @@ export function startForceQuitFlushes(): StartedForceQuitFlush {
     results.flatMap((result) =>
       result.status === 'fulfilled' && result.value !== undefined ? [result.value] : []
     );
-  const done = Promise.allSettled(
+  const own = Promise.allSettled(
     inFlight.map(([write, stackName]) => write.then(() => stackName))
   ).then((written) =>
     Promise.allSettled(entries.map((entry) => entry.started!)).then((flushed) => [
       ...new Set([...named(written), ...named(flushed)]),
     ])
   );
+  // A second force-quit handler of the same signal must not exit before the first one's flushes.
+  const prior = latestFlush;
+  const done =
+    prior === undefined
+      ? own
+      : Promise.all([prior, own]).then(([before, now]) => [...new Set([...before, ...now])]);
+  latestFlush = done;
+  const settle = (): void => {
+    if (latestFlush === done) latestFlush = undefined;
+  };
+  done.then(settle, settle);
   return { pending: entries.length + inFlight.length, done };
+}
+
+export function forceQuitFlushPending(): boolean {
+  return registered.size > 0 || latestFlush !== undefined;
 }
 
 export function registeredForceQuitFlushCount(): number {

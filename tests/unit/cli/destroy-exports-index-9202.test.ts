@@ -153,9 +153,20 @@ describe('cdkd destroy and the exports index', () => {
   });
 
   it('keeps the entries while the record still lists the outputs', async () => {
-    refuse = (c) => c.constructor.name === 'PutObjectCommand' && c.input.Key === RECORD;
+    // The destroyUnsettled save before the first delete keeps the outputs (go-to-k/cdkd#9194).
+    let saves = 0;
+    refuse = (c) => c.constructor.name === 'PutObjectCommand' && c.input.Key === RECORD && ++saves > 1;
     await destroy(true);
+    expect(saves).toBeGreaterThan(1);
     expect((JSON.parse(s3.body(RECORD)!) as { outputs: object }).outputs).toEqual({ E: 'v' });
+    expect(names(REGION)).toEqual(['E', 'O']);
+  });
+
+  it('a refused destroyUnsettled save refuses the destroy and changes nothing', async () => {
+    refuse = (c) => c.constructor.name === 'PutObjectCommand' && c.input.Key === RECORD;
+    const before = s3.body(RECORD);
+    await expect(destroy(true)).rejects.toMatchObject({ code: 'DESTROY_UNSETTLED_MARKER_WRITE_FAILED' });
+    expect(s3.body(RECORD)).toBe(before);
     expect(names(REGION)).toEqual(['E', 'O']);
   });
 
@@ -185,9 +196,10 @@ describe('cdkd destroy and the exports index', () => {
     let writes = 0;
     refuse = (c) =>
       c.constructor.name === 'PutObjectCommand' &&
-      ((c.input.Key === RECORD && ++saves > 1) || (c.input.Key === indexKey(REGION) && ++writes === 1));
+      // The first save is the destroyUnsettled one (outputs kept), the second the emptying one.
+      ((c.input.Key === RECORD && ++saves > 2) || (c.input.Key === indexKey(REGION) && ++writes === 1));
     await destroy(true);
-    expect(saves).toBeGreaterThan(1);
+    expect(saves).toBeGreaterThan(2);
     expect(writes).toBeGreaterThan(1);
     expect((JSON.parse(s3.body(RECORD)!) as { outputs: object }).outputs).toEqual({});
     expect(names(REGION)).toEqual(['O']);

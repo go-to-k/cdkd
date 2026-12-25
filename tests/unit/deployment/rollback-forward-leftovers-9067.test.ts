@@ -595,10 +595,12 @@ describe.each(['completed', 'failed'] as const)('the rollback of a %s update', (
     expect(JSON.stringify(record)).not.toContain('in-the-clear');
   });
 
-  it('does not read a resource with a masked secret when nothing can be left over', async () => {
+  it('keeps the baseline of a resource with a masked secret when nothing can be left over', async () => {
     const world = { declared: { A: 'a' }, before: { A: 'a', Days: 30 }, forward: { A: 'b' } };
-    const { provider } = await rollBack(arm, world, { observed: { A: 'a', Days: 30, Token: '***' } });
-    expect(provider.readCurrentState).not.toHaveBeenCalled();
+    const observed = { A: 'a', Days: 30, Token: '***' };
+    const { provider, record } = await rollBack(arm, world, { observed });
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    expect(record.observedProperties).toEqual(observed);
   });
 
   it.runIf(applied).each([

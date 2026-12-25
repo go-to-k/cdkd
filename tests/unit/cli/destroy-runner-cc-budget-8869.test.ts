@@ -109,6 +109,7 @@ async function destroy(
   let settled = false;
   const done = runDestroyForStack('S', state, {
     stateBackend: {
+      saveState: vi.fn(async () => '"e"'),
       deleteState: vi.fn(async () => undefined),
       getState: vi.fn(async () => ({ state, etag: 'e' })),
       loadCreateTokenLedger: vi.fn(async () => null),

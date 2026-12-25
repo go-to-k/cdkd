@@ -194,6 +194,7 @@ deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#748
 destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 destroy-data-guard	2026-12-23T15:21:40Z	PASS	105	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 destroy-failed-delete-keeps-dependencies	2026-12-01T18:59:05Z	PASS	80	verify.sh	rc ok, orph clean; #7540 DAG no-dispatch-after-failure
+destroy-force-quit-inflight	2026-12-24T23:24:04Z	PASS	261	verify.sh	rc ok, orph clean, kill+force-quit arms
 destroy-interrupt	2026-12-24T21:30:48Z	PASS	480	verify.sh	PR 9205: rc ok, orph clean
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-nested-cross-region	2026-12-24T20:42:51Z	PASS	260	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
@@ -633,7 +634,7 @@ rollback-leftover-settings	2026-12-24T17:49:05Z	PASS	828	verify.sh	us-east-1, ow
 rollback-lost-copy-settle	2026-12-23T19:38:55Z	PASS	181	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-minted-id-survivor	2026-12-23T19:40:43Z	PASS	65	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-nested-cross-region-secret	2026-12-23T19:51:02Z	PASS	567	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-rollback-observed-baseline-refresh	2026-12-24T08:57:22Z	PASS	542	verify.sh	PR 9100: rc ok, orph clean
+rollback-observed-baseline-refresh	2026-12-24T22:48:13Z	PASS	616	verify.sh	PR 9211: rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-recreated-connection-readers	2026-12-23T20:04:41Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-regenerated-secret	2026-12-24T08:29:39Z	PASS	285	verify.sh	#9099/#9124: rc ok, orph clean

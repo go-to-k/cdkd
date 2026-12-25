@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { withMarkerSave } from './_destroy-marker-save.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { LockManager } from '../../../src/state/lock-manager.js';
@@ -103,7 +104,7 @@ describe('runDestroyForStack skipped-delete accounting (issue #1752)', () => {
   function makeCtx() {
     return {
       stateBackend: {
-        saveState: mockSaveState,
+        saveState: withMarkerSave(mockSaveState).saveState,
         // go-to-k/cdkd#7710: no create-token ledger.
         loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,

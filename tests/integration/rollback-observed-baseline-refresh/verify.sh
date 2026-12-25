@@ -46,6 +46,7 @@ ZONE_NAME="cdkd-rb-baseline-${ACCOUNT}-${REGION}.internal"
 RECORD_ID="CnameCA570E29"
 LOG_GROUP="/cdkd/${STACK}"
 ROLE_NAME="cdkd-rb-baseline-${REGION}"
+FUNCTION_NAME="cdkd-rb-baseline-${REGION}"
 TABLE_NAME="${STACK}-table"
 # Harmless while attached: it denies everything.
 GRANT_ARN="arn:aws:iam::aws:policy/AWSDenyAll"
@@ -79,6 +80,10 @@ live_group_tag() { # the log group's `phase` tag
 group_field() { # group_field <js expression over r, the log group's record>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const st=JSON.parse(s);const r=st.resources["Group"];const v=('"$1"');process.stdout.write(v===undefined||v===null?"":String(v))})'
+}
+function_field() { # function_field <js expression over r, the function's record>
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const st=JSON.parse(s);const r=st.resources["Fn"];const v=('"$1"');process.stdout.write(v===undefined||v===null?"":String(v))})'
 }
 live_grants() { # the managed policies attached to the role
   aws iam list-attached-role-policies --role-name "${ROLE_NAME}" \
@@ -143,6 +148,7 @@ cleanup() {
   [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${REGION}" >/dev/null 2>&1
   aws logs delete-log-group --log-group-name "${LOG_GROUP}" --region "${REGION}" >/dev/null 2>&1
   aws iam detach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${GRANT_ARN}" >/dev/null 2>&1
+  aws lambda delete-function --function-name "${FUNCTION_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws iam delete-role --role-name "${ROLE_NAME}" >/dev/null 2>&1
   # `wait table-exists` retries a missing table for minutes.
   if aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}" >/dev/null 2>&1; then
@@ -483,6 +489,36 @@ expect_eq "Phase 7: drift --revert restored the public access block" "$(live_pub
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    OK: no drift after drift --revert"
 
+echo "==> Phase 8: the memory of a function with a NoEcho value changed outside cdkd and accepted, then a failed deploy that updates only its timeout"
+aws lambda update-function-configuration --function-name "${FUNCTION_NAME}" --memory-size 192 --region "${REGION}" >/dev/null
+aws lambda wait function-updated-v2 --function-name "${FUNCTION_NAME}" --region "${REGION}"
+node "${LOCAL_DIST}" state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+expect_eq "Phase 8: the accepted memory is the baseline" "$(function_field 'r.observedProperties?.MemorySize')" "192"
+set +e
+ROLLBACK_BASELINE_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy-v2-noecho.log" 2>&1
+DEPLOY_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/deploy-v2-noecho.log" || true
+if [ "${DEPLOY_RC}" -eq 0 ]; then
+  echo "FAIL: Phase 8: the v2 deploy unexpectedly SUCCEEDED" >&2
+  exit 1
+fi
+if ! grep -q "Rollback: Fn restored successfully" "${LOG_DIR}/deploy-v2-noecho.log"; then
+  echo "FAIL: premise not reproduced: the rollback did not restore the function" >&2; exit 1
+fi
+expect_eq "Phase 8: AWS is back at the template" "$(aws lambda get-function-configuration \
+  --function-name "${FUNCTION_NAME}" --region "${REGION}" --query '[MemorySize,Timeout]' --output text | tr '\t' ' ')" "128 3"
+expect_eq "Phase 8: the baseline holds what the rollback put back (go-to-k/cdkd#9184)" \
+  "$(function_field 'r.observedProperties?.MemorySize')" "128"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${LOG_DIR}/state-noecho.json" >/dev/null
+grep -q '"Fn"' "${LOG_DIR}/state-noecho.json"
+if grep -q "cdkd-rb-9184-token" "${LOG_DIR}/state-noecho.json"; then
+  echo "FAIL: Phase 8: the state holds the NoEcho value" >&2; exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    OK: no drift after the rollback"
+
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 # S3 can answer for a bucket for a few seconds after its deletion.
@@ -499,6 +535,7 @@ GROUPS_LEFT="$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP
   --query "logGroups[?logGroupName=='${LOG_GROUP}'].logGroupName" --output text)"
 expect_eq "log group ${LOG_GROUP} gone after destroy" "${GROUPS_LEFT}" ""
 assert_gone "table ${TABLE_NAME} still exists after destroy" aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"
+assert_gone "function ${FUNCTION_NAME} still exists after destroy" aws lambda get-function --function-name "${FUNCTION_NAME}" --region "${REGION}"
 assert_gone "role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 

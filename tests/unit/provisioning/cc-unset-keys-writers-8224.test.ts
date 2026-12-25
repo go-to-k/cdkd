@@ -60,6 +60,8 @@ const LEAVES: Readonly<Record<string, string>> = {
   'src/provisioning/unread-keys.ts':
     'called after the stamp: takes the keys the read could not get out of the bag and out of the list',
   'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',
+  'src/deployment/rollback-executor/replay-masked-baseline.ts':
+    'takes single keys of a read; relistTakenKeys lists the ones it drops and unlists the others (go-to-k/cdkd#9184)',
   'src/deployment/rollback-executor/revision-readers.ts':
     'restores an older revision whole, its own list with it',
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts':
