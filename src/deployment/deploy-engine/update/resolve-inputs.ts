@@ -25,11 +25,15 @@ import {
   maskedInputFingerprintsFor,
   maskedPropertyFingerprintsOf,
   maskedReferenceFingerprintsFor,
+  maskedSpelledFingerprintsFor,
   movedMaskedProperties,
-  possiblyMaskedKeys,
+  maskableKeysOf,
   publicReferencesMoved,
   publicReferencesOf,
+  spelledReferencesVerdict,
   recordPassedParameterClasses,
+  passedParameterTextsFor,
+  recordPassedParameterTexts,
   staleNoEchoNonProofs,
 } from '../../masked-property-fingerprints.js';
 import {
@@ -292,14 +296,22 @@ export async function resolveUpdateInputs(
         )
       ) {
         movedMasked.add(key);
+        continue;
+      }
+      if ((await spelledReferencesVerdict(currentResource, key, fingerprints)) === 'moved') {
+        movedMasked.add(key);
       }
     }
   }
   if (fingerprints !== undefined) {
-    const keys = possiblyMaskedKeys(resolvedProps, corpora);
+    const keys = maskableKeysOf(desiredProps, resolvedProps, updateSecrets, corpora);
     engine.secretsRun.perResourceInputFingerprints.set(
       logicalId,
       await maskedInputFingerprintsFor(keys, fingerprints)
+    );
+    engine.secretsRun.perResourceSpelledFingerprints.set(
+      logicalId,
+      await maskedSpelledFingerprintsFor(keys, fingerprints)
     );
     engine.secretsRun.perResourceReferenceFingerprints.set(
       logicalId,
@@ -331,6 +343,10 @@ export async function resolveUpdateInputs(
     recordPassedParameterClasses(
       updateSecrets,
       await classifyPassedParameters(desiredProps['Parameters'], fingerprintSources)
+    );
+    recordPassedParameterTexts(
+      updateSecrets,
+      await passedParameterTextsFor(desiredProps['Parameters'], fingerprintSources)
     );
   }
   return {

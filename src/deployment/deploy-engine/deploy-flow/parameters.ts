@@ -63,6 +63,7 @@ export async function resolveDeployParameters(
     nestedChild: engine.options.parentStackInfo !== undefined,
     supplied: engine.options.parameters,
     passedClasses: engine.options.passedParameterClasses,
+    passedTexts: engine.options.passedParameterTexts,
   });
   engine.secretsRun.fingerprintChildTemplates = childTemplateLoader(
     getCurrentNestedStackContext()?.nestedTemplates

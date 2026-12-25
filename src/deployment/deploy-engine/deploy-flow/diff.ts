@@ -105,6 +105,7 @@ export async function calculateDeployDiff(
     sources: maskedInputSourcesForDiff,
     members: { conditions, lookUpAfterFailure: false },
     rebaselined: new Map<string, Record<string, string>>(),
+    spelledBackfills: new Map<string, Record<string, string>>(),
     ...(engine.options.dryRun !== true && {
       passedSecretBackfills: new Map<string, Record<string, PassedSecretMacsMember>>(),
     }),

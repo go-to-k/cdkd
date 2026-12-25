@@ -72,9 +72,12 @@ import {
   inputFingerprinter,
   maskedInputFingerprintsFor,
   maskedReferenceFingerprintsFor,
-  possiblyMaskedKeys,
+  maskedSpelledFingerprintsFor,
+  maskableKeysOf,
   publicReferencesOf,
   recordPassedParameterClasses,
+  passedParameterTextsFor,
+  recordPassedParameterTexts,
 } from '../masked-property-fingerprints.js';
 import {
   buildResolverContext,
@@ -168,10 +171,14 @@ export async function provisionCreate(
       engine.secretsRun.fingerprintNoEchoValues,
       engine.options.inheritedSecrets,
     ];
-    const keys = possiblyMaskedKeys(resolvedProps, corpora);
+    const keys = maskableKeysOf(desiredProps, resolvedProps, context.recordedSecretValues, corpora);
     engine.secretsRun.perResourceInputFingerprints.set(
       logicalId,
       await maskedInputFingerprintsFor(keys, fingerprinter)
+    );
+    engine.secretsRun.perResourceSpelledFingerprints.set(
+      logicalId,
+      await maskedSpelledFingerprintsFor(keys, fingerprinter)
     );
     engine.secretsRun.perResourceReferenceFingerprints.set(
       logicalId,
@@ -210,6 +217,10 @@ export async function provisionCreate(
     recordPassedParameterClasses(
       createSecrets,
       await classifyPassedParameters(desiredProps['Parameters'], fingerprintSources)
+    );
+    recordPassedParameterTexts(
+      createSecrets,
+      await passedParameterTextsFor(desiredProps['Parameters'], fingerprintSources)
     );
   }
   // Must run before the provider call: the secret bag is keyed by plaintext, so equal values

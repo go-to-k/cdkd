@@ -21,6 +21,9 @@ export {
   maskedInputWalk,
   classifyPassedParameters,
   recordPassedParameterClasses,
+  passedParameterTextsFor,
+  passedParameterTextsOf,
+  recordPassedParameterTexts,
   passedParameterClassesOf,
 } from './masked-property-fingerprints/nested-outputs.js';
 export type {
@@ -29,6 +32,7 @@ export type {
 } from './masked-property-fingerprints/nested-outputs.js';
 export {
   inputFingerprinter,
+  maskableKeysOf,
   possiblyMaskedKeys,
   maskedInputFingerprintsFor,
   maskedPropertyFingerprintsFor,
@@ -53,6 +57,11 @@ export {
   staleNoEchoNonProofs,
 } from './masked-property-fingerprints/stale-noecho-cover.js';
 export type { StaleLeafInputsVerdict } from './masked-property-fingerprints/stale-noecho-cover.js';
+export {
+  maskedSpelledFingerprintsFor,
+  spelledReferencesVerdict,
+  withSpelledBackfill,
+} from './masked-property-fingerprints/spelled-references.js';
 export {
   maskedPropertyReferenceFingerprintsOf,
   maskedReferenceFingerprintsFor,

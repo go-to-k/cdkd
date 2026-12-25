@@ -70,6 +70,12 @@ export interface DeployEngineOptions {
   /** A parameter missing here, or an absent map, is treated as possibly secret-derived. */
   passedParameterClasses?: ReadonlyMap<string, 'clean' | 'secret' | 'unknown'>;
 
+  /**
+   * What the parent's template spells for each passed secret: references, never a value. Must always
+   * be overwritten for a child.
+   */
+  passedParameterTexts?: ReadonlyMap<string, unknown> | undefined;
+
   /** Must always be overwritten for a child, so a grandchild never inherits it. */
   passedNoEchoParameters?: ReadonlySet<string> | undefined;
 

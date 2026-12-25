@@ -7,6 +7,8 @@ import {
   INPUT_FINGERPRINT_LAYOUT,
   INPUT_FINGERPRINT_PREFIX,
   maskedPropertyFingerprint,
+  SPELLED_FINGERPRINT_LAYOUT,
+  SPELLED_FINGERPRINT_PREFIX,
   TEXT_HALF_SEPARATOR,
 } from './core.js';
 import {
@@ -35,6 +37,8 @@ import {
   type ParameterInput,
   type Taint,
   type Walk,
+  type SpelledInput,
+  spellsReference,
 } from './input-walk.js';
 
 /**
@@ -376,6 +380,13 @@ export async function nestedOutputInput(
   return resolvedInput(node, walk);
 }
 
+export interface SpelledTexts {
+  /** One digest per kept input, taken or not. */
+  entry: string;
+  /** The digests of the inputs the property takes. Compare only; never record. */
+  used: readonly string[];
+}
+
 export async function maskedInputFingerprint(
   templateValue: unknown,
   sources: MaskedInputSources
@@ -383,17 +394,36 @@ export async function maskedInputFingerprint(
   return (await maskedInputWalk(templateValue, sources))?.fingerprint;
 }
 
+function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefined {
+  if (spelled.length === 0) return undefined;
+  const digestOf = ({ node, text }: SpelledInput): string =>
+    createHash('sha256')
+      .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, node, text }))
+      .digest('hex');
+  const digests = [...new Set(spelled.map(digestOf))].sort();
+  return {
+    entry: `${SPELLED_FINGERPRINT_PREFIX}${digests.join(',')}`,
+    used: [...new Set(spelled.filter((input) => input.used).map(digestOf))],
+  };
+}
+
 export async function maskedInputWalk(
   templateValue: unknown,
   sources: MaskedInputSources,
   covered?: ReadonlySet<string>
-): Promise<{ fingerprint: string; form: unknown; proven: boolean } | undefined> {
+): Promise<
+  | {
+      fingerprint: string;
+      form: unknown;
+      proven: boolean;
+      spelled: SpelledTexts | undefined;
+    }
+  | undefined
+> {
   let part: InputForm;
+  const spelled: SpelledInput[] = [];
   try {
-    part = await inputForm(
-      templateValue,
-      covered === undefined ? newWalk(sources) : newWalk(sources, undefined, covered)
-    );
+    part = await inputForm(templateValue, { ...newWalk(sources, undefined, covered), spelled });
   } catch (error) {
     if (error instanceof UnknownInput) return undefined;
     throw error;
@@ -402,6 +432,7 @@ export async function maskedInputWalk(
     fingerprint: inputFingerprintOf(part.form, templateValue),
     form: part.form,
     proven: covered !== undefined && isProven(part),
+    spelled: spelledTexts(spelled),
   };
 }
 
@@ -410,7 +441,13 @@ export async function everyOtherInputConcrete(
   sources: MaskedInputSources
 ): Promise<boolean> {
   try {
-    return (await inputForm(templateValue, { ...newWalk(sources), tokensConcrete: true })).concrete;
+    return (
+      await inputForm(templateValue, {
+        ...newWalk(sources),
+        tokensConcrete: true,
+        spelledConcrete: true,
+      })
+    ).concrete;
   } catch {
     return false;
   }
@@ -490,6 +527,27 @@ async function classifyPassed(
 }
 
 /**
+ * What each passed parameter spells, with the texts of the references in it. A child cannot tell
+ * from a masked value that its parent now reads another secret.
+ */
+export async function passedParameterTextsFor(
+  parameters: unknown,
+  sources: MaskedInputSources
+): Promise<Map<string, unknown>> {
+  const texts = new Map<string, unknown>();
+  if (!isPlainObject(parameters)) return texts;
+  for (const [name, expression] of Object.entries(parameters)) {
+    try {
+      const { form } = await inputForm(expression, { ...newWalk(sources), spelledInForm: true });
+      if (spellsReference(form)) texts.set(name, form);
+    } catch (error) {
+      if (!(error instanceof UnknownInput)) throw error;
+    }
+  }
+  return texts;
+}
+
+/**
  * Keyed by the per-resource secrets bag, which `NestedStackProvider` reads through
  * `getCurrentResourceSecrets`.
  */
@@ -506,4 +564,16 @@ export function passedParameterClassesOf(
   bag: object | undefined
 ): ReadonlyMap<string, PassedParameterClass> | undefined {
   return bag === undefined ? undefined : passedParameterClasses.get(bag);
+}
+
+const passedParameterTexts = new WeakMap<object, ReadonlyMap<string, unknown>>();
+
+export function recordPassedParameterTexts(bag: object, texts: ReadonlyMap<string, unknown>): void {
+  passedParameterTexts.set(bag, texts);
+}
+
+export function passedParameterTextsOf(
+  bag: object | undefined
+): ReadonlyMap<string, unknown> | undefined {
+  return bag === undefined ? undefined : passedParameterTexts.get(bag);
 }

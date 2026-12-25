@@ -90,6 +90,7 @@ export class SecretsRunState {
   fingerprintChildTemplates: ChildTemplateLoader | undefined = undefined;
   perResourceInputFingerprints = new Map<string, Record<string, string>>();
   perResourceReferenceFingerprints = new Map<string, Record<string, string>>();
+  perResourceSpelledFingerprints = new Map<string, Record<string, string>>();
 }
 
 /**

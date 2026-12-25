@@ -2,342 +2,31 @@
  * A `{{resolve:...}}` reference a NoEcho parameter holds, handed to nested stacks through the real
  * provider, and what `cdkd diff` says about the same records.
  */
-import { createHmac } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
-const logged = vi.hoisted(() => ({ warn: [] as string[], all: [] as string[] }));
-vi.mock('../../../src/utils/logger.js', () => {
-  const line = (sink?: string[]) =>
-    vi.fn((...a: unknown[]) => {
-      logged.all.push(a.map(String).join(' '));
-      sink?.push(a.map(String).join(' '));
-    });
-  const fns: Record<string, unknown> = {
-    setLevel: vi.fn(),
-    debug: line(),
-    info: line(),
-    warn: line(logged.warn),
-    error: line(),
-    child: () => fns,
-  };
-  return { getLogger: () => fns };
-});
-const aws = vi.hoisted(() => ({
-  calls: 0,
-  secretReads: 0,
-  secret: { long: 'plain-secret-value', short: 'q7' },
-  missing: false,
-  /** Every value the secret has had; the index makes its VersionId. */
-  versions: [] as string[],
-  sm: async (command?: { input?: { VersionId?: string } }): Promise<unknown> => {
-    aws.calls++;
-    aws.secretReads++;
-    if (aws.missing) {
-      throw Object.assign(new Error("can't find the specified secret"), {
-        name: 'ResourceNotFoundException',
-      });
-    }
-    const now = JSON.stringify(aws.secret);
-    if (!aws.versions.includes(now)) aws.versions.push(now);
-    const idOf = (index: number): string => `${index + 1}`.repeat(8) + '-2222-3333-4444-555555555555';
-    const pin = command?.input?.VersionId;
-    const at =
-      pin === undefined
-        ? aws.versions.indexOf(now)
-        : aws.versions.findIndex((_, index) => idOf(index) === pin);
-    return { SecretString: aws.versions[at], VersionId: idOf(at) };
-  },
-  ssm: async (command: { input?: { Name?: string } }): Promise<unknown> => {
-    aws.calls++;
-    const secure = command.input?.Name?.startsWith('/app/secure');
-    return {
-      Parameter: secure
-        ? { Value: 'plain-secure-value', Type: 'SecureString', Version: 1 }
-        : { Value: 'public-text', Type: 'String', Version: 1 },
-    };
-  },
-}));
-const config = { region: () => Promise.resolve('us-east-1') };
-vi.mock('../../../src/utils/aws-clients.js', () => ({
-  getAwsClients: () => ({
-    sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
-    secretsManager: { send: aws.sm, config },
-    ssm: { send: aws.ssm, config },
-  }),
-}));
-vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  CloudFormationClient: vi.fn(() => ({
-    send: () => Promise.reject(new Error('DescribeType unavailable in this test')),
-  })),
-}));
-vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  SecretsManagerClient: class {
-    config = config;
-    send = aws.sm;
-    destroy(): void {}
-  },
-}));
-vi.mock('@aws-sdk/client-ssm', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  SSMClient: class {
-    config = config;
-    send = aws.ssm;
-    destroy(): void {}
-  },
-}));
+vi.mock('../../../src/utils/logger.js', async () =>
+  (await import('./_held-reference-doubles.js')).loggerModule()
+);
+vi.mock('../../../src/utils/aws-clients.js', async () =>
+  (await import('./_held-reference-doubles.js')).awsClientsModule()
+);
+vi.mock('@aws-sdk/client-cloudformation', async (actual) =>
+  (await import('./_held-reference-doubles.js')).cloudFormationModule(await actual<object>())
+);
+vi.mock('@aws-sdk/client-secrets-manager', async (actual) =>
+  (await import('./_held-reference-doubles.js')).secretsManagerModule(await actual<object>())
+);
+vi.mock('@aws-sdk/client-ssm', async (actual) =>
+  (await import('./_held-reference-doubles.js')).ssmModule(await actual<object>())
+);
+vi.mock('@aws-sdk/client-kms', async (actual) =>
+  (await import('./_held-reference-doubles.js')).kmsModule(await actual<object>())
+);
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
-const kms = vi.hoisted(() => ({ usable: true, calls: 0 }));
-const KEY_ARN = 'arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555';
-vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
-  const { createHmac: hmac } = await import('node:crypto');
-  return {
-    ...(await importOriginal<object>()),
-    KMSClient: class {
-      async send(command: { input: { Message: Uint8Array } }): Promise<unknown> {
-        kms.calls++;
-        if (!kms.usable) throw Object.assign(new Error('no'), { name: 'AccessDeniedException' });
-        return {
-          KeyId: KEY_ARN,
-          Mac: new Uint8Array(hmac('sha256', 'key').update(command.input.Message).digest()),
-        };
-      }
-      destroy(): void {}
-    },
-  };
-});
-import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
-import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
-import { buildDiffTree } from '../../../src/cli/commands/diff-recursive.js';
-import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js';
-import { renderChangeLines } from '../../../src/cli/commands/diff-recursive/render.js';
-import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
-import {
-  formatNoEchoMac,
-  noEchoMacBinding,
-  noEchoMacMessage,
-} from '../../../src/deployment/noecho-value-macs.js';
-import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction.js';
-import { withNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
-import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
-import type { StackState } from '../../../src/types/state.js';
+import { aws, kms, logged, resetDoubles } from './_held-reference-doubles.js';
 import { PUBLIC, SECRET, SECURE, SHORT, type Bag } from './_held-reference-harness.js';
-
-const REGION = 'us-east-1';
-const dir = mkdtempSync(join(tmpdir(), 'cdkd-held-noecho-'));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-/** AWS and the state bucket, over several deploys of the stack `R`. */
-class World {
-  readonly states = new Map<string, StackState>();
-  readonly live = new Map<string, Bag>();
-  readonly written: unknown[] = [];
-  sent: Array<{ op: string; id: string; props: Bag }> = [];
-  /** Resources whose next create or update fails. */
-  readonly failing = new Set<string>();
-  private files = 0;
-  constructor(readonly unreported: readonly string[] = []) {}
-
-  nested(template: Bag, Parameters: Bag = {}): Bag {
-    const file = `t${this.files++}-${Math.random().toString(36).slice(2)}.json`;
-    writeFileSync(join(dir, file), JSON.stringify(template));
-    return {
-      Type: 'AWS::CloudFormation::Stack',
-      Properties: { TemplateURL: 'https://example.com/t.json', Parameters },
-      Metadata: { 'aws:asset:path': file },
-    };
-  }
-
-  filesOf(template: Bag): Record<string, string> {
-    return Object.fromEntries(
-      Object.entries(template['Resources'] as Record<string, Bag>).flatMap(([id, r]) =>
-        r['Metadata'] === undefined
-          ? []
-          : [[id, join(dir, (r['Metadata'] as Bag)['aws:asset:path'] as string)]]
-      )
-    );
-  }
-
-  private readonly backend = {
-    getState: async (name: string) => {
-      const state = this.states.get(name);
-      return state === undefined ? null : { state: structuredClone(state), etag: `e-${name}` };
-    },
-    saveState: async (name: string, _region: string, state: StackState) => {
-      this.states.set(name, structuredClone(state));
-      this.written.push(structuredClone(state));
-      return `e-${name}`;
-    },
-    listStacks: async () => [...this.states.keys()].map((stackName) => ({ stackName, region: REGION })),
-    stackInstanceIdForFirstWrite: async () => '00000000-0000-4000-8000-000000000000',
-    loadRollbackJournal: async () => null,
-    loadCreateTokenLedger: async () => null,
-    purgeRollbackJournalVersions: async () => undefined,
-    rollbackJournalReadAbsent: () => false,
-    warmConnections: async () => undefined,
-    saveRollbackJournal: async () => undefined,
-    appendRollbackJournalSegment: async (...args: unknown[]) => {
-      this.written.push(structuredClone(args.filter((a) => typeof a !== 'function')));
-    },
-    deleteRollbackJournal: async () => undefined,
-  };
-
-  async deploy(template: Bag, options: Bag = {}): Promise<unknown> {
-    this.sent = [];
-    this.written.length = 0;
-    logged.all.length = 0;
-    logged.warn.length = 0;
-    clearRecordedSecretExpressions();
-    const note = (op: string, id: string, props: Bag): void => {
-      if (this.failing.delete(id)) throw Object.assign(new Error('refused'), { name: 'ValidationException' });
-      this.sent.push({ op, id, props: structuredClone(props) });
-      this.live.set(id, structuredClone(props));
-    };
-    const leaf = {
-      create: async (id: string, _t: string, props: Bag) => {
-        note('create', id, props);
-        return {
-          physicalId: `${id}-1`,
-          attributes: id === 'Role' ? { Arn: `arn:aws:iam::123456789012:role/${id}-1` } : {},
-        };
-      },
-      update: async (id: string, physicalId: string, _t: string, props: Bag) => {
-        note('update', id, props);
-        return { physicalId, wasReplaced: false, attributes: {} };
-      },
-      delete: async () => undefined,
-      getAttribute: async () => undefined,
-      readCurrentState: async (_p: string, id: string) => {
-        const held = this.live.get(id);
-        return held === undefined
-          ? undefined
-          : structuredClone(
-              Object.fromEntries(Object.entries(held).filter(([k]) => !this.unreported.includes(k)))
-            );
-      },
-    };
-    const nested = new NestedStackProvider();
-    const pick = (type: string) => (type === 'AWS::CloudFormation::Stack' ? nested : leaf);
-    const providerRegistry = {
-      getProvider: pick,
-      getProviderFor: ({ resourceType }: { resourceType: string }) => ({
-        provider: pick(resourceType),
-        provisionedBy: 'sdk',
-      }),
-      getRegisteredTypes: () => [],
-      validateResourceTypes: () => undefined,
-      validateResourceProperties: () => undefined,
-      ccRouteUnavailableReason: () => undefined,
-    };
-    const lockManager = { acquireLockWithRetry: async () => true, releaseLock: async () => undefined };
-    const exportIndexStore = {
-      updateForStack: async () => undefined,
-      prefetch: async () => undefined,
-      lookup: async () => null,
-      patchEntry: async () => undefined,
-    };
-    const dagBuilder = new DagBuilder();
-    const diffCalculator = new DiffCalculator();
-    const all = { dryRun: false, concurrency: 1, captureObservedState: false, ...options };
-    const engine = new DeployEngine(
-      this.backend as never,
-      lockManager as never,
-      dagBuilder,
-      diffCalculator,
-      providerRegistry as never,
-      all as never,
-      REGION,
-      exportIndexStore as never
-    );
-    return withNestedStackContext(
-      {
-        stateBackend: this.backend,
-        lockManager,
-        providerRegistry,
-        parentStackName: 'R',
-        parentRegion: REGION,
-        accountId: '123456789012',
-        awsClients: {},
-        stateBucket: 'b',
-        exportIndexStore,
-        nestedTemplates: this.filesOf(template),
-        dagBuilder,
-        diffCalculator,
-        options: all,
-      } as never,
-      () => engine.deploy('R', structuredClone(template) as never)
-    ).then(
-      () => undefined,
-      (error: unknown) => error
-    );
-  }
-
-  /** As an earlier cdkd left the record of `key`, which read `parameter`. */
-  sentTheText(
-    stack: string,
-    id: string,
-    key: string,
-    parameter: string,
-    text: unknown,
-    props?: Bag
-  ): void {
-    if (props !== undefined) this.live.set(id, props);
-    const state = this.states.get(stack)!;
-    const binding = noEchoMacBinding(state.stackInstanceId, stack, REGION);
-    const mac = createHmac('sha256', 'key')
-      .update(noEchoMacMessage(binding, parameter, text)!)
-      .digest();
-    (state.resources[id] as unknown as Bag)['noEchoValueMacs'] = {
-      [key]: { [parameter]: formatNoEchoMac({ keyArn: KEY_ARN, mac }) },
-    };
-  }
-
-  async diff(template: Bag) {
-    logged.all.length = 0;
-    const reads = aws.secretReads;
-    const root = await buildDiffTree({
-      stackName: 'R',
-      displayName: 'R',
-      region: REGION,
-      template: structuredClone(template) as never,
-      nestedTemplates: this.filesOf(template),
-      recursive: true,
-      stateBackend: this.backend as never,
-      diffCalculator: new DiffCalculator(),
-      isNestedChild: false,
-    });
-    const changed: string[] = [];
-    const lines: string[] = [];
-    const walk = (node: typeof root): void => {
-      for (const [id, { changeType }] of node.changes) {
-        if (changeType !== 'NO_CHANGE') changed.push(`${node.stackName}/${id}`);
-      }
-      renderChangeLines(node.changes, (line) => lines.push(line));
-      node.children.forEach(walk);
-    };
-    walk(root);
-    expect(aws.secretReads).toBe(reads);
-    const json = JSON.stringify(diffTreeToJson(root));
-    return {
-      json, changed: changed.sort(), text: [...lines, ...logged.all].join('\n') };
-  }
-
-  expectHidden(...values: string[]): void {
-    for (const shown of [JSON.stringify(this.written), JSON.stringify(logged.all)]) {
-      for (const value of values) {
-        expect(shown).not.toMatch(new RegExp(`(?<![A-Za-z0-9])${value}(?![A-Za-z0-9])`));
-      }
-    }
-    expect(JSON.stringify(this.written)).not.toContain('{{resolve:');
-  }
-}
-
-const warnings = (): string[] => logged.warn.filter((l) => !/create-token ledger|DescribeType/.test(l));
+import { REGION, warnings, World } from './_held-reference-world.js';
 
 const FUNCTION = 'AWS::Lambda::Function';
 const reader = (name: string): Bag => ({
@@ -400,13 +89,7 @@ const LEVELS: Record<string, (world: World, token: string) => { template: Bag; s
   }),
 };
 
-beforeEach(() => {
-  aws.calls = 0;
-  aws.secret = { long: 'plain-secret-value', short: 'q7' };
-  aws.missing = false;
-  kms.usable = true;
-  kms.calls = 0;
-});
+beforeEach(resetDoubles);
 
 const cells = Object.keys(LEVELS).flatMap((level) =>
   [true, false].map((reported) => ({ level, reported }))
