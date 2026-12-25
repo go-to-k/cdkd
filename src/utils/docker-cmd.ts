@@ -29,6 +29,12 @@ export {
   warnFinchArgvExposure,
 } from './docker-cmd/sensitive-env.js';
 export { redactDockerArgvValues } from './docker-cmd/argv-redaction.js';
+export {
+  DockerImageReferenceError,
+  IMAGE_OPERAND_RULE,
+  dockerImageOperand,
+  isDockerImageOperand,
+} from './docker-cmd/image-operand.js';
 export { redactDockerArgvInText } from './docker-cmd/argv-in-text.js';
 export {
   describeDockerExecFailure,
