@@ -38,6 +38,7 @@ import { convertDeleteBag } from '../../scalar-coerce.js';
 import { recreatedAsContext } from '../../../provisioning/inline-parent-holders.js';
 import { replacementDeleteContext, prepareFinalSnapshotForDelete } from './delete-context.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
+import { replaysCreatedResource } from '../../idempotent-create.js';
 
 export async function replaceDeleteFirstAndRecreate(
   run: ReplacementRunState,
@@ -241,6 +242,9 @@ export async function replaceDeleteFirstAndRecreate(
       logicalId,
       {
         stopAtResourceDeadline: true,
+        ...(replaysCreatedResource(replaceProvider, resourceType) && {
+          replayCreatedResource: true,
+        }),
         maxRetries: 8,
         initialDelayMs: 2_000,
         maxDelayMs: 10_000,

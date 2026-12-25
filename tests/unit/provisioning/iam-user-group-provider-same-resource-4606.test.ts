@@ -67,6 +67,7 @@ import { withPrintingSecrets } from '../../../src/deployment/resource-secrets-sc
 import { recordLogOnlyValue, SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { currentLogLineMasker } from '../../../src/utils/log-line-masker.js';
 import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
+import { replaysCreatedResource } from '../../../src/deployment/idempotent-create.js';
 
 // go-to-k/cdkd#7269: a throttled identity read is retried; no real waits.
 beforeEach(() => {
@@ -566,8 +567,7 @@ describe.each(KINDS)(
             maxRetries: 2,
             initialDelayMs: 1,
             maxDelayMs: 1,
-            // A resuming type (resumingCreateTypes): the engine replays it.
-            replayCreatedResource: true,
+            replayCreatedResource: replaysCreatedResource(provider, K.type),
           }
         )
       );

@@ -64,6 +64,7 @@ import {
 import { withRetry } from '../../../src/deployment/retry.js';
 import { replayMadeAnotherResource } from '../../../src/provisioning/auxiliary-failure.js';
 import { AMBIGUOUS_LATCH_TTL_MS } from '../../../src/provisioning/providers/ambiguous-create.js';
+import { replaysCreatedResource } from '../../../src/deployment/idempotent-create.js';
 
 /** The shape `isTransientServerError` / `isAmbiguousOutcomeError` classify (issue #2026). */
 const transient500 = (): Error =>
@@ -262,7 +263,7 @@ describe('KMSProvider CreateKey retry safety (issue #2080)', () => {
 
   const createWithRetry = (props: Record<string, unknown> = KEY_PROPS, logicalId = 'Key') =>
     withRetry(() => provider.create(logicalId, 'AWS::KMS::Key', props), logicalId, {
-      sleep: advancingSleep, replayCreatedResource: true,
+      sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::KMS::Key'),
     });
 
   describe('a follow-up call failing after CreateKey succeeded', () => {
@@ -598,7 +599,7 @@ describe('KMSProvider CreateKey retry safety (issue #2080)', () => {
       aws.loseNextCreateResponse = transient500();
 
       await withRetry(() => provider.create('Key', 'AWS::KMS::Key', KEY_PROPS), 'Key', {
-        sleep: longSleep, replayCreatedResource: true,
+        sleep: longSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::KMS::Key'),
       });
 
       const line = warnSpy.mock.calls
@@ -730,7 +731,7 @@ describe('KMSProvider CreateKey retry safety (issue #2080)', () => {
       const result = await withRetry(
         () => provider.create('Key', 'AWS::KMS::Key', KEY_PROPS),
         'Key',
-        { sleep: longSleep, replayCreatedResource: true }
+        { sleep: longSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::KMS::Key') }
       );
 
       expect(result.physicalId).toBe('key-003');

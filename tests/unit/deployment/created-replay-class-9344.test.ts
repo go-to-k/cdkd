@@ -182,6 +182,14 @@ const throttleAfterCreate = (): Error =>
     PHYSICAL
   );
 
+type Declared = 'none' | 'resuming' | 'idempotent';
+
+function declaration(declared: Declared): Partial<ResourceProvider> {
+  if (declared === 'resuming') return { resumingCreateTypes: new Set([TYPE]) };
+  if (declared === 'idempotent') return { idempotentCreateTypes: new Set([TYPE]) };
+  return {};
+}
+
 describe('the deploy engine CREATE wires the declaration (go-to-k/cdkd#9344)', () => {
   function engineWith(provider: ResourceProvider): InstanceType<typeof DeployEngine> {
     const registry = {
@@ -206,7 +214,7 @@ describe('the deploy engine CREATE wires the declaration (go-to-k/cdkd#9344)', (
     );
   }
 
-  const provider = (declared: boolean): ResourceProvider => ({
+  const provider = (declared: Declared): ResourceProvider => ({
     create: vi
       .fn()
       .mockRejectedValueOnce(throttleAfterCreate())
@@ -214,7 +222,7 @@ describe('the deploy engine CREATE wires the declaration (go-to-k/cdkd#9344)', (
     update: vi.fn(),
     delete: vi.fn().mockResolvedValue(undefined),
     getAttribute: vi.fn(),
-    ...(declared && { idempotentCreateTypes: new Set([TYPE]) }),
+    ...declaration(declared),
   });
   const change = { logicalId: ID, changeType: 'CREATE', resourceType: TYPE, desiredProperties: {} };
   const template = {
@@ -222,7 +230,7 @@ describe('the deploy engine CREATE wires the declaration (go-to-k/cdkd#9344)', (
   } as unknown as CloudFormationTemplate;
 
   it('an undeclared type is not replayed', async () => {
-    const p = provider(false);
+    const p = provider('none');
     await expect(
       provisionResource(
         engineWith(p),
@@ -236,8 +244,8 @@ describe('the deploy engine CREATE wires the declaration (go-to-k/cdkd#9344)', (
     expect(p.create).toHaveBeenCalledTimes(1);
   });
 
-  it('a declared type is replayed and converges', async () => {
-    const p = provider(true);
+  it.each(['resuming', 'idempotent'] as const)('a %s type is replayed and converges', async (declared) => {
+    const p = provider(declared);
     await provisionResource(
       engineWith(p),
       ID,
@@ -250,33 +258,70 @@ describe('the deploy engine CREATE wires the declaration (go-to-k/cdkd#9344)', (
   }, 20_000);
 });
 
-describe('the rollback re-create wires the declaration on both loops (go-to-k/cdkd#9344)', () => {
-  const run = (declared: boolean) => {
-    const create = vi
+describe('an update that re-creates is replayed only for a declared type (go-to-k/cdkd#9344)', () => {
+  // A provider's update() runs its own create() for a changed immutable name (IAM RoleName).
+  const engine = (): InstanceType<typeof DeployEngine> =>
+    new DeployEngine(
+      {} as unknown as never,
+      {} as unknown as never,
+      {} as unknown as never,
+      {} as unknown as never,
+      {} as unknown as never,
+      {},
+      'us-east-1'
+    );
+
+  it.each([
+    ['none', 1],
+    ['resuming', 2],
+  ] as const)('a %s type: %i update attempt(s)', async (declared, calls) => {
+    const update = vi
       .fn()
       .mockRejectedValueOnce(throttleAfterCreate())
+      .mockResolvedValue({ physicalId: PHYSICAL });
+    const p = { ...declaration(declared), update } as unknown as ResourceProvider;
+    await engine()
+      .withRetry(update, ID, undefined, undefined, p, undefined, undefined, TYPE)
+      .catch(() => undefined);
+    expect(update).toHaveBeenCalledTimes(calls);
+  }, 20_000);
+});
+
+describe('the rollback re-create wires the declaration on both loops (go-to-k/cdkd#9344)', () => {
+  // `inner`: a throttle only the inner default loop retries; `outer`: a refusal only the outer
+  // classifier retries. Each proves its own loop forwards the declaration.
+  const run = (declared: Declared, loop: 'inner' | 'outer') => {
+    const failure =
+      loop === 'inner'
+        ? throttleAfterCreate()
+        : markCreatedBeforeFailure(new Error('refused'), ID, TYPE, PHYSICAL);
+    const create = vi
+      .fn()
+      .mockRejectedValueOnce(failure)
       .mockResolvedValue({ physicalId: PHYSICAL, attributes: {} });
-    const p = {
-      ...(declared && { idempotentCreateTypes: new Set([TYPE]) }),
-    } as unknown as ResourceProvider;
+    const p = declaration(declared) as unknown as ResourceProvider;
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const promise = createWithRollbackRetry(p, create, ID, logger as never, undefined, (t) => t, {
-      // The outer loop retries everything, so it alone would replay an undeclared create.
-      isRetryable: () => true,
+      isRetryable: () => loop === 'outer',
       interruptedMessage: 'interrupted',
       resourceType: TYPE,
     });
     return { create, promise };
   };
 
-  it('undeclared: not replayed by either loop', async () => {
-    const { create, promise } = run(false);
-    await expect(promise).rejects.toThrow('LimitExceededException');
+  it.each(['inner', 'outer'] as const)('undeclared: the %s loop does not replay', async (loop) => {
+    const { create, promise } = run('none', loop);
+    await expect(promise).rejects.toThrow(loop === 'inner' ? 'LimitExceededException' : 'refused');
     expect(create).toHaveBeenCalledTimes(1);
   });
 
-  it('declared: replayed', async () => {
-    const { create, promise } = run(true);
+  it.each([
+    ['resuming', 'inner'],
+    ['resuming', 'outer'],
+    ['idempotent', 'inner'],
+    ['idempotent', 'outer'],
+  ] as const)('a %s type: the %s loop replays', async (declared, loop) => {
+    const { create, promise } = run(declared, loop);
     await expect(promise).resolves.toEqual({ physicalId: PHYSICAL, attributes: {} });
     expect(create).toHaveBeenCalledTimes(2);
   }, 20_000);
@@ -396,7 +441,7 @@ function declaredTypes(property: 'resumingCreateTypes' | 'idempotentCreateTypes'
   const declared: string[] = [];
   for (const file of tsFiles('src/provisioning')) {
     const source = readFileSync(file, 'utf8');
-    const uses = source.split(`${property}:`).length - 1;
+    const uses = source.split(property).length - 1;
     if (uses === 0) continue;
     const literal = [
       ...source.matchAll(
@@ -429,5 +474,49 @@ describe('every created-before-failure site is classified (go-to-k/cdkd#9344)', 
     // document keyed by the parent and never mark.
     const unmarked = declared.filter((type) => !resuming.includes(type)).sort();
     expect(unmarked).toEqual(['AWS::Lambda::EventInvokeConfig', 'AWS::S3::BucketPolicy']);
+  });
+});
+
+function callText(source: string, openParen: number): string {
+  let depth = 0;
+  for (let i = openParen; i < source.length; i++) {
+    if (source[i] === '(') depth++;
+    else if (source[i] === ')') {
+      depth--;
+      if (depth === 0) return source.slice(openParen, i + 1);
+    }
+  }
+  throw new Error('unbalanced call');
+}
+
+describe('every retry loop around a create forwards the declaration (go-to-k/cdkd#9344)', () => {
+  const calls = (pattern: RegExp): Array<{ at: string; text: string }> =>
+    tsFiles('src').flatMap((file) => {
+      const source = readFileSync(file, 'utf8');
+      return [...source.matchAll(pattern)].flatMap((m) => {
+        const text = callText(source, m.index + m[0].length - 1);
+        const wrapsCreate = /\.(create|update)\(|withRetry\(create\b|^\(create\b/.test(text);
+        const at = `${file}:${source.slice(0, m.index).split('\n').length}`;
+        return wrapsCreate ? [{ at, text }] : [];
+      });
+    });
+
+  it('a bare withRetry wrapping a create passes replayCreatedResource', () => {
+    // `drift --revert` never replaces, so its update() re-creates nothing.
+    const sites = calls(/(?<![.\w])withRetry\(/g).filter(
+      (c) => !c.at.startsWith('src/deployment/retry.ts') && !c.at.startsWith('src/cli/commands/drift/')
+    );
+    // The rollback re-create (both loops) and revert (both loops), and the two delete-then-create
+    // replacement loops.
+    expect(sites.length).toBeGreaterThanOrEqual(6);
+    for (const site of sites) expect({ at: site.at, forwards: /replayCreatedResource/.test(site.text) }).toEqual({ at: site.at, forwards: true });
+  });
+
+  it("the engine's withRetry around a create or an update is told the type", () => {
+    const sites = calls(/(?<=\b(?:engine|deps))\.withRetry\(/g);
+    expect(sites.length).toBeGreaterThanOrEqual(7);
+    for (const site of sites) {
+      expect({ at: site.at, typed: /,\s*resourceType\s*\)$/.test(site.text) }).toEqual({ at: site.at, typed: true });
+    }
   });
 });

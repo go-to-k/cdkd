@@ -171,6 +171,7 @@ export async function updateWithRollbackRetry(
         shownId,
         {
           logger: maskedLogger,
+          ...(replaysCreatedResource(provider, resourceType) && { replayCreatedResource: true }),
           ...interrupt('Rollback interrupted while retrying a resource update'),
         }
       ),

@@ -459,7 +459,10 @@ export async function updateInPlace(
       logicalId,
       undefined,
       undefined,
-      updateProvider
+      updateProvider,
+      undefined,
+      undefined,
+      resourceType
     );
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);

@@ -466,7 +466,7 @@ the model changed so that an invariant that held on main no longer does.
 | `create-over-leftover/C-prefix` | `Clears = FALSE` (main before #8968: a leftover was deleted only after a success) | ResumeCompletes | **violated: #8968**, pre-fix witness |
 | `create-over-leftover/C-settle-prefix` | `Distinct = FALSE` (main before #8968: the settle could not tell a leftover from the new resource and kept it) | NoLeftoverAfterSuccess | **violated: #8968**, pre-fix witness |
 | `create-over-leftover/C-holder-prefix` | `HolderCheck = FALSE` (no look at other stacks' records) | NoForeignDelete | **violated**, design witness — the endpoint another stack imported is deleted |
-| `created-replay/R` | `StopOnCreated = TRUE`, `MaxFails = 2` (main) | NoResendOverOwn, CauseKept, ResumerRetried | holds (CI) — #9344 fixed |
+| `created-replay/R` | `StopOnCreated = TRUE`, `MaxFails = 2` (main) | NoResendOverOwn, CauseKept | holds (CI) — #9344 fixed |
 | `created-replay/R-prefix` | as R with `StopOnCreated = FALSE` (main before #9344: a create marked created-before-failure was replayed like any other) | NoResendOverOwn | **violated: #9344**, pre-fix witness |
 | `create-slot/C` | `Slot = Lists = TRUE` (main) | NoRefusedCreate, EveryCreateEnds | holds (CI) — #9005 fixed |
 | `create-slot/C-prefix` | `Slot = Lists = FALSE` (main before #9005: every create was sent at once) | NoRefusedCreate | **violated: #9005**, pre-fix witness |

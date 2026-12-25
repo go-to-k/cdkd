@@ -12,9 +12,10 @@
      src/deployment/idempotent-create.ts
 
    Code map:
-     Attempt   one create() under withRetry (retry.ts#withRetry): the main
-               call (sent only when nothing exists or the type resumes), then
-               the follow-up call, which fails or succeeds
+     Attempt   one create() under withRetry (retry.ts#withRetry), or an
+               update() that re-creates: the main call (sent only when nothing
+               exists; a resume sends none), then the follow-up call, which
+               fails or succeeds
      Retry     retry.ts#withRetry after a retryable failure: an error marked
                created-before-failure is replayed only when the provider
                declares the type (idempotent-create.ts#replaysCreatedResource,
@@ -74,10 +75,8 @@ TypeOK ==
   /\ phase \in {"attempt", "followUpFailed", "done", "failed"}
   /\ cause \in {"none", "followUp", "collision"}
 
-\* A create that does not resume never sends its main call over what it made.
-NoResendOverOwn == ~resumes => sends <= 1
+\* The main call is never sent over what an earlier attempt made (a resume sends none).
+NoResendOverOwn == sends <= 1
 \* A failed create reports the failure of its own follow-up call.
 CauseKept == phase = "failed" => cause = "followUp"
-\* A declared type still converges once its follow-up call succeeds.
-ResumerRetried == (resumes /\ phase = "failed") => fails = MaxFails
 =============================================================================
