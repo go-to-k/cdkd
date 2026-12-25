@@ -658,8 +658,16 @@
       "meaning": "a Ctrl-C stopped the replay: every caller keeps the whole segment"
     },
     {
+      "field": "leftAsHeld",
+      "meaning": "properties a restore left with what AWS held: decides which readers are marked; in memory only"
+    },
+    {
       "field": "leftInPlace",
       "meaning": "proven-orphan deletes that left part of what they wrote: handled, counted in warnings"
+    },
+    {
+      "field": "marked",
+      "meaning": "a reader left behind was marked after the last save: `cdkd rollback` saves once more"
     },
     {
       "field": "movedUpstreams",
@@ -672,6 +680,10 @@
     {
       "field": "orphaned",
       "meaning": "resources left in AWS under DeletionPolicy Retain: every caller saves them on `StackState.orphans`"
+    },
+    {
+      "field": "putBack",
+      "meaning": "updates whose restore sent every earlier value, a secret included: their readers owe nothing; in memory only"
     },
     {
       "field": "regeneratedSecrets",
