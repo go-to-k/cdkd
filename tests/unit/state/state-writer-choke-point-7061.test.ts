@@ -141,16 +141,18 @@ const SITES: Record<string, Site> = {
     count: 1,
   },
   ['src/cli/commands/import/capture-with-other-stacks.ts#captureAfterChildren#state']: { kind: 'scrubbed', via: IMPORT_VIA, count: 1 },
-  ['src/cli/commands/import/locked-import.ts#runLockedImport#stackState']: { kind: 'scrubbed', via: IMPORT_VIA, count: 1 },
+  // The second save is the outputs pass after the children's records (#9198).
+  ['src/cli/commands/import/locked-import.ts#runLockedImport#stackState']: { kind: 'scrubbed', via: IMPORT_VIA, count: 2 },
   ['src/cli/commands/import/deployed-only-cross-stack.ts#dropRecordsHeldElsewhere#rewritten']: {
     kind: 'carry',
     why: 'writes back the record read under the lock, minus the dropped rows and the dependencies naming them',
     count: 1,
   },
+  // The second save is the outputs pass after the grandchildren's records (#9198).
   ['src/cli/commands/import/nested.ts#importNestedStackChildrenRecursive#childStackState']: {
     kind: 'scrubbed',
     via: IMPORT_VIA,
-    count: 1,
+    count: 2,
   },
   ['src/cli/commands/rollback/replay.ts#saveState#next()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
   ['src/cli/commands/rollback/replay.ts#runRollbackReplayScoped#<ref>']: {

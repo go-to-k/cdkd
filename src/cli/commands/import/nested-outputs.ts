@@ -1,4 +1,4 @@
-import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { recordedSecrecyOf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { secretNamedAttributeNamesOf } from '../../../deployment/secret-name-needles.js';
 import { credentialOutputAttributeNamesOf } from '../../../provisioning/nested-output-credentials.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -7,18 +7,23 @@ import type { ParentFedParameters } from './nested-noecho.js';
 
 const OUTPUT_ATTRIBUTE_PREFIX = 'Outputs.';
 
-/** A value the outputs pass may read as plain text: no mask and no dynamic reference. */
-function plainScalar(value: unknown): string | undefined {
+function scalarText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (typeof value !== 'string' || mentionsMask(value) || value.includes('{{resolve:')) {
-    return undefined;
-  }
-  return value;
+  return undefined;
+}
+
+/** A passed value as the parameter text a deploy sends: list elements comma-joined. */
+function parameterText(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return scalarText(value);
+  const elements = value.map(scalarText);
+  return elements.every((element) => element !== undefined) ? elements.join(',') : undefined;
 }
 
 /**
  * The values a deploy would pass the child, read from the parent record's resolved `Parameters`.
- * A parameter the parent passes but whose value is not plain is left unbound and its `Default`
+ * A parameter the parent passes but whose recorded value is not clear (masked, a dynamic
+ * reference, a NoEcho position, an unresolved intrinsic) is left unbound and its `Default`
  * dropped, so an output reading it fails closed instead of taking the `Default`.
  */
 export function childParametersFromParentRecord(
@@ -27,19 +32,30 @@ export function childParametersFromParentRecord(
   childTemplate: CloudFormationTemplate,
   parentFed: ParentFedParameters
 ): { parameters: Record<string, string>; template: CloudFormationTemplate } {
-  const passed = parentRecord.resources?.[childLogicalId]?.properties?.['Parameters'];
+  const row = parentRecord.resources?.[childLogicalId];
+  const passed = row?.properties?.['Parameters'];
   const parameters: Record<string, string> = Object.create(null) as Record<string, string>;
   const unbound = new Set<string>(parentFed.secret);
-  if (passed !== null && typeof passed === 'object' && !Array.isArray(passed)) {
+  const fingerprinted =
+    row?.maskedPropertyFingerprints !== undefined &&
+    Object.hasOwn(row.maskedPropertyFingerprints, 'Parameters');
+  if (passed !== null && typeof passed === 'object' && !Array.isArray(passed) && !fingerprinted) {
+    // The record's NoEcho positions under `Parameters`, re-rooted at the parameter's name.
+    const leaves = Array.isArray(row?.noEchoLeaves)
+      ? row.noEchoLeaves.filter((leaf) => leaf[0] === 'Parameters').map((leaf) => leaf.slice(1))
+      : undefined;
+    const source = { properties: passed, ...(leaves !== undefined && { noEchoLeaves: leaves }) };
     for (const [name, value] of Object.entries(passed as Record<string, unknown>)) {
       if (parentFed.secret.has(name)) continue;
-      const scalar = Array.isArray(value)
-        ? value.every((element) => plainScalar(element) !== undefined)
-          ? value.map((element) => plainScalar(element)!).join(',')
-          : undefined
-        : plainScalar(value);
-      if (scalar === undefined) unbound.add(name);
-      else parameters[name] = scalar;
+      const text = parameterText(value);
+      if (
+        text === undefined ||
+        recordedSecrecyOf(source, { field: 'properties', key: name }) !== 'clear'
+      ) {
+        unbound.add(name);
+      } else {
+        parameters[name] = text;
+      }
     }
   } else if (passed !== undefined) {
     for (const name of Object.keys(childTemplate.Parameters ?? {})) unbound.add(name);
@@ -71,9 +87,12 @@ export function childParametersFromParentRecord(
  */
 export function plainNestedOutputAttributes(childRecord: StackState): Record<string, string> {
   const attributes: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(childRecord.outputs ?? {})) {
-    const plain = plainScalar(value);
-    if (plain !== undefined) attributes[`${OUTPUT_ATTRIBUTE_PREFIX}${key}`] = plain;
+  const source = { attributes: childRecord.outputs ?? {} };
+  for (const [key, value] of Object.entries(source.attributes)) {
+    const text = scalarText(value);
+    if (text === undefined) continue;
+    if (recordedSecrecyOf(source, { field: 'attributes', key }) !== 'clear') continue;
+    attributes[`${OUTPUT_ATTRIBUTE_PREFIX}${key}`] = text;
   }
   const secret = new Set([
     ...secretNamedAttributeNamesOf(attributes, childRecord.resources ?? {}, undefined),

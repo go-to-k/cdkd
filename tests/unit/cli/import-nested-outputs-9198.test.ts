@@ -85,6 +85,30 @@ describe('childParametersFromParentRecord (#9198)', () => {
     expect(child.Parameters?.['P']?.Default).toBe(withDefault ? 'the-default' : undefined);
   });
 
+  it.each([
+    ['a NoEcho position under it', { noEchoLeaves: [['Parameters', 'P']] }, ['P']],
+    ['a NoEcho position elsewhere', { noEchoLeaves: [['Other', 'P']] }, []],
+    ['a masked-property fingerprint of Parameters', { maskedPropertyFingerprints: { Parameters: 'h' } }, ['P', 'Q']],
+  ])('leaves unbound what the record marks secret: %s', (_name, marks, unboundNames) => {
+    const parent = parentWith({ P: 'p-text', Q: 'q-text' });
+    Object.assign(parent.resources['Child']!, marks);
+    const child: CloudFormationTemplate = {
+      Parameters: { P: { Type: 'String', Default: 'dp' }, Q: { Type: 'String', Default: 'dq' } },
+      Resources: {},
+    };
+    const { parameters, template } = childParametersFromParentRecord(parent, 'Child', child, {
+      secret: new Set(),
+      positioned: new Set(),
+    });
+    for (const name of ['P', 'Q']) {
+      const unbound = unboundNames.includes(name);
+      expect(Object.hasOwn(parameters, name), name).toBe(!unbound);
+      expect(template.Parameters?.[name]?.Default, name).toBe(
+        unbound ? undefined : name === 'P' ? 'dp' : 'dq'
+      );
+    }
+  });
+
   it('keeps every Default when the parent passes no Parameters', () => {
     const child: CloudFormationTemplate = {
       Parameters: { P: { Type: 'String', Default: 'd' } },
