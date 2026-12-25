@@ -69,18 +69,23 @@ const world = fc.record({
   entry: fc.constantFrom<Entry>(...ENTRIES),
   replaced: fc.integer({ min: 1, max: 3 }),
   createFails: fc.boolean(),
+  noRollback: fc.boolean(),
 });
 
 describe('a killed replacement leaves no unmarked gone record (CdkdDestroyInterrupt, Op = "replace")', () => {
   it('GoneRecordSuspect and DeployConverges at every point a kill can land', async () => {
     const goneKept = new Map<Entry, number>();
     await fc.assert(
-      fc.asyncProperty(world, async ({ entry, replaced, createFails }) => {
+      fc.asyncProperty(world, async ({ entry, replaced, createFails, noRollback }) => {
         const h = replacementHarness();
         h.createFailsOnce = createFails;
         const ids = Array.from({ length: replaced }, (_, i) => `L${i}`);
-        await h.deploy({ entry, ids }).catch(() => undefined);
-        for (const { body, live } of h.trace) {
+        await h.deploy({ entry, ids, noRollback }).catch(() => undefined);
+        // The rollback's own deletes are journaled first and outside this marker: a kill there is
+        // not this model's. Its end state is.
+        const start = h.rollbackStartedAt;
+        const points = start === undefined ? h.trace : [...h.trace.slice(0, start), h.trace.at(-1)!];
+        for (const { body, live } of points) {
           const stopped = structuredClone(body);
           // GoneRecordSuspect
           const suspects = destroySuspectsOf(stopped);

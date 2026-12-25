@@ -37,6 +37,8 @@ export interface Harness {
   order: string[];
   store: { state: StackState | undefined };
   saves: StackState[];
+  /** `trace` length when the automatic rollback journaled its start. */
+  rollbackStartedAt: number | undefined;
   /** The stored body and what AWS holds after each delete, create and save: what a kill leaves. */
   trace: Array<{ body: StackState; live: Set<string> }>;
   /** The stored body each time a delete of the named physical id was sent. */
@@ -215,6 +217,9 @@ export function replacementHarness(): Harness {
         loadRollbackJournal: vi.fn(async () => null),
         saveRollbackJournal: vi.fn(async () => undefined),
         appendRollbackJournalSegment: vi.fn(async (_stack: string, _region: string, segment: unknown) => {
+          if ((segment as { reason?: unknown }).reason === 'auto-rollback-started') {
+            h.rollbackStartedAt ??= h.trace.length;
+          }
           h.journals.push({ segments: [structuredClone(segment) as Harness['journals'][number]['segments'][number]] });
         }),
         deleteRollbackJournal: vi.fn(async () => undefined),
