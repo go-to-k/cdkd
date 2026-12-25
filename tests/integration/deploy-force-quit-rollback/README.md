@@ -38,10 +38,20 @@ and say the killed deploy's process is no longer running (issue
 [#9279](https://github.com/go-to-k/cdkd/issues/9279)). Then
 `cdkd force-unlock` releases the lock the force-quit leaves, and
 `cdkd rollback --force` puts the parameter, the queue and the function back to
-v1 and deletes the journal. The run ends with a destroy and an orphan check.
+v1 and deletes the journal.
 
-Before the fix, both arms exited with no journal, and `cdkd rollback` answered
-`Nothing to roll back`.
+3. **SIGKILL** (issue [#9293](https://github.com/go-to-k/cdkd/issues/9293)):
+   the same v2 deploy is killed outright, so it never finishes its event
+   history. Its run file is stored and `index.json` does not name it, and
+   `cdkd events --json` must still list it, newest, with result `UNKNOWN`.
+   Nothing reverts this arm: after `cdkd force-unlock`, the destroy starts
+   from the killed deploy's partly-v2 stack.
+
+The run ends with a destroy and an orphan check.
+
+Without the #6894 fix, arms 1 and 2 exit with no journal, and `cdkd rollback`
+answers `Nothing to roll back`. Without the #9293 fix, arm 3's run is missing
+from `cdkd events`.
 
 ## Run
 

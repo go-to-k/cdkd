@@ -746,6 +746,10 @@ describe('the run listing falls back to <unrenderable> too (issue #2438)', () =>
       result: ALL_CONTROL,
       eventCount: ALL_CONTROL,
     });
+    // The index names no run file, so list none the reader would add beside it (#9293).
+    mockListRawKeys.mockImplementation(async (prefix: string) =>
+      [INDEX_KEY].filter((k) => k.startsWith(prefix))
+    );
 
     await runEvents(['TestStack']);
 

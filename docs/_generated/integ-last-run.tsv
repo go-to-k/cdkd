@@ -190,7 +190,7 @@ deletion-policy-snapshot	2026-11-28T19:04:50Z	PASS	281	verify.sh	us-west-2 lane 
 deletion-policy-snapshot-heavy	2026-12-23T11:34:58Z	PASS	1077	verify.sh	PR 9009 at 809cd23f1e; rc ok, orph clean; own bucket; new another-cluster arm
 depends-on-flip	2026-11-29T12:47:23Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 deploy-first-force-quit	2026-12-23T03:37:51Z	PASS	165	verify.sh	rc ok, orph clean, #8971
-deploy-force-quit-rollback	2026-12-25T05:36:32Z	PASS	231	verify.sh	#9279: rc ok, orph clean
+deploy-force-quit-rollback	2026-12-25T08:35:29Z	PASS	285	verify.sh	rc ok, orph clean; #9279 lock step + SIGKILL arm lists the killed run UNKNOWN (#9293); own state bucket
 deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#7481)
 destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 destroy-data-guard	2026-12-23T15:21:40Z	PASS	105	verify.sh	PR 8892 at 547d562112: rc ok, orph clean

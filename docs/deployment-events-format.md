@@ -255,8 +255,9 @@ truth, and `cdkd events` copes when the summary or a file is incomplete:
 
 - **`index.json` is missing or unreadable.** cdkd lists the run files and
   takes each result from the run's last `RUN_FINISHED`.
-- **A run has no `RUN_FINISHED`**, because it was interrupted. cdkd reports
-  its result as `UNKNOWN`, never as `FAILED`.
+- **A run has no `RUN_FINISHED`**, because it was interrupted. It is not in
+  `index.json`, which a run joins only when it finishes, so cdkd lists it from
+  its file and reports its result as `UNKNOWN`, never as `FAILED`.
 - **A run file ends in a half-written line.** cdkd skips that line and prints
   the rest.
 - **The stack was destroyed.** cdkd still finds the history, because it finds
