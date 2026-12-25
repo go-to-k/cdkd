@@ -387,6 +387,26 @@ describe('a secret that left its key in AWS', () => {
       .map(([kindName, kind]) => [shapeName, kindName, shape, kind] as const)
   );
 
+  it('shows the Region and the stack name, though a NoEcho value is the same text', async () => {
+    const h = await movedReadbackHarness(PLAIN_ROUTE);
+    const extra = {
+      Parameters: {
+        Where: { Type: 'String', NoEcho: true, Default: 'us-east-1' },
+        Which: { Type: 'String', NoEcho: true, Default: STACK },
+      },
+    };
+    await h.deploy({ Own: { A: { Ref: 'Where' }, B: { Ref: 'Which' } } }, { extra });
+    h.live.model!['Description'] = 'us-east-1';
+    h.live.model!['Own'].C = STACK;
+    const { output } = await verdictOf(h, h.states.get(STACK)!);
+    const report = JSON.parse(output) as Bag | Bag[];
+    const { drifted } = (Array.isArray(report) ? report[0] : report) as Bag;
+    const { changes } = (drifted as Bag[]).find(({ logicalId }) => logicalId === 'R')!;
+    expect(
+      Object.fromEntries((changes as Bag[]).map(({ path, awsValue }) => [path, awsValue]))
+    ).toEqual({ Description: 'us-east-1', 'Own.C': STACK });
+  });
+
   it.each(ROWS)('%s, %s: is neither printed nor saved', async (...row) => {
     const [, kindName, shape, kind] = row;
     const leaks: string[] = [];
