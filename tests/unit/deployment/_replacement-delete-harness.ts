@@ -14,6 +14,7 @@ import type {
   UpdateContext,
 } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 
 export const DELETE_FIRST_TYPE = 'AWS::EC2::SubnetRouteTableAssociation';
 export const PLAIN_TYPE = 'AWS::SQS::QueuePolicy';
@@ -43,6 +44,12 @@ export interface Harness {
   /** Throws from the delete of the named physical id. */
   deleteFails: Map<string, () => Error>;
   createFails: boolean;
+  /** `Other` runs after the replaced ids and its update fails. */
+  otherFailsAfter: boolean;
+  /** Each rollback journal the deploy saved. */
+  journals: Array<{ segments: Array<{ operations: CompletedOperation[] }> }>;
+  /** Physical ids whose delete hands the resource over to its parent, leaving it alive. */
+  handOver: Set<string>;
   /** Fails only the next create. */
   createFailsOnce: boolean;
   provider: ResourceProvider;
@@ -52,7 +59,7 @@ export interface Harness {
     noRollback?: boolean;
     marker?: StackState['destroyUnsettled'];
     concurrency?: number;
-  }): Promise<{ state: StackState }>;
+  }): Promise<{ state: StackState; completedOperations: CompletedOperation[] }>;
 }
 
 export function replacementHarness(): Harness {
@@ -67,6 +74,9 @@ export function replacementHarness(): Harness {
     deleteFails: new Map<string, () => Error>(),
     createFails: false,
     createFailsOnce: false,
+    handOver: new Set<string>(),
+    otherFailsAfter: false,
+    journals: [],
   } as unknown as Harness;
   let entry: Entry = 'delete-first-type';
   const snap = (): void => {
@@ -89,8 +99,10 @@ export function replacementHarness(): Harness {
     h.atDelete.set(physicalId, structuredClone(h.store.state!));
     const failure = h.deleteFails.get(physicalId);
     if (failure !== undefined) throw failure();
+    if (h.handOver.has(physicalId)) return { outcome: 'deleted' as const, handedOver: true as const };
     h.live.delete(physicalId);
     snap();
+    return undefined;
   };
   h.provider = {
     create: vi.fn(create),
@@ -104,6 +116,9 @@ export function replacementHarness(): Harness {
         context?: UpdateContext
       ) => {
         h.order.push(`update ${physicalId}`);
+        if (h.otherFailsAfter && logicalId === 'Other') {
+          throw new Error('ValidationException: the update was refused');
+        }
         if (entry === 'update-unsupported-fallback' && logicalId !== 'Other') {
           const error = new Error('the type does not support updates');
           error.name = 'UnsupportedActionException';
@@ -165,6 +180,9 @@ export function replacementHarness(): Harness {
         }),
         loadRollbackJournal: vi.fn(async () => null),
         saveRollbackJournal: vi.fn(async () => undefined),
+        appendRollbackJournalSegment: vi.fn(async (_stack: string, _region: string, segment: unknown) => {
+          h.journals.push({ segments: [structuredClone(segment) as Harness['journals'][number]['segments'][number]] });
+        }),
         deleteRollbackJournal: vi.fn(async () => undefined),
         purgeRollbackJournalVersions: vi.fn(async () => undefined),
         rollbackJournalReadAbsent: vi.fn(() => false),
@@ -174,7 +192,10 @@ export function replacementHarness(): Harness {
         acquireLockWithRetry: vi.fn(async () => undefined),
         releaseLock: vi.fn(async () => undefined),
       } as unknown as never,
-      { getDirectDependencies: () => [] } as unknown as never,
+      {
+        getDirectDependencies: (_dag: unknown, id: string) =>
+          h.otherFailsAfter && id === 'Other' ? ids : [],
+      } as unknown as never,
       {} as unknown as never,
       registry as unknown as never,
       {
@@ -265,13 +286,13 @@ export function replacementHarness(): Harness {
       currentState,
       changes,
       {} as never,
-      [['Other', ...ids]],
+      h.otherFailsAfter ? [ids, ['Other']] : [['Other', ...ids]],
       'MyStack',
       template,
       undefined,
       undefined,
       'etag-0'
-    )) as unknown as { state: StackState };
+    )) as unknown as { state: StackState; completedOperations: CompletedOperation[] };
   };
   return h;
 }

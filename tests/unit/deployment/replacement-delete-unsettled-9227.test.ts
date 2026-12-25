@@ -194,6 +194,15 @@ describe('a replacement deleting its old resource marks it first (go-to-k/cdkd#9
     expect(h.store.state!.destroyUnsettled).toBeUndefined();
   });
 
+  it('an old resource its delete handed over stays alive, so the mark settles', async () => {
+    h.handOver.add('Link-a');
+    h.createFailsOnce = true;
+    await expect(h.deploy()).rejects.toThrow();
+    expect(h.live.has('Link-a')).toBe(true);
+    expect(h.store.state!.resources['Link']!.physicalId).toBe('Link-a');
+    expect(h.store.state!.destroyUnsettled).toBeUndefined();
+  });
+
   it('a delete that failed with an unknown outcome stays marked', async () => {
     h.deleteFails.set('Link-a', () => new Error('InternalError: try again'));
     await expect(h.deploy()).rejects.toThrow();
@@ -228,6 +237,17 @@ describe('a replacement deleting its old resource marks it first (go-to-k/cdkd#9
     expect(h.atDelete.get('Link-a')!.resources['Link']!.physicalId).toBe('Link-b');
     expect(h.live.has('Link-a')).toBe(false);
     expect(markerSaves(h)).toEqual([]);
+  });
+
+  it('create-first: an old copy a failed marker save kept journals as kept, never unconfirmed', async () => {
+    h.failSaveWhen = (state) => state.destroyUnsettled !== undefined;
+    h.otherFailsAfter = true;
+    await expect(h.deploy({ entry: 'create-first-inline-delete' })).rejects.toThrow();
+    expect(h.order).not.toContain('delete Link-a');
+    const op = h.journals
+      .flatMap((j) => j.segments.flatMap((s) => s.operations))
+      .find((o) => o.logicalId === 'Link');
+    expect(op).toMatchObject({ physicalId: 'Link-b', oldResourceMaySurvive: 'kept' });
   });
 
   it('a clean automatic rollback of the failed replacement clears the mark', async () => {
