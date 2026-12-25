@@ -342,15 +342,17 @@ describe("a pipe's parameter blocks on drift (go-to-k/cdkd#8448)", () => {
     expect(driftedPaths(await runDrift(['--json']))).toEqual(['SourceParameters.FilterCriteria']);
   });
 
-  it('an undeclared TargetParameters read back empty stays uncompared, as CloudFormation does', async () => {
-    // An undeclared top-level key captured empty is never compared
-    // (`undeclaredEmptyObservedKeys`, #1498), like EnrichmentParameters;
-    // CloudFormation's drift compares only what the template declares.
+  it('an undeclared TargetParameters captured empty and set later is drift, and --revert clears it (#9286)', async () => {
     live.pipe = liveFor(bareTemplate());
     const resource = await captured(bareTemplate());
-    liveTarget()['InputTemplate'] = 'added';
     mockGetState.mockResolvedValue(stack(resource));
     expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    liveTarget()['InputTemplate'] = 'added';
+    expect(driftedPaths(await runDrift(['--json'])).join()).toContain('TargetParameters');
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    expect(exitCode()).toBe(0);
+    expect(liveTarget()['InputTemplate'] ?? '').toBe('');
   });
 
   for (const label of ['a template baseline', 'an observed baseline'] as const) {

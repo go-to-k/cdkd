@@ -296,17 +296,19 @@ if [ "${MFA_P2E}" != "$(printf 'OFF\tTrue')" ]; then
   exit 1
 fi
 echo "    leftover seeded (${MFA_P2E})"
-# This drift must be clean: over the `[]` baseline the leftover is not drift, so `--accept` cannot
-# seed it. It also proves the re-send changed nothing else.
+# Over the `[]` baseline the factor is drift (#9286), and nothing else is: the re-send changed no
+# other property.
 set +e
 DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
 DRIFT_RC=$?
 set -e
-if [ "${DRIFT_RC}" -ne 0 ]; then
+P2E_PATHS="$(printf '%s\n' "${DRIFT_OUT}" | sed -n 's/^    - \([A-Za-z0-9.]*\):.*/\1/p')"
+if [ "${DRIFT_RC}" -ne 1 ] || [ "${P2E_PATHS}" != "EnabledMfas" ]; then
   printf '%s\n' "${DRIFT_OUT}" >&2
-  echo "FAIL: cdkd drift after the out-of-band seed exited ${DRIFT_RC}, expected 0 (the UpdateUserPool re-send changed another property?)" >&2
+  echo "FAIL: cdkd drift after the out-of-band seed exited ${DRIFT_RC} naming '${P2E_PATHS}', expected 1 naming EnabledMfas alone (#9286)" >&2
   exit 1
 fi
+# The leftover's own baseline, as a cdkd before #7128 recorded it.
 # Keep as assignments: a failed read or jq then aborts under `set -e` instead of uploading an
 # empty file.
 P2E_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"

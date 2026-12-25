@@ -44,7 +44,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['applyUpdate', update, 'applyUpdate', 8],
   ['applyTagDiff', update, 'applyTagDiff', 6],
   ['delete', del, 'deleteImpl', 5],
-  ['readCurrentState', readState, 'readCurrentState', 4],
+  ['readCurrentState', readState, 'readCurrentState', 5],
   ['canonicalizeDriftPair', readState, 'canonicalizeDriftPair', 4],
   ['import', readState, 'importImpl', 1],
 ];

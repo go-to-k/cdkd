@@ -329,8 +329,10 @@ a member the update leaves out, so removing it is not enough:
 
 Drift does not report every member set outside cdkd, and the revert leaves one it
 does not report. Most of these are compared once your template declares them,
-such as a DynamoDB table's `WarmThroughput` and a REST API stage's
-`MethodSettings` members.
+such as a DynamoDB table's `WarmThroughput`. In a REST API stage's
+`MethodSettings`, an entry added for another path or method is reported, and the
+revert removes it. In an entry your template declares, only the members it
+declares are compared.
 
 A member your template declares is never cleared this way.
 
