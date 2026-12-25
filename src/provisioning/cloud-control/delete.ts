@@ -81,6 +81,7 @@ import { CC_ROUTED_SDK_SNAPSHOT_TYPES, ccSdkHandOffAccepts } from '../final-snap
 import { ipamPoolCidrReleaseBudgetMs, MAX_IPAM_RECHECKS } from '../ipam-pool-cidr-release.js';
 import { awaitIpamPoolCidrRelease, isCidrHasAllocationsRefusal } from './delete-ipam-release.js';
 import { refusedBuiltInObjectType } from './customer-profiles-built-in-object-type.js';
+import { stagingPropagationWait } from './staging-propagation-resend.js';
 import { confirmDeleteNotFound } from './delete-false-not-found.js';
 import {
   isResourceDeadlineStop,
@@ -569,6 +570,12 @@ export async function deleteThroughCloudControl(
   let ipamReleased = false;
   let ipamRechecks = 0;
   let stageDetached = false;
+  const waitedForStaging = stagingPropagationWait(
+    resourceType,
+    logicalId,
+    (ms) => this.sleep(ms),
+    (message) => this.logger.info(message)
+  );
   let unsettledResends = 0;
   let falseNotFoundResends = 0;
   let deleteSentThisAttempt = false;
@@ -767,6 +774,7 @@ export async function deleteThroughCloudControl(
           continue;
         }
       }
+      if (await waitedForStaging(error)) continue;
       const stageRefusal =
         resourceType === 'AWS::ApiGateway::ClientCertificate'
           ? await clientCertificateRefusal(

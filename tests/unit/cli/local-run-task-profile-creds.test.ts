@@ -190,6 +190,7 @@ describe('buildRunEcsTaskOptions: the credentials file reaches the runner (issue
     containerPath: '/cdkd-aws/credentials',
     profileName: 'my-sso',
     dispose: async () => {},
+    release: () => {},
   };
 
   it('mounts the file the channels produced, with the three fields the runner needs', () => {

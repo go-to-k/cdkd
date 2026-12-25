@@ -33,7 +33,10 @@ the start of its update, then:
    journal. Its exit code is not readable there, so the journal is the
    assertion.
 
-After each, `cdkd force-unlock` releases the lock the force-quit leaves, and
+After each, a `cdkd rollback` run before the unlock must refuse on the lock
+and say the killed deploy's process is no longer running (issue
+[#9279](https://github.com/go-to-k/cdkd/issues/9279)). Then
+`cdkd force-unlock` releases the lock the force-quit leaves, and
 `cdkd rollback --force` puts the parameter, the queue and the function back to
 v1 and deletes the journal. The run ends with a destroy and an orphan check.
 

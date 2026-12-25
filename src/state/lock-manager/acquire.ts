@@ -2,6 +2,7 @@ import { cdkdRemedy } from '../../utils/pasteable-command.js';
 import type { LockManager } from '../lock-manager.js';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import type { LockInfo } from '../../types/state.js';
+import { lockHolderLiveness } from '../lock-holder-liveness.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { LockError } from '../../utils/error-handler.js';
 import {
@@ -223,9 +224,17 @@ export async function acquireLockWithRetry(
         ? `Locked by: ${formatLockOwner(lockInfo.owner)}` +
           `${lockInfo.operation ? `, operation: ${formatLockOperation(lockInfo.operation)}` : ''}` +
           `, ${expiry}. ` +
+          goneHolderClause(lockInfo.owner) +
           recovery
         : `No lock could be read after the last failed attempt, so it was most likely released ` +
           `just now: re-run the command. If this repeats, lock.json may hold a body that is not ` +
           `a readable lock. ${recovery}`)
   );
+}
+
+function goneHolderClause(owner: unknown): string {
+  const liveness = lockHolderLiveness(owner);
+  return liveness.state === 'gone'
+    ? `No process ${liveness.pid} is running on this machine, so that run was probably killed or crashed. `
+    : '';
 }

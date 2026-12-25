@@ -322,6 +322,25 @@ interrupt_arm() {
   fi
   echo "    OK: ${arm}: an interrupted journal segment with the completed updates"
 
+  echo "==> Arm ${arm}: cdkd rollback before force-unlock names the killed deploy as gone"
+  local locked_log="${LOG_DIR}/${arm}-rollback-locked.log"
+  if node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --stack-region "${REGION}" --force >"${locked_log}" 2>&1; then
+    echo "FAIL: ${arm}: cdkd rollback ran while the killed deploy's lock was still held" >&2
+    cat "${locked_log}" >&2
+    exit 1
+  fi
+  if ! grep -q "No process ${node_pid} is running on this machine" "${locked_log}"; then
+    if grep -q "cdkd force-unlock ${STACK}" "${locked_log}"; then
+      echo "FAIL: ${arm}: the lock refusal does not say process ${node_pid} is gone (wording drifted?):" >&2
+    else
+      echo "FAIL: ${arm}: cdkd rollback did not refuse on the lock:" >&2
+    fi
+    cat "${locked_log}" >&2
+    exit 1
+  fi
+  echo "    OK: ${arm}: the lock refusal says process ${node_pid} no longer runs"
+
   echo "==> Arm ${arm}: force-unlock, then cdkd rollback --force"
   node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --stack-region "${REGION}" --yes
