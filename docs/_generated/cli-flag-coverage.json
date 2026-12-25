@@ -4619,6 +4619,7 @@
     "--auto",
     "--auto-enable-io",
     "--auto-resume",
+    "--auto-rollback-configuration",
     "--auto-scaling-group-name",
     "--auto-scaling-group-names",
     "--auto-terminate",

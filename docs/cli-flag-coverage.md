@@ -158,6 +158,7 @@ These are mostly third-party CLI flags (`--query` for `aws` / `--region` for `aw
 - `--auto`
 - `--auto-enable-io`
 - `--auto-resume`
+- `--auto-rollback-configuration`
 - `--auto-scaling-group-name`
 - `--auto-scaling-group-names`
 - `--auto-terminate`
@@ -283,6 +284,5 @@ These are mostly third-party CLI flags (`--query` for `aws` / `--region` for `aw
 - `--db-cluster-snapshot-identifier`
 - `--db-instance-automated-backups-arn`
 - `--db-instance-class`
-- `--db-instance-identifier`
 
 _(814 more entries truncated — see `docs/_generated/cli-flag-coverage.json` for the full list.)_

@@ -57,6 +57,10 @@ const UNDECLARED_UNCOMPARED_KEYS: Readonly<Record<string, readonly string[]>> = 
   'AWS::RDS::GlobalCluster': ['SourceDBClusterIdentifier'],
   'AWS::DocDB::GlobalCluster': ['SourceDBClusterIdentifier'],
   'AWS::Neptune::GlobalCluster': ['SourceDBClusterIdentifier'],
+  // The reads report the service's own activity: the group's last deployment, a device's last uplink.
+  'AWS::CodeDeploy::DeploymentGroup': ['Deployment'],
+  'AWS::IoTWireless::WirelessDevice': ['LastUplinkReceivedAt'],
+  'AWS::IoTWireless::WirelessGateway': ['LastUplinkReceivedAt'],
 };
 
 /**
