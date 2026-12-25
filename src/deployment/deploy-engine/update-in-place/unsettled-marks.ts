@@ -90,10 +90,13 @@ export function unsettledMarkSinks(
   };
 }
 
+/** The calls that reach a custom resource's handler; its others only carry the response. */
+const HANDLER_CALLS: ReadonlySet<string> = new Set(['InvokeCommand', 'PublishCommand']);
+
 /**
  * Notes that AWS accepted a write of this update, so a failure after it (a wait, a second call) is
  * reverted from what was sent. Cloud Control marks what its patch touched, a nested stack's writes
- * belong to its own resources, and a custom resource's handler answers for its own.
+ * belong to its own resources.
  */
 export function acceptedWriteNoter(
   engine: Pick<DeployEngine, 'replacementRun' | 'unsettledMarks'>,
@@ -103,21 +106,19 @@ export function acceptedWriteNoter(
     provider: ResourceProvider;
     provisionedBy: string | undefined;
   }
-): { note: (() => void) | undefined; stop: () => void } {
+): { note: ((commandName: string) => void) | undefined; stop: () => void } {
   // The writes after a provider starts its own replacement go to the new copy.
   let replacing = false;
   const stop = (): void => {
     replacing = true;
   };
-  if (
-    update.provisionedBy === 'cc-api' ||
-    update.resourceType === 'AWS::CloudFormation::Stack' ||
-    isCustomResourceType(update.resourceType)
-  ) {
+  if (update.provisionedBy === 'cc-api' || update.resourceType === 'AWS::CloudFormation::Stack') {
     return { note: undefined, stop };
   }
+  const custom = isCustomResourceType(update.resourceType);
   return {
-    note: () => {
+    note: (commandName) => {
+      if (custom && !HANDLER_CALLS.has(commandName)) return;
       if (
         update.provider.marksEveryWrite === true &&
         (engine.unsettledMarks.get(update.logicalId)?.size ?? 0) > 0

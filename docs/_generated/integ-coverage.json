@@ -11390,6 +11390,7 @@
         "eventsourcemapping-race",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "fifo-sqs-event-source",
         "full-stack-demo",
         "gc-custom-asset-names",
@@ -11716,6 +11717,9 @@
         "export-imported-bucket-notification": [
           "l2",
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "fifo-sqs-event-source": [
           "l2",

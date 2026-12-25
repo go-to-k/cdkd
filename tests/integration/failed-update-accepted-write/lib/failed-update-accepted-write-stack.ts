@@ -1,14 +1,38 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import type { Construct } from 'constructs';
+
+/** Records what it was asked, then fails in version 2. Without log permissions it leaves no log group. */
+const handlerCode = (version: number): string => `import boto3
+import cfnresponse
+def handler(event, context):
+    try:
+        ssm, props = boto3.client('ssm'), event['ResourceProperties']
+        if event['RequestType'] == 'Delete':
+            try:
+                ssm.delete_parameter(Name=props['Parameter'])
+            except ssm.exceptions.ParameterNotFound:
+                pass
+        else:
+            old = event.get('OldResourceProperties', {}).get('Value', 'none')
+            value = 'value=%s old=%s handler=v${version}' % (props['Value'], old)
+            ssm.put_parameter(Name=props['Parameter'], Value=value, Type='String', Overwrite=True)
+            if ${version} == 2:
+                raise Exception('cdkd-9329 handler v2 always fails')
+        cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, 'cdkd-9329')
+    except Exception as e:
+        cfnresponse.send(event, context, cfnresponse.FAILED, {}, 'cdkd-9329', reason=str(e))
+`;
 
 const awsManaged = (name: string): string => `arn:aws:iam::aws:policy/${name}`;
 
 /**
  * `fail` and `failAgain` attach one policy and then fail on one that does not exist. Two sibling
  * resources attach policies of their own to the same role, which no revert may touch. `rules` opens
- * one port and then fails on a rule AWS cannot parse, so AWS also refuses to undo that rule.
+ * one port and then fails on a rule AWS cannot parse, so AWS also refuses to undo that rule. `handler`
+ * changes a custom resource together with its handler, whose new code writes and then fails.
  */
 export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -18,6 +42,7 @@ export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
       fail: ['AmazonSQSReadOnlyAccess', 'CdkdNoSuchPolicy'],
       failAgain: ['AmazonSNSReadOnlyAccess', 'CdkdNoSuchPolicy'],
       rules: [],
+      handler: [],
       third: ['AmazonSNSReadOnlyAccess'],
     };
     const mode = process.env.CDKD_TEST_MODE ?? 'base';
@@ -61,6 +86,45 @@ export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
       policyName: 'SiblingInline',
       roles: [role.ref],
       policyDocument: document,
+    });
+    const parameter = `/cdkd/${this.stackName}/handler`;
+    const handlerRole = new iam.CfnRole(this, 'HandlerRole', {
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          { Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' },
+        ],
+      },
+      policies: [
+        {
+          policyName: 'Parameter',
+          policyDocument: {
+            Version: '2012-10-17',
+            Statement: [
+              {
+                Effect: 'Allow',
+                Action: ['ssm:PutParameter', 'ssm:DeleteParameter'],
+                Resource: `arn:aws:ssm:${this.region}:${this.account}:parameter${parameter}`,
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const handler = new lambda.CfnFunction(this, 'Handler', {
+      runtime: 'python3.13',
+      handler: 'index.handler',
+      role: handlerRole.attrArn,
+      timeout: 30,
+      code: { zipFile: handlerCode(mode === 'handler' ? 2 : 1) },
+    });
+    new cdk.CfnResource(this, 'Thing', {
+      type: 'Custom::Thing',
+      properties: {
+        ServiceToken: handler.attrArn,
+        Parameter: parameter,
+        Value: mode === 'handler' ? 'two' : 'one',
+      },
     });
     new cdk.CfnOutput(this, 'RoleName', { value: role.ref });
   }

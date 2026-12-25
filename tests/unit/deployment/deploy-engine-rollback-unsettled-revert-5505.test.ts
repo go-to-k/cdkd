@@ -105,6 +105,8 @@ async function deploy(opts: {
   journal?: Array<Record<string, unknown>>;
   /** Only a Cloud Control handler can remove the resource it updates. */
   route?: 'sdk' | 'cc-api';
+  /** The resource's type; a Firehose stream by default. */
+  type?: string;
 }): Promise<Run> {
   const route = opts.route ?? 'sdk';
   const calls: Call[] = [];
@@ -160,7 +162,7 @@ async function deploy(opts: {
     resources: {
       S: {
         physicalId: 'stream',
-        resourceType: TYPE,
+        resourceType: opts.type ?? TYPE,
         properties: { DeliveryStreamName: 'stream' },
         attributes: {},
         dependencies: [],
@@ -1803,7 +1805,7 @@ describe('acceptedWriteNoter', () => {
       provisionedBy,
     });
     if (replaced) noter.stop();
-    noter.note?.();
+    noter.note?.('UpdateThingCommand');
     return acceptedWrites.has('R');
   };
 
@@ -1868,5 +1870,52 @@ describe("a value AWS always reads back in its own spelling (go-to-k/cdkd#9327)"
     });
     expect(run.thrown).toBeUndefined();
     expect(run.saved?.resources['S']?.unsettledProperties).toEqual(left);
+  });
+});
+
+describe('a custom resource whose handler fails its Update (go-to-k/cdkd#9329)', () => {
+  const CR = 'Custom::Thing';
+  const before = { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:h', Name: 'old' };
+  const after = { ...before, Name: 'new' };
+  const template = {
+    Resources: { S: { Type: CR, Properties: after } },
+  } as unknown as CloudFormationTemplate;
+  const failed = (commandName: string, clientName: string, revert?: () => void) =>
+    deploy({
+      type: CR,
+      record: { properties: before },
+      template,
+      update: async (call) => {
+        accept(commandName, clientName);
+        if (call === 0) throw failure('the handler reported FAILED');
+        revert?.();
+      },
+    });
+
+  it.each([
+    ['InvokeCommand', 'LambdaClient'],
+    ['PublishCommand', 'SNSClient'],
+  ])('calls the handler again with the previous properties after %s', async (command, client) => {
+    const run = await failed(command, client);
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls[1]).toMatchObject({ props: before, prev: after });
+    expect(run.saved?.resources['S']?.properties).toEqual(before);
+    expect(keptForRevertFailed(run)).toBe(false);
+  });
+
+  it('is not called again when the request never reached the handler', async () => {
+    // cdkd's own placeholder for the response, written before the handler is called.
+    const run = await failed('PutObjectCommand', 'S3Client');
+    expect(run.calls).toHaveLength(1);
+    expect(keptForRevertFailed(run)).toBe(true);
+  });
+
+  it('is called once for the rollback, and kept for a retry, when that call fails too', async () => {
+    const run = await failed('InvokeCommand', 'LambdaClient', () => {
+      throw failure('the handler reported FAILED again');
+    });
+    expect(run.calls).toHaveLength(2);
+    expect(keptForRevertFailed(run)).toBe(true);
+    expect(warned('could not revert the failed update')).toBe(true);
   });
 });

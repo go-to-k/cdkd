@@ -244,6 +244,25 @@ PHYS_AFTER=$(state_json | jq -r --arg id "$(table_id)" '.resources[$id].physical
 echo "    OK: --revert restored the tag on the same table (identity proven, CreationDateTime and physicalId kept since before the tag change)"
 check_drift "drift --revert"
 
+echo "==> AWS refuses the policy a deploy adds, over one put there by hand: the hand-made one stays (#9333)"
+deploy_phase true v2
+check_live_policy absent
+aws dynamodb put-resource-policy --region "${REGION}" --resource-arn "${TABLE_ARN}" --policy "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"$(cut -d: -f5 <<<"${TABLE_ARN}")\"},\"Action\":\"dynamodb:BatchGetItem\",\"Resource\":\"*\"}]}" >/dev/null
+check_live_policy present dynamodb:BatchGetItem
+REFUSED_LOG="$(mktemp)"
+REFUSED_RC=0
+CDKD_TEST_REFUSED=true deploy_phase true v2 >"${REFUSED_LOG}" 2>&1 || REFUSED_RC=$?
+cat "${REFUSED_LOG}"
+[ "${REFUSED_RC}" -ne 0 ] || { echo "FAIL: AWS took the policy naming no real action" >&2; exit 1; }
+sleep 15
+check_live_policy present dynamodb:BatchGetItem
+grep -q 'ResourcePolicy' "${REFUSED_LOG}" || { echo "FAIL: the rollback did not name the policy it left" >&2; exit 1; }
+UNSETTLED=$(state_json | jq -c --arg id "$(table_id)" '.resources[$id].unsettledProperties // []')
+[ "${UNSETTLED}" = '[]' ] || { echo "FAIL: ${UNSETTLED} stayed unsettled after the refused policy" >&2; exit 1; }
+rm -f "${REFUSED_LOG}"
+aws dynamodb delete-resource-policy --region "${REGION}" --resource-arn "${TABLE_ARN}" >/dev/null
+check_live_policy absent
+
 echo "==> A failed table update whose old values AWS spells its own way: the rollback settles them (#9327)"
 CDKD_TEST_SPELLING=base deploy_phase false v2
 SPELL_LOG="$(mktemp)"

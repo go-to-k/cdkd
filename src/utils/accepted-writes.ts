@@ -5,7 +5,9 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-const scope = new AsyncLocalStorage<(() => void) | undefined>();
+type OnWrite = (commandName: string) => void;
+
+const scope = new AsyncLocalStorage<OnWrite | undefined>();
 
 const READ_VERB =
   /^(Get|List|Describe|Head|Search|Lookup|BatchGet|BatchDescribe|BatchCheck|Query|Scan|Select|Simulate|Check|Validate|Test|Estimate|Preview|View|Detect|Filter|Discover|Assume|Decode)(?![a-z])/;
@@ -18,7 +20,7 @@ const NOT_THE_UPDATE: ReadonlySet<string> = new Set([
   'CloudControlClient',
 ]);
 
-export function withAcceptedWrites<T>(onWrite: (() => void) | undefined, fn: () => T): T {
+export function withAcceptedWrites<T>(onWrite: OnWrite | undefined, fn: () => T): T {
   return scope.run(onWrite, fn);
 }
 
@@ -32,7 +34,7 @@ export function noteAcceptedCall(entry: unknown): void {
   const onWrite = scope.getStore();
   if (onWrite === undefined || entry === null || typeof entry !== 'object') return;
   const { clientName, commandName } = entry as { clientName?: unknown; commandName?: unknown };
-  if (isWriteCommand(clientName, commandName)) onWrite();
+  if (isWriteCommand(clientName, commandName)) onWrite(String(commandName));
 }
 
 export interface CallLogger {

@@ -116,7 +116,9 @@ for those the failed update sent. For a stream, that needs
 `dynamodb:GetResourcePolicy` and `dynamodb:ListTagsOfResource`.
 
 - One that AWS holds at another value may belong to another tool: cdkd leaves
-  it and warns. It does the same for a tag whose value is a secret.
+  it and warns, also under `--revert-failed`. It does the same for a tag whose
+  value is a secret, and for a table's whole resource policy when AWS refused
+  the one the update sent.
 - When cdkd cannot tell, because another value is a secret it keeps no copy of
   or a policy differs only in its principal, the undo stops and says so.
   Remove the setting in AWS, or declare it in the template to keep it, and
@@ -125,9 +127,14 @@ for those the failed update sent. For a stream, that needs
   `cdkd rollback`, cdkd no longer knows what was sent. The next deploy names
   the properties to check.
 
-An update AWS refused outright changed nothing, so nothing is reverted. A
-custom resource's failed update is not reverted either: do that with
-`cdkd rollback <stack> --revert-failed`.
+An update AWS refused outright changed nothing, so nothing is reverted.
+
+A custom resource whose handler failed its `Update`, or did not answer in time,
+gets another `Update` with the previous properties, as in CloudFormation;
+`OldResourceProperties` are those of the failed deploy. When the same deploy
+changed the handler, or something it depends on, that is rolled back first, so
+the old handler takes the call. If the call fails too, cdkd warns, and
+`cdkd rollback <stack> --revert-failed` tries again.
 
 When the failed update itself removed the resource (an API Gateway method's
 handler deletes the method before it applies the change), the rollback

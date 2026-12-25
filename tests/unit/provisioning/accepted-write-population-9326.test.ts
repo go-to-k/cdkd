@@ -13,9 +13,8 @@ import { loadProviderRegistries } from '../_provider-registries.js';
 const { realAws } = loadProviderRegistries();
 const types = realAws.getRegisteredTypes();
 
-/** Answered elsewhere: the nested stack's own resources, and go-to-k/cdkd#9329. */
-const answeredElsewhere = (type: string): boolean =>
-  type === 'AWS::CloudFormation::Stack' || isCustomResourceType(type);
+/** The nested stack's own resources answer for its writes. */
+const answeredElsewhere = (type: string): boolean => type === 'AWS::CloudFormation::Stack';
 
 describe('an accepted write of a failed update is noted for every SDK type (go-to-k/cdkd#9326)', () => {
   it('reads the real registry', () => {
@@ -31,7 +30,7 @@ describe('an accepted write of a failed update is noted for every SDK type (go-t
       provider: realAws.getProvider(resourceType),
       provisionedBy: 'sdk',
     });
-    note?.();
+    note?.(isCustomResourceType(resourceType) ? 'InvokeCommand' : 'UpdateThingCommand');
     expect([...acceptedWrites]).toEqual(['R']);
   });
 });
@@ -64,7 +63,7 @@ describe('a provider that marks its own keys (go-to-k/cdkd#9326)', () => {
       resourceType,
       provider: realAws.getProvider(resourceType),
       provisionedBy: 'sdk',
-    }).note?.();
+    }).note?.('UpdateThingCommand');
     expect([...acceptedWrites]).toEqual(expected);
   });
 });

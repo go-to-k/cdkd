@@ -7,10 +7,6 @@ import {
 import { holdStartedRotations } from '../../rollback-executor/started-credential-readers.js';
 import { recordStackAccessKeys, withReplaySegmentStart } from '../../stack-access-keys.js';
 import {
-  attemptUsesCompletedCreate,
-  readsRegeneratingSecret,
-} from '../../rollback-executor/regenerated-secrets.js';
-import {
   failedOpsAfterCompleted,
   heldFromSweep,
   recreatesDeletedOld,
@@ -44,6 +40,7 @@ import { RollbackInlinePolicyWriters } from '../../inline-policy-claims.js';
 import { segmentCleanupOptions } from '../../rollback-executor/replay-moved-id-cleanup.js';
 import { dropHeldSuperseded } from '../../superseded-resources.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
+import { revertsAfterCompleted } from '../../rollback-executor/failed-after-completed.js';
 import { completedReplayEntries } from '../../secret-name-needles.js';
 import type { ForeignHolding } from '../../rollback-executor/journaled-orphans.js';
 import type { RollbackDeps } from './deps.js';
@@ -258,16 +255,12 @@ async function performRollbackBody(
                 })
             )
           : undefined;
-      // Failed updates revert before completed ops, unless they read a secret those reverts
-      // regenerate and their attempt uses no completed CREATE's resource.
       const deferred = new Set<number>();
       failedOperations.forEach((op, i) => {
         if (
-          op.changeType === 'UPDATE' &&
           !orphanIndexes.includes(i) &&
           !seedsDeleteFirstGuard(op) &&
-          readsRegeneratingSecret(op.logicalId, stateResources, completedOperations) &&
-          !attemptUsesCompletedCreate(op.attemptedProperties, completedOperations)
+          revertsAfterCompleted(op, stateResources, completedOperations)
         ) {
           deferred.add(i);
         }

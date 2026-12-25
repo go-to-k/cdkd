@@ -60,6 +60,7 @@ deploy() { # usage: deploy <mode> [args...]
 deploy_failing() { # usage: deploy_failing <mode> [args...]
   local rc=0 needle='Failed to update IAM role Role: NoSuchEntity'
   [ "$1" = rules ] && needle='Failed to update SecurityGroup Group: InvalidParameterValue'
+  [ "$1" = handler ] && needle='cdkd-9329 handler v2 always fails'
   deploy "$@" >"${LOG}" 2>&1 || rc=$?
   cat "${LOG}"
   if [ "${rc}" = "0" ] || ! grep -q "${needle}" "${LOG}"; then
@@ -90,6 +91,14 @@ expect_ports() { # usage: expect_ports <when> <port>...
     --query 'SecurityGroups[0].IpPermissions[].FromPort' --output text | tr '\t' '\n' | sort -n | tr '\n' ' ')" || return 1
   [ "${have}" = "${want}" ] || { echo "FAIL: ${when}, ports [${have}] are open, expected [${want}]" >&2; exit 1; }
   echo "    ${when}: ports ${have}"
+}
+
+PARAMETER="/cdkd/${STACK}/handler"
+expect_asked() { # usage: expect_asked <when> <what the handler was last asked>
+  local have
+  have="$(aws ssm get-parameter --region "${REGION}" --name "${PARAMETER}" --query Parameter.Value --output text)" || return 1
+  [ "${have}" = "$2" ] || { echo "FAIL: $1, the handler was last asked [${have}], expected [$2]" >&2; exit 1; }
+  echo "    $1: ${have}"
 }
 
 echo "==> Phase 1: base deploy"
@@ -133,9 +142,22 @@ aws ec2 authorize-security-group-ingress --region "${REGION}" --group-id "${GROU
 deploy base
 expect_ports "after the old template" 443 8443
 
-echo "==> Phase 7: destroy"
+echo "==> Phase 7: a custom resource fails with the handler the same deploy changed"
+expect_asked "before" "value=one old=none handler=v1"
+deploy_failing handler
+expect_asked "after the automatic rollback" "value=one old=two handler=v1"
+deploy_failing handler --no-rollback
+expect_asked "after the failed deploy" "value=two old=one handler=v2"
+CDKD_TEST_MODE=handler node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+expect_asked "after rollback --revert-failed" "value=one old=two handler=v1"
+deploy_failing handler --no-rollback
+deploy base
+expect_asked "after the old template" "value=one old=two handler=v1"
+
+echo "==> Phase 8: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "the role is still there after destroy" aws iam get-role --role-name "${ROLE}"
 assert_gone "the security group is still there after destroy" aws ec2 describe-security-groups --region "${REGION}" --group-ids "${GROUP}"
+assert_gone "the custom resource's parameter is still there after destroy" aws ssm get-parameter --region "${REGION}" --name "${PARAMETER}"
 assert_gone "the state is still there after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/state.json"
 echo "PASS: ${STACK}"

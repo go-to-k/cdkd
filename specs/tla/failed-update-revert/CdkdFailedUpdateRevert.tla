@@ -40,6 +40,11 @@
    state; the rollback deleted the new task definition and left the service
    on it (us-east-1, 2026-12-25).  CloudFormation puts the service back.
 
+   And a CUSTOM RESOURCE whose handler applied part of an update and reported
+   FAILED (go-to-k/cdkd#9329): cdkd never called it again.  A handler the same
+   deploy changed fails the revert too, so it is put back first.
+   CloudFormation calls the restored handler with the previous properties.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/cloud-control/ec2-instance-restart.ts
      src/provisioning/cloud-control/update.ts
@@ -56,6 +61,7 @@
      src/deployment/deploy-engine/update-in-place/unsettled-marks.ts
      src/utils/accepted-writes.ts
      src/deployment/resent-updates.ts
+     src/deployment/rollback-executor/failed-after-completed.ts
      src/deployment/refused-undo.ts
 
    Code map:
@@ -82,8 +88,12 @@
                     next deploy sends again
                     (resent-updates.ts#updatesToResend); before, only a
                     provider that marked its own keys was reverted.  `uns`
-                    stands for that note here.  Not modelled: a custom
-                    resource and a nested stack, which note nothing, and
+                    stands for that note here.  CustomRoute: a custom
+                    resource, noted once its handler was called; the same
+                    deploy may have changed the handler.
+                    RestoreHandlerFirst (main, #9329): the completed
+                    operations put it back before the revert calls it.
+                    Not modelled: a nested stack, which notes nothing, and
                     the read and second send after AWS refuses the undo
                     (refused-undo.ts#undoSent, pinned by unit tests).
                     A provider that marks its own keys marks before it sends, so
@@ -180,24 +190,26 @@ EXTENDS Naturals
 
 CONSTANTS MarkSent, RecreateOwn, TruthfulClaim, OwnMarksOnly, JournalOwnMarks,
           RestartFailedStop, RefusalMarksNothing, DropKeptUnchanged, SettleSecondCall,
-          WholeOnRefusal, SdkRoute, MarkAccepted, MissingMarksNothing
+          WholeOnRefusal, SdkRoute, MarkAccepted, MissingMarksNothing,
+          CustomRoute, RestoreHandlerFirst
 
 VARIABLES exists, val, uns, stale, remarked, phase, outside, verdict, ok, stopped,
-          refused, staleRefused, nextOk, whole, lag, respelled
+          refused, staleRefused, nextOk, whole, lag, respelled, handler
 
 vars == <<exists, val, uns, stale, remarked, phase, outside, verdict, ok, stopped,
-          refused, staleRefused, nextOk, whole, lag, respelled>>
+          refused, staleRefused, nextOk, whole, lag, respelled, handler>>
 
 Init ==
   /\ exists = TRUE /\ val = "old" /\ uns = FALSE /\ stale \in BOOLEAN /\ remarked = FALSE
   /\ phase = "idle" /\ outside = FALSE /\ verdict = "none" /\ ok = FALSE /\ stopped = FALSE
   /\ refused = FALSE /\ staleRefused \in BOOLEAN /\ (staleRefused => stale) /\ nextOk = FALSE
   /\ whole = FALSE /\ lag = FALSE /\ respelled \in BOOLEAN
+  /\ handler \in (IF CustomRoute THEN {"old", "new"} ELSE {"old"})
 
 DeleteOutside ==
   /\ phase = "idle" /\ exists
   /\ exists' = FALSE /\ outside' = TRUE
-  /\ UNCHANGED <<val, uns, stale, remarked, phase, verdict, ok, stopped, refused, staleRefused, nextOk, whole, lag, respelled>>
+  /\ UNCHANGED <<val, uns, stale, remarked, phase, verdict, ok, stopped, refused, staleRefused, nextOk, whole, lag, respelled, handler>>
 
 \* `remarked`: this run's marks name only the key the earlier deploy left.
 Fail(k) ==
@@ -213,27 +225,27 @@ Fail(k) ==
   \* Stop: the handler may have stopped the (live) instance before failing.
   /\ \E stop \in BOOLEAN : stopped' = (stop /\ exists' /\ k \notin {"notfound", "notupdatable"})
   /\ phase' = "failed"
-  /\ UNCHANGED <<stale, outside, verdict, ok, staleRefused, nextOk, whole, lag, respelled>>
+  /\ UNCHANGED <<stale, outside, verdict, ok, staleRefused, nextOk, whole, lag, respelled, handler>>
 
 \* The whole patch is applied, but the handler reports a failure.
 ReportApplied ==
   /\ phase = "idle" /\ exists
   /\ phase' = "reported" /\ whole' = TRUE /\ lag' = TRUE
-  /\ UNCHANGED <<exists, val, uns, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, nextOk, respelled>>
+  /\ UNCHANGED <<exists, val, uns, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, nextOk, respelled, handler>>
 
 Land ==
   /\ lag /\ lag' = FALSE /\ val' = "new"
-  /\ UNCHANGED <<exists, uns, stale, remarked, phase, outside, verdict, ok, stopped, refused, staleRefused, nextOk, whole, respelled>>
+  /\ UNCHANGED <<exists, uns, stale, remarked, phase, outside, verdict, ok, stopped, refused, staleRefused, nextOk, whole, respelled, handler>>
 
 SettleApplied ==
   /\ phase = "reported" /\ SettleSecondCall /\ val = "new"
   /\ phase' = "succeeded"
-  /\ UNCHANGED <<exists, val, uns, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, nextOk, whole, lag, respelled>>
+  /\ UNCHANGED <<exists, val, uns, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, nextOk, whole, lag, respelled, handler>>
 
 GiveUp ==
   /\ phase = "reported" /\ ~SettleSecondCall
   /\ phase' = "failed" /\ uns' = MarkSent
-  /\ UNCHANGED <<exists, val, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, nextOk, whole, lag, respelled>>
+  /\ UNCHANGED <<exists, val, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, nextOk, whole, lag, respelled, handler>>
 
 \* The automatic rollback's evidence that this update removed the resource:
 \* this run's marks (main), or any unsettled name on the record (first design).
@@ -266,7 +278,14 @@ Restored ==
 Restart ==
   /\ phase = "failed" /\ stopped /\ RestartFailedStop
   /\ stopped' = FALSE
-  /\ UNCHANGED <<exists, val, uns, stale, remarked, phase, outside, verdict, ok, refused, staleRefused, nextOk, whole, lag, respelled>>
+  /\ UNCHANGED <<exists, val, uns, stale, remarked, phase, outside, verdict, ok, refused, staleRefused, nextOk, whole, lag, respelled, handler>>
+
+\* The completed operations' replay puts a custom resource's handler back
+\* (failed-after-completed.ts#revertsAfterCompleted).
+RestoreHandler ==
+  /\ phase = "failed" /\ handler = "new"
+  /\ handler' = "old"
+  /\ UNCHANGED <<exists, val, uns, stale, remarked, phase, outside, verdict, ok, stopped, refused, staleRefused, nextOk, whole, lag, respelled>>
 
 \* A re-send of an unsettled object goes out member by member first (#9131).
 ResendAccepted == WholeOnRefusal \/ ~respelled
@@ -274,12 +293,13 @@ ResendAccepted == WholeOnRefusal \/ ~respelled
 \* A revert re-sending the refused patch's key is refused again (#8750).
 Rollback(revertOk) ==
   /\ phase = "failed" /\ ~(RestartFailedStop /\ stopped) /\ ~lag
+  /\ (RestoreHandlerFirst => handler = "old")
   /\ phase' = "rolledBack" /\ ok' = revertOk
-  /\ UNCHANGED <<outside, stale, remarked, stopped, refused, staleRefused, nextOk, whole, lag, respelled>>
+  /\ UNCHANGED <<outside, stale, remarked, stopped, refused, staleRefused, nextOk, whole, lag, respelled, handler>>
   /\ IF ~uns
      THEN IF exists \/ RunProvenance THEN Kept ELSE Outside
      ELSE IF exists
-     THEN IF revertOk /\ ~refused /\ ~whole /\ ResendAccepted THEN Restored ELSE Kept
+     THEN IF revertOk /\ ~refused /\ ~whole /\ ResendAccepted /\ handler = "old" THEN Restored ELSE Kept
      ELSE IF RecreateOwn
      THEN IF revertOk THEN Restored ELSE Kept
      ELSE Outside
@@ -288,7 +308,7 @@ Rollback(revertOk) ==
 RevertFailed ==
   /\ phase = "rolledBack" /\ verdict \in {"kept", "claimed-restored"} /\ ~exists
   /\ phase' = "revertFailed"
-  /\ UNCHANGED <<outside, stale, remarked, ok, stopped, refused, staleRefused, nextOk, whole, lag, respelled>>
+  /\ UNCHANGED <<outside, stale, remarked, ok, stopped, refused, staleRefused, nextOk, whole, lag, respelled, handler>>
   /\ IF RecordProvenance /\ RecreateOwn THEN Restored ELSE Outside
 
 \* The next deploy over a resource still there, re-sending every unsettled name.
@@ -296,13 +316,14 @@ NextDeploy ==
   /\ phase = "rolledBack" /\ exists
   /\ phase' = "redeployed"
   /\ nextOk' = ~((uns /\ (refused \/ ~ResendAccepted)) \/ (staleRefused /\ ~DropKeptUnchanged))
-  /\ UNCHANGED <<exists, val, uns, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, whole, lag, respelled>>
+  /\ UNCHANGED <<exists, val, uns, stale, remarked, outside, verdict, ok, stopped, refused, staleRefused, whole, lag, respelled, handler>>
 
 Next ==
   \/ DeleteOutside
   \/ \E k \in {"partial", "delete", "nothing", "notfound", "notupdatable"} : Fail(k)
   \/ ReportApplied \/ Land \/ SettleApplied \/ GiveUp
   \/ Restart
+  \/ RestoreHandler
   \/ \E r \in BOOLEAN : Rollback(r)
   \/ RevertFailed
   \/ NextDeploy
@@ -317,6 +338,7 @@ TypeOK ==
   /\ ok \in BOOLEAN /\ stopped \in BOOLEAN
   /\ refused \in BOOLEAN /\ staleRefused \in BOOLEAN /\ nextOk \in BOOLEAN
   /\ whole \in BOOLEAN /\ lag \in BOOLEAN /\ respelled \in BOOLEAN
+  /\ handler \in {"old", "new"}
 
 \* What the automatic rollback says is true: "reverted" and "restored the
 \* pre-deploy state" only over the record's resource; "deleted outside cdkd"
