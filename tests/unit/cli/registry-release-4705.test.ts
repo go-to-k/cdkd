@@ -62,13 +62,13 @@ const exportBackend = (order: string[]) => ({
 describe('export removes the record, writes the tombstone, then releases the marker', () => {
   it('in that order (review m1: the tombstone ends the older-cdkd history license)', async () => {
     const order: string[] = [];
-    await removeExportedStackRecord(exportBackend(order), exportIndex(order), 'App', 'us-east-1', logger());
+    await removeExportedStackRecord(exportBackend(order), exportIndex(order), 'App', 'us-east-1', undefined, logger());
     expect(order).toEqual(['exports', 'delete', 'exports again', 'tombstone', 'release']);
   });
 
   it('a nested node gets its tombstone too, and no marker', async () => {
     const order: string[] = [];
-    await removeExportedStackRecord(exportBackend(order), exportIndex(order), 'App~Child', 'us-east-1', logger());
+    await removeExportedStackRecord(exportBackend(order), exportIndex(order), 'App~Child', 'us-east-1', undefined, logger());
     expect(order).toEqual(['exports', 'delete', 'exports again', 'tombstone']);
   });
 
@@ -82,7 +82,7 @@ describe('export removes the record, writes the tombstone, then releases the mar
       loadRetainedRecord: vi.fn(async () => null),
       saveRetainedResources: vi.fn(async () => undefined),
     };
-    await expect(removeExportedStackRecord(backend, exportIndex([]), 'App', 'us-east-1', logger())).rejects.toThrow('denied');
+    await expect(removeExportedStackRecord(backend, exportIndex([]), 'App', 'us-east-1', undefined, logger())).rejects.toThrow('denied');
     expect(backend.ensureRetainedTombstone).not.toHaveBeenCalled();
     expect(backend.releaseRegistryMarker).not.toHaveBeenCalled();
   });

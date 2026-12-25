@@ -2119,6 +2119,7 @@
         "local-run-task-from-state",
         "multi-resource",
         "multi-stack-deps",
+        "orphan-replaced-resource",
         "perf-cross-backend-check",
         "refactor-command",
         "refactor-move",
@@ -2250,6 +2251,9 @@
           "l2"
         ],
         "multi-stack-deps": [
+          "l2"
+        ],
+        "orphan-replaced-resource": [
           "l2"
         ],
         "perf-cross-backend-check": [
@@ -11319,6 +11323,7 @@
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "nodejs-function",
+        "orphan-replaced-resource",
         "orphan-resource",
         "pipes-input-template-removal",
         "propagation-races-2",
@@ -11816,6 +11821,9 @@
         ],
         "nodejs-function": [
           "literal"
+        ],
+        "orphan-replaced-resource": [
+          "l2"
         ],
         "orphan-resource": [
           "l2"
@@ -13871,6 +13879,7 @@
         "nested-stack-3level",
         "noecho-named-producer",
         "noecho-parameter-masking",
+        "orphan-replaced-resource",
         "partial-create-handback",
         "perf-cross-backend-check",
         "recreate-sns-topic-subscriptions",
@@ -14086,6 +14095,9 @@
         "noecho-parameter-masking": [
           "l1",
           "literal"
+        ],
+        "orphan-replaced-resource": [
+          "l2"
         ],
         "partial-create-handback": [
           "l1",
@@ -14405,6 +14417,7 @@
         "noecho-named-producer",
         "noecho-parameter-masking",
         "noecho-restapi-body-mac",
+        "orphan-replaced-resource",
         "perf-cross-backend-check",
         "pipes-fix-forward-orphan",
         "pipes-input-template-removal",
@@ -14836,6 +14849,10 @@
           "l1"
         ],
         "noecho-restapi-body-mac": [
+          "l2"
+        ],
+        "orphan-replaced-resource": [
+          "l1",
           "l2"
         ],
         "perf-cross-backend-check": [
@@ -16037,6 +16054,7 @@
         "local-invoke-from-state",
         "local-run-task-from-state",
         "nested-stack-transform",
+        "orphan-replaced-resource",
         "output-never-resolved-diff",
         "remote-nested-stack-refusal",
         "replacement-immutable-name",
@@ -16168,6 +16186,9 @@
           "l2"
         ],
         "nested-stack-transform": [
+          "l2"
+        ],
+        "orphan-replaced-resource": [
           "l2"
         ],
         "output-never-resolved-diff": [
@@ -16601,6 +16622,7 @@
     "AWS::EKS::Addon",
     "AWS::EKS::Cluster",
     "AWS::EKS::Nodegroup",
+    "AWS::EMRServerless::Application",
     "AWS::ElastiCache::ParameterGroup",
     "AWS::ElastiCache::ReplicationGroup",
     "AWS::ElastiCache::ServerlessCache",

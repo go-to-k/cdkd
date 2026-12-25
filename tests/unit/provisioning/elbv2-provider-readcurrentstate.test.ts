@@ -480,7 +480,11 @@ describe('ELBv2Provider.readCurrentState', () => {
               Port: 443,
               Protocol: 'TLS',
               AlpnPolicy: ['HTTP2Preferred'],
-              MutualAuthentication: { Mode: 'verify', TrustStoreArn: 'arn:ts' },
+              MutualAuthentication: {
+                Mode: 'verify',
+                TrustStoreArn: 'arn:ts',
+                TrustStoreAssociationStatus: 'active',
+              },
               DefaultActions: [{ Type: 'forward', TargetGroupArn: 'arn:tg' }],
             },
           ],
@@ -493,10 +497,16 @@ describe('ELBv2Provider.readCurrentState', () => {
         'L',
         'AWS::ElasticLoadBalancingV2::Listener'
       ));
-      expect(result).toMatchObject({
-        AlpnPolicy: ['HTTP2Preferred'],
-        MutualAuthentication: { Mode: 'verify', TrustStoreArn: 'arn:ts' },
-      });
+      const mutualAuth = { Mode: 'verify', TrustStoreArn: 'arn:ts' };
+      expect(result!['AlpnPolicy']).toEqual(['HTTP2Preferred']);
+      expect(result!['MutualAuthentication']).toEqual(mutualAuth);
+      const type = 'AWS::ElasticLoadBalancingV2::Listener';
+      const older = {
+        ...result,
+        MutualAuthentication: { ...mutualAuth, TrustStoreAssociationStatus: 'active' },
+      };
+      expect(provider.canonicalizeDriftProperties(type, older)).toEqual(result);
+      expect(provider.canonicalizeDriftProperties(type, result!)).toBe(result);
     });
 
     it('emits ListenerAttributes sorted by Key from DescribeListenerAttributes', async () => {

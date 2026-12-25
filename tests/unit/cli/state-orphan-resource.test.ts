@@ -232,6 +232,50 @@ describe('cdkd state orphan --resource', () => {
     );
   });
 
+  describe('with an old copy an earlier deploy left (#9266)', () => {
+    const withOldCopies = (over: object, unresolvable = false) => {
+      const state = baseState();
+      state['supersededResources'] = ['Gone', 'Left'].map((logicalId) => ({
+        logicalId,
+        supersededAt: 1,
+        state: { ...(resourcesOf(state)['Gone'] as object), physicalId: `${logicalId}-old` },
+        ...over,
+      }));
+      if (unresolvable) {
+        (resourcesOf(state)['Keeper'] as { properties: object }).properties = {
+          Value: { 'Fn::GetAtt': ['Gone', 'Arn'] },
+        };
+      }
+      mockGetState.mockResolvedValue({ state, etag: 'etag-1' });
+    };
+    const infos = (): string => infoSpy.mock.calls.map((c) => String(c[0])).join('\n');
+
+    it('releases it, also for an id with no record of its own', async () => {
+      withOldCopies({});
+      await run(['orphan', 'App', '--resource', 'Gone', '--resource', 'Left', '--yes']);
+      expect(savedState()).not.toHaveProperty('supersededResources');
+      expect(infos()).toMatch(/Gone-old .* will not delete it/);
+      expect(infos()).toMatch(/Left-old .* will not delete it/);
+    });
+
+    it('an aborted orphan does not say it was released', async () => {
+      withOldCopies({}, true);
+      mockGetAttribute.mockRejectedValue(new Error('nope'));
+      await expect(run(['orphan', 'App', '--resource', 'Gone', '--yes'])).rejects.toThrow();
+      expect(errors()).toContain('Orphan aborted');
+      expect(infos()).not.toContain('Gone-old');
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it('says a key kept for its readers is still deleted by a destroy', async () => {
+      withOldCopies({ heldForCredentialReaders: { readers: [] } });
+      await run(['orphan', 'App', '--resource', 'Gone', '--yes']);
+      expect(savedState()).toHaveProperty('supersededResources');
+      expect(infos()).toMatch(/Gone-old .* stays recorded .* cdkd destroy deletes it/);
+      expect(infos()).not.toContain('Left-old');
+    });
+  });
+
   it('accepts --resource repeatedly and de-duplicates', async () => {
     await run(['orphan', 'App', '--resource', 'Gone', '--resource', 'Other', '--resource', 'Gone', '-y']);
 

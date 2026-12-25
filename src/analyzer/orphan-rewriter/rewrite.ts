@@ -2,7 +2,11 @@ import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { ResourceState, StackState } from '../../types/state.js';
 import { stackInstanceIdCarriedFrom } from '../../types/state.js';
 import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
-import { dropHeldSuperseded } from '../../deployment/superseded-resources.js';
+import {
+  orphanableIds,
+  dropHeldSuperseded,
+  releaseSuperseded,
+} from '../../deployment/superseded-resources.js';
 import type {
   OrphanRewrite,
   OrphanRewriteOptions,
@@ -17,17 +21,19 @@ export async function rewriteResourceReferences(
   providerRegistry: ProviderRegistry,
   options: OrphanRewriteOptions = {}
 ): Promise<OrphanRewriteResult> {
-  const orphanSet = new Set(orphanLogicalIds);
+  const recordedIds = orphanLogicalIds.filter((id) => Object.hasOwn(state.resources, id));
+  const orphanSet = new Set(recordedIds);
 
   // Use hasOwn, not truthiness: a `null` entry is still present, and orphaning it is the way to
   // remove it.
   const orphans: Record<string, ResourceState> = Object.create(null);
+  const orphanable = orphanableIds(state);
   for (const id of orphanLogicalIds) {
-    if (!Object.hasOwn(state.resources, id)) {
+    if (!orphanable.has(id)) {
       throw new Error(`rewriteResourceReferences: orphan '${id}' not found in state.resources`);
     }
-    orphans[id] = state.resources[id]!;
   }
+  for (const id of recordedIds) orphans[id] = state.resources[id]!;
 
   const fetcher = new AttributeFetcher(orphans, providerRegistry, options);
   const rewrites: OrphanRewrite[] = [];
@@ -101,6 +107,7 @@ export async function rewriteResourceReferences(
   // superseded copies a record took back, or the next deploy deletes them.
   const carried = { ...state };
   dropHeldSuperseded(carried, state.resources ?? {});
+  const releasedOldCopies = releaseSuperseded(carried, new Set(orphanLogicalIds));
   const { skippedOutputs: _droppedByOrphanRewrite, ...carriedState } = carried;
   return {
     state: {
@@ -108,12 +115,13 @@ export async function rewriteResourceReferences(
       ...stackInstanceIdCarriedFrom(carried),
       ...retiredNameGenerationsAfter(
         state,
-        orphanLogicalIds
-          .map((logicalId) => ({ logicalId, record: orphans[logicalId] }))
-          .filter(
-            (entry): entry is { logicalId: string; record: ResourceState } =>
-              entry.record !== null && typeof entry.record === 'object'
-          )
+        [
+          ...recordedIds.map((logicalId) => ({ logicalId, record: orphans[logicalId] })),
+          ...releasedOldCopies.map(({ logicalId, state: record }) => ({ logicalId, record })),
+        ].filter(
+          (entry): entry is { logicalId: string; record: ResourceState } =>
+            entry.record !== null && typeof entry.record === 'object'
+        )
       ),
       resources: newResources,
       outputs: newOutputs,
@@ -121,6 +129,7 @@ export async function rewriteResourceReferences(
     },
     rewrites,
     unresolvable,
+    releasedOldCopies,
   };
 }
 

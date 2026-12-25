@@ -49,6 +49,10 @@ export function notComparedReason(
     derivedSecret:
       `its state holds a value derived from a secret (an Fn::Split piece, an Fn::Base64 encoding, an import from another stack) only as the redaction mask${derivedSecretPathsClause(record)}, ` +
       'so that value was not compared — every other property was (permanent by design)',
+    secretInRecord:
+      'its state holds a name or a value the comparison needs only as a secret reference or the ' +
+      'redaction mask, so the property the warning names was not compared — every other property ' +
+      'was (permanent by design)',
     uncertifiedBaseline:
       'its recorded baseline holds the redaction mask at a position cdkd could not pair ' +
       'with the secret reference there, so that position was not compared — every other ' +

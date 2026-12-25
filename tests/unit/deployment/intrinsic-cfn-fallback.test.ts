@@ -138,6 +138,10 @@ describe('Fn::ImportValue - CloudFormation ListExports fallback (#1697)', () => 
           },
         ],
       }),
+      // A top-level stack: no ParentId, so its own name is its migrated record name (#9170).
+      describeStacks: async () => ({
+        Stacks: [{ StackId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/CfnProducer/abc' }],
+      }),
     });
     const recorded: StateImportEntry[] = [];
 
@@ -151,6 +155,7 @@ describe('Fn::ImportValue - CloudFormation ListExports fallback (#1697)', () => 
     expect(recorded).toEqual([
       { exportName: 'SharedBucketArn', sourceStack: 'CfnProducer', sourceRegion: 'us-east-1' },
     ]);
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   it('records nothing for a CloudFormation export with no parseable ExportingStackId', async () => {

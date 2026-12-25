@@ -4,6 +4,7 @@ import {
   selectRunToDiagnose,
 } from '../../../src/cli/commands/diagnose/recorded-failures.js';
 import { InterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
+import { DeploymentEventsReader } from '../../../src/state/deployment-events-store.js';
 import type { DeploymentEvent } from '../../../src/types/deployment-events.js';
 
 const FN = 'arn:aws:lambda:us-east-1:123456789012:function:handler';
@@ -54,6 +55,44 @@ describe('selectRunToDiagnose', () => {
     };
     const found = await selectRunToDiagnose(running as never, 'S', 'us-east-1', '9');
     expect(found?.failed).toBe(false);
+  });
+
+  it('finds a killed run that recorded a failure, though the index names only older runs (#9293)', async () => {
+    const dir = 'cdkd/S/us-east-1/deployments/';
+    const objects = new Map<string, string>([
+      [
+        `${dir}index.json`,
+        JSON.stringify({
+          indexVersion: 1,
+          stackName: 'S',
+          region: 'us-east-1',
+          runs: [run('20261223T000000000Z-a', 'deploy', 'SUCCEEDED')],
+          lastModified: 1,
+        }),
+      ],
+      [`${dir}20261223T000000000Z-a.jsonl`, '{}\n'],
+      [
+        `${dir}20261223T000100000Z-b.jsonl`,
+        [
+          event({ eventType: 'RUN_STARTED', command: 'deploy' }),
+          event({ logicalId: 'Fn', resourceType: 'AWS::Lambda::Function' }),
+        ]
+          .map((e) => JSON.stringify(e))
+          .join('\n') + '\n',
+      ],
+    ]);
+    const backend = {
+      prefix: 'cdkd',
+      getRawObject: async (key: string) => objects.get(key) ?? null,
+      listRawKeys: async (p: string) => [...objects.keys()].filter((k) => k.startsWith(p)),
+    } as never;
+    const found = await selectRunToDiagnose(
+      new DeploymentEventsReader(backend),
+      'S',
+      'us-east-1',
+      undefined
+    );
+    expect(found).toMatchObject({ runId: '20261223T000100000Z-b', failed: true });
   });
 
   it('reads the named run even under a later success, and refuses an unknown one', async () => {

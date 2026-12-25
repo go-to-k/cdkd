@@ -160,10 +160,6 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason: "the guard's group-commit window, settled before the lock is released",
   },
-  'src/deployment/generated-name-guard/types.ts': {
-    count: 1,
-    reason: "the guard's group-commit window, settled before the lock is released",
-  },
   'src/deployment/deploy-engine/signal-receiver.ts': {
     count: 3,
     reason: "the signal receiver stack's cleanup",
@@ -235,6 +231,10 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
   'src/deployment/retry.ts': {
     count: 1,
     reason: "withRetry's own resend; stopAtResourceDeadline is fenced by its own test below",
+  },
+  'src/provisioning/providers/dynamodb-globaltable/replica-limit-updates.ts': {
+    count: 2,
+    reason: 'the local send helper checks the deadline right before its only request',
   },
   'src/provisioning/providers/dynamodb-globaltable/replica-ops.ts': {
     count: 1,
