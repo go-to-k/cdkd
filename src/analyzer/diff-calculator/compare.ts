@@ -1,6 +1,7 @@
 import type { TemplateResource } from '../../types/resource.js';
 import type { PropertyChange, AttributeChange, ResourceState } from '../../types/state.js';
 import type { ReplacementSiblings } from '../replacement-rules.js';
+import { namesSameCreateTimeValue } from '../replacement-rules/declared-defaults.js';
 import { getCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
 import {
   createOnlyPathsChangeReplaces,
@@ -165,7 +166,7 @@ export async function compareProperties(
   currentProperties: Record<string, unknown>,
   desiredProperties: Record<string, unknown>,
   maskForLog?: MaskerFn,
-  resource?: Pick<ReplacementSiblings, 'physicalId' | 'generatedName'>
+  resource?: Pick<ReplacementSiblings, 'physicalId' | 'generatedName' | 'observed'>
 ): Promise<PropertyChange[]> {
   const changes: PropertyChange[] = [];
 
@@ -182,12 +183,21 @@ export async function compareProperties(
     const newValue = desiredProperties[key];
 
     if (!this.valuesEqual(oldValue, newValue)) {
+      const siblings: ReplacementSiblings = {
+        oldProperties: currentProperties,
+        newProperties: desiredProperties,
+        ...resource,
+      };
+      if (namesSameCreateTimeValue(resourceType, key, oldValue, newValue, siblings)) {
+        changes.push({ path: key, oldValue, newValue, requiresReplacement: false });
+        continue;
+      }
       let requiresReplacement = this.replacementRules.requiresReplacement(
         resourceType,
         key,
         oldValue,
         newValue,
-        { oldProperties: currentProperties, newProperties: desiredProperties, ...resource }
+        siblings
       );
 
       const equal = (a: unknown, b: unknown): boolean => this.valuesEqual(a, b);

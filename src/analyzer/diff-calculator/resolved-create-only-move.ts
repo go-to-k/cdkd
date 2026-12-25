@@ -5,6 +5,7 @@ import {
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
 import type { ReplacementRulesRegistry, ReplacementSiblings } from '../replacement-rules.js';
+import { namesSameCreateTimeValue } from '../replacement-rules/declared-defaults.js';
 import { switchedOffReplacingMember } from '../replacement-rules/removal-arm.js';
 import { onlineReshardingKeepsInPlace } from './elasticache-online-resharding.js';
 import { versionUpgradeKeepsInPlace } from './version-upgrade-policy.js';
@@ -34,6 +35,7 @@ export function resolvedCreateOnlyMove(input: {
   if (current === undefined || desired === undefined) return { verdict: 'keep' };
   if (keyOrderFreeJson(current) === keyOrderFreeJson(desired)) return { verdict: 'keep' };
   if (
+    namesSameCreateTimeValue(resourceType, key, current, desired, input.siblings) ||
     onlineReshardingKeepsInPlace(resourceType, key, input.updatePolicy) ||
     versionUpgradeKeepsInPlace(resourceType, key, input.updatePolicy)
   ) {
