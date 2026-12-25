@@ -16,6 +16,8 @@ import type { StackState } from '../../../src/types/state.js';
 
 type Bag = Record<string, any>;
 export const STACK = 's';
+/** What a custom resource of a test template returns with `NoEcho`. */
+export const CUSTOM_SECRET = 'custom-made-7788';
 const ARN = 'arn:aws:states:us-east-1:123456789012:stateMachine:sm';
 const ROLE = 'arn:aws:iam::123456789012:role/r';
 
@@ -199,7 +201,16 @@ export async function movedReadbackHarness(route: Route): Promise<MovedHarness> 
     delete: async () => undefined,
     getAttribute: async () => undefined,
   };
-  const pick = (type: string): unknown => (type === route.type ? h.provider : beside);
+  const custom = {
+    ...beside,
+    create: async () => ({
+      physicalId: 'c-1',
+      attributes: { Secret: CUSTOM_SECRET },
+      noEchoAttributes: true,
+    }),
+  };
+  const pick = (type: string): unknown =>
+    type === route.type ? h.provider : type.startsWith('Custom::') ? custom : beside;
   const provisionedBy = (type: string): string => (type === route.type ? route.provisionedBy : 'sdk');
   const journal = async (...args: unknown[]): Promise<void> => {
     h.journal.push(JSON.parse(JSON.stringify(args)));
@@ -217,7 +228,7 @@ export async function movedReadbackHarness(route: Route): Promise<MovedHarness> 
     loadCreateTokenLedger: async () => null,
     purgeRollbackJournalVersions: async () => undefined,
     rollbackJournalReadAbsent: () => false,
-    stackInstanceIdForFirstWrite: async () => undefined,
+    stackInstanceIdForFirstWrite: async () => '00000000-0000-4000-8000-0000000000aa',
     warmConnections: async () => undefined,
     saveRollbackJournal: journal,
     appendRollbackJournalSegment: journal,
@@ -263,6 +274,7 @@ export async function movedReadbackHarness(route: Route): Promise<MovedHarness> 
     const template = {
       ...extra,
       Resources: {
+        ...extra['Resources'],
         R: { Type: route.type, Properties: { ...own, ...properties } },
         Z: { Type: 'AWS::SSM::Parameter', DependsOn: 'R', Properties: { Name: '/z', Type: 'String', Value: other } },
       },

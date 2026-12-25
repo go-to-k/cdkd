@@ -284,6 +284,10 @@ if [ "${RC}" != "1" ] || [ "$(jq 'length' "${WORK_DIR}/changes5d.json")" = "0" ]
   echo "FAIL: Phase 5c: drift exited ${RC} and named $(jq 'length' "${WORK_DIR}/changes5d.json") changes of SecretFn (want 1 and at least one)" >&2
   exit 1
 fi
+if ! jq -e 'any(.[]; .awsValue == "***")' "${WORK_DIR}/changes5d.json" >/dev/null; then
+  echo "FAIL: Phase 5c: drift names no withheld value of SecretFn" >&2
+  exit 1
+fi
 assert_withheld "drift --json" "${WORK_DIR}/drift5d.json"
 assert_withheld "the log of drift --json" "${WORK_DIR}/drift5d.json.err"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -313,6 +317,16 @@ fi
 assert_withheld "state refresh-observed" "${WORK_DIR}/refresh5d.txt"
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq '.resources.SecretFn' >"${WORK_DIR}/refreshed5d.json"
 assert_withheld "the record after state refresh-observed" "${WORK_DIR}/refreshed5d.json"
+
+# Neither command recorded the property, so a later edit there is not silent.
+set_variables '{"RENAMED":"made-up-token-9228","K_q7Z":"as-is","PLAIN":"as-is","LATER":"put-later"}'
+RC="$(run_drift "${WORK_DIR}/drift5e.json")"
+CHANGES="$(secret_fn_changes "${WORK_DIR}/drift5e.json")"
+if [ "${RC}" != "1" ] || [ "${CHANGES}" = "[]" ]; then
+  echo "FAIL: Phase 5c: drift exited ${RC} and named ${CHANGES} after a later edit (want 1 and SecretFn)" >&2
+  exit 1
+fi
+assert_withheld "drift --json after a later edit" "${WORK_DIR}/drift5e.json"
 echo "    neither printed nor saved; an ordinary added key is shown"
 
 echo "==> Phase 6: destroy"

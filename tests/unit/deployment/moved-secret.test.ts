@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   movedSecretTest,
-  withMovedSecretsMasked,
+  propertiesWithMovedSecrets,
+  recordedProperty,
   type MovedSecretRecord,
 } from '../../../src/deployment/secret-redaction/moved-secret.js';
 import { secretReferenceTest } from '../../../src/deployment/secret-redaction/off-template-echo.js';
@@ -58,6 +59,39 @@ describe('movedSecretTest', () => {
     const live = { Env: { C: 'v' } };
     expect(testOf(baseline, live, { neverRead: [['Env', 'A']] }).name('Env', 'v')).toBe(false);
     expect(testOf(baseline, live, { neverRead: [['Env', 'B']] }).name('Env', 'v')).toBe(true);
+  });
+
+  it('matches a path AWS never returns to each item of a list, and to all below it', () => {
+    const baseline = { L: [{ C: { S: '***' }, T: 't' }] };
+    const live = { L: [{ C: { D: 'd' }, T: 't' }] };
+    for (const path of [['L', '*', 'C', 'S'], ['L', 'C', 'S'], ['L', '*', 'C'], ['L']]) {
+      expect(testOf(baseline, live, { neverRead: [path] }).name('L', 'd'), String(path)).toBe(false);
+    }
+    for (const path of [['L', '*', 'C', 'T'], ['L', 'C', '*', 'S'], ['*', 'C', 'S'], []]) {
+      expect(testOf(baseline, live, { neverRead: [path] }).name('L', 'd'), String(path)).toBe(true);
+    }
+  });
+
+  it('takes a value many settings share for no copy, but misses it at its place', () => {
+    for (const held of ['true', 'False', 80, '443']) {
+      const moved = testOf({ Env: { A: '***' } }, { Env: { A: held }, Flag: held });
+      expect(moved.value(['Flag'], held), String(held)).toBe(false);
+    }
+    const flag = testOf({ A: REF }, { A: 'true' }, { resolved: { A: 'true' } });
+    expect(flag.value(['B'], 'true')).toBe(false);
+    expect(testOf({ Env: { A: '***' } }, { Env: { B: 'true' } }).name('Env', 'true')).toBe(true);
+    expect(testOf({ A: '***' }, { A: '8080' }).value(['B'], '8080')).toBe(true);
+  });
+
+  it('withholds only the value of a resolved reference that left its place', () => {
+    const baseline = { Env: { A: REF }, L: [{ S: REF }] };
+    const resolved = { Env: { A: 'q7Z' }, L: [{ S: 'q7Z' }] };
+    const moved = testOf(baseline, { Env: { B: 'x' }, L: [{ T: 't' }] }, { resolved });
+    for (const key of ['Env', 'L']) {
+      expect(moved.name(key, 'public')).toBe(false);
+      expect(moved.name(key, 'w q7Z')).toBe(true);
+      expect(moved.isLost(key)).toBe(false);
+    }
   });
 
   it('looks for the resolved value of a reference, also a short one that moved', () => {
@@ -130,28 +164,29 @@ describe('movedSecretTest', () => {
   });
 });
 
-describe('withMovedSecretsMasked', () => {
-  const baseline = { Env: { A: '***', B: 'b' } };
-  const masked = (live: Bag, own: Bag = baseline) => {
-    const paths: (string | number)[][] = [];
-    return {
-      bag: withMovedSecretsMasked(live, testOf(own, live), (path) => paths.push(path)),
-      paths,
-    };
-  };
+describe('propertiesWithMovedSecrets', () => {
+  const baseline = { Env: { A: '***', B: 'b', List: [{ B: 'b' }] }, Pin: 'p' };
+  const found = (live: Bag) => propertiesWithMovedSecrets(live, testOf(baseline, live));
 
-  it('masks a text at its place, and the object around a key name', () => {
-    const own = { Env: { ...baseline.Env, List: [{ B: 'b' }] } };
-    expect(masked({ Env: { B: 'b', List: [{ B: 'v' }] } }, own)).toEqual({
-      bag: { Env: { B: 'b', List: [{ B: '***' }] } },
-      paths: [['Env', 'List', 0, 'B']],
-    });
-    expect(masked({ Env: { B: 'b', v: 'b' } })).toEqual({ bag: { Env: '***' }, paths: [['Env']] });
+  it('names the property of a text, of a list item and of a key name', () => {
+    expect(found({ Env: { B: 'b', List: [{ B: 'v' }] }, Pin: 'p' })).toEqual(['Env']);
+    expect(found({ Env: { B: 'v' } })).toEqual(['Env']);
+    expect(found({ Env: { B: 'b', v: 'b' } })).toEqual(['Env']);
   });
 
-  it('returns the bag itself where nothing moved, and keeps the secret at its place', () => {
-    const live = { Env: { A: 'v', B: 'b' } };
-    expect(masked(live)).toEqual({ bag: live, paths: [] });
-    expect(masked(live).bag).toBe(live);
+  it('names none where nothing moved, and none for the secret at its place', () => {
+    expect(found({ Env: { A: 'v', B: 'b' }, Pin: 'other' })).toEqual([]);
+    expect(found({ Env: { B: 'b' } })).toEqual([]);
+  });
+});
+
+describe('recordedProperty', () => {
+  it('leaves out what a read never returns', () => {
+    const baseline = { L: [{ S: '***', T: 't' }], M: 'm' };
+    const neverRead = [['L', '*', 'S'], ['M']];
+    expect(recordedProperty('L', { baseline, neverRead })).toEqual([{ T: 't' }]);
+    expect(recordedProperty('L', { baseline })).toEqual(baseline.L);
+    expect(recordedProperty('M', { baseline, neverRead })).toBe('m');
+    expect(recordedProperty('N', { baseline })).toBeUndefined();
   });
 });

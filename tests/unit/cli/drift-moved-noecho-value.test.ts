@@ -141,6 +141,7 @@ async function runDrift(args: string[]): Promise<{ output: string; error: unknow
 
 
 import {
+  CUSTOM_SECRET,
   movedReadbackHarness,
   ROUTES,
   STACK,
@@ -169,6 +170,10 @@ const KINDS: Record<string, { value: unknown; secret: string }> = {
   'short NoEcho parameter': { value: { Ref: 'Pin' }, secret: 'k9X' },
   'digits of a NoEcho parameter': { value: { Ref: 'Pd' }, secret: '80514' },
   'piece of a NoEcho parameter': { value: piece({ Ref: 'Pw' }), secret: '4242' },
+  'NoEcho data of a custom resource': {
+    value: { 'Fn::GetAtt': ['Made', 'Secret'] },
+    secret: CUSTOM_SECRET,
+  },
   piece: { value: piece(ref('long')), secret: 'alphaone' },
   base64: {
     value: { 'Fn::Base64': ref('long') },
@@ -178,6 +183,7 @@ const KINDS: Record<string, { value: unknown; secret: string }> = {
   'short reference': { value: ref('pin'), secret: 'q7Z' },
 };
 const EXTRA = {
+  Resources: { Made: { Type: 'Custom::Made', Properties: { ServiceToken: 'arn:f' } } },
   Parameters: {
     Pw: { Type: 'String', NoEcho: true, Default: 'noechopw-4242' },
     Pin: { Type: 'String', NoEcho: true, Default: 'k9X' },
@@ -286,6 +292,8 @@ function later(live: Bag): void {
 /** An edit cdkd cannot tell from another: the secret still stands at its place. */
 const isUnseen = (move: string, kind: string): boolean =>
   kind.startsWith('short') && ['copied into another property', 'copied into a key name'].includes(move);
+/** The resources beside the one under test. */
+const BESIDE_TYPES = new Set(['AWS::SSM::Parameter', 'Custom::Made']);
 const MODES = [[], ['--json'], ['--revert', '--yes'], ['--accept', '--yes']];
 const shows = (value: unknown, secret: string): boolean =>
   (typeof value === 'string' ? value : (JSON.stringify(value) ?? '')).includes(secret);
@@ -300,7 +308,7 @@ describe('a secret that left its key in AWS', () => {
       .spyOn(globalThis, 'setTimeout')
       .mockImplementation(((run: () => void, ms = 0) => later(run, ms >= 1000 && ms <= 60_000 ? 0 : ms)) as never);
     exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
-    mockRegistryShouldSkip.mockImplementation((type) => type === 'AWS::SSM::Parameter');
+    mockRegistryShouldSkip.mockImplementation((type) => type !== undefined && BESIDE_TYPES.has(type));
     mockVerifyBucketExists.mockResolvedValue(undefined);
     mockAcquireLock.mockResolvedValue(true);
     mockReleaseLock.mockResolvedValue(undefined);
@@ -320,7 +328,7 @@ describe('a secret that left its key in AWS', () => {
     mockGetState.mockResolvedValue({ state: structuredClone(state), etag: 'e' });
     mockRegistryGetProvider.mockReturnValue(h.provider);
     mockRegistryGetProviderFor.mockImplementation((input: { resourceType: string }) => ({
-      provider: input.resourceType === 'AWS::SSM::Parameter' ? {} : h.provider,
+      provider: BESIDE_TYPES.has(input.resourceType) ? {} : h.provider,
       provisionedBy: input.resourceType === ROUTES.document.type ? 'sdk' : 'cc-api',
     }));
     return (await runDrift(['s', ...mode])).output;
@@ -352,7 +360,7 @@ describe('a secret that left its key in AWS', () => {
     const registry = {
       shouldSkipResource: () => false,
       getProviderFor: ({ resourceType }: { resourceType: string }) => ({
-        provider: resourceType === 'AWS::SSM::Parameter' ? {} : h.provider,
+        provider: BESIDE_TYPES.has(resourceType) ? {} : h.provider,
         provisionedBy: 'cc-api',
       }),
     };
@@ -616,6 +624,38 @@ describe('a secret that left its key in AWS', () => {
     expect(shows(saved, secret)).toBe(false);
     // Recorded there, the loss would read as permanent.
     expect(saved.resources['R']!.observedMaskedLeaves).toBeUndefined();
+  });
+
+  it.each(
+    ROWS.filter(([shape]) => shape !== 'map in a list').flatMap((row) =>
+      row[2].route === REPEATING ? [[true, ...row] as const] : [true, false].map((own) => [own, ...row] as const)
+    )
+  )('snapshot %s, %s, %s: a new public text beside its empty place', async (capture, ...row) => {
+    const [, kindName, shape, kind] = row;
+    const h = await movedReadbackHarness(shape.route);
+    await h.deploy(shape.declare(kind.value), { capture, extra: EXTRA });
+    const state = h.states.get(STACK)!;
+    edit(h, (live) => {
+      shape.take(live);
+      shape.block(live)['FOO'] = 'public-bar';
+    });
+    // The value of a reference is known, so another text is none.
+    const isKnown = kindName.includes('reference');
+    const before = await verdictOf(h, state);
+    expect(before.exit).toBe(1);
+    if (capture) expect(before.output.includes('public-bar')).toBe(isKnown);
+    await drift(h, state, ['--accept', '--yes']);
+    const accepted = (mockSaveState.mock.calls.at(-1)?.[2] ?? state).resources['R']!;
+    const top = shape.route === REPEATING ? 'Repeated' : Object.keys(shape.declare(''))[0]!;
+    const { observedProperties } = accepted;
+    if (!isKnown && observedProperties !== undefined) {
+      // Kept as the record had it, the masked member included.
+      const { observedProperties: snapshot = {}, properties = {} } = state.resources['R']!;
+      const recorded = structuredClone(snapshot[top] ?? properties[top]) as Bag;
+      // In a list without names, each item that may be the secret is masked.
+      if (shape === SHAPES['list']) recorded['Items'] = ['***', expect.stringMatching(/^(b|\*{3})$/)];
+      expect(observedProperties[top]).toEqual(recorded);
+    }
   });
 
   it.each(ROWS)('%s, %s: an edit beside it is still shown', async (...row) => {
