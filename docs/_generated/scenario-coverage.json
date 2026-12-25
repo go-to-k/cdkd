@@ -1927,6 +1927,11 @@
       "scenarios": []
     },
     {
+      "name": "ecs-hook-role-late-refusal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ecs-schedule-targets",
       "annotated": false,
       "scenarios": []
@@ -5715,6 +5720,7 @@
     "ecr-scanning",
     "ecs-cluster-capacity-settings",
     "ecs-gateway-role-propagation",
+    "ecs-hook-role-late-refusal",
     "ecs-schedule-targets",
     "ecs-service-circuit-breaker-rollback",
     "ecs-service-crash-loop",
