@@ -128,8 +128,56 @@ const run = async (
 };
 const held = (h: Harness, ids: readonly string[]): unknown[] => ids.map((id) => h.live.get(id)?.['Value']);
 const NAMED = /Cannot resolve \S+ for [PRZN]\b|needs a credential|holds only as \*\*\*/;
+/** Changes one property of each resource a refusal names as the one to change. */
+const asTold = (refusal: string, template: object): object => {
+  const told =
+    /change to ([\w, ]+) in the SAME run/.exec(refusal)?.[1] ??
+    /change a property of ([\w, ]+) in the same deploy/.exec(refusal)?.[1];
+  expect(told, refusal).toBeDefined();
+  const { Resources, ...rest } = structuredClone(template) as {
+    Resources: Record<string, { Type: string; Properties: Record<string, unknown> }>;
+  };
+  for (const id of told!.split(', ')) {
+    const { Type, Properties } = Resources[id]!;
+    Properties[Type.startsWith('Custom::') ? 'Nonce' : 'Description'] = 'again';
+  }
+  return { ...rest, Resources };
+};
 const expectNoSecret = (h: Harness): void =>
   expect(JSON.stringify([...h.states.values()].map(({ resources, outputs }) => [resources, outputs]))).not.toMatch(/(?:alpha|bravo|gamma|delta)[a-z]+/);
+
+/** After `result`, does what a refusal says, and then expects an unchanged deploy to send nothing. */
+const settles = async (
+  h: Harness,
+  result: string,
+  [parent, child]: readonly [object, object?],
+  readers: readonly string[]
+): Promise<void> => {
+  expectNoSecret(h);
+  let deployed: readonly [object, object?] = [parent, child];
+  if (result !== '') {
+    expect(result).toMatch(NAMED);
+    // Each reader it is about is named.
+    expect(readers.some((id) => new RegExp(`\\b${id}\\b`).test(result))).toBe(true);
+    if (child === undefined) deployed = [asTold(result, parent)];
+    else {
+      expect(result).toMatch(/change a property of the (nested stack's producer|resource inside)/);
+      const again = structuredClone(child) as {
+        Resources: Record<string, { Properties: Record<string, unknown> }>;
+      };
+      again.Resources['P']!.Properties['Description'] = 'again';
+      const row = structuredClone(parent) as {
+        Resources: Record<string, { Properties: Record<string, unknown> }>;
+      };
+      row.Resources['Child']!.Properties['TemplateURL'] = 'https://s3.amazonaws.com/b/d.json';
+      deployed = [row, again];
+    }
+    expect(await run(h, ...deployed)).toBe('');
+    expectNoSecret(h);
+  }
+  expect(await run(h, ...deployed)).toBe('');
+  expect(h.sent).toEqual([]);
+};
 
 const FACTS = cross(each('kms', [true, false]), each('readsBack', [true, false]));
 const FLOWS = cross(
@@ -179,7 +227,12 @@ describe.each(EVENTS)('%s', (event) => {
         const old = await expected(row, 'db');
         expect(held(h, ['P', 'R', 'Z'])).toEqual([right[0], old[1], old[2]]);
       } else if (retried === '') expect(held(h, ['P', 'R', 'Z'])).toEqual(right);
-      else expect(retried).toMatch(NAMED);
+      else {
+        expect(retried).toMatch(NAMED);
+        expect(await run(h, asTold(retried, chain(row, 'other')))).toBe('');
+        expect(held(h, ['P', 'R', 'Z'])).toEqual(right);
+        expectNoSecret(h);
+      }
     }
   );
 });
@@ -207,7 +260,12 @@ it.each(cross(FLOWS, each('event', ['P lost', 'P killed'])))(
     expectNoSecret(h);
     if (killedUnseen(row.event, row)) return;
     if (retried === '') expect(held(h, ['P', 'R', 'Z'])).toEqual(right);
-    else expect(retried).toMatch(NAMED);
+    else {
+        expect(retried).toMatch(NAMED);
+        expect(await run(h, asTold(retried, beside('other', 'two')))).toBe('');
+        expect(held(h, ['P', 'R', 'Z'])).toEqual(right);
+        expectNoSecret(h);
+      }
   }
 );
 
@@ -222,7 +280,12 @@ describe.each(['P', 'R', 'Z'])('%s refused and rolled back', (id) => {
     const result = await run(h, chain(row, 'db'));
     expectNoSecret(h);
     if (result === '') expect(held(h, ['P', 'R', 'Z'])).toEqual(right);
-    else expect(result).toMatch(NAMED);
+    else {
+        expect(result).toMatch(NAMED);
+        expect(await run(h, asTold(result, chain(row, 'db')))).toBe('');
+        expect(held(h, ['P', 'R', 'Z'])).toEqual(right);
+        expectNoSecret(h);
+      }
   });
 });
 
@@ -255,6 +318,9 @@ it.each(cross(FLOWS, each('name', Object.keys(CREATE_ONLY))))(
     if (returnedOnce(row)) {
       expect(edited).toMatch(NAMED);
       expect(h.sent.filter((op) => op.endsWith(' R'))).toEqual([]);
+      expect(await run(h, asTold(edited, rule('b')))).toBe('');
+      expect(h.live.get('R')).toMatchObject({ Description: 'b' });
+      expectNoSecret(h);
     } else {
       expect(edited).toBe('');
       expect(h.sent.filter((op) => op.endsWith(' R'))).toEqual(['update R']);
@@ -357,11 +423,19 @@ it.each(RESPELLED.filter(
     const edited = await run(h, ...templates(row.to, row.which, 'b'));
     // The producer's property says the value, however it is written.
     if (!row.nested && row.attribute === 'Value') expect(edited).toBe('');
-    expectNoSecret(h);
-    if (edited === '') expect(held(h, ['P', 'R'])).toEqual(held(fresh, ['P', 'R']));
-    else expect(edited).toMatch(NAMED);
-    await run(h, ...templates(row.to, row.which, 'b'));
-    expect(h.sent).toEqual([]);
+    await settles(h, edited, templates(row.to, row.which, 'b'), ['P', 'R']);
+    expect(held(h, ['P', 'R'])).toEqual(held(fresh, ['P', 'R']));
+
+    // A resource that is new reads it too.
+    const [parent, child] = templates(row.to, row.which, 'b') as [
+      { Resources: Record<string, object> },
+      object?,
+    ];
+    const withNew = { ...parent, Resources: { ...parent.Resources, N: parent.Resources['R']! } };
+    const added = await run(h, withNew, child);
+    await settles(h, added, [withNew, child], ['P', 'R', 'N']);
+    expect(held(h, ['P', 'R'])).toEqual(held(fresh, ['P', 'R']));
+    expect(h.live.get('N')?.['Value']).toEqual(h.live.get('R')?.['Value']);
   }
 );
 

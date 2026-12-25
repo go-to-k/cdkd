@@ -679,7 +679,8 @@ function renderNestedOutputReads(reads: readonly MaskedCrossStackRead[]): string
     `created, such as an AWS::IAM::AccessKey's SecretAccessKey, or a NoEcho value), and this ` +
     `deploy does not run the nested stack, so nothing produces it again. Produce it again in ` +
     `the same deploy: for an access key, change its Serial property inside the nested stack. ` +
-    `The old key is then deleted, so everything that uses it must switch to the new one.`
+    `The old key is then deleted, so everything that uses it must switch to the new one. For ` +
+    `another value, change a property of the resource inside the nested stack that supplies it.`
   );
 }
 
