@@ -18,6 +18,8 @@ import {
   type CfnStageMethodSetting,
   METHOD_SETTING_PATCH_FIELDS,
   methodSettingKey,
+  methodSettingOf,
+  sameMethodSettingKey,
 } from './shared.js';
 import { REST_API_WRITE_ONLY_PATHS } from './rest-api.js';
 import { fromSdkJwtConfiguration } from './jwt-configuration.js';
@@ -70,6 +72,7 @@ const DRIFT_READBACK_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::ApiGateway::Deployment': ['Description'],
   'AWS::ApiGateway::Method': [
     'ApiKeyRequired',
+    'AuthorizationScopes',
     'AuthorizationType',
     'Integration',
     'MethodResponses',
@@ -102,6 +105,7 @@ const DRIFT_READBACK_KEYS: Readonly<Record<string, readonly string[]>> = {
     'DeploymentId',
     'Description',
     'DocumentationVersion',
+    'MethodSettings',
     'StageName',
     'Tags',
     'TracingEnabled',
@@ -278,16 +282,24 @@ export async function readCurrentStateStage(
       }
       result['CanarySetting'] = canary;
     }
-    // Iterate state entries and declared fields only (positional compare, AWS fills defaults); run
-    // even without `resp.methodSettings`.
-    const stateMethodSettings = properties?.['MethodSettings'] as
-      | CfnStageMethodSetting[]
-      | undefined;
-    if (stateMethodSettings && stateMethodSettings.length > 0) {
-      result['MethodSettings'] = stateMethodSettings.map((stateEntry) => {
-        const awsEntry = (resp.methodSettings ?? {})[methodSettingKey(stateEntry)] as
-          | Record<string, unknown>
-          | undefined;
+    // A declared entry keeps its place and declared fields only (AWS fills in the rest). AWS lists
+    // no other entry unless somebody set it, so those are emitted whole.
+    const stateMethodSettings = properties?.['MethodSettings'];
+    const declaredEntries = Array.isArray(stateMethodSettings)
+      ? (stateMethodSettings as CfnStageMethodSetting[])
+      : [];
+    const liveByKey = new Map(
+      Object.entries(resp.methodSettings ?? {}).map(([key, value]) => [
+        sameMethodSettingKey(key),
+        { key, value: value as Record<string, unknown> },
+      ])
+    );
+    const declaredKeys = new Set(
+      declaredEntries.map((entry) => sameMethodSettingKey(methodSettingKey(entry)))
+    );
+    const methodSettings = [
+      ...declaredEntries.map((stateEntry) => {
+        const awsEntry = liveByKey.get(sameMethodSettingKey(methodSettingKey(stateEntry)))?.value;
         const entry: Record<string, unknown> = {};
         if (stateEntry.ResourcePath !== undefined) entry['ResourcePath'] = stateEntry.ResourcePath;
         if (stateEntry.HttpMethod !== undefined) entry['HttpMethod'] = stateEntry.HttpMethod;
@@ -297,8 +309,13 @@ export async function readCurrentStateStage(
           }
         }
         return entry;
-      });
-    }
+      }),
+      ...[...liveByKey]
+        .filter(([key]) => !declaredKeys.has(key))
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([, { key, value }]) => methodSettingOf(key, value)),
+    ];
+    if (methodSettings.length > 0) result['MethodSettings'] = methodSettings;
     result['Tags'] = Object.entries(resp.tags ?? {})
       .filter(([key]) => !key.startsWith('aws:'))
       .map(([Key, Value]) => ({ Key, Value }));

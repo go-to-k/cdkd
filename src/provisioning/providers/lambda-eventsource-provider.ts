@@ -49,8 +49,6 @@ export {
   resetEventSourceMappingCreateRetryStateForTests,
 } from './lambda-eventsource/shared.js';
 
-// FilterCriteria is excluded: an undecryptable filter is dropped from the read, so absence proves
-// nothing.
 const LAMBDA_ESM_READBACK_KEYS: readonly string[] = [
   'AmazonManagedKafkaEventSourceConfig',
   'BatchSize',
@@ -59,6 +57,7 @@ const LAMBDA_ESM_READBACK_KEYS: readonly string[] = [
   'DocumentDBEventSourceConfig',
   'Enabled',
   'EventSourceArn',
+  'FilterCriteria',
   'FunctionName',
   'FunctionResponseTypes',
   'KmsKeyArn',

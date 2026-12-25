@@ -66,8 +66,10 @@ const PIPE_KEYS: readonly string[] = [
   'Name',
   'RoleArn',
   'Source',
+  'SourceParameters',
   'Tags',
   'Target',
+  'TargetParameters',
 ];
 
 export class PipesPipeProvider implements ResourceProvider {

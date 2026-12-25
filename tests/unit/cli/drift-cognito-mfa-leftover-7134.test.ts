@@ -324,19 +324,38 @@ describe('cdkd drift on a pool a pre-#7128 release left holding the software tok
     );
   });
 
-  // Why the integ fixture seeds the legacy baseline by writing state: a
-  // post-#7135 capture records `EnabledMfas: []`, an undeclared key captured
-  // EMPTY, which the comparator skips (`undeclaredEmptyObservedKeys`). So the
-  // leftover seeded out of band over it is not drift, and `--accept` has
-  // nothing to write.
-  it('a post-#7135 baseline ([]) does not compare the undeclared list, so --accept writes nothing', async () => {
+  // go-to-k/cdkd#9286: `EnabledMfas: []` captured, the factor added later.
+  it('a factor added over a baseline captured without one is reported, and --accept records it', async () => {
     liveMfa = { MfaConfiguration: 'OFF' };
     const resource = record(OFF_PROPERTIES, await capturedBaseline());
     liveMfa = { MfaConfiguration: 'OFF', SoftwareTokenMfaConfiguration: { Enabled: true } };
     mockGetState.mockResolvedValue(makeState(resource));
-    const out = await runDrift(['TestStack', '--accept', '--yes']);
-    expect(out.output).toContain('no drift detected');
-    expect(mockSaveState).not.toHaveBeenCalled();
+    expect((await runDrift(['TestStack'])).output).toContain('EnabledMfas');
+    await runDrift(['TestStack', '--accept', '--yes']);
+    const saved = (
+      mockSaveState.mock.calls.at(-1) as unknown as [
+        string,
+        string,
+        { resources: Record<string, ResourceState> },
+      ]
+    )[2].resources['UserPool']!;
+    expect(saved.observedProperties?.['EnabledMfas']).toEqual([TOTP]);
+  });
+
+  it.each([
+    ['declares MFA OFF', OFF_PROPERTIES],
+    ['declares no MFA', { UserPoolName: 'pool' }],
+  ])('MFA turned on by hand on a pool that %s reverts to OFF (#9286)', async (_label, properties) => {
+    liveMfa = { MfaConfiguration: 'OFF' };
+    const resource = record(properties, await capturedBaseline());
+    liveMfa = { MfaConfiguration: 'OPTIONAL', SoftwareTokenMfaConfiguration: { Enabled: true } };
+    mockGetState.mockResolvedValue(makeState(resource));
+    const drift = await runDrift(['TestStack']);
+    expect(drift.output).toContain('MfaConfiguration');
+    expect(drift.output).toContain('EnabledMfas');
+    const revert = await runDrift(['TestStack', '--revert', '--yes']);
+    expect(revert.error).toBeUndefined();
+    expect(liveMfa).toEqual({ MfaConfiguration: 'OFF' });
   });
 
   it('a pool the fixed release updated (no factor on either side) stays clean', async () => {

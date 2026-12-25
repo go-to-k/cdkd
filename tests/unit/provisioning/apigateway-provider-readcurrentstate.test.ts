@@ -449,19 +449,67 @@ describe('ApiGatewayProvider.readCurrentState', () => {
     expect(result?.['MethodSettings']).toEqual([{ ResourcePath: '/*', HttpMethod: '*' }]);
   });
 
-  it('omits Stage MethodSettings from the readback when the state never declared them (issue #966)', async () => {
-    mockSend.mockResolvedValueOnce({
-      stageName: 'prod',
-      deploymentId: 'dep-1',
-      methodSettings: { '*/*': { throttlingRateLimit: 100 } },
-    });
-
-    const result = (await provider.readCurrentState('prod', 'StageLogical', 'AWS::ApiGateway::Stage', {
+  const readStage = async (
+    methodSettings: Record<string, unknown> | undefined,
+    MethodSettings?: unknown
+  ): Promise<unknown> => {
+    mockSend.mockResolvedValueOnce({ stageName: 'prod', deploymentId: 'dep-1', methodSettings });
+    const result = (await provider.readCurrentState('prod', 'S', 'AWS::ApiGateway::Stage', {
       RestApiId: 'api-1',
-    })) as Record<string, unknown> | undefined;
+      ...(MethodSettings !== undefined && { MethodSettings }),
+    })) as Record<string, unknown>;
+    return result['MethodSettings'];
+  };
 
-    expect(result?.['MethodSettings']).toBeUndefined();
+  it('emits a MethodSettings entry the template does not declare, after the declared ones (#9287)', async () => {
+    expect(
+      await readStage(
+        {
+          '~1orders/GET': { throttlingRateLimit: 0, metricsEnabled: false },
+          '*/*': { throttlingRateLimit: 100, loggingLevel: 'OFF' },
+          '~1/POST': { loggingLevel: 'INFO' },
+        },
+        [{ ResourcePath: '/*', HttpMethod: '*', ThrottlingRateLimit: 100 }]
+      )
+    ).toEqual([
+      { ResourcePath: '/*', HttpMethod: '*', ThrottlingRateLimit: 100 },
+      { ResourcePath: '/', HttpMethod: 'POST', LoggingLevel: 'INFO' },
+      {
+        ResourcePath: '/~1orders',
+        HttpMethod: 'GET',
+        ThrottlingRateLimit: 0,
+        MetricsEnabled: false,
+      },
+    ]);
   });
+
+  it('emits every entry AWS holds when the template declares none, and no key when AWS holds none (#9287)', async () => {
+    expect(await readStage({ '*/*': { throttlingRateLimit: 100 } })).toEqual([
+      { ResourcePath: '/*', HttpMethod: '*', ThrottlingRateLimit: 100 },
+    ]);
+    expect(await readStage({})).toBeUndefined();
+    expect(await readStage(undefined)).toBeUndefined();
+  });
+
+  it.each(['/orders/{id}', '/~1orders~1{id}', '~1orders~1{id}'])(
+    'does not read a declared entry spelled %s as an added one (#9287)',
+    async (ResourcePath) => {
+      const declared = [{ ResourcePath, HttpMethod: 'GET', ThrottlingRateLimit: 5 }];
+      expect(
+        await readStage({ '~1orders~1{id}/GET': { throttlingRateLimit: 5 } }, declared)
+      ).toEqual(declared);
+    }
+  );
+
+  it.each(['*/*', '~1/GET', '~1orders/GET', '~1a~1{b}/ANY'])(
+    'maps the live key %s to an entry whose patch path is that key (#9287)',
+    async (key) => {
+      const { methodSettingKey, methodSettingOf } = await import(
+        '../../../src/provisioning/providers/apigateway/shared.js'
+      );
+      expect(methodSettingKey(methodSettingOf(key, {}))).toBe(key);
+    }
+  );
 
   it('omits Stage TracingEnabled/Variables when GetStage does not return them (#609 backfill)', async () => {
     mockSend.mockResolvedValueOnce({

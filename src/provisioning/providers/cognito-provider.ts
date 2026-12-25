@@ -95,8 +95,7 @@ export {
   createTimeOnlyChanges,
 } from './cognito/shared.js';
 
-// GetUserPoolMfaConfig keys are left out: that sub-read swallows not-found, so they can silently
-// drop.
+// The other GetUserPoolMfaConfig keys read back as '' while unset, which drift compares already.
 const READBACK_KEYS: readonly string[] = [
   'AccountRecoverySetting',
   'AcrConfiguration',
@@ -109,6 +108,7 @@ const READBACK_KEYS: readonly string[] = [
   'EmailConfiguration',
   'EmailVerificationMessage',
   'EmailVerificationSubject',
+  'EnabledMfas',
   'IssuerConfiguration',
   'KeyConfiguration',
   'LambdaConfig',

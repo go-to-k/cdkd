@@ -230,6 +230,44 @@ if [ "${NEW_DEPLOYMENT_IDS}" = "${OLD_DEPLOYMENT_IDS}" ]; then
 fi
 echo "    OK: replacement Deployment swapped in and the old one was deleted"
 
+echo "==> Phase 2b: a method setting added outside cdkd is drift, and the revert removes it (#9287)"
+drift_exit() { # usage: drift_exit <want> [flags...]
+  local want="$1" got=0
+  shift
+  DRIFT_OUT="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" "$@" 2>&1 </dev/null)" || got=$?
+  echo "${DRIFT_OUT}"
+  if [ "${got}" -ne "${want}" ]; then
+    echo "FAIL: cdkd drift $* exited ${got}, expected ${want}" >&2
+    exit 1
+  fi
+}
+hello_setting() {
+  aws apigateway get-stage --rest-api-id "${API_ID}" --stage-name "${STAGE_NAME}" --region "${REGION}" \
+    --query 'methodSettings."~1hello/GET".throttlingRateLimit' --output text
+}
+drift_exit 0
+aws apigateway update-stage --rest-api-id "${API_ID}" --stage-name "${STAGE_NAME}" --region "${REGION}" \
+  --patch-operations 'op=replace,path=/~1hello/GET/throttling/rateLimit,value=1' </dev/null >/dev/null
+case "$(hello_setting)" in 1 | 1.0) ;; *) echo "FAIL: the method setting made outside cdkd did not read back" >&2; exit 1 ;; esac
+drift_exit 1
+if ! grep -qF 'MethodSettings' <<<"${DRIFT_OUT}" || ! grep -qF '~1hello' <<<"${DRIFT_OUT}"; then
+  echo "FAIL: drift did not report the added method setting (#9287)" >&2
+  exit 1
+fi
+drift_exit 0 --revert --yes
+if [ "$(hello_setting)" != "None" ]; then
+  echo "FAIL: the revert left the added method setting (#9287)" >&2
+  exit 1
+fi
+KEPT_RATE=$(aws apigateway get-stage --rest-api-id "${API_ID}" --stage-name "${STAGE_NAME}" --region "${REGION}" \
+  --query 'methodSettings."*/*".throttlingRateLimit' --output text)
+if [ "${KEPT_RATE}" != "50.0" ] && [ "${KEPT_RATE}" != "50" ]; then
+  echo "FAIL: the revert changed the declared setting (${KEPT_RATE}, expected 50)" >&2
+  exit 1
+fi
+drift_exit 0
+echo "    OK: the added method setting was reported and removed; the declared one stayed"
+
 permission_ids() {
   echo "$1" | jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::Lambda::Permission") | .value.physicalId' | sort
 }

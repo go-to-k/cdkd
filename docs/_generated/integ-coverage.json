@@ -194,6 +194,7 @@
         "apigateway",
         "cc-failed-update-revert",
         "cc-to-sdk-reroute-common-types-7",
+        "drift-sdk-unset-keys",
         "local-start-api",
         "local-start-api-user-pool-authorizer",
         "sdk-unmodelled-nested-route"
@@ -212,6 +213,9 @@
         "cc-to-sdk-reroute-common-types-7": [
           "l1",
           "literal"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "local-start-api": [
           "l2"
@@ -316,6 +320,7 @@
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
         "drift-nested-unset-members",
+        "drift-sdk-unset-keys",
         "local-start-api-user-pool-authorizer",
         "sdk-to-cc-identifier",
         "superseded-stage-equal-id"
@@ -367,6 +372,9 @@
           "l1"
         ],
         "drift-nested-unset-members": [
+          "l1"
+        ],
+        "drift-sdk-unset-keys": [
           "l1"
         ],
         "local-start-api-user-pool-authorizer": [
@@ -429,6 +437,7 @@
         "cc-to-sdk-reroute-rest-api",
         "destroy-nested-cross-region",
         "drift-nested-unset-members",
+        "drift-sdk-unset-keys",
         "drift-unread-properties",
         "local-invoke-nested-stack-from-state",
         "local-start-api-user-pool-authorizer",
@@ -490,6 +499,9 @@
           "literal"
         ],
         "drift-nested-unset-members": [
+          "l1"
+        ],
+        "drift-sdk-unset-keys": [
           "l1"
         ],
         "drift-unread-properties": [
@@ -1745,6 +1757,7 @@
         "cognito-schema-rollback",
         "cognito-userpool-user-ref",
         "drift-no-snapshot-spellings",
+        "drift-sdk-unset-keys",
         "drift-unread-properties",
         "export-common-shapes",
         "import-attribute-readback-final",
@@ -1817,6 +1830,9 @@
         ],
         "drift-no-snapshot-spellings": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "drift-unread-properties": [
           "l2"
@@ -11124,6 +11140,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types",
         "cross-stack-replace-consumer-rollback",
+        "drift-sdk-unset-keys",
         "dynamodb-stream-filter",
         "dynamodb-streams",
         "eventsourcemapping-race",
@@ -11141,6 +11158,9 @@
         ],
         "cross-stack-replace-consumer-rollback": [
           "literal"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "dynamodb-stream-filter": [
           "literal"
@@ -15232,6 +15252,7 @@
         "docdb-neptune",
         "drift-cc-read-only-props",
         "drift-revert",
+        "drift-sdk-unset-keys",
         "dynamic-ref-cross-region",
         "ec2-instance",
         "ec2-route-targets",
@@ -15503,6 +15524,9 @@
           "l1"
         ],
         "drift-revert": [
+          "l1"
+        ],
+        "drift-sdk-unset-keys": [
           "l1"
         ],
         "dynamic-ref-cross-region": [
