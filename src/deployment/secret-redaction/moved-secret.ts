@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
 import { equalModuloMask } from '../../analyzer/drift-calculator.js';
+import { replaceAtCoordinates } from './noecho-leaves.js';
 import { SECRET_MASK } from './pairs.js';
 import { isMaskLeaf, mentionsMask } from './recorded-secrecy.js';
 import { dynamicReferenceSpans } from './redact-path/reference-tokens.js';
@@ -23,6 +25,8 @@ export interface MovedSecretRecord {
   readonly properties: Bag;
   /** Paths AWS never returns, so their absence tells nothing. */
   readonly neverRead?: ReadonlyArray<readonly string[]>;
+  /** Properties whose secrets another pass finds by their place. */
+  readonly placed?: ReadonlySet<string>;
 }
 
 export interface MovedSecretTest {
@@ -61,7 +65,7 @@ export function movedSecretTest(
   live: Bag,
   isSecretReference: (token: string) => boolean
 ): MovedSecretTest {
-  const { baseline, resolved = baseline, properties, neverRead = [] } = record;
+  const { baseline, resolved = baseline, properties, neverRead = [], placed } = record;
   const holdsReference = (text: string): boolean =>
     dynamicReferenceSpans(text).some(({ start, end }) => isSecretReference(text.slice(start, end)));
   const publicTexts = new Map<string, ReadonlySet<string>>();
@@ -90,62 +94,80 @@ export function movedSecretTest(
     needles.add(text);
     return true;
   };
+  const isSecretText = (text: string): boolean => mentionsMask(text) || holdsReference(text);
+  const secretLeavesOf = (value: unknown): (string | number)[][] => {
+    const leaves: (string | number)[][] = [];
+    eachText(value, (text, path, isKey) => {
+      if (!isKey && isSecretText(text)) leaves.push([...path]);
+    });
+    return leaves;
+  };
   for (const [key, held] of Object.entries(baseline)) {
     if (live[key] === undefined || live[key] === null) continue;
     const lists = new Set<string>();
-    eachText(held, (text, path, isKey) => {
-      if (isKey) return;
-      if (!mentionsMask(text)) {
-        if (!holdsReference(text)) return;
-        const known = valueAt(resolved[key], path);
-        if (typeof known === 'string' && !holdsReference(known)) {
-          if (known !== '') needles.add(known);
-          return;
-        }
-      }
+    for (const path of secretLeavesOf(held)) {
+      const known = valueAt(resolved[key], path);
+      if (typeof known === 'string' && known !== '' && !isSecretText(known)) needles.add(known);
       const listed = path.findIndex((segment) => typeof segment === 'number');
       if (listed < 0) {
-        if (learn(key, valueAt(live[key], path))) return;
-        if (!neverRead.some((own) => [key, ...path].join('\0') === own.join('\0'))) lost.add(key);
-        return;
+        const isUnread = neverRead.some((own) => [key, ...path].join('\0') === own.join('\0'));
+        if (!learn(key, valueAt(live[key], path)) && !isUnread) lost.add(key);
+        continue;
       }
-      // The items of a list may come back in another order.
       const listPath = path.slice(0, listed);
       const id = JSON.stringify(listPath);
-      if (lists.has(id)) return;
+      if (lists.has(id)) continue;
       lists.add(id);
-      const recorded = valueAt(held, listPath) as unknown[];
       const now = valueAt(live[key], listPath);
+      const items = (valueAt(held, listPath) as unknown[]).map((item) => ({
+        item: replaceAtCoordinates(
+          { item },
+          secretLeavesOf(item).map((leaf) => ({
+            coordinate: ['item', ...leaf],
+            value: SECRET_MASK,
+          }))
+        )['item'],
+        leaves: secretLeavesOf(item),
+      }));
+      // The items may come back in another order, and beside the secret an item may be edited.
       const open = Array.isArray(now) ? [...(now as unknown[])] : [];
-      const take = (item: unknown): unknown => {
-        const at = open.findIndex((own) => equalModuloMask(item, own, SECRET_MASK));
-        return at < 0 ? undefined : open.splice(at, 1)[0];
+      const take = (isIt: (own: unknown) => boolean): { own: unknown } | undefined => {
+        const at = open.findIndex(isIt);
+        return at < 0 ? undefined : { own: open.splice(at, 1)[0] };
       };
-      const holdsSecret = (item: unknown): boolean => {
-        let isFound = false;
-        eachText(item, (own) => (isFound ||= mentionsMask(own) || holdsReference(own)));
-        return isFound;
-      };
-      for (const item of recorded.filter((own) => !holdsSecret(own))) take(item);
-      for (const item of recorded.filter(holdsSecret)) {
-        const found = take(item);
-        let isHeld = found !== undefined;
-        eachText(item, (own, below, isOwnKey) => {
-          if (!isOwnKey && mentionsMask(own)) isHeld &&= learn(key, valueAt(found, below));
-        });
-        if (!isHeld) lost.add(key);
+      const same = (item: unknown) => take((own) => equalModuloMask(item, own, SECRET_MASK));
+      for (const { item, leaves } of items) if (leaves.length === 0) same(item);
+      const secretItems = items.filter(({ leaves }) => leaves.length > 0);
+      // A list without names is masked at each item that may be the secret one.
+      const declared = valueAt(properties[key], listPath);
+      for (const own of Array.isArray(declared) ? (declared as unknown[]) : []) {
+        if (
+          secretLeavesOf(own).length > 0 ||
+          items.some(({ item }) => isDeepStrictEqual(own, item))
+        ) {
+          continue;
+        }
+        const at = secretItems.findIndex(({ item }) => equalModuloMask(item, own, SECRET_MASK));
+        if (at >= 0 && same(own) !== undefined) secretItems.splice(at, 1);
       }
-    });
+      const found = secretItems.map(({ item }) => same(item));
+      for (const [i, { leaves }] of secretItems.entries()) {
+        const pair =
+          found[i] ??
+          take((own) =>
+            leaves.every((leaf) => leaf.length > 0 && valueAt(own, leaf) !== undefined)
+          );
+        if (!leaves.every((leaf) => learn(key, valueAt(pair?.own, leaf)))) lost.add(key);
+      }
+    }
   }
   const parts = [...needles].filter((needle) => needle.length >= MIN_PART_LENGTH);
   const text = (key: string, own: string): boolean =>
+    (needles.size > 0 || lost.size > 0) &&
+    placed?.has(key) !== true &&
     !textsOf(key).has(own) &&
     !isMaskLeaf(own) &&
-    (lost.has(key) ||
-      needles.has(own) ||
-      parts.some(
-        (needle) => own.includes(needle) || (own.length >= MIN_PART_LENGTH && needle.includes(own))
-      ));
+    (lost.has(key) || needles.has(own) || parts.some((needle) => own.includes(needle)));
   return {
     text,
     value: (key, value) => {
@@ -156,15 +178,28 @@ export function movedSecretTest(
   };
 }
 
-/** The leaves of `bag` that may show such a secret; the object around it where a key may. */
-export function movedSecretPaths(bag: Bag, test: MovedSecretTest): (string | number)[][] {
-  const pathsIn = (key: string, value: unknown, path: Path): (string | number)[][] => {
-    if (Array.isArray(value)) {
-      return value.flatMap((item, i) => pathsIn(key, item, [...path, i]));
+/** Masks what may be such a secret: a text, or the object around a key name that shows one. */
+export function withMovedSecretsMasked(
+  bag: Bag,
+  test: MovedSecretTest
+): { bag: Bag; paths: (string | number)[][] } {
+  const paths: (string | number)[][] = [];
+  const masked = (key: string, value: unknown, path: (string | number)[]): unknown => {
+    if (Array.isArray(value)) return value.map((item, i) => masked(key, item, [...path, i]));
+    const isHidden = isPlainObject(value)
+      ? Object.keys(value).some((own) => test.text(key, own))
+      : test.value(key, value);
+    if (isHidden) {
+      paths.push(path);
+      return SECRET_MASK;
     }
-    if (!isPlainObject(value)) return test.value(key, value) ? [[...path]] : [];
-    if (Object.keys(value).some((own) => test.text(key, own))) return [[...path]];
-    return Object.entries(value).flatMap(([own, child]) => pathsIn(key, child, [...path, own]));
+    if (!isPlainObject(value)) return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([own, child]) => [own, masked(key, child, [...path, own])])
+    );
   };
-  return Object.entries(bag).flatMap(([key, value]) => pathsIn(key, value, [key]));
+  const out = Object.fromEntries(
+    Object.entries(bag).map(([key, value]) => [key, masked(key, value, [key])])
+  );
+  return paths.length === 0 ? { bag, paths } : { bag: out, paths };
 }

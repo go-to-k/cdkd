@@ -97,6 +97,10 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
   registerAllProviders: vi.fn(),
 }));
 
+import { ObservedBaselineRefusals } from '../../../src/cli/commands/import/types.js';
+import { captureObservedForImportedResources } from '../../../src/cli/commands/import/observed-capture.js';
+import { refreshObservedForStack } from '../../../src/cli/commands/state/refresh-observed-stack.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
@@ -133,6 +137,7 @@ async function runDrift(args: string[]): Promise<{ output: string; error: unknow
 
 import {
   movedReadbackHarness,
+  ROUTES,
   STACK,
   type MovedHarness,
   type Route,
@@ -212,6 +217,11 @@ const SHAPES: Record<string, Shape> = {
     block: (live) => live['Own'],
     take: (live) => live['Own'].Items.shift() as string,
   },
+  'document declared as an object': mapped(
+    (value) => ({ Content: { schemaVersion: '2.2', parameters: { TOKEN: value, PLAIN: 'as-is' } } }),
+    (live) => live['Content'].parameters,
+    ROUTES.document
+  ),
   'property AWS repeats it in': mapped(
     (value) => ({ Declared: value }),
     (live) => live['Repeated'].Own,
@@ -255,6 +265,16 @@ const MOVES: Record<string, Edit> = {
     block(live)['PLAIN'] = take(live);
   },
 };
+/** Edits what the service holds, which for a document is a text. */
+function edit(h: MovedHarness, change: (live: Bag) => void): void {
+  if (h.live.model) return change(h.live.model);
+  const live = { Content: JSON.parse(h.live.definition!) as Bag };
+  change(live);
+  h.live.definition = JSON.stringify(live.Content);
+}
+/** An edit cdkd cannot tell from another: the secret still stands at its place. */
+const isUnseen = (move: string, kind: string): boolean =>
+  kind.startsWith('short') && ['copied into another property', 'copied into a key name'].includes(move);
 const MODES = [[], ['--json'], ['--revert', '--yes'], ['--accept', '--yes']];
 const shows = (value: unknown, secret: string): boolean =>
   (typeof value === 'string' ? value : (JSON.stringify(value) ?? '')).includes(secret);
@@ -289,8 +309,8 @@ describe('a secret that left its key in AWS', () => {
     mockGetState.mockResolvedValue({ state: structuredClone(state), etag: 'e' });
     mockRegistryGetProvider.mockReturnValue(h.provider);
     mockRegistryGetProviderFor.mockImplementation((input: { resourceType: string }) => ({
-      provider: input.resourceType === PLAIN_ROUTE.type ? h.provider : {},
-      provisionedBy: 'cc-api',
+      provider: input.resourceType === 'AWS::SSM::Parameter' ? {} : h.provider,
+      provisionedBy: input.resourceType === ROUTES.document.type ? 'sdk' : 'cc-api',
     }));
     return (await runDrift(['s', ...mode])).output;
   };
@@ -308,6 +328,58 @@ describe('a secret that left its key in AWS', () => {
     };
   };
 
+  /** The record after `cdkd state refresh-observed`, or after an import that keeps or rebuilds it. */
+  const SAVERS = ['refresh-observed', 'import, kept', 'import, rebuilt'] as const;
+  const savedBy = async (
+    saver: (typeof SAVERS)[number],
+    h: MovedHarness,
+    state: StackState
+  ): Promise<StackState> => {
+    clearRecordedSecretExpressions();
+    log.lines.length = 0;
+    const next = structuredClone(state);
+    const registry = {
+      shouldSkipResource: () => false,
+      getProviderFor: ({ resourceType }: { resourceType: string }) => ({
+        provider: resourceType === 'AWS::SSM::Parameter' ? {} : h.provider,
+        provisionedBy: 'cc-api',
+      }),
+    };
+    const logger = getLogger();
+    if (saver === 'refresh-observed') {
+      let saved = next;
+      await refreshObservedForStack(
+        STACK,
+        'us-east-1',
+        {
+          getState: async () => ({ state: next, etag: 'e' }),
+          saveState: async (_stack: string, _region: string, own: StackState) => {
+            saved = own;
+            return 'e';
+          },
+        } as never,
+        {
+          acquireLock: async () => true,
+          releaseLock: async () => undefined,
+          getLockInfo: async () => null,
+        } as never,
+        registry as never,
+        { dryRun: false, logger }
+      );
+      return saved;
+    }
+    await captureObservedForImportedResources(
+      next,
+      registry as never,
+      logger,
+      new ObservedBaselineRefusals(new Set()),
+      new Set(saver === 'import, rebuilt' ? ['R'] : []),
+      'reconcile-with-aws',
+      structuredClone(state)
+    );
+    return next;
+  };
+
   const ROWS = Object.entries(SHAPES).flatMap(([shapeName, shape]) =>
     Object.entries(KINDS)
       // A short value AWS repeats is not looked for.
@@ -316,7 +388,7 @@ describe('a secret that left its key in AWS', () => {
   );
 
   it.each(ROWS)('%s, %s: is neither printed nor saved', async (...row) => {
-    const [, , shape, kind] = row;
+    const [, kindName, shape, kind] = row;
     const leaks: string[] = [];
     for (const capture of shape.route === REPEATING ? [true] : [true, false]) {
       const h = await movedReadbackHarness(shape.route);
@@ -325,13 +397,17 @@ describe('a secret that left its key in AWS', () => {
       expect(shows(state, kind.secret)).toBe(false);
       const live = structuredClone(h.live);
       for (const [name, move] of Object.entries(MOVES)) {
+        if (isUnseen(name, kindName)) continue;
         for (const mode of MODES) {
           h.live = structuredClone(live);
-          move(shape, h.live.model!, kind.secret);
+          edit(h, (live) => move(shape, live, kind.secret));
           if (JSON.stringify(h.live) === JSON.stringify(live)) continue;
           const output = await drift(h, state, mode);
           const at = `capture ${capture}: ${name} ${mode[0] ?? 'plain'}`;
           if (shows(output, kind.secret)) leaks.push(`${at}: output`);
+          if (capture && mode.length === 0 && /^(renamed|moved)/.test(name)) {
+            expect(exitSpy.mock.calls[0]?.[0], at).toBe(1);
+          }
           if (log.lines.some((line) => shows(line, kind.secret))) leaks.push(`${at}: log`);
           if (mockSaveState.mock.calls.some((call) => shows(call, kind.secret))) {
             leaks.push(`${at}: state`);
@@ -342,6 +418,32 @@ describe('a secret that left its key in AWS', () => {
     expect(leaks).toEqual([]);
   });
 
+  it.each(ROWS)('%s, %s: no command that reads AWS again saves it', async (...row) => {
+    const [, kindName, shape, kind] = row;
+    const wrong: string[] = [];
+    const moves: Record<string, Edit> = { unchanged: () => undefined, ...MOVES };
+    for (const capture of shape.route === REPEATING ? [true] : [true, false]) {
+      const h = await movedReadbackHarness(shape.route);
+      await h.deploy(shape.declare(kind.value), { capture, extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      const live = structuredClone(h.live);
+      for (const [name, move] of Object.entries(moves)) {
+        if (isUnseen(name, kindName)) continue;
+        for (const saver of SAVERS) {
+          h.live = structuredClone(live);
+          edit(h, (own) => move(shape, own, kind.secret));
+          const saved = await savedBy(saver, h, state);
+          const at = `capture ${capture}: ${name}, ${saver}`;
+          if (shows(saved.resources['R'], kind.secret)) wrong.push(`${at}: state`);
+          if (log.lines.some((line) => shows(line, kind.secret))) wrong.push(`${at}: log`);
+          const { exit, isDrifted } = await verdictOf(h, saved);
+          if (name === 'unchanged' && (exit === 1 || isDrifted)) wrong.push(`${at}: drift`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
   it.each(ROWS)('%s, %s: an edit beside it is still shown', async (...row) => {
     const [, , shape, kind] = row;
     const h = await movedReadbackHarness(shape.route);
@@ -349,9 +451,8 @@ describe('a secret that left its key in AWS', () => {
     const state = h.states.get(STACK)!;
     expect(await verdictOf(h, state)).toMatchObject({ exit: 0, isDrifted: false });
     const live = structuredClone(h.live);
-    const { model } = h.live;
     if (shape !== SHAPES['map in a list']) {
-      shape.block(model!)['ADDED'] = 'put by hand';
+      edit(h, (own) => void (shape.block(own)['ADDED'] = 'put by hand'));
       const { output, exit } = await verdictOf(h, state);
       expect({ exit, isShown: output.includes('put by hand') && output.includes('ADDED') }).toEqual({
         exit: 1,
@@ -360,7 +461,7 @@ describe('a secret that left its key in AWS', () => {
     }
     h.live = structuredClone(live);
     if (shows(h.live, 'as-is')) {
-      h.live.model = JSON.parse(JSON.stringify(h.live.model).replace('as-is', 'changed'));
+      h.live = JSON.parse(JSON.stringify(h.live).replace('as-is', 'changed'));
       const { output, exit } = await verdictOf(h, state);
       expect({ exit, isShown: output.includes('changed') }).toEqual({ exit: 1, isShown: true });
     }

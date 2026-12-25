@@ -234,6 +234,25 @@ whose elements cdkd cannot pair with the template's (an element dropped by
 `AWS::NoValue`) and that is only partly masked. That property is reported as
 drift on every run, as in the previous section.
 
+### A masked value that moves to another key
+
+State holds only `***` for such a value, so cdkd knows it by its place alone.
+When that place is empty in AWS, for example because someone renamed an
+environment variable, any new text or key name in the same top-level property
+can be the value. Drift reports those as `***` with exit code `1`, and
+`--accept` declines them. `cdkd import` and `cdkd state refresh-observed` save
+the mask instead; when a key name is concerned, they mask the object that holds
+it, and drift then lists that object as not compared.
+
+While every masked value stands at its place, a key someone adds beside it is
+shown as it is. cdkd reads the value AWS holds there, so a copy of it is
+withheld too, also in another property. Two cases are not detected, and the
+report prints the value:
+
+- A value under 4 characters that was copied into a longer text or key name.
+- A value that left its place for another top-level property, unless its old
+  place still holds it. The same is true when a new value took the old place.
+
 ## A masked position cdkd could not certify
 
 A mask can also appear where the template did use a `{{resolve:...}}`

@@ -33,7 +33,8 @@ import {
   removedKeyOf,
   type PriorSecretRecord,
 } from './removed-secret-keys.js';
-import { movedSecretPaths, movedSecretTest } from './moved-secret.js';
+import { movedSecretTest, withMovedSecretsMasked, type MovedSecretTest } from './moved-secret.js';
+import { RENDERED_DEFINITION_KEYS } from './redact-path/definition.js';
 import {
   isRenderedElsewhere,
   maskRenderedDefinition,
@@ -319,7 +320,11 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     properties,
     evidence
   );
-  const { bag } = definition;
+  const moved = movedTestOf(input, isSecretReference);
+  const { bag, paths: movedPaths } =
+    moved === undefined
+      ? { bag: definition.bag, paths: [] }
+      : withMovedSecretsMasked(definition.bag, moved);
   const needles = new Set<string>();
   const exact = new Set<string>();
   // `whole: false`: a readback value differing from the held plaintext is often an AWS placeholder
@@ -556,7 +561,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     ...removedHits.filter((coordinate) => valueAtCoordinate(bag, coordinate) !== undefined),
     ...definition.hidden,
     ...hiddenDocuments,
-    ...movedHits(input, isSecretReference),
+    ...movedPaths,
   ];
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
   // Recorded entries never lapse on a changed leaf: nothing proves AWS dropped the secret, and its
@@ -600,20 +605,26 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   };
 }
 
-/** Where the readback may show a secret that left its place, if a caller asks for it. */
-function movedHits(
+/** Finds what may be a secret that left its place, if a caller asks for it. */
+function movedTestOf(
   { bag, readback = bag, properties, moved }: OffTemplateEchoInput,
   isSecretReference: SecretReferenceTest
-): (string | number)[][] {
-  if (moved === undefined) return [];
+): MovedSecretTest | undefined {
+  if (moved === undefined) return undefined;
   const { snapshot, neverRead } = moved;
-  const test = movedSecretTest(
-    { baseline: snapshot ?? properties, properties, ...(snapshot === undefined && { neverRead }) },
+  return movedSecretTest(
+    {
+      baseline: snapshot ?? properties,
+      properties,
+      ...(snapshot === undefined && { neverRead }),
+      placed: new Set([
+        ...(isRenderedElsewhere(properties) ? RENDERED_DEFINITION_KEYS : []),
+        ...documentKeysOf(properties, isSecretReference),
+      ]),
+    },
     readback,
     isSecretReference
   );
-  const isElsewhere = isRenderedElsewhere(properties);
-  return movedSecretPaths(bag, test).filter((path) => !isElsewhere || !isRenderedKey(path));
 }
 
 /** Without a readback keep the positions, else the next writer has nothing to find a kept value by. */

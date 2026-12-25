@@ -250,6 +250,71 @@ if [ "${SNAPSHOT_RC}" != "1" ] || [ "${SNAPSHOT_DRIFT}" != "Job.Tags" ]; then
 fi
 echo "    a tag changed outside cdkd is reported against a snapshot"
 
+echo "==> Phase 5c: a NoEcho value under another key in AWS is withheld"
+SECRET_FN="$(jq -er '.resources.SecretFn.physicalId' "${WORK_DIR}/state.json")"
+set_variables() { # usage: set_variables <json object>
+  aws lambda update-function-configuration --region "${REGION}" --function-name "${SECRET_FN}" \
+    --environment "$(jq -nc --argjson v "$1" '{Variables: $v}')" >/dev/null
+  aws lambda wait function-updated-v2 --region "${REGION}" --function-name "${SECRET_FN}"
+}
+secret_fn_changes() { # usage: secret_fn_changes <json file>
+  jq -c '[.[].drifted[] | select(.logicalId == "SecretFn") | .changes[]] | sort_by(.path)' "$1"
+}
+assert_withheld() { # usage: assert_withheld "<what>" <file>
+  if grep -qE 'made-up-token-9228|q7Z' "$2"; then
+    echo "FAIL: Phase 5c: $1 shows a NoEcho value" >&2
+    exit 1
+  fi
+}
+
+# Beside values that stand at their keys, an added key is shown as it is.
+set_variables '{"TOKEN":"made-up-token-9228","PIN":"q7Z","PLAIN":"as-is","ADDED":"put-by-hand"}'
+RC="$(run_drift "${WORK_DIR}/drift5c.json")"
+CHANGES="$(secret_fn_changes "${WORK_DIR}/drift5c.json")"
+if [ "${RC}" != "1" ] || [ "$(jq -r '[.[] | "\(.path)=\(.awsValue)"] | join(" ")' <<<"${CHANGES}")" != "Environment.Variables.ADDED=put-by-hand" ]; then
+  echo "FAIL: Phase 5c: drift exited ${RC} with ${CHANGES} for an added key (want 1 and ADDED in the clear)" >&2
+  exit 1
+fi
+
+# One value renamed, the other moved into a key name.
+set_variables '{"RENAMED":"made-up-token-9228","K_q7Z":"as-is","PLAIN":"as-is"}'
+RC="$(run_drift "${WORK_DIR}/drift5d.json")"
+secret_fn_changes "${WORK_DIR}/drift5d.json" >"${WORK_DIR}/changes5d.json"
+if [ "${RC}" != "1" ] || [ "$(jq 'length' "${WORK_DIR}/changes5d.json")" = "0" ]; then
+  echo "FAIL: Phase 5c: drift exited ${RC} and named $(jq 'length' "${WORK_DIR}/changes5d.json") changes of SecretFn (want 1 and at least one)" >&2
+  exit 1
+fi
+assert_withheld "drift --json" "${WORK_DIR}/drift5d.json"
+assert_withheld "the log of drift --json" "${WORK_DIR}/drift5d.json.err"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  >"${WORK_DIR}/plain5d.txt" 2>&1 || true
+if ! grep -q 'SecretFn' "${WORK_DIR}/plain5d.txt"; then
+  echo "FAIL: Phase 5c: drift did not name SecretFn" >&2
+  exit 1
+fi
+assert_withheld "drift" "${WORK_DIR}/plain5d.txt"
+node "${LOCAL_DIST}" drift "${STACK}" --accept --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  >"${WORK_DIR}/accept5d.txt" 2>&1 || true
+assert_withheld "drift --accept" "${WORK_DIR}/accept5d.txt"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq '.resources.SecretFn' >"${WORK_DIR}/accepted5d.json"
+assert_withheld "the record after --accept" "${WORK_DIR}/accepted5d.json"
+if ! aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e '.resources.Job.observedProperties.Tags | tostring | contains("changed")' >/dev/null; then
+  echo "FAIL: Phase 5c premise: --accept did not save the tag of the job" >&2
+  exit 1
+fi
+RC=0
+node "${LOCAL_DIST}" state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  >"${WORK_DIR}/refresh5d.txt" 2>&1 || RC=$?
+if [ "${RC}" != "0" ]; then
+  echo "FAIL: Phase 5c: state refresh-observed exited ${RC}" >&2
+  tail -20 "${WORK_DIR}/refresh5d.txt" >&2
+  exit 1
+fi
+assert_withheld "state refresh-observed" "${WORK_DIR}/refresh5d.txt"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq '.resources.SecretFn' >"${WORK_DIR}/refreshed5d.json"
+assert_withheld "the record after state refresh-observed" "${WORK_DIR}/refreshed5d.json"
+echo "    neither printed nor saved; an ordinary added key is shown"
+
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "load balancer still exists after destroy" aws elbv2 describe-load-balancers --region "${REGION}" --load-balancer-arns "$(physical_id Alb)"
@@ -267,4 +332,4 @@ trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "drift-no-snapshot-spellings state teardown"
-echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, fourteen real changes are named and reverted (issues #8993, #8994, #8997, #9183, #9186), all 6 phases passed"
+echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, fourteen real changes are named and reverted and a NoEcho value under another key is withheld (issues #8993, #8994, #8997, #9183, #9186, #9228), all 6 phases passed"
