@@ -305,4 +305,11 @@ describe('every asset-storage delete site is covered by the matrix above', () =>
     expect(found.length).toBeGreaterThan(0);
     expect(found).toEqual([...KNOWN].sort());
   });
+
+  it('both commands that drive those deletes call the ownership check', () => {
+    const root = join(__dirname, '../../..');
+    for (const file of ['src/cli/commands/gc/command.ts', 'src/cli/commands/bootstrap-destroy.ts']) {
+      expect(readFileSync(join(root, file), 'utf8'), file).toMatch(/await assertAssetStorageOwned\(/);
+    }
+  });
 });

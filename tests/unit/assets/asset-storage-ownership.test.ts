@@ -315,7 +315,10 @@ describe('an existing bucket / repository nobody vouches for is refused', () => 
   it('rethrows a tag-read failure that is not AccessDenied, before any write', async () => {
     script({ bucketExists: true, repoExists: false, bucketTags: awsError('InternalError', 500), repoTags: [] });
     const { promise } = run({ assetBucketName: CUSTOM_BUCKET, adoptExisting: true });
-    await expect(promise).rejects.not.toMatchObject({ code: 'ASSET_STORAGE_NOT_OWNED' });
+    const error = await promise.catch((e: unknown) => e as Error);
+    expect(error).toBeInstanceOf(Error);
+    expect(String((error as Error).message)).toMatch(/InternalError/);
+    expect((error as { code?: string }).code).not.toBe('ASSET_STORAGE_NOT_OWNED');
     expect(writes()).toEqual([]);
   });
 
