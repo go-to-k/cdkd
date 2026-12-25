@@ -123,7 +123,7 @@ if [ "${RC}" -eq 0 ]; then
 fi
 expect_output "${REPLACED_LINE}" "${OUT}" "Phase 4"
 # Only the question before the deploy says this; one during the deploy does not.
-expect_output "was not approved (--require-approval=destructive). Nothing was changed." "${OUT}" "Phase 4"
+expect_output "but stdin is not interactive" "${OUT}" "Phase 4"
 assert_duration 6 "Phase 4"
 
 echo "==> Phase 4b: without --force-stateful-recreation the deploy is refused before anything changes"
@@ -134,7 +134,7 @@ if [ "${RC}" -eq 0 ]; then
   echo "FAIL: Phase 4b: the stateful guard let the deploy through" >&2; exit 1
 fi
 expect_output "cannot be updated in place by the provisioning layer it routes through" "${OUT}" "Phase 4b"
-if grep -qF "UPDATE not supported for Config" <<<"${OUT}"; then
+if grep -qF "Failed to update Config" <<<"${OUT}"; then
   echo "FAIL: Phase 4b: refused only after the update was sent" >&2; printf '%s\n' "${OUT}" >&2; exit 1
 fi
 assert_duration 6 "Phase 4b"
