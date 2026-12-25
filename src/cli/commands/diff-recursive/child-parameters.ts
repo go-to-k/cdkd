@@ -26,6 +26,7 @@ import { standInTokensOf } from './printing.js';
 import { collectRefTargets, isScalarList } from './parameters-conditions.js';
 import { rowValueTrusted } from './trust.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
+import type { SsmWriteLookup } from '../../../deployment/intrinsic-resolver/previewed-ssm.js';
 import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js';
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
 import { heldVersionSources, holdVersion } from '../../../deployment/same-content-versions.js';
@@ -113,7 +114,8 @@ export async function resolveChildStackParameters(
     child: Map<string, ReadonlySet<string>>;
   },
   crossStackPreview?: CrossStackPreview,
-  movedKeys?: Set<string>
+  movedKeys?: Set<string>,
+  previewedSsm?: SsmWriteLookup
 ): Promise<Record<string, unknown>> {
   const rawParams = parentStackRow.Properties?.['Parameters'];
   if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) {
@@ -124,6 +126,7 @@ export async function resolveChildStackParameters(
     cfnFallback: cfnFallback ?? true,
     ...(producerLookup && { producerLookup }),
     ...(consumerAccount && { consumerAccount }),
+    ...(previewedSsm && { previewedSsm }),
   });
   const rowId = Object.keys(parentTemplate.Resources ?? {}).find(
     (id) => parentTemplate.Resources[id] === parentStackRow

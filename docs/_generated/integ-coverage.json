@@ -1361,6 +1361,7 @@
         "custom-resource-resolved-secret",
         "depends-on-flip",
         "destroy-nested-cross-region",
+        "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
         "export-nested-stack",
         "generated-name-lifecycle",
@@ -1401,6 +1402,9 @@
           "literal"
         ],
         "destroy-nested-cross-region": [
+          "literal"
+        ],
+        "diff-cross-stack-ssm": [
           "literal"
         ],
         "diff-fail-on-destructive": [
@@ -4756,6 +4760,7 @@
         "codebuild-project",
         "deletion-ordering-complex",
         "destroy-interrupt",
+        "diff-cross-stack-ssm",
         "docdb-neptune",
         "drift-cross-stack-writers",
         "drift-no-snapshot-spellings",
@@ -4893,6 +4898,10 @@
         ],
         "destroy-interrupt": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
         ],
         "docdb-neptune": [
           "l2"
@@ -6517,6 +6526,7 @@
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
+        "diff-cross-stack-ssm",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -6794,6 +6804,10 @@
         ],
         "diagnose-failed-deploy": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -13884,6 +13898,7 @@
         "cross-region-concurrent-stacks",
         "deep-getatt-chains",
         "deployment-events",
+        "diff-cross-stack-ssm",
         "drift-cc-unset-keys",
         "drift-no-snapshot-spellings",
         "drift-revert",
@@ -14031,6 +14046,10 @@
         ],
         "deployment-events": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
         ],
         "drift-cc-unset-keys": [
           "l1"
@@ -14386,6 +14405,7 @@
         "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "destroy-force-quit-inflight",
+        "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
@@ -14665,6 +14685,10 @@
         ],
         "destroy-force-quit-inflight": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "literal"
         ],
         "diff-fail-on-destructive": [
           "l1",
@@ -15302,6 +15326,7 @@
         "destroy-interrupt",
         "destroy-manifest-deps",
         "destroy-targeted-region",
+        "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
         "docdb-neptune",
         "drift-cc-read-only-props",
@@ -15565,6 +15590,11 @@
         ],
         "destroy-targeted-region": [
           "l2"
+        ],
+        "diff-cross-stack-ssm": [
+          "l1",
+          "l2",
+          "literal"
         ],
         "diff-fail-on-destructive": [
           "l1",

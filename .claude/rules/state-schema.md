@@ -55,7 +55,7 @@ interface ResourceState {
   ccUnsetKeysAtCapture?: string[]; // no bump: CC snapshot/SDK-declared keys a read lacked (#8224, #8234)
   undeclaredWrittenKeys?: string[]; // no bump: drift skips these (#8255)
   sameContentVersions?: Record<string, { current: string; earlier: string[] }>; // no bump: versions a revert proved equal to the recorded one; void unless `current` is the attribute (#9140)
-  ccRemovalShownKeys?: string[]; // no bump: removed keys the CC read right after still showed; a re-add confirms (#8509)
+  ccRemovalShownKeys?: string[]; // no bump: removed keys the CC read right after still showed; a re-add confirms (#8509); twins `sdkRemovalShownKeys`, `sentUnshownKeys` (#9108)
   awsReadRecordedKeys?: string[]; // no bump: keys whose `properties` value came from AWS's read (import #8212, rollback live keep); no nested removal on their re-send (#8724); `[]` beside no baseline = an import refused it (#9001)
   lateReadPathsUnsetAtCapture?: string[]; // no bump: late-read paths a read left unset (#8456)
   unreadKeysAtCapture?: string[]; // no bump: keys the capture's read failed to get (#9150)
@@ -87,17 +87,17 @@ interface ResourceState {
 }
 ```
 
-`acceptedCreateOnlyDrops` is EVIDENCE, read only via `acceptedCreateOnlyDropsOf` (malformed = none): the #2790 refusal fires only for a key it names (an imported or pre-v7 record holds create-only keys AWS holds). Create, replacement and rollback re-create rebuild it; an in-place update carries what `properties` keeps (`acceptedCreateOnlyDropsEvidence`); CC clears it; other spreaders keep it.
+`acceptedCreateOnlyDrops` is EVIDENCE, read only via `acceptedCreateOnlyDropsOf` (malformed = none): the #2790 refusal fires only for a key it names (an import's or pre-v7 record holds create-only keys). Create, replacement, rollback re-create rebuild it; an in-place update carries what `properties` keeps (`acceptedCreateOnlyDropsEvidence`); CC clears it; others keep it.
 
-Neither field hashes a secret-derived value. `noEchoValueMacs` (KMS MAC, no oracle): `docs/state-schema-internals.md`. The input field is SEPARATE so an older binary still sends template edits; an input entry whose `+sha256:` half differs from the text entry is stale and is re-baselined without sending. A template literal equal to a `NoEcho` value or a resolved needle gets `REFUSED_FINGERPRINT` (no hash). Helpers: `src/deployment/masked-property-fingerprints.ts`; the save rebuilds both only for a bag `propertiesToRecord` wrote this deploy; absent keeps the pre-#4451 comparison.
+Neither field hashes a secret-derived value. `noEchoValueMacs` (KMS MAC, no oracle): `docs/state-schema-internals.md`. The input field is SEPARATE so an older binary still sends template edits; an input entry whose `+sha256:` half differs from the text entry is stale and is re-baselined without sending. A template literal equal to a `NoEcho` value or a resolved needle gets `REFUSED_FINGERPRINT` (no hash). Helpers: `src/deployment/masked-property-fingerprints.ts`; the save rebuilds both only for a bag `propertiesToRecord` wrote this deploy; absent: the pre-#4451 comparison.
 
 `secretNamedAttributes` (#3869): PRINT-ONLY attribute KEYS, read by `secretNameNeedlesOf`, rewritten per write; absent = unknown.
 
 ## `exportNames` (v9+)
 
-`outputs` is keyed by output NAME, and an output carrying `Export:` is ADDITIONALLY aliased under its export name in the same bag (`src/deployment/outputs-export-alias.ts`).
+`outputs` is keyed by output NAME, and an output carrying `Export:` is ADDITIONALLY aliased under its export name (`src/deployment/outputs-export-alias.ts`).
 
-Readers use ONE predicate, `importableOutputKeys(state)` (`src/types/state/helpers.ts`): `exportNames` within the bag when present, else every key. The FIELD is the discriminator, not `version`: `undefined` = NOT KNOWN (the legacy rule), `[]` = KNOWN to export nothing. A save that RE-RESOLVES outputs writes the set, `[]` included (unlike `imports` / `outputReads`); one that CARRIES a bag spreads `exportNamesCarriedFrom(previous)`.
+Readers use ONE predicate, `importableOutputKeys(state)` (`src/types/state/helpers.ts`): `exportNames` within the bag when present, else every key. The FIELD is the discriminator, not `version`: `undefined` = NOT KNOWN, `[]` = KNOWN to export nothing. A save that RE-RESOLVES outputs writes the set, `[]` included (unlike `imports` / `outputReads`); one that CARRIES a bag spreads `exportNamesCarriedFrom(previous)`.
 
 ## `stackInstanceId` and name generations (v13+, #5064)
 

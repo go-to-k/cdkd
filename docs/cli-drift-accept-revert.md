@@ -134,7 +134,7 @@ the resource:
 | `update-not-supported` | The type cannot be updated in place. |
 | `possible sibling writer` | Another resource, in this stack or in another stack of the same state bucket and region, may manage a property the update would change, or another stack's state could not be read. |
 | `reference-unresolvable` | cdkd could not work out a secret value to send. |
-| `unapplied-write refused` | A property the last deploy sent was never seen applied by AWS, and the snapshot (taken by an older cdkd, or of a resource deployed through Cloud Control) holds AWS's value; the revert sent nothing for it. cdkd still tries the resource's other drifted properties; a resource another row also refuses is counted there only. |
+| `unapplied-write refused` | A property the last deploy sent was never seen applied by AWS, and the snapshot (taken by an older cdkd, or of a resource deployed through Cloud Control) holds AWS's value; or the read right after the last deploy did not show what it sent there. The revert sent nothing for it. cdkd still tries the resource's other drifted properties; a resource another row also refuses is counted there only. |
 | `naming a resource deleted outside cdkd` | The update would send a value (its id, an ARN, a DNS name, ...) of a resource the same run reports deleted; cdkd made no AWS call for it. |
 
 What to do for each:
@@ -176,7 +176,10 @@ What to do for each:
   the value the last deploy sent, and the snapshot (from an older cdkd, or of a Cloud Control resource) and AWS
   still hold the one before it. Reverting would send AWS the value it already holds and hide the
   difference. Run `cdkd deploy` to send the value again, or
-  `cdkd drift --accept` to keep what AWS holds.
+  `cdkd drift --accept` to keep what AWS holds. When the line says the read
+  right after the last deploy did not show what it left there, AWS may have
+  applied that deploy late: the revert marks the property unsettled, so the
+  next `cdkd deploy` sends your app's value again (`--dry-run` marks nothing).
 - **`naming a resource deleted outside cdkd`** is printed as
   `✗ <stack>/<id> (<type>): refused to revert — its revert would send the id of ...`,
   naming the deleted resource. The revert would point the resource at one

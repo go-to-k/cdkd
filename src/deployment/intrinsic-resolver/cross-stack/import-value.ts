@@ -81,9 +81,12 @@ export async function resolveImportValue(
     markCrossStackReadTainted();
   }
   const previewed = context.crossStackPreview?.exportValue(resolver.resolverRegion, exportName);
-  if (previewed && previewed.producerStack !== context.stackName) {
-    const producer = displayMasked(resolver, previewed.producerStack, context);
-    if (previewed.kind === 'unknown') {
+  const fromOther =
+    previewed && previewed.producerStack !== context.stackName ? previewed : undefined;
+  const removedFrom = fromOther?.kind === 'removed' ? fromOther.producerStack : undefined;
+  if (fromOther && fromOther.kind !== 'removed') {
+    const producer = displayMasked(resolver, fromOther.producerStack, context);
+    if (fromOther.kind === 'unknown') {
       throw markNonRetryable(
         new IntrinsicResolutionRefusalError(
           `Fn::ImportValue ${quotedRender(loggedExportName, "'")}: stack ${producer}, diffed in this run, publishes a new value only when it deploys`
@@ -93,7 +96,7 @@ export async function resolveImportValue(
     resolver.logger.info(
       safeMsg`Resolved Fn::ImportValue: ${loggedExportName} (from this diff of ${producer}, which changes it)`
     );
-    return previewed.value;
+    return fromOther.value;
   }
 
   if (context.exportIndex) {
@@ -164,6 +167,7 @@ export async function resolveImportValue(
   ];
   for (const ref of scanOrder) {
     const { stackName: refStack, region: refRegion } = ref;
+    if (refStack === removedFrom) continue;
     if (context.stackName && refStack === context.stackName) {
       resolver.logger.debug(
         `Skipping current stack: ${displayMasked(resolver, refStack, context)}`
@@ -281,6 +285,13 @@ export async function resolveImportValue(
       // Not re-resolved: CloudFormation treats `{{resolve:...}}` in an export value as a literal.
       return cfnExport.value;
     }
+  }
+
+  if (removedFrom !== undefined) {
+    const producer = displayMasked(resolver, removedFrom, context);
+    const reason = `Fn::ImportValue ${quotedRender(loggedExportName, "'")}: stack ${producer}, which this run deploys first, stops exporting it, so \`cdkd deploy\` fails on this import. Remove the import, or keep the export.`;
+    resolver.onRemovedRead?.(reason);
+    throw markNonRetryable(new IntrinsicResolutionRefusalError(reason));
   }
 
   // Deliberately not markNonRetryable: the miss can follow a swallowed throttle or 5xx.
