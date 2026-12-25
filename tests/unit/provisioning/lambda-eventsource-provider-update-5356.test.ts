@@ -79,16 +79,18 @@ describe('LambdaEventSourceMappingProvider (issue #5356)', () => {
   it.each([
     ['a revert', { desiredFromAwsReadback: true }, 5, undefined],
     ['a revert that changes it', { desiredFromAwsReadback: true }, 6, 6],
+    ['a revert that changes the key', { desiredFromAwsReadback: true }, 5, 5, 'arn:old'],
+    ['a rollback', { replayingState: true }, 5, 5],
     ['a deploy', undefined, 5, 5],
-  ])('FilterCriteria on %s (#9286)', async (_label, context, held, sent) => {
+  ])('FilterCriteria on %s (#9286)', async (_label, context, held, sent, oldKey = 'arn:new') => {
     const filter = (n: number) => ({ Filters: [{ Pattern: `{"n":[${n}]}` }] });
     const wanted = sent ?? held;
     await provider.update(
       'M',
       UUID,
       TYPE,
-      { ...MQ, BatchSize: 10, FilterCriteria: filter(wanted) },
-      { ...MQ, BatchSize: 20, FilterCriteria: filter(context && sent !== undefined ? 5 : wanted) },
+      { ...MQ, BatchSize: 10, KmsKeyArn: 'arn:new', FilterCriteria: filter(wanted) },
+      { ...MQ, BatchSize: 20, KmsKeyArn: oldKey, FilterCriteria: filter(held) },
       context
     );
     const input = inputOf(UpdateEventSourceMappingCommand);

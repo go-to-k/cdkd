@@ -274,13 +274,14 @@ export async function applyUpdate(
     updateParams.MaximumRecordAgeInSeconds = properties['MaximumRecordAgeInSeconds'] as number;
   if (properties['ParallelizationFactor'] !== undefined)
     updateParams.ParallelizationFactor = properties['ParallelizationFactor'] as number;
-  // A drift revert's two sides hold the same recorded value for a filter Lambda could not decrypt; sending
-  // it would overwrite the one AWS holds.
+  // A drift revert's two sides hold the same recorded value for a filter Lambda could not decrypt;
+  // sending it would overwrite the one AWS holds. A changed key still takes the filter with it.
   if (
     properties['FilterCriteria'] !== undefined &&
     !(
       restoring &&
       replay === undefined &&
+      properties['KmsKeyArn'] === previousProperties['KmsKeyArn'] &&
       isDeepStrictEqual(properties['FilterCriteria'], previousProperties['FilterCriteria'])
     )
   )
