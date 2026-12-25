@@ -99,7 +99,9 @@ then fail. Most other commands fail at once.
 The error names the lock's owner, its operation and its expiry time. It also
 prints the `cdkd force-unlock` command for that exact lock.
 
-If the owner is a deploy that is still running, wait for it to finish.
+If the owner is a deploy that is still running, wait for it to finish. When
+the owner ran on the same machine, the error also says whether its process
+still runs; a process that is gone means the run was killed or crashed.
 
 ## What an interrupted command leaves behind
 
