@@ -464,7 +464,7 @@ describe('cdkd drift --revert on an SMS-configured pool under OFF (#7172)', () =
     const baseline = await capturedBaseline();
     expect(baseline['EnabledMfas']).toEqual([SMS]);
     // The drift: the pool was renamed out of band.
-    const recorded = record(OFF_PROPERTIES, { ...baseline, UserPoolName: 'recorded-name' });
+    const recorded = record({ ...OFF_PROPERTIES, UserPoolName: 'recorded-name' }, { ...baseline, UserPoolName: 'recorded-name' });
 
     mockGetState.mockResolvedValue(makeState(recorded));
     const drift = await runDrift(['TestStack']);
@@ -496,7 +496,7 @@ describe('cdkd drift --revert on an SMS-configured pool under OFF (#7172)', () =
       ...liveMfa,
       WebAuthnConfiguration: { RelyingPartyId: 'example.com', UserVerification: 'required' },
     };
-    const recorded = record(OFF_PROPERTIES, {
+    const recorded = record({ ...OFF_PROPERTIES, UserPoolName: 'recorded-name' }, {
       ...(await capturedBaseline()),
       UserPoolName: 'recorded-name',
     });
@@ -539,7 +539,7 @@ describe('cdkd drift --revert on an SMS-configured pool under OFF (#7172)', () =
       EnabledMfas: [SMS],
       SmsConfiguration: SMS_CONFIGURATION,
     };
-    const recorded = record(optional, {
+    const recorded = record({ ...optional, UserPoolName: 'recorded-name' }, {
       ...(await capturedBaseline()),
       UserPoolName: 'recorded-name',
     });
