@@ -134,6 +134,7 @@ class FakeEcs {
   refusal = '';
   /** Events reach DescribeServices this long after the FAILED deployment does. */
   eventLagMs = 0;
+  /** Measured for a lifecycle hook role: the service returns to its old deployment, same id. */
   rollsBack = true;
   drainMs = 8_000;
   /** ECS releases the name right after a DescribeServices still saw it held. */
