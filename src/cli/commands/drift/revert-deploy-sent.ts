@@ -1,6 +1,6 @@
 /**
- * Drifted top-level keys where AWS holds what the last deploy sent while the baseline keeps the
- * read taken before AWS applied it: reverting them would undo the deploy.
+ * Drifted top-level keys where AWS holds what the last deploy left (sent or removed) while the
+ * baseline keeps the read taken before AWS applied it: reverting them would undo the deploy.
  */
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import type { ResourceProvider } from '../../../types/resource.js';
