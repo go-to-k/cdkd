@@ -323,6 +323,30 @@ describe('the read', () => {
     });
   });
 
+  it('keeps a value accepted before a deploy that does not send the limits', async () => {
+    const own = { afterOwnWrite: true, unreadKeys: new Set<string>() };
+    world = { ...world, table: 25, index: undefined };
+    const accepted = {
+      ReadOnDemandThroughputSettings: { MaxReadRequestUnits: '25' },
+      GlobalSecondaryIndexes: [{ IndexName: 'byG', ...limit(-1) }],
+    };
+    for (const recorded of ['20', TOKEN]) {
+      const before = { ...template(recorded, 15), TimeToLiveSpecification: { Enabled: true } };
+      const live = await read(template('20', 15), { ...own, previousProperties: before });
+      expect(remote(live)).toMatchObject(accepted);
+    }
+    // A changed entry sends every limit it declares, and an added replica all of them.
+    const added = template();
+    added['Replicas'] = [(added['Replicas'] as Bag[])[0]];
+    for (const before of [template(20, 10), added]) {
+      const live = await read(template(20, 15), { ...own, previousProperties: before });
+      expect(remote(live)).toMatchObject({
+        ...limit(20),
+        GlobalSecondaryIndexes: [{ IndexName: 'byG', ...limit(15) }],
+      });
+    }
+  });
+
   it('answers none for a table that is not on demand', async () => {
     world.billing = 'PROVISIONED';
     expect(remote(await read(template(20, 15)))).not.toHaveProperty(
@@ -531,6 +555,15 @@ it('a replica AWS is still creating without its limits is not compared', async (
     const { changes, unread } = await drift(declared, observed);
     expect({ changes, unread }).toEqual({ changes: [], unread: [`Replicas[Region=${REMOTE}]`] });
   }
+  // Nor is one whose index is not listed yet.
+  world = { ...world, table: 20, index: 15 };
+  expect(await drift(template(undefined, 15, 'notListedYet'), undefined)).toMatchObject({
+    changes: [],
+    unread: [`Replicas[Region=${REMOTE}]`],
+  });
+  // Once it shows them, a moved one is reported.
+  world.table = 25;
+  expect(await drift(declared, undefined)).toMatchObject({ changes: [{}], unread: [] });
 });
 
 describe('the update and cdkd diff, which compare templates', () => {

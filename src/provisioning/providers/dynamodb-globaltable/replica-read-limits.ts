@@ -6,6 +6,7 @@ import { indexEntriesByName } from '../../dynamodb-contributor-insights.js';
 import { noteSecretKeys } from '../../unread-keys.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { asRecord } from './capacity.js';
+import { deepEqual } from './gsi-diff.js';
 import { strictFor } from './projection.js';
 import { replicaIndexInsightSides } from './replica-index-insights.js';
 import {
@@ -34,6 +35,17 @@ const unitsOf = (holder: unknown): unknown =>
 /** In the declared type: the redaction puts a reference back only over a string. */
 const spelledAs = (units: number, declared: unknown): unknown =>
   typeof declared === 'string' ? String(units) : units;
+
+/** An update sends a replica's limits only when its entry changed; what it cannot tell is not sent. */
+function sentByThisWrite(
+  entry: Bag | undefined,
+  region: string,
+  context: ReadCurrentStateContext | undefined
+): boolean {
+  if (context?.afterOwnWrite !== true) return false;
+  const previous = localReplicaEntry(context.previousProperties ?? {}, region);
+  return previous === undefined || (!recordHides(previous) && !deepEqual(previous, entry));
+}
 
 /**
  * The declared read limits of a replica in another Region, from that Region's own description: the
@@ -69,13 +81,14 @@ export function attachDeclaredReplicaReadLimits(
     return entries === undefined ? [] : [entries];
   });
   const strict = strictFor('Replicas');
+  const sent = sentByThisWrite(declared[0], region, context);
   let missing = false;
   const read = (holders: unknown[], answered: number | undefined): Bag | undefined => {
     const holder = holders.find((one) => declaredLimit(one) !== undefined);
     if (holder === undefined) return undefined;
     const raw = unitsOf(holder);
     // An answer right after the write can be the replaced one, and a later one another writer's.
-    if (context?.afterOwnWrite === true) return { MaxReadRequestUnits: raw };
+    if (sent) return { MaxReadRequestUnits: raw };
     const units = answered === ON_DEMAND_LIMIT_RESET ? undefined : answered;
     if (units !== undefined) return { MaxReadRequestUnits: spelledAs(units, raw) };
     if (strict && declaredLimit(holders[0])?.['MaxReadRequestUnits'] !== ON_DEMAND_LIMIT_RESET) {
@@ -100,8 +113,12 @@ export function attachDeclaredReplicaReadLimits(
         );
         return indexLimit === undefined ? [] : [{ IndexName: name, [LIMIT]: indexLimit }];
       });
-  // A replica AWS is still creating may not show its limits yet.
-  if (missing && !replica.served) {
+  const listed = new Set(regional.GlobalSecondaryIndexes?.map((index) => index.IndexName));
+  const unlisted = byName.some((entries) =>
+    [...entries].some(([name, index]) => !listed.has(name) && declaredLimit(index) !== undefined)
+  );
+  // A replica AWS is still creating may not show its limits or its indexes yet.
+  if ((missing || (unlisted && !hidden.indexes)) && !replica.served) {
     replica.notRead();
     return;
   }
