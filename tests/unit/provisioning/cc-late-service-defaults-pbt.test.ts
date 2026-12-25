@@ -28,6 +28,12 @@ const at = (bag: unknown, path: readonly string[]): unknown =>
 const nest = (path: readonly string[], value: unknown, beside: Bag = {}): Bag =>
   path.reduceRight<unknown>((inner, key, i) => (i === 0 ? { ...beside, [key]: inner } : { [key]: inner }), value) as Bag;
 
+/** Every (baseline, aws, declared) triple over the five value classes, so no cell depends on sampling. */
+const combinations = (interim: unknown, settled: unknown): [unknown, unknown, unknown][] => {
+  const values = [interim, settled, undefined, 7, 'x'];
+  return values.flatMap((b) => values.flatMap((a) => values.map((d): [unknown, unknown, unknown] => [b, a, d])));
+};
+
 describe('late service defaults', () => {
   it('every row moves away from its interim value', () => {
     expect(rows.length).toBeGreaterThan(0);
@@ -35,13 +41,7 @@ describe('late service defaults', () => {
   });
 
   it.each(rows)('%s %j settles only an undeclared interim baseline AWS has left', (type, entry) => {
-    const value = fc.oneof(
-      fc.constant(entry.interim),
-      fc.constant(entry.settled),
-      fc.constant(undefined),
-      fc.integer(),
-      fc.string()
-    );
+    const value = fc.constantFrom(entry.interim, entry.settled, undefined, 7, 'x');
     fc.assert(
       fc.property(value, value, value, (baselineValue, awsValue, declaredValue) => {
         const baseline = nest(entry.path, baselineValue, { Beside: 'b' });
@@ -60,7 +60,8 @@ describe('late service defaults', () => {
         expect(at(out, entry.path)).toEqual(entry.settled);
         expect(out.Beside).toBe('b');
         expect(at(baseline, entry.path)).toBe(entry.interim);
-      })
+      }),
+      { examples: combinations(entry.interim, entry.settled) }
     );
   });
 
