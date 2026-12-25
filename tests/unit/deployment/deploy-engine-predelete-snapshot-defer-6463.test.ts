@@ -512,6 +512,24 @@ describe('the deferred delete of a pre-delete-snapshot type (go-to-k/cdkd#6463)'
     expect(line).not.toContain('no longer tracked');
   });
 
+  // go-to-k/cdkd#9244: a record of another type only shares the id, so nothing tracks the old copy.
+  it('an inline delete whose snapshot fails, its id shared by a record of another type, names the copy untracked', async () => {
+    const { engine } = inDeploy();
+    const old = oldOf(VOLUME);
+    engine.deployStateResources = {
+      Vol: old,
+      Attach: { physicalId: 'vol-old', resourceType: 'AWS::EC2::VolumeAttachment', properties: {} } as ResourceState,
+    };
+    snapshotFails.ids.add('vol-old');
+
+    await replaceDelete(engine, old, MARK, true);
+
+    expect(provider.delete).not.toHaveBeenCalled();
+    const line = printed.warn.find((l) => l.includes('Final snapshot for old Vol'))!;
+    expect(line).toContain('it is no longer tracked in state');
+    expect(line).not.toContain('Another resource of this stack records the same physical id.');
+  });
+
   it('an inline delete whose snapshot fails sends no delete and marks the old copy kept', async () => {
     const { engine, run } = inDeploy();
     snapshotFails.ids.add('vol-old');
