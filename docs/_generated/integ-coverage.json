@@ -14312,6 +14312,7 @@
         "appsync",
         "appsync-schema-update-drift",
         "asg-update-policy",
+        "athena-workgroup-update",
         "basic",
         "batch-jobdefinition-ref",
         "bench-cdk-sample",
@@ -14504,6 +14505,10 @@
         ],
         "asg-update-policy": [
           "l1"
+        ],
+        "athena-workgroup-update": [
+          "l1",
+          "literal"
         ],
         "basic": [
           "l1"
@@ -16626,6 +16631,7 @@
     "AWS::EKS::Addon",
     "AWS::EKS::Cluster",
     "AWS::EKS::Nodegroup",
+    "AWS::EMRServerless::Application",
     "AWS::ElastiCache::ParameterGroup",
     "AWS::ElastiCache::ReplicationGroup",
     "AWS::ElastiCache::ServerlessCache",
