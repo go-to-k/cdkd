@@ -564,6 +564,12 @@ export class DeployEngine {
       ...(maxRetries !== undefined && { maxRetries }),
       freshPrincipalAtMs: (options) =>
         this.freshPrincipalWrites.writtenAtReferencedBy(this.deployChanges, logicalId, options),
+      freshRoleAtMs: (role) =>
+        this.freshPrincipalWrites.roleWrittenAt(
+          this.deployChanges,
+          role,
+          this.deployStateResources
+        ),
       ...(initialDelayMs !== undefined && { initialDelayMs }),
       ...(replaysAmbiguousCreate(provider, createOfType) && { replayAmbiguousSocketError: true }),
       logger: this.maskingRetryLogger(logicalId),

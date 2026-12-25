@@ -5336,6 +5336,7 @@
         "ecs-bluegreen",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -5645,6 +5646,9 @@
         ],
         "ecs-gateway-role-propagation": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -6627,6 +6631,7 @@
         "ecs-bluegreen",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -6999,6 +7004,9 @@
         ],
         "ecs-gateway-role-propagation": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -8088,6 +8096,7 @@
         "ecs-bluegreen",
         "ecs-cluster-capacity-settings",
         "ecs-fargate",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -8145,6 +8154,9 @@
         ],
         "ecs-fargate": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -8219,6 +8231,7 @@
         "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
+        "ecs-hook-role-late-refusal",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
@@ -8262,6 +8275,10 @@
         ],
         "ecs-fargate": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1",
+          "literal"
         ],
         "ecs-service-circuit-breaker-rollback": [
           "l2"
@@ -8330,6 +8347,7 @@
         "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -8380,6 +8398,9 @@
         ],
         "ecs-fargate": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -9924,6 +9945,7 @@
         "ec2-instance-fanout",
         "ecs-bluegreen",
         "ecs-gateway-role-propagation",
+        "ecs-hook-role-late-refusal",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "eks-service-omissions",
@@ -10300,6 +10322,9 @@
         "ecs-gateway-role-propagation": [
           "l2",
           "literal"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l2"
         ],
         "ecs-service-default-desired-count": [
           "l2"
@@ -11436,6 +11461,7 @@
         "dynamodb-ttl-attr-change",
         "ecr",
         "ecs-bluegreen",
+        "ecs-hook-role-late-refusal",
         "efs-lambda",
         "elasticache-snapshot-arns",
         "esm-replacement-rollback",
@@ -11746,6 +11772,9 @@
         ],
         "ecs-bluegreen": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
         ],
         "efs-lambda": [
           "l2"

@@ -163,6 +163,7 @@ export const serviceInactiveWait = {
 export interface RequestedRollout {
   deploymentId?: string | undefined;
   taskDefinition?: string | undefined;
+  createdAt?: Date | undefined;
 }
 
 export function requestedRolloutOf(service: Service | undefined): RequestedRollout | undefined {
@@ -173,7 +174,8 @@ export function requestedRolloutOf(service: Service | undefined): RequestedRollo
   const taskDefinition =
     typeof taskDefinitionRaw === 'string' && taskDefinitionRaw ? taskDefinitionRaw : undefined;
   if (deploymentId === undefined && taskDefinition === undefined) return undefined;
-  return { deploymentId, taskDefinition };
+  const createdAt = primary?.createdAt;
+  return { deploymentId, taskDefinition, ...(createdAt instanceof Date && { createdAt }) };
 }
 
 export function failedRequestedDeployment(
@@ -217,6 +219,21 @@ export class EcsCircuitBreakerVerdict extends Error {
   }
 }
 
+const servicesAtVerdict = new WeakMap<EcsCircuitBreakerVerdict, Service>();
+
+/** Kept off the error: its events quote ARNs, and an error can be printed whole. */
+export function noteServiceAtVerdict(
+  verdict: EcsCircuitBreakerVerdict,
+  service: Service | undefined
+): EcsCircuitBreakerVerdict {
+  if (service !== undefined) servicesAtVerdict.set(verdict, service);
+  return verdict;
+}
+
+export function serviceAtVerdict(verdict: EcsCircuitBreakerVerdict): Service | undefined {
+  return servicesAtVerdict.get(verdict);
+}
+
 export class EcsRolloutIncompleteError extends Error {
   constructor() {
     super(
@@ -241,9 +258,15 @@ export function rolloutBakes(service: Service | undefined): boolean {
 
 export const DRAIN_WAIT_MS = 600_000;
 
-export function wrapBreakerFailedError(failed: Deployment): EcsCircuitBreakerVerdict {
-  return new EcsCircuitBreakerVerdict(
-    `its deployment circuit breaker failed the rollout of ${describeRollout(failed)} (deployment FAILED). The new tasks failed to start or failed their health checks`
+export function wrapBreakerFailedError(
+  failed: Deployment,
+  service: Service | undefined
+): EcsCircuitBreakerVerdict {
+  return noteServiceAtVerdict(
+    new EcsCircuitBreakerVerdict(
+      `its deployment circuit breaker failed the rollout of ${describeRollout(failed)} (deployment FAILED). The new tasks failed to start or failed their health checks`
+    ),
+    service
   );
 }
 

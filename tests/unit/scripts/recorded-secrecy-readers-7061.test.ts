@@ -1129,6 +1129,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     why: 'a wider `masked` would SKIP the delete, leaving the resource in place, for a ServiceToken the record holds in plaintext; that needs its own decision',
   },
   'src/analyzer/diff-calculator/calculate-diff.ts#calculateDiff#holdsMaskLeaf(recordedProps[key])': { count: 1, why: BOTH },
+  'src/deployment/deploy-engine/update/hidden-outputs.ts#hidesA#holdsMaskLeaf(recorded)': {
+    count: 1,
+    why: 'asks where the record hides the value: a reference it names is compared, so only the mask itself needs the warning, and no value is printed',
+  },
   'src/deployment/deploy-engine/update/resolve-inputs.ts#resolveUpdateInputs#holdsMaskLeaf(recorded[key])': { count: 1, why: BOTH },
   'src/deployment/deploy-engine/noecho.ts#noEchoAttributeNamesFor#holdsMaskLeaf(attribute)': {
     count: 1,
