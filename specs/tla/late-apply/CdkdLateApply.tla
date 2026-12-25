@@ -127,6 +127,9 @@
      A8  The record's value of P is a template's, never one copied from an
          AWS read (`awsReadRecordedKeys`: an import or a kept live removal,
          #8724); such a value is replaced by the read as before.
+     A9  Under "sent", P's value is unmasked, holds no dynamic reference, is
+         compared by drift's own normalization and is no ELBv2 attribute
+         list; the revert never refuses such a P this way (#9108 residue).
 
    FORWARD REMOVAL ON THE CLOUD CONTROL ROUTE (#8493).  A forward removal
    whose read-back lags is recorded applied (A6); the rollback's re-add was a
