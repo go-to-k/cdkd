@@ -648,7 +648,7 @@ export async function doDeployWithPrefetch(
     engine.logger.debug(safeMsg`State saved (ETag: ${newEtag})`);
     clock.lap('final state save');
     engine.importRecheck.afterSave(newState.imports ?? [], engine.crossStackReadKeyNormalizer());
-    // A nested child's refusal fails its parent's node, which rolls the child back.
+    // A nested child's refusal fails its parent's deploy, which is handled as any failed deploy.
     const recheck = engine.importRecheck.settle(
       stackName,
       engine.options.parentStackInfo === undefined
