@@ -204,7 +204,11 @@ function harness(
   };
   const engine = new DeployEngine(
     {
-      getState: vi.fn().mockResolvedValue({ state: null, etag: undefined }),
+      getState: vi.fn(async (name: string) =>
+        name === 'a'
+          ? { state: { stackName: 'a', resources: {}, outputs: { 'k-7831': 'v' } }, etag: 'p' }
+          : { state: null, etag: undefined }
+      ),
       saveState,
       loadRollbackJournal: vi.fn().mockResolvedValue(null),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
@@ -214,7 +218,7 @@ function harness(
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: vi.fn(),
     } as never,
-    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
+    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn(), getLockInfo: async () => null, isLockExpired: () => false } as never,
     {
       buildGraph: vi.fn().mockReturnValue({}),
       getExecutionLevels: vi.fn().mockReturnValue([['R']]),

@@ -99,6 +99,7 @@ import { enclosingDeadlineExpired } from './resource-deadline.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { keptAccessKeyWriter } from './retained-readoption.js';
+import { ImportProducerRecheck } from './deploy-engine/import-producer-recheck.js';
 
 export const EMPTY_SECRETS: RecordedSecretValues = new Map();
 
@@ -189,6 +190,8 @@ export class DeployEngine {
   recordedImports: StateImportEntry[] = [];
   /** @internal */
   recordedOutputReads: StateOutputReadEntry[] = [];
+  /** @internal */
+  importRecheck: ImportProducerRecheck = new ImportProducerRecheck(this);
   /** @internal */
   secretsRun: SecretsRunState = new SecretsRunState();
   /** @internal */

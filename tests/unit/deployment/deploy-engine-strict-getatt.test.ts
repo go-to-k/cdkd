@@ -344,11 +344,13 @@ describe('DeployEngine - strict output failure persists provisioning state (#111
   }) {
     const provider = createProvider();
     const stateBackend = {
-      getState: vi
-        .fn()
-        .mockResolvedValue(
-          opts.priorState ? { state: opts.priorState, etag: opts.priorEtag ?? 'etag-0' } : null
-        ),
+      getState: vi.fn(async (name: string) =>
+        name === 'producer-stack'
+          ? { state: { resources: {}, outputs: { 'producer-export': 'v' } }, etag: 'p' }
+          : opts.priorState
+            ? { state: opts.priorState, etag: opts.priorEtag ?? 'etag-0' }
+            : null
+      ),
       listStacks: vi.fn().mockResolvedValue([]),
       saveState: vi.fn().mockResolvedValue('etag-next'),
       stackInstanceIdForFirstWrite: vi
@@ -358,6 +360,8 @@ describe('DeployEngine - strict output failure persists provisioning state (#111
     const lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
       releaseLock: vi.fn().mockResolvedValue(undefined),
+      getLockInfo: async () => null,
+      isLockExpired: () => false,
     };
     const dagBuilder = {
       buildGraph: vi.fn().mockReturnValue({}),
