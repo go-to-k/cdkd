@@ -1,0 +1,19 @@
+{
+  "name": "cdkd-example-drift-revert-untouched-list-entries",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-AWS test: drift --revert removes a managed policy, inline policy or ingress rule added outside cdkd after a deploy that changed the same list (go-to-k/cdkd#9335)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

@@ -26,6 +26,7 @@ import { withoutDroppedTags } from '../dropped-tags.js';
 import { neverAppliesUpdate } from '../../provisioning/cloud-control/never-applied-updates.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
+import { withoutUntouchedListEntries } from './untouched-list-entries.js';
 
 export function comparableRecordedValue(value: unknown): boolean {
   return (
@@ -132,7 +133,13 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
     const current = record.properties!;
     const sentCurrent = sentDesiredOf(cmp, current);
     const shows = (key: string): boolean =>
-      !sentValueUnheld(cmp, key, current, sentCurrent, readback);
+      !sentValueUnheld(
+        cmp,
+        key,
+        current,
+        sentCurrent,
+        withoutUntouchedListEntries(record.resourceType, key, readback, previous, current)
+      );
     if (candidates.length > 0) {
       const before = prior!.observedProperties!;
       // AWS may have removed the dropped tags already, and not have applied the rest.
