@@ -1,3 +1,4 @@
+import { movedKeysOf, type JournaledSecretMove } from './secret-moves.js';
 import { holdsMaskLeaf, isMaskRun } from '../secret-redaction/recorded-secrecy.js';
 import { underDeclaredKeys } from '../../provisioning/readback-key-aliases.js';
 import { isMaskedPlaceholderAt } from '../../provisioning/cloud-control/read-masked-members.js';
@@ -59,7 +60,7 @@ interface FailedRead {
 }
 
 interface ReplayedUpdate {
-  readonly movedKeys?: readonly string[] | undefined;
+  readonly secretMoves?: Readonly<Record<string, JournaledSecretMove>> | undefined;
   /** Set on a failed update only: whether AWS applied it is not known. */
   readonly attemptedProperties?: Record<string, unknown> | undefined;
 }
@@ -117,7 +118,8 @@ function movedKeyTest(
   live: ResourceState,
   inMemory: boolean
 ): (key: string) => boolean {
-  if (op.movedKeys !== undefined) return (key) => op.movedKeys!.includes(key);
+  const journaled = movedKeysOf(op);
+  if (journaled !== undefined) return (key) => journaled.includes(key);
   // Those records hold plain text and carry no fingerprint yet.
   if (inMemory) return () => false;
   const before = maskedPropertyFingerprintsOf(baseline);

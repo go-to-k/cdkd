@@ -13,6 +13,7 @@ import {
 } from '../../secret-redaction.js';
 import { holdsMaskLeaf, isMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { derivedSecretCoordinatesOf } from '../../secret-redaction/derived-secret-leaves.js';
+import { maskedLeafCoordinatesOf } from '../../secret-redaction/noecho-leaves.js';
 import { plaintextOfReferencesIn } from '../../intrinsic-resolver/getatt/secret-echo.js';
 import { secretEchoOf } from '../../secret-redaction/consumed-references.js';
 
@@ -23,21 +24,29 @@ export function readsRepeatedSecret(source: unknown, secrets: RecordedSecretValu
 }
 
 /**
- * Where `resolved` holds secret text that two equal masks do not prove unchanged: `readsSentMask`
- * names a producer this run sent another masked value.
+ * Where `resolved` holds secret text that two equal masks do not prove unchanged: `readsMove` names
+ * a producer this run sent another masked value.
  */
 export function unprovenSecretCoordinates(
   templateProps: Record<string, unknown>,
   resolved: Record<string, unknown>,
+  stored: Record<string, unknown>,
   secrets: RecordedSecretValues,
-  readsSentMask: (key: string) => boolean
+  readsMove: (key: string) => boolean
 ): (string | number)[][] {
-  const keys = new Set(Object.keys(templateProps).filter(readsSentMask));
-  return keys.size === 0
-    ? []
-    : derivedSecretCoordinatesOf(templateProps, resolved, secrets).filter((coordinate) =>
-        keys.has(String(coordinate[0]))
-      );
+  const keys = new Set(Object.keys(templateProps).filter(readsMove));
+  if (keys.size === 0) return [];
+  const derived = derivedSecretCoordinatesOf(templateProps, resolved, secrets).filter(
+    (coordinate) => keys.has(String(coordinate[0]))
+  );
+  for (const { 0: key } of derived) keys.delete(String(key));
+  // Text assembled from that value and a reference is no transform of one secret.
+  return [
+    ...derived,
+    ...[...keys].flatMap((key) =>
+      maskedLeafCoordinatesOf(stored[key]).map((path) => [key, ...path])
+    ),
+  ];
 }
 
 /** In memory only: what a rollback in this run sends back where the record holds the mask. */

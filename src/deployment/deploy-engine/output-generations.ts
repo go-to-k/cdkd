@@ -1,0 +1,167 @@
+import { randomUUID } from 'node:crypto';
+import type { DeployEngine } from '../deploy-engine.js';
+import type { CloudFormationTemplate } from '../../types/resource.js';
+import type { ResourceChange, ResourceState } from '../../types/state.js';
+import type { NestedChildUnaddressed } from '../../provisioning/nested-stack-context.js';
+import { eachAttributeRead } from '../nested-output-reads.js';
+import { NESTED_OUTPUT_PREFIX, isPlainObject } from '../masked-property-fingerprints/input-walk.js';
+import { takenFnIfArms } from '../recreate-target-readers.js';
+import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
+import { noteSentVerdict, secretMoveOf, worstMove, type SecretMove } from './sent-verdicts.js';
+
+export type OutputGenerations = Readonly<Record<string, string>>;
+
+/** The recorded generations; a malformed field reads as none. */
+export function outputGenerationsOf(field: unknown): OutputGenerations {
+  if (!isPlainObject(field)) return {};
+  return Object.fromEntries(
+    Object.entries(field).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  );
+}
+
+/**
+ * Whether the value of an output can change only with a resource it reads: a parameter it reads, or
+ * a condition on one, may move alone.
+ */
+function followsItsResources(value: unknown, parameters: ReadonlySet<string>): boolean {
+  let follows = true;
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!isPlainObject(node)) return;
+    if (Object.hasOwn(node, 'Fn::If')) follows = false;
+    if (typeof node['Ref'] === 'string' && parameters.has(node['Ref'])) follows = false;
+    const sub = node['Fn::Sub'];
+    const text = Array.isArray(sub) ? (sub[0] as unknown) : sub;
+    if (typeof text === 'string') {
+      for (const [, name] of text.matchAll(/\$\{([^!}]+)\}/g)) {
+        if (parameters.has(name!.trim())) follows = false;
+      }
+    }
+    Object.values(node).forEach(visit);
+  };
+  visit(value);
+  return follows;
+}
+
+const UNPROVEN = 'unproven:';
+
+/** A move that this run has proven of the output stays proven. */
+function unprovenGeneration(now: string | undefined, started: string | undefined): string {
+  const proven = now !== undefined && now !== started && !now.startsWith(UNPROVEN);
+  return `${proven ? '' : UNPROVEN}${randomUUID()}`;
+}
+
+/**
+ * Call when a create or an update of `logicalId` ended that may have moved a secret, before the save
+ * that records it: each output that reads it gets another generation in that same save.
+ */
+export function noteMovedOutputs(
+  engine: Pick<DeployEngine, 'secretsRun' | 'options'>,
+  logicalId: string,
+  template: CloudFormationTemplate,
+  conditions: Record<string, boolean> | undefined,
+  moveOf: (attribute: string | undefined) => SecretMove
+): void {
+  if (engine.options.parentStackInfo === undefined) return;
+  const parameters = new Set(Object.keys(template.Parameters ?? {}));
+  const { outputGenerations, startedOutputGenerations: started } = engine.secretsRun;
+  const next: Record<string, string> = { ...outputGenerations };
+  for (const [name, output] of Object.entries(template.Outputs ?? {})) {
+    const value = (output as { Value?: unknown } | null)?.Value;
+    const moves: SecretMove[] = [];
+    eachAttributeRead(takenFnIfArms(value, conditions ?? {}), (target, attribute) => {
+      if (target === logicalId) moves.push(moveOf(attribute));
+    });
+    const move = worstMove(moves);
+    if (!followsItsResources(value, parameters)) delete next[name];
+    else if (move === 'moved') next[name] = randomUUID();
+    else if (move === 'unknown') next[name] = unprovenGeneration(next[name], started[name]);
+  }
+  engine.secretsRun.outputGenerations = next;
+}
+
+/**
+ * The outputs that read a resource which was not sent though nothing proves that its value is the
+ * one of before. Told to the parent only: an unchanged deploy must not write state.
+ */
+export function outputsInDoubt(
+  engine: Pick<DeployEngine, 'secretsRun'>,
+  template: CloudFormationTemplate
+): string[] {
+  return Object.entries(template.Outputs ?? {}).flatMap(([name, output]) => {
+    let doubt = false;
+    eachAttributeRead((output as { Value?: unknown } | null)?.Value, (target, attribute) => {
+      doubt ||=
+        engine.secretsRun.sentVerdicts.get(target)?.sent === false &&
+        secretMoveOf(engine, target, attribute) !== 'same';
+    });
+    return doubt ? [name] : [];
+  });
+}
+
+/**
+ * Call when a nested stack ran, before its readers: tells them which of its outputs moved, as a
+ * producer of this stack does. Returns whether the child sent nothing and every output is proven
+ * the one of before.
+ */
+export function noteChildOutputs(
+  engine: Pick<DeployEngine, 'secretsRun'>,
+  logicalId: string,
+  change: ResourceChange,
+  record: ResourceState | undefined,
+  attributes: Readonly<Record<string, unknown>>,
+  ran: NestedChildUnaddressed | undefined,
+  inputsUnchanged: boolean
+): boolean {
+  const now = outputGenerationsOf(ran?.outputGenerations);
+  engine.secretsRun.childOutputGenerations.set(logicalId, now);
+  if (record === undefined) return false;
+  const before = outputGenerationsOf(record.nestedOutputGenerations);
+  const names = Object.keys(attributes).filter((name) => name.startsWith(NESTED_OUTPUT_PREFIX));
+  const keyOf = (name: string): string => name.slice(NESTED_OUTPUT_PREFIX.length);
+  const generation = (from: OutputGenerations, name: string): string | undefined =>
+    Object.hasOwn(from, keyOf(name)) ? from[keyOf(name)] : undefined;
+  const inDoubt = new Set(ran?.outputsInDoubt);
+  const keys = new Map<string, SecretMove>();
+  // Another template may give an output of the same resources another value.
+  const sameTemplate = !(change.propertyChanges ?? []).some(({ path }) => path === 'TemplateURL');
+  for (const name of names) {
+    const [was, is] = [generation(before, name), generation(now, name)];
+    if (inDoubt.has(keyOf(name)) || was === undefined || is === undefined)
+      keys.set(name, 'unknown');
+    else if (was === is) keys.set(name, sameTemplate ? 'same' : 'unknown');
+    else keys.set(name, is.startsWith(UNPROVEN) ? 'unknown' : 'moved');
+  }
+  const settled =
+    ran?.changedNothing === true &&
+    inDoubt.size === 0 &&
+    (inputsUnchanged ||
+      (sameTemplate &&
+        (change.propertyChanges ?? []).every(({ noEchoPromoted }) => noEchoPromoted === true))) &&
+    names.every((name) => {
+      const [was, is] = [generation(before, name), generation(now, name)];
+      return was === is && (was !== undefined || inputsUnchanged || !holdsMask(record, name));
+    });
+  noteSentVerdict(
+    engine,
+    logicalId,
+    settled ? new Map(names.map((name) => [name, 'same'])) : keys,
+    !settled
+  );
+  return settled;
+}
+
+const holdsMask = (record: ResourceState, name: string): boolean =>
+  holdsMaskLeaf(record.attributes?.[name]);
+
+/** `record` with the generations of the outputs its nested stack gave in this run. */
+export function withChildOutputGenerations(
+  engine: Pick<DeployEngine, 'secretsRun'>,
+  logicalId: string,
+  record: ResourceState
+): ResourceState {
+  const now = engine.secretsRun.childOutputGenerations.get(logicalId);
+  if (now === undefined) return record;
+  const { nestedOutputGenerations: _before, ...rest } = record;
+  return Object.keys(now).length === 0 ? rest : { ...rest, nestedOutputGenerations: { ...now } };
+}

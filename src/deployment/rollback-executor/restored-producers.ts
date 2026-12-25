@@ -1,6 +1,8 @@
 import type { ResourceState } from '../../types/state.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
-import { withResendMarks } from '../passed-secret-marks.js';
+import { withSecretResends } from '../secret-resends.js';
+import type { SecretResend } from '../../types/state/resource-state.js';
+import { hiddenMovesOf } from './secret-moves.js';
 import type { CompletedOperation } from './types.js';
 
 /**
@@ -10,35 +12,46 @@ import type { CompletedOperation } from './types.js';
 export function restoredProducers(
   ops: readonly CompletedOperation[],
   before: Readonly<Record<string, ResourceState>>,
-  resources: Readonly<Record<string, ResourceState>>
+  resources: Readonly<Record<string, ResourceState>>,
+  putBack: ReadonlySet<string> = new Set()
 ): Set<string> {
   return new Set(
-    ops.flatMap(({ logicalId, changeType, previousState, sentUnprovenMask, producerMovedKeys }) =>
-      changeType === 'UPDATE' &&
-      sentUnprovenMask !== true &&
-      !producerMovedKeys?.length &&
-      previousState !== undefined &&
-      Object.hasOwn(resources, logicalId) &&
-      resources[logicalId] !== before[logicalId] &&
-      keyOrderFreeJson(resources[logicalId]?.properties) ===
-        keyOrderFreeJson(previousState.properties)
+    ops.flatMap((op) => {
+      const { logicalId, changeType, previousState } = op;
+      return changeType === 'UPDATE' &&
+        (putBack.has(logicalId) || hiddenMovesOf(op).length === 0) &&
+        previousState !== undefined &&
+        Object.hasOwn(resources, logicalId) &&
+        resources[logicalId] !== before[logicalId] &&
+        keyOrderFreeJson(resources[logicalId]?.properties) ===
+          keyOrderFreeJson(previousState.properties)
         ? [logicalId]
-        : []
-    )
+        : [];
+    })
   );
 }
 
-/** Marks each reader that kept what its producer returned to the deploy the rollback undid. */
+/**
+ * Marks each reader that kept what its producer returned to the deploy, where the rollback put that
+ * producer back. Otherwise the two agree.
+ */
 export function markUnrevertedReaders(
   ops: readonly CompletedOperation[],
   before: Readonly<Record<string, ResourceState>>,
-  resources: Record<string, ResourceState>
+  resources: Record<string, ResourceState>,
+  restored: ReadonlySet<string>
 ): void {
-  for (const { logicalId, producerMovedKeys } of ops) {
+  if (restored.size === 0) return;
+  for (const op of ops) {
+    const { logicalId } = op;
     const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
     if (record === undefined || record !== before[logicalId]) continue;
-    if (producerMovedKeys?.length) {
-      resources[logicalId] = withResendMarks(record, producerMovedKeys);
-    }
+    if (!(record.dependencies ?? []).some((id) => restored.has(id))) continue;
+    resources[logicalId] = withSecretResends(record, unrevertedMoves(op));
   }
+}
+
+/** The marks for what this update sent and its rollback could not show as put back. */
+export function unrevertedMoves(op: CompletedOperation): Array<[string, SecretResend]> {
+  return hiddenMovesOf(op).map(([key]) => [key, { move: 'unknown' }]);
 }

@@ -1,3 +1,9 @@
+import {
+  maskedPropertyFingerprint,
+  maskedPropertyFingerprintsOf,
+} from '../../masked-property-fingerprints.js';
+import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import type { JournaledSecretMove } from '../../rollback-executor/secret-moves.js';
 import { noteOwedReaders } from '../owed-readers.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
 import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
@@ -291,7 +297,7 @@ export async function provisionCreateUpdateNode(
           ? ('delete-first' as const)
           : ('create-first' as const),
       }),
-      ...movedKeysField(engine, logicalId, change),
+      ...secretMovesField(engine, logicalId, change, previousState),
       ...(!refused && {
         attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
       }),
@@ -458,7 +464,7 @@ export async function provisionCreateUpdateNode(
       }),
     ...(change.nestedOutputsRead === true &&
       change.propertyChanges?.length === 0 && { nestedOutputsRead: true as const }),
-    ...movedKeysField(engine, logicalId, change),
+    ...secretMovesField(engine, logicalId, change, previousState),
     ...(change.changeType === 'UPDATE' &&
       engine.replacementRun.attemptedNameGeneration.has(logicalId) &&
       newResources[logicalId]?.nameGeneration !== undefined && {
@@ -503,24 +509,29 @@ export async function provisionCreateUpdateNode(
   await awaitCreationSignals(engine, logicalId, signalWaitStart, created);
 }
 
-function movedKeysField(
+function secretMovesField(
   engine: DeployRun['engine'],
   logicalId: string,
-  change: ResourceChange
-): Pick<CompletedOperation, 'movedKeys' | 'producerMovedKeys' | 'sentUnprovenMask'> {
-  if (change.changeType !== 'UPDATE') return {};
-  const unproven = engine.secretsRun.sentUnprovenMask.has(logicalId)
-    ? { sentUnprovenMask: true as const }
-    : {};
-  const movedKeys = engine.secretsRun.movedKeys.get(logicalId);
-  if (movedKeys === undefined) return unproven;
-  const byProducer = engine.secretsRun.producerMovedKeys.get(logicalId) ?? [];
-  if (byProducer.length === 0) return { ...unproven, movedKeys };
-  return {
-    ...unproven,
-    movedKeys: [...new Set([...movedKeys, ...byProducer])],
-    producerMovedKeys: byProducer,
-  };
+  change: ResourceChange,
+  previous: ResourceState | undefined
+): Pick<CompletedOperation, 'secretMoves'> {
+  const written = engine.secretsRun.writtenMoves.get(logicalId);
+  if (change.changeType !== 'UPDATE' || written === undefined) return {};
+  const verdict = engine.secretsRun.sentVerdicts.get(logicalId);
+  const before = maskedPropertyFingerprintsOf(previous ?? {});
+  const template = engine.secretsRun.perResourceTemplateProps.get(logicalId) ?? {};
+  const secretMoves: Record<string, JournaledSecretMove> = {};
+  for (const [key, move] of verdict?.sent === true ? verdict.keys : []) {
+    if (move === 'same' || !holdsMaskLeaf(previous?.properties?.[key])) continue;
+    secretMoves[key] = move === 'moved' ? 'producer' : 'unknown';
+  }
+  for (const key of written) {
+    // The two records show it only where the property's own text differs.
+    const shown =
+      !Object.hasOwn(template, key) || before.get(key) !== maskedPropertyFingerprint(template[key]);
+    if (shown || secretMoves[key] !== 'producer') secretMoves[key] = 'written';
+  }
+  return { secretMoves };
 }
 
 function journaledUpdatePolicyField(

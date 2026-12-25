@@ -65,6 +65,10 @@ export interface NestedChildUnaddressed {
   holdsBlocked?: boolean;
   /** The child's deploy changed no resource. */
   changedNothing?: true;
+  /** The child's `StackState.outputGenerations` once its run ended. */
+  outputGenerations?: Readonly<Record<string, string>>;
+  /** Outputs that read a resource it left unsent without proof that the value is unchanged. */
+  outputsInDoubt?: readonly string[];
 }
 
 /**

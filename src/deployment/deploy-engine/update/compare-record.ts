@@ -84,6 +84,7 @@ import {
   repairRepeatedSecretReads,
 } from './repeated-secret-repair.js';
 import { readsPropertyOf } from '../producer-moves.js';
+import { readsSentMove, unsentProducers, type SecretMove } from '../sent-verdicts.js';
 import { settleSplitPieces } from './settle-split-pieces.js';
 import { maskedReferenceTokens } from '../../secret-redaction/derived-secret-leaves.js';
 import { referenceProvenanceOf } from '../../reference-provenance-record.js';
@@ -403,20 +404,19 @@ export async function compareWithRecord(
       keyOrderFreeJson(stored) === keyOrderFreeJson(valueAtCoordinate(todayAsWritten, full))
     );
   };
-  const readsSentMask = (key: string): boolean =>
-    [...engine.templateParser.extractReferences(desiredProps[key])].some((id) =>
-      engine.secretsRun.sentUnprovenMask.has(id)
-    );
+  const readsMove = (key: string): boolean =>
+    readsSentMove(engine, desiredProps[key], noEchoSources?.conditions);
   const unprovenCoordinates = unprovenSecretCoordinates(
     desiredProps,
     resolvedProps,
+    desiredForSkipCheck,
     updateSecrets,
-    readsSentMask
+    readsMove
   );
   // The same reference, which its producer was sent at another version.
   const readsMovedVersion = Object.keys(desiredProps).some(
     (key) =>
-      readsSentMask(key) &&
+      readsMove(key) &&
       tokenVersionMoved(currentResource, tokensIn(desiredForSkipCheck[key]), updateSecrets)
   );
   const otherFreshAt = (key: string): FreshNoEchoLeaf[] => {
@@ -519,7 +519,7 @@ export async function compareWithRecord(
   let suppliesSent: boolean | undefined;
   // A resource that is not sent leaves only the mask to a reader that is.
   const unsentProducersOf = (key: string): ReadonlySet<string> => {
-    const { unchangedChildRuns, unsentUpdates, unsentUnknown } = engine.secretsRun;
+    const { unchangedChildRuns } = engine.secretsRun;
     suppliesSent ??= suppliesSentReader(
       logicalId,
       engine.replacementRun.plan,
@@ -530,8 +530,8 @@ export async function compareWithRecord(
       ? unchangedChildRuns
       : new Set([
           ...unchangedChildRuns,
-          ...unsentUpdates,
-          ...[...unsentUnknown].filter(
+          ...unsentProducers(engine, (move) => move !== 'unknown'),
+          ...unsentProducers(engine, (move) => move === 'unknown').filter(
             (id) => !readsPropertyOf(desiredProps[key], id, stateResources[id]?.properties)
           ),
         ]);
@@ -570,7 +570,7 @@ export async function compareWithRecord(
     holdReplayValues(engine.secretsRun.replayHeldValues, logicalId, key, resolvedProps[key], true);
   }
   const heldNow = engine.secretsRun.replayHeldValues.get(logicalId);
-  engine.secretsRun.movedKeys.set(
+  engine.secretsRun.writtenMoves.set(
     logicalId,
     Object.keys(currentProps).filter(
       (key) =>
@@ -579,24 +579,32 @@ export async function compareWithRecord(
           keyOrderFreeJson(heldNow?.get(key)?.value) !== keyOrderFreeJson(resolvedProps[key]))
     )
   );
-  const unprovenKeys = Object.keys(resolvedProps).filter(
+  const secretKeys = Object.keys(resolvedProps).filter(
     (key) =>
-      (holdsMaskLeaf(desiredForSkipCheck[key]) ||
-        valueMentionsDynamicReference(desiredForSkipCheck[key])) &&
-      (movedAsWritten(key) || pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0)
+      holdsMaskLeaf(desiredForSkipCheck[key]) ||
+      valueMentionsDynamicReference(desiredForSkipCheck[key])
   );
-  // A public edit sends the whole resource, with a secret rotated since. An older record names no
-  // version of a reference it holds as a mask.
-  const maskedTokens = maskedReferenceTokens(desiredProps, desiredForSkipCheck, updateSecrets);
-  const recordedTokens = referenceProvenanceOf(currentResource);
-  const rotated =
-    [...maskedTokens].some((token) => recordedTokens?.[token]?.versions === undefined) ||
-    tokenVersionMoved(currentResource, maskedTokens, updateSecrets);
-  const sendsUnproven = (proven: ReadonlySet<string>): boolean =>
-    rotated || unprovenKeys.some((key) => !proven.has(key));
-  if (sendsUnproven(new Set())) {
-    engine.secretsRun.sentUnprovenMask.add(logicalId);
-  }
+  const unprovenKeys = new Set(
+    secretKeys.filter(
+      (key) =>
+        movedAsWritten(key) || pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0
+    )
+  );
+  /** A public edit sends the whole resource, with a secret rotated since. */
+  const versionMoveOf = (key: string): SecretMove => {
+    const stored = desiredForSkipCheck[key];
+    const tokens = new Set([
+      ...maskedReferenceTokens({ [key]: desiredProps[key] }, { [key]: stored }, updateSecrets),
+      ...tokensIn(stored),
+    ]);
+    if (tokenVersionMoved(currentResource, tokens, updateSecrets)) return 'moved';
+    // An older record names no version of a reference it holds as a mask.
+    const recorded = referenceProvenanceOf(currentResource);
+    return holdsMaskLeaf(stored) &&
+      [...tokens].some((token) => recorded?.[token]?.versions === undefined)
+      ? 'unknown'
+      : 'same';
+  };
   const applyAttributeOnlyUpdate = (
     attributeChanges: NonNullable<typeof change.attributeChanges>
   ): void => {
@@ -707,7 +715,8 @@ export async function compareWithRecord(
     provenanceUnchanged,
     recordMatchesDesired,
     unprovenKeys,
-    sendsUnproven,
+    secretKeys,
+    versionMoveOf,
     repairedRepeats: repeatedRepairs.size > 0,
     unsettledNames,
     movedAsWritten,

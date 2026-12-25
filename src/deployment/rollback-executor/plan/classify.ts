@@ -1,3 +1,4 @@
+import { hiddenMovesOf, movedKeysOf } from '../secret-moves.js';
 import { holdsMaskLeaf, mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { maskedPropertyFingerprintsOf } from '../../masked-property-fingerprints.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
@@ -286,8 +287,8 @@ function maskHidesMove(
   const before = maskedPropertyFingerprintsOf(previous);
   const after = maskedPropertyFingerprintsOf(current);
   // The two records are the same whether or not such a property went back, so the replay decides.
-  if (op.producerMovedKeys?.some((key) => holdsMaskLeaf(current.properties[key]))) return true;
-  const moved = op.movedKeys ?? [...before.keys()].filter((key) => after.has(key));
+  if (hiddenMovesOf(op).some(([key]) => holdsMaskLeaf(current.properties[key]))) return true;
+  const moved = movedKeysOf(op) ?? [...before.keys()].filter((key) => after.has(key));
   return moved.some(
     (key) =>
       holdsMaskLeaf(current.properties[key]) &&

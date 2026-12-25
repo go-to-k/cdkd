@@ -10,12 +10,8 @@ import {
   withOwedReadsMarked,
   type OwedReaders,
 } from '../../../src/deployment/deploy-engine/owed-readers.js';
-import {
-  PASSED_SECRET_MACS,
-  passedSecretSendFailed,
-  resendPassedSecretMacs,
-  withoutRestoredResends,
-} from '../../../src/deployment/passed-secret-marks.js';
+import { noteSentVerdict } from '../../../src/deployment/deploy-engine/sent-verdicts.js';
+import { secretResendOf, withoutRestoredResends } from '../../../src/deployment/secret-resends.js';
 import { replayRollback } from '../../../src/deployment/rollback-executor.js';
 import type {
   CompletedOperation,
@@ -23,55 +19,56 @@ import type {
 } from '../../../src/deployment/rollback-executor.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+import type { SecretResend } from '../../../src/types/state/resource-state.js';
 
 const TYPE = 'AWS::SSM::Parameter';
-const record = (properties: Record<string, unknown>, mark?: object): ResourceState =>
+const resend = (...producers: string[]): SecretResend => ({
+  move: 'unknown',
+  ...(producers.length > 0 && { producers }),
+});
+const record = (properties: Record<string, unknown>, mark?: SecretResend): ResourceState =>
   ({
     physicalId: 'phys',
     resourceType: TYPE,
     properties,
     attributes: {},
     dependencies: [],
-    ...(mark && { noEchoValueMacs: { Value: { [PASSED_SECRET_MACS]: mark } } }),
+    ...(mark && { secretResends: { Value: mark } }),
   }) as ResourceState;
-const reader = (mark?: object): ResourceState => record({ Value: '***' }, mark);
-const markOf = (state: ResourceState): unknown =>
-  (state.noEchoValueMacs as Record<string, Record<string, unknown>> | undefined)?.['Value']?.[
-    PASSED_SECRET_MACS
-  ];
+const reader = (mark?: SecretResend): ResourceState => record({ Value: '***' }, mark);
+const markOf = (state: ResourceState): unknown => secretResendOf(state, 'Value');
 const owed = (...producers: string[]): OwedReaders =>
-  new Map(producers.map((id) => [id, new Map([['R', new Set(['Value'])]])]));
+  new Map(producers.map((id) => [id, new Map([['R', new Map([['Value', 'unknown' as const]])]])]));
 
 describe('the mark of a reader that was not sent', () => {
   it('goes only when every producer on it was put back', () => {
-    const marked = reader(resendPassedSecretMacs(['P', 'Q']));
+    const marked = reader(resend('P', 'Q'));
     expect(withoutRestoredResends(marked, new Set(['P']))).toBe(marked);
     expect(markOf(withoutRestoredResends(marked, new Set(['P', 'Q'])))).toBeUndefined();
   });
 
   it('names the producers of this run', () => {
     const marked = withOwedReadsMarked(owed('Q', 'P'), 'R', reader());
-    expect(markOf(marked)).toEqual(resendPassedSecretMacs(['P', 'Q']));
+    expect(markOf(marked)).toEqual(resend('P', 'Q'));
   });
 
   it('of an earlier run stays when this run is undone', () => {
-    const earlier = reader(resendPassedSecretMacs(['P']));
+    const earlier = reader(resend('P'));
     const marked = withOwedReadsMarked(owed('P'), 'R', earlier);
-    expect(passedSecretSendFailed(marked, 'Value')).toBe(true);
-    expect(passedSecretSendFailed(withoutRestoredResends(marked, new Set(['P'])), 'Value')).toBe(
+    expect((markOf(marked) !== undefined)).toBe(true);
+    expect((markOf(withoutRestoredResends(marked, new Set(['P']))) !== undefined)).toBe(
       true
     );
   });
 
   it('of a send that failed is not taken for one a rollback undoes', () => {
-    const failed = reader(resendPassedSecretMacs());
-    expect(markOf(withOwedReadsMarked(owed('P'), 'R', failed))).toEqual(resendPassedSecretMacs());
+    const failed = reader(resend());
+    expect(markOf(withOwedReadsMarked(owed('P'), 'R', failed))).toEqual(resend());
   });
 
   it.each([false, true])('is owed only after a producer that was sent (unsent: %s)', (unsent) => {
     const secretsRun = new SecretsRunState();
-    secretsRun.sentUnprovenMask.add('P');
-    if (unsent) secretsRun.unsentUpdates.add('P');
+    noteSentVerdict({ secretsRun }, 'P', new Map([['Value', 'unknown']]), !unsent);
     const template = {
       Resources: {
         P: { Type: TYPE, Properties: { Value: 'x' } },
@@ -80,7 +77,7 @@ describe('the mark of a reader that was not sent', () => {
     } as unknown as CloudFormationTemplate;
     const change = { logicalId: 'P', changeType: 'UPDATE', resourceType: TYPE } as ResourceChange;
     const resources = { P: reader(), R: reader() };
-    noteOwedReaders({ secretsRun }, 'P', change, false, resources, template, undefined);
+    noteOwedReaders({ secretsRun, options: {} }, 'P', change, false, resources, template, undefined);
     expect([...secretsRun.owedReaders.keys()]).toEqual(unsent ? [] : ['P']);
   });
 
@@ -101,7 +98,7 @@ describe('the mark of a reader that was not sent', () => {
       : vi.fn().mockResolvedValue({ physicalId: 'phys', wasReplaced: false });
     const state: Record<string, ResourceState> = {
       P: record({ Name: 'n', Value: 'new' }),
-      R: reader(resendPassedSecretMacs(['P'])),
+      R: reader(resend('P')),
     };
     const ops: CompletedOperation[] = [
       {
@@ -119,7 +116,7 @@ describe('the mark of a reader that was not sent', () => {
       recordEvent: () => undefined,
     } as unknown as RollbackExecutorContext);
     expect(update).toHaveBeenCalled();
-    expect(passedSecretSendFailed(state['R'], 'Value')).toBe(fails);
+    expect((markOf(state['R']) !== undefined)).toBe(fails);
   });
 
   const rollback = async (
@@ -155,45 +152,64 @@ describe('the mark of a reader that was not sent', () => {
   it.each([
     [true, 'a masked value that may have moved', true],
     [undefined, 'a masked value that stood still', false],
-  ] as const)('sentUnprovenMask %s: a producer restored with %s', async (unproven, _name, kept) => {
-    const state = { P: masked('new'), R: reader(resendPassedSecretMacs(['P'])) };
+  ] as const)('sent unproven %s: a producer restored with %s', async (unproven, _name, kept) => {
+    const state = { P: masked('new'), R: reader(resend('P')) };
     const { failures, update } = await rollback(
       state,
-      { previousState: masked('old'), movedKeys: [], ...(unproven && { sentUnprovenMask: unproven }) },
+      { previousState: masked('old'), secretMoves: unproven ? { Value: 'unknown' } : {} },
       { Value: 'what AWS holds now', Description: 'new' }
     );
     expect(failures).toBe(0);
     expect(update).toHaveBeenCalled();
-    expect(passedSecretSendFailed(state.R, 'Value')).toBe(kept);
+    expect((markOf(state.R) !== undefined)).toBe(kept);
   });
 
   it.each([
-    ['its own edit', undefined],
-    ['its producer', ['Value']],
-  ])('a producer whose restore is refused still owes its readers: moved by %s', async (_name, producerMovedKeys) => {
+    ['its own edit', 'written'],
+    ['its producer', 'producer'],
+  ] as const)('a producer whose restore is refused still owes its readers: moved by %s', async (_name, how) => {
     // Its masks compare equal to the earlier record's.
-    const state = { P: masked('old'), R: reader(resendPassedSecretMacs(['P'])) };
+    const state = { P: masked('old'), R: reader(resend('P')) };
     const { failures, update } = await rollback(
       state,
-      { previousState: masked('old'), movedKeys: ['Value'], producerMovedKeys },
+      { previousState: masked('old'), secretMoves: { Value: how } },
       { Value: 'what AWS holds now', Description: 'old' }
     );
     expect([failures, update.mock.calls.length]).toEqual([1, 0]);
-    expect(passedSecretSendFailed(state.R, 'Value')).toBe(true);
+    expect((markOf(state.R) !== undefined)).toBe(true);
   });
 
-  it('a reader that keeps what its producer returned is named and marked', async () => {
-    const held = (): ResourceState => ({ ...reader(), noEchoLeaves: [['Value']] }) as ResourceState;
-    const state = { R: held() };
-    const { failures, update, lines } = await rollback(state, {
-      logicalId: 'R',
-      previousState: held(),
-      movedKeys: ['Value'],
-      producerMovedKeys: ['Value'],
-    });
-    expect([failures, update.mock.calls.length]).toEqual([1, 0]);
-    expect(lines).toContain('the deploy changed Value');
-    expect(lines).not.toContain('already reverted');
-    expect(markOf(state.R)).toEqual(resendPassedSecretMacs([]));
+  it.each([
+    ['was put back', { Value: '***', Description: 'old' }, 'unknown'],
+    ['kept it too', { Value: '***', Description: 'new' }, undefined],
+  ])('a reader that keeps what its producer returned is named, and marked where that producer %s', async (_name, left, move) => {
+    const held = (): ResourceState =>
+      ({ ...reader(), noEchoLeaves: [['Value']], dependencies: ['P'] }) as ResourceState;
+    const restores = left.Description === 'old';
+    const state = { P: record({ Description: 'new' }), R: held() };
+    const lines: string[] = [];
+    const push = vi.fn((line: unknown) => void lines.push(String(line)));
+    const logger = { debug: push, info: push, warn: push, error: push, setLevel: push, child: () => logger };
+    const update = restores
+      ? vi.fn().mockResolvedValue({ physicalId: 'phys', wasReplaced: false })
+      : vi.fn().mockRejectedValue(Object.assign(new Error('no'), { name: 'ValidationException' }));
+    const op = { changeType: 'UPDATE' as const, resourceType: TYPE, physicalId: 'phys' };
+    await replayRollback(
+      [
+        { ...op, logicalId: 'P', previousState: record({ Description: 'old' }), secretMoves: {} },
+        { ...op, logicalId: 'R', previousState: held(), secretMoves: { Value: 'producer' } },
+      ],
+      state,
+      'S',
+      {
+        region: 'us-east-1',
+        logger,
+        providerRegistry: { getProviderFor: () => ({ provider: { update } }) },
+        recordEvent: () => undefined,
+      } as unknown as RollbackExecutorContext
+    );
+    expect(lines.join('\n')).toContain('the deploy changed Value');
+    expect(lines.join('\n')).not.toContain('R already reverted');
+    expect(secretResendOf(state.R, 'Value')?.move).toBe(move);
   });
 });

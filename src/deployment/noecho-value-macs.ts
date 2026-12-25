@@ -16,7 +16,6 @@ import type { PassedSecretMacSources } from './masked-property-fingerprints/inpu
 import { noEchoParametersReadBy, type NoEchoPositionSources } from './secret-redaction.js';
 import { declaresNoEcho } from './noecho-declared.js';
 import {
-  passedSecretSendFailed,
   PASSED_SECRET_MACS,
   rawPassedSecretMember,
   DROPPED_PASSED_SECRET_MACS,
@@ -30,11 +29,7 @@ import {
 } from './noecho-mac-key.js';
 
 export { NOECHO_MAC_KEY_ALIAS };
-export {
-  RESEND_PASSED_SECRET_MACS,
-  PASSED_SECRET_MACS,
-  rawPassedSecretMember,
-} from './passed-secret-marks.js';
+export { PASSED_SECRET_MACS, rawPassedSecretMember } from './passed-secret-marks.js';
 
 const MAC_PREFIX = 'kms-hmac-sha256:';
 
@@ -583,12 +578,7 @@ export function withNoEchoValueMacs(
     const carriedPassed: Entry =
       previousPassed === undefined
         ? {}
-        : {
-            // The provider kept this value unsent: counted as changed, it would never settle.
-            [PASSED_SECRET_MACS]: (passedSecretSendFailed(persisted, key)
-              ? { ...DROPPED_PASSED_SECRET_MACS }
-              : previousPassed) as PassedSecretMacsMember,
-          };
+        : { [PASSED_SECRET_MACS]: previousPassed as PassedSecretMacsMember };
     // Carry the old member only if bound to this save's fingerprint: a stale one reads unusable on
     // every deploy, while none gets backfilled.
     const sentCarried: Entry =

@@ -7,7 +7,7 @@ import {
   printingCorpusOf,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
-import { owedPassedSecret, passedSecretSendFailed } from '../passed-secret-marks.js';
+import { secretResendOf } from '../secret-resends.js';
 import { passedTextVerdict, valueTextVerdict } from './spelled-references.js';
 import { holdsSplit, recordsReferenceUnmasked } from './split-reads.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
@@ -144,7 +144,7 @@ export function inputFingerprinter(
       (await everyOtherInputConcrete(templateProps[key], sources)),
     passedSecretBinding,
     passedSecretVerdict: async (key: string, record: unknown): Promise<PassedSecretVerdict> => {
-      if (passedSecretSendFailed(record, key)) return 'changed';
+      if (secretResendOf(record, key) !== undefined) return 'changed';
       const bound = await passedSecretBinding(key);
       if (bound === undefined) return 'n/a';
       if (bound.fingerprint === undefined || sources.passedSecretMacs === undefined) return 'none';
@@ -408,7 +408,7 @@ export async function movedMaskedProperties(
     const passed = fingerprinter && (await passedSecretVerdictOf(fingerprinter, key, record));
     if (passed === 'changed') {
       if (
-        owedPassedSecret(record, key) &&
+        secretResendOf(record, key)?.move === 'unknown' &&
         (text === 'same' || maskedPropertyFingerprint(templateProps[key]) === fingerprint) &&
         (await createOnly?.(key)) === true
       ) {
@@ -416,7 +416,7 @@ export async function movedMaskedProperties(
         continue;
       }
       const secret =
-        text === 'same' && !passedSecretSendFailed(record, key)
+        text === 'same' && secretResendOf(record, key) === undefined
           ? await passedTextVerdict(record, key, fingerprinter)
           : 'moved';
       if (secret === 'moved' || (await createOnly?.(key)) !== true) moved.push(key);

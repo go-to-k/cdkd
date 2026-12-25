@@ -8,7 +8,6 @@ import { takenFnIfArms } from '../recreate-target-readers.js';
 import { noEchoParametersReadBy, type NoEchoPositionSources } from '../secret-redaction.js';
 import type { BindingFingerprinter } from '../masked-property-fingerprints.js';
 import {
-  RESEND_PASSED_SECRET_MACS,
   noEchoMacInputBindingsOf,
   noEchoMacParametersOf,
   noEchoMacVerdict,
@@ -19,6 +18,10 @@ import {
   type PassedSecretMacsMember,
 } from '../noecho-value-macs.js';
 import { noEchoPositionSources } from './noecho.js';
+import { DROPPED_PASSED_SECRET_MACS } from '../passed-secret-marks.js';
+import { withSecretResends } from '../secret-resends.js';
+import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
+import type { SecretResend } from '../../types/state/resource-state.js';
 import { readsOnlyNoEchoParameters } from './update/noecho-macs.js';
 
 export { noEchoPositionSources };
@@ -243,8 +246,12 @@ export function carriedNoEchoMacs(
     : { noEchoValueMacs: current.noEchoValueMacs };
 }
 
+/**
+ * AWS may hold what a failed update sent already, and then no later plan sees that the value moved:
+ * the mark makes the next deploy send the key, and with it the readers.
+ */
 export function dropFailedUpdateMacs(
-  engine: Pick<DeployEngine, 'noEchoRun'>,
+  engine: Pick<DeployEngine, 'noEchoRun' | 'secretsRun'>,
   resources: Record<string, ResourceState>,
   only?: string
 ): void {
@@ -254,22 +261,38 @@ export function dropFailedUpdateMacs(
     if (only !== undefined && logicalId !== only) continue;
     const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
     if (record === undefined) continue;
+    const { keys } = engine.secretsRun.sentVerdicts.get(logicalId) ?? {};
+    const macs: Record<string, unknown> = { ...record.noEchoValueMacs };
+    const marks: Array<[string, SecretResend]> = [];
     const desired = run.constructPathTemplate?.Resources[logicalId]?.Properties;
     sources ??= noEchoPositionSources(run, resources);
-    const macs: Record<string, unknown> = { ...record.noEchoValueMacs };
     for (const key of sent) {
-      // AWS may hold what was sent already, and then no later plan sees that the value moved. The
-      // mark makes the next deploy send the key, and with it the readers.
-      const marked =
-        rawPassedSecretMember(record, key) !== undefined ||
-        (Object.hasOwn(record.properties ?? {}, key) &&
-          noEchoMacParametersOf(desired?.[key], sources).length > 0);
-      if (marked) macs[key] = { [PASSED_SECRET_MACS]: { ...RESEND_PASSED_SECRET_MACS } };
-      else delete macs[key];
+      const move = keys?.get(key) ?? 'unknown';
+      if (move !== 'same' && holdsMaskLeaf(record.properties?.[key])) {
+        // A rollback that puts every producer back undoes the move; a parameter has none.
+        const producers = new Set<string>();
+        if (noEchoMacParametersOf(desired?.[key], sources).length === 0) {
+          eachAttributeRead(desired?.[key], (id) => void producers.add(id));
+        }
+        marks.push([
+          key,
+          { move, ...(producers.size > 0 && { producers: [...producers].sort() }) },
+        ]);
+      }
+      if (!Object.hasOwn(macs, key) || (move === 'same' && keys?.has(key) === true)) continue;
+      // The key must never read as a record that never had a passed-secret member.
+      if (rawPassedSecretMember(record, key) !== undefined) {
+        macs[key] = { [PASSED_SECRET_MACS]: { ...DROPPED_PASSED_SECRET_MACS } };
+      } else {
+        delete macs[key];
+      }
     }
+    // A second call would take the mark for one of an earlier run.
+    run.noEchoMacSent.delete(logicalId);
     const { noEchoValueMacs: _dropped, ...rest } = record;
-    resources[logicalId] = (
-      Object.keys(macs).length > 0 ? { ...rest, noEchoValueMacs: macs } : rest
-    ) as ResourceState;
+    resources[logicalId] = withSecretResends(
+      (Object.keys(macs).length > 0 ? { ...rest, noEchoValueMacs: macs } : rest) as ResourceState,
+      marks
+    );
   }
 }

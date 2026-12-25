@@ -1,3 +1,4 @@
+import { outputGenerationsOf } from './output-generations.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
 import { markNestedOutputReadRuns } from '../nested-output-reads.js';
 import { crossStackSupply, nestedOutputSupply } from '../nested-output-supply.js';
@@ -219,6 +220,8 @@ export async function doDeployWithPrefetch(
     });
     nestedSsmCheck.catch(() => undefined);
     engine.rebaseline(currentState.resources ?? {});
+    engine.secretsRun.outputGenerations = outputGenerationsOf(currentState.outputGenerations);
+    engine.secretsRun.startedOutputGenerations = engine.secretsRun.outputGenerations;
     engine.runProducerRegionEvidence = () =>
       producerRegionEvidence(engine.rollbackDeps(), currentState);
     // Settle first-deploy identity before conditions, diff and approval resolve AWS::StackId; a

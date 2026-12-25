@@ -56,6 +56,8 @@ import { outsideEnclosingDeadlines } from '../../resource-deadline.js';
 /** Each field needs a RESULT_FIELDS line in scripts/rollback-outcomes.ts. */
 export interface PerformRollbackResult {
   failures: number;
+  /** As on `RollbackReplayResult`. */
+  putBack?: ReadonlySet<string>;
   warnings: number;
   /** Excludes a nested child's skips, which already keep the child's own journal segments. */
   skipped: number;
@@ -347,6 +349,7 @@ async function performRollbackBody(
   // untracked.
   return {
     failures: result.failures + (failed?.failures ?? 0),
+    ...(result.putBack && { putBack: result.putBack }),
     warnings: result.warnings + run.warnings + (failed?.warnings ?? 0) + unsettled.warnings,
     skipped: result.skipped + (failed?.skipped ?? 0),
     interrupted:

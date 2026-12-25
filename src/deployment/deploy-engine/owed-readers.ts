@@ -3,18 +3,16 @@ import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../types/state.js';
 import { onlyRechecks } from '../../analyzer/diff-calculator/in-place-promotion.js';
 import { eachAttributeRead } from '../nested-output-reads.js';
-import {
-  owedPassedSecret,
-  passedSecretSendFailed,
-  PASSED_SECRET_MACS,
-  resendPassedSecretMacs,
-} from '../passed-secret-marks.js';
+import { withSecretResends } from '../secret-resends.js';
 import { takenFnIfArms } from '../recreate-target-readers.js';
+import type { SecretResend } from '../../types/state/resource-state.js';
+import { noteMovedOutputs } from './output-generations.js';
+import { secretMoveOf, worstMove, type SecretMove } from './sent-verdicts.js';
 import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../secret-redaction/secret-attribute-keys.js';
 
 /** Per producer, the keys of its readers that still hold what it returned before. */
-export type OwedReaders = Map<string, Map<string, Set<string>>>;
+export type OwedReaders = Map<string, Map<string, Map<string, SecretResend['move']>>>;
 
 /**
  * Call when an update ended. No plan of a later run sees that a masked value moved, so a reader
@@ -22,7 +20,7 @@ export type OwedReaders = Map<string, Map<string, Set<string>>>;
  * producer.
  */
 export function noteOwedReaders(
-  engine: Pick<DeployEngine, 'secretsRun'>,
+  engine: Pick<DeployEngine, 'secretsRun' | 'options'>,
   logicalId: string,
   change: ResourceChange,
   replaced: boolean,
@@ -32,12 +30,14 @@ export function noteOwedReaders(
 ): void {
   const run = engine.secretsRun;
   for (const readers of run.owedReaders.values()) readers.delete(logicalId);
-  if (run.unsentUpdates.has(logicalId)) return;
-  // A custom resource runs its handler, which may return another value for the same properties.
-  const moved =
-    replaced || isCustomResourceType(change.resourceType) || run.sentUnprovenMask.has(logicalId);
-  if (!moved) return;
-  const owed = maskedReadersOf(logicalId, resources, template, conditions);
+  // A new resource, or a handler that ran, may return another value for the same properties.
+  const anew = replaced || isCustomResourceType(change.resourceType);
+  const verdict = run.sentVerdicts.get(logicalId);
+  if (verdict?.sent === false || (!anew && verdict === undefined)) return;
+  const moveOf = (attribute: string | undefined): SecretMove =>
+    worstMove([anew ? 'unknown' : 'same', secretMoveOf(engine, logicalId, attribute) ?? 'same']);
+  noteMovedOutputs(engine, logicalId, template, conditions, moveOf);
+  const owed = maskedReadersOf(logicalId, resources, template, conditions, moveOf);
   if (owed.size > 0) run.owedReaders.set(logicalId, owed);
 }
 
@@ -45,17 +45,21 @@ function maskedReadersOf(
   logicalId: string,
   resources: Readonly<Record<string, ResourceState>>,
   template: CloudFormationTemplate,
-  conditions: Record<string, boolean> | undefined
-): Map<string, Set<string>> {
-  const found = new Map<string, Set<string>>();
+  conditions: Record<string, boolean> | undefined,
+  moveOf: (attribute: string | undefined) => SecretMove
+): Map<string, Map<string, SecretResend['move']>> {
+  const found = new Map<string, Map<string, SecretResend['move']>>();
   for (const [reader, record] of Object.entries(resources)) {
     if (reader === logicalId || !Object.hasOwn(template.Resources, reader)) continue;
     const desired = template.Resources[reader]?.Properties ?? {};
     for (const [key, value] of Object.entries(record.properties ?? {})) {
       if (!holdsMaskLeaf(value) || !Object.hasOwn(desired, key)) continue;
-      eachAttributeRead(takenFnIfArms(desired[key], conditions ?? {}), (target) => {
-        if (target === logicalId) found.set(reader, (found.get(reader) ?? new Set()).add(key));
+      const moves: SecretMove[] = [];
+      eachAttributeRead(takenFnIfArms(desired[key], conditions ?? {}), (target, attribute) => {
+        if (target === logicalId) moves.push(moveOf(attribute));
       });
+      const move = worstMove(moves);
+      if (move !== 'same') found.set(reader, (found.get(reader) ?? new Map()).set(key, move));
     }
   }
   return found;
@@ -68,7 +72,8 @@ export function hasMaskedReader(
   conditions: Record<string, boolean> | undefined
 ): boolean {
   return (
-    template !== undefined && maskedReadersOf(logicalId, resources, template, conditions).size > 0
+    template !== undefined &&
+    maskedReadersOf(logicalId, resources, template, conditions, () => 'moved').size > 0
   );
 }
 
@@ -103,21 +108,16 @@ export function withOwedReadsMarked(
   logicalId: string,
   record: ResourceState
 ): ResourceState {
-  const producers = new Map<string, string[]>();
+  const marks = new Map<string, SecretResend & { producers: string[] }>();
   for (const [producer, readers] of owedReaders) {
-    for (const key of readers.get(logicalId) ?? []) {
+    for (const [key, move] of readers.get(logicalId) ?? []) {
       if (!holdsMaskLeaf(record.properties?.[key])) continue;
-      producers.set(key, [...(producers.get(key) ?? []), producer]);
+      const mark = marks.get(key) ?? { move, producers: [] };
+      marks.set(key, {
+        move: mark.move === 'moved' ? 'moved' : move,
+        producers: [...mark.producers, producer].sort(),
+      });
     }
   }
-  if (producers.size === 0) return record;
-  const macs: Record<string, Record<string, unknown>> = { ...record.noEchoValueMacs };
-  for (const [key, ids] of producers) {
-    // One an earlier run left is not undone with what this run did.
-    const marked = passedSecretSendFailed(record, key)
-      ? resendPassedSecretMacs(owedPassedSecret(record, key) ? [] : undefined)
-      : resendPassedSecretMacs(ids);
-    macs[key] = { ...(Object.hasOwn(macs, key) && macs[key]), [PASSED_SECRET_MACS]: marked };
-  }
-  return { ...record, noEchoValueMacs: macs } as ResourceState;
+  return withSecretResends(record, marks);
 }

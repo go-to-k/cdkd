@@ -57,6 +57,12 @@ export interface StackState {
    */
   skippedOutputs?: Record<string, string>;
 
+  /**
+   * Nested stacks only: per output, a random mark replaced in the save that records a resource it
+   * reads whose secret may have moved. Absent = unknown.
+   */
+  outputGenerations?: Record<string, string> | undefined;
+
   parentStack?: string;
 
   parentLogicalId?: string;

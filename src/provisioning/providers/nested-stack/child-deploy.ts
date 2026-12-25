@@ -1,3 +1,4 @@
+import { outputsInDoubt } from '../../../deployment/deploy-engine/output-generations.js';
 import type { NestedStackProvider } from '../nested-stack-provider.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { DeployEngine, type DeployResult } from '../../../deployment/deploy-engine.js';
@@ -8,6 +9,7 @@ import { getCurrentProducerRegions } from '../../../deployment/producer-regions-
 import { getNestedApprovalRelease } from '../../../deployment/nested-approval-scope.js';
 import {
   withNestedStackContext,
+  type NestedChildUnaddressed,
   type NestedStackProviderContext,
 } from '../../nested-stack-context.js';
 import { childStackTags } from '../../stack-tags.js';
@@ -98,7 +100,14 @@ export async function runChildDeploy(
   );
   if ('error' in outcome) throw markStackBoundary(outcome.error, outcome.leftNothing);
   const childResult = outcome.result;
-  noteChildRun(parentCtx, childResult);
+  noteChildRun(
+    parentCtx,
+    childResult,
+    childEngine.secretsRun && {
+      outputGenerations: childEngine.secretsRun.outputGenerations,
+      outputsInDoubt: outputsInDoubt(childEngine, childTemplate),
+    }
+  );
   return childResult.deleteSkipped + (childResult.queuedRemovals ?? 0);
 }
 
@@ -108,7 +117,8 @@ export async function runChildDeploy(
  */
 export function noteChildRun(
   parentCtx: Pick<NestedStackProviderContext, 'childUnaddressed'>,
-  result: DeployResult
+  result: DeployResult,
+  outputs?: Pick<NestedChildUnaddressed, 'outputGenerations' | 'outputsInDoubt'>
 ): void {
   const slot = parentCtx.childUnaddressed;
   if (!slot) return;
@@ -122,6 +132,7 @@ export function noteChildRun(
     updatePartial: (slot.last?.updatePartial ?? 0) + result.updatePartial,
     ...(queuedRemovals > 0 && { queuedRemovals }),
     ...(changedNothing === true && { changedNothing }),
+    ...outputs,
   };
 }
 

@@ -1,3 +1,4 @@
+import type { JournaledSecretMove } from './secret-moves.js';
 import type { ReplacementAttempt } from '../../types/rollback-journal.js';
 import type { OtherStackMembers } from '../other-stack-members.js';
 import type { CcCreateHistory } from '../cc-create-keys.js';
@@ -44,14 +45,10 @@ export interface CompletedOperation {
    */
   previousResourceType?: string | undefined;
   /**
-   * Top-level properties this update changed whose earlier value `previousState` holds as `***`.
-   * Written, empty included, whenever it holds one: absent means an older journal.
+   * The masked properties of `previousState` this update may have changed. Written, empty included,
+   * whenever it holds one: absent means an older journal.
    */
-  movedKeys?: string[] | undefined;
-  /** Those of them written as before: a resource they read returned another value. */
-  producerMovedKeys?: string[] | undefined;
-  /** This update sent a masked value that may have moved: a restore sends the one AWS holds now. */
-  sentUnprovenMask?: true | undefined;
+  secretMoves?: Record<string, JournaledSecretMove> | undefined;
   /** The nested stack ran only for its outputs, so its own journal may hold nothing for this run. */
   nestedOutputsRead?: true | undefined;
   /**
@@ -127,9 +124,7 @@ export interface FailedOperation {
    */
   attemptedProperties?: Record<string, unknown> | undefined;
   /** As on `CompletedOperation`. */
-  movedKeys?: string[] | undefined;
-  /** As on `CompletedOperation`. */
-  producerMovedKeys?: string[] | undefined;
+  secretMoves?: Record<string, JournaledSecretMove> | undefined;
   /**
    * attemptedProperties were for a replacement copy: the resource physicalId names never got them,
    * so a revert must not read them as what AWS holds.
@@ -261,6 +256,8 @@ export interface RollbackReplayResult {
   /** Callers must persist these onto StackState.orphans so the next deploy re-adopts them. */
   orphaned: StackOrphanRecord[];
   rolledBackCreates: RolledBackCreate[];
+  /** Updates whose restore sent every earlier value, a secret included. */
+  putBack?: Set<string>;
   /** Addresses of secrets whose regenerating restore failed. */
   unrestoredSecrets?: ReadonlySet<string>;
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;

@@ -200,6 +200,10 @@ export async function provisionResource(
             const deferred = engine.replacementRun.deferredReplacedDeletes?.get(logicalId);
             if (deferred !== undefined && updatePartial !== undefined) deferred.rowPartial = true;
             nestedChildUnaddressed = unaddressed;
+            const given = unaddressed?.outputGenerations;
+            if (given !== undefined) {
+              engine.secretsRun.childOutputGenerations.set(logicalId, given);
+            }
           } finally {
             // 'DELETE' even on an UPDATE row. physicalId skips the derived-name mask on purpose:
             // cleanup needs the real id.

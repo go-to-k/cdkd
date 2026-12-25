@@ -1,3 +1,4 @@
+import { withChildOutputGenerations } from './output-generations.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import { maskCreateOnlyCredentialCopies } from '../secret-redaction/create-only-credential-copies.js';
 import { timePhaseSync } from '../../utils/phase-timings.js';
@@ -43,7 +44,7 @@ import { injectiveKey } from '../../state/record-keys.js';
 import { absorbOutputsPassSecrets, allRecordedSecrets, redactOutputs } from './masking.js';
 import { applyNoEchoPersist, noEchoPositionSources, withNoEchoExactEchoes } from './noecho.js';
 import { withOwedReadsMarked } from './owed-readers.js';
-import { withResendMarks } from '../passed-secret-marks.js';
+import { withSecretResends } from '../secret-resends.js';
 import { withNoEchoValueMacs } from '../noecho-value-macs.js';
 import {
   isSupersededHeldBySameType,
@@ -249,7 +250,11 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
     );
     const owed = withOwedReadsMarked(this.secretsRun.owedReaders, logicalId, stamped);
     const unreverted = this.secretsRun.unrevertedReaders.get(logicalId);
-    resources[logicalId] = unreverted === undefined ? owed : withResendMarks(owed, unreverted);
+    resources[logicalId] = withChildOutputGenerations(
+      this,
+      logicalId,
+      unreverted === undefined ? owed : withSecretResends(owed, unreverted)
+    );
   }
   // `orphans` hold secrets too; use this deploy's secrets for a dropped record only if both
   // logical id and type match.
@@ -546,6 +551,9 @@ export function withParentInfo(this: DeployEngine, state: StackState): StackStat
   return {
     ...redacted,
     ...stackInstanceIdCarriedFrom(redacted),
+    ...(Object.keys(this.secretsRun.outputGenerations).length > 0 && {
+      outputGenerations: { ...this.secretsRun.outputGenerations },
+    }),
     parentStack,
     parentLogicalId,
     parentRegion,

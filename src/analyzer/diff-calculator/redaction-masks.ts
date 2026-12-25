@@ -4,7 +4,7 @@ import {
 } from '../../deployment/masked-property-fingerprints/spelled-references.js';
 import { holdsSplit } from '../../deployment/masked-property-fingerprints/split-reads.js';
 import { eachAttributeRead } from '../../deployment/nested-output-reads.js';
-import { passedSecretSendFailed } from '../../deployment/passed-secret-marks.js';
+import { secretResendOf } from '../../deployment/secret-resends.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
@@ -94,7 +94,7 @@ export async function maskUnmovedRedactionMasks(
     const fingerprint = fingerprints.get(key);
     if (fingerprint === undefined || fingerprint === REFUSED_FINGERPRINT) continue;
     if (
-      !passedSecretSendFailed(record, key) &&
+      secretResendOf(record, key) === undefined &&
       (await valueTextVerdict(record, key, fingerprinter)) === 'same'
     ) {
       (out ??= { ...desired })[key] = current[key];

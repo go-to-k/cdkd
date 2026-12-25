@@ -80,8 +80,8 @@ function runFor(template: CloudFormationTemplate, run: DeferredReadinessRun): De
       secretsRun: {
         perResourceSecrets: new Map(),
         secretNameNeedles: new Map(),
-        sentUnprovenMask: new Set(),
-        unsentUpdates: new Set(),
+        sentVerdicts: new Map(),
+        writtenMoves: new Map(),
         owedReaders: new Map(),
       },
       noEchoRun: { readersToSend: new Map() },

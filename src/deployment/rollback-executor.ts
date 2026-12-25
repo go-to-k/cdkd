@@ -1,6 +1,6 @@
 import { withRegeneratedSecrets } from './rollback-executor/regenerated-scope.js';
 import { replayProducerRegionEvidence } from './rollback-executor/replay-secrets.js';
-import { withoutRestoredResends } from './passed-secret-marks.js';
+import { withoutRestoredResends } from './secret-resends.js';
 import {
   markUnrevertedReaders,
   restoredProducers,
@@ -86,8 +86,8 @@ export async function replayRollback(
             const [ops, records] = args;
             const before = { ...records };
             const result = await replayRollbackUnbound(...args);
-            markUnrevertedReaders(ops, before, records);
-            const restored = restoredProducers(ops, before, records);
+            const restored = restoredProducers(ops, before, records, result.putBack);
+            markUnrevertedReaders(ops, before, records, restored);
             for (const [id, record] of restored.size > 0 ? Object.entries(records) : []) {
               records[id] = withoutRestoredResends(record, restored);
             }

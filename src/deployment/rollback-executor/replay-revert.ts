@@ -504,7 +504,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       sending,
       sentNow
     ),
-    op: { movedKeys: op.movedKeys },
+    op: { secretMoves: op.secretMoves },
     baseline: sending,
     live: current,
     logicalId: op.logicalId,
@@ -744,6 +744,9 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       mask(`  Rollback: ${safe(op.logicalId)} restored, ${updatePartialMessage(rollbackPartial)}`)
     );
   } else {
+    if (sentNow.size === 0 && noEcho.substituted.length === 0) {
+      (s.result.putBack ??= new Set()).add(op.logicalId);
+    }
     logger.info(
       `  Rollback: ${safe(op.logicalId)} restored successfully${sentNowNote(sentNow, noEcho.substituted)}`
     );

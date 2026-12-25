@@ -2,11 +2,13 @@
 // is loading.
 export { maskedRecordRemedyFor } from './masking/remedy.js';
 import { DeployEngine, EMPTY_SECRETS } from '../deploy-engine.js';
+import type { OutputGenerations } from './output-generations.js';
 import type { HeldValue } from '../rollback-executor/types.js';
-import type { MaskedMove } from './producer-moves.js';
+import type { SentVerdict } from './sent-verdicts.js';
 import type { ChildTemplateLoader, parameterInputsFor } from '../masked-property-fingerprints.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
+import type { SecretResend } from '../../types/state/resource-state.js';
 import {
   ambientCredentialConfig,
   credentialFingerprint,
@@ -77,22 +79,20 @@ export class SecretsRunState {
   /** Per resource and property, what a rollback in this run sends. Never written anywhere. */
   replayHeldValues = new Map<string, Map<string, HeldValue>>();
   /** Per resource, the properties this run's update changes. */
-  movedKeys = new Map<string, string[]>();
-  /** Masked properties written as before, of which a producer returned another value. */
-  producerMovedKeys = new Map<string, string[]>();
-  /** Producers this run sent a masked value that no fingerprint proves unchanged. */
-  sentUnprovenMask = new Set<string>();
-  /** Per producer this run sent, which masked properties moved. */
-  maskedMoves = new Map<string, MaskedMove>();
-  /** Updates that sent nothing, as their resources hold every value already. */
-  unsentUpdates = new Set<string>();
+  writtenMoves = new Map<string, readonly string[]>();
+  /** Per resource this run handled, whether the secrets it gives its readers moved. */
+  sentVerdicts = new Map<string, SentVerdict>();
+  /** Of this nested stack: per output, a mark that changes when a resource it reads may have moved. */
+  outputGenerations: OutputGenerations = {};
+  /** Those of the state this run started from. */
+  startedOutputGenerations: OutputGenerations = {};
+  /** The `outputGenerations` of each nested stack this run deployed. */
+  childOutputGenerations = new Map<string, OutputGenerations>();
   /** What a nested stack's output resolves from while that stack does not run. */
   nestedOutputText: ((row: string, attribute: string) => unknown) | undefined;
-  /** Updates that sent nothing, though no record shows whether the value AWS holds is a new one. */
-  unsentUnknown = new Set<string>();
   owedReaders: OwedReaders = new Map();
   /** Per resource, the masked keys a rollback of this run could not put back. */
-  unrevertedReaders = new Map<string, readonly string[]>();
+  unrevertedReaders = new Map<string, ReadonlyMap<string, SecretResend>>();
   /** Nested stacks whose run changed nothing. */
   unchangedChildRuns = new Set<string>();
   /**

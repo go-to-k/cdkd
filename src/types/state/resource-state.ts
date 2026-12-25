@@ -6,6 +6,13 @@ export interface SameContentVersion {
   earlier: string[];
 }
 
+export interface SecretResend {
+  /** `moved`: the secret is proven another one than the resource was sent. */
+  move: 'moved' | 'unknown';
+  /** The producers whose rollback clears the mark; absent, only a send does. */
+  producers?: string[];
+}
+
 export interface ResourceState {
   physicalId: string;
 
@@ -190,6 +197,15 @@ export interface ResourceState {
    */
   maskedPropertySpelledFingerprints?: Record<string, string> | undefined;
 
+  /** A nested stack's `outputGenerations` when this row last took its outputs. Absent = unknown. */
+  nestedOutputGenerations?: Record<string, string> | undefined;
+
+  /**
+   * Masked keys whose secret AWS may not hold: a send that failed, or a producer that moved without
+   * this reader. The next send clears them. Holds no value and no digest of one.
+   */
+  secretResends?: Record<string, SecretResend> | undefined;
+
   /**
    * KMS HMACs of last-sent NoEcho values. A failed update must drop its keys' entries; a send
    * without a new MAC must not keep a stale one.
@@ -199,7 +215,7 @@ export interface ResourceState {
         string,
         Record<
           string,
-          string | { fingerprint: string; macs?: Record<string, string>; producers?: string[] }
+          string | { fingerprint: string; macs?: Record<string, string> }
         >
       >
     | undefined;

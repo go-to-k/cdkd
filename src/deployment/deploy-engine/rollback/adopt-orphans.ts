@@ -117,18 +117,14 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
         true
       );
       const before: unknown = next.previousState.properties;
-      if (op.changeType !== 'UPDATE' || op.movedKeys === undefined || !holdsMaskLeaf(before)) {
-        delete next.movedKeys;
-        delete next.producerMovedKeys;
+      if (op.changeType !== 'UPDATE' || op.secretMoves === undefined || !holdsMaskLeaf(before)) {
+        delete next.secretMoves;
       } else {
-        next.movedKeys = op.movedKeys.filter((key) =>
-          holdsMaskLeaf((before as Record<string, unknown>)[key])
+        next.secretMoves = Object.fromEntries(
+          Object.entries(op.secretMoves).filter(([key]) =>
+            holdsMaskLeaf((before as Record<string, unknown>)[key])
+          )
         );
-        if (op.producerMovedKeys !== undefined) {
-          next.producerMovedKeys = op.producerMovedKeys.filter((key) =>
-            next.movedKeys?.includes(key)
-          );
-        }
       }
     }
     return next as unknown as T;

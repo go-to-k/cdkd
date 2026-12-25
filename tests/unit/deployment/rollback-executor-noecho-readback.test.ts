@@ -235,7 +235,7 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
     );
     const { state, ops } = marked();
     state['Param']!.properties['Value'] = 'failed-deploy-plaintext';
-    ops[0]!.movedKeys = [];
+    ops[0]!.secretMoves = {};
 
     const result = await replayRollback(ops, state, 'S', makeCtx({ update, readCurrentState }));
 
@@ -262,13 +262,13 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
     };
 
     it.each<[string, (state: Record<string, ResourceState>, op: CompletedOperation) => void]>([
-      ['named by the journal', (_state, op) => void (op.movedKeys = ['Value'])],
+      ['named by the journal', (_state, op) => void (op.secretMoves = { Value: 'written' })],
       ['told by the fingerprints, in an older journal', prints('a', 'b')],
       ['now a literal, in an older journal', (state) => void (state['Param']!.properties['Value'] = 'literal')],
       [
         'the only change, named by the journal, without a fingerprint',
         (state, op) => {
-          op.movedKeys = ['Value'];
+          op.secretMoves = { Value: 'written' };
           state['Param']!.properties['Description'] = 'old';
         },
       ],
@@ -276,8 +276,7 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
         'the only change, returned by a producer while the template stood still',
         (state, op) => {
           prints('a', 'a')(state, op);
-          op.movedKeys = ['Value'];
-          op.producerMovedKeys = ['Value'];
+          op.secretMoves = { Value: 'producer' };
           state['Param']!.properties['Description'] = 'old';
         },
       ],
@@ -297,7 +296,7 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
     });
 
     it.each<[string, (state: Record<string, ResourceState>, op: CompletedOperation) => void]>([
-      ['the journal names another one', (_state, op) => void (op.movedKeys = ['Description'])],
+      ['the journal names another one', (_state, op) => void (op.secretMoves = { Description: 'written' })],
       ['equal fingerprints', prints('a', 'a')],
       ['an older journal without fingerprints', () => undefined],
     ])('%s: the value AWS holds is sent, and the line says so', async (_name, edit) => {
@@ -613,7 +612,7 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
           physicalId: 'phys',
           previousState: prev,
           attemptedProperties: { Name: '/app/other', Value: SECRET_MASK },
-          movedKeys: ['Value'],
+          secretMoves: { Value: 'written' },
           ...(replacementAttempt && { replacementAttempt }),
         },
       ];
@@ -659,7 +658,7 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
       const readCurrentState = vi.fn().mockResolvedValue({ Name: '/app/token', Value: LIVE });
       const { state, ops } = marked();
       state['Param']!.properties['Value'] = 'failed-deploy-value';
-      ops[0]!.movedKeys = [];
+      ops[0]!.secretMoves = {};
 
       await replayRollback(ops, state, 'S', makeCtx({ update, readCurrentState }));
 

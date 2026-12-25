@@ -1,3 +1,5 @@
+import { noteChildOutputs } from './output-generations.js';
+import { NESTED_STACK_TYPE } from '../masked-property-fingerprints/input-walk.js';
 import { nestedInputsUnchanged, runsForOutputsOnly } from '../nested-output-reads.js';
 import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
@@ -402,10 +404,18 @@ export async function updateInPlace(
       undefined,
       updateProvider
     );
-    const childChangedNothing =
-      getCurrentNestedStackContext()?.childUnaddressed?.last?.changedNothing === true;
-    if (childChangedNothing && nestedInputsUnchanged(change, currentResource, noEchoHeldPaths)) {
-      engine.secretsRun.unchangedChildRuns.add(logicalId);
+    if (resourceType === NESTED_STACK_TYPE && updateDecision.provisionedBy !== 'cc-api') {
+      const ran = getCurrentNestedStackContext()?.childUnaddressed?.last;
+      const settled = noteChildOutputs(
+        engine,
+        logicalId,
+        change,
+        currentResource,
+        result.attributes ?? {},
+        ran,
+        nestedInputsUnchanged(change, currentResource, noEchoHeldPaths)
+      );
+      if (settled) engine.secretsRun.unchangedChildRuns.add(logicalId);
     }
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);
