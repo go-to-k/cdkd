@@ -1,3 +1,4 @@
+import { SECRET_MASK } from './pairs.js';
 import { isMaskLeaf, mentionsMask } from './recorded-secrecy.js';
 import { dynamicReferenceSpans } from './redact-path/reference-tokens.js';
 import { isPlainObject } from './rules.js';
@@ -161,6 +162,20 @@ function areNamesOfAws(names: readonly { path: Path; text: string }[], declared:
     const isStructure = beside?.every((own) => MEMBER_NAME.test(own)) === true;
     return MEMBER_NAME.test(text) || (!isStructure && WORDS.test(text));
   });
+}
+
+/**
+ * `value` with the mask for each function around a secret. State can hold one that no deploy
+ * resolved, and AWS returns its result, one text that may show the secret.
+ */
+function withFunctionsMasked(value: unknown, hasSecret: (value: unknown) => boolean): unknown {
+  if (Array.isArray(value)) return value.map((item) => withFunctionsMasked(item, hasSecret));
+  if (!isPlainObject(value)) return value;
+  const names = Object.keys(value);
+  if (names.length === 1 && names[0]!.startsWith('Fn::') && hasSecret(value)) return SECRET_MASK;
+  return Object.fromEntries(
+    Object.entries(value).map(([name, child]) => [name, withFunctionsMasked(child, hasSecret)])
+  );
 }
 
 export function movedSecretTest(
@@ -410,8 +425,10 @@ export function movedSecretTest(
   };
   for (const [key, stored] of Object.entries(baseline)) {
     if (live[key] === undefined || live[key] === null || isNeverRead([key], neverRead)) continue;
-    const held = withoutNeverRead(stored, [key], neverRead);
-    locate(key, [held, live[key], withoutNeverRead(properties[key], [key], neverRead)], []);
+    const [held, declared] = [stored, properties[key]].map((value) =>
+      withFunctionsMasked(withoutNeverRead(value, [key], neverRead), hasSecret)
+    );
+    locate(key, [held, live[key], declared], []);
   }
   const publicTextsMaskedIn = (
     bag: Bag,

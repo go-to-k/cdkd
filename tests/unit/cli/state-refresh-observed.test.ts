@@ -788,13 +788,13 @@ describe('cdkd state refresh-observed — secret redaction (issue #1926)', () =>
     expect(observed).toEqual({
       Environment: [
         { Name: 'DB', Value: SECRET_EXPR },
-        { Name: 'DB_COPY', Value: SECRET_EXPR },
+        { Name: SECRET_MASK, Value: SECRET_EXPR },
       ],
     });
     expect(JSON.stringify(observed)).not.toContain(SECRET_PLAINTEXT);
   });
 
-  it('does NOT over-redact an AWS-added element holding an UNRELATED literal', async () => {
+  it('masks an element AWS added, as no item name proves which element holds the secret (go-to-k/cdkd#9228)', async () => {
     // Keep the array lengths matched: this separates the identity-key arm from the anchor arm.
     const observed = await refreshWith(
       {
@@ -814,7 +814,7 @@ describe('cdkd state refresh-observed — secret redaction (issue #1926)', () =>
     expect(observed).toEqual({
       Environment: [
         { Name: 'DB', Value: SECRET_EXPR },
-        { Name: 'EXTRA', Value: 'added-by-aws' },
+        { Name: SECRET_MASK, Value: SECRET_MASK },
       ],
     });
   });

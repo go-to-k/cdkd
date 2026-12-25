@@ -31,6 +31,10 @@ const REVIEWED: Readonly<Record<string, readonly [number, string]>> = {
     1,
     'returns the failure to its caller',
   ],
+  'never-read-paths.ts neverReadPathsOf': [
+    1,
+    'makes no AWS call; an unknown path only withholds more',
+  ],
   'providers/agentcore-evaluator-provider.ts readBackEvaluator': [
     1,
     'attributes after a write, not drift',

@@ -32,6 +32,16 @@ describe('a property left as recorded', () => {
     });
   });
 
+  it('masks what AWS returned for a function that no deploy resolved, and keeps no such function', () => {
+    const url = { 'Fn::Join': ['', ['db://', '***', '@h']] };
+    const properties = { Url: url, L: [{ N: 'a', Url: url }] };
+    const read = { Url: 'db://the-secret@h', L: [{ N: 'a', Url: 'db://the-secret@h' }] };
+    expect(reread(properties, undefined, read)).toMatchObject({
+      bag: { Url: '***', L: [{ N: 'a', Url: '***' }] },
+      kept: [],
+    });
+  });
+
   it('takes the template where there is no snapshot, and nothing where neither has it', () => {
     const properties = { Own: { T: '***' }, M: 'm' };
     expect(reread(properties, undefined, live).bag).toEqual({ Own: { T: '***' }, M: 'new' });
