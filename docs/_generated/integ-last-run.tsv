@@ -73,7 +73,7 @@ cc-ec2-dedicated-host-destroy	2026-12-20T09:57:31Z	PASS	220	verify.sh	rc ok, orp
 cc-ec2-volume-iops	2026-12-15T20:57:55Z	PASS	167	verify.sh	rc 0 on 0c65224e; gp2 restored at 100 IOPS without Throughput, drift clean, all 7 volumes gone
 cc-elbv2-attributes	2026-12-23T09:34:32Z	PASS	746	verify.sh	rc ok, orph clean
 cc-exclusive-filled-member	2026-12-24T22:52:30Z	PASS	191	verify.sh	PR 9192: rc ok, orph clean
-cc-failed-update-revert	2026-12-25T16:45:28Z	PASS	331	verify.sh	PR 9330 at 0b148ebfb0: rc ok, orph clean
+cc-failed-update-revert	2026-12-25T18:08:51Z	PASS	366	verify.sh	PR 9330 at e8c828f335: rc ok, orph clean
 cc-final-snapshot-handlers	2026-12-20T13:52:32Z	PASS	1353	verify.sh	rc ok, orph clean, 0 surviving state versions
 cc-flink-emr-settle	2026-12-25T10:27:45Z	PASS	266	verify.sh	us-east-1, PR #9306 at 0bc816815e; rc ok, orph clean
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -263,7 +263,7 @@ dynamodb-ondemand	2026-12-22T09:43:51Z	PASS	801	verify.sh	us-east-1, PR #8839 f1
 dynamodb-sse	2026-12-15T14:23:30Z	PASS	61	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 dynamodb-stream-filter	2026-12-15T14:24:53Z	PASS	135	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 dynamodb-streams	2026-12-17T06:07:00Z	PASS	347	verify.sh	us-east-1; WarmThroughput 6/6 on the provisioned 5/5 table (was 12000/4000); ESM backfills, stream enable on update, stream ResourcePolicy/Tags and consumer re-follow passed; destroys 10 and 5 deleted/0 errors, 0 orphans
-dynamodb-table-policy-baseline	2026-12-25T16:38:44Z	PASS	918	verify.sh	PR 9330 at f39d6bbeca: rc ok, orph clean
+dynamodb-table-policy-baseline	2026-12-25T18:18:52Z	PASS	967	verify.sh	PR 9330 at e8c828f335: rc ok, orph clean
 dynamodb-tableclass-switch	2026-12-23T19:00:55Z	PASS	571	verify.sh	PR #9053; rc ok, orph clean
 dynamodb-ttl-attr-change	2026-12-15T14:21:15Z	PASS	1964	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 ec2-association-replace	2026-12-22T20:41:35Z	PASS	310	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
@@ -325,7 +325,7 @@ export-common-shapes	2026-12-25T05:14:39Z	PASS	323	verify.sh	PR 9271 at ef5df7b9
 export-imported-bucket-notification	2026-12-01T10:33:57Z	PASS	200	verify.sh	rc ok, orph clean; foreign rule asserted as config only
 export-nested-stack	2026-12-25T05:18:58Z	PASS	256	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
 export-stale-import	2026-12-24T22:49:04Z	PASS	536	verify.sh	PR 9192: rc ok, orph clean
-failed-update-accepted-write	2026-12-25T16:48:43Z	PASS	526	verify.sh	PR 9330 at 0b148ebfb0: rc ok, orph clean
+failed-update-accepted-write	2026-12-25T18:11:46Z	PASS	541	verify.sh	PR 9330 at e8c828f335: rc ok, orph clean
 fallback-recreate-children	2026-12-22T07:47:24Z	PASS	150	verify.sh	rc ok, orph clean
 fifo-sqs-event-source	2026-12-20T02:04:30Z	PASS	205	verify.sh	rc ok, orph clean; removed MaximumMessageSize reads 1048576 (#8686)
 final-snapshot-delete-parameters	2026-12-09T05:52:32Z	FAIL	7321	verify.sh	rc=143 watchdog fired during cleanup after deploy failed: ElastiCache serverless Cache/RemovedCache NotStabilized (create-failed, AWS side) twice (runs 6939s, 7321s); 0 orphans after manual state purge; destroy arm not reached; RDS-only copy (no ElastiCache/MemoryDB/Redshift) PASS 1788s with every Source/Replica assert, main-src probe RED at the Source refusal
