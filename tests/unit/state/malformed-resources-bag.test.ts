@@ -2550,6 +2550,7 @@ describe('the orphans container guard DOMINATES each reader (go-to-k/cdkd#3379)'
       if (file === 'src/deployment/deploy-engine/execute/rollback-after-failure.ts') return false;
       // Carries the record deploy-flow.ts already guarded, like execute.ts.
       if (file === 'src/deployment/deploy-engine/execute/pre-rollback-state.ts') return false;
+      // The same record, saved after each step of the automatic rollback.
       if (file === 'src/deployment/deploy-engine/execute/rollback-step-save.ts') return false;
       // Collects ids only, skipping a container or row of another shape.
       if (file === 'src/deployment/pending-key-holds.ts') return false;
