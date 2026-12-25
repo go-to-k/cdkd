@@ -78,7 +78,7 @@ import {
 } from './replay-earlier-values.js';
 import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-removal-keep.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
-import { putBackAfter } from './replay-put-back.js';
+import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -768,7 +768,7 @@ export async function replayFailedOperationsUnbound(
                       }),
                     typedPayloadLeaves: prev.typedPayloadLeaves,
                     recordedCustomResourceStackId: current.customResourceStackId,
-                    restoredObservedProperties: prev.observedProperties,
+                    ...restoredObservedContext(prev),
                     ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
                     ...revertUpdatePolicyContext(op.updatePolicy),
                   },

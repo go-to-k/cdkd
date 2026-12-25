@@ -14308,6 +14308,7 @@
         "appsync",
         "appsync-schema-update-drift",
         "asg-update-policy",
+        "athena-workgroup-update",
         "basic",
         "batch-jobdefinition-ref",
         "bench-cdk-sample",
@@ -14499,6 +14500,10 @@
         ],
         "asg-update-policy": [
           "l1"
+        ],
+        "athena-workgroup-update": [
+          "l1",
+          "literal"
         ],
         "basic": [
           "l1"
