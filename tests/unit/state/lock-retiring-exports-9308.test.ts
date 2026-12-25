@@ -185,6 +185,20 @@ describe('a producer deploy names the exports it retires in its lock (#9308)', (
     expect(s3.body(KEY)).toBeUndefined();
   });
 
+  it('does not retry once the release started during the first attempt', async () => {
+    const { s3, lm } = await held();
+    s3.failPuts.push(status('InternalError', 500));
+    const open = s3.hold();
+    const listing = lm.listRetiringExports(STACK, REGION, ['Shared']).catch((e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 2));
+    const release = lm.releaseLock(STACK, REGION);
+    open();
+    await release;
+    expect(await listing).toBeInstanceOf(LockError);
+    expect(s3.calls.filter((c) => c.startsWith('put'))).toHaveLength(1);
+    expect(s3.body(KEY)).toBeUndefined();
+  });
+
   it('refuses after the release started', async () => {
     const { lm } = await held();
     const release = lm.releaseLock(STACK, REGION);

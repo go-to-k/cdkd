@@ -263,6 +263,30 @@ describe('ImportProducerRecheck over its input space (#9203)', () => {
     expect(error.message).toContain('(its lock lists it) (its lock expires in');
   });
 
+  it.each([
+    ['the bucket and prefix the deploy used', 'Prod', /clear it with: cdkd force-unlock Prod --stack-region eu-west-1 .*--state-bucket my-bucket/],
+    ['no command for a name a shell cannot carry', '-Prod', /if no cdkd deploy of that stack is running, inspect the lock object directly/],
+  ] as const)('the force-unlock remedy names %s (#9308)', async (_label, producer, expected) => {
+    const recheck = new ImportProducerRecheck({
+      stackRegion: REGION,
+      options: { refusalRecovery: { stateBucket: 'my-bucket', statePrefix: 'team' } },
+      lockManager: {
+        getLockInfo: async () => ({
+          owner: 'o',
+          timestamp: 0,
+          expiresAt: Date.now() + 600_000,
+          operation: 'deploy',
+          retiringExports: ['A'],
+        }),
+        isLockExpired: () => false,
+      },
+      stateBackend: { getState: (async () => null) as never },
+    });
+    recheck.afterSave([{ exportName: 'A', sourceStack: producer, sourceRegion: 'eu-west-1' }], (n) => n);
+    const error = (await recheck.settle('Consumer', false).catch((e: unknown) => e)) as ImportedProducerRetiredError;
+    expect(error.imports[0]!.detail).toMatch(expected);
+  });
+
   it('compares the name as resolved and shows it as the record stores it (#9308)', async () => {
     const recheck = new ImportProducerRecheck({
       stackRegion: REGION,

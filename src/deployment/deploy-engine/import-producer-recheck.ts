@@ -2,7 +2,12 @@ import { isCloudFormationImport } from '../intrinsic-resolver/cross-stack/import
 import { injectiveKey } from '../../state/record-keys.js';
 import type { LockManager } from '../../state/lock-manager.js';
 import { lockRetiresExport } from '../../state/lock-manager/shared.js';
-import { buildForceUnlockCommand, formatLockExpiry } from '../../state/lock-contention-message.js';
+import {
+  UNREPRODUCIBLE_LOCK_CLAUSE,
+  buildForceUnlockCommand,
+  formatLockExpiry,
+  type LockRecoveryContext,
+} from '../../state/lock-contention-message.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import { importableOutputKeys, type LockInfo, type StateImportEntry } from '../../types/state.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -15,6 +20,7 @@ export interface ImportRecheckDeps {
   stateBackend: Pick<S3StateBackend, 'getState'>;
   lockManager: Pick<LockManager, 'getLockInfo' | 'isLockExpired'>;
   stackRegion: string;
+  options?: { refusalRecovery?: LockRecoveryContext | undefined };
 }
 
 /**
@@ -114,7 +120,16 @@ export class ImportProducerRecheck {
         const holder = live.find(({ lock }) => lockRetiresExport(lock, e.exportName));
         if (holder === undefined) continue;
         retiring.push(e);
-        refuse('export-retiring', [e], staleLockRemedy(holder.name, sourceRegion, holder.lock));
+        refuse(
+          'export-retiring',
+          [e],
+          staleLockRemedy(
+            holder.name,
+            sourceRegion,
+            holder.lock,
+            this.deps.options?.refusalRecovery
+          )
+        );
       }
       unchecked = entries.filter((e) => !retiring.includes(e));
       if (unchecked.length === 0) return;
@@ -137,12 +152,17 @@ export class ImportProducerRecheck {
 }
 
 /** A lock left by a crashed run or a failed release lists its exports until it expires. */
-function staleLockRemedy(lockStack: string, region: string, lock: LockInfo): string {
-  const command = buildForceUnlockCommand(lockStack, region);
+function staleLockRemedy(
+  lockStack: string,
+  region: string,
+  lock: LockInfo,
+  recovery: LockRecoveryContext | undefined
+): string {
+  const command = buildForceUnlockCommand(lockStack, region, recovery);
   return (
-    `its lock ${formatLockExpiry(lock.expiresAt)}` +
-    (command === undefined
-      ? ''
-      : `; if no cdkd deploy of that stack is running, clear it with: ${command}`)
+    `its lock ${formatLockExpiry(lock.expiresAt)}; if no cdkd deploy of that stack is running, ` +
+    (command
+      ? `clear it with: ${command}`
+      : `${UNREPRODUCIBLE_LOCK_CLAUSE.charAt(0).toLowerCase()}${UNREPRODUCIBLE_LOCK_CLAUSE.slice(1)}`)
   );
 }
