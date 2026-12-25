@@ -69,6 +69,7 @@ export function projectNamed(
     const out: Record<string, unknown> = {};
     for (const key of IDENTITY_KEYS) if (Object.hasOwn(live, key)) out[key] = live[key];
     const named = new Set([...Object.keys(ownBag ?? {}), ...Object.keys(wantedBag ?? {})]);
+    if (attemptedAt(`${path}.Tags`).size > 0) named.add('Tags');
     for (const key of named) {
       if ((IDENTITY_KEYS as readonly string[]).includes(key)) continue;
       if (key === 'Tags') {

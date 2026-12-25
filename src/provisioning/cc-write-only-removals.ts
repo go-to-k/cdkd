@@ -40,7 +40,7 @@ export type CcWriteOnlyRemovalMeasurement =
       readonly evidence: string;
     }
   | {
-      /** A step after the Cloud Control send applies the removal, as CloudFormation does. */
+      /** cdkd's own step around the Cloud Control send applies the removal, as CloudFormation does. */
       readonly verdict: 'update-step-cfn-parity';
       readonly measuredOn: string;
       readonly evidence: string;
@@ -258,10 +258,12 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
         'CloudFormation removed the replication configuration, while Cloud Control kept the rule',
         'keep ReplicationConfiguration declared and set each unwanted rule to Disabled'
       ),
-      AccessControl: refuseOmission(
-        'omitting AccessControl does not prove that S3 removed earlier ACL grants',
-        'keep AccessControl declared or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
-      ),
+      // Applied by resetRemovedBucketAcl: Private, as CloudFormation.
+      AccessControl: {
+        verdict: 'update-step-cfn-parity',
+        measuredOn: '2026-12-25',
+        evidence: '#9323',
+      },
       LifecycleConfiguration: {
         verdict: 'refuse',
         measuredOn: '2026-12-15',

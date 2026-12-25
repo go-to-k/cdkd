@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
 import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
@@ -21,6 +22,7 @@ import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address
 import type { ResourceState } from '../types/state.js';
 import {
   isUsableAttemptedName,
+  unsettledPropertiesOf,
   withUnsettledItems,
   withUnsettledProperties,
 } from '../state/unsettled-properties.js';
@@ -30,6 +32,7 @@ import {
   withoutKeptHeldBefore,
   withStickinessReadUnderPolicies,
 } from '../provisioning/cloud-control/elb-classic-held-before.js';
+import { withDeclaredShells, withoutForeignMembers, withSentMembers } from './sent-members.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import { deadlineSleep } from './resource-deadline.js';
 
@@ -44,7 +47,7 @@ interface Identity {
   recordedProperties: Record<string, unknown>;
 }
 
-async function readLive(
+export async function readLive(
   args: Identity & {
     desired?: Record<string, unknown>;
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
@@ -121,13 +124,20 @@ function refusal(args: Identity, names: Iterable<string>, why: string): Provisio
 export async function settleUnsettledPrevious(
   args: Identity & {
     names: ReadonlySet<string>;
+    /** The record to judge ownership by, where `recordedProperties` is what was attempted. */
+    owned?: Record<string, unknown> | undefined;
+    /** What failed updates sent, newest first. */
+    sent?: ReadonlyArray<Readonly<Record<string, unknown>>>;
     previous: Record<string, unknown>;
     desired?: Record<string, unknown>;
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
+    warn?: (message: string) => void;
   }
 ): Promise<Record<string, unknown>> {
   const { names, previous, provider } = args;
   if (names.size === 0) return previous;
+  const hides = provider.unsettledReadHides?.bind(provider) ?? ((): boolean => false);
+  const sent = provider.unsettledReadHides === undefined ? [] : (args.sent ?? []);
   if (provider.unsettledInTransition !== undefined) {
     const inTransition = provider.unsettledInTransition.bind(provider);
     const moving = await withGuardReadRetry(
@@ -153,9 +163,14 @@ export async function settleUnsettledPrevious(
   const attemptedTags = [...(args.attemptedItems?.get('Tags') ?? [])].filter(isUsableAttemptedName);
   const mergeNeedsLive = names.has('Tags') && attemptedTags.length > 0;
   if (substituted.size === 0 && !mergeNeedsLive) return previous;
+  const known = withDeclaredShells(args.recordedProperties, args.desired, sent, substituted);
   let live: Awaited<ReturnType<typeof readLive>>;
   try {
-    live = await readLive(args, substituted.size > 0 ? substituted : new Set(['Tags']));
+    const recordedProperties = withSentMembers(known, sent, substituted, hides);
+    live = await readLive(
+      { ...args, recordedProperties },
+      substituted.size > 0 ? substituted : new Set(['Tags'])
+    );
   } catch (error) {
     if (substituted.size === 0) return previous;
     if (error instanceof ProvisioningError) throw error;
@@ -168,6 +183,46 @@ export async function settleUnsettledPrevious(
     if (substituted.size === 0) return previous;
     if (await isGone(args)) throw goneRefusal(args);
     throw refusal(args, substituted, 'the resource could not be read to converge it');
+  }
+  const nested = [...substituted].filter((name) =>
+    [args.recordedProperties[name], args.desired?.[name]].some(
+      (value) => typeof value === 'object' && value !== null
+    )
+  );
+  if (provider.unsettledReadHides !== undefined && sent.length === 0 && nested.length > 0) {
+    args.warn?.(
+      safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update left ${nested.sort().join(', ')} unsettled, and cdkd no longer has what it sent. A setting it added there that the template does not declare may still be in AWS: check for one and remove it, because drift detection does not show it.`
+    );
+  }
+  if (provider.unsettledReadHides !== undefined) {
+    const own = withoutForeignMembers({
+      live,
+      recorded:
+        args.owned === undefined
+          ? known
+          : withDeclaredShells(args.owned, args.desired, sent, substituted),
+      desired: args.desired,
+      sent,
+      names: substituted,
+      hides,
+    });
+    if (own.unsure.length > 0) {
+      throw new ProvisioningError(
+        `${args.logicalId} (${args.resourceType}): an earlier failed update set ${own.unsure.join(', ')}, and ` +
+          `cdkd cannot tell whether AWS still holds what it sent there, so nothing was updated. ` +
+          `Look at it in AWS and remove it there, or declare it in the template to keep it, then re-run.`,
+        args.resourceType,
+        args.logicalId,
+        args.physicalId
+      );
+    }
+    live = own.live;
+    const { foreign } = own;
+    if (foreign.length > 0) {
+      args.warn?.(
+        safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update set ${foreign.join(', ')}, and AWS holds something other than what that update sent, so cdkd left it as it is. If it should not be there, remove it in AWS; drift detection may not show it.`
+      );
+    }
   }
   let out = { ...previous };
   for (const name of substituted) {
@@ -442,6 +497,53 @@ export function sentValueUnheld(
   );
 }
 
+type SameValue = (a: unknown, b: unknown) => boolean;
+
+/** What AWS showed for the recorded values while they were deployed, in AWS's own spelling. */
+export interface HeldBaseline {
+  readonly observed: Readonly<Record<string, unknown>> | undefined;
+  /** Whether `observed` was read for the value this update sent, and the match is no stale read. */
+  readonly trusts: (name: string, same: SameValue) => boolean;
+}
+
+const sentAsRecorded = (
+  record: ResourceState,
+  sent: Readonly<Record<string, unknown>>,
+  name: string
+): boolean => sent[name] !== undefined && isDeepStrictEqual(record.properties?.[name], sent[name]);
+
+/**
+ * The baseline of the record a rollback goes back to, as journaled: it predates every name it does
+ * not mark itself, and a value the replay kept instead was never observed with it.
+ */
+export function restoredBaseline(
+  restored: ResourceState,
+  sent: Readonly<Record<string, unknown>>
+): HeldBaseline {
+  const marked = unsettledPropertiesOf(restored);
+  return {
+    observed: restored.observedProperties,
+    trusts: (name) => !marked.has(name) && sentAsRecorded(restored, sent, name),
+  };
+}
+
+/**
+ * The baseline of the record a deploy updates. A read taken after the marks may hold what AWS
+ * still has to change, so trust it only where the update moved AWS to it.
+ */
+export function deployedBaseline(
+  record: ResourceState,
+  sent: Readonly<Record<string, unknown>>,
+  before: Readonly<Record<string, unknown>>
+): HeldBaseline {
+  const observed = record.observedProperties;
+  return {
+    observed,
+    trusts: (name, same) =>
+      sentAsRecorded(record, sent, name) && !same(before[name], observed?.[name]),
+  };
+}
+
 export async function unsettledAfterUpdate(
   args: Identity & {
     names: ReadonlySet<string>;
@@ -449,6 +551,7 @@ export async function unsettledAfterUpdate(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
+    baseline?: HeldBaseline | undefined;
   }
 ): Promise<string[]> {
   return (await unsettledAfterUpdateWithItems(args)).kept;
@@ -461,6 +564,7 @@ export async function unsettledAfterUpdateWithItems(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
+    baseline?: HeldBaseline | undefined;
   }
 ): Promise<{
   kept: string[];
@@ -480,6 +584,7 @@ async function keptAfterUpdate(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
+    baseline?: HeldBaseline | undefined;
   },
   heldItems: Map<string, ReadonlySet<string>>,
   keptOverRestore: Set<string>
@@ -513,6 +618,23 @@ async function keptAfterUpdate(
     const { ignorePaths, unorderedPaths, canonical } = cmp;
     const sentDesired = sentFold(provider, args.resourceType, desired);
     const kept: string[] = [];
+    // AWS spells some values its own way for good (a policy principal), so also take what it
+    // showed while the same value was deployed as proof.
+    const shownAsBefore = (name: string): boolean => {
+      const observed = usableRestoredValue(args.baseline?.observed, name);
+      if (observed === undefined || provider instanceof CloudControlProvider) return false;
+      const same: SameValue = (a, b) =>
+        a !== undefined &&
+        b !== undefined &&
+        calculateResourceDrift(canonical({ [name]: a }), canonical({ [name]: b }), {
+          ignorePaths,
+          unorderedPaths,
+          resourceType: args.resourceType,
+          declaredProperties: sentDesired,
+          unionWalkObjects: true,
+        }).length === 0;
+      return same(observed, live[name]) && args.baseline!.trusts(name, same);
+    };
     for (const name of names) {
       if (moving.has(name)) {
         kept.push(name);
@@ -571,7 +693,11 @@ async function keptAfterUpdate(
         }
         continue;
       }
-      if (sentValueUnheld(cmp, name, desired, sentDesired, live, args.physicalId)) kept.push(name);
+      if (
+        sentValueUnheld(cmp, name, desired, sentDesired, live, args.physicalId) &&
+        !shownAsBefore(name)
+      )
+        kept.push(name);
     }
     return kept.sort();
   } catch {
@@ -587,6 +713,7 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
+    baseline?: HeldBaseline | undefined;
   },
   warn: (message: string) => void
 ): Promise<R> {

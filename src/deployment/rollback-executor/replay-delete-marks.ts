@@ -80,14 +80,16 @@ export function revertGate(
 /** A revert's `update()` may replace the resource, deleting the one its record names. */
 export function replayReplaceHooks(
   marks: ReplayDeleteMarks | undefined,
-  logicalId: string
+  logicalId: string,
+  onReplace?: () => void
 ): Pick<UpdateContext, 'beforeReplace' | 'beforeOldDelete'> {
-  if (marks === undefined) return {};
+  if (marks === undefined && onReplace === undefined) return {};
   return {
     beforeReplace: async (order) => {
-      if (order === 'delete-first') await marks.beforeDelete(logicalId);
+      onReplace?.();
+      if (order === 'delete-first') await marks?.beforeDelete(logicalId);
     },
-    beforeOldDelete: () => marks.beforeDelete(logicalId),
+    ...(marks !== undefined && { beforeOldDelete: () => marks.beforeDelete(logicalId) }),
   };
 }
 

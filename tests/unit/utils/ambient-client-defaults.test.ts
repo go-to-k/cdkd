@@ -70,7 +70,10 @@ import {
 } from '../../../src/utils/aws-client-defaults.js';
 
 // awsClientDefaults()'s unproxied connect-bounded request handler (#8597).
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = {
+  requestHandler: expect.any(NodeHttpHandler),
+  logger: expect.any(Object),
+};
 import {
   AwsClients,
   resetAwsClients,

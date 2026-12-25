@@ -4821,6 +4821,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "failed-update-accepted-write",
         "firehose-msk-source",
         "fsx-lustre",
         "generated-name-security-group",
@@ -5023,6 +5024,9 @@
           "literal"
         ],
         "export": [
+          "l1"
+        ],
+        "failed-update-accepted-write": [
           "l1"
         ],
         "firehose-msk-source": [
@@ -6640,6 +6644,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "failed-update-accepted-write",
         "firehose-msk-source",
         "fsx-lustre",
         "fsx-ontap",
@@ -7048,6 +7053,9 @@
           "literal"
         ],
         "export": [
+          "l1"
+        ],
+        "failed-update-accepted-write": [
           "l1"
         ],
         "firehose-msk-source": [
@@ -9634,6 +9642,7 @@
         "diff-prefix-migration",
         "drift-revert",
         "drift-verbatim-readback",
+        "failed-update-accepted-write",
         "generated-name-lifecycle",
         "getatt-iam-waf-s3vectors-evaluator",
         "getatt-vpc-managed-policy",
@@ -9670,6 +9679,9 @@
         "drift-verbatim-readback": [
           "l1",
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "generated-name-lifecycle": [
           "literal"
@@ -9746,6 +9758,7 @@
         "drift-verbatim-readback",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "force-delete-options",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
@@ -9799,6 +9812,9 @@
         ],
         "export-imported-bucket-notification": [
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "force-delete-options": [
           "literal"
@@ -9938,6 +9954,7 @@
         "eventbridge-scheduler",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-msk-source",
@@ -10342,6 +10359,9 @@
         ],
         "export-imported-bucket-notification": [
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "firehose-iceberg-destination": [
           "l1"
@@ -11443,6 +11463,7 @@
         "eventsourcemapping-race",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "fifo-sqs-event-source",
         "full-stack-demo",
         "gc-custom-asset-names",
@@ -11773,6 +11794,9 @@
         "export-imported-bucket-notification": [
           "l2",
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "fifo-sqs-event-source": [
           "l2",
@@ -13375,6 +13399,7 @@
         "drift-verbatim-readback",
         "event-driven",
         "export",
+        "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-msk-source",
@@ -13581,6 +13606,9 @@
         ],
         "export": [
           "l2"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "firehose-iceberg-destination": [
           "l1"

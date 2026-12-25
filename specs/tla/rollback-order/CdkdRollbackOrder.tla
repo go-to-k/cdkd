@@ -187,7 +187,9 @@
          depends on an op replaced here, or reads a secret whose revert
          regenerates it (#9096, outside this model by A2), which runs inside
          it, right after those ops' steps (plan/failed-ops.ts `failedOpsAfterCompleted`,
-         replay-completed.ts `lateFailedOps`, #7725).  A skip-mismatch op
+         replay-completed.ts `lateFailedOps`, #7725).  A custom resource whose
+         handler an op here changed runs there too, right after those ops'
+         steps (failed-after-completed.ts `handlerChanges`, #9329).  A skip-mismatch op
          (a record no scenario kind here produces) orders its readers after
          its step too (replay-order.ts, #7746): the replay may re-read it as
          restored and rebuild its move (CdkdSegments.tla).

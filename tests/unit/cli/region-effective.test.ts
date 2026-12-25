@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 // awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = {
+  requestHandler: expect.any(NodeHttpHandler),
+  logger: expect.any(Object),
+};
 
 /**
  * Issue [#2029](https://github.com/go-to-k/cdkd/issues/2029): cdkd resolved the

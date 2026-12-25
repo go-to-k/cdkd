@@ -63,7 +63,13 @@ export function getDriftUnorderedPaths(
   this: DynamoDBGlobalTableProvider,
   _resourceType: string
 ): string[] {
-  return ['AttributeDefinitions', 'Replicas[]', 'VectorIndexes'];
+  return [
+    'AttributeDefinitions',
+    'Replicas[]',
+    'VectorIndexes',
+    'GlobalSecondaryIndexes.Projection.NonKeyAttributes',
+    'LocalSecondaryIndexes.Projection.NonKeyAttributes',
+  ];
 }
 
 /** Old records hold raw SDK descriptions of the local indexes, counters included. */

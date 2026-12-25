@@ -640,6 +640,24 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
     }
   });
 
+  it('accepts acceptedWrite: true on an UPDATE only, and parses a journal without it', () => {
+    const update = { ...op, changeType: 'UPDATE', previousState: { physicalId: 'p' } };
+    const parsed = (failed: unknown): unknown =>
+      parseRollbackJournal(journalWith([], [failed]), 'S').segments[0]!.failedOperations![0];
+    expect(parsed({ ...update, acceptedWrite: true })).toMatchObject({ acceptedWrite: true });
+    expect(parsed(update)).not.toHaveProperty('acceptedWrite');
+    for (const planted of ['yes', false, 1]) {
+      expect(messageOf(journalWith([], [{ ...update, acceptedWrite: planted }]))).toContain(
+        'acceptedWrite must be true when present'
+      );
+    }
+    for (const changeType of ['CREATE', 'DELETE']) {
+      expect(
+        messageOf(journalWith([], [{ ...update, changeType, acceptedWrite: true }]))
+      ).toContain('acceptedWrite is only valid on an UPDATE.');
+    }
+  });
+
   it('accepts updatedViaSdk: true on an UPDATE only', () => {
     const update = { ...op, changeType: 'UPDATE', previousState: { physicalId: 'p' } };
     expect(

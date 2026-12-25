@@ -13,7 +13,7 @@ import {
   setPreAssumeEnvCredentials,
 } from '../../../src/utils/aws-client-defaults.js';
 
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler), logger: expect.anything() };
 
 const hostChainMock = vi.hoisted(() => vi.fn());
 vi.mock('cdk-local/internal', async (importOriginal) => ({
