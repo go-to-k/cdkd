@@ -98,7 +98,7 @@ Each resource ends in one of five ways, and the summary line counts them:
 | Summary line | The resource in AWS | Its entry in the state record |
 | --- | --- | --- |
 | `N deleted` | Gone | Removed |
-| `N retained` | Kept, because of `DeletionPolicy: Retain` | Removed |
+| `N retained` | Kept, because of `DeletionPolicy: Retain` | Removed once the whole destroy succeeds |
 | `N skipped` | May still exist | Kept |
 | `N blocked` | Kept, not deleted | Kept |
 | `N errors` | May still exist | Kept |

@@ -11,6 +11,8 @@ export class RdsParamGroupStorageOptimizationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const update = process.env.CDKD_TEST_UPDATE === 'true';
+    // AWS keeps the last group attached, so its delete is refused and its record kept.
+    const removal = process.env.CDKD_TEST_REMOVAL === 'true';
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 2,
@@ -18,7 +20,8 @@ export class RdsParamGroupStorageOptimizationStack extends cdk.Stack {
       subnetConfiguration: [{ name: 'iso', subnetType: ec2.SubnetType.PRIVATE_ISOLATED }],
     });
     const engine = rds.DatabaseInstanceEngine.postgres({
-      version: rds.PostgresEngineVersion.of('16.10', '16'),
+      // Major only: RDS stops offering a minor version for new instances.
+      version: rds.PostgresEngineVersion.of('16', '16'),
     });
     const paramsA = new rds.ParameterGroup(this, 'ParamsA', {
       engine,
@@ -34,7 +37,7 @@ export class RdsParamGroupStorageOptimizationStack extends cdk.Stack {
       vpc,
       vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
       allocatedStorage: update ? 25 : 20,
-      parameterGroup: update ? paramsB : paramsA,
+      parameterGroup: removal ? undefined : update ? paramsB : paramsA,
       credentials: rds.Credentials.fromGeneratedSecret('postgres'),
       backupRetention: cdk.Duration.days(0),
       deletionProtection: false,
