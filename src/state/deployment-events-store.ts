@@ -314,6 +314,10 @@ export class DeploymentEventsStore implements DeploymentEventRecorder {
   }
 }
 
+function newestRunFirst(a: DeploymentRunSummary, b: DeploymentRunSummary): number {
+  return a.runId < b.runId ? 1 : a.runId > b.runId ? -1 : 0;
+}
+
 export class DeploymentEventsReader {
   private backend: S3StateBackend;
 
@@ -337,23 +341,39 @@ export class DeploymentEventsReader {
 
   async listRuns(stackName: string, region: string): Promise<DeploymentRunSummary[]> {
     const key = deploymentEventsIndexKey(this.backend.prefix, stackName, region);
+    const dirPrefix = `${this.backend.prefix}/${stackName}/${region}/deployments/`;
+    const keysRead = this.backend.listRawKeys(dirPrefix);
+    keysRead.catch(() => {});
+    let indexed: DeploymentRunSummary[] | undefined;
     try {
       const raw = await this.backend.getRawObject(key);
       if (raw !== null) {
         const parsed = JSON.parse(raw) as Partial<DeploymentRunIndexFile>;
-        if (Array.isArray(parsed.runs)) return parsed.runs;
+        if (Array.isArray(parsed.runs)) indexed = parsed.runs;
       }
     } catch {
       // Fall through to key enumeration.
     }
-    const dirPrefix = `${this.backend.prefix}/${stackName}/${region}/deployments/`;
-    const keys = await this.backend.listRawKeys(dirPrefix);
+    let keys: string[];
+    try {
+      keys = await keysRead;
+    } catch (error) {
+      if (indexed === undefined) throw error;
+      return indexed;
+    }
     const runIds = keys
       .filter((k) => k.endsWith('.jsonl'))
-      .map((k) => k.slice(dirPrefix.length, -'.jsonl'.length))
-      .sort()
-      .reverse();
-    return Promise.all(runIds.map((runId) => this.summarizeRunFromJsonl(stackName, region, runId)));
+      .map((k) => k.slice(dirPrefix.length, -'.jsonl'.length));
+    // Only finalize() writes the index, so a run killed before it is in the run files alone.
+    const named = new Set((indexed ?? []).map((r) => r.runId));
+    const unindexed = await Promise.all(
+      runIds
+        .filter((runId) => !named.has(runId))
+        .map((runId) => this.summarizeRunFromJsonl(stackName, region, runId))
+    );
+    if (indexed === undefined) return unindexed.sort(newestRunFirst);
+    if (unindexed.length === 0) return indexed;
+    return [...indexed, ...unindexed].sort(newestRunFirst);
   }
 
   private async summarizeRunFromJsonl(
