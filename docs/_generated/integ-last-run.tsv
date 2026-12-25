@@ -164,7 +164,7 @@ cross-backend-same-stack	2026-12-15T08:36:31Z	PASS	328	verify.sh	rc ok, orph cle
 cross-backend-same-stack-migration	2026-12-15T08:36:31Z	PASS	249	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 cross-region-concurrent-stacks	2026-11-29T11:22:37Z	PASS	174	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-region-state-bucket	2026-12-23T14:25:31Z	PASS	35	verify.sh	#9026 us-east-1; rc 0, orph clean
-cross-stack-cfn-fallback	2026-12-24T20:42:27Z	PASS	161	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
+cross-stack-cfn-fallback	2026-12-25T03:29:43Z	PASS	170	verify.sh	rc ok, orph clean; PR #9201
 cross-stack-early-delete-consumer	2026-12-24T18:16:14Z	PASS	205	verify.sh	PR 9192 at a0da593a62: rc ok, orph clean
 cross-stack-export-in-use	2026-12-24T22:07:44Z	PASS	326	verify.sh	PR 9192 at db805a2937: rc ok, orph clean
 cross-stack-references	2026-12-24T18:25:39Z	PASS	45	standard	PR 9192 at 95a34dfc21: rc ok, orph clean
@@ -388,7 +388,7 @@ import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph cl
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-cfn-drift	2026-12-23T16:42:39Z	PASS	290	verify.sh	rc ok, orph clean, #9034 #9045
-import-migrate-cross-stack-protect	2026-12-24T14:55:47Z	PASS	707	verify.sh	rc ok, orph clean; new fixture, #9138 import producer exports
+import-migrate-cross-stack-protect	2026-12-25T03:26:01Z	PASS	1057	verify.sh	rc ok, orph clean; PR #9201 (pair D; discrimination probe red at pair D)
 import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#7478 PR #7485 at 2b7a87916 (adds the plain-import arm); own state bucket; rc ok, orph clean
 import-migrate-pending-change	2026-12-15T22:15:58Z	PASS	160	verify.sh	rc ok, orph clean; role and policy identity preserved
 import-migrate-removed-resource	2026-12-23T16:46:56Z	PASS	251	verify.sh	rc ok, orph clean, #9034 #9045
