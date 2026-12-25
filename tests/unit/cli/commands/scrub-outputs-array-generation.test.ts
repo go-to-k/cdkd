@@ -101,6 +101,7 @@ describe('cdkd scrub outputs: no positional array descent across generations (is
   };
   let lockManager: {
     acquireLockWithRetry: ReturnType<typeof vi.fn>;
+    listRetiringExports: ReturnType<typeof vi.fn>;
     releaseLock: ReturnType<typeof vi.fn>;
   };
 
@@ -115,6 +116,7 @@ describe('cdkd scrub outputs: no positional array descent across generations (is
     };
     lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
   });

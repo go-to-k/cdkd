@@ -96,6 +96,7 @@ describe('DeployEngine - --strict-getatt output failures + fallback counter (#11
   };
   let mockLockManager: {
     acquireLockWithRetry: ReturnType<typeof vi.fn>;
+    listRetiringExports: ReturnType<typeof vi.fn>;
     releaseLock: ReturnType<typeof vi.fn>;
   };
   let mockDagBuilder: {
@@ -122,6 +123,7 @@ describe('DeployEngine - --strict-getatt output failures + fallback counter (#11
 
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {
@@ -359,6 +361,7 @@ describe('DeployEngine - strict output failure persists provisioning state (#111
     };
     const lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
       getLockInfo: async () => null,
       isLockExpired: () => false,

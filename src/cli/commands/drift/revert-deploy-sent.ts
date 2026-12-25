@@ -6,6 +6,7 @@ import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { comparableRecordedValue } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
+import { baselineIsTemplateList } from '../../../deployment/deploy-engine/untouched-list-entries.js';
 import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
 import {
   elbv2AttributeKeys,
@@ -114,7 +115,14 @@ export function sentUnshownDriftKeys(record: ResourceState, outcome: DriftedOutc
   return [...new Set(outcome.changes.map(topLevelKey))]
     .filter(
       (key) =>
-        unshown.has(key) || (removalShown(record, key) && !holdsNothing(outcome.awsProperties, key))
+        (unshown.has(key) &&
+          !baselineIsTemplateList(
+            record.resourceType,
+            key,
+            record.observedProperties,
+            record.properties
+          )) ||
+        (removalShown(record, key) && !holdsNothing(outcome.awsProperties, key))
     )
     .sort();
 }

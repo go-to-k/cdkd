@@ -112,6 +112,7 @@ let stateBackend: {
 };
 let lockManager: {
   acquireLockWithRetry: ReturnType<typeof vi.fn>;
+  listRetiringExports: ReturnType<typeof vi.fn>;
   releaseLock: ReturnType<typeof vi.fn>;
 };
 let savedRegion: string | undefined;
@@ -178,6 +179,7 @@ beforeEach(() => {
   };
   lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
   };
 });

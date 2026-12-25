@@ -65,6 +65,14 @@ export class DeclaredDefaultInPlaceStack extends cdk.Stack {
       groupName: declare ? 'default' : undefined,
     });
 
+    new iam.CfnManagedPolicy(this, 'Policy', {
+      policyDocument: {
+        Version: '2012-10-17',
+        Statement: [{ Effect: 'Allow', Action: 'sqs:SendMessage', Resource: queue.attrArn }],
+      },
+      path: declare ? '/' : undefined,
+    });
+
     const application = new appconfig.CfnApplication(this, 'Application', {
       name: 'cdkd-integ-declared-default',
     });

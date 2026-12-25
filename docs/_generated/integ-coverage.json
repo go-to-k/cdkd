@@ -4799,6 +4799,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-cc-sg-rule-direction",
+        "drift-revert-untouched-list-entries",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-instance",
@@ -4952,6 +4953,9 @@
         "drift-revert-cc-sg-rule-direction": [
           "l1",
           "literal"
+        ],
+        "drift-revert-untouched-list-entries": [
+          "l1"
         ],
         "drift-revert-vpc": [
           "l2"
@@ -6582,6 +6586,7 @@
         "drift-revert-batch-fargate",
         "drift-revert-cc-sg-rule-direction",
         "drift-revert-create-only",
+        "drift-revert-untouched-list-entries",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "drift-sibling-recapture-subnet-ipv6",
@@ -6894,6 +6899,9 @@
           "literal"
         ],
         "drift-revert-create-only": [
+          "l1"
+        ],
+        "drift-revert-untouched-list-entries": [
           "l1"
         ],
         "drift-revert-vpc": [
@@ -9588,6 +9596,7 @@
       "resourceType": "AWS::IAM::ManagedPolicy",
       "integs": [
         "cc-to-sdk-reroute-common-types",
+        "declared-default-in-place",
         "diff-prefix-migration",
         "drift-revert",
         "drift-verbatim-readback",
@@ -9614,6 +9623,9 @@
         "cc-to-sdk-reroute-common-types": [
           "l1",
           "literal"
+        ],
+        "declared-default-in-place": [
+          "l1"
         ],
         "diff-prefix-migration": [
           "literal"
@@ -9871,6 +9883,7 @@
         "drift-revert",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
+        "drift-revert-untouched-list-entries",
         "drift-sdk-unset-keys",
         "drift-unread-properties",
         "drift-verbatim-readback",
@@ -10225,6 +10238,9 @@
           "l2"
         ],
         "drift-revert-readback-placeholders": [
+          "l2"
+        ],
+        "drift-revert-untouched-list-entries": [
           "l2"
         ],
         "drift-sdk-unset-keys": [

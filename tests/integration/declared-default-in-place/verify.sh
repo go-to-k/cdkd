@@ -30,7 +30,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 # Must match the names in lib/.
 NAME="cdkd-integ-declared-default"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-KEPT="NamedRule DroppedRule ArnRule BusRule Api Schedule Profile AclEntry"
+KEPT="NamedRule DroppedRule ArnRule BusRule Api Schedule Profile AclEntry Policy"
 
 if [ -z "${STATE_BUCKET:-}" ]; then echo "FAIL: STATE_BUCKET env var is required" >&2; exit 1; fi
 if [ ! -f "${LOCAL_DIST}" ]; then
@@ -131,6 +131,7 @@ RULE_ARN="$(physical_id DroppedRule)"
 DROPPED_RULE="${RULE_ARN##*/}"
 RULE_ARN="$(physical_id BusRule)"
 BUS_RULE="${RULE_ARN##*/}"
+POLICY_ARN="$(physical_id Policy)"
 FIRST_IDS="$(all_ids)"
 FIRST_FACTS="$(live_facts)"
 
@@ -157,6 +158,7 @@ assert_gone "rule ${DROPPED_RULE} still exists" aws events describe-rule --name 
 assert_gone "event bus ${NAME} still exists" aws events describe-event-bus --name "${NAME}" --region "${REGION}"
 assert_gone "API ${API_ID} still exists" aws appsync get-graphql-api --api-id "${API_ID}" --region "${REGION}"
 assert_gone "schedule ${SCHEDULE} still exists" aws scheduler get-schedule --name "${SCHEDULE}" --region "${REGION}"
+assert_gone "policy still exists" aws iam get-policy --policy-arn "${POLICY_ARN}"
 assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 echo "==> PASS"

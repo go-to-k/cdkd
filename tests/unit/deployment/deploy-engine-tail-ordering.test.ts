@@ -158,6 +158,7 @@ function buildHarness(opts: {
 
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn().mockImplementation(async () => {
       order.push('releaseLock');
     }),
