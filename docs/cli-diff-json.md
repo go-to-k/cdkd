@@ -85,7 +85,7 @@ below appear only when they apply:
 | `attributeChanges` | At least one attribute changes. |
 | `nestedChildHeal` | `true` on a nested stack the deploy updates only so that its own deploy fixes an SSM parameter name an older cdkd recorded with a leading `/`. |
 | `nestedStackTagsChanged` | `true` on a nested stack the deploy updates because its [stack tags](cli-deploy.md#stack-tags) changed, so its resources get the new tags. |
-| `providerReplacement` | An `UPDATE` the deploy carries out by deleting the resource and creating it again; the value says why. |
+| `providerReplacement` | An `UPDATE` the deploy carries out by replacing the resource although no property row says so; the value says why. With `updateUnsupported: may`, the deploy may not replace it. |
 | `updateUnsupported` | `providerReplacement` is present because AWS cannot update the type in place: `will`, or `may` when only the deploy can tell whether anything changes. |
 | `prefixRename` | An `UPDATE` that renames an IAM role or managed policy because the run's [stack-name prefix setting](cli-deploy-tuning-name-migration.md) derives its declared name in the other form: `drops-prefix` or `adds-prefix`. The deploy replaces it, creating the new one first. |
 | `ccApi` | The resource would go through the Cloud Control API. |

@@ -563,7 +563,7 @@ ID, and the impact. The impact is one of:
 
 | Impact | When |
 | --- | --- |
-| `will be replaced` | A create-only property changes, the resource's `Type` changes, or AWS cannot update the type at all. |
+| `will be replaced` | A create-only property changes, the resource's `Type` changes, or Cloud Control manages the resource and AWS cannot update its type at all. |
 | `may be replaced` | Whether the resource is replaced depends on a value only the deploy can resolve. |
 | `will be destroyed` | The resource leaves the template. |
 | `will be orphaned` | The resource leaves the template with `DeletionPolicy: Retain` or `RetainExceptOnCreate`. |
@@ -581,7 +581,8 @@ MyStack: AWS::SNS::Subscription MyStack/Sub SubF2C4E4F8 will be replaced — the
 
 The diff notes an SNS subscription, a renamed Route 53 record set, or an IAM
 role or managed policy losing its stack-name prefix, which its provider
-re-creates; the `cdkd deploy` approval prompt notes a
+re-creates, and a resource Cloud Control manages whose type AWS cannot update at
+all; the `cdkd deploy` approval prompt notes a
 `--recreate-via-*` target too. Every other replacement creates the new
 resource first and deletes the old one after the deploy succeeds. The cases
 only the deploy can see are not noted:

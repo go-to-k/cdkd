@@ -176,7 +176,7 @@ cdkd diff MyStack --recursive
 ```
 
 The diff shows the replacements that a template change causes, and those of a
-type AWS cannot update at all. It cannot show a replacement that cdkd learns of
+resource Cloud Control manages whose type AWS cannot update at all. It cannot show a replacement that cdkd learns of
 only when AWS rejects the update during the deploy.
 
 The flag also lets a replacement empty the old resource. cdkd normally refuses
@@ -201,7 +201,8 @@ them. Every path that consults this guard:
 | A create-only property whose value is known only during the deploy (any other moved reference, a secret or `NoEcho` value) | Mid-deploy, once the value is known |
 | An update the plan already knows AWS refuses, such as a new key on a `TableV2`; `--replace` is needed as well | Before anything is touched |
 | `--replace`, after any other update AWS has no call for | Mid-deploy |
-| The Cloud Control fallback, after an update it cannot perform | Mid-deploy |
+| A change to a resource Cloud Control manages whose type has no update handler, when the plan can settle the new value | Before anything is touched |
+| The Cloud Control fallback, after any other update it cannot perform | Mid-deploy |
 
 The template change and the Cloud Control fallback need no other flag, so a
 plain `cdkd deploy` can ask you for `--force-stateful-recreation`. `cdkd diff`
