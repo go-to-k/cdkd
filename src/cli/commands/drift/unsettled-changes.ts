@@ -55,7 +55,13 @@ export async function withUnsettledRecordChanges(args: {
           key,
           properties,
           sent,
-          withoutUntouchedListEntries(resource.resourceType, key, aws, properties, properties)
+          withoutUntouchedListEntries(
+            resource.resourceType,
+            key,
+            aws,
+            resource.observedProperties ?? {},
+            properties
+          )
         )
       )
       .map((key) => ({ path: key, stateValue: properties[key], awsValue: aws[key] }));

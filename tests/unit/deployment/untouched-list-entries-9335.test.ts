@@ -168,15 +168,20 @@ describe('an unsettled list read against the template (#9335)', () => {
     });
     expect(await unappliedMarkKeys(record([extra, a, c]), provider)).toEqual([]);
     expect(await unappliedMarkKeys(record([extra, a]), provider)).toEqual([key]);
-    const drift = (live: unknown[]): Promise<unknown[]> =>
+    const drift = (live: unknown[], baseline: unknown[] = [a, c]): Promise<unknown[]> =>
       withUnsettledRecordChanges({
-        resource: record([a, c]),
+        resource: record(baseline),
         provider,
         aws: { [key]: live },
         changes: [],
       });
     expect(await drift([extra, a, c])).toEqual([]);
     expect((await drift([extra, a])).map((change) => (change as { path: string }).path)).toEqual([key]);
+    // An entry the attempted update meant to remove, still in the baseline and in AWS.
+    const b = entry(key, 2);
+    expect((await drift([a, b, c], [a, b, c])).map((change) => (change as { path: string }).path)).toEqual([
+      key,
+    ]);
   });
 });
 
