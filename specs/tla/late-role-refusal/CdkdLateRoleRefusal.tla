@@ -28,7 +28,11 @@
    Traits: pc, ticks until the role can be assumed; fresh, this run wrote it;
    genuine, it never can be, which cdkd cannot tell from a slow one;
    rollsBack, ECS returns an updated service to its old deployment.
-   A tick is at least one retry's back-off. *)
+   A tick is at least one retry's back-off.
+
+   Not modelled: the 120 s window (FRESH_PRINCIPAL_OPAQUE_WINDOW_MS) in which
+   the request must have been accepted. The code retries less than the model
+   when a rollout outlasts it. *)
 EXTENDS Naturals
 
 CONSTANTS Bound, Budget, Force

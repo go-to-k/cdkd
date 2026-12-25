@@ -1,6 +1,9 @@
 import type { ECSProvider } from '../ecs-provider.js';
 import { DescribeServicesCommand, type Service, type ServiceEvent } from '@aws-sdk/client-ecs';
-import type { UnassumedRole } from '../../../deployment/retryable-errors/late-role-refusal.js';
+import {
+  roleNamesOf,
+  type UnassumedRole,
+} from '../../../deployment/retryable-errors/late-role-refusal.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import {
@@ -12,8 +15,7 @@ import {
 
 const UNASSUMED_ROLE =
   /\b(?:unable to|could not|cannot|can't|failed to) assume\b[^\n]{0,120}?(arn:aws[\w-]*:iam::\d{12}:role\/[\w+=,.@/-]+)/i;
-/** The execution or task role, which `ecs-tasks` assumes; `ecs` assumes every other one. */
-const FOR_A_TASK = /\bfor this task\b|\blaunch a task\b/i;
+const TASK_LAUNCH = /\bfor this task\b|\blaunch a task\b/i;
 const INFRASTRUCTURE_ROLE = /\binfrastructure role\b/i;
 const TASKS_STARTED = /\bhas started \d+ tasks\b/i;
 const DEPLOYMENT_ENDED = /\bdeployment (?:failed|rolled back)\b/i;
@@ -28,13 +30,14 @@ export function unassumedRolesIn(newestFirst: readonly string[]): UnassumedRole[
     if (TASKS_STARTED.test(text)) tasksStartedSince = true;
     const arn = UNASSUMED_ROLE.exec(text)?.[1];
     if (arn === undefined) continue;
-    const forTask = FOR_A_TASK.test(text) && !INFRASTRUCTURE_ROLE.test(text);
+    const taskLaunch = TASK_LAUNCH.test(text);
     // ECS launches tasks again by itself, so one that started later got past the refusal.
-    if (forTask && tasksStartedSince) continue;
+    if (taskLaunch && tasksStartedSince) continue;
     const role: UnassumedRole = {
       // The ARN can end the sentence.
       roleArn: arn.replace(/[.,]$/, ''),
-      principal: forTask ? 'ecs-tasks' : 'ecs',
+      // `ecs-tasks` assumes the execution and the task role, `ecs` every other one.
+      principal: taskLaunch && !INFRASTRUCTURE_ROLE.test(text) ? 'ecs-tasks' : 'ecs',
     };
     if (!found.some((f) => f.roleArn === role.roleArn && f.principal === role.principal)) {
       found.push(role);
@@ -43,14 +46,10 @@ export function unassumedRolesIn(newestFirst: readonly string[]): UnassumedRole[
   return found;
 }
 
-/**
- * Without the account id: the message can reach a CI log. No wording that the retry rules read as
- * a refused request.
- */
+/** No wording that the retry rules read as a refused request. */
 export function unassumedRolesText(roles: readonly UnassumedRole[]): string {
   if (roles.length === 0) return '';
-  const names = [...new Set(roles.map((role) => role.roleArn.split('/').pop()!))];
-  return ` The IAM role that ECS did not assume: ${names.join(', ')}.`;
+  return ` The IAM role that ECS did not assume: ${roleNamesOf(roles)}.`;
 }
 
 /**

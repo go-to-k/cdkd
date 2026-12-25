@@ -42,6 +42,7 @@ import {
   LATE_ROLE_REFUSAL_MAX_DELAY_MS,
   LATE_ROLE_REFUSAL_MAX_RETRIES,
   lateRoleRefusalOf,
+  roleNamesOf,
   type UnassumedRole,
 } from './retryable-errors/late-role-refusal.js';
 import { isNeverClearingRoleRefusal } from './retryable-errors/fresh-role-patterns.js';
@@ -387,7 +388,7 @@ export async function withRetry<T>(
 
       if (lateRoleRetry) {
         opts.logger?.warn?.(
-          safeMsg`${shownId}: AWS could not use an IAM role this deploy had just written; trying again in ${delay / 1000}s`
+          safeMsg`${shownId}: AWS could not use an IAM role this deploy had just written (${roleNamesOf(lateRole.roles)}); trying again in ${delay / 1000}s`
         );
       }
 

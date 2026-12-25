@@ -245,8 +245,11 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
   ecsClient?: ECSClient;
   taskDefinitionCreateClient?: ECSClient;
   readonly providerRegion = ambientRegion();
-  /** ARNs of services deleted because ECS could not assume a role, for the engine's next create. */
-  readonly servicesToCreateAgain = new Set<string>();
+  /**
+   * Services deleted because ECS could not assume these roles, for the engine's next create. Keyed
+   * by cluster and name: that create can fail without an ARN.
+   */
+  readonly servicesToCreateAgain = new Map<string, readonly UnassumedRole[]>();
   /** Physical ids of services whose update failed for that reason, for the engine's next update. */
   readonly servicesToRollOutAgain = new Set<string>();
   logger: ConsoleLogger = getLogger().child('ECSProvider');
@@ -536,8 +539,12 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     return createService.call(this, logicalId, resourceType, properties, log, replayingState);
   }
 
-  serviceNameHeld(cluster: string | undefined, serviceName: string): Promise<boolean> {
-    return serviceNameHeld.call(this, cluster, serviceName);
+  serviceNameHeld(
+    cluster: string | undefined,
+    serviceName: string,
+    ownDraining?: boolean
+  ): Promise<boolean> {
+    return serviceNameHeld.call(this, cluster, serviceName, ownDraining);
   }
 
   wrapWaiterResultError(error: unknown, logicalId: string, log: MaskedLogSinks): unknown {

@@ -42,6 +42,7 @@ import {
   type NameHeldBefore,
 } from '../create-ownership.js';
 import { settleAmbiguousCreateService } from './service-create-ambiguous.js';
+import { injectiveKey } from '../../../state/record-keys.js';
 import { readsStatusAgain } from '../../status-read-again.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { emptyServiceStructRefusal } from './empty-structs.js';
@@ -134,6 +135,8 @@ export async function createService(
     (properties['ServiceName'] as string | undefined) ||
     generatedNameFor('AWS::ECS::Service', logicalId);
   let survivorArn: string | undefined;
+  const nameKey = injectiveKey(String(properties['Cluster'] ?? ''), serviceName);
+  const refusedBefore = this.servicesToCreateAgain.get(nameKey);
 
   try {
     // CreateService with identical parameters returns an existing ACTIVE service, which cleanup
@@ -143,10 +146,17 @@ export async function createService(
       process.env['CDKD_NO_WAIT'] !== 'true' && skipReason === undefined && !replayingState;
     let heldBefore: NameHeldBefore = heldBeforeMeasured
       ? await nameHeldBefore(
-          () => this.serviceNameHeld(properties['Cluster'] as string | undefined, serviceName),
+          () =>
+            this.serviceNameHeld(
+              properties['Cluster'] as string | undefined,
+              serviceName,
+              refusedBefore !== undefined
+            ),
           (error) => hasErrorName(error, ['ClusterNotFoundException'])
         )
       : 'free';
+    // This deploy freed the name itself, so a failed read is no reason to leave the next service.
+    if (refusedBefore !== undefined && heldBefore === 'unknown') heldBefore = 'free';
 
     const sendCreateOnce = async (command: CreateServiceCommand) => {
       const attemptStartMs = Date.now();
@@ -163,6 +173,7 @@ export async function createService(
             attemptStartMs,
             heldBefore,
             heldBeforeMeasured,
+            ownDraining: refusedBefore !== undefined,
           },
           log
         );
@@ -267,8 +278,7 @@ export async function createService(
     }
 
     log.debug(`Successfully created ECS service ${logicalId}: ${service.serviceArn}`);
-    // An earlier attempt deleted the holder, and ECS never hands back a service being deleted.
-    if (this.servicesToCreateAgain.delete(service.serviceArn)) heldBefore = 'free';
+    this.servicesToCreateAgain.delete(nameKey);
     if (heldBefore === 'free') {
       reportCreatedResource(logicalId, resourceType, service.serviceArn);
     }
@@ -350,7 +360,7 @@ export async function createService(
       }
       if (unassumed.length > 0 && waitError instanceof Error) {
         markLateRoleRefusal(waitError, { roles: unassumed, acceptedAtMs, resendable: deleted });
-        if (deleted) this.servicesToCreateAgain.add(service.serviceArn);
+        if (deleted) this.servicesToCreateAgain.set(nameKey, unassumed);
       }
       throw this.wrapSteadyStateError(
         logicalId,
@@ -373,7 +383,7 @@ export async function createService(
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(log.mask, error, (text) => {
       const wrapped = new ProvisioningError(
-        `Failed to create ECS service ${logicalIdShown(logicalId)}: ${text}`,
+        `Failed to create ECS service ${logicalIdShown(logicalId)}: ${text}${isDrainingRefusal(error) ? unassumedRolesText(refusedBefore ?? []) : ''}`,
         resourceType,
         logicalId,
         serviceName,
@@ -430,7 +440,8 @@ function drainingNameWait(
 export async function serviceNameHeld(
   this: ECSProvider,
   cluster: string | undefined,
-  serviceName: string
+  serviceName: string,
+  ownDraining = false
 ): Promise<boolean> {
   const response = await this.getClient().send(
     new DescribeServicesCommand({ cluster, services: [serviceName] })
@@ -443,7 +454,8 @@ export async function serviceNameHeld(
   if (failures.length > 0 || services.length !== 1) {
     throw new Error('DescribeServices gave no readable answer for the service name');
   }
-  return services[0]!.status !== 'INACTIVE';
+  const status = services[0]!.status;
+  return status !== 'INACTIVE' && !(ownDraining && status === 'DRAINING');
 }
 
 /**

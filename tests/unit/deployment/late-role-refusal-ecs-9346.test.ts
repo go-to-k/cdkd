@@ -17,6 +17,8 @@ import {
 const hoisted = vi.hoisted(() => ({
   send: undefined as unknown as (command: unknown) => Promise<unknown>,
   log: vi.fn(),
+  /** Runs in each back-off of the engine's retry loop. */
+  onBackOff: async (): Promise<void> => {},
 }));
 
 vi.mock('@aws-sdk/client-ecs', async (importOriginal) => {
@@ -81,7 +83,10 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
     ) =>
       actual.withRetry(operation, logicalId, {
         ...opts,
-        sleep: async (ms: number) => passTime(ms),
+        sleep: async (ms: number) => {
+          passTime(ms);
+          await hoisted.onBackOff();
+        },
       }),
   };
 });
@@ -101,6 +106,7 @@ import {
   mayTrust,
 } from '../../../src/deployment/retryable-errors/late-role-refusal.js';
 import { FRESH_PRINCIPAL_OPAQUE_WINDOW_MS } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
+import { resetInterruptWatchLatch } from '../../../src/provisioning/interrupt-watch.js';
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
 import {
   serviceInactiveWait,
@@ -243,7 +249,10 @@ class FakeEcs {
 
 let ecs: FakeEcs;
 
-/** Every role ECS assumes for a service once the request was accepted. */
+/**
+ * Every role ECS assumes for a service once the request was accepted. Only the lifecycle hook text
+ * was measured; the volume and task texts are from the AWS docs, and the others are assumed.
+ */
 const ROLE_KINDS = {
   'lifecycle hook': {
     principal: 'ecs.amazonaws.com',
@@ -284,6 +293,21 @@ const ROLE_KINDS = {
       },
     }),
   },
+  'VPC Lattice': {
+    principal: 'ecs.amazonaws.com',
+    refusal: (arn: string) => `(service s) could not register targets: ECS was unable to assume role ${arn}.`,
+    service: (role: unknown) => ({
+      VpcLatticeConfigurations: [{ PortName: 'p', RoleArn: role, TargetGroupArn: 'tg' }],
+    }),
+  },
+  'classic service': {
+    principal: 'ecs.amazonaws.com',
+    refusal: (arn: string) => `(service s) failed to register targets: ECS was unable to assume role ${arn}.`,
+    service: (role: unknown) => ({
+      Role: role,
+      LoadBalancers: [{ ContainerName: 'c', ContainerPort: 80, TargetGroupArn: 'tg' }],
+    }),
+  },
   'task execution': {
     principal: 'ecs-tasks.amazonaws.com',
     refusal: (arn: string) =>
@@ -307,7 +331,7 @@ type RoleOrigin = keyof typeof ROLE_ORIGINS;
 
 const DONE = { physicalId: 'x', attributes: {} };
 
-function engineFor(resources: StackState['resources']): DeployEngine {
+function engineFor(resources: StackState['resources'], options: object = {}): DeployEngine {
   const ecsProvider = new ECSProvider();
   const fake = {
     create: vi.fn(async (id: string, type: string) =>
@@ -350,7 +374,7 @@ function engineFor(resources: StackState['resources']): DeployEngine {
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
     } as never,
-    { dryRun: false, noRollback: true },
+    { dryRun: false, noRollback: true, ...options },
     REGION,
     {
       updateForStack: vi.fn().mockResolvedValue(undefined),
@@ -392,7 +416,8 @@ function scenario(kind: RoleKind, origin: RoleOrigin, op: 'create' | 'update') {
     resources['Service'] = recordOf(
       'AWS::ECS::Service',
       'arn:aws:ecs:us-east-1:123456789012:service/c/s',
-      { ...base, TaskDefinition: 'td:1' }
+      // A changed `Role` replaces the service.
+      { ...base, TaskDefinition: 'td:1', ...(kind === 'classic service' && { Role: roleArn('Role') }) }
     );
     ecs.service = {
       serviceArn: 'arn:aws:ecs:us-east-1:123456789012:service/c/s',
@@ -427,7 +452,7 @@ function scenario(kind: RoleKind, origin: RoleOrigin, op: 'create' | 'update') {
     },
   };
   ecs.refusal = refusal(roleArn('Role'));
-  return { run: () => engineFor(resources).deploy(STACK, template) };
+  return { run: (options = {}) => engineFor(resources, options).deploy(STACK, template) };
 }
 
 const messageOf = async (run: Promise<unknown>): Promise<string> => {
@@ -448,6 +473,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(T0);
   hoisted.log.mockClear();
+  hoisted.onBackOff = async () => {};
   ecs = new FakeEcs();
   hoisted.send = (command) => ecs.send(command);
   settleRolloutDelays.sleep = async (ms) => passTime(ms);
@@ -462,12 +488,15 @@ afterEach(() => {
 
 const rows = (Object.keys(ROLE_KINDS) as RoleKind[]).flatMap((kind) =>
   (Object.keys(ROLE_ORIGINS) as RoleOrigin[]).flatMap((origin) =>
-    (['create', 'update'] as const).map((op) => [op, kind, origin] as const)
+    (['create', 'update'] as const)
+      // A service whose `Role` is new is replaced, so its row is the create.
+      .filter((op) => !(op === 'update' && kind === 'classic service' && origin.startsWith('created')))
+      .map((op) => [op, kind, origin] as const)
   )
 );
 
 describe('a service deployment ECS fails because it could not assume a role (#9346)', () => {
-  it('covers the whole table', () => expect(rows).toHaveLength(60));
+  it('covers the whole table', () => expect(rows).toHaveLength(82));
 
   it.each(rows)('%s, %s role, %s', async (op, kind, origin) => {
     const { run } = scenario(kind, origin, op);
@@ -550,6 +579,121 @@ describe('a service deployment ECS fails because it could not assume a role (#93
     expect(ecs.count('create')).toBe(1);
     expect(ecs.count('delete')).toBe(0);
   });
+
+  const warned = (): string => hoisted.log.mock.calls.map((call) => String(call[0])).join('\n');
+  /** The create after the first one creates or not, then its answer is lost. */
+  const loseSecondAnswer = (status: number, reaches: boolean) => {
+    const send = hoisted.send;
+    let creates = 0;
+    hoisted.send = async (command) => {
+      if (!(command instanceof CreateServiceCommand) || ++creates !== 2) return send(command);
+      if (reaches) await send(command);
+      throw Object.assign(new Error('lost'), { $metadata: { httpStatusCode: status } });
+    };
+  };
+
+  it('records a second service whose answer was lost, though the name was draining at the probe', async () => {
+    const { run } = scenario('lifecycle hook', 'created', 'create');
+    ecs.drainMs = 1e9;
+    ecs.releasesAfterRead = true;
+    loseSecondAnswer(200, true);
+    await messageOf(run());
+    expect(warned()).toContain('It is recorded on the failed create');
+  });
+
+  it('does not take its own draining service for the one a lost answer made', async () => {
+    const { run } = scenario('lifecycle hook', 'created', 'create');
+    ecs.drainMs = 40_000;
+    loseSecondAnswer(500, false);
+    await run().catch(() => undefined);
+    expect(warned()).not.toContain('It is recorded on the failed create');
+  });
+
+  it('still deletes its next service when the name could not be read before it', async () => {
+    const { run } = scenario('lifecycle hook', 'created', 'create');
+    const send = hoisted.send;
+    let previous: unknown;
+    hoisted.send = async (command) => {
+      const afterDelete = previous instanceof DeleteServiceCommand;
+      previous = command;
+      if (afterDelete && command instanceof DescribeServicesCommand) {
+        ecs.service!.status = 'INACTIVE';
+        throw new Error('unreadable');
+      }
+      return send(command);
+    };
+    await messageOf(run());
+    expect(ecs.count('create')).toBeGreaterThan(1);
+    expect(ecs.count('delete')).toBe(ecs.count('create'));
+  });
+
+  it('leaves a service someone else made under the name it had just freed', async () => {
+    const { run } = scenario('lifecycle hook', 'created', 'create');
+    const send = hoisted.send;
+    hoisted.send = async (command) => {
+      const answer = await send(command);
+      if (command instanceof DeleteServiceCommand) {
+        ecs.service!.status = 'INACTIVE';
+        await ecs.send(new CreateServiceCommand({ cluster: 'c', serviceName: 's', taskDefinition: 'x' }));
+      }
+      return answer;
+    };
+    await messageOf(run());
+    expect(ecs.count('delete')).toBe(1);
+    expect(ecs.service!.status).toBe('ACTIVE');
+  });
+
+  it('names the role in each announced retry and when the name never becomes free', async () => {
+    const { run } = scenario('lifecycle hook', 'created', 'create');
+    ecs.drainMs = 1e9;
+    const message = await messageOf(run());
+    expect(message).toContain('still draining');
+    expect(message).toContain('The IAM role that ECS did not assume: Role.');
+    expect(warned()).toContain('an IAM role this deploy had just written (Role); trying again in 10s');
+    expect(ecs.count('create')).toBe(1);
+  });
+
+  it('Ctrl-C in the back-off ends the deploy with no second create', async () => {
+    const { run } = scenario('lifecycle hook', 'created', 'create');
+    hoisted.onBackOff = async () => {
+      process.emit('SIGINT');
+    };
+    try {
+      await messageOf(run());
+    } finally {
+      resetInterruptWatchLatch();
+    }
+    expect(ecs.count('create')).toBe(1);
+    expect(ecs.count('delete')).toBe(1);
+  });
+
+  it('--resource-timeout in the back-off ends the resource with no second create', async () => {
+    const { run } = scenario('lifecycle hook', 'created', 'create');
+    hoisted.onBackOff = () => new Promise((resolve) => setTimeout(resolve, 1_500));
+    const message = await messageOf(run({ resourceWarnAfterMs: 500, resourceTimeoutMs: 1_000 }));
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(message).toMatch(/timeout|timed out/i);
+    expect(ecs.count('create')).toBe(1);
+  });
+
+  it.each(['rollback replay', 'drift revert'])(
+    'a %s after a failed update forces nothing and reads nothing first',
+    async (route) => {
+      scenario('lifecycle hook', 'created', 'update');
+      ecs.rollsBack = false;
+      const provider = new ECSProvider();
+      const before = { Cluster: 'c', ServiceName: 's', DesiredCount: 0, TaskDefinition: 'td:1' };
+      const after = { ...before, TaskDefinition: 'td:2' };
+      const arn = ecs.service!.serviceArn!;
+      await expect(provider.update('Service', arn, 'AWS::ECS::Service', after, before)).rejects.toThrow('did not assume');
+      ecs.calls = [];
+      await provider.update('Service', arn, 'AWS::ECS::Service', after, before, {
+        ...(route === 'rollback replay' ? { replayingState: true } : { desiredFromAwsReadback: true }),
+      } as never);
+      expect(ecs.calls[0]).toBe('update');
+      expect(ecs.calls).not.toContain('update forced');
+    }
+  );
 
   it('an event older than the deployment does not explain its failure', async () => {
     const { run } = scenario('lifecycle hook', 'trust policy updated', 'update');
@@ -659,6 +803,12 @@ describe('what an ECS text says', () => {
     expect(unassumedRolesIn([task])).toHaveLength(1);
     expect(unassumedRolesIn(['(service s) has started 1 tasks: (task a).', task])).toEqual([]);
     expect(unassumedRolesIn([task, '(service s) has started 1 tasks: (task a).'])).toHaveLength(1);
+  });
+
+  it('a task that started later clears a refused volume role too', () => {
+    const volume = ROLE_KINDS['volume infrastructure'].refusal(roleArn('Role'));
+    expect(unassumedRolesIn([volume])).toEqual([{ roleArn: roleArn('Role'), principal: 'ecs' }]);
+    expect(unassumedRolesIn(['(service s) has started 1 tasks: (task a).', volume])).toEqual([]);
   });
 
   it('reads the ARN with its path and without the full stop', () => {

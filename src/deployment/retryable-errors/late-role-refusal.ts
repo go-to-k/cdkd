@@ -13,6 +13,11 @@ export interface UnassumedRole {
   readonly principal: string;
 }
 
+/** Without the ARN, which carries the account id: the text can reach a CI log. */
+export function roleNamesOf(roles: readonly UnassumedRole[]): string {
+  return [...new Set(roles.map((role) => role.roleArn.split('/').pop()!))].join(', ');
+}
+
 export interface LateRoleRefusal {
   readonly roles: readonly UnassumedRole[];
   /** When AWS accepted the request: the verdict can come minutes later. */
