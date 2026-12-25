@@ -54,7 +54,9 @@ the API, and `local` otherwise; without it, a `Deny` applies whatever API id
 it names. `--from-state` uses the id cdkd recorded, so after the API is
 replaced outside cdkd, a `Deny` that names the new id does not apply locally.
 Redeploy with cdkd, or use `--from-cfn-stack` for a stack CloudFormation
-manages.
+manages. With `--from-cfn-stack <name>`, an API in a stack other than the
+named one keeps the `local` id, so a `Deny` that names its deployed id still
+applies (over-deny).
 
 - **Allowed:** the authorizer's context is passed to the handler under
   `event.requestContext.authorizer`.

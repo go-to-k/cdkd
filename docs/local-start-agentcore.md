@@ -246,9 +246,9 @@ IAM policies are not evaluated, and a presigned (query-string) URL is not
 accepted. A browser's `WebSocket` cannot sign, so pass `--no-verify-auth` to
 serve the runtime to unsigned clients.
 
-`--sigv4` is separate: it makes the server sign each forwarded request with SigV4 for the `bedrock-agentcore` service, so
-the container sees the `Authorization` and `X-Amz-*` headers it would receive
-when deployed.
+`--sigv4` is separate: it makes the server sign each forwarded request with
+SigV4 for the `bedrock-agentcore` service, so the container sees the
+`Authorization` and `X-Amz-*` headers it would receive when deployed.
 
 On a runtime that declares a `customJwtAuthorizer`, `--sigv4` is ignored with
 a warning.
