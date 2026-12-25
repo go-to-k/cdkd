@@ -349,41 +349,49 @@ describe('DiffCalculator canonicalizeDesired (#1591)', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('leaves a cc-api-routed record un-narrowed on the CURRENT side', async () => {
-    // CloudControlProvider sends AND records the full bag and reports no
-    // effectiveProperties, so its record is not a narrowing artifact —
-    // narrowing it here would hide a real difference rather than reveal one.
-    const ccState = {
-      version: 3,
-      region: 'us-east-1',
-      stackName: 'route-stack',
-      resources: {
-        MyRoute: {
-          physicalId: 'rtb-1|10.0.0.0/16',
-          resourceType: RESOURCE_TYPE,
-          provisionedBy: 'cc-api',
-          properties: {
-            RouteTableId: 'rtb-1',
-            DestinationCidrBlock: '10.0.0.0/16',
-            DestinationIpv6CidrBlock: '::/0',
-            GatewayId: 'igw-1',
+  it('compares a cc-api record staying on Cloud Control un-narrowed on BOTH sides (#9300)', async () => {
+    // CloudControlProvider sends AND records the full bag, so narrowing only the
+    // desired side reports a change the deploy never makes.
+    const ccState = (gatewayId: string) =>
+      ({
+        version: 3,
+        region: 'us-east-1',
+        stackName: 'route-stack',
+        resources: {
+          MyRoute: {
+            physicalId: 'rtb-1|10.0.0.0/16',
+            resourceType: RESOURCE_TYPE,
+            provisionedBy: 'cc-api',
+            properties: {
+              RouteTableId: 'rtb-1',
+              DestinationCidrBlock: '10.0.0.0/16',
+              DestinationIpv6CidrBlock: '::/0',
+              GatewayId: gatewayId,
+            },
+            attributes: {},
           },
-          attributes: {},
         },
-      },
-      outputs: {},
-      lastModified: 0,
-    } as unknown as StackState;
+        outputs: {},
+        lastModified: 0,
+      }) as unknown as StackState;
 
-    const changes = await new DiffCalculator().calculateDiff(
-      ccState,
+    const same = await new DiffCalculator().calculateDiff(
+      ccState('igw-1'),
       invalidTemplate,
       undefined,
       canonicalize
     );
+    expect(same.get('MyRoute')?.changeType).toBe('NO_CHANGE');
 
-    // Desired narrows, current does not -> the difference is REPORTED.
-    expect(changes.get('MyRoute')?.changeType).toBe('UPDATE');
+    const moved = await new DiffCalculator().calculateDiff(
+      ccState('igw-old'),
+      invalidTemplate,
+      undefined,
+      canonicalize
+    );
+    const update = moved.get('MyRoute');
+    expect(update?.changeType).toBe('UPDATE');
+    expect(update?.propertyChanges?.map((c) => c.path)).toEqual(['GatewayId']);
   });
 
   it('works through the REAL ProviderRegistry, not just a stub', async () => {

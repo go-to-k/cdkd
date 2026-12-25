@@ -44,6 +44,7 @@ import type { LockRecoveryContext } from '../../state/lock-contention-message.js
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import type { ReadProvenanceSources } from '../read-provenance-promotion.js';
 import { DiffCalculator } from '../diff-calculator.js';
+import { wouldReturnToSdkProvider } from '../../provisioning/provider-registry.js';
 import {
   generatedNameInScope,
   withoutEmptyNestedName,
@@ -246,9 +247,19 @@ export async function calculateDiff(
               )
             : recordedForCompare
         );
-        const desiredPropsForCompare = canonicalizeProperties
-          ? canonicalizeProperties(desiredResource.Type, desiredAfterDrops)
-          : desiredAfterDrops;
+        // Cloud Control sends and records the bag unfolded, so a record staying there compares unfolded.
+        const staysOnCloudControl =
+          !sdkRouted &&
+          !wouldReturnToSdkProvider({
+            resourceType: desiredResource.Type,
+            desiredProperties: resolvedDesiredProps,
+            previousProperties: currentResource.properties,
+            allowedUnsupportedProperties,
+          });
+        const desiredPropsForCompare =
+          canonicalizeProperties && !staysOnCloudControl
+            ? canonicalizeProperties(desiredResource.Type, desiredAfterDrops)
+            : desiredAfterDrops;
         const currentPropsForCompare =
           canonicalizeProperties && sdkRouted
             ? canonicalizeProperties(desiredResource.Type, currentAfterDrops)
