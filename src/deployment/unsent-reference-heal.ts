@@ -25,7 +25,12 @@ import {
   maskedPropertyFingerprint,
   publicReferenceFingerprint,
 } from './masked-property-fingerprints.js';
-import { encodedReferenceLeaves, holdsEncodedReference } from './encoded-reference-text.js';
+import {
+  droppedReferenceLeaves,
+  encodedReferenceLeaves,
+  holdsEncodedReference,
+  type ReferenceTextSources,
+} from './encoded-reference-text.js';
 import { SECRET_MASK, valueAtCoordinate } from './secret-redaction.js';
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import { markNonRetryable } from './retryable-errors.js';
@@ -394,9 +399,18 @@ async function healProperty(
     (
       await input.compareProperties(record.resourceType, properties, { ...properties, [key]: to })
     ).some((change) => change.requiresReplacement);
+  // Another leaf that changed replaces the resource, which sends every value.
+  const replacedAnyway = async (from: unknown): Promise<boolean> =>
+    (
+      await input.compareProperties(
+        record.resourceType,
+        { ...properties, [key]: from },
+        { ...properties, [key]: withMasksOf(from, await input.resolve(structuredClone(node))) }
+      )
+    ).some((change) => change.requiresReplacement);
   const report = (): void =>
     input.warn(
-      safeMsg`${logicalId}.${key}: AWS holds the text of a {{resolve:...}} reference instead of its value, because an earlier cdkd sent the text, and this property cannot be changed in place. cdkd leaves the resource as it is. To give it the value, replace the resource, which deletes this one with its data: ${replaceAdvice(logicalId, record)}.`
+      safeMsg`${logicalId}.${key}: AWS holds the text of a {{resolve:...}} reference instead of its value, because an earlier cdkd sent the text, and this property cannot be changed in place. cdkd leaves the resource as it is. To give it the value, replace the resource, which deletes this one with its data: ${replaceAdvice(logicalId, record)}. A later deploy does not replace it for a parameter changed to the value itself, or to another reference with the same value.`
     );
 
   const texts: unknown[] = [];
@@ -449,7 +463,7 @@ async function healProperty(
     return { ...unchanged, reported: given };
   }
 
-  const encodedAt = await encodedReferenceLeaves(node, stored, {
+  const sources: ReferenceTextSources = {
     template: input.template,
     conditions: input.conditions,
     parameter: (name) =>
@@ -457,27 +471,25 @@ async function healProperty(
         ? input.passedTexts.get(name)
         : input.parameters?.[name],
     resolve: input.resolve,
-  });
+  };
+  // The ordinary comparison decides those: what AWS holds is no longer what the template asks for.
+  const dropped = await droppedReferenceLeaves(node, stored, sources);
+  const encodedAt = (await encodedReferenceLeaves(node, stored, sources)).filter(
+    (path) => !dropped.some((other) => isDeepStrictEqual(other, path))
+  );
   const unsent = [...certain, ...doubted];
   const { value: shown, values } = await withPublicValues(input, stored, secret);
   if (encodedAt.length > 0 || values.size > 0) {
     const desired = await input.resolve(structuredClone(node));
     let whole = shown;
     for (const path of encodedAt) whole = withLeaf(whole, path, valueAtCoordinate(desired, path));
+    for (const path of dropped) whole = withLeaf(whole, path, valueAtCoordinate(stored, path));
     const moved = settledLeaves(stored, whole, desired);
     if (!isDeepStrictEqual(moved, stored) && (await replacing(moved))) {
       const settled = { ...unchanged, record: { ...record } };
       const awsHolds = encodedAt.length > 0 || awsHoldsText(values.keys());
       const holdsText = awsHolds || (certain.size > 0 && awsHoldsText(unsent));
-      // Another leaf that changed replaces the resource, which sends every value.
-      const replaced = (
-        await input.compareProperties(
-          record.resourceType,
-          { ...properties, [key]: moved },
-          { ...properties, [key]: withMasksOf(moved, desired) }
-        )
-      ).some((change) => change.requiresReplacement);
-      if (holdsText && !replaced) {
+      if (holdsText && !(await replacedAnyway(moved))) {
         report();
         settled.warned = true;
       }
@@ -509,6 +521,7 @@ async function healProperty(
     const tokens = new Set(unsent);
     const other = withTokensReplaced(stored, new Map(unsent.map((token) => [token, 'changed'])));
     const fixed = await replacing(other);
+    if (fixed && (await replacedAnyway(stored))) return unchanged;
     if (certain.size > 0) {
       if (!fixed) return resent(record, key);
       report();
@@ -523,7 +536,7 @@ async function healProperty(
     return { ...unchanged, reported: tokens };
   }
 
-  if (values.size === 0) return unchanged;
+  if (values.size === 0 || dropped.length > 0) return unchanged;
   const desired = await input.resolve(structuredClone(node));
   if (!isDeepStrictEqual(shown, desired)) return unchanged;
   if (awsHoldsText(values.keys())) return resent(record, key);

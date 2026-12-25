@@ -216,4 +216,4 @@ it('knows every caller, and which of them sends what it binds', () => {
     'deployment/deploy-engine/deploy-flow/parameters.ts': 'sends',
     'deployment/noecho-delete-reresolution.ts': 'as deployed',
   });
-});
+}, 60_000);

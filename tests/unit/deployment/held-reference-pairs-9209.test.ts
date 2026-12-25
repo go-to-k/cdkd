@@ -1,7 +1,8 @@
 /**
  * Two values of any kind in one create-only property, over records the last cdkd before held
  * references were resolved wrote (`_held-reference-pairs.jsonl`, with what that cdkd then does).
- * An unchanged template replaces nothing, whatever text AWS holds; a real move later is sent.
+ * An unchanged template replaces nothing, whatever text AWS holds; a real move later is sent. A
+ * parameter that no longer spells the reference AWS holds is a change, even one with its value.
  */
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -36,8 +37,8 @@ interface MainRow {
   live: Record<string, Bag>;
   /** Whether the older `cdkd diff` shows a change of the unchanged template. */
   shown: boolean;
-  /** Whether the older cdkd replaces the resource when the first or the second value moves. */
-  replaces: Record<'a' | 'b', boolean>;
+  /** Whether the older cdkd replaces the resource on each move that the row can make. */
+  replaces: Record<'a' | 'b', boolean> & Partial<Record<Moved, boolean>>;
 }
 const [common, ...rows] = readFileSync(
   new URL('./_held-reference-pairs.jsonl', import.meta.url),
@@ -49,6 +50,7 @@ const [common, ...rows] = readFileSync(
 
 /** What only the first deploy says. */
 const UPGRADE = /did not record which|AWS (?:may hold|holds) the text/;
+const LEFT = /cdkd leaves the resource as it is/;
 const unreported = (p: Pair): string[] => (p.reported ? [] : [keyOf(p)]);
 /** Secret text built with a custom resource's answer is recorded masked, and never compared. */
 const unprovable = (p: Pair, moved: 'a' | 'b'): boolean =>
@@ -58,6 +60,16 @@ async function fresh(p: Pair, moved: Moved): Promise<Bag | undefined> {
   const w = new World(unreported(p));
   expect(await w.deploy(pairTemplate(w.nested.bind(w), p, moved))).toBeUndefined();
   return w.live.get('F');
+}
+
+/** The stack as the older cdkd left it. */
+function worldOf(p: Pair, main: MainRow): World {
+  const w = new World(unreported(p));
+  for (const [stackName, state] of Object.entries(structuredClone(main.states))) {
+    w.states.set(stackName, { ...structuredClone(common), stackName, ...state } as never);
+  }
+  for (const [id, props] of Object.entries(structuredClone(main.live))) w.live.set(id, props);
+  return w;
 }
 
 beforeEach(resetDoubles);
@@ -76,11 +88,7 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
     kms.usable = p.usable;
     const right = await fresh(p, '');
     for (const moved of ['a', 'b'] as const) {
-      const w = new World(unreported(p));
-      for (const [stackName, state] of Object.entries(structuredClone(main.states))) {
-        w.states.set(stackName, { ...structuredClone(common), stackName, ...state } as never);
-      }
-      for (const [id, props] of Object.entries(structuredClone(main.live))) w.live.set(id, props);
+      const w = worldOf(p, main);
       const said: string[] = [];
       const run = async (to: Moved): Promise<{ shown: boolean; ops: string[] }> => {
         const template = pairTemplate(w.nested.bind(w), p, to);
@@ -93,6 +101,9 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
         const { shown, ops } = await run('');
         expect(ops).toEqual([]);
         if (!main.shown) expect(shown).toBe(false);
+        if (again === 0 && JSON.stringify(main.live['F']).includes('{{resolve:')) {
+          expect(said.join('\n')).toMatch(/AWS (?:may hold|holds) the text/);
+        }
         if (again > 0) expect(logged.warn.join('\n')).not.toMatch(UPGRADE);
       }
       const isRight = JSON.stringify(w.live.get('F')) === JSON.stringify(right);
@@ -103,6 +114,42 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
       if (main.replaces[moved] && !unprovable(p, moved)) expect(ops).toContain('create');
       if (main.replaces[moved] && ops.length === 0) expect(said).not.toEqual([]);
       if (ops.length > 0) expect(w.live.get('F')).toEqual(await fresh(p, moved));
+    }
+  });
+
+  const edits = own.flatMap(([p, main]) =>
+    (['a literal', 'a twin', 'b literal', 'b twin'] as const).flatMap((moved) =>
+      main.replaces[moved] === undefined ? [] : [[`${label(p)}: ${moved}`, p, main, moved] as const]
+    )
+  );
+  it.each(edits)('%s with the same value', async (_label, p, main, moved) => {
+    kms.usable = p.usable;
+    const right = await fresh(p, moved);
+    const w = worldOf(p, main);
+    const template = pairTemplate(w.nested.bind(w), p, moved);
+    const sent = (): string[] => w.sent.filter((s) => s.id === 'F').map((s) => s.op);
+    const { changed } = await w.diff(template);
+    expect(await w.deploy(template)).toBeUndefined();
+    if (main.replaces[moved]) {
+      // Only the readback tells a changed text that holds a NoEcho value.
+      if (p.level === 'the stack' && ![p.a, p.b].includes('noEcho')) expect(changed).toEqual(['R/F']);
+      expect(sent()).toContain('create');
+      expect(w.live.get('F')).toEqual(right);
+      expect(logged.warn.join('\n')).not.toMatch(LEFT);
+    }
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(sent()).toEqual([]);
+
+    const later = worldOf(p, main);
+    expect(await later.deploy(pairTemplate(later.nested.bind(later), p, ''))).toBeUndefined();
+    const warned = logged.warn.join('\n');
+    expect(await later.deploy(pairTemplate(later.nested.bind(later), p, moved))).toBeUndefined();
+    const left = JSON.stringify(later.live.get('F')) !== JSON.stringify(right);
+    // The record already holds the value, so the first deploy says that such an edit sends nothing.
+    if (left && LEFT.test(warned)) {
+      expect(warned).toContain(
+        moved.endsWith('literal') ? 'the value itself' : 'another reference with the same value'
+      );
     }
   });
 });

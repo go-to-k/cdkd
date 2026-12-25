@@ -452,6 +452,7 @@ export async function computeStackDiff(
         secretStandInTokens?.has(token) === true ||
         standsForInheritedSecret(inheritedForResolver, token),
       inheritedProvenance: options.inheritedReferenceProvenance,
+      passedTexts: options.inheritedReferenceTexts,
       region,
     }
   );

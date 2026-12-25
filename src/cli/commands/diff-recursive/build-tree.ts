@@ -58,6 +58,7 @@ import {
   nestedRowsHoldingSentText,
   nestedSentTextNote,
 } from '../../../deployment/nested-unsent-references.js';
+import { referenceTextsPassed } from '../../../deployment/encoded-reference-text.js';
 import { withTokensThroughParameter } from '../../../deployment/unsent-reference-heal.js';
 import type {
   DiffTreeNode,
@@ -167,6 +168,7 @@ export async function buildDiffTree(args: {
   inheritedNoEchoParametersAnyVerdict?: ReadonlySet<string>;
   refusalRecovery?: LockRecoveryContext;
   inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
+  inheritedReferenceTexts?: ReadonlyMap<string, unknown>;
   inheritedSecretTokens?: SecretTokensByParameter;
   stackTags?: Readonly<Record<string, string>>;
   inheritedMixedSecretParameters?: ReadonlySet<string>;
@@ -213,6 +215,7 @@ export async function buildDiffTree(args: {
     inheritedNoEchoParametersAnyVerdict,
     refusalRecovery,
     inheritedReferenceProvenance,
+    inheritedReferenceTexts,
     inheritedSecretTokens,
     stackTags,
     inheritedMixedSecretParameters,
@@ -320,6 +323,7 @@ export async function buildDiffTree(args: {
           ...(inheritedNoEchoParameters && { inheritedNoEchoParameters }),
           ...(inheritedNoEchoParametersAnyVerdict && { inheritedNoEchoParametersAnyVerdict }),
           ...(inheritedReferenceProvenance && { inheritedReferenceProvenance }),
+          ...(inheritedReferenceTexts && { inheritedReferenceTexts }),
           ...(inheritedSecretTokens && { inheritedSecretTokens }),
           ...(attributeHealer && { attributeHealer }),
           ...(liveDbInstanceZoneReaderFor && {
@@ -571,6 +575,14 @@ export async function buildDiffTree(args: {
         inheritedProvenance: inheritedReferenceProvenance,
       }
     );
+    const childReferenceTexts = await referenceTextsPassed(resource.Properties?.['Parameters'], {
+      template: effectiveTemplate,
+      conditions,
+      parameter: (name) =>
+        inheritedReferenceTexts?.has(name) === true
+          ? inheritedReferenceTexts.get(name)
+          : resolvedParameters?.[name],
+    });
     // Unpruned: a condition this diff settles as false may hold on deploy.
     const rowsBesideMayWriteSsm = templatesMayWriteSsm(() => [
       template,
@@ -630,6 +642,7 @@ export async function buildDiffTree(args: {
         }),
         ...(refusalRecovery && { refusalRecovery }),
         ...(childReferenceProvenance && { inheritedReferenceProvenance: childReferenceProvenance }),
+        inheritedReferenceTexts: childReferenceTexts,
         ...(childSecretTokens.size > 0 && { inheritedSecretTokens: childSecretTokens }),
         stackTags: stackDiff.childStackTags?.get(logicalId) ?? childStackTags(stackTags, {}),
         ...(childMixedSecretParameters.size > 0 && {

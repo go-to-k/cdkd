@@ -177,8 +177,43 @@ export function readsReference(node: unknown, from: ReferenceTextSources): boole
   );
 }
 
+/** The parameters of a nested stack whose expression gives the text of a reference, with it. */
+export async function referenceTextsPassed(
+  parameters: unknown,
+  from: Omit<ReferenceTextSources, 'resolve' | 'asSent'>
+): Promise<Map<string, unknown>> {
+  const texts = new Map<string, unknown>();
+  if (!isPlain(parameters)) return texts;
+  const known = { ...from, asSent: true as const, resolve: async () => fail() };
+  for (const [name, expression] of Object.entries(parameters)) {
+    if (!readsReference(expression, known)) continue;
+    const value = await textForm(expression, known).then(
+      (form) => form.value,
+      () => undefined
+    );
+    if (value !== undefined) texts.set(name, value);
+  }
+  return texts;
+}
+
 /** The positions of `stored` that hold what `node` gives with its references encoded as text. */
-export async function encodedReferenceLeaves(
+export const encodedReferenceLeaves = (
+  node: unknown,
+  stored: unknown,
+  from: ReferenceTextSources
+): Promise<(string | number)[][]> => leavesWhere(holdsEncodedForm, node, stored, from);
+
+/** The positions of `stored` whose text holds a reference that `node` no longer gives there. */
+export const droppedReferenceLeaves = (
+  node: unknown,
+  stored: unknown,
+  from: ReferenceTextSources
+): Promise<(string | number)[][]> => leavesWhere(dropsReference, node, stored, from);
+
+type LeafTest = (node: unknown, stored: unknown, from: ReferenceTextSources) => Promise<boolean>;
+
+async function leavesWhere(
+  test: LeafTest,
   node: unknown,
   stored: unknown,
   from: ReferenceTextSources,
@@ -187,55 +222,96 @@ export async function encodedReferenceLeaves(
   if (Array.isArray(node)) {
     if (!Array.isArray(stored) || stored.length !== node.length) return [];
     const found = await Promise.all(
-      node.map((item, i) => encodedReferenceLeaves(item, stored[i], from, [...path, i]))
+      node.map((item, i) => leavesWhere(test, item, stored[i], from, [...path, i]))
     );
     return found.flat();
   }
-  if (!isPlain(node)) return [];
-  if (!isIntrinsic(node)) {
+  if (isPlain(node) && !isIntrinsic(node)) {
     if (!isPlain(stored)) return [];
     const found = await Promise.all(
       Object.entries(node).map(([key, child]) =>
         Object.hasOwn(stored, key)
-          ? encodedReferenceLeaves(child, stored[key], from, [...path, key])
+          ? leavesWhere(test, child, stored[key], from, [...path, key])
           : []
       )
     );
     return found.flat();
   }
-  const branch = node['Fn::If'];
+  const branch = isPlain(node) ? node['Fn::If'] : undefined;
   if (Array.isArray(branch)) {
     const verdict = from.conditions?.[String(branch[0])];
     return verdict === undefined
       ? []
-      : encodedReferenceLeaves(verdict ? branch[1] : branch[2], stored, from, path);
+      : leavesWhere(test, verdict ? branch[1] : branch[2], stored, from, path);
   }
-  try {
-    if (readsReference(node, from)) {
-      for (const as of [from, { ...from, asSent: true as const }]) {
-        const form = await textForm(node, as);
-        if (form.encoded && isDeepStrictEqual(form.value, stored)) return [[...path]];
-      }
-    }
-    // A parent hands a public reference down as its value, so only `stored` tells the text.
-    if (typeof stored !== 'string' || !holdsEncodedReference(stored)) return [];
-    const now = await withEncodedValues(stored, from);
-    const same = now !== stored && now === (await from.resolve(structuredClone(node)));
-    return same ? [[...path]] : [];
-  } catch {
-    return [];
-  }
+  return (await test(node, stored, from).catch(() => false)) ? [[...path]] : [];
 }
 
-/** `stored` with the public references in the text it encodes replaced by their values. */
-async function withEncodedValues(stored: string, from: ReferenceTextSources): Promise<string> {
+/** Every reference in the strings of `value`, once for each time it is there. */
+function referencesIn(value: unknown): string[] {
+  if (typeof value === 'string') {
+    const bytes = holdsEncodedReference(value) ? encodedRun(value).bytes : '';
+    return [
+      ...dynamicReferenceTokens(value),
+      ...dynamicReferenceTokens(bytes).map((token) => `encoded ${token}`),
+    ];
+  }
+  return value !== null && typeof value === 'object'
+    ? Object.values(value).flatMap((child) => referencesIn(child))
+    : [];
+}
+
+async function dropsReference(
+  node: unknown,
+  stored: unknown,
+  from: ReferenceTextSources
+): Promise<boolean> {
+  const held = referencesIn(stored);
+  if (held.length === 0) return false;
+  for (const as of [from, { ...from, asSent: true as const }]) {
+    const left = referencesIn((await textForm(node, as)).value);
+    const all = held.every((token) => {
+      const at = left.indexOf(token);
+      if (at >= 0) left.splice(at, 1);
+      return at >= 0;
+    });
+    if (all) return false;
+  }
+  return true;
+}
+
+async function holdsEncodedForm(
+  node: unknown,
+  stored: unknown,
+  from: ReferenceTextSources
+): Promise<boolean> {
+  if (!isPlain(node)) return false;
+  if (readsReference(node, from)) {
+    for (const as of [from, { ...from, asSent: true as const }]) {
+      const form = await textForm(node, as);
+      if (form.encoded && isDeepStrictEqual(form.value, stored)) return true;
+    }
+  }
+  // A parent hands a public reference down as its value, so only `stored` tells the text.
+  if (typeof stored !== 'string' || !holdsEncodedReference(stored)) return false;
+  const now = await withEncodedValues(stored, from);
+  return now !== stored && now === (await from.resolve(structuredClone(node)));
+}
+
+/** The base64 text in `stored` that encodes a reference. */
+function encodedRun(stored: string): { start: number; end: number; bytes: string } {
   const at = ENCODED_OPENERS.map((opener) => stored.indexOf(opener)).filter((i) => i >= 0);
   const first = Math.min(...at);
   // Bytes before the reference come back as they were, wherever the encoded text starts.
   const before = /[A-Za-z0-9+/]*$/.exec(stored.slice(0, first))![0].length;
   const start = first - (before - (before % 4));
   const run = /^[A-Za-z0-9+/]+={0,2}/.exec(stored.slice(start))![0];
-  const bytes = Buffer.from(run, 'base64').toString('latin1');
+  return { start, end: start + run.length, bytes: Buffer.from(run, 'base64').toString('latin1') };
+}
+
+/** `stored` with the public references in the text it encodes replaced by their values. */
+async function withEncodedValues(stored: string, from: ReferenceTextSources): Promise<string> {
+  const { start, end, bytes } = encodedRun(stored);
   let out = bytes;
   for (const token of new Set(dynamicReferenceTokens(bytes))) {
     const value = await from.resolve(Buffer.from(token, 'latin1').toString('utf8'));
@@ -243,5 +319,5 @@ async function withEncodedValues(stored: string, from: ReferenceTextSources): Pr
     out = out.split(token).join(Buffer.from(value).toString('latin1'));
   }
   const encoded = Buffer.from(out, 'latin1').toString('base64');
-  return stored.slice(0, start) + encoded + stored.slice(start + run.length);
+  return stored.slice(0, start) + encoded + stored.slice(end);
 }

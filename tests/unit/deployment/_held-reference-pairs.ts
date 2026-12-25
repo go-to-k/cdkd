@@ -98,15 +98,20 @@ export const keyOf = (p: Pair): string =>
         ? 'FunctionName'
         : 'UserData';
 
-export type Moved = '' | 'a' | 'b';
+/** `literal`: the parameter now holds the value itself; `twin`: another reference with that value. */
+export type Moved = '' | 'a' | 'b' | 'a literal' | 'b literal' | 'a twin' | 'b twin';
+const SAME_VALUE = { literal: 'public-text', twin: '{{resolve:ssm:/app/public-twin:1}}' } as const;
 
 export function pairTemplate(
   nested: (template: Bag, parameters?: Bag) => Bag,
   p: Pair,
   moved: Moved = ''
 ): Bag {
-  const a = HELD[p.a][moved === 'a' ? 1 : 0];
-  const b = HELD[p.b][moved === 'b' ? 1 : 0];
+  const [which, to] = moved.split(' ') as ['' | 'a' | 'b', 'literal' | 'twin' | undefined];
+  const held = (name: 'a' | 'b'): string =>
+    which !== name ? HELD[p[name]][0] : to === undefined ? HELD[p[name]][1] : SAME_VALUE[to];
+  const a = held('a');
+  const b = held('b');
   const type = (kind: Kind | 'both', value?: string): Bag => ({
     Type: 'String',
     ...(kind === 'noEcho' && { NoEcho: true }),
