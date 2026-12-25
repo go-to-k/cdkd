@@ -91,6 +91,10 @@ const WRITE_ONLY_READ_BACK: ReadonlyMap<string, readonly string[]> = new Map([
   ],
   // go-to-k/cdkd#8545: tests/unit/cli/drift-ecs-service-undeclared-8545.test.ts.
   ['AWS::ECS::Service', ['ServiceConnectConfiguration', 'VolumeConfigurations']],
+  // go-to-k/cdkd#9286: tests/unit/cli/drift-readback-gaps-9286.test.ts.
+  ['AWS::Cognito::UserPool', ['EnabledMfas']],
+  ['AWS::Pipes::Pipe', ['SourceParameters', 'TargetParameters']],
+  ['AWS::SSM::Parameter', ['Policies']],
 ]);
 
 describe('write-only keys an SDK read returns (#8458)', () => {
