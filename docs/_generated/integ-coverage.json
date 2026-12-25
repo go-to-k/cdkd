@@ -13236,6 +13236,7 @@
         "rollback-leftover-settings",
         "rollback-observed-baseline-refresh",
         "rollback-replay-effective-props",
+        "s3-acl-cc-move-diff",
         "s3-analytics-inventory",
         "s3-autodelete-objects-disable",
         "s3-bucket-policy-existing",
@@ -13516,6 +13517,9 @@
         ],
         "rollback-replay-effective-props": [
           "l1"
+        ],
+        "s3-acl-cc-move-diff": [
+          "l2"
         ],
         "s3-analytics-inventory": [
           "l1"
@@ -14340,6 +14344,7 @@
         "appsync",
         "appsync-schema-update-drift",
         "asg-update-policy",
+        "athena-workgroup-update",
         "basic",
         "batch-jobdefinition-ref",
         "bench-cdk-sample",
@@ -14531,6 +14536,10 @@
         ],
         "asg-update-policy": [
           "l1"
+        ],
+        "athena-workgroup-update": [
+          "l1",
+          "literal"
         ],
         "basic": [
           "l1"

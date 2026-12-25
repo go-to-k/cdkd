@@ -503,6 +503,38 @@ if [ "${rc}" -ne 0 ]; then
 fi
 echo "[verify]   ok: the --tags deploy is drift-free"
 
+echo "[verify] step 5d: go-to-k/cdkd#9296 -- a stack tag CloudFormation refuses stops the deploy before any change"
+ETAG_BEFORE="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --query ETag --output text)"
+set +e
+REFUSED_OUT="$(CDKD_TEST_STACK_TAGS=2 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --no-rollback -t aws:cdkdbad=1 2>&1)"
+REFUSED_RC=$?
+set -e
+if [ "${REFUSED_RC}" -eq 0 ]; then
+  echo "[verify] FAIL: deploy -t aws:cdkdbad=1 exited 0; CloudFormation refuses an aws: stack tag (go-to-k/cdkd#9296)" >&2
+  exit 1
+fi
+# Sentinel: a per-resource failure means the tag reached AWS instead of the pre-flight.
+if grep -qE 'Failed to update|not allowed for external use' <<<"${REFUSED_OUT}"; then
+  printf '%s\n' "${REFUSED_OUT}" | tail -20 >&2
+  echo "[verify] FAIL: the aws: stack tag reached a resource update instead of being refused first (go-to-k/cdkd#9296)" >&2
+  exit 1
+fi
+if ! grep -q 'starts with "aws:"' <<<"${REFUSED_OUT}" || ! grep -q 'Nothing has been published or provisioned' <<<"${REFUSED_OUT}"; then
+  printf '%s\n' "${REFUSED_OUT}" | tail -20 >&2
+  echo "[verify] FAIL: deploy -t aws:cdkdbad=1 failed without the stack-tag refusal (go-to-k/cdkd#9296)" >&2
+  exit 1
+fi
+ETAG_AFTER="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --query ETag --output text)"
+if [ "${ETAG_BEFORE}" != "${ETAG_AFTER}" ]; then
+  echo "[verify] FAIL: the refused deploy rewrote the state record (go-to-k/cdkd#9296)" >&2
+  exit 1
+fi
+SNS_TAGS_4="$(aws sns list-tags-for-resource --resource-arn "${SNS_ARN_1}" --region "${REGION}" \
+  --query 'Tags' --output json | jq -r '.[] | "\(.Key)\t\(.Value)"')"
+expect_tag "SNS Topic (refused aws: tag)" "${SNS_TAGS_4}" CdkdFlagTag from-flag
+expect_tag "SNS Topic (refused aws: tag)" "${SNS_TAGS_4}" aws:cdkdbad ""
+echo "[verify]   ok: the aws: stack tag was refused before any change"
+
 echo "[verify] step 6: cdkd destroy --force"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
 assert_new_types_gone "${STATE}" "step 6"
