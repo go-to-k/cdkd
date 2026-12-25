@@ -39,6 +39,7 @@ CONSUMER_STATE_KEY="${STATE_KEY_PREFIX}/${CONSUMER}/${AWS_REGION}/state.json"
 FAILED_CONSUMER_STATE_KEY="${STATE_KEY_PREFIX}/${FAILED_CONSUMER}/${AWS_REGION}/state.json"
 UNSENT_CONSUMER_STATE_KEY="${STATE_KEY_PREFIX}/${UNSENT_CONSUMER}/${AWS_REGION}/state.json"
 INDEX_KEY="${STATE_KEY_PREFIX}/_index/${AWS_REGION}/exports.json"
+PRODUCER_LOCK_KEY="${STATE_KEY_PREFIX}/${PRODUCER}/${AWS_REGION}/lock.json"
 
 . ../cr-log-groups.sh
 
@@ -46,6 +47,9 @@ cleanup() {
   local rc=$?
   echo ""
   echo "==> Cleanup (errors during this block are tolerated)"
+  if [[ -n "${PLANTED_LOCK:-}" ]]; then
+    aws s3 rm "s3://${STATE_BUCKET}/${PRODUCER_LOCK_KEY}" >/dev/null 2>&1 || true
+  fi
   local failed
   for failed in "${FAILED_CONSUMER}" "${UNSENT_CONSUMER}"; do
     CDKD_INTEG_FAILED_CONSUMER=1 ${CDKD} destroy "${failed}" --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
@@ -301,6 +305,43 @@ assert_producer_destroy_refused "after the no-change consumer deploy"
 echo ""
 echo "==> Step 4: Destroy Consumer, then leave only a consumer whose first deploy rolled back"
 ${CDKD} destroy ${CONSUMER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
+
+echo ""
+echo "==> Step 4-9203: a consumer deploy while a destroy holds the producer's lock stops after its first save"
+# Stands in for a producer destroy that took its lock and scanned consumers before this deploy saved.
+LOCK_BODY="$(mktemp)"
+python3 -c 'import json, time; now = int(time.time() * 1000); print(json.dumps({"owner": "integ-9203-simulated-destroy", "timestamp": now, "expiresAt": now + 15 * 60 * 1000, "operation": "destroy"}))' >"${LOCK_BODY}" || { rm -f "${LOCK_BODY}"; exit 1; }
+PLANTED_LOCK=1
+aws s3api put-object --bucket "${STATE_BUCKET}" --key "${PRODUCER_LOCK_KEY}" --body "${LOCK_BODY}" >/dev/null
+rm -f "${LOCK_BODY}"
+# The second attempt is a re-run whose record already lists the import from the refused first one.
+for attempt in 1 2; do
+  set +e
+  # -e: without it the run deploys the Producer first, whose lock is the planted one.
+  output=$(${CDKD} deploy ${CONSUMER} -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1)
+  rc=$?
+  set -e
+  if [[ "${rc}" -eq 0 ]]; then
+    echo "FAIL: attempt ${attempt}: the consumer deployed while a destroy held the producer's lock (#9203)"
+    echo "${output}"
+    exit 1
+  fi
+  if ! grep -q "another cdkd process is destroying that stack" <<<"${output}"; then
+    echo "FAIL: attempt ${attempt}: the consumer deploy failed for another reason than the producer's destroy lock (#9203)"
+    echo "${output}"
+    exit 1
+  fi
+  if ! grep -q "Rollback: ImportedArnParam.* deleted successfully" <<<"${output}"; then
+    echo "FAIL: premise: attempt ${attempt}: the parameter that reads the import was not created and rolled back"
+    echo "${output}"
+    exit 1
+  fi
+  assert_gone "the rolled-back parameter of ${CONSUMER} still exists" aws ssm get-parameter --name "/cdkd-integ/import-value-strong-ref/imported-bucket-arn" --region "${AWS_REGION}"
+done
+aws s3 rm "s3://${STATE_BUCKET}/${PRODUCER_LOCK_KEY}" >/dev/null
+PLANTED_LOCK=
+${CDKD} destroy ${CONSUMER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
+echo "    the deploy stopped on the producer's destroy lock and rolled back (✓)"
 # fail_first_deploy <stack> <parameter> <state key> <expected failed operations in the journal>
 fail_first_deploy() {
   local stack="$1" param="$2" key="$3" want="$4" output rc

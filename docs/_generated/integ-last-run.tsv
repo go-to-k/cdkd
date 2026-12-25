@@ -41,7 +41,7 @@ asset-bootstrap	2026-12-23T14:25:31Z	PASS	228	verify.sh	#9026 eu-west-2; rc 0, o
 asset-bucket-kms	2026-12-22T09:52:38Z	PASS	105	verify.sh	306436374 us-east-1; rc ok, orph clean
 asset-migration	2026-12-24T02:11:56Z	PASS	561	verify.sh	#9072 eu-west-2; rc 0, orph clean
 athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok, orph clean
-athena-workgroup-update	2026-12-23T09:03:47Z	PASS	195	verify.sh	PR 8995 at 77aa84cc76; rc ok, orph clean; own bucket
+athena-workgroup-update	2026-12-25T08:09:40Z	PASS	285	verify.sh	PR 9298 at fd1ea027d3; rc ok, orph clean
 aws-custom-resource	2026-12-03T15:38:23Z	PASS	126	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 backup	2026-12-17T05:34:19Z	PASS	155	verify.sh	rc ok, orph clean; #8485 1g LockDate arm; at 2ad2845
 basic	2026-12-11T14:52:55Z	PASS	30	standard	rc ok, orph clean; #8061 SSM::Document SDK provider
@@ -140,7 +140,7 @@ codebuild-drift-readback	2026-12-17T09:33:56Z	PASS	140	verify.sh	rc ok, orph cle
 codebuild-project	2026-12-21T09:16:15Z	PASS	240	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
 codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_REPO / _CONNECTION_ARN unset
 codecommit	2026-12-23T06:29:38Z	PASS	195	verify.sh	PR 8984 at 4d89617d; rc ok, orph clean; own bucket
-codedeploy-lambda-deployment-group	2026-12-22T11:55:53Z	PASS	1287	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1; run1 FAIL was a host network outage
+codedeploy-lambda-deployment-group	2026-12-25T06:43:34Z	PASS	1489	verify.sh	rc ok, orph clean; Phase 2b drift after deployment (#9282)
 cognito	2026-12-19T13:41:55Z	PASS	305	verify.sh	rc ok, orph clean (#8656 EMAIL_OTP create 7b/9b)
 cognito-custom-attribute-add	2026-12-24T07:45:25Z	PASS	290	verify.sh	PR #9120; rc ok, orph clean
 cognito-domain-replace-revert	2026-12-24T20:38:53Z	PASS	105	verify.sh	#9195: rc ok, orph clean
@@ -402,7 +402,7 @@ import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph
 import-retain-destroy	2026-12-24T03:13:21Z	PASS	130	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
 import-rule-event-bus	2026-12-23T16:48:03Z	PASS	65	verify.sh	rc ok, orph clean, #9034 #9045
 import-secret-observed	2026-12-24T04:06:20Z	PASS	155	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
-import-value-strong-ref	2026-12-24T20:36:17Z	PASS	306	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
+import-value-strong-ref	2026-12-25T10:15:23Z	PASS	341	verify.sh	PR 9309 at e28d059b86: rc ok, orph clean
 importvalue-chain	2026-12-25T02:39:30Z	PASS	125	verify.sh	rc ok, orph clean; PR #9200 after #9192
 infra-security	2026-11-29T11:19:39Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 inline-parent-move	2026-12-22T20:36:12Z	PASS	453	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
@@ -421,7 +421,7 @@ kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
 kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 lakeformation-data-lake-settings	2026-12-23T16:42:00Z	PASS	171	verify.sh	PR 9012 (part of 9018 at d67336d29)
 lakeformation-role-switch	2026-12-22T10:03:16Z	PASS	201	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
-lambda	2026-12-25T05:07:39Z	PASS	138	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
+lambda	2026-12-25T08:18:06Z	PASS	121	verify.sh	us-east-1, PR fix/9300 ddad6fcb7; rc ok, orph clean
 lambda-accelerator-config	2026-12-24T12:16:52Z	PASS	1083	verify.sh	PR #9136; rc ok, orph clean
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -652,6 +652,7 @@ rollback-type-change-same-id	2026-12-23T20:42:20Z	PASS	106	verify.sh	PR 8892 at 
 route53	2026-12-22T09:30:05Z	PASS	1377	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 route53-drift-import	2026-12-22T22:18:58Z	PASS	142	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
+s3-acl-cc-move-diff	2026-12-25T08:18:06Z	PASS	90	verify.sh	us-east-1, PR fix/9300 ddad6fcb7; rc ok, orph clean
 s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-asset-deploy	2026-12-24T02:04:25Z	PASS	110	verify.sh	#9072 us-east-1; rc 0, orph clean
 s3-autodelete-objects-disable	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
@@ -747,7 +748,7 @@ subnet-mappublicip-removal	2026-11-29T12:51:34Z	PASS	77	verify.sh	rc ok, orph cl
 superseded-sg-destroy-order	2026-12-23T18:16:36Z	PASS	617	verify.sh	rc ok, orph clean, own bucket (#9055)
 superseded-stage-equal-id	2026-12-23T05:55:04Z	PASS	230	verify.sh	PR 8979 at c74010bd; rc ok, orph clean; own bucket
 synthetics-canary	2026-12-15T20:07:09Z	PASS	201	verify.sh	8e474f075 rc ok, orph clean, #8375 verified in us-east-1 and us-west-2
-tags-propagation	2026-12-24T10:47:50Z	PASS	442	verify.sh	#9081: rc ok, orph clean
+tags-propagation	2026-12-25T08:07:36Z	PASS	351	verify.sh	#9296: rc ok, orph clean
 template-rules	2026-12-22T15:50:29Z	PASS	100	verify.sh	rc ok, orph clean, #8903
 termination-protection	2026-12-24T16:58:54Z	PASS	60	verify.sh	rc ok, orph clean; PR #9177 refusal summary arms
 throttle-wide-dag	2026-11-28T18:09:29Z	PASS	267	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)

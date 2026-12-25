@@ -428,6 +428,13 @@ primary when a DB cluster joins it. Drift compares `SourceDBClusterIdentifier`
 only if the template sets it on the global cluster. Otherwise, a change of
 primary is not reported and `--revert` leaves the membership alone.
 
+An `AWS::CodeDeploy::DeploymentGroup`'s `Deployment` is compared only if the
+template sets it. AWS reports the group's last deployment there, so every
+CodeDeploy deployment, including the one `--update-policy` starts for a Lambda
+alias, would otherwise read as drift. CloudFormation's drift detection does not
+report it either. An IoT Wireless device's or gateway's `LastUplinkReceivedAt`,
+which AWS sets when the device sends data, is skipped the same way.
+
 An ECR repository's `RepositoryPolicyText` is compared only when your template
 sets it on the `AWS::ECR::Repository`. Lambda can write a repository policy
 itself when a function pulls its image from the repository, so drift does not
