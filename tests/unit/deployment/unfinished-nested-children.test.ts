@@ -239,7 +239,8 @@ it('names the nested stack to roll back for a create that did not end, and that 
   await expect(rollback({ revertFailed: true })).rejects.toThrow(/skipped/);
   expect(live()).toEqual({ '/a': 'one' });
   const command = `cdkd rollback '${PARENT}~Child' --revert-failed`;
-  expect(printed.join('\n')).toContain(command);
+  // The plan names it, and so does the revert itself.
+  expect(printed.filter((line) => line.includes(command))).toHaveLength(2);
   // Exit 2: it says to check by hand for what the create may have made.
   const own = rollbackCommand(`${PARENT}~Child`, {
     statePrefix: 'cdkd',
@@ -357,7 +358,7 @@ const failedParent = [seg({ failedOperations: [row()] })];
 describe('unfinishedNestedChildren', () => {
   interface Case {
     parent: unknown;
-    child?: unknown[] | Error;
+    child?: unknown[] | string | Error;
     grand?: unknown[];
     state?: Record<string, unknown>;
     template?: Record<string, unknown>;
@@ -391,6 +392,11 @@ describe('unfinishedNestedChildren', () => {
     ['no child journal', { parent: failedParent, child: [], unfinished: true }],
     ['an unreadable child journal', { parent: failedParent, child: new Error('denied'), unfinished: true }],
     ['an unreadable parent journal over an unfinished child', { parent: null, child: [seg({ operations: [op()] })], unfinished: true }],
+    ['a parent journal whose segments are no list, over an unfinished child', { parent: 'x', child: [seg({ operations: [op()] })], unfinished: true }],
+    ['a parent journal whose segments are no list, over a child with none', { parent: 'x', child: [], unfinished: false }],
+    ['a parent segment without operations, over a child with none', { parent: [{ runId: 'r1' }], child: [], unfinished: false }],
+    ['a child journal whose segments are no list', { parent: failedParent, child: 'x', unfinished: true }],
+    ['a child segment that is no object', { parent: failedParent, child: [null], unfinished: true }],
     ['an unreadable parent journal over a child with none', { parent: null, child: [], unfinished: false }],
     ['a failed grandchild with a completed operation', { parent: failedParent, child: [seg({ failedOperations: [row({ logicalId: 'Grand' })] })], grand: [seg({ operations: [op()] })], unfinished: true, reads: 2 }],
     ['a failed grandchild that reverted itself', { parent: failedParent, child: [seg({ failedOperations: [row({ logicalId: 'Grand' })] })], grand: [seg({ reason: 'auto-rollback-clean' })], unfinished: false, reads: 2 }],

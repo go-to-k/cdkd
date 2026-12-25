@@ -38,9 +38,10 @@ export async function unfinishedNestedChildren(args: {
   region: string;
   loadJournal: JournalReader;
 }): Promise<ReadonlySet<string>> {
-  const { segments, state, template, stackName, region, loadJournal } = args;
+  const { state, template, stackName, region, loadJournal } = args;
   const unfinished = new Set<string>();
-  if (segments === undefined || segments?.length === 0) return unfinished;
+  if (args.segments === undefined || args.segments?.length === 0) return unfinished;
+  const segments = walkable(args.segments);
   const stamp = supersededJournalSegmentsOf(state);
   const open = segments?.filter((s) => !isSegmentSupersededBySuccess(stamp, s));
   await Promise.all(
@@ -136,6 +137,18 @@ function landed(
   );
 }
 
+/** A malformed journal reads as one that cannot be read: it must not stop a deploy. */
+function walkable(segments: unknown): Segments | null {
+  const lists = (s: unknown): boolean => {
+    const { operations, failedOperations } = (s ?? {}) as Record<string, unknown>;
+    return (
+      Array.isArray(operations) &&
+      (failedOperations === undefined || Array.isArray(failedOperations))
+    );
+  };
+  return Array.isArray(segments) && segments.every(lists) ? (segments as Segments) : null;
+}
+
 /** `unproven`: the answer when the child's journal says nothing about the runs asked for. */
 async function childLeftUnfinished(
   child: string,
@@ -146,12 +159,13 @@ async function childLeftUnfinished(
   depth = 0
 ): Promise<boolean> {
   if (depth >= MAX_DEPTH) return unproven;
-  let segments: Segments;
+  let segments: Segments | null;
   try {
-    segments = (await loadJournal(child, region))?.segments ?? [];
+    segments = walkable((await loadJournal(child, region))?.segments ?? []);
   } catch {
     return unproven;
   }
+  if (segments === null) return unproven;
   const own = segments.filter(
     (s) => runs === 'any' || (s.runId !== undefined && runs.has(s.runId))
   );

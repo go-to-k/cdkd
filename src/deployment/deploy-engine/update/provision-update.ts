@@ -178,11 +178,11 @@ export async function provisionUpdate(
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;
-  if (healRowReadsRedacted) {
+  if (healRowReadsRedacted && change.nestedChildUnfinished === true) {
+    engine.logger.warn(unfinishedChildSkippedWarning(stackName, logicalId));
+  } else if (healRowReadsRedacted) {
     engine.logger.warn(
-      change.nestedChildUnfinished === true
-        ? unfinishedChildSkippedWarning(stackName, logicalId)
-        : safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
+      safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
     );
   }
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {

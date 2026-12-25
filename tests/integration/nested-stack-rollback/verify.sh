@@ -61,8 +61,8 @@ live_vt() { # usage: live_vt <queue-url>
 
 assert_nested() { # usage: assert_nested <where> <expected VisibilityTimeout>: both nested depths
   local vt value
-  vt="$(live_vt "${CHILD_QUEUE_URL}")"
-  value="$(aws ssm get-parameter --name "${GRAND_PARAM}" --region "${REGION}" --query Parameter.Value --output text)"
+  vt="$(live_vt "${CHILD_QUEUE_URL}")" || return 1
+  value="$(aws ssm get-parameter --name "${GRAND_PARAM}" --region "${REGION}" --query Parameter.Value --output text)" || return 1
   if [ "${vt}" != "$2" ] || [ "${value}" != "vt-$2" ]; then
     echo "[verify] FAIL: $1: child VisibilityTimeout=${vt} (expected $2), grandchild value=${value} (expected vt-$2)"
     exit 1

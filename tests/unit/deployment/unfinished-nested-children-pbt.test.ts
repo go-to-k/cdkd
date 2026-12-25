@@ -52,7 +52,8 @@ vi.mock('../../../src/cli/commands/state.js', async (importOriginal) => ({
 }));
 
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
-import { PARENT, World } from './_nested-failure-world.js';
+import { unfinishedNestedChildrenInBackend } from '../../../src/deployment/unfinished-nested-children.js';
+import { PARENT, REGION, World } from './_nested-failure-world.js';
 
 const SEED = Number(process.env['CDKD_PBT_SEED'] ?? 9311);
 const NUM_RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 150);
@@ -73,7 +74,7 @@ const step = fc.oneof(
 );
 
 it('a successful deploy leaves its values in AWS, whatever failed before it', async () => {
-  const seen = { failedThenDeployed: 0, reverted: 0, refused: 0 };
+  const seen = { revertedItself: 0, failedThenDeployed: 0, reverted: 0, refused: 0 };
   await fc.assert(
     fc.asyncProperty(
       fc.constantFrom(1 as const, 2 as const),
@@ -105,6 +106,19 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
                 world.deploy({ depth, through, value: s.value, x: 'bad' }, { noRollback: s.noRollback })
               ).rejects.toThrow();
               world.fault = undefined;
+              if (!s.noRollback && !failed) {
+                const { state } = (await world.backend.getState(PARENT, REGION))!;
+                const { parent } = world.templates({ depth, through, value: s.value, x: 'bad' });
+                const unfinished = await unfinishedNestedChildrenInBackend({
+                  state,
+                  template: parent,
+                  stackName: PARENT,
+                  region: REGION,
+                  loadJournal: (name, region) => world.backend.loadRollbackJournal(name, region),
+                });
+                expect([...unfinished], 'the automatic rollback reverted it').toEqual([]);
+                seen.revertedItself++;
+              }
               failed = true;
             } else {
               const ran = await rollbackCommand(PARENT, {
@@ -143,6 +157,7 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
     }
   );
   expect(seen.failedThenDeployed).toBeGreaterThan(30);
+  expect(seen.revertedItself).toBeGreaterThan(20);
   expect(seen.reverted).toBeGreaterThan(2);
   expect(seen.refused).toBeGreaterThan(10);
 }, 60_000);
