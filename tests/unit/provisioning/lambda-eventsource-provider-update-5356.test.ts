@@ -78,7 +78,7 @@ describe('LambdaEventSourceMappingProvider (issue #5356)', () => {
 
   it.each([
     ['a revert', { desiredFromAwsReadback: true }, 5, undefined],
-    ['a revert that changes it', { desiredFromAwsReadback: true }, 6, 6],
+    ['a revert that changes it', { desiredFromAwsReadback: true }, 5, 6],
     ['a revert that changes the key', { desiredFromAwsReadback: true }, 5, 5, 'arn:old'],
     ['a rollback', { replayingState: true }, 5, 5],
     ['a deploy', undefined, 5, 5],
