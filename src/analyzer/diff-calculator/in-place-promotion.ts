@@ -4,10 +4,6 @@ import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.ge
 import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
-import {
-  mentionsMask,
-  valueMentionsDynamicReference,
-} from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
 import {
   holdsMaskLeaf,
@@ -181,7 +177,6 @@ export function promoteInPlaceAttributeDependents(
           siblingsOf(change)
         );
       const own = change.propertyChanges?.find((pc) => pc.path === propKey);
-      if (own !== undefined && hidden !== undefined) own.hiddenAttributeMoved = true;
       if (!ownChange && !listed && hidden === 'unknown' && ceiling().requiresReplacement) {
         const site = `${dependentId}.${propKey}`;
         if (onUnproven !== undefined && !onUnproven.has(site)) {
@@ -211,7 +206,6 @@ export function promoteInPlaceAttributeDependents(
         ...ceiling(),
         inPlacePropagated: true,
         ...(noEchoPromoted && { noEchoPromoted: true as const }),
-        ...(hidden !== undefined && { hiddenAttributeMoved: true as const }),
       };
       if (recheck) recheckRows.add(row);
       syntheticChanges.push(row);
@@ -281,34 +275,9 @@ function readsMovingAttribute(
   ) {
     return true;
   }
-  const changed = changedProps ?? new Set<string>();
   return (
-    inPlaceMoveVerdict(upstreamType, attrs, changed, valuesOf, attributesOf) !== 'unchanged' ||
-    repeatsMovedSecret(attrs, changed, valuesOf, attributesOf)
-  );
-}
-
-/** A masked attribute may repeat, under any name, a secret that a changed property takes. */
-function repeatsMovedSecret(
-  attrs: ReadonlySet<string>,
-  changed: ReadonlySet<string>,
-  valuesOf: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined,
-  attributesOf: (() => Readonly<Record<string, unknown>> | undefined) | undefined
-): boolean {
-  const recorded = attributesOf?.();
-  if (recorded === undefined) return false;
-  const masked = [...attrs].some(
-    (attr) => Object.hasOwn(recorded, attr) && mentionsMask(recorded[attr])
-  );
-  return masked && [...changed].some((prop) => holdsSecret(valuesOf(prop)));
-}
-
-function holdsSecret(row: { oldValue: unknown; newValue: unknown } | undefined): boolean {
-  return (
-    row !== undefined &&
-    [row.oldValue, row.newValue].some(
-      (value) => mentionsMask(value) || valueMentionsDynamicReference(value)
-    )
+    inPlaceMoveVerdict(upstreamType, attrs, changedProps ?? new Set(), valuesOf, attributesOf) !==
+    'unchanged'
   );
 }
 
