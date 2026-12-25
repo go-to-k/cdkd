@@ -100,6 +100,7 @@ const releaseLock = vi.hoisted(() => vi.fn());
 vi.mock('../../../../src/state/lock-manager.js', () => ({
   LockManager: vi.fn(() => ({
     acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock,
   })),
 }));

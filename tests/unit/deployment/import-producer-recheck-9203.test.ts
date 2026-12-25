@@ -142,6 +142,7 @@ function makeEngine(w: World, p = provider(), options: Record<string, unknown> =
   const b = backend(w);
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
     getLockInfo: vi.fn(async (name: string) => {
       w.log.push(`lock:${name}:${w.saves}`);

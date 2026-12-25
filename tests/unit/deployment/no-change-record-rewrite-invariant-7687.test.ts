@@ -156,7 +156,7 @@ async function deploy(
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: vi.fn(),
     } as never,
-    { acquireLockWithRetry: vi.fn(async () => true), releaseLock: vi.fn() } as never,
+    { acquireLockWithRetry: vi.fn(async () => true), releaseLock: vi.fn(), listRetiringExports: vi.fn(async () => undefined) } as never,
     {
       buildGraph: vi.fn(() => ({})),
       getExecutionLevels: vi.fn(() => [['Queue', 'Topic']]),
