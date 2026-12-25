@@ -555,9 +555,12 @@ describe('AWS::S3Express::DirectoryBucket rules (#6854)', () => {
     expect(driftPaths(provider, T, enc('aws:kms', false), enc('aws:kms'))).toEqual([
       'BucketEncryption',
     ]);
-    expect(driftPaths(provider, T, enc('AES256', true), enc('AES256'))).toEqual([
-      'BucketEncryption',
-    ]);
+    const declared = enc('AES256', true);
+    expect(
+      calculateResourceDrift(declared, enc('AES256'), { resourceType: T, declaredProperties: declared })
+    ).not.toEqual([]);
+    // AWS reads `true` back for an SSE-S3 rule that leaves it out, and lets nobody turn it off.
+    expect(driftPaths(provider, T, enc('AES256'), enc('AES256', true))).toEqual([]);
   });
 
   it("a lifecycle rule's empty Prefix equals no Prefix; a non-empty one does not", () => {

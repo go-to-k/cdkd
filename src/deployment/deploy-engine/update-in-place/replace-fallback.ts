@@ -23,6 +23,7 @@ import {
   recordedProtectionEvidence,
   recordedProtectionNote,
 } from '../../../provisioning/recorded-protection.js';
+import { statefulFallbackRefusal } from './stateful-fallback-refusal.js';
 import {
   isStatefulRecreateTargetForReplace,
   renderStatefulReason,
@@ -148,15 +149,7 @@ export async function replaceFallbackFor(
                   `Or change the resource's definition to avoid the immutable-property change.`
                 : `Re-run with --force-stateful-recreation to confirm the data loss, or ` +
                   `change the resource definition to avoid the immutable-property change.`)
-          : safeMsg`${logicalId} (${resourceType}) cannot be updated in place by the ` +
-              `provisioning layer it routes through, so applying this change would ` +
-              `DELETE + CREATE it — but it is a stateful resource: ` +
-              safeMsg`${renderStatefulReason(statefulReason)}. ` +
-              (protection
-                ? safeMsg`${recordedProtectionNote(protection, '--force-stateful-recreation')} ` +
-                  `Or change the resource's definition to avoid the update.`
-                : `Re-run with --force-stateful-recreation to confirm the data loss, or ` +
-                  `change the resource definition to avoid the update.`),
+          : statefulFallbackRefusal(logicalId, resourceType, statefulReason, protection),
         'STATEFUL_REPLACE_BLOCKED',
         // Chaining the cause is safe only because the refusal is markNonRetryable.
         updateError instanceof Error ? updateError : undefined

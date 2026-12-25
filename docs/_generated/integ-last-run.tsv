@@ -166,7 +166,7 @@ cross-region-concurrent-stacks	2026-11-29T11:22:37Z	PASS	174	verify.sh	rc ok, or
 cross-region-state-bucket	2026-12-23T14:25:31Z	PASS	35	verify.sh	#9026 us-east-1; rc 0, orph clean
 cross-stack-cfn-fallback	2026-12-24T20:42:27Z	PASS	161	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
 cross-stack-early-delete-consumer	2026-12-24T18:16:14Z	PASS	205	verify.sh	PR 9192 at a0da593a62: rc ok, orph clean
-cross-stack-export-in-use	2026-12-24T22:07:44Z	PASS	326	verify.sh	PR 9192 at db805a2937: rc ok, orph clean
+cross-stack-export-in-use	2026-12-25T02:12:49Z	PASS	603	verify.sh	#9231 at cf3679a1db; rc ok, orph clean
 cross-stack-references	2026-12-24T18:25:39Z	PASS	45	standard	PR 9192 at 95a34dfc21: rc ok, orph clean
 cross-stack-replace-consumer-rollback	2026-12-23T15:54:20Z	PASS	281	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 cross-stack-secret-import	2026-12-24T17:53:48Z	PASS	928	verify.sh	#9172; rc ok, orph clean
@@ -220,7 +220,7 @@ drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
 drift-nested-unset-members	2026-12-24T06:43:51Z	PASS	380	verify.sh	#9068: rc ok, orph clean
-drift-no-snapshot-spellings	2026-12-24T17:48:50Z	PASS	883	verify.sh	PR 9190: rc ok, orph clean
+drift-no-snapshot-spellings	2026-12-25T04:06:37Z	PASS	828	verify.sh	PR 9261: rc ok, orph clean
 drift-revert	2026-12-24T14:36:59Z	PASS	992	verify.sh	us-east-1, PR #9158 3b4745e93; rc ok, orph clean
 drift-revert-arrays	2026-12-23T20:59:44Z	PASS	311	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
@@ -359,7 +359,7 @@ glue-securityconfig-replace	2026-12-24T18:54:57Z	PASS	90	verify.sh	#9171 at 146c
 glue-update-hardening	2026-12-24T07:57:46Z	PASS	491	verify.sh	PR #9120; rc ok, orph clean
 groundstation-telemetry-sink	2026-12-21T09:16:15Z	PASS	81	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
-healthimaging-stateful-update-fallback	2026-12-11T01:01:50Z	PASS	312	verify.sh	rc ok, orph clean; #8019 07f4601d5
+healthimaging-stateful-update-fallback	2026-12-25T02:33:27Z	PASS	321	verify.sh	#9231 at 467719491a; rc ok, orph clean
 healthlake-datastore-create-rate	2026-12-23T20:37:00Z	PASS	477	verify.sh	PR 9054
 held-key-rename	2026-12-23T16:03:16Z	PASS	165	verify.sh	PR 8892 at 871122c1ef: rc ok, orph clean
 iam-access-key	2026-12-24T18:04:23Z	PASS	933	verify.sh	#9172; rc ok, orph clean
@@ -377,6 +377,7 @@ iam-secret-derived-principals	2026-12-24T03:55:18Z	PASS	200	verify.sh	PR for #90
 iam-sibling-managed-policy-drift	2026-12-24T06:36:48Z	PASS	863	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 iam-user-group-fix-forward-orphan	2026-12-23T15:55:39Z	PASS	150	verify.sh	PR 8892 at 871122c1ef: rc ok, orph clean
 imagebuilder-infra-update	2026-12-21T03:28:36Z	PASS	206	verify.sh	rc ok, orph clean, PR #8784 ac09188e8
+immutable-type-planned-replacement	2026-12-25T02:50:46Z	PASS	120	verify.sh	#9231 at cc034be30d plus this fixture edit; rc ok, orph clean
 import-attribute-readback	2026-11-29T11:43:20Z	PASS	158	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attribute-readback-final	2026-11-29T11:13:50Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attribute-readback-misc	2026-11-29T11:08:53Z	PASS	258	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -433,7 +434,7 @@ lambda-esm-self-managed-kafka	2026-12-24T11:17:50Z	PASS	321	verify.sh	PR #9136; 
 lambda-esm-vpc-destroy	2026-12-19T19:59:02Z	PASS	2024	verify.sh	rc ok, orph clean; phases 4 and 10 NOTE AWS removed ENI first (#8675 222095193)
 lambda-event-invoke-config-update	2026-12-02T05:09:11Z	PASS	205	verify.sh	rc ok, orph clean
 lambda-fix-forward-orphan	2026-11-29T14:00:33Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-layer-version-update	2026-12-22T10:00:53Z	PASS	286	verify.sh	306436374 us-east-1; rc ok, orph clean
+lambda-layer-version-update	2026-12-25T02:19:35Z	PASS	396	verify.sh	#9231 at cf3679a1db; rc ok, orph clean
 lambda-log-retention	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lambda-microvm-image	2026-12-23T01:10:12Z	PASS	1723	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
 lambda-network-connector	2026-11-29T09:06:09Z	PASS	1240	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -472,7 +473,7 @@ local-invoke-provided	2026-11-05T06:47:49Z	PASS	20	verify.sh	rc ok, docker sweep
 local-invoke-python	2026-11-12T09:17:14Z	PASS	23	verify.sh	rc ok, orph clean (PR 6136)
 local-invoke-ruby	2026-11-05T06:47:04Z	PASS	20	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 invokes passed
 local-invoke-stage	2026-11-05T07:06:46Z	PASS	24	verify.sh	rc ok, docker sweep clean, orph clean (no CFn/state/log-group leftovers); run on own temp state bucket (deleted)
-local-run-task	2026-12-25T03:12:30Z	PASS	65	verify.sh	#9248 rc ok, orph clean, docker clean
+local-run-task	2026-12-25T04:42:30Z	PASS	56	verify.sh	rc ok, docker sweep clean, orph clean
 local-run-task-awsvpc	2026-12-14T09:23:30Z	PASS	17	verify.sh	rc ok, Docker clean, awsvpc warning and bridge fallback verified
 local-run-task-cdkd-assets	2026-12-14T09:24:12Z	PASS	14	verify.sh	rc ok, Docker clean, local custom-qualifier asset built and run
 local-run-task-from-state	2026-12-16T16:12:42Z	PASS	276	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; 10c/10d at 9cb515827
@@ -482,7 +483,7 @@ local-start-agentcore	2026-12-16T08:13:59Z	PASS	20	verify.sh	rc ok, orph clean, 
 local-start-alb	2026-12-23T07:13:15Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-start-alb-cognito-from-state	2026-11-29T12:44:30Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 local-start-alb-from-state	2026-12-23T07:05:49Z	PASS	366	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
-local-start-api	2026-12-23T06:58:43Z	PASS	28	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
+local-start-api	2026-12-25T04:42:30Z	PASS	30	verify.sh	rc ok, docker sweep clean, route table prints
 local-start-api-container	2026-11-07T15:32:43Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6020 4e09ba1
 local-start-api-rest-v1-non-proxy	2026-11-12T11:22:31Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6140
 local-start-api-user-pool-authorizer	2026-11-29T12:35:41Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep

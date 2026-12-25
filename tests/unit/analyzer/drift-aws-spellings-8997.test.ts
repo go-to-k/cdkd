@@ -479,7 +479,15 @@ describe('every value measured against AWS on an untouched stack', () => {
       new URL('../../fixtures/drift-measured-pairs-8997.json', import.meta.url),
       'utf8'
     )
-  ) as Array<{ type: string; region: string; path: string; template: unknown; aws?: unknown }>;
+  ) as Array<{
+    type: string;
+    region: string;
+    path: string;
+    template: unknown;
+    aws?: unknown;
+    /** AWS adds a member outside any list: only a comparison against a snapshot, which has it, sees it. */
+    templateOnly?: true;
+  }>;
   const nested = (path: string, value: unknown): Bag =>
     path.split('.').reduceRight<unknown>((v, key) => (v === undefined ? {} : { [key]: v }), value) as Bag;
 
@@ -487,12 +495,12 @@ describe('every value measured against AWS on an untouched stack', () => {
     expect(new Set(pairs.map((p) => p.type)).size).toBeGreaterThanOrEqual(40);
   });
 
-  it.each(pairs)('$type $path', async ({ type, region, path, template, aws }) => {
+  it.each(pairs)('$type $path', async ({ type, region, path, template, aws, templateOnly }) => {
     const sentScalarTypes = await scalarTypeTreeFor(type);
     // Lightsail names the instance on each disk.
     const beside = { InstanceName: 'cdkm-integ-ccpatch-ls-i' };
     const ownArns = [`arn:aws:svc:${region}:123456789012:thing/self`];
-    for (const unionWalkObjects of [false, true]) {
+    for (const unionWalkObjects of templateOnly ? [false] : [false, true]) {
       const state = { ...beside, ...nested(path, template) };
       const read = { ...beside, ...nested(path, aws) };
       const options = { resourceType: type, unionWalkObjects, declaredProperties: state, ownArns, sentScalarTypes };

@@ -30,6 +30,7 @@ import {
 import { nestedRecordMissingClause } from './command.js';
 import { notComparedReason } from './read-failure.js';
 import { unsettledRowsOf } from './report-json.js';
+import { writeStdout } from '../../../utils/terminal-write.js';
 
 /**
  * Caps length only; callers sanitize with safeMsg. Do not trim: padding in a value can be real
@@ -199,20 +200,20 @@ export function writeHumanReport(reports: StackDriftReport[]): void {
         nestedCoveredCount > 0 &&
         nestedCoveredCount === report.outcomes.length
       ) {
-        process.stdout.write(
+        writeStdout(
           `✓ ${reportHeading(report)}: no drift detected here — ` +
             `${nestedCoveredCount} nested stack${nestedCoveredCount === 1 ? '' : 's'}, ` +
             `each checked in its own block\n`
         );
       } else if (notCompared.length === 0 && checked === 0 && report.outcomes.length > 0) {
-        process.stdout.write(
+        writeStdout(
           `⚠ ${reportHeading(report)}: no drift detected, but NOTHING was ` +
             `compared — 0 of ${report.outcomes.length} ` +
             `resource${report.outcomes.length === 1 ? '' : 's'} checked ` +
             `(${unsupported.length} unsupported, ${skippedCount} skipped)\n`
         );
       } else if (notCompared.length > 0) {
-        process.stdout.write(
+        writeStdout(
           // `unsupported` stays outside the parentheses: it is not part of the denominator.
           `⚠ ${reportHeading(report)}: no drift detected, but ` +
             `${checked} of ${inspected} resource${inspected === 1 ? '' : 's'} fully checked ` +
@@ -222,14 +223,14 @@ export function writeHumanReport(reports: StackDriftReport[]): void {
             `${unsupported.length} unsupported${customExcludedClause}\n`
         );
       } else if (unsupported.length > 0) {
-        process.stdout.write(
+        writeStdout(
           `⚠ ${reportHeading(report)}: no drift detected in ` +
             `${checked} resource${checked === 1 ? '' : 's'} checked, but ` +
             `${unsupported.length} resource${unsupported.length === 1 ? '' : 's'} could not be ` +
             `compared (${unsupported.length} unsupported, drift unknown)${customExcludedClause}\n`
         );
       } else {
-        process.stdout.write(
+        writeStdout(
           `✓ ${reportHeading(report)}: no drift detected ` +
             `(${checked} resource${checked === 1 ? '' : 's'} checked, ${unsupported.length} unsupported)` +
             `${customExcludedClause}\n`
@@ -238,27 +239,25 @@ export function writeHumanReport(reports: StackDriftReport[]): void {
     } else {
       const driftCount = drifted.length + deleted.length;
       const word = driftCount === 1 ? 'resource' : 'resources';
-      process.stdout.write(
-        `\n⚠ ${reportHeading(report)}: drift detected on ${driftCount} ${word}\n\n`
-      );
+      writeStdout(`\n⚠ ${reportHeading(report)}: drift detected on ${driftCount} ${word}\n\n`);
       for (const o of deleted) {
-        process.stdout.write(
+        writeStdout(
           o.nestedStackRecordMissing === true
             ? `  - ${reportResource(o)} — RECORD MISSING: ${nestedRecordMissingClause(report, o)}\n\n`
             : `  - ${reportResource(o)} — DELETED outside cdkd: AWS reports it does not exist.\n\n`
         );
       }
       for (const o of drifted) {
-        process.stdout.write(`  ~ ${reportResource(o)}\n`);
+        writeStdout(`  ~ ${reportResource(o)}\n`);
         for (const change of o.changes) {
-          process.stdout.write(
+          writeStdout(
             reportChangeLine(
               '-',
               displayDriftPath(o, change.path),
               displayDriftValue(o, change.stateValue)
             )
           );
-          process.stdout.write(
+          writeStdout(
             reportChangeLine(
               '+',
               displayDriftPath(o, change.path),
@@ -266,13 +265,13 @@ export function writeHumanReport(reports: StackDriftReport[]): void {
             )
           );
         }
-        process.stdout.write('\n');
+        writeStdout('\n');
       }
     }
 
     const unsettledRows = unsettledRowsOf(report);
     if (unsettledRows.length > 0) {
-      process.stdout.write(
+      writeStdout(
         `\n! ${reportHeading(report)}: a failed deploy, or an update AWS did not apply, left properties unsettled on ` +
           `${unsettledRows.length} resource${unsettledRows.length === 1 ? '' : 's'} ` +
           `(AWS may hold the recorded value or the attempted one). The next 'cdkd deploy' ` +
@@ -282,7 +281,7 @@ export function writeHumanReport(reports: StackDriftReport[]): void {
         const names = row.properties
           .map((name) => safeMsg`${reportIdent(name, IDENT_MAX_CODE_POINTS)}`)
           .join(', ');
-        process.stdout.write(
+        writeStdout(
           `    ! ${reportResource({ logicalId: row.logicalId, resourceType: row.type })}: ${names}\n`
         );
       }
@@ -316,7 +315,7 @@ export function writeHumanReport(reports: StackDriftReport[]): void {
         .filter((cause) => !ANY_OF_IT_COMPARED[cause] && notCompared.some((n) => n.cause === cause))
         .map((cause) => UNCOMPARED_REASONS[cause].phrase.replace(/^not compared AT ALL: /, ''))
         .join('; ');
-      process.stdout.write(
+      writeStdout(
         notComparedAtAll === 0
           ? `\n  ${notCompared.length} resource(s) only PARTIALLY compared — ${partialClause}:\n`
           : `\n  ${notCompared.length} resource(s) NOT fully compared — ${notComparedAtAll} not ` +
@@ -327,19 +326,19 @@ export function writeHumanReport(reports: StackDriftReport[]): void {
               `:\n`
       );
       for (const { outcome, cause } of notCompared) {
-        process.stdout.write(
+        writeStdout(
           `    ! ${reportResource(outcome)} — ${notComparedReason(cause, report.state.resources?.[outcome.logicalId], outcome.unreadKeys)}\n`
         );
       }
     }
 
     if (unsupported.length > 0) {
-      process.stdout.write(
+      writeStdout(
         `\n  ${unsupported.length} resource(s) reported as drift unknown — ` +
           `provider does not yet support drift detection:\n`
       );
       for (const o of unsupported) {
-        process.stdout.write(`    ? ${reportResource(o)}\n`);
+        writeStdout(`    ? ${reportResource(o)}\n`);
       }
     }
   }
