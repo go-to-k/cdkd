@@ -9,6 +9,7 @@ paths:
 `ip-protocol.ts`: [layout-drift.md](layout-drift.md). Index: [code-layout.md](code-layout.md).
 
 - **ipv6-cidr.ts** - `canonicalizeIpv6Cidr`, a comparison-only IPv6 network spelling for Subnet updates, drift and recovery. Malformed values return `undefined`; AWS requests keep the declared spelling.
+- **bucket-tags.ts** - PutBucketTagging replaces the whole set: tag writes go through `mergeBucketTag`.
 - **stringify.ts** + **credential-attributes.generated.ts** - `isSecretValuedAttribute` reads the generated table: change `scripts/credential-attribute-classification.ts`, never the table (#7391). `isSensitiveAttributeName` stays for custom-resource `Data` keys, which no spec row covers.
 - **injected-aws-region.ts** - cdkd's own `AWS_REGION` copy (#2100); a child process gets `withoutInjectedAwsRegion`.
 - **emulator-default-region.ts** - `--aws-emulator`'s `AWS_REGION` copy: a DEFAULT below stack / state regions (#6270).
