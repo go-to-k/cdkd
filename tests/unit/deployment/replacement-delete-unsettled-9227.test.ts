@@ -292,6 +292,25 @@ describe('ReplacementDeleteMarking batches its writes', () => {
     expect(host.destroyUnsettled).toBeUndefined();
   });
 
+  it('a failed save leaves the host marker as it was and the id unmarked', async () => {
+    const held = { since: 1, inFlight: ['Gone'], by: 'deploy' as const };
+    const host: Pick<StackState, 'destroyUnsettled'> = { destroyUnsettled: held };
+    const marking = new ReplacementDeleteMarking(() => 5);
+    marking.bind(
+      host,
+      async (onStart) => {
+        onStart();
+        throw new Error('AccessDenied');
+      },
+      'S'
+    );
+    await expect(marking.beforeOldDelete('A')).rejects.toMatchObject({
+      code: 'REPLACEMENT_MARKER_UNSAVED',
+    });
+    expect(host.destroyUnsettled).toBe(held);
+    expect([...marking.marked]).toEqual([]);
+  });
+
   it('marks nothing when no deploy bound it', async () => {
     const marking = new ReplacementDeleteMarking();
     await marking.beforeOldDelete('A');
