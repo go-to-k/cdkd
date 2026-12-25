@@ -252,6 +252,9 @@ CI_CONFIGS="$CI_CONFIGS export-index-removal/E export-index-removal/K"
 CI_CONFIGS="$CI_CONFIGS events-index/E"
 BUG_CONFIGS="$BUG_CONFIGS events-index/E-prefix:EveryRunListed"
 BUG_CONFIGS="$BUG_CONFIGS export-index-removal/E-prefix:NoSilentStaleEntry export-index-removal/K-after-prefix:NoSilentStaleEntry export-index-removal/E-first-only:NoSilentStaleEntry export-index-removal/E-rewrite:NoSilentStaleEntry export-index-removal/E-guard:NoSilentStaleEntry export-index-removal/K-overlap:NoSilentStaleEntry"
+# import-destroy-race/CdkdImportDestroyRace.tla (#9203; I-lock-only, I-concurrent, I-skip-listed: weaker checks).
+CI_CONFIGS="$CI_CONFIGS import-destroy-race/I"
+BUG_CONFIGS="$BUG_CONFIGS import-destroy-race/I-prefix:NoImportOfDestroyedProducer import-destroy-race/I-lock-only:NoImportOfDestroyedProducer import-destroy-race/I-concurrent:NoImportOfDestroyedProducer import-destroy-race/I-skip-listed:NoImportOfDestroyedProducer"
 
 module_for() {
   case "$1" in
@@ -323,6 +326,7 @@ module_for() {
     state-destroy-order) echo MC.tla ;;
     destroy-consumer-recheck) echo CdkdDestroyConsumerRecheck.tla ;;
     export-index-removal) echo CdkdExportIndexRemoval.tla ;;
+    import-destroy-race) echo CdkdImportDestroyRace.tla ;;
     events-index) echo CdkdEventsIndex.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac

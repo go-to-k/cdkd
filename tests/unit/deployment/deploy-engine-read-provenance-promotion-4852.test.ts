@@ -197,10 +197,13 @@ async function deploy(opts: {
       getState: vi.fn(async (name: string) => {
         // A producer read `Fn::GetStackOutput` makes itself (every read on
         // main) is tagged, so a case can assert this PR adds none beside it.
+        const trace = new Error().stack ?? '';
         stateReads.push(
-          name !== stackName && new Error().stack?.includes('getSameAccountStackState') === true
+          name !== stackName && trace.includes('getSameAccountStackState')
             ? `${name}:get-stack-output`
-            : name
+            : name !== stackName && trace.includes('checkProducer')
+              ? `${name}:import-recheck`
+              : name
         );
         if (name === stackName) return { state: opts.state, etag: 'e0' };
         const producer = opts.producers?.[name];
@@ -218,7 +221,7 @@ async function deploy(opts: {
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: vi.fn(),
     } as never,
-    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
+    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn(), getLockInfo: async () => null, isLockExpired: () => false } as never,
     {
       buildGraph: vi.fn().mockReturnValue({}),
       getExecutionLevels: vi.fn().mockReturnValue(opts.levels),
@@ -796,12 +799,19 @@ describe('a cross-stack consumer (Fn::ImportValue)', () => {
       state,
       template,
       levels: LEVELS,
-      producers: { p: producer(URL_1, [V1]) },
+      producers: {
+        p: (({ outputs, exportNames, ...rest }) => ({
+          ...rest,
+          outputs: { ...outputs, 'p-vpc': 'vpc-123' },
+          exportNames: [...(exportNames ?? []), 'p-vpc'],
+        }))(producer(URL_1, [V1])),
+      },
       exportIndex: { 'p-vpc': { value: 'vpc-123', producerStack: 'p', producerRegion: 'us-east-1' } },
     });
     expect(run.thrown).toBeUndefined();
     expect(run.calls).toEqual([]);
     expect(run.stateReads.filter((n) => n === 'p')).toEqual([]);
+    expect(run.stateReads).toContain('p:import-recheck');
   });
 
   it('consumer pinning: an edited consumer after a rotation is sent the producer version', async () => {
