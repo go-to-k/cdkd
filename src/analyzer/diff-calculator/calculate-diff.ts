@@ -120,7 +120,9 @@ export async function calculateDiff(
   prefixRenames?: ReadonlyMap<string, PrefixRenameDirection>,
   scalarConversion?: DiffScalarConversion,
   /** Parameters a parent feeds from NoEcho values, for a caller that passes no `freshParameters`. */
-  withheldNames?: ReadonlySet<string>
+  withheldNames?: ReadonlySet<string>,
+  /** Logical ids `--pin-cc-api` keeps on Cloud Control for this deploy. */
+  pinnedToCcApi?: ReadonlySet<string>
 ): Promise<Map<string, ResourceChange>> {
   const changes = new Map<string, ResourceChange>();
 
@@ -255,6 +257,7 @@ export async function calculateDiff(
             desiredProperties: resolvedDesiredProps,
             previousProperties: currentResource.properties,
             allowedUnsupportedProperties,
+            forceCcApi: pinnedToCcApi?.has(logicalId) === true,
           });
         const desiredPropsForCompare =
           canonicalizeProperties && !staysOnCloudControl

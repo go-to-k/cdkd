@@ -70,6 +70,7 @@ describe('a cc-api record compares in the form its route sends (#9300)', () => {
   const declared = { Description: 'kept as declared' };
 
   const returningTypes = new Set<string>();
+  const pinnedTypes = new Set<string>();
 
   it('covers every registered SDK type, exempt ones included', () => {
     expect(types.length).toBeGreaterThan(150);
@@ -96,6 +97,24 @@ describe('a cc-api record compares in the form its route sends (#9300)', () => {
     const expected = returning ? 'UPDATE' : 'NO_CHANGE';
     expect(cc.get('Res')?.changeType).toBe(expected);
 
+    // `--pin-cc-api` holds a record on Cloud Control where the router honours it.
+    const pinnedReturning = wouldReturnToSdkProvider({
+      resourceType,
+      desiredProperties: declared,
+      previousProperties: declared,
+      forceCcApi: true,
+    });
+    if (returning && !pinnedReturning) pinnedTypes.add(resourceType);
+    const pinned = await calc.calculateDiff(
+      stateOf(resourceType, 'cc-api', declared),
+      template,
+      undefined,
+      foldEverything,
+      ...new Array<undefined>(13),
+      new Set(['Res'])
+    );
+    expect(pinned.get('Res')?.changeType).toBe(pinnedReturning ? 'UPDATE' : 'NO_CHANGE');
+
     const sdk = await calc.calculateDiff(
       stateOf(resourceType, 'sdk', declared),
       template,
@@ -107,6 +126,7 @@ describe('a cc-api record compares in the form its route sends (#9300)', () => {
 
   it('reached both arms: some records return to their SDK provider, most stay', () => {
     expect(returningTypes.size).toBeGreaterThan(0);
+    expect(pinnedTypes.size).toBeGreaterThan(0);
     expect(types.length - returningTypes.size).toBeGreaterThan(100);
   });
 

@@ -92,7 +92,8 @@ export class DiffCalculator {
     updatePolicy?: boolean,
     prefixRenames?: ReadonlyMap<string, PrefixRenameDirection>,
     scalarConversion?: DiffScalarConversion,
-    withheldNames?: ReadonlySet<string>
+    withheldNames?: ReadonlySet<string>,
+    pinnedToCcApi?: ReadonlySet<string>
   ): Promise<Map<string, ResourceChange>> {
     return calculateDiff.call(
       this,
@@ -112,7 +113,8 @@ export class DiffCalculator {
       updatePolicy,
       prefixRenames,
       scalarConversion,
-      withheldNames
+      withheldNames,
+      pinnedToCcApi
     );
   }
 
