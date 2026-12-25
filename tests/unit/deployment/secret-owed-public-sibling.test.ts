@@ -66,10 +66,13 @@ const cross = <A, B>(as: readonly A[], bs: readonly B[]): Array<A & B> =>
   as.flatMap((a) => bs.map((b) => ({ ...a, ...b })));
 const each = <K extends string, V>(key: K, values: readonly V[]): Array<Record<K, V>> =>
   values.map((value) => ({ [key]: value }) as Record<K, V>);
+/** A nested stack that still owes its reader the parent's key: main deploys the earlier template. */
+const goesBackAsMain = (r: { source: string; next: string; how: string; event: string }): boolean =>
+  r.source === 'into child key' && r.next === 'back' && r.how === 'automatic' && r.event.startsWith('R ');
 const ROWS = cross(
   cross(cross(each('source', SOURCES), each('pub', PUBS)), cross(each('place', PLACES), each('kms', [true, false]))),
   cross(cross(each('readsBack', [true, false]), each('event', EVENTS)), cross(each('how', HOWS), each('next', NEXTS)))
-).filter((r) => (r.event.startsWith('none') ? /child/.test(r.source) && !/^child/.test(r.source) : true) && (r.how === 'no rollback' || r.next !== 'p2 in the failed run')).filter((_row, at) => at % 41 === 0);
+).filter((r) => (r.event.startsWith('none') ? /child/.test(r.source) && !/^child/.test(r.source) : true) && (r.how === 'no rollback' || r.next !== 'p2 in the failed run')).filter((r, at) => at % 41 === 0 || (r.source === 'child key' && r.event === 'R refused' && r.how === 'no rollback' && r.place === 'member' && r.pub === 'literal') || (goesBackAsMain(r) && r.place === 'member'));
 it.each(ROWS)('$source $pub $place $kms $readsBack $event $how $next', async (row) => {
   const { source, pub, place, event, how, next } = row;
   KMS.down = !row.kms;
@@ -136,11 +139,9 @@ it.each(ROWS)('$source $pub $place $kms $readsBack $event $how $next', async (ro
   const go = async (to: Edit): Promise<void> => {
     const error = await run(to);
     const right = live().includes(to.pub) && live().includes(secretNow(to.serial));
+    if (goesBackAsMain(row)) expect(error).toBe('');
     if (error === '') expect(live()).toContain(to.pub);
-    // A nested stack nothing changed in is not run, as on main: the mark waits for the next run.
-    const marked = [...h.states.values()].some((at) => at.resources['R']?.secretResends);
-    const unrun = /^(inside|into)/.test(source) && marked;
-    if (!right && !unrun) expect([error, ...WARNED].join('\n')).toMatch(/\b(R|Child)\b/);
+    if (!right) expect([error, ...WARNED].join('\n')).toMatch(/\b(R|Child)\b/);
     expect(deadKey(), 'deleted a key in use').toBe(false);
   };
   await go(at);

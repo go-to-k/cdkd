@@ -458,8 +458,9 @@ is not affected.
 
 If a deploy with `--no-rollback` updates the custom resource and then fails
 before it updates a reader, the record keeps that the reader is behind. The next
-deploy sends the reader again, or refuses it and names the attribute it cannot
-read, and does not report it as unchanged.
+deploy sends the reader again. If it cannot read the attribute, it leaves the
+reader as it is, names the attribute in a warning, and says so again each time
+until the value is sent.
 
 A record an older cdkd wrote can hold such a piece in the clear. cdkd cannot
 tell whether it is still the current one, so a deploy refuses the resource, as

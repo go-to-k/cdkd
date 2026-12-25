@@ -1,4 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vite-plus/test';
+import { noteOwedRow } from '../../../src/deployment/owed-public-parts.js';
 import {
   findCreateOnlyCredentialReads,
   findMaskedCrossStackReads,
@@ -522,5 +523,49 @@ describe('refusal texts (go-to-k/cdkd#8832)', () => {
     const text = renderCredentialIdentityReads([{ ...READ, consumer: 'Secret', property: 'Name' }]);
     expect(text).toContain('Secret.Name reads Key.SecretAccessKey');
     expect(text).toContain('Do not name a resource from the secret');
+  });
+});
+
+describe('another stack\'s masked output in a resource only a mark asks to send', () => {
+  const find = (rows: PropertyChange[], recreated = false) =>
+    findMaskedCrossStackReads({
+      changes: new Map([
+        [
+          'Reader',
+          {
+            logicalId: 'Reader',
+            changeType: 'UPDATE',
+            resourceType: 'AWS::SSM::Parameter',
+            propertyChanges: rows,
+          } as unknown as ResourceChange,
+        ],
+      ]),
+      template: {
+        Resources: {
+          Reader: { Type: 'AWS::SSM::Parameter', Properties: { Value: { 'Fn::ImportValue': 'E' } } },
+        },
+      } as unknown as CloudFormationTemplate,
+      resolve: async (_node, reads) => {
+        reads.push({ kind: 'cross-stack', display: 'E' });
+        return '***';
+      },
+      ...(recreated && { recreateTargets: new Set(['Reader']) }),
+    });
+  const row = (path: string, owed: boolean): PropertyChange => {
+    const pc: PropertyChange = { path, oldValue: '***', newValue: '***', requiresReplacement: false };
+    if (owed) noteOwedRow(pc);
+    return pc;
+  };
+
+  it('does not refuse the plan', async () => {
+    expect(await find([row('Value', true)])).toEqual([]);
+  });
+
+  it.each([
+    ['beside another change', [row('Value', true), row('Description', false)], false],
+    ['without a mark', [row('Value', false)], false],
+    ['when it is recreated', [row('Value', true)], true],
+  ])('refuses %s', async (_name, rows, recreated) => {
+    expect(await find(rows, recreated)).toEqual([{ consumer: 'Reader', display: 'E' }]);
   });
 });

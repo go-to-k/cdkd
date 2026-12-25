@@ -65,6 +65,10 @@ export function runAgainForOwed(record: ResourceState): ResourceState {
   return withUnsettledProperties(record, [RUN_AGAIN_KEY]);
 }
 
+/** Whether `key` is unsettled only to make the next deploy run a nested stack: no provider marks it. */
+export const isRunAgainKey = (resourceType: string, key: string): boolean =>
+  resourceType === 'AWS::CloudFormation::Stack' && key === RUN_AGAIN_KEY;
+
 /** `record` without the marks `drop` names. */
 export function withoutSecretResends<R extends { secretResends?: unknown }>(
   record: R,

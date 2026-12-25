@@ -8,7 +8,7 @@ import { recreateDirectionFor } from '../routing.js';
 import type { resolveUpdateInputs } from './resolve-inputs.js';
 import { eachAttributeRead } from '../../nested-output-reads.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
-import { secretResendOf, withSecretResends } from '../../secret-resends.js';
+import { isRunAgainKey, secretResendOf, withSecretResends } from '../../secret-resends.js';
 import type { SecretResend } from '../../../types/state/resource-state.js';
 import {
   holdsMaskLeaf,
@@ -17,6 +17,8 @@ import {
 import { isCreateOnlyCredentialAttribute } from '../../../provisioning/create-only-credential-attributes.js';
 import type { RedactedAttributeRead } from '../../intrinsic-resolver/context/refusals.js';
 import { supplyAgain } from '../owed-readers.js';
+import { outputGenerationsOf } from '../output-generations.js';
+import { NESTED_STACK_TYPE } from '../../masked-property-fingerprints/input-walk.js';
 import type { SecretMove } from '../sent-verdicts.js';
 
 /**
@@ -62,8 +64,15 @@ export async function leavesUnresolvedReads(
           inputFingerprint: await resolved.inputFingerprintOf?.(pc.path),
         })
       : isOwedOnly(pc, record, desired));
-  let edited = update.unsettledNames.size > 0;
-  for (const pc of change.propertyChanges ?? []) edited ||= !(await owedOnly(pc));
+  const runsAgain = (key: string): boolean => isRunAgainKey(record.resourceType, key);
+  let edited =
+    change.propertyChanges === undefined ||
+    engine.replacementRun.resentUpdates.has(logicalId) ||
+    [...update.unsettledNames].some((key) => !runsAgain(key));
+  for (const pc of change.propertyChanges ?? []) {
+    if (pc.unsettled !== true || !runsAgain(pc.path)) edited ||= !(await owedOnly(pc));
+  }
+  const marked = edited || update.unsettledNames.size > 0;
   if (edited && reads.some((read) => alwaysMasked(read, context.resources))) return false;
 
   const redacted = new Set(reads.map((read) => JSON.stringify([read.logicalId, read.key])));
@@ -80,11 +89,11 @@ export async function leavesUnresolvedReads(
     if (here.length === 0) continue;
     const now = readMoveOf(key);
     const owed = secretResendOf(record, key);
-    if (now === 'same' && owed === undefined && !edited) continue;
+    if (now === 'same' && owed === undefined && !marked) continue;
     left.push([key, owed ?? { move: now === 'moved' ? 'moved' : 'unknown' }]);
     for (const read of here) shown.add(read);
   }
-  if (left.length === 0) return !edited;
+  if (left.length === 0) return !marked;
   update.stateResources[logicalId] = withSecretResends(
     update.stateResources[logicalId] ?? record,
     left.filter(([key]) => {
@@ -140,13 +149,21 @@ function readersBehind(
 
 type Resources = Readonly<Record<string, ResourceState>>;
 
-/** Whether no cdkd ever recorded the value `read` serves. */
+/** Whether an older cdkd would have stored the value `read` serves as `***` too, and refuses it. */
 function alwaysMasked(read: RedactedAttributeRead, resources: Resources): boolean {
-  return (
-    read.kind !== 'attribute' ||
-    read.declaredNoEcho === true ||
-    isCreateOnlyCredentialAttribute(resources[read.logicalId ?? '']?.resourceType, read.key ?? '')
-  );
+  if (read.kind !== 'attribute' || read.declaredNoEcho === true) return true;
+  const producer = resources[read.logicalId ?? ''];
+  const name = read.key ?? '';
+  if (producer === undefined || isCreateOnlyCredentialAttribute(producer.resourceType, name)) {
+    return true;
+  }
+  if (read.unresolvedReferences !== undefined || read.cutReference === true) return false;
+  if (producer.resourceType === NESTED_STACK_TYPE) {
+    const known = outputGenerationsOf(producer.nestedOutputGenerations);
+    return !Object.hasOwn(known, name.replace(/^Outputs\./, ''));
+  }
+  // Masked for what its producer was given, or else declared `NoEcho` in an older record.
+  return !holdsMaskLeaf(producer.properties) && !valueMentionsDynamicReference(producer.properties);
 }
 
 /** `reads`: each credential as `Producer.Attribute`. */

@@ -7,7 +7,7 @@ import {
 } from '../provisioning/create-only-properties.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
-import { secretResendOf } from './secret-resends.js';
+import { isRunAgainKey, secretResendOf } from './secret-resends.js';
 import { isOwedRow } from './owed-public-parts.js';
 import { displayIdent } from '../utils/display-safe.js';
 import {
@@ -153,7 +153,11 @@ function withoutOwedRows(
 ): ResourceChange {
   if (change.changeType !== 'UPDATE' || change.providerReplacement !== undefined) return change;
   const rows = change.propertyChanges ?? [];
-  const left = rows.filter((pc) => !isOwedOnly(pc, record, definition.Properties));
+  const left = rows.filter(
+    (pc) =>
+      !isOwedOnly(pc, record, definition.Properties) &&
+      !(pc.unsettled === true && isRunAgainKey(record.resourceType, pc.path))
+  );
   return left.length === rows.length ? change : { ...change, propertyChanges: left };
 }
 
