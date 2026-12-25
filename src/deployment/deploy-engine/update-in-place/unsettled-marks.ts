@@ -3,6 +3,9 @@ import {
   isReplacedEvidencePath,
 } from '../../../provisioning/cloud-control/elb-classic-held-before.js';
 import { type DeployEngine } from '../../deploy-engine.js';
+import { CloudControlProvider } from '../../../provisioning/cloud-control-provider.js';
+import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
+import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
@@ -85,5 +88,34 @@ export function unsettledMarkSinks(
         if (typeof item === 'string' && item !== '') names.add(item);
       byPath.set(path, names);
     },
+  };
+}
+
+/**
+ * Notes that AWS accepted a write of this update, so a failure after it (a wait, a second call) is
+ * reverted from what was sent. Cloud Control marks what its patch touched, a nested stack's writes
+ * belong to its own resources, and a custom resource's handler answers for its own.
+ */
+export function acceptedWriteNoter(
+  engine: Pick<DeployEngine, 'replacementRun'>,
+  update: { logicalId: string; resourceType: string; provider: ResourceProvider }
+): { note: (() => void) | undefined; stop: () => void } {
+  // The writes after a provider starts its own replacement go to the new copy.
+  let replacing = false;
+  const stop = (): void => {
+    replacing = true;
+  };
+  if (
+    update.provider instanceof CloudControlProvider ||
+    update.resourceType === 'AWS::CloudFormation::Stack' ||
+    isCustomResourceType(update.resourceType)
+  ) {
+    return { note: undefined, stop };
+  }
+  return {
+    note: () => {
+      if (!replacing) engine.replacementRun.acceptedWrites.add(update.logicalId);
+    },
+    stop,
   };
 }

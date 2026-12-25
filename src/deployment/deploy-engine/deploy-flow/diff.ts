@@ -1,3 +1,4 @@
+import { planResentUpdates } from '../../resent-updates.js';
 import { settleStackTagChildRuns } from '../../nested-stack-tags.js';
 import { numberParameterText } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
@@ -169,6 +170,7 @@ export async function calculateDeployDiff(
       ? engine.options.pinCcApi.logicalIds
       : undefined
   );
+  planResentUpdates(changes, effectiveTemplate, engine.replacementRun.resentUpdates);
   const expectedChildTags = await settleStackTagChildRuns({
     changes,
     template: effectiveTemplate,

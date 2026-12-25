@@ -32,7 +32,11 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
       options: { ...(parentStackInfo !== undefined && { parentStackInfo }) },
       rollbackDeps: () => ({ options: {} }),
       attemptedResolvedProps: new Map(),
-      replacementRun: { oldDeletedBeforeCreate: new Set(), replacementAttemptField: () => ({}) },
+      replacementRun: {
+        acceptedWrites: new Set(),
+        oldDeletedBeforeCreate: new Set(),
+        replacementAttemptField: () => ({}),
+      },
       unsettledMarks: new Map(),
     },
     stackName: 'Stack',

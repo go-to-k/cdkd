@@ -1905,7 +1905,7 @@ resolvers need both halves of a mapping pair. Supply the new inline template
 when switching from S3. To switch an EventBridge grant from individual fields
 to `Statement`, use a new `StatementId` for the replacement. Do not combine
 `Action` or `Principal` with `Statement`. Removing `AccessControl` from an S3
-bucket does not establish that earlier ACL grants were removed.
+bucket resets its ACL to `Private`, as CloudFormation does.
 
 On a CodeStar Notifications rule, cdkd allows removal of the singular
 `EventTypeId` while `EventTypeIds` is present and of `TargetAddress` while

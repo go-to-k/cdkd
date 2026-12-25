@@ -110,6 +110,8 @@ export interface FailedOperation {
   nameTakenAtCreate?: true | undefined;
   nameHeldBy?: string | undefined;
   ownUpdateMarked?: true | undefined;
+  /** AWS accepted a write of this UPDATE, and no unsettled mark says which keys it reached. */
+  acceptedWrite?: true | undefined;
   /**
    * Resolved desired properties; without them a Cloud Control revert patch (previous-vs-attempted)
    * is empty.

@@ -91,13 +91,16 @@ state matches AWS after the rollback.
 ### The resource whose update failed
 
 An update can fail after AWS accepted part of it: a DynamoDB index that is
-still building, an encryption change in progress, or a Cloud Control handler
-that changed one property and then failed on the next. cdkd records those
-properties as unsettled. On the Cloud Control route that is every property
-the failed update sent, unless Cloud Control refused the request outright or
-its handler found no resource to update. The automatic rollback waits for them to stop
-changing, up to 30 minutes, and then sets them back to the properties cdkd
-had recorded, as CloudFormation rolls back a failed update. An item the failed
+still building, an ECS service whose new tasks never start, or a Cloud Control
+handler that changed one property and then failed on the next. cdkd records
+those properties as unsettled. That is every property the failed update
+changed, once AWS accepted one of its writes. A few providers, such as
+DynamoDB tables, record only the properties whose own write was sent. An
+update AWS refused outright records nothing, and neither does a custom
+resource, whose handler cdkd cannot read back: revert it with
+`cdkd rollback <stack> --revert-failed`. The automatic rollback waits for the
+recorded properties to stop changing, up to 30 minutes, and then sets them
+back to the properties cdkd had recorded, as CloudFormation rolls back a failed update. An item the failed
 update added, such as that index, is deleted, but only when the update itself
 added it and the recorded properties do not name it.
 

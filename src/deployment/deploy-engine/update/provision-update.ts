@@ -164,7 +164,8 @@ export async function provisionUpdate(
     lostChild === undefined &&
     recreateDirectionFor(engine.options, stackName, logicalId) === undefined &&
     recordMatchesDesired &&
-    unsettledNames.size === 0;
+    unsettledNames.size === 0 &&
+    !engine.replacementRun.resentUpdates.has(logicalId);
   const mayTakeNoChangeSkip =
     unchangedApartFromHeal &&
     change.nestedChildHeal !== true &&

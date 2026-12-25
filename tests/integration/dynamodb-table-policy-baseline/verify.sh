@@ -219,6 +219,23 @@ PHYS_AFTER=$(state_json | jq -r --arg id "$(table_id)" '.resources[$id].physical
 echo "    OK: --revert restored the tag on the same table (identity proven, CreationDateTime and physicalId kept since before the tag change)"
 check_drift "drift --revert"
 
+echo "==> A failed table update whose old values AWS spells its own way: the rollback settles them (#9327)"
+CDKD_TEST_SPELLING=base deploy_phase false v2
+SPELL_LOG="$(mktemp)"
+SPELL_RC=0
+CDKD_TEST_SPELLING=fail deploy_phase false v2 >"${SPELL_LOG}" 2>&1 || SPELL_RC=$?
+cat "${SPELL_LOG}"
+[ "${SPELL_RC}" -ne 0 ] || { echo "FAIL: the deploy naming a missing stream succeeded" >&2; exit 1; }
+INDEX=$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
+  --query 'Table.GlobalSecondaryIndexes[0].OnDemandThroughput.MaxReadRequestUnits' --output text)
+case "${INDEX}" in None | -1) ;; *) echo "FAIL: the rollback left the index limit at ${INDEX}" >&2; exit 1 ;; esac
+check_live_policy present
+UNSETTLED=$(state_json | jq -c --arg id "$(table_id)" '.resources[$id].unsettledProperties // []')
+[ "${UNSETTLED}" = '[]' ] || { echo "FAIL: ${UNSETTLED} stayed unsettled after the rollback restored them" >&2; exit 1; }
+rm -f "${SPELL_LOG}"
+export CDKD_TEST_SPELLING=base
+check_drift "the rollback of a failed table update"
+
 echo "==> Destroy and verify resources and state are gone"
 env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force

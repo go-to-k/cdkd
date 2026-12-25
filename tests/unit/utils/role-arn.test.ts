@@ -54,7 +54,10 @@ import {
 } from '../../../src/utils/aws-client-defaults.js';
 
 // awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = {
+  requestHandler: expect.any(NodeHttpHandler),
+  logger: expect.any(Object),
+};
 
 /** The single mocked child logger every case in this file shares. */
 const roleArnLogger = getLogger().child('role-arn');

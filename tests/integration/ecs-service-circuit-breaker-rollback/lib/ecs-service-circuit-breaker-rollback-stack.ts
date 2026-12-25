@@ -9,6 +9,8 @@ export class EcsServiceCircuitBreakerRollbackStack extends cdk.Stack {
     super(scope, id, props);
 
     const update = process.env.CDKD_TEST_UPDATE === 'true';
+    // go-to-k/cdkd#9326: ECS accepts the update, but its tasks never start.
+    const badImage = process.env.CDKD_TEST_BAD_IMAGE === 'true';
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 1,
@@ -24,13 +26,15 @@ export class EcsServiceCircuitBreakerRollbackStack extends cdk.Stack {
       memoryLimitMiB: 512,
     });
     taskDefinition.addContainer('App', {
-      image: ecs.ContainerImage.fromRegistry('public.ecr.aws/docker/library/busybox:latest'),
+      image: ecs.ContainerImage.fromRegistry(
+        `public.ecr.aws/docker/library/busybox:${badImage ? 'cdkd-no-such-tag' : 'latest'}`
+      ),
       command: ['sleep', '3600'],
     });
     const service = new ecs.FargateService(this, 'Svc', {
       cluster,
       taskDefinition,
-      desiredCount: 0,
+      desiredCount: badImage ? 1 : 0,
       assignPublicIp: true,
       vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
       minHealthyPercent: update ? 50 : 100,

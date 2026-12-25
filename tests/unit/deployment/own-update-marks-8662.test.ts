@@ -19,9 +19,11 @@ const op = (logicalId: string, changeType: FailedOperation['changeType']): Faile
   resourceType: 'AWS::ApiGateway::Method',
 });
 
-const marks = (entries: Record<string, string[]>): { unsettledMarks: Map<string, Set<string>> } => ({
-  unsettledMarks: new Map(Object.entries(entries).map(([id, names]) => [id, new Set(names)])),
-});
+const marks = (entries: Record<string, string[]>, accepted: string[] = []) =>
+  ({
+    unsettledMarks: new Map(Object.entries(entries).map(([id, names]) => [id, new Set(names)])),
+    replacementRun: { acceptedWrites: new Set(accepted) },
+  }) as unknown as Parameters<typeof stampOwnUpdateMarks>[0];
 
 describe('stampOwnUpdateMarks', () => {
   it('sets the flag on a failed UPDATE with run marks only, and returns what it set', () => {
@@ -50,6 +52,21 @@ describe('syncOwnUpdateMarks', () => {
     expect(reverted).not.toHaveProperty('ownUpdateMarked');
     expect(kept.ownUpdateMarked).toBe(true);
     for (const o of [none, create]) expect(o).not.toHaveProperty('ownUpdateMarked');
+  });
+});
+
+describe('an update AWS accepted a write of, with no mark of its own (go-to-k/cdkd#9326)', () => {
+  it('is flagged apart from a marked one, and cleared once a revert dropped it', () => {
+    const accepted = op('A', 'UPDATE');
+    const both = op('B', 'UPDATE');
+    const create = op('C', 'CREATE');
+    const engine = marks({ B: ['X'] }, ['A', 'B', 'C']);
+    expect(stampOwnUpdateMarks(engine, [accepted, both, create])).toEqual([accepted, both]);
+    expect(accepted).toEqual({ ...op('A', 'UPDATE'), acceptedWrite: true });
+    expect(both).toEqual({ ...op('B', 'UPDATE'), ownUpdateMarked: true });
+    expect(create).toEqual(op('C', 'CREATE'));
+    expect(syncOwnUpdateMarks(marks({}), [accepted])).toEqual([accepted]);
+    expect(accepted).toEqual(op('A', 'UPDATE'));
   });
 });
 

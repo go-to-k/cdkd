@@ -34,6 +34,12 @@
    shows the change seconds later, and a feature can never be removed.
    CloudFormation completes the update.
 
+   And an update through an SDK PROVIDER that fails after AWS accepted a write
+   (go-to-k/cdkd#9326): an `AWS::ECS::Service` update to an image that cannot
+   be pulled is accepted by UpdateService and fails in the wait for a steady
+   state; the rollback deleted the new task definition and left the service
+   on it (us-east-1, 2026-12-25).  CloudFormation puts the service back.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/cloud-control/ec2-instance-restart.ts
      src/provisioning/cloud-control/update.ts
@@ -47,6 +53,8 @@
      src/deployment/deploy-engine/rollback/settle.ts
      src/deployment/deploy-engine/execute/own-update-marks.ts
      src/provisioning/cloud-control/update-conflict-resend.ts
+     src/deployment/deploy-engine/update-in-place/unsettled-marks.ts
+     src/utils/accepted-writes.ts
 
    Code map:
      DeleteOutside  someone deletes the resource before the deploy.
@@ -62,6 +70,12 @@
                     refuses the patch before any call; RefusalMarksNothing
                     (main, #8750) marks nothing for it (failed-update-marks.ts#handlerRefusedUpdate,
                     handlerRefusedUpdate); before, it marked the patch's keys.
+
+                    SdkRoute: the update runs in an SDK provider.  MarkAccepted
+                    (main, #9326): unsettled-marks.ts#acceptedWriteMarker marks
+                    every changed key once the SDK logs an accepted write
+                    (accepted-writes.ts#noteAcceptedCall); before, only a
+                    provider that marked its own keys did.
 
      ReportApplied  the handler made the whole change and reported a failure;
                     the read does not show it yet (`lag`).
@@ -148,7 +162,7 @@ EXTENDS Naturals
 
 CONSTANTS MarkSent, RecreateOwn, TruthfulClaim, OwnMarksOnly, JournalOwnMarks,
           RestartFailedStop, RefusalMarksNothing, DropKeptUnchanged, SettleSecondCall,
-          WholeOnRefusal
+          WholeOnRefusal, SdkRoute, MarkAccepted
 
 VARIABLES exists, val, uns, stale, remarked, phase, outside, verdict, ok, stopped,
           refused, staleRefused, nextOk, whole, lag, respelled
@@ -173,7 +187,8 @@ Fail(k) ==
   /\ IF exists THEN k \in {"partial", "delete", "nothing", "notupdatable"} ELSE k = "notfound"
   /\ val' = IF k = "partial" THEN "new" ELSE val
   /\ exists' = (exists /\ k # "delete")
-  /\ uns' = (MarkSent /\ k # "notfound" /\ ~(RefusalMarksNothing /\ k = "notupdatable"))
+  /\ uns' = IF SdkRoute THEN MarkAccepted /\ k \in {"partial", "delete"}
+            ELSE MarkSent /\ k # "notfound" /\ ~(RefusalMarksNothing /\ k = "notupdatable")
   /\ refused' = (k = "notupdatable")
   /\ remarked' \in (IF stale /\ uns' THEN BOOLEAN ELSE {FALSE})
   \* Stop: the handler may have stopped the (live) instance before failing.

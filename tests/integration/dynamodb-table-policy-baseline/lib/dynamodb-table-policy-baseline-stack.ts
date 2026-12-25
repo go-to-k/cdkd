@@ -28,6 +28,44 @@ export class DynamoDBTablePolicyBaselineStack extends cdk.Stack {
       }),
     });
 
+    // go-to-k/cdkd#9327: AWS returns NonKeyAttributes in another order, and a bare account id as the
+    // root ARN. `fail` changes both, then names a stream that does not exist.
+    const spelling = process.env.CDKD_TEST_SPELLING;
+    if (spelling !== undefined) {
+      const cfn = table.node.defaultChild as dynamodb.CfnTable;
+      const fail = spelling === 'fail';
+      cfn.attributeDefinitions = [
+        { attributeName: 'pk', attributeType: 'S' },
+        { attributeName: 'g', attributeType: 'S' },
+      ];
+      cfn.globalSecondaryIndexes = [
+        {
+          indexName: 'idx',
+          keySchema: [{ attributeName: 'g', keyType: 'HASH' }],
+          projection: { projectionType: 'INCLUDE', nonKeyAttributes: ['x', 'y'] },
+          ...(fail && { onDemandThroughput: { maxReadRequestUnits: 10 } }),
+        },
+      ];
+      cfn.resourcePolicy = {
+        policyDocument: {
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Effect: 'Allow',
+              Principal: { AWS: this.account },
+              Action: fail ? 'dynamodb:Query' : 'dynamodb:GetItem',
+              Resource: '*',
+            },
+          ],
+        },
+      };
+      if (fail) {
+        cfn.kinesisStreamSpecification = {
+          streamArn: `arn:aws:kinesis:${this.region}:${this.account}:stream/cdkd-9327-none`,
+        };
+      }
+    }
+
     // go-to-k/cdkd#6609 slice E: a tag whose value a later phase changes
     // (`CDKD_TEST_TAG`). ListTagsOfResource lags a TagResource by seconds.
     cdk.Tags.of(table).add('Lag6609e', process.env.CDKD_TEST_TAG ?? 'v1');

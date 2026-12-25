@@ -36,6 +36,7 @@ import {
   addedByFailedUpdateWarning,
   settleUnsettledPrevious,
   splitUnhandledRemovals,
+  deployedBaseline,
   unsettledAfterUpdateWithItems,
 } from '../unsettled-convergence.js';
 import { namesToConfirm } from '../confirmed-lists.js';
@@ -55,7 +56,13 @@ import { type ResourceState, hasUnverifiableParameterRefusal } from '../../types
 import { customResourceStackIdField } from '../../provisioning/custom-resource-stack-id.js';
 import { recordedTypedPayloadLeavesOf } from '../../provisioning/custom-resource-payload-types.js';
 import { customResourcePayloadLeaves } from './custom-resource-payload-leaves.js';
-import { recordObservedContext, unsettledMarkSinks } from './update-in-place/unsettled-marks.js';
+import {
+  acceptedWriteNoter,
+  recordObservedContext,
+  unsettledMarkSinks,
+} from './update-in-place/unsettled-marks.js';
+import { withAcceptedWrites } from '../../utils/accepted-writes.js';
+import { previousAsSent } from '../resent-updates.js';
 import { withPendingRemovalReadds } from './update-in-place/pending-removal-readds.js';
 import { removedReferentsContext } from './update-in-place/removed-referents.js';
 import { updatePolicyContext } from './update-policy.js';
@@ -231,7 +238,11 @@ export async function updateInPlace(
           conditions,
         })
       : undefined;
-  const previousForUpdate = reattached?.previous ?? previousWithSecretsDropped;
+  const previousForUpdate = previousAsSent(
+    reattached?.previous ?? previousWithSecretsDropped,
+    updateProps,
+    engine.replacementRun.resentUpdates.get(logicalId)
+  );
   const changedForProvider = new Set(changedProperties);
   const noEchoOnlyForProvider = new Set(noEchoOnlyChangedProperties ?? []);
   for (const key of new Set([
@@ -346,59 +357,73 @@ export async function updateInPlace(
         attempts++;
         // Bind the secrets scope on update too, or an existing nested stack persists the parent's
         // plaintext.
+        const sinks = unsettledMarkSinks(engine, logicalId, resolvedProps, currentResource);
+        const accepted = acceptedWriteNoter(engine, {
+          logicalId,
+          resourceType,
+          provider: updateProvider,
+        });
         return withCurrentResourceSecrets(updateSecrets, () =>
-          updateProvider.update(
-            logicalId,
-            currentResource.physicalId,
-            resourceType,
-            removal.properties,
-            previousSettled,
-            {
-              maskSecrets: createSecretMasker(updateSecrets),
-              maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
-              expectedRegion: engine.stackRegion,
-              beforeReplace: async (order) => {
-                await clearForReplacement(attempts === 1);
-                if (order === 'create-first' && attempts === 1) {
-                  engine.replacementRun.noteReplacementAttempt(logicalId);
-                }
-                if (order === 'delete-first') {
-                  await engine.replacementRun.markBeforeOldDelete(logicalId);
-                }
-              },
-              beforeOldDelete: async () => {
-                try {
-                  await engine.replacementRun.markBeforeOldDelete(logicalId);
-                } catch (error) {
-                  oldDeleteWithheld = true;
-                  throw error;
-                }
-                engine.replacementRun.noteOldDeleteSent(logicalId);
-              },
-              recordedAttributes: currentResource.attributes,
-              recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
-              ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
-              ...(typedPayloadLeaves !== undefined && {
-                typedPayloadLeaves,
-                previousTypedPayloadLeaves: recordedTypedPayloadLeavesOf(currentResource),
-              }),
-              ...(currentResource.customResourceStackId !== undefined && {
-                recordedCustomResourceStackId: currentResource.customResourceStackId,
-              }),
-              ...removal.context,
-              changedProperties: changedForProvider,
-              ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
-              ...unsettledMarkSinks(engine, logicalId, resolvedProps, currentResource),
-              ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
-              ...recordObservedContext(unsettled, currentResource),
-              ...removedReferentsContext(engine.stackRecordsView, currentResource),
-              ...(unsettledItems.size > 0 && { unsettledItems }),
-              ...(unchangedWriteOnlySecrets !== undefined && {
-                unchangedWriteOnlySecretProperties: unchangedWriteOnlySecrets,
-              }),
-              ...updatePolicy,
-              ...rollingSignalsFor(engine, logicalId),
-            }
+          withAcceptedWrites(accepted.note, () =>
+            updateProvider.update(
+              logicalId,
+              currentResource.physicalId,
+              resourceType,
+              removal.properties,
+              previousSettled,
+              {
+                maskSecrets: createSecretMasker(updateSecrets),
+                maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
+                expectedRegion: engine.stackRegion,
+                beforeReplace: async (order) => {
+                  accepted.stop();
+                  await clearForReplacement(attempts === 1);
+                  if (order === 'create-first' && attempts === 1) {
+                    engine.replacementRun.noteReplacementAttempt(logicalId);
+                  }
+                  if (order === 'delete-first') {
+                    await engine.replacementRun.markBeforeOldDelete(logicalId);
+                  }
+                },
+                beforeOldDelete: async () => {
+                  try {
+                    await engine.replacementRun.markBeforeOldDelete(logicalId);
+                  } catch (error) {
+                    oldDeleteWithheld = true;
+                    throw error;
+                  }
+                  engine.replacementRun.noteOldDeleteSent(logicalId);
+                },
+                recordedAttributes: currentResource.attributes,
+                recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
+                ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
+                ...(typedPayloadLeaves !== undefined && {
+                  typedPayloadLeaves,
+                  previousTypedPayloadLeaves: recordedTypedPayloadLeavesOf(currentResource),
+                }),
+                ...(currentResource.customResourceStackId !== undefined && {
+                  recordedCustomResourceStackId: currentResource.customResourceStackId,
+                }),
+                ...removal.context,
+                changedProperties: changedForProvider,
+                ...noEchoUpdateContext(
+                  engine,
+                  logicalId,
+                  noEchoOnlyForProvider,
+                  changedForProvider
+                ),
+                ...sinks,
+                ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
+                ...recordObservedContext(unsettled, currentResource),
+                ...removedReferentsContext(engine.stackRecordsView, currentResource),
+                ...(unsettledItems.size > 0 && { unsettledItems }),
+                ...(unchangedWriteOnlySecrets !== undefined && {
+                  unchangedWriteOnlySecretProperties: unchangedWriteOnlySecrets,
+                }),
+                ...updatePolicy,
+                ...rollingSignalsFor(engine, logicalId),
+              }
+            )
           )
         );
       },
@@ -409,6 +434,7 @@ export async function updateInPlace(
     );
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);
+    engine.replacementRun.acceptedWrites.delete(logicalId);
     attemptMarks = engine.unsettledItemMarks.get(logicalId);
     engine.unsettledItemMarks.delete(logicalId);
     // Only the provider's own partial replacement goes here; the deliberate Retain survivor is
@@ -546,6 +572,7 @@ export async function updateInPlace(
         names: namesToConfirm(unsettled, result),
         desired: updateProps,
         attemptedItems: unsettledItems,
+        baseline: deployedBaseline(currentResource, updateProps, previousSettled),
       });
   if (stillUnsettled.length > 0) {
     engine.logger.warn(

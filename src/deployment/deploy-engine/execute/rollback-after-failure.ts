@@ -35,6 +35,7 @@ import { dropUnsettledMarks, recordUnsettledMarks } from './helpers.js';
 import {
   journalOwnUpdateMarks,
   ranOwnUpdateMarks,
+  ranAcceptedWrite,
   syncOwnUpdateMarks,
 } from './own-update-marks.js';
 import {
@@ -240,7 +241,11 @@ export async function rollbackFailedDeploy(
         }),
         stillRunning: (logicalId) => engine.inFlightBodies.get(logicalId),
         recordMarks: (logicalId) => recordUnsettledMarks(engine, newResources, logicalId),
-        onReverted: (logicalId, settled) => dropUnsettledMarks(engine, logicalId, settled),
+        acceptedWrite: (logicalId) => ranAcceptedWrite(engine, logicalId),
+        onReverted: (logicalId, settled) => {
+          dropUnsettledMarks(engine, logicalId, settled);
+          engine.replacementRun.acceptedWrites.delete(logicalId);
+        },
       },
       autoRollbackJournaled
     );

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
 import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
@@ -19,6 +20,7 @@ import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address
 import type { ResourceState } from '../types/state.js';
 import {
   isUsableAttemptedName,
+  unsettledPropertiesOf,
   withUnsettledItems,
   withUnsettledProperties,
 } from '../state/unsettled-properties.js';
@@ -417,6 +419,55 @@ export function sentValueUnheld(
   );
 }
 
+type SameValue = (a: unknown, b: unknown) => boolean;
+
+/** What AWS showed for the recorded values while they were deployed, in AWS's own spelling. */
+export interface HeldBaseline {
+  readonly observed: Readonly<Record<string, unknown>> | undefined;
+  /** Whether `observed` was read for the value this update sent, and the match is no stale read. */
+  readonly trusts: (name: string, same: SameValue) => boolean;
+}
+
+const sentAsRecorded = (
+  record: ResourceState,
+  sent: Readonly<Record<string, unknown>>,
+  name: string
+): boolean => sent[name] !== undefined && isDeepStrictEqual(record.properties?.[name], sent[name]);
+
+/**
+ * The baseline of the record a rollback goes back to, as journaled: it predates every name it does
+ * not mark itself, and a value the replay kept instead was never observed with it.
+ */
+export function restoredBaseline(
+  restored: ResourceState,
+  sent: Readonly<Record<string, unknown>>
+): HeldBaseline {
+  const marked = unsettledPropertiesOf(restored);
+  return {
+    observed: restored.observedProperties,
+    trusts: (name) =>
+      !marked.has(name) && sentAsRecorded(restored, sent, name),
+  };
+}
+
+/**
+ * The baseline of the record a deploy updates. A read taken after the marks may hold what AWS
+ * still has to change, so trust it only where the update moved AWS to it.
+ */
+export function deployedBaseline(
+  record: ResourceState,
+  sent: Readonly<Record<string, unknown>>,
+  before: Readonly<Record<string, unknown>>
+): HeldBaseline {
+  const observed = record.observedProperties;
+  return {
+    observed,
+    trusts: (name, same) =>
+      sentAsRecorded(record, sent, name) &&
+      !same(before[name], observed?.[name]),
+  };
+}
+
 export async function unsettledAfterUpdate(
   args: Identity & {
     names: ReadonlySet<string>;
@@ -424,6 +475,7 @@ export async function unsettledAfterUpdate(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
+    baseline?: HeldBaseline | undefined;
   }
 ): Promise<string[]> {
   return (await unsettledAfterUpdateWithItems(args)).kept;
@@ -436,6 +488,7 @@ export async function unsettledAfterUpdateWithItems(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
+    baseline?: HeldBaseline | undefined;
   }
 ): Promise<{
   kept: string[];
@@ -455,6 +508,7 @@ async function keptAfterUpdate(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
+    baseline?: HeldBaseline | undefined;
   },
   heldItems: Map<string, ReadonlySet<string>>,
   keptOverRestore: Set<string>
@@ -488,6 +542,23 @@ async function keptAfterUpdate(
     const { ignorePaths, unorderedPaths, canonical } = cmp;
     const sentDesired = sentFold(provider, args.resourceType, desired);
     const kept: string[] = [];
+    // AWS spells some values its own way for good (a policy principal), so also take what it
+    // showed while the same value was deployed as proof.
+    const shownAsBefore = (name: string): boolean => {
+      const observed = usableRestoredValue(args.baseline?.observed, name);
+      if (observed === undefined || provider instanceof CloudControlProvider) return false;
+      const same: SameValue = (a, b) =>
+        a !== undefined &&
+        b !== undefined &&
+        calculateResourceDrift(canonical({ [name]: a }), canonical({ [name]: b }), {
+          ignorePaths,
+          unorderedPaths,
+          resourceType: args.resourceType,
+          declaredProperties: sentDesired,
+          unionWalkObjects: true,
+        }).length === 0;
+      return same(observed, live[name]) && args.baseline!.trusts(name, same);
+    };
     for (const name of names) {
       if (moving.has(name)) {
         kept.push(name);
@@ -546,7 +617,11 @@ async function keptAfterUpdate(
         }
         continue;
       }
-      if (sentValueUnheld(cmp, name, desired, sentDesired, live, args.physicalId)) kept.push(name);
+      if (
+        sentValueUnheld(cmp, name, desired, sentDesired, live, args.physicalId) &&
+        !shownAsBefore(name)
+      )
+        kept.push(name);
     }
     return kept.sort();
   } catch {
@@ -562,6 +637,7 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
+    baseline?: HeldBaseline | undefined;
   },
   warn: (message: string) => void
 ): Promise<R> {

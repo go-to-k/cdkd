@@ -95,7 +95,7 @@ import {
   owedDeleteContext,
 } from '../../state/unsettled-properties.js';
 import { namesToConfirm } from '../confirmed-lists.js';
-import { withUnprovenUnsettled } from '../unsettled-convergence.js';
+import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { assertOldResourceIntact, replacedOldResource } from '../deleted-outside-cdkd.js';
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
@@ -605,6 +605,7 @@ export async function replayFailedOperationsUnbound(
           }
           const own = options.previousFromRecord?.get(op.logicalId);
           const fromRecord = own !== undefined;
+          const asSent = options.ownUpdateAsSent?.has(op.logicalId) === true;
           const neverAttempted = replacedOldResource(op);
           const attemptedBag = fromRecord || neverAttempted ? undefined : op.attemptedProperties;
           const undoneOp = neverAttempted ? { ...op, attemptedProperties: undefined } : op;
@@ -624,9 +625,14 @@ export async function replayFailedOperationsUnbound(
                   ...(own.items.size > 0 && { unsettledItems: own.items }),
                   ...classicElbForwardValues(op, own, preWrite),
                 }
-            : unsettledContextOf(current, prev);
+            : asSent
+              ? {}
+              : unsettledContextOf(current, prev);
           logger.info(
-            !fromRecord
+            asSent
+              ? `  Rollback: reverting the failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}), ` +
+                  `which AWS had accepted in part or in full, to its pre-deploy properties`
+              : !fromRecord
               ? `  Rollback: force-reverting failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
                   `to its pre-deploy properties (--revert-failed; remote state is unknown)`
               : own.lateSuccess
@@ -687,7 +693,8 @@ export async function replayFailedOperationsUnbound(
           );
           // Keys an earlier failed deploy left unsettled are excluded on both sides, so this
           // revert undoes nothing of that deploy's.
-          const excludedKeys = own?.lateSuccess === true ? [...unsettledPropertiesOf(prev)] : [];
+          const excludedKeys =
+            own?.lateSuccess === true || asSent ? [...unsettledPropertiesOf(prev)] : [];
           const attemptedProps =
             excludedKeys.length === 0 || resolvedPrevious === undefined
               ? resolvedPrevious
@@ -878,13 +885,14 @@ export async function replayFailedOperationsUnbound(
                 attemptedItems: itemsNotReported(converge.unsettledItems, revertFailedResult),
               }),
               restoredObserved: prev.observedProperties,
+              baseline: restoredBaseline(op.previousState!, desiredProps),
               forwardProperties: attemptedBag ?? current.properties,
             },
             (message) => logger.warn(mask(message))
           );
           // Names an earlier failed deploy left unsettled were not converged here, so they stay,
           // even ones this run shares.
-          if (fromRecord) {
+          if (fromRecord || asSent) {
             stateResources[op.logicalId] = withUnsettledItems(
               withUnsettledProperties(stateResources[op.logicalId]!, unsettledPropertiesOf(prev)),
               withoutCreatedHeldBefore(

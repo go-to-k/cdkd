@@ -89,7 +89,7 @@ import {
 } from '../../state/unsettled-properties.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { namesToConfirm } from '../confirmed-lists.js';
-import { withUnprovenUnsettled } from '../unsettled-convergence.js';
+import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 
 /**
@@ -709,6 +709,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         attemptedItems: itemsNotReported(converge.unsettledItems, revertResult),
       }),
       restoredObserved: restored.observedProperties,
+      baseline: restoredBaseline(op.previousState!, desiredProps),
       forwardProperties: current.properties,
     },
     (message) => logger.warn(mask(message))

@@ -247,7 +247,6 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ['AWS::ECS::Service', 'ServiceConnectConfiguration', true],
     ['AWS::Events::EventBusPolicy', 'Action', true],
     ['AWS::Events::EventBusPolicy', 'Principal', true],
-    ['AWS::S3::Bucket', 'AccessControl', true],
     ['AWS::ApiGatewayV2::Api', 'CredentialsArn', true],
     ['AWS::ECS::Service', 'ForceNewDeployment', false],
     ['AWS::ApiGateway::RestApi', 'BodyS3Location', true],
