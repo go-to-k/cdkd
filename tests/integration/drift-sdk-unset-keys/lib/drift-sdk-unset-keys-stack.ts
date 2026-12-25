@@ -128,13 +128,20 @@ export class DriftSdkUnsetKeysStack extends cdk.Stack {
       identitySource: 'method.request.header.Authorization',
       providerArns: [pool.attrArn],
     });
-    new apigateway.CfnMethod(this, 'Method', {
+    const method = new apigateway.CfnMethod(this, 'Method', {
       restApiId: api.ref,
       resourceId: api.attrRootResourceId,
       httpMethod: 'GET',
       authorizationType: 'COGNITO_USER_POOLS',
       authorizerId: authorizer.ref,
       integration: { type: 'MOCK' },
+    });
+    const deployment = new apigateway.CfnDeployment(this, 'RestDeployment', { restApiId: api.ref });
+    deployment.addDependency(method);
+    new apigateway.CfnStage(this, 'RestStage', {
+      restApiId: api.ref,
+      deploymentId: deployment.ref,
+      stageName: 'v1',
     });
   }
 }

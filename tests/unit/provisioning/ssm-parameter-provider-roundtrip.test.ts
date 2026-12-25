@@ -251,15 +251,15 @@ describe('a revert to no policies clears the live ones (go-to-k/cdkd#4884)', () 
     AllowedPattern: '',
   };
 
-  /** drift --revert's evidence that the template declares `Policies` empty. */
-  const DECLARED_EMPTY: ReadonlySet<string> = new Set(['Policies']);
+  /** drift --revert's evidence that the template declares no policy (absent or empty). */
+  const DECLARED_NONE: ReadonlySet<string> = new Set(['Value']);
 
   async function sentPolicies(
     desired: Record<string, unknown>,
     previous: Record<string, unknown>,
     desiredFromAwsReadback: boolean | undefined,
-    // `null`: no declaredEmptyProperties at all (an explicit undefined takes the default).
-    declaredEmpty: ReadonlySet<string> | null = DECLARED_EMPTY
+    // `null`: no declaredSetProperties at all (an explicit undefined takes the default).
+    declaredSet: ReadonlySet<string> | null = DECLARED_NONE
   ): Promise<string | undefined> {
     mockSend.mockResolvedValue({});
     const provider = new SSMParameterProvider();
@@ -273,7 +273,7 @@ describe('a revert to no policies clears the live ones (go-to-k/cdkd#4884)', () 
         ? undefined
         : {
             desiredFromAwsReadback,
-            ...(declaredEmpty !== null && { declaredEmptyProperties: declaredEmpty }),
+            ...(declaredSet !== null && { declaredSetProperties: declaredSet }),
           }
     );
     const put = mockSend.mock.calls
@@ -292,10 +292,9 @@ describe('a revert to no policies clears the live ones (go-to-k/cdkd#4884)', () 
   });
 
   it.each([
-    // The baseline's `[]` is the placeholder of a DescribeParameters failure
-    // at capture, not what the template wants: never delete its policy.
-    ['does not declare Policies empty', new Set<string>(['Description'])],
-    ['declares nothing empty', new Set<string>()],
+    // The baseline's `[]` can be an old capture's placeholder for a failed
+    // DescribeParameters: never delete a policy the template declares.
+    ['declares Policies', new Set<string>(['Value', 'Policies'])],
     ['is not passed', null],
   ])('drift --revert: a template that %s keeps the live policy', async (_l, declared) => {
     expect(

@@ -245,6 +245,7 @@
         "apigw-vpclink-integration-target",
         "cc-to-sdk-reroute-common-types-7",
         "drift-nested-unset-members",
+        "drift-sdk-unset-keys",
         "sdk-to-cc-identifier",
         "superseded-stage-equal-id"
       ],
@@ -291,6 +292,9 @@
           "l1"
         ],
         "drift-nested-unset-members": [
+          "l1"
+        ],
+        "drift-sdk-unset-keys": [
           "l1"
         ],
         "sdk-to-cc-identifier": [
@@ -553,6 +557,7 @@
         "apigw-vpclink-integration-target",
         "cc-to-sdk-reroute-common-types-7",
         "drift-nested-unset-members",
+        "drift-sdk-unset-keys",
         "superseded-stage-equal-id"
       ],
       "signals": {
@@ -596,6 +601,9 @@
         "drift-nested-unset-members": [
           "l1",
           "literal"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "superseded-stage-equal-id": [
           "l1",

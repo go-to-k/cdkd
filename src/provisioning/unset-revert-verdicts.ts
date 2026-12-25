@@ -55,6 +55,7 @@ const BY_OPERATION_9152: UnsetRevertVerdict = {
   evidence: '#9152',
   verdict: 'reset-by-operation',
 };
+const M_9286 = { measuredOn: '2026-12-25', evidence: '#9286' } as const;
 const M_8878 = { measuredOn: '2026-12-22', evidence: '#8878' } as const;
 
 const DATA_LAKE_SHARED: UnsetRevertVerdict = {
@@ -219,6 +220,20 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     ['AWS::Glue::Trigger', { Tags: BY_OPERATION_9152 }],
     ['AWS::Glue::Workflow', { Tags: BY_OPERATION_9152 }],
     ['AWS::Logs::LogGroup', { ResourcePolicyDocument: BY_OPERATION_9152 }],
+    [
+      'AWS::ApiGateway::Method',
+      { AuthorizationScopes: { ...M_9286, verdict: 'reset-by-value', value: [] } },
+    ],
+    ['AWS::ApiGateway::Stage', { MethodSettings: { ...M_9286, verdict: 'reset-by-operation' } }],
+    [
+      'AWS::Cognito::UserPool',
+      { EnabledMfas: { ...M_9286, verdict: 'reset-by-value', value: [] } },
+    ],
+    [
+      'AWS::Lambda::EventSourceMapping',
+      { FilterCriteria: { ...M_9286, verdict: 'reset-by-operation' } },
+    ],
+    ['AWS::SSM::Parameter', { Policies: { ...M_9286, verdict: 'reset-by-value', value: [] } }],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],
     ['AWS::SNS::Subscription', { FilterPolicy: BY_OPERATION }],
     ['AWS::Lambda::Function', { ReservedConcurrentExecutions: BY_OPERATION }],

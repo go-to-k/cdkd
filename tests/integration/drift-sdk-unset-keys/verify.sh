@@ -309,10 +309,12 @@ aws pipes update-pipe --name "${PIPE}" --role-arn "$(aws pipes describe-pipe --n
   --desired-state STOPPED --target-parameters InputTemplate=cdkd-9286 --region "${REGION}" </dev/null >/dev/null
 aws apigateway update-method --rest-api-id "${REST}" --resource-id "${ROOT_ID}" --http-method GET --region "${REGION}" \
   --patch-operations op=add,path=/authorizationScopes,value=cdkd-9286 </dev/null >/dev/null
+aws apigateway update-stage --rest-api-id "${REST}" --stage-name v1 --region "${REGION}" \
+  --patch-operations op=replace,path=/~1/GET/throttling/rateLimit,value=1 </dev/null >/dev/null
 wait_value Enabled esm_state
 wait_value STOPPED pipe_state
 expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
-for needle in EnabledMfas Policies FilterCriteria TargetParameters AuthorizationScopes; do
+for needle in EnabledMfas Policies FilterCriteria TargetParameters AuthorizationScopes MethodSettings; do
   grep -qF "${needle}" "${LOG}" || { echo "[verify] FAIL: drift did not report ${needle} (#9286)"; exit 1; }
 done
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
@@ -324,6 +326,7 @@ wait_value Enabled esm_state
 TEMPLATE_LEFT="$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query TargetParameters.InputTemplate --output text)"
 case "${TEMPLATE_LEFT}" in None | "") ;; *) echo "[verify] FAIL: the pipe's input template is still set (${TEMPLATE_LEFT}) (#9286)"; exit 1 ;; esac
 [ "$(aws apigateway get-method --rest-api-id "${REST}" --resource-id "${ROOT_ID}" --http-method GET --region "${REGION}" --query 'length(authorizationScopes || `[]`)' --output text)" = 0 ] || { echo "[verify] FAIL: the method scope is still set (#9286)"; exit 1; }
+[ "$(aws apigateway get-stage --rest-api-id "${REST}" --stage-name v1 --region "${REGION}" --query 'length(keys(methodSettings || `{}`))' --output text)" = 0 ] || { echo "[verify] FAIL: the stage still holds the method setting (#9287)"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
 echo "[verify] step 7: set one again; cdkd drift --accept records it; drift is clean"
