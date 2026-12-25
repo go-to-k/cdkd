@@ -11,6 +11,7 @@ import { withErrorHandling } from '../../utils/error-handler.js';
 import { addAwsEndpointOptions, addImageOverrideOptions } from 'cdk-local/internal';
 import { emulateRoleViaOption } from '../options/emulate-role-via.js';
 import { localRunTaskCommand } from './local-run-task/command.js';
+import { parseHostPortOption } from './local-run-task/host-port.js';
 
 export { resolvePlaceholderAccount, assumeTaskRole } from './local-run-task/stack-account.js';
 export {
@@ -56,6 +57,12 @@ export function createLocalRunTaskCommand(): Command {
         '--container-host <ip>',
         'Host IP to bind published container ports to. Must be a numeric IP (Docker rejects hostnames here)'
       ).default('127.0.0.1')
+    )
+    .addOption(
+      new Option(
+        '--host-port <containerPort=hostPort>',
+        'Publish a container port on a different host port, for example 80=8080 (can be specified multiple times)'
+      ).argParser(parseHostPortOption)
     )
     .addOption(
       new Option(
