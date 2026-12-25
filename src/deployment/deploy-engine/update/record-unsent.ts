@@ -101,7 +101,7 @@ export function noteUnmovedReads(
 export async function heldReaderKeys(
   engine: Pick<DeployEngine, 'secretsRun' | 'replacementRun'>,
   record: ResourceState,
-  resolved: Pick<ResolvedUpdateInputs, 'resourceType' | 'resolvedProps' | 'sameText'>,
+  resolved: Pick<ResolvedUpdateInputs, 'resourceType' | 'resolvedProps' | 'sameTextOverProducers'>,
   desired: Readonly<Record<string, unknown>>,
   conditions: Record<string, boolean> | undefined,
   proofs: {
@@ -125,7 +125,7 @@ export async function heldReaderKeys(
       secretResendOf(record, key) === undefined &&
       secretMoveReadBy(engine, desired[key], conditions, secretRotationOf) === 'same' &&
       proofs.versionMoveOf(key, true) === 'same' &&
-      (await resolved.sameText(key))
+      (await resolved.sameTextOverProducers(key))
     ) {
       byText.push(key);
       continue;

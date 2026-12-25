@@ -399,3 +399,54 @@ it.each(
     expectNoSecret(h);
   }
 );
+
+it.each(
+  cross(
+    cross(each('passed', Object.keys(PASSED)), each('shape', Object.keys(SHAPES))),
+    cross(each('output', Object.keys(OUTPUTS)), each('kms', [true, false]))
+  )
+)(
+  'a change beside the secret in a nested stack sends that alone: $passed, $shape, $output, KMS $kms',
+  async (row) => {
+    // Without the MAC key nothing shows that a NoEcho value stayed.
+    if (row.passed === 'noecho' && !row.kms) return;
+    const h = started(row);
+    const stack = (edit: string): Stack => {
+      const [parent, child] = through({ ...ROWS[0]!, ...row }, 'db', edit) as [
+        Stack[0],
+        { Resources: Record<string, object> },
+      ];
+      child.Resources['K'] = ssm(SHAPES[row.shape]!({ Ref: 'In' }));
+      child.Resources['L'] = ssm('public', edit);
+      return [parent, child];
+    };
+    expect(await run(h, stack('a'))).toBe('');
+    expect(await run(h, stack('b'))).toBe('');
+    expect(h.sent).toEqual(['update L']);
+  }
+);
+
+it('a reader of a nested output beside its own rotated secret is sent with a change beside it', async () => {
+  const h = started({});
+  const stack = (edit: string): Stack => [
+    {
+      Resources: {
+        Child: nested(edit, reference('other')),
+        Y: ssm({ 'Fn::Join': ['/', [attr('Child', 'Outputs.O'), reference('db')]] }),
+      },
+    },
+    {
+      ...NO_ECHO,
+      Resources: { K: ssm({ Ref: 'In' }), L: ssm('public', edit) },
+      Outputs: { O: { Value: attr('K', 'Value') } },
+    },
+  ];
+  expect(await run(h, stack('a'))).toBe('');
+  VALUES['db'] = ROTATED;
+  expect(await run(h, stack('b'))).toBe('');
+  expect(h.sent).toEqual(['update L', 'update Y']);
+  expect(valueOf(h, 'Y')).toBe(`${VALUES['other']}/${ROTATED}`);
+  expect(await run(h, stack('b'))).toBe('');
+  expect(h.sent).toEqual([]);
+  expectNoSecret(h);
+});

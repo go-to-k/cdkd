@@ -1,3 +1,4 @@
+import { noEchoMacParametersOf } from '../../noecho-value-macs.js';
 import { readsMovedNestedOutput } from '../producer-moves.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { coerceResolvedProperties } from '../coerce-resolved.js';
@@ -395,6 +396,16 @@ export async function resolveUpdateInputs(
     /** Whether the value is written from the same references and public text as the one sent. */
     sameText: async (key: string): Promise<boolean> =>
       (await valueTextVerdict(currentResource, key, fingerprints)) === 'same',
+    /** The same for a value whose only open inputs are those of the resources it reads. */
+    sameTextOverProducers: async (key: string): Promise<boolean> => {
+      const text = await valueTextVerdict(currentResource, key, fingerprints);
+      return (
+        text === 'same' ||
+        (text === 'unmoved-text' &&
+          noEchoSources !== undefined &&
+          noEchoMacParametersOf(desiredProps[key], noEchoSources).length === 0)
+      );
+    },
     /** What the secrets of a value did, where it is written another way than the one sent. */
     rotationOf: async (
       key: string,
