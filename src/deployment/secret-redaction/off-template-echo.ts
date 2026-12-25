@@ -639,12 +639,21 @@ function withPublicTexts(
   return [...keys].map((key) => [key, shown[key]]);
 }
 
+/** The declared properties: an old record can hold a `NoEcho` value there, and only name its place. */
+export function withNoEchoMasked(
+  record: Pick<OffTemplateEchoInput, 'properties' | 'noEchoLeaves'>
+): Record<string, unknown> {
+  return maskAtCoordinates(record.properties, noEchoLeavesOf(record) ?? []);
+}
+
 /** Finds what may be a secret that left its place, if a caller asks for it. */
 function movedTestOf(
-  { bag, readback = bag, properties, moved, publicTokens }: OffTemplateEchoInput,
+  input: OffTemplateEchoInput,
   isSecretReference: SecretReferenceTest
 ): MovedSecretTest | undefined {
+  const { bag, readback = bag, moved, publicTokens } = input;
   if (moved === undefined) return undefined;
+  const properties = withNoEchoMasked(input);
   return movedSecretTest(
     {
       baseline: moved.snapshot ?? properties,
@@ -676,7 +685,7 @@ function recordedInstead(
       key,
       isFromSnapshot(input, key)
         ? snapshot![key]
-        : recordedProperty(key, { baseline: input.properties, neverRead }),
+        : recordedProperty(key, { baseline: withNoEchoMasked(input), neverRead }),
     ])
   );
 }

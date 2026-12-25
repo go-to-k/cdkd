@@ -18,6 +18,7 @@ import {
 import {
   treesOfTexts,
   secretReferenceTest,
+  withNoEchoMasked,
 } from '../../../deployment/secret-redaction/off-template-echo.js';
 import {
   movedSecretTest,
@@ -265,10 +266,14 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   );
   const keysOf = (change: PropertyDrift): readonly string[] =>
     change.keys ?? change.path.split('.');
-  const movedRecord = {
-    baseline,
-    resolved: comparisonBaseline,
+  const declared = withNoEchoMasked({
     properties: resource.properties ?? {},
+    noEchoLeaves: resource.noEchoLeaves,
+  });
+  const movedRecord = {
+    baseline: useObserved ? baseline : declared,
+    resolved: comparisonBaseline,
+    properties: declared,
     publicTokens: new Set([region, ...(stackName === undefined ? [] : [stackName])]),
     neverRead: neverReadPathsOf(provider, resource.resourceType, resource.properties),
   };

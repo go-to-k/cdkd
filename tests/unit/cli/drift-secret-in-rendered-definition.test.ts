@@ -753,7 +753,6 @@ describe('a secret in a definition the service reads back rendered', () => {
   };
   /** An accept beside these masks what the declared document does not spell. */
   const MASKED_BY_ACCEPT: Record<string, string[]> = {
-    'policy the service completes': ['whole', 'digits'],
     'object read back as text': ['whole', 'digits'],
   };
   it.each([...SHOWN, ...DOCUMENT_ROWS])('%s, %s: an unchanged stack keeps its exit code', async (...row) => {

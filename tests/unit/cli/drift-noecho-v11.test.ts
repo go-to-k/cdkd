@@ -457,7 +457,7 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
     expect(saved.properties).toEqual({ Name: '/app/token', Value: 'q7z', Description: 'a' });
   });
 
-  it('--accept of another path masks a marked plain-string list in the captured baseline WHOLE, as a readback capture does', async () => {
+  it('--accept of another path masks only the marked element of a plain-string list in the captured baseline', async () => {
     mockGetState.mockResolvedValue(
       makeState({
         Token: {
@@ -473,12 +473,8 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
     await runDrift(['TestStack', '--accept', '--yes']);
 
     const saved = (mockSaveState.mock.calls[0]![2] as StackState).resources['Token']!;
-    // go-to-k/cdkd#6125: the baseline is the readback, so the readback arm
-    // pairs a list by its identity field; plain strings have none, so the
-    // whole list is masked (over-masking, the fail-closed direction). The
-    // trade, shared with `cdkd state refresh-observed`: a later edit to the
-    // PUBLIC element compares equal modulo the mask, so it is not reported.
-    expect(saved.observedProperties!['L']).toEqual([SECRET_MASK, SECRET_MASK]);
+    // The template declares `a` in clear there, so a later edit of it is reported.
+    expect(saved.observedProperties!['L']).toEqual(['a', SECRET_MASK]);
     expect(saved.properties['L']).toEqual(['a', 'q7z']);
   });
 
@@ -504,9 +500,8 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
     for (const call of mockSaveState.mock.calls) {
       const saved = (call[2] as StackState).resources['Token']!;
       expect(saved.properties['L']).toEqual(['a', SECRET_MASK]);
-      // go-to-k/cdkd#6125: the baseline captured for this record masks the
-      // marked list as a readback capture does (whole: no identity field).
-      expect(saved.observedProperties!['L']).toEqual([SECRET_MASK, SECRET_MASK]);
+      // Either item may be the marked one, so the list stays as the record has it.
+      expect(saved.observedProperties!['L']).toEqual(['a', SECRET_MASK]);
     }
     expect(mockSaveState).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(mockSaveState.mock.calls)).not.toContain('secret-live-value');

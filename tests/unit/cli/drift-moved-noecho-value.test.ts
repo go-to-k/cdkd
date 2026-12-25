@@ -955,6 +955,35 @@ describe('a secret that left its key in AWS', () => {
       }
     });
 
+    const plain = Object.keys(AGAIN).flatMap((list) =>
+      [true, false].flatMap((capture) => Object.keys(FIRST).map((name) => [list, capture, name] as const))
+    );
+    it.each(plain)('%s, snapshot %s, %s: saves no value that only its recorded place tells', async (...row) => {
+      const [listName, capture, name] = row;
+      const list = AGAIN[listName]!;
+      const { value, secret } = KINDS['NoEcho parameter']!;
+      const h = await movedReadbackHarness(listName === 'filled' ? FILLING : PLAIN_ROUTE);
+      await h.deploy({ Own: { Origins: list.items(value), Comment: 'as-is' } }, { capture, extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      const own = state.resources['R']!;
+      expect(own.noEchoLeaves).toHaveLength(1);
+      // An old record holds the value itself there.
+      own.properties = JSON.parse(JSON.stringify(own.properties).replace('***', secret));
+      edit(h, (live) => {
+        live['Own'].Origins = FIRST[name]!(live['Own'].Origins, list);
+        live['Own'].Comment = 'comment by hand';
+      });
+      const { output } = await verdictOf(h, state);
+      // Without a snapshot the report prints the side of state, which holds the value.
+      if (capture) expect(shows(output, secret)).toBe(false);
+      await drift(h, state, ['--accept', '--yes']);
+      const saves = [mockSaveState.mock.calls.at(-1)?.[2] ?? state];
+      for (const saver of SAVERS) saves.push(await savedBy(saver, h, state));
+      expect(saves.map(({ resources }) => shows(resources['R']!.observedProperties, secret))).toEqual(
+        saves.map(() => false)
+      );
+    });
+
     it.each(['NoEcho parameter', 'piece'])('%s: reports each edit of a list saved after an edit of a public item', async (kindName) => {
       const { value, secret } = KINDS[kindName]!;
       const h = await movedReadbackHarness(PLAIN_ROUTE);
