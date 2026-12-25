@@ -126,6 +126,22 @@ const SOURCES: Record<
       },
     ],
   },
+  'an attribute under another name, of a reference, inside a nested stack': {
+    read: attr('P', 'Url'),
+    value: (which) => `https://h/${VALUES[which]!}`,
+    stack: (which, readers) => [
+      { Resources: { Child: child(which, 'public') } },
+      { ...PLAIN, Resources: { P: ssm(reference(which)), ...readers } },
+    ],
+  },
+  'a piece of a reference, inside a nested stack': {
+    read: firstPart(attr('P', 'Alias')),
+    value: (which) => VALUES[which]!.split('-')[0]!,
+    stack: (which, readers) => [
+      { Resources: { Child: child(which, 'public') } },
+      { ...PLAIN, Resources: { P: ssm(reference(which)), ...readers } },
+    ],
+  },
   "a nested stack's NoEcho parameter": {
     read: attr('Child', 'Outputs.O'),
     value: (which) => VALUES[which]!,
@@ -226,6 +242,7 @@ it.each(ROWS)(
       const held = behind();
       const error = await run(which);
       expect(error === '' || held.length > 0, `refused although AWS holds the value: ${error}`).toBe(true);
+      if (error === '' && source.includes('of a reference')) expect(behind()).toEqual([]);
       // Without the key for its MAC, a NoEcho parameter is sent on every deploy, as on main.
       if (error === '' && deploys > 0 && (row.kms || !source.includes('NoEcho parameter'))) {
         expect(h.sent).toEqual([]);

@@ -9,7 +9,6 @@ import {
   keepRecordedLiteralLeaves,
   maskObservedAtCoordinates,
   maskOffTemplateEchoes,
-  maskedSecretLeavesOf,
   maskedLeafCoordinatesOf,
   leavesInOrderOf,
   noEchoLeavesOf,
@@ -223,7 +222,7 @@ export async function captureObservedForImportedResources(
               bag: redacted,
               readback: observed,
               properties: resource.properties ?? {},
-              noEchoLeaves: maskedSecretLeavesOf(resource),
+              noEchoLeaves: resource.noEchoLeaves,
               physicalId: resource.physicalId,
               ...(prior
                 ? {

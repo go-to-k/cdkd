@@ -346,10 +346,10 @@ An UPDATE, completed or failed, whose `previousState` holds `***` records
 property's own text changed), `producer` (the text is the same and a resource it
 reads gave another value) or `unknown` (it was sent and nothing proves the value
 unchanged). The object is empty when none may have changed, and it holds names
-only. A rollback refuses those, because reading AWS back returns the new value.
-The one exception is a failed update with `producer`: AWS may never have taken
-it, so the rollback sends back what AWS holds and marks the property in
-`secretResends`. Without the field, the saved property fingerprints of the two
+only. Reading AWS back returns the new value of those, so a rollback sends that
+back in the masked part, says so and marks the property in `secretResends`. A
+failed update that AWS answered with a refusal also records `refusedByAws`: it
+holds the secrets from before, so nothing is marked. Without `secretMoves`, the saved property fingerprints of the two
 records decide.
 The rollback keeps the new copy when the mark is set, or when either field is
 absent, malformed or contradicts `startedReaders` (an older binary's
@@ -2194,6 +2194,8 @@ such a property, or refuses the resource by name where the value cannot be read
 again. A create-only property is replaced only on `moved`; on `unknown` it is
 kept and warned of. A send removes the entry. A rollback that restores every
 resource in `producers` removes it too; without `producers` only a send does.
+A nested stack whose rollback leaves such an entry gets `TemplateURL` in the
+`unsettledProperties` of its row, so the next deploy runs it.
 
 `StackState.outputGenerations` belongs to a nested stack's own state: per output
 that reads a secret, a random mark, optionally followed by a hash of the output's

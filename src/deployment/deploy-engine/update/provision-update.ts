@@ -751,7 +751,7 @@ export async function provisionUpdate(
     readRotationOf: (key) =>
       secretMoveReadBy(engine, desiredProps[key], conditions, secretRotationOf) ?? 'same',
   });
-  noteSentVerdict(engine, logicalId, secretMoves, true, rewritten);
+  noteSentVerdict(engine, logicalId, secretMoves, true, rewritten, keptKeys);
   for (const key of parameterHeldKeys) engine.noEchoRun.noEchoMacKept.get(logicalId)?.delete(key);
   const sentThoughHeld =
     mayTakeNoChangeSkip &&

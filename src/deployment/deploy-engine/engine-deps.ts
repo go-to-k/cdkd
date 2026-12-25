@@ -144,6 +144,7 @@ export function noEchoDeps(this: DeployEngine): NoEchoDeps {
       readReaderForFreshNoEchoCeiling(this.maskingDeps(), ...args),
     maskForResource: (...args) => maskForResource(this.secretsRun, ...args),
     pinnedToCcApi: (stackName, logicalId) => isPinnedToCcApi(this.options, stackName, logicalId),
+    keptKeysOf: (logicalId) => this.secretsRun.sentVerdicts.get(logicalId)?.kept,
   };
 }
 

@@ -319,6 +319,7 @@ export function secretSplitHarness(): Harness {
       };
       const lockManager = {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn().mockResolvedValue(undefined),
         getLockInfo: async () => null,
         releaseLock: vi.fn().mockResolvedValue(undefined),
       };
@@ -387,6 +388,7 @@ export function secretSplitHarness(): Harness {
         stateBackend: backend,
         lockManager: {
           acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+          listRetiringExports: vi.fn().mockResolvedValue(undefined),
           getLockInfo: async () => null,
           releaseLock: vi.fn().mockResolvedValue(undefined),
         },

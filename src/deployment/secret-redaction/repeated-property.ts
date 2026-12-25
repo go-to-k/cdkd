@@ -156,7 +156,12 @@ export function withRepeatedPropertiesMasked<
     attributes?: Record<string, unknown>;
     observedProperties?: Record<string, unknown>;
   },
->(raw: T, scrubbed: T): T {
+>(
+  raw: T,
+  scrubbed: T,
+  /** Whether AWS may hold another secret in a property than the one its reference names. */
+  mayHoldOther: (key: string) => boolean = () => true
+): T {
   let next = scrubbed;
   for (const field of ['attributes', 'observedProperties'] as const) {
     const bag = scrubbed[field];
@@ -182,7 +187,9 @@ export function withRepeatedPropertiesMasked<
     for (const [name, value] of Object.entries(masked ?? bag)) {
       if (value === raw.physicalId) continue;
       const stored = propertyNamedBy(scrubbed.properties, name);
-      const hidden = stored && withOtherSecretsMasked(value, stored.value);
+      // AWS returns the value it was just sent in a form of its own, such as a hash.
+      const ofReferences = field === 'attributes' || mayHoldOther(name);
+      const hidden = stored && withOtherSecretsMasked(value, stored.value, ofReferences);
       if (hidden === undefined || hidden === value) continue;
       masked ??= { ...bag };
       masked[name] = hidden;
@@ -196,11 +203,11 @@ export function withRepeatedPropertiesMasked<
  * AWS may hold another secret than the one sent, such as the one before a rotation, and no needle of
  * this run finds that: position decides.
  */
-function withOtherSecretsMasked(held: unknown, stored: unknown): unknown {
+function withOtherSecretsMasked(held: unknown, stored: unknown, ofReferences: boolean): unknown {
   if (typeof stored === 'string') {
     return typeof held === 'string' &&
       held !== '' &&
-      (isMaskLeaf(stored) || namesSecretService(stored)) &&
+      (isMaskLeaf(stored) || (ofReferences && namesSecretService(stored))) &&
       !mentionsMask(held) &&
       !valueMentionsDynamicReference(held)
       ? SECRET_MASK
@@ -215,19 +222,29 @@ function withOtherSecretsMasked(held: unknown, stored: unknown): unknown {
     const shown = new Set(held.map(canonicalJson));
     // A secret AWS holds an earlier value of may stand at any place of such a list.
     const hidden = stored.find(
-      (item) => !shown.has(canonicalJson(item)) && withOtherSecretsMasked(' ', item) === SECRET_MASK
+      (item) =>
+        !shown.has(canonicalJson(item)) &&
+        withOtherSecretsMasked(' ', item, ofReferences) === SECRET_MASK
     );
     const items = held.map((item, i) =>
       recorded.has(canonicalJson(item))
         ? item
-        : withOtherSecretsMasked(item, typeof item === 'string' ? (hidden ?? stored[i]) : stored[i])
+        : withOtherSecretsMasked(
+            item,
+            typeof item === 'string' ? (hidden ?? stored[i]) : stored[i],
+            ofReferences
+          )
     );
     return items.some((item, i) => item !== held[i]) ? items : held;
   }
   let out: Record<string, unknown> | undefined;
   for (const [key, child] of Object.entries(held)) {
     if (!Object.hasOwn(stored, key)) continue;
-    const next = withOtherSecretsMasked(child, (stored as Record<string, unknown>)[key]);
+    const next = withOtherSecretsMasked(
+      child,
+      (stored as Record<string, unknown>)[key],
+      ofReferences
+    );
     if (next === child) continue;
     out ??= { ...(held as Record<string, unknown>) };
     out[key] = next;

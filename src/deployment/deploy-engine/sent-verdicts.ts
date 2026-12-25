@@ -24,6 +24,8 @@ export interface SentVerdict {
   readonly rest: SecretMove | undefined;
   /** Unset where AWS held every value already, so nothing was sent. */
   readonly sent: boolean;
+  /** Properties left with what AWS holds, which may be another secret. */
+  readonly kept?: ReadonlySet<string> | undefined;
 }
 
 const RANK: Readonly<Record<SecretMove, number>> = { same: 0, unknown: 1, moved: 2 };
@@ -41,13 +43,15 @@ export function noteSentVerdict(
   logicalId: string,
   keys: ReadonlyMap<string, SecretMove>,
   sent: boolean,
-  rewritten: ReadonlyMap<string, SecretMove> = new Map()
+  rewritten: ReadonlyMap<string, SecretMove> = new Map(),
+  kept?: ReadonlySet<string>
 ): void {
   engine.secretsRun.sentVerdicts.set(logicalId, {
     keys,
     rewritten,
     rest: sent && keys.size === 0 ? undefined : worstMove(keys.values()),
     sent,
+    kept,
   });
 }
 

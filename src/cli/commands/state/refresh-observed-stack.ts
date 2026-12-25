@@ -35,7 +35,6 @@ import {
   noEchoLeavesOf,
   maskedLeafCoordinatesOf,
   maskOffTemplateEchoes,
-  maskedSecretLeavesOf,
   leavesInOrderOf,
 } from '../../../deployment/secret-redaction.js';
 import { PublicSsmProver } from '../../../deployment/public-ssm-proof.js';
@@ -349,7 +348,7 @@ export async function refreshObservedForStack(
               bag: redacted,
               readback: observed,
               properties: resource.properties ?? {},
-              noEchoLeaves: maskedSecretLeavesOf(resource),
+              noEchoLeaves: resource.noEchoLeaves,
               physicalId: resource.physicalId,
               // Previously masked positions stay masked: no needle can find a removed secret
               // again.

@@ -354,7 +354,7 @@ function engine(levels: string[][], given: EngineOptions = {}): Engine {
       failing = fail;
       const e = new DeployEngine(
         backend as never,
-        { acquireLockWithRetry: async () => true, releaseLock: async () => undefined } as never,
+        { acquireLockWithRetry: async () => true, releaseLock: async () => undefined, listRetiringExports: async () => undefined } as never,
         {
           buildGraph: () => ({}),
           getExecutionLevels: () => levels,
@@ -771,7 +771,7 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
           purgeNoncurrentVersions: async () => undefined,
           listStacks: async () => [],
         } as never,
-        { acquireLockWithRetry: async () => undefined, releaseLock: async () => undefined } as never,
+        { acquireLockWithRetry: async () => undefined, releaseLock: async () => undefined, listRetiringExports: async () => undefined } as never,
         { dryRun: false, logger: getLogger() } as never
       );
       expect(saved).toBeDefined();
@@ -2409,7 +2409,7 @@ describe('an old record repaired by a deploy that also changes the reader', () =
             loadCreateTokenLedger: async () => null,
             saveCreateTokenLedger: async () => undefined,
           },
-          lockManager: { acquireLockWithRetry: async () => true, releaseLock: async () => undefined },
+          lockManager: { acquireLockWithRetry: async () => true, releaseLock: async () => undefined, listRetiringExports: async () => undefined },
           providerRegistry: { getProvider: () => e.provider, getProviderFor: () => ({ provider: e.provider, provisionedBy: 'sdk' }) },
           parentStackName: 'stack',
           parentRegion: region,
@@ -2618,7 +2618,7 @@ describe('a child stack that cuts a piece itself', () => {
           purgeNoncurrentVersions: async () => undefined,
           listStacks: async () => [],
         } as never,
-        { acquireLockWithRetry: async () => undefined, releaseLock: async () => undefined } as never,
+        { acquireLockWithRetry: async () => undefined, releaseLock: async () => undefined, listRetiringExports: async () => undefined } as never,
         { dryRun: false, logger: getLogger(), ...extra } as never
       );
     const { nestedChildren } = await scrub(run.parent, { stackName: 'stack', template: run.template() }, {});
@@ -3296,7 +3296,7 @@ describe('a piece of a secret an attribute returns', () => {
             purgeNoncurrentVersions: async () => undefined,
             listStacks: async () => [],
           } as never,
-          { acquireLockWithRetry: async () => undefined, releaseLock: async () => undefined } as never,
+          { acquireLockWithRetry: async () => undefined, releaseLock: async () => undefined, listRetiringExports: async () => undefined } as never,
           { dryRun: false, logger: getLogger() } as never
         ).catch((error: unknown) => H.lines.push(message(error)));
         expect(saved?.resources['R']?.properties['Value'], H.lines.slice(-3).join(' ')).toBe('***');

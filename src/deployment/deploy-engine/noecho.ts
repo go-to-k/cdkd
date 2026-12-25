@@ -101,6 +101,8 @@ export interface NoEchoDeps {
   ) => Promise<FreshNoEchoReadback>;
   maskForResource: (logicalId: string, text: string) => string;
   pinnedToCcApi?: (stackName: string, logicalId: string) => boolean;
+  /** The properties this run left with what AWS holds. */
+  keptKeysOf?: (logicalId: string) => ReadonlySet<string> | undefined;
 }
 
 export type NoEchoPositionSourcesFn = (
@@ -439,7 +441,13 @@ export function applyNoEchoPersist(
       deps,
       logicalId,
       record,
-      written ? withRepeatedPropertiesMasked(record, itemsMasked) : itemsMasked,
+      written
+        ? withRepeatedPropertiesMasked(
+            record,
+            itemsMasked,
+            (key) => deps.keptKeysOf?.(logicalId)?.has(key) === true
+          )
+        : itemsMasked,
       templateProps,
       resources,
       secrets,

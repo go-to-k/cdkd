@@ -26,7 +26,6 @@ import {
   noEchoLeavesOf,
   observedMaskedLeavesOf,
   maskOffTemplateEchoes,
-  maskedSecretLeavesOf,
   isMarkedCoordinate,
   pathCrossesDottedKey,
   SECRET_MASK,
@@ -611,7 +610,7 @@ export function maskMarkedNoEchoBaseline(
             bag: positioned,
             readback: live,
             properties: record.properties ?? {},
-            noEchoLeaves: maskedSecretLeavesOf(record),
+            noEchoLeaves: record.noEchoLeaves,
             physicalId: record.physicalId,
           }).leaves;
     const valueMasked = maskAtCoordinates(positioned, learnedLeaves);
