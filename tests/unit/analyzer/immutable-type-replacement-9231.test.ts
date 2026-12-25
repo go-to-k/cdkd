@@ -42,6 +42,7 @@ import { renderDiffTree } from '../../../src/cli/commands/diff-recursive/render.
 import type { DiffTreeNode } from '../../../src/cli/commands/diff-recursive/types.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { findStatefulTemplateReplacementRefusals } from '../../../src/deployment/deploy-engine/deploy-flow/plan-checks.js';
+import { planReplaceResourceTargets } from '../../../src/deployment/replace-resource-targets.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { PropertyChange, ResourceChange, StackState } from '../../../src/types/state.js';
 
@@ -98,6 +99,23 @@ const plan = (
 
 const NEXT = { HlsPackage: { SegmentDurationSeconds: 4 } };
 
+const nodeOf = (changes: Map<string, ResourceChange>): DiffTreeNode =>
+  ({
+    stackName: 'S',
+    displayName: 'S',
+    region: 'us-east-1',
+    changes,
+    outputChanges: [],
+    adoptedOrphans: [],
+    blocking: [],
+    unreadable: [],
+    unreadableContainers: [],
+    unreadableOrphans: [],
+    destructiveChanges: [],
+    ccApiRoutes: new Map(),
+    children: [],
+  }) as unknown as DiffTreeNode;
+
 describe('an update of a type without an update handler (#9231)', () => {
   beforeEach(() => {
     clearCreateOnlyPropertiesCache();
@@ -135,16 +153,46 @@ describe('an update of a type without an update handler (#9231)', () => {
     clearCreateOnlyPropertiesCache();
     registry.calls = 0;
     registry.provisioningType = 'FULLY_MUTABLE';
-    await plan({ ...NEXT, Id: 'other' });
-    expect(immutable).toBeLessThanOrEqual(registry.calls);
+    await plan(NEXT);
+    expect(immutable).toBe(registry.calls);
+  });
+
+  it('marks a resource that joins the plan only as a reader, and then its own readers', async () => {
+    const current = stateOf();
+    current.resources['Second'] = {
+      ...current.resources['Config']!,
+      physicalId: 'second',
+      properties: { Id: 'second', HlsPackage: 'cfg' },
+    };
+    current.resources['Third'] = {
+      ...current.resources['Reader']!,
+      physicalId: 'third',
+      properties: { Id: 't', Fixed: 'second' },
+    };
+    const template = templateOf(NEXT);
+    template.Resources['Second'] = {
+      Type: CONFIG,
+      Properties: { Id: 'second', HlsPackage: { Ref: 'Config' } },
+    };
+    template.Resources['Third'] = {
+      Type: READER,
+      Properties: { Id: 't', Fixed: { Ref: 'Second' } },
+    };
+    const changes = await new DiffCalculator().calculateDiff(current, template, async (value) =>
+      JSON.parse(
+        JSON.stringify(await resolveRefs(value)).replaceAll('{"Ref":"Second"}', '"second"')
+      )
+    );
+    expect(changes.get('Second')?.updateUnsupported).toBe('may');
+    expect(changes.get('Third')?.changeType).toBe('UPDATE');
   });
 
   it.each([
-    ['the type has an update handler', () => (registry.provisioningType = 'FULLY_MUTABLE'), 'cc-api', NEXT],
-    ['the registry cannot be read', () => (registry.fail = true), 'cc-api', NEXT],
-    ['an SDK provider manages the resource', () => undefined, 'sdk', NEXT],
-    ['nothing changed', () => undefined, 'cc-api', {}],
-    ['a create-only property replaces it anyway', () => undefined, 'cc-api', { ...NEXT, Id: 'new' }],
+    ['the type has an update handler', (): unknown => (registry.provisioningType = 'FULLY_MUTABLE'), 'cc-api', NEXT],
+    ['the registry cannot be read', (): unknown => (registry.fail = true), 'cc-api', NEXT],
+    ['an SDK provider manages the resource', (): unknown => undefined, 'sdk', NEXT],
+    ['nothing changed', (): unknown => undefined, 'cc-api', {}],
+    ['a create-only property replaces it anyway', (): unknown => undefined, 'cc-api', { ...NEXT, Id: 'new' }],
   ] as const)('adds no mark when %s', async (_name, arrange, provisionedBy, properties) => {
     arrange();
     const change = (await plan(properties, provisionedBy)).get('Config')!;
@@ -154,21 +202,7 @@ describe('an update of a type without an update handler (#9231)', () => {
 
   it('is shown by cdkd diff, in text and JSON', async () => {
     const changes = await plan(NEXT);
-    const node = {
-      stackName: 'S',
-      displayName: 'S',
-      region: 'us-east-1',
-      changes,
-      outputChanges: [],
-      adoptedOrphans: [],
-      blocking: [],
-      unreadable: [],
-      unreadableContainers: [],
-      unreadableOrphans: [],
-      destructiveChanges: [],
-      ccApiRoutes: new Map(),
-      children: [],
-    } as unknown as DiffTreeNode;
+    const node = nodeOf(changes);
     const lines: string[] = [];
     renderDiffTree(node, true, (line: string) => lines.push(line));
     expect(lines.join('\n')).toContain(`[requires replacement: ${NO_UPDATE_HANDLER_REASON}`);
@@ -177,6 +211,22 @@ describe('an update of a type without an update handler (#9231)', () => {
       providerReplacement: NO_UPDATE_HANDLER_REASON,
       updateUnsupported: 'will',
     });
+  });
+
+  it('is worded as possible when only the deploy can tell', () => {
+    const change = {
+      logicalId: 'Config',
+      changeType: 'UPDATE',
+      resourceType: CONFIG,
+      propertyChanges: [],
+      providerReplacement: NO_UPDATE_HANDLER_REASON,
+      updateUnsupported: 'may',
+    };
+    const lines: string[] = [];
+    renderDiffTree(nodeOf(new Map([['Config', change as ResourceChange]])), true, (line) =>
+      lines.push(line)
+    );
+    expect(lines.join('\n')).toContain(`[may require replacement: ${NO_UPDATE_HANDLER_REASON}`);
   });
 
   it.each([
@@ -215,6 +265,62 @@ describe('a create-only property and another one change together (#9231)', () =>
   });
 });
 
+describe('the mark follows the rows that are left (#9231)', () => {
+  const changeOf = (propertyChanges: PropertyChange[]): ResourceChange => ({
+    logicalId: 'Config',
+    changeType: 'UPDATE',
+    resourceType: CONFIG,
+    propertyChanges,
+    providerReplacement: NO_UPDATE_HANDLER_REASON,
+    updateUnsupported: 'will',
+  });
+  const plain = { path: 'HlsPackage', oldValue: 1, newValue: 2, requiresReplacement: false };
+  const ceiling = {
+    path: 'Id',
+    oldValue: 'cfg',
+    newValue: 'cfg',
+    requiresReplacement: true,
+    replacementPropagated: true,
+  };
+  const noEcho = { ...plain, path: 'Id', noEchoPromoted: true };
+
+  beforeEach(async () => {
+    clearCreateOnlyPropertiesCache();
+    Object.assign(registry, { provisioningType: 'IMMUTABLE', fail: false, calls: 0 });
+    await plan(NEXT);
+  });
+
+  it.each([
+    ['a possible replacement', ceiling, 'MAY_REPLACE'],
+    ['a re-check of a NoEcho value', noEcho, undefined],
+  ])('allowing the plain change leaves %s', (_name, left, impact) => {
+    const records = stateOf().resources;
+    const { changes: open } = new ChangeAllowance([`destructive=${CONFIG}#HlsPackage`]).filter({
+      check: 'destructive',
+      changes: [changeOf([plain, left])],
+      records,
+    });
+    expect(findDestructiveChanges('S', open, records)[0]?.impact).toBe(impact);
+  });
+
+  it('says "unless" about the early delete when the name may change too', () => {
+    const found = findDestructiveChanges(
+      'S',
+      [changeOf([plain, ceiling])],
+      stateOf().resources,
+      templateOf(NEXT)
+    );
+    expect(found[0]?.earlyDelete).toBe('may-before-create');
+  });
+
+  it('is dropped for a --replace-resource target', () => {
+    const change = changeOf([plain]);
+    planReplaceResourceTargets(new Map([['Config', change]]), new Set(['Config']));
+    expect(change.providerReplacement).toBeUndefined();
+    expect(change.updateUnsupported).toBeUndefined();
+  });
+});
+
 describe('the stateful guard at plan time (#9231)', () => {
   beforeEach(() => {
     clearCreateOnlyPropertiesCache();
@@ -243,6 +349,29 @@ describe('the stateful guard at plan time (#9231)', () => {
 
   it('does not judge a value the plan cannot settle', async () => {
     expect(await refusals({}, { HlsPackage: '{{resolve:ssm:/p}}' })).toEqual([]);
+  });
+
+  it('does not refuse on a propagated row beside a value it cannot settle', () => {
+    const change: ResourceChange = {
+      logicalId: 'Config',
+      changeType: 'UPDATE',
+      resourceType: CONFIG,
+      propertyChanges: [
+        { path: 'HlsPackage', oldValue: 1, newValue: '{{resolve:ssm:/p}}', requiresReplacement: false },
+        { path: 'Tags', oldValue: 1, newValue: 2, requiresReplacement: false, inPlacePropagated: true },
+      ],
+      providerReplacement: NO_UPDATE_HANDLER_REASON,
+      updateUnsupported: 'will',
+    };
+    expect(
+      findStatefulTemplateReplacementRefusals({
+        changes: new Map([['Config', change]]),
+        state: { resources: stateOf().resources },
+        template: templateOf(NEXT),
+        stackRegion: 'us-east-1',
+        replace: false,
+      })
+    ).toEqual([]);
   });
 });
 

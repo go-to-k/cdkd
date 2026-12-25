@@ -98,6 +98,7 @@ cleanup
 echo "==> Phase 1: deploy (SegmentDurationSeconds=6)"
 cdkd deploy --yes
 assert_duration 6 "Phase 1"
+FIRST_ARN="$(aws mediapackage-vod describe-packaging-configuration --id "${CONFIG_ID}" --region "${REGION}" --query Arn --output text)"
 
 export CDKD_TEST_UPDATE=true
 
@@ -144,6 +145,9 @@ cdkd deploy --require-approval=destructive --force-stateful-recreation \
   --allow-change "${STACK}/Config" </dev/null
 assert_duration 4 "Phase 5"
 CONFIG_ARN="$(aws mediapackage-vod describe-packaging-configuration --id "${CONFIG_ID}" --region "${REGION}" --query Arn --output text)"
+if [ "${CONFIG_ARN}" = "${FIRST_ARN}" ]; then
+  echo "FAIL: Phase 5: the configuration kept its ARN ${FIRST_ARN}, so it was not replaced" >&2; exit 1
+fi
 READER_NAME="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node -e '
   let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => console.log(JSON.parse(s).resources.Reader.physicalId));
 ')"
