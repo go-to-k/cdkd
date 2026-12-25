@@ -13,6 +13,7 @@ import {
 } from '../../../provisioning/elbv2-attributes-patch.js';
 import { sentUnshownKeysOf } from '../../../state/sent-unshown-keys.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
+import { collectDynamicReferencePaths, collectSecretMaskPaths } from './secret-resolution.js';
 import { computeDriftChanges } from './compare-changes.js';
 import type { DriftedOutcome } from './outcome.js';
 
@@ -128,23 +129,22 @@ export async function deploySentKeys(
   provider: ResourceProvider
 ): Promise<string[]> {
   if (record.observedProperties === undefined) return [];
-  const masked = maskedPathsOf(record, outcome);
-  // A key with any masked or secret-bearing part is left alone as a whole.
-  const blocked = new Set(
-    outcome.changes
-      .filter(
-        (change) =>
-          masked.some((path) => overlaps(path, change.path)) ||
-          holdsSecretText(change.stateValue) ||
-          holdsSecretText(change.awsValue) ||
-          holdsSecretText(valueAt(record.properties, [topLevelKey(change)]).value)
-      )
-      .map(topLevelKey)
-  );
+  const secretPaths = new Set<string>();
+  collectDynamicReferencePaths(record.properties ?? {}, secretPaths);
+  collectSecretMaskPaths(record.properties ?? {}, secretPaths);
+  const masked = [...maskedPathsOf(record, outcome), ...secretPaths];
+  // Only a change at or around a masked or secret-bearing leaf is left out; its siblings decide.
+  const eligible = outcome.changes.filter((change) => {
+    const path = (change.keys ?? change.path.split('.')).join('.');
+    return (
+      !masked.some((leaf) => overlaps(leaf, path) || overlaps(leaf, change.path)) &&
+      !holdsSecretText(change.stateValue) &&
+      !holdsSecretText(change.awsValue)
+    );
+  });
   // Against the template, an ELBv2 attribute list matching every declared attribute takes the
   // template's list, so it is compared per attribute instead.
   const attributeKeys = new Set(elbv2AttributeKeys(record.resourceType));
-  const eligible = outcome.changes.filter((change) => !blocked.has(topLevelKey(change)));
   const removed = eligible
     .map(topLevelKey)
     .filter(

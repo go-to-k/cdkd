@@ -313,6 +313,38 @@ describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-
     });
   });
 
+  describe('a masked leaf leaves only itself out', () => {
+    const masked = (live: Record<string, unknown>): Partial<ResourceState> => ({
+      properties: { DeliveryStreamName: 'drifted', [ENC]: { KeyType: 'AWS_OWNED_CMK', KeyARN: '***' } },
+      observedProperties: {
+        DeliveryStreamName: 'drifted',
+        [ENC]: { KeyType: 'CUSTOMER_MANAGED_CMK', KeyARN: '***' },
+      },
+      noEchoLeaves: [[ENC, 'KeyARN']],
+      observedMaskedLeaves: [[ENC, 'KeyARN']],
+      ...live,
+    });
+
+    it('a sibling AWS holds at the sent value is refused', async () => {
+      const { sent, stdout } = await runDrift(stateOf(masked({})), ['--revert', '--yes'], {
+        DeliveryStreamName: 'drifted',
+        [ENC]: { KeyType: 'AWS_OWNED_CMK', KeyARN: 'arn:aws:kms:us-east-1:000000000000:key/k' },
+      });
+      expect(stdout).toContain(`refused to revert ${ENC}: ${REASON}`);
+      expect(stdout).not.toContain('arn:aws:kms');
+      expect(sent).toEqual([]);
+    });
+
+    it('a sibling AWS holds at a third value still reverts', async () => {
+      const { sent } = await runDrift(stateOf(masked({})), ['--revert', '--yes'], {
+        DeliveryStreamName: 'drifted',
+        [ENC]: { KeyType: 'OUT_OF_BAND', KeyARN: 'arn:aws:kms:us-east-1:000000000000:key/k' },
+      });
+      expect(logLines.join('\n')).not.toContain(REASON);
+      expect(sent).toHaveLength(1);
+    });
+  });
+
   describe('a masked position is never compared', () => {
     it('a NoEcho leaf of the key reverts as before', async () => {
       const { sent } = await runDrift(

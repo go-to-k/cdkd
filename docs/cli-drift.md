@@ -134,7 +134,7 @@ that AWS has since changed back to your app's value. It also refuses a property 
 app no longer declares when the deploy's read still showed it and AWS no longer holds it.
 Values are compared the way drift compares them, including the spellings a resource
 type folds itself; a load balancer, listener or target group attribute list is compared
-per attribute. A masked value is not refused this way.
+per attribute. A masked value is never compared; the other members of its property still are.
 
 When the read right after a deploy did not show what the deploy sent (AWS spells the
 value another way, or had not applied it yet), or still showed a property the deploy

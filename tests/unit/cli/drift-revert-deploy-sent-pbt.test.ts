@@ -21,7 +21,16 @@ const NAMES = ['A', 'B', 'C'] as const;
 const value = fc.oneof(
   fc.constant(undefined),
   fc.constantFrom('x', 'y', '', '***', '{{resolve:ssm:/p}}'),
-  fc.constantFrom({ p: 'x' }, { p: 'y' }, {}, { p: 'x', q: 'y' }, { p: 'y', q: 'x' }, { p: '***' }),
+  fc.constantFrom(
+    { p: 'x' },
+    { p: 'y' },
+    {},
+    { p: 'x', q: 'y' },
+    { p: 'y', q: 'x' },
+    { p: '***' },
+    { p: 'x', q: '***' },
+    { p: 'y', q: '{{resolve:ssm:/p}}' }
+  ),
   fc.constantFrom(['x'], ['y'], [])
 );
 const MASKABLE = ['A', 'B', 'C', 'A.p', 'B.p', 'C.q'];
@@ -99,19 +108,25 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
           const drifted = new Set(changes.map((c) => c.path.split('.')[0]!));
           for (const name of NAMES) {
             const changesOf = changes.filter((c) => c.path.split('.')[0] === name);
-            const masked =
-              holdsMask(properties[name]) ||
-              changesOf.some(
-                (c) =>
-                  [...leaves, ...maskedPaths].some((path) => overlaps(path, c.path)) ||
-                  holdsMask(c.stateValue) ||
-                  holdsMask(c.awsValue)
-              );
+            // A masked or secret-bearing leaf of `properties`, as dot paths.
+            const secretLeaves: string[] = [];
+            const walk = (v: unknown, at: string): void => {
+              if (typeof v === 'string') {
+                if (holdsMask(v)) secretLeaves.push(at);
+              } else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${at}.${i}`));
+              else if (isBag(v)) for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`);
+            };
+            walk(properties[name], name);
+            const maskedChange = (c: { path: string; stateValue?: unknown; awsValue?: unknown }) =>
+              [...leaves, ...maskedPaths, ...secretLeaves].some((path) => overlaps(path, c.path)) ||
+              holdsMask(c.stateValue) ||
+              holdsMask(c.awsValue);
             const sent = properties[name];
             const live = aws[name];
             const at = (v: unknown, rest: readonly string[]): unknown =>
               rest.reduce<unknown>((n, k) => (isBag(n) ? n[k] : undefined), v);
             const held = changesOf.some((c) => {
+              if (maskedChange(c)) return false;
               const [, ...rest] = c.path.split('.');
               const sentAt = at(sent, rest);
               const liveAt = at(live, rest);
@@ -121,7 +136,8 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
             });
             const removed =
               sent === undefined && (cc ? shown : sdkShown).includes(name) && empty(live);
-            const expected = drifted.has(name) && !masked && (held || removed);
+            const removable = removed && changesOf.some((c) => !maskedChange(c));
+            const expected = drifted.has(name) && (held || removable);
             expect({ name, refused: refused.has(name) }).toEqual({ name, refused: expected });
           }
         }
@@ -379,7 +395,7 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
     });
   });
 
-  it('a key holding a secret reference elsewhere is not refused', async () => {
+  it('a sibling of a secret reference that AWS holds at the sent value is refused', async () => {
     const record: ResourceState = {
       physicalId: 'r',
       resourceType: TYPE,
@@ -408,6 +424,30 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
       secretsIncomplete: false,
       notComparedCause: undefined,
     };
+    expect(await deploySentKeys(record, outcome, provider)).toEqual(['A']);
+  });
+
+  it.each([
+    ['a mask', '***'],
+    ['a secret reference', '{{resolve:ssm:/p}}'],
+  ])('a change whose AWS side holds %s is never compared', async (_what, live) => {
+    const record: ResourceState = {
+      physicalId: 'r',
+      resourceType: TYPE,
+      properties: { A: live },
+      observedProperties: { A: 'y' },
+    };
+    const aws = { A: live };
+    const changes = await computeDriftChanges({
+      resource: record,
+      logicalId: 'R',
+      provider,
+      comparisonBaseline: record.observedProperties!,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes.map((c) => c.path)).toEqual(['A']);
+    const outcome = { logicalId: 'R', changes, awsProperties: aws } as unknown as DriftedOutcome;
     expect(await deploySentKeys(record, outcome, provider)).toEqual([]);
   });
 
