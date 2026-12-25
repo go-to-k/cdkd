@@ -176,6 +176,11 @@ const settles = async (
     expectNoSecret(h);
   }
   expect(await run(h, ...deployed)).toBe('');
+  // A reader of a nested output may be sent the same value once more.
+  if (child !== undefined && h.sent.length > 0) {
+    expect(h.sent.every((op) => /^update [RN]$/.test(op))).toBe(true);
+    expect(await run(h, ...deployed)).toBe('');
+  }
   expect(h.sent).toEqual([]);
 };
 
@@ -226,6 +231,9 @@ describe.each(EVENTS)('%s', (event) => {
       if (killedUnseen(event, row)) {
         const old = await expected(row, 'db');
         expect(held(h, ['P', 'R', 'Z'])).toEqual([right[0], old[1], old[2]]);
+        const nudged = asTold('change to P in the SAME run', chain(row, 'other'));
+        expect(await run(h, nudged)).toBe('');
+        expect(held(h, ['P', 'R', 'Z'])).toEqual(right);
       } else if (retried === '') expect(held(h, ['P', 'R', 'Z'])).toEqual(right);
       else {
         expect(retried).toMatch(NAMED);
@@ -426,16 +434,20 @@ it.each(RESPELLED.filter(
     await settles(h, edited, templates(row.to, row.which, 'b'), ['P', 'R']);
     expect(held(h, ['P', 'R'])).toEqual(held(fresh, ['P', 'R']));
 
-    // A resource that is new reads it too.
-    const [parent, child] = templates(row.to, row.which, 'b') as [
+    // A resource that is new reads it too, where nothing else changed.
+    const other = started(row);
+    await run(other, ...templates(row.from, 'db', 'a'));
+    await run(other, ...templates(row.from, 'db', 'a'));
+    expect(await run(other, ...templates(row.to, row.which, 'a'))).toBe('');
+    const [parent, child] = templates(row.to, row.which, 'a') as [
       { Resources: Record<string, object> },
       object?,
     ];
     const withNew = { ...parent, Resources: { ...parent.Resources, N: parent.Resources['R']! } };
-    const added = await run(h, withNew, child);
-    await settles(h, added, [withNew, child], ['P', 'R', 'N']);
-    expect(held(h, ['P', 'R'])).toEqual(held(fresh, ['P', 'R']));
-    expect(h.live.get('N')?.['Value']).toEqual(h.live.get('R')?.['Value']);
+    const added = await run(other, withNew, child);
+    await settles(other, added, [withNew, child], ['N']);
+    expect(held(other, ['P', 'R'])).toEqual(held(fresh, ['P', 'R']));
+    expect(other.live.get('N')?.['Value']).toEqual(other.live.get('R')?.['Value']);
   }
 );
 
@@ -470,6 +482,33 @@ it.each(cross(FACTS, each('attribute', ['Value', 'Alias'])))(
       expectNoSecret(h);
       expect(await run(h, ...templates(reference('db')))).toBe('');
       expect(h.sent).toEqual([]);
+    } finally {
+      VALUES['db'] = before;
+    }
+  }
+);
+
+it.each(cross(FACTS, each('attribute', ['Value', 'Alias'])))(
+  'a value written another way in the deploy after a rotation is not sent until its resource and the reader change: KMS $kms, readback $readsBack, $attribute',
+  async (row) => {
+    const template = (value: unknown, Description: string): object => ({
+      Resources: {
+        P: ssm(select(0, '/', { 'Fn::Join': ['/', [value, 'tail']] }), Description),
+        R: ssm(attr('P', row.attribute), Description),
+      },
+      Mappings: { M: { a: { b: reference('db') } } },
+    });
+    const mapped = { 'Fn::FindInMap': ['M', 'a', 'b'] };
+    const before = VALUES['db']!;
+    const h = started(row);
+    expect(await run(h, template(reference('db'), 'a'))).toBe('');
+    try {
+      VALUES['db'] = ROTATED;
+      expect(await run(h, template(mapped, 'a'))).toBe('');
+      expect(held(h, ['P', 'R'])).toEqual([before, before]);
+      expect(await run(h, template(mapped, 'b'))).toBe('');
+      expect(held(h, ['P', 'R'])).toEqual([ROTATED, ROTATED]);
+      expectNoSecret(h);
     } finally {
       VALUES['db'] = before;
     }
