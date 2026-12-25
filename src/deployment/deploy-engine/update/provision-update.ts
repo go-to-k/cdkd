@@ -84,6 +84,7 @@ import {
   noteUnmovedReads,
   readsMovedUnread,
   recordUnsentUpdate,
+  unfinishedOwesOnly,
 } from './record-unsent.js';
 import { updatePolicyReplacementRefusal } from '../update-policy.js';
 import {
@@ -195,11 +196,12 @@ export async function provisionUpdate(
   ) {
     await readOnce();
   }
+  const owesOnly = unfinishedOwesOnly(change, currentResource, desiredProps);
   const unchangedApartFromHeal =
     !typeChanged &&
     lostChild === undefined &&
     recreateDirectionFor(engine.options, stackName, logicalId) === undefined &&
-    recordMatchesDesired &&
+    (recordMatchesDesired || owesOnly) &&
     unsettledNames.size === 0;
   const mayTakeNoChangeSkip =
     unchangedApartFromHeal &&
@@ -231,8 +233,10 @@ export async function provisionUpdate(
     });
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
     if (repairedRepeats) markRepairedRecord(currentResource);
-    recordUnsent();
-    noteUnmovedReads(engine, currentResource, logicalId, desiredProps, conditions);
+    if (!owesOnly) {
+      recordUnsent();
+      noteUnmovedReads(engine, currentResource, logicalId, desiredProps, conditions);
+    }
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);
       return;

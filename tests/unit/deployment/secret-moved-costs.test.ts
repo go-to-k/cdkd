@@ -514,3 +514,38 @@ it.each([
   expect(valueOf(h, 'Y')).toBe(`${FIRST}/ownsecret-two`);
   expectNoSecret(h);
 });
+
+it.each([false, true])(
+  'an unfinished nested stack that is owed a custom resource value: %s',
+  async (noRollback) => {
+    const h = started({});
+    const stack = (which: string, edit: string, own = edit): Stack => [
+      {
+        Resources: {
+          C: custom({ Which: which, Own: own }),
+          Child: nested(edit, attr('C', 'Secret')),
+        },
+      },
+      { ...NO_ECHO, Resources: { K: ssm({ Ref: 'In' }, edit), L: ssm('public', edit) } },
+    ];
+    expect(await run(h, stack('db', 'a'))).toBe('');
+    h.refused.add('L');
+    expect(await run(h, stack('other', 'b'), { noRollback: true })).not.toBe('');
+    h.refused.clear();
+    const said: string[] = [];
+    for (let deploys = 0; deploys < 3; deploys++) {
+      const error = await run(h, stack('other', 'a', 'b'), { noRollback });
+      said.push(`${error === '' ? 'ok' : 'refused'}: ${[error, ...WARNED].join(' ')}`);
+      expect(h.sent.filter((s) => / (K|L)$/.test(s))).toEqual([]);
+    }
+    expect(said[0]).toMatch(/^ok:.*left the update of this nested stack unfinished.*in one deploy/s);
+    for (const later of said.slice(1)) {
+      expect(later).toMatch(/^refused:.*deploy a change to C in the SAME run as Child/s);
+    }
+    expect(await run(h, stack('other', 'c'))).toBe('');
+    expect(valueOf(h, 'K')).toBe(VALUES['other']);
+    expect(await run(h, stack('other', 'c'))).toBe('');
+    expect(h.sent).toEqual([]);
+    expectNoSecret(h);
+  }
+);

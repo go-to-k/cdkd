@@ -1,6 +1,7 @@
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import type { ResourceState } from '../../../types/state.js';
+import type { ResourceChange, ResourceState } from '../../../types/state.js';
+import { isOwedOnly } from '../../create-only-credential-reads.js';
 import { hasMaskedReader, suppliesSentReader } from '../owed-readers.js';
 import { secretResendOf, withoutSecretResends } from '../../secret-resends.js';
 import {
@@ -170,4 +171,17 @@ export function mustSendHeld(
     return hasMaskedReader(logicalId, resources, template, conditions);
   // What AWS reports back is served without a send.
   return byMac && suppliesSentReader(logicalId, engine.replacementRun.plan, template, conditions);
+}
+
+/** An unfinished nested stack whose parameters are as written, and only owed a moved secret: it stays marked. */
+export function unfinishedOwesOnly(
+  change: ResourceChange,
+  record: ResourceState,
+  properties: Readonly<Record<string, unknown>>
+): boolean {
+  return (
+    change.nestedChildUnfinished === true &&
+    (change.propertyChanges ?? []).length > 0 &&
+    (change.propertyChanges ?? []).every((pc) => isOwedOnly(pc, record, properties))
+  );
 }

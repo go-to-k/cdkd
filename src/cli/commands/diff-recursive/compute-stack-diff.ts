@@ -1,3 +1,4 @@
+import { namingJudges } from './naming-judges.js';
 import {
   markUnfinishedChildRuns,
   unionOfRows,
@@ -32,8 +33,6 @@ import {
   type RecordedSecretValues,
   readsNoEchoSource,
   noEchoOutputsComparison,
-  recordedNoEchoValuesOf,
-  unionOfSecretBags,
 } from '../../../deployment/secret-redaction.js';
 import { isMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
@@ -43,7 +42,6 @@ import {
 } from '../../../deployment/deploy-engine/noecho.js';
 import {
   type StateNamingSecrets,
-  namingSecretsWithRecordedNoEcho,
   stateSecretNameNeedles,
   secretNamedRecordNeedles,
   storedSecretNameNeedles,
@@ -277,56 +275,14 @@ export async function computeStackDiff(
   // which would over-mask.
   const noEchoJudgeValues: RecordedSecretValues = new Map(diffSecrets);
   carryLogOnlyValues(diffSecrets, noEchoJudgeValues);
-  const namingNoEchoParameters = noEchoParametersOf(effectiveTemplate);
-  const namingConditions =
-    conditions === undefined
-      ? undefined
-      : Object.fromEntries(
-          Object.entries(conditions).filter(([name]) => !stillUnknown.includes(name))
-        );
-  const namingTemplateResources = (effectiveTemplate.Resources ?? {}) as Record<
-    string,
-    { Type?: unknown; Properties?: unknown } | undefined
-  >;
-  const recordedNamingValues = (
-    resources: Readonly<Record<string, ResourceState>>,
-    logicalId: string
-  ): RecordedSecretValues | undefined => {
-    const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
-    const templateResource = Object.hasOwn(namingTemplateResources, logicalId)
-      ? namingTemplateResources[logicalId]
-      : undefined;
-    const bag = recordedNoEchoValuesOf(
-      templateResource?.Type === record?.resourceType ? templateResource?.Properties : undefined,
-      record,
-      namingNoEchoParameters,
-      namingConditions
-    );
-    return hasMaskableValues(bag) ? bag : undefined;
-  };
-  const noEchoJudge = (
-    resources: Readonly<Record<string, ResourceState>>
-  ): ((logicalId: string) => RecordedSecretValues | undefined) =>
-    namingSecretsWithRecordedNoEcho(noEchoJudgeValues, (logicalId) =>
-      recordedNamingValues(resources, logicalId)
-    );
-  // `diffSecrets` grows mid-walk, so memoize only the record's stored values and take the union
-  // per call.
-  const liveNamingJudge = (
-    resources: Readonly<Record<string, ResourceState>>
-  ): ((logicalId: string) => RecordedSecretValues | undefined) => {
-    const memo = new Map<string, { record: unknown; bag: RecordedSecretValues | undefined }>();
-    return (logicalId) => {
-      const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
-      let hit = memo.get(logicalId);
-      if (hit === undefined || hit.record !== record) {
-        hit = { record, bag: recordedNamingValues(resources, logicalId) };
-        memo.set(logicalId, hit);
-      }
-      const stored = hit.bag;
-      return stored === undefined ? diffSecrets : unionOfSecretBags([diffSecrets, stored]);
-    };
-  };
+  const { noEchoJudge, liveNamingJudge, namingConditions } = namingJudges({
+    template: effectiveTemplate,
+    noEchoParameters: noEchoParametersOf(effectiveTemplate),
+    conditions,
+    stillUnknown,
+    noEchoJudgeValues,
+    diffSecrets,
+  });
   healNamingSecrets = noEchoJudge;
   const stateNames = storedSecretNameNeedles(
     currentState.resources ?? {},
