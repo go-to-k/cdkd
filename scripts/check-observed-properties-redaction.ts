@@ -142,7 +142,7 @@ export const EXEMPTIONS: readonly Exemption[] = [
   {
     file: 'src/deployment/unsent-reference-heal.ts',
     fn: 'healProperty',
-    count: 2,
+    count: 1,
     reason:
       'rewrites the stored baseline of one property: the text of a plain ssm reference becomes its public ' +
       'value, and the base64 of a reference text becomes that text; the resolve is the comparison one, which leaves every secret reference (a SecureString ' +
@@ -277,7 +277,7 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
   {
     file: 'src/deployment/unsent-reference-heal.ts',
     fn: 'healProperty',
-    count: 2,
+    count: 1,
     kind: 'stored-rewrite',
     reason: 'a stored baseline takes the value AWS should hold, so drift reports the reference text it does hold',
   },

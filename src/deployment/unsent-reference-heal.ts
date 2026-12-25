@@ -486,7 +486,7 @@ async function healProperty(
     for (const path of dropped) whole = withLeaf(whole, path, valueAtCoordinate(stored, path));
     const moved = settledLeaves(stored, whole, desired);
     if (!isDeepStrictEqual(moved, stored) && (await replacing(moved))) {
-      const settled = { ...unchanged, record: { ...record } };
+      const settled: PropertyOutcome = { ...unchanged };
       const awsHolds = encodedAt.length > 0 || awsHoldsText(values.keys());
       const holdsText = awsHolds || (certain.size > 0 && awsHoldsText(unsent));
       if (holdsText && !(await replacedAnyway(moved))) {
@@ -501,16 +501,19 @@ async function healProperty(
           recorded = withLeaf(recorded, path, SECRET_MASK);
         }
       }
-      Object.assign(settled.record, { properties: { ...properties, [key]: recorded } });
+      settled.record = { ...settled.record, properties: { ...properties, [key]: recorded } };
       // Moved to what AWS does not hold, so that `cdkd drift` still reports the text there.
       if (awsHolds && observed !== undefined && Object.hasOwn(observed, key)) {
         let seen = withTokensReplaced(observed[key], values);
         const [reference] = referenceTokensIn(texts);
         for (const path of encodedAt) seen = withLeaf(seen, path, reference);
-        settled.record.observedProperties = { ...observed, [key]: seen };
+        settled.record = { ...settled.record, observedProperties: { ...observed, [key]: seen } };
       }
       if (encodedAt.length > 0 && record.maskedPropertyFingerprints?.[key] === undefined) {
-        Object.assign(settled.record, await fingerprintsOfMoved(record, key, node, secret));
+        settled.record = {
+          ...settled.record,
+          ...(await fingerprintsOfMoved(record, key, node, secret)),
+        };
       }
       return { ...settled, reported: holdsText ? new Set(unsent) : none };
     }
@@ -521,7 +524,9 @@ async function healProperty(
     const tokens = new Set(unsent);
     const other = withTokensReplaced(stored, new Map(unsent.map((token) => [token, 'changed'])));
     const fixed = await replacing(other);
-    if (fixed && (await replacedAnyway(stored))) return unchanged;
+    // No other stack's state is read for a doubt over a reference the property itself spells.
+    const inline = certain.size === 0 && onlySpelled;
+    if (fixed && !inline && (await replacedAnyway(stored))) return unchanged;
     if (certain.size > 0) {
       if (!fixed) return resent(record, key);
       report();
