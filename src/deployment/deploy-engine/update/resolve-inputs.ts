@@ -19,6 +19,7 @@ import {
   recordPassedNoEchoParameters,
 } from '../../secret-redaction.js';
 import { sentVersionsOf } from './legacy-spelling.js';
+import { splitInputFingerprint } from '../../masked-property-fingerprints/core.js';
 import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redaction-masks.js';
 import {
   classifyPassedParameters,
@@ -26,6 +27,7 @@ import {
   inputFingerprinter,
   maskedInputFingerprintsFor,
   maskedPropertyFingerprintsOf,
+  maskedPropertyInputFingerprintsOf,
   maskedReferenceFingerprintsFor,
   maskedSpelledFingerprintsFor,
   movedMaskedProperties,
@@ -380,6 +382,19 @@ export async function resolveUpdateInputs(
     /** Whether the value is written from the same references and public text as the one sent. */
     sameText: async (key: string): Promise<boolean> =>
       (await valueTextVerdict(currentResource, key, fingerprints)) === 'same',
+    /** Whether everything a masked value is written from is known, and none of it moved. */
+    inputsUnmoved: async (key: string): Promise<boolean> => {
+      if (movedMasked.has(key) || fingerprints === undefined) return false;
+      const text = await valueTextVerdict(currentResource, key, fingerprints);
+      const was = maskedPropertyInputFingerprintsOf(currentResource).get(key);
+      const now = await fingerprints(key);
+      return (
+        (text === 'same' || text === 'unmoved-text') &&
+        was !== undefined &&
+        now !== undefined &&
+        splitInputFingerprint(now).input === splitInputFingerprint(was).input
+      );
+    },
     staleUnmovedKeys,
     staleUnprovableKeys,
   };

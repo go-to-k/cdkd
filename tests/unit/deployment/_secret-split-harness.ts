@@ -54,6 +54,8 @@ export interface Harness {
   repeats: boolean;
   /** The attributes AWS returns for the properties sent, where they are not just those. */
   echo?: (properties: Record<string, unknown>) => Record<string, unknown>;
+  /** The `NoEcho` `Data` a custom resource returns for the properties sent. */
+  noEchoData?: (properties: Record<string, unknown>) => Record<string, unknown>;
   /** The rollback journal segments the last deploy wrote. */
   journal: unknown[];
 }
@@ -81,22 +83,26 @@ export function secretSplitHarness(): Harness {
   };
   const attributesOf = (properties: Record<string, unknown>): Record<string, unknown> =>
     structuredClone(h.echo?.(properties) ?? (h.repeats ? properties : {}));
+  const returned = (type: string, properties: Record<string, unknown>): object =>
+    type.startsWith('Custom::') && h.noEchoData !== undefined
+      ? { attributes: h.noEchoData(properties), noEchoAttributes: true }
+      : { attributes: attributesOf(properties) };
   const leaf = {
-    create: async (id: string, _type: string, properties: Record<string, unknown>) => {
+    create: async (id: string, type: string, properties: Record<string, unknown>) => {
       refuse(id);
       h.sent.push(`create ${id}`);
       live.set(id, structuredClone(properties));
       created += 1;
-      return { physicalId: `p-${created}`, attributes: attributesOf(properties) };
+      return { physicalId: `p-${created}`, ...returned(type, properties) };
     },
-    update: async (id: string, physicalId: string, _t: string, properties: Record<string, unknown>) => {
+    update: async (id: string, physicalId: string, type: string, properties: Record<string, unknown>) => {
       refuse(id);
       h.sent.push(`update ${id}`);
       live.set(id, structuredClone(properties));
       return {
         physicalId,
         wasReplaced: false,
-        attributes: attributesOf(properties),
+        ...returned(type, properties),
       };
     },
     delete: async (id: string) => {
@@ -133,7 +139,9 @@ export function secretSplitHarness(): Harness {
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
     rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
-    stackInstanceIdForFirstWrite: vi.fn().mockResolvedValue(undefined),
+    // A custom resource is given the stack's id.
+    stackInstanceIdForFirstWrite: async () =>
+      h.noEchoData && '11111111-2222-4333-8444-555555555555',
     warmConnections: vi.fn().mockResolvedValue(undefined),
     saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
     appendRollbackJournalSegment: async (_s: string, _r: string, segment: unknown) => {

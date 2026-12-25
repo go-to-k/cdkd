@@ -4,7 +4,7 @@ import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.ge
 import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
-import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
+import { MIN_NEEDLE_LENGTH, splitGetAttStringForm } from '../../deployment/secret-redaction.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
@@ -93,12 +93,31 @@ export function promoteInPlaceAttributeDependents(
       (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces, conditions),
       () => recordedAttributesOf?.(upstreamId)
     );
+  /**
+   * No later plan compares what such an attribute showed before: its record is masked once this run
+   * sends the secret.
+   */
+  const turnsSecret = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
+    [...(changedPropsByUpstream.get(upstreamId) ?? [])].some((path) => {
+      const was = changes.get(upstreamId)?.currentProperties?.[path];
+      return (
+        typeof was === 'string' &&
+        was.length >= MIN_NEEDLE_LENGTH &&
+        !hidesText(was) &&
+        echoesSecret(upstreamId, path) &&
+        [...attrs].some((attr) => {
+          const shown = recordedAttributeOf(recordedAttributesOf?.(upstreamId), attr);
+          return typeof shown === 'string' && shown.includes(was);
+        })
+      );
+    });
   /** No table lists the attribute, but its record holds a secret, as does a property that changes. */
   const hiddenMove = (
     upstreamId: string,
     attrs: ReadonlySet<string>
   ): 'moved' | 'unknown' | undefined => {
     if (!inPlaceUpdateTypeByUpstream.has(upstreamId)) return undefined;
+    if (turnsSecret(upstreamId, attrs)) return 'moved';
     if (![...attrs].some((attr) => attr !== REF_READ && holdsSecret(upstreamId, attr))) {
       return undefined;
     }

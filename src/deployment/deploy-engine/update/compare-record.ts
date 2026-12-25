@@ -1,5 +1,9 @@
 import { isPlainTemplateDiffRow } from '../../../analyzer/replacement-certainty.js';
-import { isMaskLeaf, holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  isMaskLeaf,
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
 import { convertScalars } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import { type DeployEngine } from '../../deploy-engine.js';
@@ -83,6 +87,7 @@ import { settleSplitPieces } from './settle-split-pieces.js';
 import { maskedReferenceTokens } from '../../secret-redaction/derived-secret-leaves.js';
 import { referenceProvenanceOf } from '../../reference-provenance-record.js';
 import { suppliesSentReader } from '../owed-readers.js';
+import { withUnreadComposedLeaves } from './unread-composed.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
 export async function compareWithRecord(
@@ -111,15 +116,21 @@ export async function compareWithRecord(
     comparisonCoordinates,
     movedMasked,
   } = resolved;
-  const desiredForSkipCheck = maskAtCoordinates(
-    redactForState(resolvedProps, {
-      provenance: 'template-derived',
-      secrets: updateSecrets,
-      source: desiredProps,
-      generation: 'same-generation',
-    }),
-    comparisonCoordinates
-  );
+  const desiredForSkipCheck = await withUnreadComposedLeaves({
+    desired: maskAtCoordinates(
+      redactForState(resolvedProps, {
+        provenance: 'template-derived',
+        secrets: updateSecrets,
+        source: desiredProps,
+        generation: 'same-generation',
+      }),
+      comparisonCoordinates
+    ),
+    recorded: currentProps,
+    templateProps: desiredProps,
+    context: resolved.context,
+    inputsUnmoved: resolved.inputsUnmoved,
+  });
   // Repair legacy physical-id copies stored in `{{resolve:` form before anything compares or sends
   // them, else they read as moved and can force a replacement.
   const legacyDesired = withoutPhysicalNameCopies(updateSecrets, () =>
@@ -553,7 +564,8 @@ export async function compareWithRecord(
   );
   const unprovenKeys = Object.keys(resolvedProps).filter(
     (key) =>
-      holdsMaskLeaf(desiredForSkipCheck[key]) &&
+      (holdsMaskLeaf(desiredForSkipCheck[key]) ||
+        valueMentionsDynamicReference(desiredForSkipCheck[key])) &&
       (movedAsWritten(key) || pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0)
   );
   // A public edit sends the whole resource, with a secret rotated since. An older record names no

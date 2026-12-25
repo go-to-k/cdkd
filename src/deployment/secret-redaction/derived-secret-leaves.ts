@@ -7,6 +7,7 @@ import {
   secretReferencesConsumedBy,
 } from './consumed-references.js';
 import { dynamicReferenceSpans, dynamicReferenceTokens } from './redact-path/reference-tokens.js';
+import { declaresNoEcho } from '../noecho-declared.js';
 import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
 import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
 import {
@@ -217,9 +218,19 @@ function containsIntrinsic(node: unknown, key: string): boolean {
 function wholeTemplateLiteralsOf(template: object): readonly string[] {
   const known = literalsByTemplate.get(template);
   if (known !== undefined) return known;
-  const literals = templateLiteralsOf(template);
+  const literals = templateLiteralsOf(withoutNoEchoDefaults(template));
   literalsByTemplate.set(template, literals);
   return literals;
+}
+
+function withoutNoEchoDefaults(template: object): object {
+  const { Parameters: parameters } = template as { Parameters?: unknown };
+  if (parameters === null || typeof parameters !== 'object') return template;
+  const shown = Object.entries(parameters).map(([name, spec]) => [
+    name,
+    declaresNoEcho(spec) ? {} : (spec as unknown),
+  ]);
+  return { ...template, Parameters: Object.fromEntries(shown) as object };
 }
 
 const literalsByTemplate = new WeakMap<object, readonly string[]>();

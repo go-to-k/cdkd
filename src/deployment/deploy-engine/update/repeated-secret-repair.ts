@@ -32,11 +32,7 @@ export function unprovenSecretCoordinates(
   secrets: RecordedSecretValues,
   readsSentMask: (key: string) => boolean
 ): (string | number)[][] {
-  const keys = new Set(
-    Object.keys(templateProps).filter(
-      (key) => readsRepeatedSecret(templateProps[key], secrets) && readsSentMask(key)
-    )
-  );
+  const keys = new Set(Object.keys(templateProps).filter(readsSentMask));
   return keys.size === 0
     ? []
     : derivedSecretCoordinatesOf(templateProps, resolved, secrets).filter((coordinate) =>
