@@ -56,18 +56,35 @@ mask can be hidden whole.
 
 cdkd does not compare what it hides, and names the resource as not compared:
 
-- Where state holds the secret only as `***` (a `NoEcho` value, or a part of a
-  secret), an edit of other text in the same string is not seen. On a state
-  machine that Cloud Control manages, the whole definition is one string.
+- State holds some secrets only as `***`: a `NoEcho` value, or a part of a
+  secret. For a definition filled by `DefinitionSubstitutions`, state keeps the
+  text around each placeholder, so an edit of that text is reported as `***`
+  with exit code `1`. A replaced value is not seen.
+- Where state does not keep that text, an edit of the string that holds such a
+  secret is not seen, and the exit code is `0`. This is a `DefinitionString`
+  that holds the value itself, and an S3 body. On a state machine that Cloud
+  Control manages, the whole definition is one string, so with an S3 body no
+  edit of it is seen, and with `DefinitionSubstitutions` a copied state is not.
 - When a place that held a secret is empty or holds other text, the secret may
   stand elsewhere: a state was renamed, moved or copied in AWS. The report then
-  shows `***` for the new text, and `--accept` does not write it.
-- A definition whose secret ends its own JSON text is hidden whole.
+  shows `***` for the new text or key name, and `--accept` does not write it.
+  State cannot check a value it holds only as `***`, so a state that someone
+  adds to such a definition is shown and refused in the same way.
+- A definition whose secret ends its own JSON text is hidden whole, so no edit
+  of it is seen and the exit code is `0`.
 - A snapshot from an earlier version can hold such a secret in the clear, and
   nothing in it tells where. Drift hides that definition whole, with the cause
   `uncertifiedBaseline` and exit code `2`. Deploy a change to the resource to
   record a new snapshot. A snapshot this version wrote does not get this cause
   for what this rule hides.
+
+Two moves of a value that state holds only as `***` are not detected, and the
+report prints it:
+
+- The value moved into a text that is public in state, and other new text took
+  its old place.
+- State holds the whole body as `***`, and the bare value was written inside an
+  existing public text while its old place still holds it.
 
 ### What each result means
 

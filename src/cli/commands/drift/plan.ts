@@ -406,7 +406,8 @@ export function printRevertPlan(
               `pushes the raw TEMPLATE and LEAVES ${unbaselined.length} AWS-authored ${word} ` +
               `untouched:\n`
           );
-          for (const path of unbaselined) {
+          for (const found of unbaselined) {
+            const path = o.withoutStrayKeys?.(found) ?? found;
             out.write(
               `        ${reportPath(displayDriftPath(o, maskSecretsInText(path, o.secrets)))}\n`
             );

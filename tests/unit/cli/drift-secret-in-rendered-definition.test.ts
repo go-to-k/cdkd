@@ -318,6 +318,26 @@ const MOVES: Record<string, (h: MovedHarness, secret: string) => void> = {
   'member copied over public text': move(({ States: { A } }) => {
     A.Result.plain = A.Result.token;
   }),
+  ...Object.fromEntries(
+    (
+      [
+        ['copied into a key', false, (result, key) => (result[key] = 1)],
+        ['moved into a key', true, (result, key) => (result[key] = 1)],
+        ['copied into a key without a value', false, (result, key) => (result[key] = '')],
+        ['copied into a key of a new object', false, (result, key) => (result.o = { [key]: null })],
+      ] as [string, boolean, (result: Bag, key: string) => void][]
+    ).map(([name, isMoved, put]) => [
+      `value ${name}`,
+      (h: MovedHarness, secret: string): void =>
+        move(({ States: { A } }) => {
+          if (!shows(h.live, secret)) return;
+          // Escaped, a value that would end its text stands there whole.
+          const { token } = A.Result;
+          put(A.Result, `k-${shows(token, secret) ? token.slice(2, -2) : secret}`);
+          if (isMoved) delete A.Result.token;
+        })(h),
+    ])
+  ),
   'value copied alone over public text': (h, secret) =>
     move(({ States: { A } }) => {
       // A flow with an object body holds the placeholder, not the value.
@@ -589,6 +609,46 @@ describe('a secret in a definition the service reads back rendered', () => {
     expect(output).not.toContain('inserted');
   });
 
+  it('compares a flow whose object body reads back unfilled, whatever its secret holds', async () => {
+    const h = await movedReadbackHarness(ROUTES.flow);
+    for (const kind of [KINDS['value that ends its text']!, KINDS['NoEcho value that ends its text']!]) {
+      await h.deploy(objectFilled(ROUTES.flow).declare(kind.value), { extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      expect(state.resources['R']!.observedProperties!['Definition']).toEqual(
+        h.live.model!['Definition']
+      );
+      EDITS['public text edited in AWS']!(h, '');
+      const { exit, output } = await verdictOf(h, ROUTES.flow, state);
+      expect({ exit, isShown: output.includes('changed') }).toEqual({ exit: 1, isShown: true });
+    }
+  });
+
+  it.each(['--accept', '--revert'])(
+    'saves no other record of an earlier version as it was, on %s',
+    async (mode) => {
+      const h = await movedReadbackHarness(ROUTES.sfn);
+      await h.deploy(textFilled(ROUTES.sfn).declare(ref('pin')), { extra: EXTRA });
+      const state = structuredClone(h.states.get(STACK)!);
+      const own = state.resources['R']!;
+      const old = structuredClone(own);
+      old.observedProperties!['Definition'] = JSON.parse(h.live.definition!);
+      delete old.provenDefinitionHash;
+      state.resources['Old'] = old;
+      own.observedProperties!['RoleArn'] = 'arn:aws:iam::123456789012:role/other';
+      // A revert saves the record only when the update left something to record.
+      (h.provider as ResourceProvider).update = vi.fn().mockResolvedValue({
+        physicalId: own.physicalId,
+        wasReplaced: false,
+        leftUnsettled: ['RoleArn'],
+      });
+      await drift(h, ROUTES.sfn, state, [mode, '--yes']);
+      expect(mockSaveState).toHaveBeenCalled();
+      for (const [, , saved] of mockSaveState.mock.calls) {
+        expect(shows(saved, 'q7Z')).toBe(false);
+      }
+    }
+  );
+
   it('says why it does not accept a text', async () => {
     const h = await movedReadbackHarness(ROUTES.sfn);
     const body = { a: ref('pin'), b: 'as-is' };
@@ -707,6 +767,39 @@ describe('a secret in a definition the service reads back rendered', () => {
     }
   );
 
+  // The record holds each public text of these, and the mask alone where the secret stands.
+  const PROVABLE = ROWS.filter(
+    ([, kindName, shape, kind]) =>
+      shape.route !== ROUTES.echo &&
+      'DefinitionSubstitutions' in shape.declare('v') &&
+      !('DefinitionS3Location' in shape.declare('v')) &&
+      !kindName.endsWith('ends its text') &&
+      // The version before this one compared these as incomplete already.
+      !(isTextOnCloudControl(shape) && ['base64', 'NoEcho parameter'].includes(kindName)) &&
+      !(shape.route === ROUTES.flow && kindName === 'base64' && !('Definition' in shape.declare('v')))
+  );
+  it.each(PROVABLE)('%s, %s: an edit of the text around it is drift', async (...row) => {
+    const [, , shape, kind] = row;
+    const h = await movedReadbackHarness(shape.route);
+    await h.deploy(shape.declare(kind.value), { extra: EXTRA });
+    for (const other of ['one', 'two', 'three']) {
+      await h.deploy(shape.declare(kind.value), { extra: EXTRA, other });
+      const live = structuredClone(h.live);
+      for (const edit of [
+        EDITS['text beside the secret edited in AWS']!,
+        (own: MovedHarness): void => editLive(own, (t) => t.split('-y').join('-z')),
+        EDITS['public text edited in AWS']!,
+      ]) {
+        h.live = structuredClone(live);
+        edit(h, kind.secret);
+        const { output, exit, isDrifted } = await verdictOf(h, shape.route, h.states.get(STACK)!);
+        expect({ exit, isDrifted }, `${other} ${output}`).toEqual({ exit: 1, isDrifted: true });
+        expect(shows(output, kind.secret)).toBe(false);
+      }
+      h.live = live;
+    }
+  });
+
   // The other two hold it at a place of the template, as any property does.
   const RENDERED = Object.entries(SHAPES).filter(
     ([name, { route }]) =>
@@ -761,7 +854,7 @@ describe('a secret in a definition the service reads back rendered', () => {
         if (hash === undefined) delete record.provenDefinitionHash;
         else record.provenDefinitionHash = hash;
         const leaks = await leaksOfDrift(h, shape, KINDS['short NoEcho parameter']!, state);
-        expect(leaks.filter((leak) => !leak.endsWith('state'))).toEqual([]);
+        expect(leaks).toEqual([]);
         EDITS['public text edited in AWS']!(h, '');
         expect(await verdictOf(h, shape.route, state)).toMatchObject({
           exit: 2,
@@ -875,7 +968,7 @@ describe('a secret in a definition the service reads back rendered', () => {
         ...(h.live.model ?? { Definition: JSON.parse(h.live.definition!) }),
       };
       const leaks = await leaksOfDrift(h, shape, kind, state);
-      expect(leaks.filter((leak) => !leak.endsWith('state'))).toEqual([]);
+      expect(leaks).toEqual([]);
       expect((await verdictOf(h, shape.route, state)).isDrifted).toBe(false);
 
       await h.deploy(shape.declare(kind.value), { extra: EXTRA, other: 'two' });

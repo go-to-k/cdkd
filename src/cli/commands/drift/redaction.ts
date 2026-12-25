@@ -399,8 +399,11 @@ export function redactDriftChanges(
   // The record's `properties`, never `observedProperties`.
   recordedProperties: Record<string, unknown> = {},
   writeOnlyPaths: ReadonlyArray<readonly string[]> = [],
-  /** Whose AWS value may show a secret, while the recorded one is public. */
-  isStray: (change: PropertyDrift) => boolean = () => false
+  /** What of AWS may show a secret where the record is public: a value, or a key of the path. */
+  mayShow: {
+    readonly value: (change: PropertyDrift) => boolean;
+    readonly key: (change: PropertyDrift, key: string) => boolean;
+  } = { value: () => false, key: () => false }
 ): { changes: PropertyDrift[]; maskedPaths: SecretPathSet } {
   // A NoEcho-only stack has no dynamic references, so masked state values must also defeat this
   // early return.
@@ -417,7 +420,12 @@ export function redactDriftChanges(
   const maskedPaths = new Set<string>();
   const redacted: PropertyDrift[] = [];
   for (const change of changes) {
-    const maskedPath = maskSecretsInText(change.path, secrets);
+    const keys = change.keys ?? change.path.split('.');
+    const strayAt = keys.findIndex((key, i) => i > 0 && mayShow.key(change, key));
+    const maskedPath = maskSecretsInText(
+      strayAt < 0 ? change.path : [...keys.slice(0, strayAt), SECRET_MASK].join('.'),
+      secrets
+    );
     const positionIsSecret =
       isSecretBearingPath(change.path, secretPaths) ||
       // Keep maskPaths out of secretPaths, whose exact-leaf match licenses dropping a change.
@@ -438,7 +446,7 @@ export function redactDriftChanges(
     }
     const literals = recordedLiteralsAt(recordedProperties, change.path);
     const stateValue = redactDriftValue(change.stateValue, secrets, secretBearing, literals);
-    const stray = isStray(change);
+    const stray = mayShow.value(change);
     const awsValue = redactDriftValue(change.awsValue, secrets, secretBearing || stray, literals);
     if (
       maskedPath !== change.path ||

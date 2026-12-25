@@ -842,6 +842,20 @@ export function leavesInOrderOf(
   });
 }
 
+/** For a save that writes records back as read: none keeps a definition an older version saved. */
+export function withDefinitionsMasked<R extends OffTemplateEchoRecord>(
+  resources: Record<string, R>
+): Record<string, R> {
+  return Object.fromEntries(
+    Object.entries(resources).map(([id, record]) => [
+      id,
+      record.observedProperties !== undefined && isRenderedElsewhere(record.properties ?? {})
+        ? withOffTemplateEchoesMasked(record, {})
+        : record,
+    ])
+  );
+}
+
 export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
   record: R,
   raw: {

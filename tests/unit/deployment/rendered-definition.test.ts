@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   maskRenderedDefinition,
+  definitionSecretBreaksOut,
+  editedDefinitionTest,
   provenDefinitionHashOf,
   renderedDefinitionSecretPaths,
   type DefinitionEvidence,
@@ -145,8 +147,8 @@ describe('maskRenderedDefinition', () => {
         l: ['b'],
       });
       expect(
-        mask({ p: 'as-is', o: { a: 'q7Z', none: [{}] }, l: ['b'] }, properties)
-      ).toEqual({ p: 'as-is', o: { a: REF, none: [{}] }, l: ['b'] });
+        mask({ p: 'as-is', o: { a: 'q7Z', Inputs: [] }, l: ['b'] }, properties)
+      ).toEqual({ p: 'as-is', o: { a: REF, Inputs: [] }, l: ['b'] });
     });
   });
 
@@ -155,6 +157,7 @@ describe('maskRenderedDefinition', () => {
     const without = { o: {}, p: { b: 'c' }, l: ['d'] };
     expect(mask(without, properties)).toEqual(without);
     expect(mask({ ...without, l: [] }, properties)).toEqual({ ...without, l: [] });
+    expect(mask({ ...without, Inputs: [] }, properties)).toEqual({ ...without, Inputs: [] });
     expect(mask({ ...without, p: { b: 'c', e: 'x-q7Z' } }, properties)).toBe('***');
     expect(mask({ ...without, p: { b: { e: 'x-q7Z' } } }, properties)).toBe('***');
     expect(mask({ ...without, l: ['d', 'x-q7Z'] }, properties)).toBe('***');
@@ -181,6 +184,39 @@ describe('maskRenderedDefinition', () => {
       'Definition.a',
       'Definition.b',
     ]);
+  });
+
+  it('masks the whole when a text may be the secret of another place', () => {
+    const properties = { DefinitionString: `{"o":{"a":"x-${REF}","p":"as-is"}}` };
+    expect(mask({ o: { a: 'as-is', p: 'x-q7Z' } }, properties)).toBe('***');
+    expect(mask({ o: { a: 'x-q7Z', p: 'edited' } }, properties)).toEqual({
+      o: { a: `x-${REF}`, p: 'edited' },
+    });
+  });
+
+  it('proves a definition held as text only where it is what was sent', () => {
+    const properties = {
+      DefinitionString: '{"a":"x-${T}"}',
+      DefinitionSubstitutions: { T: '***' },
+    };
+    const sent = { ...properties, DefinitionSubstitutions: { T: 'q7Z' } };
+    const isProven = (held: string): boolean =>
+      maskRenderedDefinition({ DefinitionString: held }, properties, { isSecretReference, sent })
+        .isProven;
+    expect(isProven('{"a":"x-q7Z"}')).toBe(true);
+    expect(isProven('{ "a": "x-q7Z" }')).toBe(true);
+    expect(isProven('{"b":"x-q7Z"}')).toBe(false);
+  });
+
+  it('keeps a text the value scan already spelled as the record does', () => {
+    const recorded = { DefinitionSubstitutions: { T: REF } };
+    const kept = `{"a":"x-${REF}-y"}`;
+    const sent = { DefinitionSubstitutions: { T: 'q","leak":"tail' } };
+    expect(mask(kept, recorded, { sent })).toBe(kept);
+    expect(mask('{"a":"x-q","leak":"tail-y"}', recorded, { sent })).toBe('***');
+    expect(mask('{"a":"q\\"7"}', recorded, {
+      sent: { DefinitionSubstitutions: { T: 'q"7' } },
+    })).toBe('***');
   });
 
   it('places a secret beside the empty lists a flow adds', () => {
@@ -293,6 +329,77 @@ describe('maskRenderedDefinition', () => {
       expect(mask(held, recorded, { proof })).toEqual(held);
       expect(mask({ ...held, b: 'q7Z' }, recorded, { proof })).toBe('***');
     });
+  });
+});
+
+describe('definitionSecretBreaksOut', () => {
+  it('is not fooled by a readback when the body with marks is no JSON', () => {
+    const properties = { DefinitionString: `{"a":1${REF}}` };
+    const resolved = { DefinitionString: '{"a":15}' };
+    expect(definitionSecretBreaksOut(properties, resolved, isSecretReference, [{ a: 15 }])).toBe(
+      true
+    );
+  });
+});
+
+describe('editedDefinitionTest', () => {
+  const properties = {
+    DefinitionString: '{"a":"x-${T}-m-${T}-y","l":["${T}",1],"n":${T}}',
+    DefinitionSubstitutions: { T: '***' },
+  };
+  const isEdited = (key: string, held: unknown, path: string[] = [], isProven = true): boolean => {
+    const observed = { [key]: '***' };
+    const proof = isProven ? provenDefinitionHashOf(observed) : 'other';
+    const test = editedDefinitionTest(
+      { properties, observed, proof },
+      { [key]: held },
+      isSecretReference
+    );
+    return test([key, ...path]);
+  };
+
+  it('tells an edit of a text from a value it does not know', () => {
+    const same = { a: 'x-q-m-7-y', l: ['q', 1], n: { any: 1 } };
+    expect(isEdited('Definition', same, ['a'])).toBe(false);
+    expect(isEdited('Definition', same, ['l'])).toBe(false);
+    expect(isEdited('Definition', same, ['n'])).toBe(false);
+    expect(isEdited('Definition', { ...same, Inputs: [] })).toBe(false);
+    for (const a of ['x-q-m-y', 'q-m-7-y', 'x-q-m-7', 'x-q-7-y', 'x-m-y', 5]) {
+      expect(isEdited('Definition', { ...same, a }, ['a']), String(a)).toBe(true);
+    }
+    expect(isEdited('Definition', { ...same, l: ['q', 2] }, ['l'])).toBe(true);
+    expect(isEdited('Definition', { ...same, l: ['q'] }, ['l'])).toBe(true);
+    expect(isEdited('Definition', { ...same, k: 1 })).toBe(true);
+    expect(isEdited('Definition', 'x')).toBe(true);
+  });
+
+  it('tells it of a definition held as text, however that is spaced', () => {
+    const text = '{"a":"x-q-m-7-y","l":["q",1],"n":5}';
+    expect(isEdited('DefinitionString', text)).toBe(false);
+    expect(isEdited('DefinitionString', JSON.stringify(JSON.parse(text), null, 2))).toBe(false);
+    expect(isEdited('DefinitionString', text.replace('1]', '2]'))).toBe(true);
+    expect(isEdited('DefinitionString', 'no JSON')).toBe(true);
+  });
+
+  it('tells nothing of an object whose key holds the secret', () => {
+    const observed = { Definition: '***' };
+    const test = editedDefinitionTest(
+      {
+        properties: { DefinitionString: `{"o":{"${REF}":1}}` },
+        observed,
+        proof: provenDefinitionHashOf(observed),
+      },
+      { Definition: { o: { q7Z: 1 } } },
+      isSecretReference
+    );
+    expect(test(['Definition', 'o'])).toBe(false);
+  });
+
+  it('tells nothing without a proven snapshot, or of another property', () => {
+    expect(isEdited('Definition', { a: 'z' }, ['a'], false)).toBe(false);
+    expect(isEdited('Other', { a: 'z' }, ['a'])).toBe(false);
+    expect(isEdited('Definition', { b: 'z' }, ['b'])).toBe(false);
+    expect(isEdited('Definition', { b: 'z' }, ['a'])).toBe(false);
   });
 });
 

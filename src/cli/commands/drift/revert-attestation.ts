@@ -3,6 +3,7 @@
  * a later deploy leaves a rotated password unsent.
  */
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
+import { withDefinitionsMasked } from '../../../deployment/secret-redaction/off-template-echo.js';
 import { withoutVersionAttestation } from '../../../deployment/reference-provenance-record.js';
 import type { StackDriftReport } from './outcome.js';
 
@@ -22,7 +23,11 @@ export async function writeAheadRevertAttestations(
     changed = true;
   }
   if (!changed) return;
-  const state = { ...report.state, resources, lastModified: Date.now() };
+  const state = {
+    ...report.state,
+    resources: withDefinitionsMasked(resources),
+    lastModified: Date.now(),
+  };
   const etag = await stateBackend.saveState(report.stackName, report.region, state, {
     expectedEtag: report.etag,
     ...(report.migrationPending && { migrateLegacy: true }),

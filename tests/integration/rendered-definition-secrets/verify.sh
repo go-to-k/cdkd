@@ -295,6 +295,8 @@ for id in FilledMachine TextMachine; do
   for edit in \
     '.StartAt = "Ren" | .States = {Ren: .States.A}' \
     '.States.A.Result.plain = .States.A.Result.pin' \
+    '.States.A.Result[.States.A.Result.pin] = 1' \
+    '.States.A.Result |= (keys_unsorted[0] as $first | .[$first] |= sub("^x-"; "z-"))' \
     'del(.States.A.Result.pin)'; do
     set_definition "${arn}" "$(jq -c "${edit}" <<<"${BEFORE}")"
     assert_drift_shows_no_secret "Phase 2d ${id} after ${edit}"

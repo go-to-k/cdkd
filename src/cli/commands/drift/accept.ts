@@ -11,6 +11,7 @@ import {
 } from '../../../deployment/sibling-redacted-baselines.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
+import { withDefinitionsMasked } from '../../../deployment/secret-redaction/off-template-echo.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { LockManager } from '../../../state/lock-manager.js';
@@ -448,7 +449,7 @@ export async function runAccept(
         ...stackInstanceIdCarriedFrom(report.state),
         // The save itself checks this stack's records only.
         resources: resourcesWithoutRedactedSiblingMembers(
-          resources,
+          withDefinitionsMasked(resources),
           report.crossStackWriters?.siblings ?? {}
         ),
         lastModified: Date.now(),

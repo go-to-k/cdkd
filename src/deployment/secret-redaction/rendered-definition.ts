@@ -502,15 +502,14 @@ export function placedLeaf(
   return isSpelled ? { value: recorded, sure: true } : MASKED;
 }
 
-/** Whether `value` holds anything; a flow adds empty lists to its nodes. */
-function holdsAnything(value: unknown): boolean {
-  if (value === null || value === undefined || value === '') return false;
-  return typeof value !== 'object' || Object.values(value).some(holdsAnything);
+/** A flow adds these lists to its nodes. */
+function isAddedList(key: string, value: unknown): boolean {
+  return /^(in|out)puts$/i.test(key) && Array.isArray(value) && value.length === 0;
 }
 
 /** Whether `held` holds nothing at a place `marked` does not have. */
 function hasOnlyPlacesOf(marked: unknown, held: unknown): boolean {
-  if (!holdsAnything(held) || (typeof marked === 'string' && marked.includes(MARK))) return true;
+  if (typeof marked === 'string' && marked.includes(MARK)) return true;
   if (Array.isArray(held)) {
     return (
       Array.isArray(marked) &&
@@ -523,7 +522,7 @@ function hasOnlyPlacesOf(marked: unknown, held: unknown): boolean {
       isPlainObject(marked) &&
       Object.entries(held as Bag).every(
         ([key, child]) =>
-          !holdsAnything(child) ||
+          isAddedList(key, child) ||
           (Object.hasOwn(marked, key) && hasOnlyPlacesOf(marked[key], child))
       )
     );
@@ -567,7 +566,7 @@ function eachText(
     return;
   }
   for (const [key, child] of Object.entries(value)) {
-    if (!holdsAnything(child)) continue;
+    if (isAddedList(key, child)) continue;
     visit(key, [...path, key], true);
     eachText(child, visit, [...path, key]);
   }
@@ -577,7 +576,11 @@ function eachText(
  * Whether `held`, read back in a definition, shows a text that may be a secret which left its
  * place: the service holds a renamed or copied state under keys the record does not have.
  */
-type MayShowASecret = (recorded: unknown, held: unknown) => boolean;
+export interface MayShowASecret {
+  (recorded: unknown, held: unknown): boolean;
+  /** The same of a key of the readback. */
+  key(text: string): boolean;
+}
 
 function strayTextTest(
   places: readonly SecretPlace[],
@@ -618,7 +621,7 @@ function strayTextTest(
         // Fewer characters of a longer secret than this tell nothing.
         (needle) => text.includes(needle) || (text.length > 2 && needle.includes(text))
       ));
-  return (recorded, held) => {
+  const test = (recorded: unknown, held: unknown): boolean => {
     let isFound = false;
     eachText(held, (text, below) => {
       const listsMatch = below.every((segment, i) => {
@@ -632,6 +635,7 @@ function strayTextTest(
     });
     return isFound;
   };
+  return Object.assign(test, { key: (text: string) => isStray(text, true) });
 }
 
 /** The secret places of a marked definition, and whether a text is one of its public ones. */
@@ -738,7 +742,9 @@ function placed(marked: unknown, held: unknown, placing: Placing): Placed {
   const places = marked as Bag;
   if (
     !placing.isProven &&
-    Object.entries(held).some(([key, child]) => !Object.hasOwn(places, key) && holdsAnything(child))
+    Object.entries(held).some(
+      ([key, child]) => !Object.hasOwn(places, key) && !isAddedList(key, child)
+    )
   ) {
     return MASKED;
   }
@@ -799,6 +805,18 @@ function sentSecretsOf(properties: Bag, sent: Bag): string[] | undefined {
   return texts;
 }
 
+/** The texts that filled the placeholders, as sent and as JSON spells them. */
+function filledSecretsOf(properties: Bag, sent: Bag): string[] {
+  const recorded = properties['DefinitionSubstitutions'];
+  const raw = sent['DefinitionSubstitutions'];
+  if (!isPlainObject(raw)) return [''];
+  return Object.entries(raw)
+    .filter(([name, value]) => !(isPlainObject(recorded) && recorded[name] === value))
+    .map(([, value]) => String(value))
+    .filter((text) => text !== '')
+    .flatMap((text) => [text, JSON.stringify(text).slice(1, -1)]);
+}
+
 function maskLeavesHolding(value: unknown, texts: readonly string[]): unknown {
   const holds = (text: string): boolean => texts.some((secret) => text.includes(secret));
   if (typeof value === 'string') return holds(value) ? SECRET_MASK : value;
@@ -814,6 +832,97 @@ function maskLeavesHolding(value: unknown, texts: readonly string[]): unknown {
   const out = Object.create(null) as Bag;
   for (const [key, child] of Object.entries(value)) out[key] = maskLeavesHolding(child, texts);
   return out;
+}
+
+/** Whether the service left each placeholder of `marked` as written, as a flow does in an object. */
+function isUnfilled(marked: MarkedDefinition, held: unknown): boolean {
+  const { places } = placesOfMarked(marked);
+  return (
+    places.length > 0 &&
+    places.every(
+      ({ path, harmless: [unfilled] = [] }) =>
+        unfilled !== undefined && valueAt(held, path) === unfilled
+    )
+  );
+}
+
+/** Whether `text` may be `marked` with some value for each secret. */
+function fits(marked: string, text: string): boolean {
+  const literals = marked.split(MARKS).filter((_, i) => i % 2 === 0);
+  if (literals.length < 2) return marked === text;
+  const [first, last] = [literals[0]!, literals.at(-1)!];
+  const to = text.length - last.length;
+  if (!text.startsWith(first) || !text.endsWith(last)) return false;
+  let at = first.length;
+  for (const literal of literals.slice(1, -1)) {
+    const found = text.indexOf(literal, at);
+    if (found < 0) return false;
+    at = found + literal.length;
+  }
+  return at <= to;
+}
+
+/** Whether `held` may be `marked` as the service renders it. */
+function mayBe(marked: unknown, held: unknown): boolean {
+  if (typeof marked === 'string' && marked.includes(MARK)) {
+    if (held === null || typeof held !== 'object') return fits(marked, String(held));
+    // Outside quotes a value may be any JSON.
+    return marked.replace(MARKS, '') === '';
+  }
+  if (Array.isArray(marked)) {
+    return (
+      Array.isArray(held) &&
+      held.length === marked.length &&
+      marked.every((item, i) => mayBe(item, held[i]))
+    );
+  }
+  if (!isPlainObject(marked)) return marked === held;
+  if (!isPlainObject(held)) return false;
+  if (Object.keys(marked).some((key) => key.includes(MARK))) return true;
+  return (
+    Object.keys(marked).every((key) => Object.hasOwn(held, key) && mayBe(marked[key], held[key])) &&
+    Object.entries(held).every(
+      ([key, child]) => Object.hasOwn(marked, key) || isAddedList(key, child)
+    )
+  );
+}
+
+/** As `mayBe`, of a definition held as text, which a service may space in its own way. */
+function mayBeText(marked: MarkedDefinition, held: string): boolean {
+  if (fits(marked.text, held)) return true;
+  const parsed = parsedJson(held);
+  return marked.parsed !== undefined && parsed !== undefined && mayBe(marked.parsed, parsed);
+}
+
+/**
+ * Tells at which paths of a definition AWS holds what no value of its secrets explains, though
+ * the snapshot shows only the mask there. Only a snapshot proven to hold each secret at its place
+ * tells: a value that ends its text looks like an edit.
+ */
+export function editedDefinitionTest(
+  record: {
+    readonly properties: Bag;
+    readonly observed: Bag;
+    readonly proof?: string | undefined;
+  },
+  live: Bag,
+  isSecretReference: (token: string) => boolean
+): (path: Path) => boolean {
+  const { properties, observed, proof } = record;
+  const marked =
+    isRenderedElsewhere(properties) &&
+    proof !== undefined &&
+    proof === provenDefinitionHashOf(observed)
+      ? markedDefinitionOf(properties, { isSecretReference })
+      : undefined;
+  if (typeof marked !== 'object') return () => false;
+  return ([key, ...below]) => {
+    if (key === undefined || !RENDERED_DEFINITION_KEYS.has(String(key))) return false;
+    const held = childAt(live, key);
+    if (typeof held === 'string') return !mayBeText(marked, held);
+    const [was, now] = [valueAt(marked.parsed, below), valueAt(held, below)];
+    return was !== undefined && now !== undefined && !mayBe(was, now);
+  };
 }
 
 /** Of a definition that holds its masks already, so it tells nothing of a secret. */
@@ -856,8 +965,9 @@ export function maskRenderedDefinition(
   const keys = [...RENDERED_DEFINITION_KEYS].filter(
     (key) => bag[key] !== undefined && bag[key] !== null && !isMaskLeaf(bag[key])
   );
-  if (keys.length === 0) return asIs;
   const { isSecretReference, sent, secretTexts, proof } = evidence;
+  const wasProven = proof !== undefined && proof === provenDefinitionHashOf(bag);
+  if (keys.length === 0) return { ...asIs, isProven: wasProven };
   const key = declaredBodyKey(properties);
   const isReadable =
     !(key !== undefined && isMaskLeaf(properties[key])) &&
@@ -865,9 +975,7 @@ export function maskRenderedDefinition(
     !(key !== undefined && holdsSecretAnywhere(properties[key], isSecretReference));
   if (isReadable) return { ...asIs, isSettled: sent !== undefined };
   const isSent = isSentInFull(properties, sent, isSecretReference);
-  if (!isSent && proof !== undefined && proof === provenDefinitionHashOf(bag)) {
-    return { ...asIs, isProven: true };
-  }
+  if (!isSent && wasProven) return { ...asIs, isProven: true };
   const marked = markedDefinitionOf(properties, evidence);
   if (marked === undefined) return { ...asIs, isProven: isSent, isSettled: isSent };
   let out = bag;
@@ -876,15 +984,22 @@ export function maskRenderedDefinition(
   for (const definitionKey of keys) {
     const held = bag[definitionKey];
     let next: unknown = SECRET_MASK;
-    if (marked === 'unplaced') {
+    if (marked === 'unplaced' && typeof held === 'string' && key === undefined && isSent) {
+      // In a text nothing decodes, each value stands whole.
+      const texts = filledSecretsOf(properties, sent);
+      if (!texts.some((text) => held.includes(text))) next = held;
+    } else if (marked === 'unplaced') {
       const texts = key === undefined && isSent ? sentSecretsOf(properties, sent) : undefined;
       if (texts === undefined) isProven = false;
       else next = maskLeavesHolding(held, texts);
     } else {
       const body = typeof held === 'string' ? marked.text : marked.parsed;
       const isWithin =
-        isSent && (typeof held === 'string' || !breaksOut(marked, sent, secretTexts));
-      isProven &&= isWithin;
+        isSent &&
+        (typeof held === 'string' ||
+          !breaksOut(marked, sent, secretTexts) ||
+          isUnfilled(marked, held));
+      isProven &&= isWithin && (typeof held !== 'string' || mayBeText(marked, held));
       if (body !== undefined && (isWithin || !isSent)) {
         const placing: Placing = {
           secrets: marked.secrets,
@@ -912,7 +1027,9 @@ export function maskRenderedDefinition(
 export function definitionSecretBreaksOut(
   properties: Bag,
   resolved: Bag,
-  isSecretReference: (token: string) => boolean
+  isSecretReference: (token: string) => boolean,
+  /** The definitions the service read back, now and before. */
+  readbacks: readonly unknown[] = []
 ): boolean {
   const key = declaredBodyKey(properties);
   if (
@@ -931,7 +1048,8 @@ export function definitionSecretBreaksOut(
   return (
     typeof marked === 'object' &&
     definition !== undefined &&
-    !hasSameShape(marked.parsed, definition)
+    !hasSameShape(marked.parsed, definition) &&
+    !readbacks.some((readback) => isUnfilled(marked, readback))
   );
 }
 
