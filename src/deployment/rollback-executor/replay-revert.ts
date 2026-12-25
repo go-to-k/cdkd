@@ -68,6 +68,7 @@ import {
   sentNowNote,
   substituteMarkedNoEchoLeaves,
 } from './replay-noecho.js';
+import { markedReplayDelete, replayReplaceHooks } from './replay-delete-marks.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import {
@@ -342,11 +343,8 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           }
         )
       );
-    const readoptDelete = await deleteWithRollbackRetry(
-      newDeleteProvider,
-      sendReadoptDelete,
-      op.logicalId,
-      s
+    const readoptDelete = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
+      deleteWithRollbackRetry(newDeleteProvider, sendReadoptDelete, op.logicalId, s)
     ).catch((error: unknown) => {
       throw markRethrownDeleteFailure(error, current.physicalId);
     });
@@ -601,6 +599,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
             replayingState: true,
             ...(op.nestedOutputsRead === true && { nestedOutputsRead: true as const }),
             markAttempted: owed.markAttempted,
+            ...replayReplaceHooks(ctx.deleteMarks, op.logicalId),
             ...restoredObservedContext(restored),
             ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
             recordedAttributes: current.attributes,
@@ -625,6 +624,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         ctx.logOnlyNeedlesFor?.(op.logicalId)
       )
     );
+  await ctx.beforeRevert?.(op.logicalId);
   const reverted = await sendEarlierOrKeep({
     ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },
     ...{ desired: resolvedProps, record: restored },

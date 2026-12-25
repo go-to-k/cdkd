@@ -108,6 +108,7 @@ import {
   healerUnderRecordPrintingBag,
 } from './child-parameters.js';
 import { collectCcApiRoutes } from './routes.js';
+import type { UnsettledSuspectReader } from './unsettled-suspects.js';
 import { childPreflight, childRowRunsEngine } from './node-refusals.js';
 import { nestedTemplatesUnder, templatesMayWriteSsm, type MayWriteSsm } from './run-written-ssm.js';
 
@@ -123,6 +124,7 @@ export async function buildDiffTree(args: {
   ) => Promise<{ adopted: Record<string, ResourceState>; refusals: string[] }>;
   attributeHealerFor?: (stackName: string, region: string) => StaleAttributeHealer;
   liveDbInstanceZoneReaderFor?: (region: string) => LiveDbInstanceZoneReader;
+  readUnsettledSuspects?: UnsettledSuspectReader;
   template: CloudFormationTemplate;
   nestedTemplates: Record<string, string>;
   recursive: boolean;
@@ -216,6 +218,7 @@ export async function buildDiffTree(args: {
     previewOrphanAdoption,
     attributeHealerFor,
     liveDbInstanceZoneReaderFor,
+    readUnsettledSuspects,
     ancestorTemplatePaths,
     isNestedChild,
     ssmNameHeal,
@@ -243,6 +246,8 @@ export async function buildDiffTree(args: {
     refusalRecovery
   );
   const template = await stackTagged;
+  const unsettledRefusal = await readUnsettledSuspects?.(stackName, region, state, template);
+  if (unsettledRefusal !== undefined) deployRefusals.push(unsettledRefusal);
   const attributeHealer = unboundHealer;
   const createOnlyPrefetch = prefetchCreateOnlyPropertyPaths(
     templateResourceTypes(recordedTemplateResources(template, state))
@@ -664,6 +669,7 @@ export async function buildDiffTree(args: {
         ...(previewOrphanAdoption && { previewOrphanAdoption }),
         ...(attributeHealerFor && { attributeHealerFor }),
         ...(liveDbInstanceZoneReaderFor && { liveDbInstanceZoneReaderFor }),
+        ...(readUnsettledSuspects && { readUnsettledSuspects }),
         ancestorTemplatePaths: childAncestorTemplatePaths,
         isNestedChild: true,
         ssmNameHeal:

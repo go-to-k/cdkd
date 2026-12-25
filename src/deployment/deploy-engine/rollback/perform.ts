@@ -52,6 +52,7 @@ import { replayPrintingBag } from './printing-bag.js';
 import type { UnsettledRevertHooks } from './unsettled-revert.js';
 import { revertUnsettledFailedUpdates } from './unsettled-revert.js';
 import { rollbackExecutorContext } from './context.js';
+import { type RollbackStepSaves, rollbackStepHooks } from './step-saves.js';
 import { outsideEnclosingDeadlines } from '../../resource-deadline.js';
 
 /** Each field needs a RESULT_FIELDS line in scripts/rollback-outcomes.ts. */
@@ -106,7 +107,8 @@ async function performRollbackBody(
   failedOperations: readonly FailedOperation[] = [],
   priorOrphans: readonly StackOrphanRecord[] = [],
   unsettledRevert?: UnsettledRevertHooks,
-  journaled = true
+  journaled = true,
+  steps?: RollbackStepSaves
 ): Promise<PerformRollbackResult> {
   for (const op of completedOperations) deps.secretsRun().previousGenerationIds.add(op.logicalId);
   // Replay COPIES: the supersede pass rewrites the flag, and the journal records the originals.
@@ -135,6 +137,24 @@ async function performRollbackBody(
   let crossPrefixAnswer: Promise<ForeignHolding> | undefined;
   const supersededHost: Pick<StackState, 'supersededResources'> = {};
   const mintedOrphans: StackOrphanRecord[] = [];
+  const revisionMoves: RevisionMoves = new Map();
+  const stepOrphans: StackOrphanRecord[] = [];
+  const stepCreates: RolledBackCreate[] = [];
+  const hooks =
+    steps &&
+    rollbackStepHooks(steps, {
+      orphaned: stepOrphans,
+      rolledBackCreates: stepCreates,
+      get superseded() {
+        return supersededHost.supersededResources ?? [];
+      },
+      revisionMoves,
+    });
+  const step = hooks && {
+    afterOp: hooks.afterOp,
+    onRolledBackCreate: (create: RolledBackCreate) => stepCreates.push(create),
+    onOrphan: (record: StackOrphanRecord) => stepOrphans.push(record),
+  };
   const ctx = {
     ...rollbackExecutorContext(deps, previousState, stackName, [
       supersededHost,
@@ -142,6 +162,7 @@ async function performRollbackBody(
     ]),
     liveRecordsInMemory: true as const,
     ownsEveryAttempt: (logicalId: string) => noEarlierAttempt(logicalId, deps.ccCreateSegments),
+    ...(hooks && { deleteMarks: hooks.deleteMarks, beforeRevert: hooks.beforeRevert }),
     ccCreateHistory: {
       state: previousState,
       segments: deps.ccCreateSegments?.(),
@@ -179,7 +200,6 @@ async function performRollbackBody(
   const runId = deps.options.eventRecorder?.runId;
   // Must run before any revert writes.
   await snapshotSurvivorIdentities(ctx, completedOperations);
-  const revisionMoves: RevisionMoves = new Map();
   // A re-create whose producer a completed op's reversal may re-create must run after that replay.
   const lateOps = failedOpsAfterCompleted(orphanOps, completedOperations);
   const firstOps = orphanOps.filter((op) => !lateOps.includes(op));
@@ -202,6 +222,7 @@ async function performRollbackBody(
               ...resolvers,
               newCopyOf: failedFirst?.newCopyOf,
               isInterrupted: () => deps.userInterrupted(),
+              ...step,
             })
         );
         lateRuns.push({ ops, result: late });
@@ -258,6 +279,7 @@ async function performRollbackBody(
                   inlinePolicyWriters,
                   revisionMoves,
                   ...resolvers,
+                  ...step,
                 })
             )
           : undefined;
@@ -286,7 +308,7 @@ async function performRollbackBody(
           emitEnvelope: completedOperations.length === 0 && orphanOps.length === 0,
           inlinePolicyWriters,
           hooks: unsettledRevert,
-          cleanup: { ...cleanup, ...resolvers },
+          cleanup: { ...cleanup, ...resolvers, ...(hooks && { afterOp: hooks.afterOp }) },
         }
       );
       const restoredAt = regeneratedRevision();
@@ -297,7 +319,11 @@ async function performRollbackBody(
             inlinePolicyWriters,
             failedOperations,
             // A failed UPDATE deferred past this replay is restored after it.
-            onOrphan: (record) => mintedOrphans.push(record),
+            ...step,
+            onOrphan: (record) => {
+              mintedOrphans.push(record);
+              step?.onOrphan(record);
+            },
             // Only the user's Ctrl-C: the engine's other interrupt flag is held by the failure that
             // started this rollback.
             isInterrupted: () => deps.userInterrupted(),
@@ -342,6 +368,7 @@ async function performRollbackBody(
                   ...cleanup,
                   ...resolvers,
                   unrestoredSecrets: completedResult.unrestoredSecrets,
+                  ...(hooks && { afterOp: hooks.afterOp }),
                 },
               }
             );

@@ -829,6 +829,7 @@
         "cc-ec2-dedicated-host-destroy",
         "cc-failed-update-revert",
         "cc-final-snapshot-handlers",
+        "cc-getatt-readback",
         "cc-kept-removal-omission",
         "cc-protection-flip",
         "cc-rds-omissions",

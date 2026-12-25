@@ -857,7 +857,9 @@ describe('rollbackCommand', () => {
       // does its job — it now pins the flag's PRESENCE here as tightly as it
       // pinned its absence before, and `deploy-engine-provider-secret-masker`
       // carries the matching negative control for the template path.
-      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), maskStackSecretNames: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordedAttributes: {}, removedProperties: new Set() }
+      // `beforeReplace` / `beforeOldDelete` mark the record before an update that replaces the
+      // resource deletes it (go-to-k/cdkd#9242).
+      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), maskStackSecretNames: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordedAttributes: {}, removedProperties: new Set() }
     );
     expect(backend.saveState).toHaveBeenCalled();
     expect(backend.popRollbackJournalSegment).toHaveBeenCalled();
@@ -2998,7 +3000,11 @@ describe('rollbackCommand — a planted journal cannot forge a plan row (#3064)'
       readlineQuestion.mockResolvedValue('y');
       const backend = installOneCreateSegment(name);
       backend.listStacks.mockResolvedValue([{ stackName: name, region }]);
-      backend.saveState.mockRejectedValue(new Error('AccessDenied'));
+      // The marker save before the delete lands (go-to-k/cdkd#9242); the step's save is refused.
+      backend.saveState.mockImplementation(async (_s: string, _r: string, state: { destroyUnsettled?: unknown }) => {
+        if (state.destroyUnsettled !== undefined) return 'e1';
+        throw new Error('AccessDenied');
+      });
       await rollbackCommand(name, { ...baseOpts, force: false, stackRegion: region });
 
       const prompt = String(readlineQuestion.mock.calls.at(-1)?.[0] ?? '');
