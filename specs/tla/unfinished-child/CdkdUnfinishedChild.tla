@@ -27,6 +27,13 @@
      RevertFailed   `rollback --revert-failed`: the child's completed operations
                     are replayed, and so is its failed one (RevertLeft, main):
                     nested-child-failed-ops.ts#nestedChildFailedOps.
+     RevertPart     the same command, which put `b` back and saved the child's
+                    state, then failed or was killed.  It then drops the entry
+                    from the child's journal (Strip, main):
+                    nested-child-failed-ops.ts#dropHandledChildFailedOps.  A kill
+                    before that write is the step with the entry kept: the next
+                    run sends the same value again.
+     Edit           `b` is changed by hand between two runs.
      Rollback       a plain `rollback`, which drops the parent's record of the
                     failed update.  It is refused while the child holds completed
                     operations, and (RefuseLeft, main) one that may have reached
@@ -41,22 +48,25 @@
    see either. *)
 EXTENDS Naturals
 
-CONSTANTS Check, RevertLeft, RefuseLeft, IgnoreClean
+CONSTANTS Check, RevertLeft, RefuseLeft, IgnoreClean, Strip
 
 Values == 1..3
 None == 0
+Hand == 4
 
-VARIABLES a, b, childA, childB, unsettledB, parentRec, parentJ, before, cleanJ, done, want
+VARIABLES a, b, childA, childB, unsettledB, parentRec, parentJ, before, cleanJ, part, lost, done, want
 
-vars == <<a, b, childA, childB, unsettledB, parentRec, parentJ, before, cleanJ, done, want>>
+vars == <<a, b, childA, childB, unsettledB, parentRec, parentJ, before, cleanJ, part, lost, done, want>>
 
 Init ==
   /\ a = 1 /\ b = 1 /\ childA = 1 /\ childB = 1 /\ unsettledB = FALSE
   /\ parentRec = 1 /\ parentJ = FALSE /\ before = None /\ cleanJ = FALSE
-  /\ done = TRUE /\ want = 1
+  /\ part = FALSE /\ lost = FALSE /\ done = TRUE /\ want = 1
 
 \* `before`: what `a` held before the oldest failure in the child's journal.
 \* `cleanJ`: that journal keeps the segment of an automatic rollback.
+\* `part`: a revert finished `b` and its journal write, but not the whole command.
+\* `lost`: a revert wrote over a change made by hand after `b` was reverted.
 Holds(left) == before # None \/ (left /\ unsettledB) \/ (~IgnoreClean /\ cleanJ)
 Unfinished == parentJ /\ Holds(TRUE)
 Runs(v) == v # parentRec \/ (Check /\ Unfinished)
@@ -66,7 +76,7 @@ Deploy(v) ==
   /\ IF Runs(v) THEN a' = v /\ childA' = v /\ b' = v /\ childB' = v /\ unsettledB' = FALSE
                 ELSE UNCHANGED <<a, b, childA, childB, unsettledB>>
   /\ parentRec' = v /\ parentJ' = FALSE /\ before' = None /\ cleanJ' = FALSE
-  /\ done' = TRUE /\ want' = v
+  /\ part' = FALSE /\ done' = TRUE /\ want' = v /\ UNCHANGED lost
 
 Fail(v, c, x) ==
   /\ Runs(v)
@@ -74,12 +84,12 @@ Fail(v, c, x) ==
   /\ b' = IF x THEN v ELSE b
   /\ unsettledB' = (unsettledB \/ x)
   /\ parentJ' = TRUE /\ before' = IF c /\ before = None THEN childA ELSE before
-  /\ done' = FALSE /\ UNCHANGED <<childB, parentRec, cleanJ, want>>
+  /\ part' = FALSE /\ done' = FALSE /\ UNCHANGED <<childB, parentRec, cleanJ, lost, want>>
 
 FailClean(v) ==
   /\ Runs(v)
   /\ parentJ' = TRUE /\ cleanJ' = TRUE /\ done' = FALSE
-  /\ UNCHANGED <<a, b, childA, childB, unsettledB, parentRec, before, want>>
+  /\ UNCHANGED <<a, b, childA, childB, unsettledB, parentRec, before, part, lost, want>>
 
 RevertFailed ==
   /\ parentJ
@@ -87,27 +97,42 @@ RevertFailed ==
   /\ IF RevertLeft /\ unsettledB THEN b' = childB /\ unsettledB' = FALSE
                                  ELSE UNCHANGED <<b, unsettledB>>
   /\ parentJ' = FALSE /\ before' = None /\ cleanJ' = FALSE
-  /\ done' = FALSE /\ UNCHANGED <<childB, parentRec, want>>
+  /\ lost' = (lost \/ (part /\ RevertLeft /\ unsettledB /\ b = Hand))
+  /\ part' = FALSE /\ done' = FALSE /\ UNCHANGED <<childB, parentRec, want>>
+
+RevertPart ==
+  /\ parentJ /\ RevertLeft /\ unsettledB /\ ~part
+  /\ b' = childB /\ unsettledB' = ~Strip /\ part' = TRUE /\ done' = FALSE
+  /\ UNCHANGED <<a, childA, childB, parentRec, parentJ, before, cleanJ, lost, want>>
+
+Edit ==
+  /\ part /\ b' = Hand
+  /\ UNCHANGED <<a, childA, childB, unsettledB, parentRec, parentJ, before, cleanJ, part, lost, done, want>>
 
 Rollback ==
   /\ parentJ /\ ~Refuses
   /\ parentJ' = FALSE /\ cleanJ' = FALSE /\ done' = FALSE
-  /\ UNCHANGED <<a, b, childA, childB, unsettledB, parentRec, before, want>>
+  /\ UNCHANGED <<a, b, childA, childB, unsettledB, parentRec, before, part, lost, want>>
 
 Next ==
   \/ \E v \in Values : Deploy(v) \/ FailClean(v)
   \/ \E v \in Values, c \in BOOLEAN, x \in BOOLEAN : Fail(v, c, x)
-  \/ RevertFailed \/ Rollback
+  \/ RevertFailed \/ RevertPart \/ Edit \/ Rollback
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-  /\ a \in Values /\ b \in Values /\ childA \in Values /\ childB \in Values
+  /\ a \in Values /\ b \in Values \cup {Hand} /\ childA \in Values /\ childB \in Values
   /\ parentRec \in Values /\ before \in Values \cup {None} /\ want \in Values
-  /\ unsettledB \in BOOLEAN /\ parentJ \in BOOLEAN /\ cleanJ \in BOOLEAN /\ done \in BOOLEAN
+  /\ unsettledB \in BOOLEAN /\ parentJ \in BOOLEAN /\ cleanJ \in BOOLEAN /\ part \in BOOLEAN
+  /\ lost \in BOOLEAN /\ done \in BOOLEAN
 
-\* A deploy that reports success leaves the template's values in AWS.
-SuccessIsDeployed == done => a = want /\ b = want
+\* A deploy that reports success leaves the template's values in AWS, but for a
+\* change made by hand to a resource it had nothing to do to.
+SuccessIsDeployed == done => a = want /\ b \in {want, Hand}
+
+\* Running a revert again never undoes a change made after it reverted `b`.
+KeepsLaterChange == ~lost
 
 \* A child that holds nothing of a failed deploy is not run again, and a plain
 \* rollback of its parent is not refused.

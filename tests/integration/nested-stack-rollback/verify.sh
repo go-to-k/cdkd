@@ -105,6 +105,17 @@ refuse_in_grandchild() { # the automatic rollback leaves both depths at 45 and k
   fi
 }
 
+rollback_ok() { # usage: rollback_ok <log name> <stack> [flags]
+  local log="${LOG_DIR}/$1.log" rc=0
+  shift
+  ${CLI} rollback "$@" --state-bucket "${STATE_BUCKET}" --force > "${log}" 2>&1 || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    sed 's/^/  /' "${log}"
+    echo "[verify] FAIL: cdkd rollback $* exited ${rc}"
+    exit 1
+  fi
+}
+
 assert_nothing_to_deploy() { # usage: assert_nothing_to_deploy <log name>
   deploy_grand "$1"
   if ! grep -q "No changes detected" "${LOG_DIR}/$1.log" || grep -q "${UNFINISHED}" "${LOG_DIR}/$1.log"; then
@@ -382,7 +393,38 @@ assert_gone "after the plain rollback: ${PARENT_JOURNAL_KEY} survived" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PARENT_JOURNAL_KEY}"
 assert_nothing_to_deploy refused-after-rollback
 assert_no_journals "after the deploy that follows the plain rollback"
+refuse_in_grandchild
+rollback_ok refused-revert-failed "${STACK}" --revert-failed
+assert_nested "after --revert-failed over a finished automatic rollback" 45
+assert_nothing_to_deploy refused-after-revert-failed
+assert_no_journals "after the deploy that follows that --revert-failed"
 echo "[verify] step 3g ok: a reverted nested failure leaves nothing to do"
+
+echo "[verify] step 3h: a refused update under --no-rollback, --revert-failed, then the same once more"
+set +e
+CHILD_VT=60 WITH_GRAND=true GRAND_REFUSED=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --no-rollback > "${LOG_DIR}/grand-refused-kept.log" 2>&1
+RC3H=$?
+set -e
+if [ "${RC3H}" -eq 0 ] || [ "$(live_vt "${CHILD_QUEUE_URL}")" != "60" ]; then
+  sed 's/^/  /' "${LOG_DIR}/grand-refused-kept.log"
+  echo "[verify] FAIL: premise: the refused --no-rollback deploy did not leave the child at 60 (exit ${RC3H})"
+  exit 1
+fi
+rollback_ok kept-revert-failed "${STACK}" --revert-failed
+assert_nested "after --revert-failed of the refused update" 45
+aws ssm put-parameter --name "${GRAND_PARAM}" --value by-hand --overwrite --region "${REGION}" >/dev/null
+rollback_ok kept-revert-again "${GRAND_STACK}" --revert-failed
+BY_HAND="$(aws ssm get-parameter --name "${GRAND_PARAM}" --region "${REGION}" --query Parameter.Value --output text)"
+if [ "${BY_HAND}" != "by-hand" ]; then
+  sed 's/^/  /' "${LOG_DIR}/kept-revert-again.log"
+  echo "[verify] FAIL: a second --revert-failed wrote ${BY_HAND} over a later change"
+  exit 1
+fi
+aws ssm put-parameter --name "${GRAND_PARAM}" --value vt-45 --overwrite --region "${REGION}" >/dev/null
+assert_nothing_to_deploy after-second-revert
+assert_no_journals "after the deploy that follows the second --revert-failed"
+echo "[verify] step 3h ok: a second --revert-failed wrote nothing"
 
 echo "[verify] step 4: destroy"
 set +e

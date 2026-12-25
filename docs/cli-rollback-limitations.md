@@ -281,6 +281,8 @@ a plain rollback is not refused.
 A few failed operations have to wait for others, or for AWS to finish. The
 rollback of the parent leaves such an operation as it is, exits `2`, and prints
 the `cdkd rollback 'MyStack~MyNestedStack' --revert-failed` that handles it.
+Run that command: a later deploy of the previous template does not run the
+nested stack again.
 
 A failed CREATE that made its resource is kept in the nested stack's journal.
 The next deploy, or `cdkd rollback 'MyStack~MyNestedStack'`,

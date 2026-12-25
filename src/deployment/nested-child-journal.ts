@@ -103,7 +103,11 @@ import {
   ledgerForStack,
   withCreateTokenLedger,
 } from '../provisioning/providers/create-token-ledger.js';
-import { childFailedOpLeftWarning, nestedChildFailedOps } from './nested-child-failed-ops.js';
+import {
+  childFailedOpLeftWarning,
+  dropHandledChildFailedOps,
+  nestedChildFailedOps,
+} from './nested-child-failed-ops.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
 import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
 
@@ -763,6 +767,19 @@ async function revertNestedChildScoped(args: {
                           options
                         )
                     ));
+                  if (below && !saver.persisted()) await save();
+                  if (below && saver.persisted() && !displacedUnsaved) {
+                    await dropHandledChildFailedOps({
+                      stateBackend: ctx.stateBackend,
+                      childStackName,
+                      region,
+                      segment,
+                      ops: failed,
+                      result: below,
+                      entries: failedOps.entries,
+                      logger,
+                    });
+                  }
                   const replayed = await withPrintingSecrets(
                     journaledOrphanPrintingBag(
                       completedReplayEntries(split.replay),

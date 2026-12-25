@@ -44,7 +44,15 @@ let worlds = 0;
 
 export class World {
   readonly aws = new Map<string, string>();
-  readonly s3 = new JournalS3(() => undefined);
+  /** What `/x` held before a test changed it by hand. */
+  edited: string | undefined;
+  /** Refuse the next write of this parameter. */
+  refuse: string | undefined;
+  /** Kill the process right after a write this accepts: an S3 key, or `aws:<parameter>`. */
+  killAfter: ((write: string) => boolean) | undefined;
+  private readonly proc: Proc = { id: 'p', dead: false, deletesFailed: 0 };
+  private onKill: () => void = () => undefined;
+  readonly s3 = new JournalS3((_proc, key) => this.maybeKill(key));
   readonly backend: S3StateBackend;
   readonly writes: string[] = [];
   readonly gets: string[] = [];
@@ -53,14 +61,33 @@ export class World {
   private readonly dir = mkdtempSync(join(tmpdir(), 'cdkd-nested-failure-'));
 
   constructor() {
-    const proc: Proc = { id: 'p', dead: false, deletesFailed: 0 };
-    const client = this.s3.clientFor(proc);
+    const client = this.s3.clientFor(this.proc);
     const send = client.send.bind(client) as (command: unknown) => Promise<unknown>;
     client.send = ((command: { constructor: { name: string }; input: { Key?: string } }) => {
       if (command.constructor.name === 'GetObjectCommand') this.gets.push(String(command.input.Key));
       return send(command);
     }) as never;
     this.backend = new S3StateBackend(client, { bucket: `nested-failure-${++worlds}`, prefix: 'cdkd' });
+  }
+
+  private maybeKill(write: string): void {
+    if (this.killAfter?.(write) !== true) return;
+    this.killAfter = undefined;
+    this.proc.dead = true;
+    this.onKill();
+  }
+
+  /** Run a command that `killAfter` ends: nothing it awaits from S3 answers any more. */
+  async killed(command: () => Promise<unknown>): Promise<void> {
+    const dead = new Promise<'killed'>((resolve) => (this.onKill = () => resolve('killed')));
+    const ended = command().then(
+      () => 'ended',
+      (error: unknown) => `failed: ${String(error)}`
+    );
+    const outcome = await Promise.race([dead, ended]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    this.proc.dead = false;
+    if (outcome !== 'killed') throw new Error(`the command was not killed: ${outcome}`);
   }
 
   dispose(): void {
@@ -111,9 +138,14 @@ export class World {
 
   private write(name: string, value: string, fault: Fault | undefined): void {
     this.writes.push(`${name}=${value}`);
+    if (this.refuse === name) {
+      this.refuse = undefined;
+      throw new Error(`refused ${name} once`);
+    }
     const fails = value === 'bad' && this.fault !== undefined && this.fault !== 'delete';
     if (!fails || fault === 'applied') this.aws.set(name, value);
     if (fails) throw new Error(`refused ${name}`);
+    this.maybeKill(`aws:${name}`);
   }
 
   private readonly nested = new NestedStackProvider() as unknown as ResourceProvider;

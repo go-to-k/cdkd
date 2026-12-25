@@ -55,8 +55,15 @@ import {
   renderChangeLines,
 } from '../../../src/cli/commands/diff-recursive.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
-import { nestedChildFailedOps } from '../../../src/deployment/nested-child-failed-ops.js';
+import {
+  dropHandledChildFailedOps,
+  nestedChildFailedOps,
+} from '../../../src/deployment/nested-child-failed-ops.js';
 import { unfinishedNestedChildren } from '../../../src/deployment/unfinished-nested-children.js';
+import {
+  noteRegeneratedSecrets,
+  withRegeneratedSecrets,
+} from '../../../src/deployment/rollback-executor/regenerated-scope.js';
 import { PARENT, World, type Fault, type Shape, type Through } from './_nested-failure-world.js';
 
 type Failure = 'create' | 'update' | 'update applied';
@@ -220,6 +227,106 @@ describe.each(ROWS)('a nested $failure failure at depth $depth, changed through 
     expect(world.journals()).toEqual([]);
   });
 });
+
+describe.each(ROWS.filter((r) => r.failure !== 'create'))(
+  'a repeated --revert-failed after a nested $failure failure at depth $depth, $through',
+  (row) => {
+    beforeEach(() => failPartway(row));
+    const child = held(row).at(-1)!;
+    const revertFailed = (): Promise<void> => rollback({ revertFailed: true });
+    const xWrites = (): number => world.writes.filter((w) => w.startsWith('/x=')).length;
+
+    it('does not undo a change made after a run that reverted X and then failed', async () => {
+      world.refuse = '/a';
+      await expect(revertFailed()).rejects.toThrow(/--revert-failed/);
+      expect(live(), 'premise: X is back and A is not').toEqual({ '/a': 'two', '/x': 'one' });
+      world.aws.set('/x', 'mine');
+      await revertFailed();
+      expect(live()).toEqual({ '/a': 'one', '/x': 'mine' });
+      expect(world.journals()).not.toContain(PARENT);
+    });
+
+    it('deletes an id a revert moved off only after the completed operations are back', async () => {
+      const send = vi.mocked(world.leaf.update).getMockImplementation()!;
+      vi.mocked(world.leaf.update).mockImplementation(async (...args) => {
+        const answer = await send(...args);
+        if (args[1] !== '/x') return answer;
+        return { ...answer, physicalId: '/moved', wasReplaced: true, oldPhysicalIdLeftForCleanup: true };
+      });
+      const wrote = world.writes.length;
+      await revertFailed();
+      expect(world.writes.slice(wrote)).toEqual(['/x=one', '/a=one', '-/x']);
+    });
+
+    it('leaves the rollback of the nested stack itself nothing to send', async () => {
+      await revertFailed();
+      world.aws.set('/x', 'mine');
+      const wrote = world.writes.length;
+      await rollbackCommand(child, {
+        statePrefix: 'cdkd',
+        verbose: false,
+        force: true,
+        revertFailed: true,
+      } as never);
+      expect(world.writes).toHaveLength(wrote);
+      expect(live()).toEqual({ '/a': 'one', '/x': 'mine' });
+    });
+
+    // The order is: revert, save the state, strip the journal.
+    const savedX = (key: string): boolean =>
+      key.includes(`/${child}/`) && key.endsWith('/state.json') && live()['/x'] === 'one';
+    const stripped = (key: string): boolean =>
+      key.includes(`/${child}/`) && key.endsWith('/rollback-journal.json');
+    it.each([
+      ['the revert', (w: string) => w === 'aws:/x', 1],
+      ['the state save', savedX, 1],
+      ['the journal strip', stripped, 0],
+    ] as const)('killed after %s, the next run ends it', async (_point, at, again) => {
+      world.killAfter = at;
+      await world.killed(revertFailed);
+      expect(live()['/x'], 'premise').toBe('one');
+      const wrote = xWrites();
+      if (again === 0) world.aws.set('/x', 'mine');
+      await revertFailed();
+      expect(xWrites() - wrote).toBe(again);
+      expect(live()).toEqual({ '/a': 'one', '/x': again === 0 ? 'mine' : 'one' });
+      expect(world.journals()).not.toContain(PARENT);
+    });
+
+    it('keeps the entry, and says so, when the journal cannot be rewritten', async () => {
+      const strip = vi
+        .spyOn(world.backend, 'dropRollbackJournalFailedOperations')
+        .mockRejectedValueOnce(new Error('no access'));
+      await revertFailed();
+      expect(printed.join('\n')).toContain('its rollback journal still names operations');
+      expect(live()).toEqual({ '/a': 'one', '/x': 'one' });
+      strip.mockRestore();
+    });
+  }
+);
+
+it.each(ROWS.filter((r) => r.failure !== 'create'))(
+  'the rollback a later deploy names for the nested stack reverts its failed $failure too (depth $depth, $through)',
+  async (row) => {
+    await failPartway(row);
+    world.fault = faultOf(row.failure);
+    await expect(world.deploy({ ...broken(row), value: 'three' }, { noRollback: true })).rejects.toThrow();
+    world.fault = undefined;
+    const named = [...printed.join('\n').matchAll(/Revert it with: cdkd rollback '(\S+)'( --revert-failed)?/g)];
+    const nested = named.filter((m) => m[1]!.includes('~'));
+    expect(nested.map((m) => m[1])).toEqual(held(row).slice(1));
+    expect(nested.every((m) => m[2] !== undefined)).toBe(true);
+    await rollbackCommand(`${PARENT}~Child`, {
+      statePrefix: 'cdkd',
+      verbose: false,
+      force: true,
+      revertFailed: true,
+    } as never);
+    await rollback();
+    expect(live()).toEqual({ '/a': 'one', '/x': 'one' });
+    expect(world.journals()).not.toContain(PARENT);
+  }
+);
 
 it('names the nested stack to roll back for a create that did not end, and that command ends it', async () => {
   const create = ROWS.find((r) => r.failure === 'create' && r.depth === 1)!;
@@ -448,8 +555,8 @@ describe('unfinishedNestedChildren', () => {
 });
 
 describe('nestedChildFailedOps', () => {
-  const found = (segments: unknown[]) => {
-    const { replay, left } = nestedChildFailedOps(segments as never, {});
+  const found = (segments: unknown[], resources: unknown = {}) => {
+    const { replay, left } = nestedChildFailedOps(segments as never, resources as never);
     return {
       replay: [...replay].map(([s, ops]) => [segments.indexOf(s), ops.map((o) => o.logicalId)]),
       left: left.map((o) => o.logicalId),
@@ -467,6 +574,58 @@ describe('nestedChildFailedOps', () => {
     ).toEqual({ replay: [[3, ['Grand']], [2, ['B']]], left: [] });
   });
 
+  const swappedDependency = op({
+    logicalId: 'Dep',
+    physicalId: 'new',
+    properties: { Name: 'new' },
+    previousState: { physicalId: 'old', resourceType: 'AWS::SSM::Parameter', properties: { Name: 'old' } },
+  });
+  const recreate = (dependencies: string[]) =>
+    op({
+      oldDeletedBeforeCreate: true,
+      previousState: { physicalId: 'a', resourceType: 'AWS::SSM::Parameter', properties: {}, dependencies },
+    });
+  it.each([
+    ['depends on it', ['Dep'], { replay: [], left: ['A'] }],
+    ['does not', [], { replay: [[0, ['A']]], left: [] }],
+  ])('leaves a re-create that waits for a completed replacement: %s', (_name, deps, expected) => {
+    expect(found([seg({ operations: [swappedDependency], failedOperations: [recreate(deps)] })])).toEqual(expected);
+  });
+
+  const secretArn = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:s-AbCdEf';
+  const secret = (length: number) => ({ GenerateSecretString: { PasswordLength: length } });
+  const regenerated = (was: number) =>
+    op({
+      logicalId: 'Secret',
+      resourceType: 'AWS::SecretsManager::Secret',
+      physicalId: secretArn,
+      properties: secret(20),
+      previousState: { physicalId: secretArn, resourceType: 'AWS::SecretsManager::Secret', properties: secret(was) },
+    });
+  it.each([
+    ['regenerates it', 10, { replay: [], left: ['A'] }],
+    ['does not', 20, { replay: [[0, ['A']]], left: [] }],
+  ])('leaves a reader of a secret when the revert of the secret %s', (_name, was, expected) => {
+    const reader = {
+      A: {
+        physicalId: 'a',
+        resourceType: 'AWS::SSM::Parameter',
+        properties: { Value: `{{resolve:secretsmanager:${secretArn}:SecretString:password}}` },
+      },
+    };
+    expect(found([seg({ operations: [regenerated(was)], failedOperations: [op()] })], reader)).toEqual(expected);
+  });
+
+  it('settles the older failures of a resource with the newest', () => {
+    const oldest = op({ attemptedProperties: { Value: 'three' } });
+    const newest = op();
+    const { entries } = nestedChildFailedOps(
+      [seg({ failedOperations: [oldest, op({ logicalId: 'B' })] }), seg({ failedOperations: [newest] })] as never,
+      {}
+    );
+    expect(entries.get(newest as never)).toEqual([JSON.stringify(newest), JSON.stringify(oldest)]);
+  });
+
   it('leaves out what an automatic rollback already put back, but not an older attempt', () => {
     expect(
       found([
@@ -477,5 +636,61 @@ describe('nestedChildFailedOps', () => {
         }),
       ])
     ).toEqual({ replay: [[1, ['Grand', 'Made']], [0, ['A']]], left: [] });
+  });
+});
+
+describe('dropHandledChildFailedOps', () => {
+  const CHILD = `${PARENT}~Child`;
+  const full = (extra: Record<string, unknown> = {}) =>
+    op({ previousState: { physicalId: 'a', resourceType: 'AWS::SSM::Parameter', properties: { Value: 'one' } }, ...extra });
+  const segment = (runId: string, failedOperations: unknown[], extra: Record<string, unknown> = {}) =>
+    seg({ runId, initialDeploy: false, failedOperations, ...extra });
+  const handle = async (segments: unknown[], remaining: string[] = []) => {
+    for (const s of segments) {
+      await world.backend.appendRollbackJournalSegment(CHILD, 'us-east-1', structuredClone(s) as never);
+    }
+    const stored = (await world.backend.loadRollbackJournal(CHILD, 'us-east-1'))!.segments;
+    const own = stored.filter((s) => s.runId === 'r1');
+    const { replay, entries } = nestedChildFailedOps(own, {});
+    for (const [of, ops] of replay) {
+      await withRegeneratedSecrets(async () => {
+        noteRegeneratedSecrets(['Secret.Value']);
+        await dropHandledChildFailedOps({
+          stateBackend: world.backend,
+          childStackName: CHILD,
+          region: 'us-east-1',
+          segment: of,
+          ops,
+          result: { remainingFailedOps: ops.filter((o) => remaining.includes(o.logicalId)) } as never,
+          entries,
+          logger: { warn: () => expect.unreachable('the strip failed') },
+        });
+      });
+    }
+    return (await world.backend.loadRollbackJournal(CHILD, 'us-east-1'))!.segments.map((s) => ({
+      runId: s.runId,
+      failed: (s.failedOperations ?? []).map((o) => o.logicalId),
+      regenerated: s.regeneratedSecrets,
+    }));
+  };
+
+  it('drops the entries of its own run only, and records what the reverts regenerated', async () => {
+    expect(await handle([segment('r0', [full()]), segment('r1', [full()])])).toEqual([
+      { runId: 'r0', failed: ['A'], regenerated: undefined },
+      { runId: 'r1', failed: [], regenerated: ['Secret.Value'] },
+    ]);
+  });
+
+  it('keeps an operation whose revert failed', async () => {
+    expect(await handle([segment('r1', [full(), full({ logicalId: 'B' })])], ['B'])).toEqual([
+      { runId: 'r1', failed: ['B'], regenerated: ['Secret.Value'] },
+    ]);
+  });
+
+  it('keeps a delete-first replacement while completed operations remain', async () => {
+    const swapped = full({ oldDeletedBeforeCreate: true });
+    expect(await handle([segment('r1', [swapped], { operations: [full({ logicalId: 'B' })] })])).toEqual([
+      { runId: 'r1', failed: ['A'], regenerated: undefined },
+    ]);
   });
 });

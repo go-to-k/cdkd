@@ -74,7 +74,7 @@ const step = fc.oneof(
 );
 
 it('a successful deploy leaves its values in AWS, whatever failed before it', async () => {
-  const seen = { revertedItself: 0, failedThenDeployed: 0, reverted: 0, refused: 0 };
+  const seen = { editedBetween: 0, revertedItself: 0, failedThenDeployed: 0, reverted: 0, refused: 0 };
   await fc.assert(
     fc.asyncProperty(
       fc.constantFrom(1 as const, 2 as const),
@@ -87,6 +87,8 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
         cli.setup = world.rollbackSetup();
         try {
           let failed = false;
+          // Failed deploys since the last success; undefined once a rollback ran.
+          let failures: number | undefined = 0;
           const succeed = async (target: string, withX: boolean): Promise<void> => {
             await world.deploy({ depth, through, value: target, ...(withX && { x: target }) });
             expect(Object.fromEntries(world.aws)).toEqual({
@@ -96,6 +98,7 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
             expect(world.journals()).toEqual([]);
             if (failed) seen.failedThenDeployed++;
             failed = false;
+            failures = 0;
           };
           await succeed('one', true);
           for (const s of steps) {
@@ -120,7 +123,27 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
                 seen.revertedItself++;
               }
               failed = true;
+              if (failures !== undefined) failures++;
             } else {
+              if (s.revertFailed && failures === 1) {
+                // A run that reverts `/x`, then fails on `/a`; `/x` is changed by hand.
+                const from = world.writes.length;
+                world.refuse = '/a';
+                await rollbackCommand(PARENT, {
+                  statePrefix: 'cdkd',
+                  verbose: false,
+                  force: true,
+                  revertFailed: true,
+                } as never).catch(() => undefined);
+                world.refuse = undefined;
+                if (world.writes.slice(from).some((w) => w.startsWith('/x='))) {
+                  world.edited = world.aws.get('/x');
+                  world.aws.set('/x', 'mine');
+                  seen.editedBetween++;
+                }
+              }
+              failures = undefined;
+              const edited = world.aws.get('/x') === 'mine';
               const ran = await rollbackCommand(PARENT, {
                 statePrefix: 'cdkd',
                 verbose: false,
@@ -130,6 +153,10 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
                 () => true,
                 () => false
               );
+              if (edited) {
+                expect(world.aws.get('/x'), 'a later change is kept').toBe('mine');
+                world.aws.set('/x', world.edited!);
+              }
               if (failed) seen[ran ? 'reverted' : 'refused']++;
             }
           }
@@ -157,6 +184,7 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
     }
   );
   expect(seen.failedThenDeployed).toBeGreaterThan(30);
+  expect(seen.editedBetween).toBeGreaterThan(5);
   expect(seen.revertedItself).toBeGreaterThan(20);
   expect(seen.reverted).toBeGreaterThan(2);
   expect(seen.refused).toBeGreaterThan(10);
