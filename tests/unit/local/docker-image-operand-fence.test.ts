@@ -85,7 +85,7 @@ function siteGuarded(src: string, index: number): boolean {
   if (callArgs(after, `${argv}.push`).some((a) => a.includes(GUARD))) return true;
   for (const h of block.matchAll(/const\s+([\w$]+)\s*=\s*\([^)]*\)[^=]*=>\s*\{/g)) {
     const body = matched(block, h.index + h[0].length - 1);
-    if (!body.includes(`${argv}.push(`)) continue;
+    if (callArgs(body, `${argv}.push`).length === 0) continue;
     if (callArgs(after, h[1]!).some((a) => a.includes(GUARD))) return true;
   }
   return false;

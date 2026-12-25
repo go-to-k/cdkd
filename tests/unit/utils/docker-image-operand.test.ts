@@ -41,8 +41,9 @@ describe('dockerImageOperand', () => {
     ['an embedded newline', 'nginx\n--privileged'],
     ['an embedded space', 'nginx --privileged'],
     ['an embedded ESC', 'nginx\u001b[31m'],
-    ['a bidi override', 'nginx‮'],
-    ['a line separator', 'nginx '],
+    ['a bidi override', 'nginx\u202e'],
+    ['a line separator', 'nginx\u2028'],
+    ['a lone surrogate', 'nginx\ud800'],
   ])('refuses %s', (_, image) => {
     expect(isDockerImageOperand(image)).toBe(false);
     expect(() => dockerImageOperand(image)).toThrow(DockerImageReferenceError);
