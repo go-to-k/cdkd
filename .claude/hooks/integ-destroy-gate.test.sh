@@ -1319,6 +1319,8 @@ HOOK="$real_hook"
 rm -r "$master_repo/.claude"
 git -C "$master_repo" symbolic-ref -d refs/remotes/origin/HEAD
 run_case "foreign repo on master: no origin/HEAD stays strict" 2 stale "" "$master_payload"
+git -C "$master_repo" symbolic-ref refs/remotes/origin/HEAD refs/heads/docs/x
+run_case "foreign repo on master: origin/HEAD naming a local branch stays strict" 2 stale "" "$master_payload"
 git -C "$master_repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
 echo "export const a = 1;" > "$master_repo/src/deployment/rollback-executor.ts"
 git -C "$master_repo" add -A

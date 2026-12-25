@@ -191,8 +191,8 @@ if git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
 elif [ "$target_is_foreign" -eq 1 ]; then
   # Another repository may name its default branch otherwise. Unresolvable
   # leaves this empty, which consults the marker (fail closed).
-  diff_base=$(git rev-parse --verify --quiet --abbrev-ref origin/HEAD 2>/dev/null) || diff_base=""
-  [ "$diff_base" = "origin/HEAD" ] && diff_base=""
+  diff_base=$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null) || diff_base=""
+  case "$diff_base" in refs/remotes/origin/*) ;; *) diff_base="" ;; esac
 fi
 
 # A FAILED diff and an empty one are the same string, and they mean opposite
