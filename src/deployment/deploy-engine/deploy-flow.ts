@@ -710,6 +710,7 @@ export async function doDeployWithPrefetch(
     return await settleSuccessfulDeploy(engine, {
       stackName,
       template: effectiveTemplate,
+      conditions,
       currentState,
       currentEtag,
       changes,

@@ -1,3 +1,4 @@
+import type { SecretResend } from '../../../types/state/resource-state.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import {
   performRollback,
@@ -255,9 +256,10 @@ export async function rollbackFailedDeploy(
       engine.secretsRun.owedReaders.delete(id);
     }
     for (const op of completedOperations) {
-      const left = unrevertedMoves(op).filter(
-        ([key]) => secretResendOf(newResources[op.logicalId], key) !== undefined
-      );
+      const left = unrevertedMoves(op).flatMap(([key]): Array<[string, SecretResend]> => {
+        const mark = secretResendOf(newResources[op.logicalId], key);
+        return mark === undefined ? [] : [[key, mark]];
+      });
       if (left.length > 0) engine.secretsRun.unrevertedReaders.set(op.logicalId, new Map(left));
     }
     // A skipped op was not reverted, so its journal segment must be kept.

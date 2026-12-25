@@ -1,3 +1,4 @@
+import { warnOfOwedReaders } from '../owed-readers.js';
 import { redactOutputs } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
@@ -21,6 +22,7 @@ export async function settleSuccessfulDeploy(
   {
     stackName,
     template,
+    conditions,
     currentState,
     currentEtag,
     changes,
@@ -33,6 +35,7 @@ export async function settleSuccessfulDeploy(
   }: {
     stackName: string;
     template: CloudFormationTemplate;
+    conditions: Record<string, boolean>;
     currentState: StackState;
     currentEtag: string | undefined;
     changes: Map<string, ResourceChange>;
@@ -44,6 +47,11 @@ export async function settleSuccessfulDeploy(
     clock: PhaseClock;
   }
 ): Promise<DeployResult> {
+  warnOfOwedReaders(engine, {
+    template,
+    resources: newState.resources,
+    conditions,
+  });
   const ledgerAndKeptCleanup = (async (): Promise<void> => {
     await warnOfUnrecordedCreates(
       engine,

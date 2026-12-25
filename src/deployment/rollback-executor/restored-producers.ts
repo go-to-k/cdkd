@@ -32,8 +32,8 @@ export function restoredProducers(
 }
 
 /**
- * Marks each reader that kept what its producer returned to the deploy, where the rollback put that
- * producer back. Otherwise the two agree.
+ * Marks each reader that no longer agrees with its producer: it kept what the producer returned to
+ * the deploy and the rollback put the producer back, or the other way round.
  */
 export function markUnrevertedReaders(
   ops: readonly CompletedOperation[],
@@ -41,13 +41,26 @@ export function markUnrevertedReaders(
   resources: Record<string, ResourceState>,
   restored: ReadonlySet<string>
 ): void {
-  if (restored.size === 0) return;
+  const updated = new Set(ops.flatMap((op) => (op.changeType === 'UPDATE' ? [op.logicalId] : [])));
   for (const op of ops) {
     const { logicalId } = op;
     const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
-    if (record === undefined || record !== before[logicalId]) continue;
-    if (!(record.dependencies ?? []).some((id) => restored.has(id))) continue;
-    resources[logicalId] = withSecretResends(record, unrevertedMoves(op));
+    if (record === undefined) continue;
+    const reads = record.dependencies ?? [];
+    if (record === before[logicalId]) {
+      if (!reads.some((id) => restored.has(id))) continue;
+      resources[logicalId] = withSecretResends(record, unrevertedMoves(op));
+      continue;
+    }
+    const kept = reads.filter((id) => updated.has(id) && !restored.has(id)).sort();
+    if (kept.length === 0) continue;
+    resources[logicalId] = withSecretResends(
+      record,
+      hiddenMovesOf(op).map(([key, how]) => [
+        key,
+        { move: how === 'producer' ? 'moved' : 'unknown', producers: kept },
+      ])
+    );
   }
 }
 

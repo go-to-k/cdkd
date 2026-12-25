@@ -84,6 +84,11 @@ function shownPaths(coordinates: readonly NoEchoCoordinate[]): string {
     .join(', ');
 }
 
+const RETURNED_ONCE =
+  `If the value is one a resource returns only while it is created or updated (a NoEcho attribute ` +
+  `of a custom resource, the secret of an access key), change a property of that resource in the ` +
+  `same deploy (a nonce, the key's Serial), or the deploy cannot read the value either.`;
+
 function unreadableNoEchoLeafRefusal(
   logicalId: string,
   coordinates: readonly NoEchoCoordinate[],
@@ -103,9 +108,7 @@ function unreadableNoEchoLeafRefusal(
       `Cannot roll ${shownLogicalId(logicalId)} back: its recorded baseline holds a NoEcho value ` +
         `only as the redaction mask ('${SECRET_MASK}') at ${shownPaths(coordinates)}, and ${why}. ` +
         `cdkd sent nothing rather than write the mask to the live resource. Restore the property ` +
-        `with ${proseQuoted(cdkdRemedy('cdkd deploy'))}, which sends the NoEcho parameter's value again (a NoEcho attribute ` +
-        `of a custom resource is sent again only when that custom resource updates in the same ` +
-        `deploy).`,
+        `with ${proseQuoted(cdkdRemedy('cdkd deploy'))}, which sends the NoEcho parameter's value again. ${RETURNED_ONCE}`,
       'ROLLBACK_REDACTED_BASELINE'
     )
   );
@@ -136,7 +139,7 @@ function movedLeafRefusal(logicalId: string, coordinates: readonly NoEchoCoordin
         `${shownPaths(coordinates)}, and its recorded baseline holds the earlier value only as ` +
         `the redaction mask ('${SECRET_MASK}'). AWS now holds the new value, so cdkd cannot read ` +
         `the earlier one back and sent nothing. Restore the property with ` +
-        `${proseQuoted(cdkdRemedy('cdkd deploy'))} of the earlier template, which sends its value again.`,
+        `${proseQuoted(cdkdRemedy('cdkd deploy'))} of the earlier template, which sends its value again. ${RETURNED_ONCE}`,
       'ROLLBACK_REDACTED_BASELINE'
     )
   );

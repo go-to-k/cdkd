@@ -126,9 +126,12 @@ function echoedNoEchoAttributes(
  * The resources that supply what `producers` hold: a change of one that only reads the value from
  * another would be refused in turn.
  */
-function suppliersOf(
+export function suppliersOf(
   producers: readonly string[],
-  context: import('../../intrinsic-function-resolver.js').ResolverContext
+  context: Pick<
+    import('../../intrinsic-function-resolver.js').ResolverContext,
+    'template' | 'resources' | 'conditions'
+  >
 ): string[] {
   const suppliers: string[] = [];
   const seen = new Set(producers);

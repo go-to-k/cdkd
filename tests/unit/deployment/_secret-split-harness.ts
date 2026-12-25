@@ -45,6 +45,8 @@ export interface Harness {
   plan: Map<string, ResourceChange>;
   sent: string[];
   live: Map<string, Record<string, unknown>>;
+  /** What AWS holds, by physical id: a replacement has two copies until one is deleted. */
+  copies: Map<string, Record<string, unknown>>;
   saves: number;
   /** Logical ids whose create and update AWS refuses. */
   refused: Set<string>;
@@ -80,6 +82,7 @@ function templateFile(
 export function secretSplitHarness(): Harness {
   let created = 0;
   const live = new Map<string, Record<string, unknown>>();
+  const copies = new Map<string, Record<string, unknown>>();
   let killed = false;
   const refuse = (id: string): void => {
     if (killed) throw new Error('the run was killed');
@@ -109,12 +112,14 @@ export function secretSplitHarness(): Harness {
       live.set(id, structuredClone(properties));
       applied(id);
       created += 1;
+      copies.set(`p-${created}`, structuredClone(properties));
       return { physicalId: `p-${created}`, ...returned(type, properties) };
     },
     update: async (id: string, physicalId: string, type: string, properties: Record<string, unknown>) => {
       refuse(id);
       h.sent.push(`update ${id}`);
       live.set(id, structuredClone(properties));
+      copies.set(physicalId, structuredClone(properties));
       applied(id);
       return {
         physicalId,
@@ -122,8 +127,9 @@ export function secretSplitHarness(): Harness {
         ...returned(type, properties),
       };
     },
-    delete: async (id: string) => {
+    delete: async (id: string, physicalId: string) => {
       h.sent.push(`delete ${id}`);
+      copies.delete(physicalId);
     },
     getAttribute: async () => undefined,
     get import() {
@@ -190,6 +196,7 @@ export function secretSplitHarness(): Harness {
     plan: new Map(),
     sent: [],
     live,
+    copies,
     saves: 0,
     refused: new Set(),
     appliedThenFailed: new Set(),

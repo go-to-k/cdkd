@@ -9,6 +9,8 @@ import type { SecretResend } from '../../types/state/resource-state.js';
 import { noteMovedOutputs } from './output-generations.js';
 import { secretMoveOf, worstMove, type SecretMove } from './sent-verdicts.js';
 import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
+import { suppliersOf } from './masking/noecho-attributes.js';
+import { displayIdent, safeMsg } from '../../utils/display-safe.js';
 import { isCustomResourceType } from '../secret-redaction/secret-attribute-keys.js';
 
 /** Per producer, the keys of its readers that still hold what it returned before. */
@@ -100,6 +102,46 @@ export function suppliesSentReader(
     }
   }
   return false;
+}
+
+/** Says which readers this deploy left behind: the plan ran before their producer was sent. */
+export function warnOfOwedReaders(
+  engine: Pick<DeployEngine, 'secretsRun' | 'logger'>,
+  context: Parameters<typeof suppliersOf>[1]
+): void {
+  const left = new Map<string, { keys: Set<string>; producers: Set<string> }>();
+  for (const [producer, readers] of engine.secretsRun.owedReaders) {
+    for (const [reader, keys] of readers) {
+      const at = left.get(reader) ?? { keys: new Set(), producers: new Set() };
+      for (const key of keys.keys()) {
+        if (holdsMaskLeaf(context.resources[reader]?.properties?.[key])) at.keys.add(key);
+      }
+      at.producers.add(producer);
+      if (at.keys.size > 0) left.set(reader, at);
+    }
+  }
+  for (const [reader, { keys, producers }] of left) {
+    const shown = (ids: Iterable<string>): string =>
+      [...ids].map((id) => displayIdent(id)).join(', ');
+    const stacks = [...producers].filter(
+      (id) => context.resources[id]?.resourceType === 'AWS::CloudFormation::Stack'
+    );
+    const change = [
+      ...suppliersOf(
+        [...producers].filter((id) => !stacks.includes(id)),
+        context
+      ).map((id) => displayIdent(id)),
+      ...stacks.map(
+        (id) => safeMsg`the resource inside ${displayIdent(id)} that supplies the value`
+      ),
+    ].join(', ');
+    engine.logger.warn(
+      safeMsg`${displayIdent(reader)}: ${shown(keys)} was not sent: it reads ${shown(producers)}, which this deploy updated, and the secret there may have changed. ` +
+        `The next deploy sends it, or refuses where it cannot read the value again. To be sure, ` +
+        `change a property of ${change} in that deploy (for a custom resource, a nonce; for an ` +
+        `access key, its Serial).`
+    );
+  }
 }
 
 /** `record` with each key it was not sent marked, so that the next deploy sends it. */
