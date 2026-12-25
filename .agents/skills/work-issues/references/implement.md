@@ -99,15 +99,15 @@ done                                                               # RIGHT
      sites: a fence over all), in its own file, never the known instances
      alone; a broken mechanism must fail cases neither instance covered. Several
      entry points: drive EACH one's input selection, not the core (#7339).
-- A defect this lane is NOT fixing gets FILED (§5-f, #6871).
+- A defect this lane is NOT fixing gets FILED (§5-f).
 
 ### 5-c. The fix itself
 
-Fix in the lane's tree, matching the existing pattern (mechanics: AGENTS.md). Make the unit test **fail without the fix and pass with it**. An
+Fix in the lane's tree, matching the existing pattern. Make the unit test **fail without the fix and pass with it**. An
 integ-found regression is bisected on that test (`git bisect run`), not on
 AWS (#7230). A hook's harness is `.claude/hooks/<name>.test.sh`, run by
 `run-tests.sh` from BESIDE its subject. A src file near `src-file-size-cap.test.ts`'s 1000
-lines gets a sibling module BEFORE you grow it (#6255).
+lines splits BEFORE it grows (#6255).
 
 **Classify the bug before closing the design.** A value or shape mismatch
 gets the unit test alone. A BEHAVIORAL one — ordering, timing, a crash or
@@ -135,7 +135,7 @@ nothing (#5749).
 **When the audit is a MEASUREMENT, the sample's shape is the finding** — run it
 on a KNOWN-dirty case before trusting a zero; deploy each type CDK-DEFAULT, no
 optional names (#6676). Watch for newest-N not the RANGE, one needle for
-subjects spelling their own. #7683 A/Bs drop
+subjects spelling their own. A/Bs drop
 ONE member per v2 step (CFn rolls back on one refusal, #7777); a struct whose
 ONLY member is optional is v2 `{}` (#7770); one with NO optional member is
 measured too, by dropping a REQUIRED one: CFn ignores nested `required` on most
@@ -152,7 +152,7 @@ member fails `CfnInclude`'s synth — deploy a pre-synthesized assembly via
 `--app <dir>`; the parent greps all lanes' logs for `CfnSynthesisError`, #7810). Pin a CURRENT
 `aws-cdk-lib` and QUOTE into each brief: assert synthesized Properties == input
 before EVERY deploy, else use the pre-synthesized assembly. Any L1 drops nested
-members it does not model, stale (#7883) or current (false DIVERGE, batch 10).
+members it does not model, stale (#7883) or current (false DIVERGE).
 A row stays unmeasured only on a HARD blocker, an account-level or
 external prerequisite AWS alone cannot supply; cost, run time, a buildable
 prerequisite (Managed AD, LDAP, a token) or an unmeasured sibling is none (#8550).
@@ -218,7 +218,7 @@ those literals verbatim — a probe proves only what it SENT (#5830), so a patte
 ANCHORS on AWS's documented constraint or ≥2 samples, `+` where no length is
 documented (#6512); and a fixture passing `--recreate-via-cc-api` a
 `STATEFUL_TYPES` type adds `--force-stateful-recreation` (#6512), and **the REPORT
-SHAPE — the FINAL report IS the deliverable, sent ONCE** (#7683 batch 8), as a lane's tool output
+SHAPE — the FINAL report IS the deliverable, sent ONCE**, as a lane's tool output
 never reaches you; it names each fix's WRITTEN integ arm (fixture, commit) or
 the empty `verify.md` §8-c grep ruling one out, and its §5-c class, a
 BEHAVIORAL one with its `specs/tla/` config pair (#7624). **Name the parent's `SendMessage` address, `main`**, and say a
@@ -230,8 +230,8 @@ continue — this is not a handback" (#6282), and relay it to the user
 unasked. Check the PR and tree before believing a completion;
 a table's counts and verdicts come from its ROWS, not its headline
 (#6628); a
-completion still waiting on a reply you already sent crossed it: resend the
-reply (#6512).
+completion still waiting on a reply you already sent crossed it: resend it
+(#6512).
 
 **Guardrails every lane prompt must carry:**
 
@@ -250,7 +250,8 @@ reply (#6512).
   each reviewer's (#7683). `--changed` misses fences that READ files
   (#7538): before the first rx, or that push, run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061}.test.ts`,
   `tests/unit/{deployment/deadline-loop-population,state/malformed-resources-bag}.test.ts`
-  (#8568) and every test naming a function it changes (`grep -rl`, #9294). Before
+  (#8568) and every test naming a function it changes or calls more
+  (`grep -rl`, #9294). Before
   EVERY push the lane runs `vp run gen:all-matrices` plus
   `vp run integ-ledger-normalize`, committing until `git status --porcelain`
   is empty, then `gates-and-pr.md` §6's `:check` one-liner — fix rounds and
