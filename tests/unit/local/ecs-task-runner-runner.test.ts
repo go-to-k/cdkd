@@ -366,7 +366,10 @@ import {
   type RunEcsTaskOptions,
 } from '../../../src/local/ecs-task-runner.js';
 import { DockerRunnerError } from '../../../src/local/docker-runner.js';
-import { resetFinchArgvWarningsForTest } from '../../../src/utils/docker-cmd.js';
+import {
+  DockerImageReferenceError,
+  resetFinchArgvWarningsForTest,
+} from '../../../src/utils/docker-cmd.js';
 import {
   PASTE_PAYLOADS,
   expectNoCommandBesideDisplay,
@@ -794,6 +797,30 @@ describe('runEcsTask — image preparation (G1)', () => {
     const wrapped = (opts as { wrapError: (s: string) => Error }).wrapError('docker: BOOM');
     expect(wrapped.message).toContain(`docker build failed for ECS container ${JSON.stringify(NAME)} (`);
     expect(wrapped.message.replace(/"(?:[^"\\]|\\.)*"/g, '')).not.toContain('Build succeeded');
+  });
+
+  it('refuses an executable-built tag docker would read as an option before docker tag runs', async () => {
+    captured.responder = happyDockerResponder();
+    dockerBuildStubs.buildDockerImage.mockImplementationOnce(async () => '--privileged');
+    const c = makeContainer({ name: 'app', image: { kind: 'cdk-asset', assetHash: 'h0' } });
+    const err = await runEcsTask(makeTask({
+      containers: [c],
+      stack: {
+        stackName: 'S1',
+        displayName: 'S1',
+        artifactId: 'S1',
+        template: { Resources: {} },
+        dependencyNames: [],
+        assetManifestPath: '/tmp/cdk.out/S1.assets.json',
+      },
+    }), baseOptions(), createEcsRunState()).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect(err).toBeInstanceOf(DockerImageReferenceError);
+    expect(
+      dockerCmdStubs.runDockerStreaming.mock.calls.some(([args]) => (args as string[])[0] === 'tag')
+    ).toBe(false);
   });
 
   it('a failed re-tag keeps a FORGING script tag and container name inside one boundary each (go-to-k/cdkd#3617)', async () => {

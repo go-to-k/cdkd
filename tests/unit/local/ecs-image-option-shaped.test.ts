@@ -52,6 +52,7 @@ const OPTION_SHAPED: ReadonlyArray<readonly [string, unknown]> = [
   ['a whitespace-led value', ' nginx'],
   ['a control character', 'nginx\u001b[2J'],
   ['an Fn::Sub body', { 'Fn::Sub': '--privileged' }],
+  ['an ECR URI with whitespace in its tag', '123456789012.dkr.ecr.us-east-1.amazonaws.com/repo:bad tag'],
 ];
 
 describe('ECS container Image that docker would read as an option', () => {
@@ -65,6 +66,7 @@ describe('ECS container Image that docker would read as an option', () => {
 
   it('an --image-override covering the container lifts the refusal', () => {
     const task = resolveEcsTaskTarget('TD', [stackWithImage('--privileged')]);
+    expect(() => assertEcsTaskImagesResolvable(task)).toThrow(/not a valid image reference/);
     expect(() => assertEcsTaskImagesResolvable(task, new Set(['cli']))).not.toThrow();
   });
 

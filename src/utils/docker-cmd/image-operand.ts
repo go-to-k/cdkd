@@ -10,7 +10,7 @@ export class DockerImageReferenceError extends CdkdError {
 }
 
 /** The reference grammar opens with an alphanumeric, or '[' for an IPv6 registry host. */
-const IMAGE_OPERAND = /^[A-Za-z0-9[][^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u;
+const IMAGE_OPERAND = /^[A-Za-z0-9[][^\s\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]*$/u;
 
 export const IMAGE_OPERAND_RULE =
   "it must start with a letter or digit (or '[' for an IPv6 registry host) and contain no " +

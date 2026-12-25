@@ -70,7 +70,9 @@ image commands as a bare argument, so it refuses an image reference that
 docker would read as an option. The reference must start with a letter or a
 digit, or `[` for an IPv6 registry host, and it must not contain whitespace or
 control characters. The check applies to `run-task`, `invoke`, `start-api` and
-`invoke-agentcore`, and to the image tags `cdkd deploy` pushes. `run-task`
+`invoke-agentcore`, and to the image tags `cdkd deploy` pushes. The other
+`cdkd local` commands, such as `start-service` and `start-alb`, start their
+containers through the `cdk-local` package and do not run this check. `run-task`
 names the container and task it refuses; pass `--image-override` to build that
 container from a local Dockerfile instead.
 
