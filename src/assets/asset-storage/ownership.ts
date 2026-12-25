@@ -11,7 +11,7 @@ import {
   type ECRClient,
 } from '@aws-sdk/client-ecr';
 import { CdkdError, normalizeAwsError } from '../../utils/error-handler.js';
-import { pasteableCommand } from '../../utils/pasteable-command.js';
+import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { ASSET_STORAGE_OWNERSHIP_TAG_KEY, ASSET_STORAGE_OWNERSHIP_TAG_VALUE } from './names.js';
 import { quotedIfPlain, type BootstrapMarker } from './marker.js';
@@ -19,6 +19,12 @@ import { quotedIfPlain, type BootstrapMarker } from './marker.js';
 export const ADOPT_EXISTING_ASSET_STORAGE_FLAG = '--adopt-existing-asset-storage';
 
 const OWNERSHIP_TAG = `${ASSET_STORAGE_OWNERSHIP_TAG_KEY}=${ASSET_STORAGE_OWNERSHIP_TAG_VALUE}`;
+
+const gcCommand = (): string => proseQuoted(cdkdRemedy('cdkd gc'));
+const destroyCommand = (): string => proseQuoted(cdkdRemedy('cdkd bootstrap', '--destroy'));
+const bootstrapCommand = (): string => proseQuoted(cdkdRemedy('cdkd bootstrap'));
+/** `command` is a verb such as `cdkd gc` or `cdkd bootstrap --destroy`. */
+const commandShown = (command: string): string => proseQuoted(cdkdRemedy(command));
 
 /** S3's per-bucket tag cap: a full tag set cannot take the ownership tag. */
 const S3_MAX_BUCKET_TAGS = 50;
@@ -58,8 +64,8 @@ export function refuseCdkBootstrapName(
         : 'the state bucket';
   throw new CdkdError(
     `${flag} ${quotedIfPlain(name, 'value')} has the shape of AWS CDK bootstrap storage, which the ` +
-      `CDKToolkit CloudFormation stack owns. cdkd refuses to use it as ${what}: 'cdkd gc' and ` +
-      `'cdkd bootstrap --destroy' delete what cdkd owns, and would delete CDK assets. Choose a ` +
+      `CDKToolkit CloudFormation stack owns. cdkd refuses to use it as ${what}: ${gcCommand()} and ` +
+      `${destroyCommand()} delete what cdkd owns, and would delete CDK assets. Choose a ` +
       `name that does not start with 'cdk-<qualifier>-'.` +
       (kind === 'state-bucket'
         ? ''
@@ -216,10 +222,10 @@ export function notOwnedAtBootstrapError(
         `so cdkd cannot tell whether it created it.`;
   const consequence =
     kind === 'bucket'
-      ? `'cdkd gc' deletes every object in it that no cdkd stack references, and ` +
-        `'cdkd bootstrap --destroy' deletes the whole bucket`
-      : `'cdkd gc' deletes every image in it that no cdkd stack references, and ` +
-        `'cdkd bootstrap --destroy' deletes the whole repository`;
+      ? `${gcCommand()} deletes every object in it that no cdkd stack references, and ` +
+        `${destroyCommand()} deletes the whole bucket`
+      : `${gcCommand()} deletes every image in it that no cdkd stack references, and ` +
+        `${destroyCommand()} deletes the whole repository`;
   return new CdkdError(
     `${subject} ${why} Refusing to adopt it: ${consequence}. Use a name nothing uses yet` +
       (cause === 'unreadable' ? `, grant ${permission}` : '') +
@@ -350,9 +356,9 @@ export function refuseUnownableMarker(
     throw new CdkdError(
       `The bootstrap marker ${quotedIfPlain(markerKey, 'for this region')} names AWS CDK ` +
         `bootstrap storage (${named}), which the CDKToolkit CloudFormation stack owns. Refusing ` +
-        `to run '${command}' on it: that would delete CDK assets. Delete the marker object ` +
-        `itself (not with 'cdkd bootstrap --destroy'); deploys then publish to the CDK bootstrap ` +
-        `storage, and 'cdkd bootstrap' can create cdkd-owned storage under another name.` +
+        `to run ${commandShown(command)} on it: that would delete CDK assets. Delete the marker ` +
+        `object itself (not with ${destroyCommand()}); deploys then publish to the CDK bootstrap ` +
+        `storage, and ${bootstrapCommand()} can create cdkd-owned storage under another name.` +
         dropMarker,
       'ASSET_STORAGE_NOT_OWNED'
     );
@@ -360,9 +366,9 @@ export function refuseUnownableMarker(
   if (marker.assetBucket === stateBucket) {
     throw new CdkdError(
       `The bootstrap marker ${quotedIfPlain(markerKey, 'for this region')} names the state ` +
-        `bucket itself as the asset bucket. Refusing to run '${command}' on it: that would ` +
-        `delete state files and bootstrap markers. Delete the marker object, then run ` +
-        `'cdkd bootstrap --asset-bucket <name>' with a bucket of its own.` +
+        `bucket itself as the asset bucket. Refusing to run ${commandShown(command)} on it: that ` +
+        `would delete state files and bootstrap markers. Delete the marker object, then run ` +
+        `${bootstrapCommand()} with --asset-bucket naming a bucket of its own.` +
         dropMarker,
       'ASSET_STORAGE_NOT_OWNED'
     );
@@ -387,7 +393,7 @@ function unverifiedError(
         : `${permission} was denied`;
     return new CdkdError(
       `Cannot verify that cdkd owns the ${subject}: ${denied}. Refusing to run ` +
-        `'${command}' on it. Grant ${permission} to the identity running '${command}' and re-run.`,
+        `${commandShown(command)} on it. Grant ${permission} to the identity running it and re-run.`,
       'ASSET_STORAGE_OWNERSHIP_UNREAD',
       error as Error
     );
@@ -409,9 +415,9 @@ function untaggedAtUseError(
       : `container-asset repository ${quotedIfPlain(marker.containerRepo, 'named by the marker')}`;
   return new CdkdError(
     `The ${subject} no longer carries the ${OWNERSHIP_TAG} tag cdkd put on it, so it may not be ` +
-      `the one cdkd created. Refusing to run '${command}' on it. If it holds only cdkd assets, ` +
-      `re-run 'cdkd bootstrap' for this region with ${ADOPT_EXISTING_ASSET_STORAGE_FLAG} to tag ` +
-      `it again.`,
+      `the one cdkd created. Refusing to run ${commandShown(command)} on it. If it holds only cdkd ` +
+      `assets, re-run ${bootstrapCommand()} for this region with ` +
+      `${ADOPT_EXISTING_ASSET_STORAGE_FLAG} to tag it again.`,
     'ASSET_STORAGE_NOT_OWNED'
   );
 }

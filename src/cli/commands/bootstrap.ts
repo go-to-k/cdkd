@@ -484,7 +484,7 @@ export function createBootstrapCommand(): Command {
       ADOPT_EXISTING_ASSET_STORAGE_FLAG,
       'Adopt an existing asset bucket / container repo that cdkd did not create (no ' +
         'cdkd:asset-storage tag, no marker naming it) and tag it as cdkd-owned. Without it such ' +
-        'storage is refused: cdkd gc and bootstrap --destroy delete what cdkd owns',
+        'storage is refused, because gc and --destroy delete what cdkd owns',
       false
     )
     .option(

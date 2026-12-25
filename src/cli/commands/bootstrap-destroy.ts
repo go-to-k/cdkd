@@ -54,7 +54,7 @@ import {
 } from './state-file-keys.js';
 import { mentionsAssetStorage } from './gc/asset-references.js';
 import { boundedClient, withDeletionWindow } from './gc/deletion-window.js';
-import { displayIdent } from '../../utils/display-safe.js';
+import { displayIdent, safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
 import { LISTING_ENCODING_TYPE, decodeListingKey } from '../../utils/s3-listing-keys.js';
@@ -651,7 +651,7 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
         },
         async (window) => {
           if (ownership.bucketAbsent) {
-            logger.info(`Asset bucket ${storage.assetBucket} does not exist — skipping`);
+            logger.info(safeMsg`Asset bucket ${storage.assetBucket} does not exist — skipping`);
           } else {
             await emptyAndDeleteBucket(
               boundedClient(awsClients.s3),
@@ -666,7 +666,7 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
           await window.heartbeat();
           if (ownership.repoAbsent) {
             logger.info(
-              `Container-asset repository ${storage.containerRepo} does not exist — skipping`
+              safeMsg`Container-asset repository ${storage.containerRepo} does not exist — skipping`
             );
           } else {
             await deleteContainerRepo(storage.containerRepo, region, options.profile, logger, true);

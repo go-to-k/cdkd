@@ -22,7 +22,7 @@ import {
   describeKmsDefault,
   type BucketEncryptionOutcome,
 } from '../../utils/bucket-default-encryption.js';
-import { pasteableCommand } from '../../utils/pasteable-command.js';
+import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import {
   ASSET_STORAGE_OWNERSHIP_TAG_KEY,
@@ -188,8 +188,8 @@ export async function ensureAssetStorage(
   );
   if (options.stateBucketName !== undefined && assetBucket === options.stateBucketName) {
     throw new CdkdError(
-      safeMsg`The asset bucket ${assetBucket} is also the state bucket. Refusing: 'cdkd gc' and ` +
-        "'cdkd bootstrap --destroy' delete asset-bucket contents and would delete state. Give " +
+      safeMsg`The asset bucket ${assetBucket} is also the state bucket. Refusing: ${proseQuoted(cdkdRemedy('cdkd gc'))} and ` +
+        `${proseQuoted(cdkdRemedy('cdkd bootstrap', '--destroy'))} delete asset-bucket contents and would delete state. Give ` +
         'the asset storage its own bucket.',
       'INVALID_OPTIONS'
     );
@@ -363,7 +363,7 @@ export async function ensureAssetStorage(
       : await writeBucketOwnershipTag(s3Client, assetBucket, accountId);
   if (bucketTagWrite?.ok === false) {
     logger.warn(
-      ownershipTagWarning(`asset bucket ${shownName(assetBucket)}`, bucketTagWrite.reason)
+      safeMsg`${ownershipTagWarning(`asset bucket ${shownName(assetBucket)}`, bucketTagWrite.reason)}`
     );
   }
 
@@ -414,10 +414,7 @@ export async function ensureAssetStorage(
   }
   if (repoTagWrite?.ok === false) {
     logger.warn(
-      ownershipTagWarning(
-        `container-asset repository ${shownName(containerRepo)}`,
-        repoTagWrite.reason
-      )
+      safeMsg`${ownershipTagWarning(`container-asset repository ${shownName(containerRepo)}`, repoTagWrite.reason)}`
     );
   }
 
@@ -466,7 +463,7 @@ async function createRepository(
   } catch (error) {
     if (!isAccessDeniedName(error)) throw error;
     getLogger().debug(
-      `CreateRepository with tags was denied (${describeAwsFailure(error).detail}); retrying without tags`
+      safeMsg`CreateRepository with tags was denied (${describeAwsFailure(error).detail}); retrying without tags`
     );
     const out = await create(false);
     return { arn: out?.repository?.repositoryArn, tagged: false };
@@ -491,7 +488,7 @@ function ownershipTagWarning(subject: string, reason: string): string {
   return (
     `Could not tag the ${subject} with ${ASSET_STORAGE_OWNERSHIP_TAG_KEY}=` +
     `${ASSET_STORAGE_OWNERSHIP_TAG_VALUE} (${reason}). The bootstrap marker stays the record that ` +
-    `cdkd owns it; re-run 'cdkd bootstrap' with tagging permissions to add the tag.`
+    `cdkd owns it; re-run ${proseQuoted(cdkdRemedy('cdkd bootstrap'))} with tagging permissions to add the tag.`
   );
 }
 

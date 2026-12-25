@@ -33,7 +33,7 @@ refusal is in [asset-bucket-region.md](asset-bucket-region.md). Design:
   asset storage: names come from the marker, the reference scan is whole-bucket
   over state files, a lock or malformed state aborts it, `--older-than` defaults
   to 30d, and CDK bootstrap storage is never touched.
-- **Ownership** (`asset-storage/ownership.ts`): bootstrap takes existing
+- **Ownership** (`src/assets/asset-storage/ownership.ts`): bootstrap takes existing
   storage only by default name, marker record, the `cdkd:asset-storage` tag or
   `--adopt-existing-asset-storage`; gc and `bootstrap --destroy` call
   `assertAssetStorageOwned` before any listing or delete. A legacy marker (no
