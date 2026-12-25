@@ -3,6 +3,7 @@ import {
   ECSClient,
   UpdateServiceCommand,
   type LoadBalancer,
+  type Service,
   type ServiceRegistry,
 } from '@aws-sdk/client-ecs';
 import { getStackRecords } from '../../../deployment/stack-records-scope.js';
@@ -41,14 +42,20 @@ export async function detachStackServices(
 
 const detaching = new Map<string, Promise<unknown>>();
 
+type ListKey = HoldingService['key'];
+type ListEntry = LoadBalancer | ServiceRegistry;
+interface SentList {
+  list: ListEntry[];
+  at: number;
+  /** One per referent this run detached from the list. */
+  readonly detached: Array<HoldingService['detached']>;
+}
+
 /**
- * DescribeServices may show the old list right after UpdateService; using it would send a detached
- * entry back.
+ * For a while after an UpdateService, ECS can show the old lists, and can build the next update from
+ * them. Either one would bring a detached entry back.
  */
-type SentLists = Map<
-  string,
-  Map<string, { list: Array<LoadBalancer | ServiceRegistry>; at: number }>
->;
+type SentLists = Map<string, Map<ListKey, SentList>>;
 const lastSentByRun = new WeakMap<object, SentLists>();
 
 function lastSentOfRun(): SentLists | undefined {
@@ -78,6 +85,24 @@ async function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
+const without = (list: readonly ListEntry[], detached: SentList['detached']): ListEntry[] =>
+  list.filter(
+    (entry) =>
+      !detached.some((gone) => gone(camelToPascalCaseKeys(entry) as Record<string, unknown>))
+  );
+
+const listOf = (service: Service | undefined, key: ListKey): ListEntry[] | undefined =>
+  key === 'LoadBalancers' ? service?.loadBalancers : service?.serviceRegistries;
+
+const listInputs = (lists: ReadonlyMap<ListKey, ListEntry[]>) => ({
+  ...(lists.has('LoadBalancers') && {
+    loadBalancers: lists.get('LoadBalancers') as LoadBalancer[],
+  }),
+  ...(lists.has('ServiceRegistries') && {
+    serviceRegistries: lists.get('ServiceRegistries') as ServiceRegistry[],
+  }),
+});
+
 async function detachOne(
   client: ECSClient,
   service: HoldingService,
@@ -90,39 +115,67 @@ async function detachOne(
     ...(names.cluster !== undefined && { cluster: names.cluster }),
   };
   const lastSent = lastSentOfRun();
-  const cached = lastSent?.get(service.physicalId)?.get(service.key);
-  let list =
-    cached !== undefined && Date.now() - cached.at < LAST_SENT_TTL_MS ? cached.list : undefined;
+  const sent: Map<ListKey, SentList> = lastSent?.get(service.physicalId) ?? new Map();
+  const recent = (entry: SentList | undefined): ListEntry[] | undefined =>
+    entry !== undefined && Date.now() - entry.at < LAST_SENT_TTL_MS ? entry.list : undefined;
+  let list = recent(sent.get(service.key));
   if (list === undefined) {
     const live = (
       await client.send(new DescribeServicesCommand({ ...ref, services: [ref.service] }))
     ).services?.[0];
     if (live === undefined || live.status !== 'ACTIVE') return false;
-    list = (service.key === 'LoadBalancers' ? live.loadBalancers : live.serviceRegistries) ?? [];
+    list = listOf(live, service.key) ?? [];
   }
-  const kept = list.filter(
-    (entry) => !service.detached(camelToPascalCaseKeys(entry) as Record<string, unknown>)
-  );
+  const detached = [...(sent.get(service.key)?.detached ?? []), service.detached];
+  const kept = without(list, [service.detached]);
   if (kept.length === list.length) return false;
-  try {
+  const update = async (lists: ReadonlyMap<ListKey, ListEntry[]>): Promise<Service | undefined> => {
     throwIfDeadlineExpired();
-    const updated = await client.send(
-      new UpdateServiceCommand({
-        service: ref.service,
-        ...(ref.cluster !== undefined && { cluster: ref.cluster }),
-        ...(service.key === 'LoadBalancers'
-          ? { loadBalancers: kept as LoadBalancer[] }
-          : { serviceRegistries: kept as ServiceRegistry[] }),
-      })
-    );
-    const answered =
-      service.key === 'LoadBalancers'
-        ? updated?.service?.loadBalancers
-        : updated?.service?.serviceRegistries;
-    if (lastSent !== undefined) {
-      const sent = lastSent.get(service.physicalId) ?? new Map();
-      sent.set(service.key, { list: answered ?? kept, at: Date.now() });
-      lastSent.set(service.physicalId, sent);
+    return (
+      await client.send(
+        new UpdateServiceCommand({
+          service: ref.service,
+          ...(ref.cluster !== undefined && { cluster: ref.cluster }),
+          ...listInputs(lists),
+        })
+      )
+    )?.service;
+  };
+  try {
+    const lists = new Map<ListKey, ListEntry[]>([[service.key, kept]]);
+    for (const [key, entry] of sent) {
+      const other = key === service.key ? undefined : recent(entry);
+      if (other !== undefined) lists.set(key, other);
+    }
+    let answer = await update(lists);
+    sent.set(service.key, { list: kept, at: Date.now(), detached });
+    lastSent?.set(service.physicalId, sent);
+
+    const cameBack = (): ListKey[] =>
+      [...sent].flatMap(([key, entry]) => {
+        const answered = listOf(answer, key) ?? [];
+        return without(answered, entry.detached).length < answered.length ? [key] : [];
+      });
+    if (cameBack().length > 0) {
+      const again = new Map<ListKey, ListEntry[]>();
+      for (const [key, entry] of sent) {
+        again.set(key, without(listOf(answer, key) ?? entry.list, entry.detached));
+      }
+      answer = await update(again);
+      const still = cameBack();
+      if (still.length > 0) {
+        log.warn(
+          `${service.logicalId} (AWS::ECS::Service): ECS still shows a ${still.join(' and a ')} ` +
+            `entry that cdkd detached twice. Remove it from the service (aws ecs update-service) ` +
+            `if it stays there.`
+        );
+      }
+    }
+    for (const [key, entry] of sent) {
+      const answered = listOf(answer, key);
+      if (answered === undefined) continue;
+      entry.list = without(answered, entry.detached);
+      entry.at = Date.now();
     }
   } catch (error) {
     if (isEcsErrorNamed(error, ['ServiceNotFoundException', 'ServiceNotActiveException'])) {
