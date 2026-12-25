@@ -83,7 +83,7 @@ function securityDiffOf(node: DiffTreeNode, allowance?: ChangeAllowance): Promis
 function warnNotJudged(node: DiffTreeNode, { notJudged }: SecurityDiff): void {
   if (notJudged === undefined) return;
   getLogger().warn(
-    safeMsg`Stack ${node.displayName}: these permissions read a value only the deploy knows, so whether they broaden was not checked: ${notJudged.join(', ')}. ${proseQuoted(cdkdRemedy('deploy', '--require-approval=broadening'))} asks during the deploy if they do.`
+    safeMsg`Stack ${node.displayName}: these permissions read a value only the deploy knows, so whether they broaden was not checked: ${notJudged.join(', ')}. ${proseQuoted(cdkdRemedy('cdkd deploy', '--require-approval=broadening'))} asks during the deploy if they do.`
   );
 }
 

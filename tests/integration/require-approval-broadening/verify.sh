@@ -295,6 +295,7 @@ INNER_VALUE="$(aws ssm get-parameter --region "${REGION}" --name "${INNER}" --qu
 CDKD_TEST_UPDATE=custom run_cdkd diff "${MOVED_STACK}" --fail-on=broadening
 expect_rc 0 "diff cannot know what the custom resource returns"
 expect_log "whether they broaden was not checked: Returned (AWS::EC2::SecurityGroup): SecurityGroupIngress"
+expect_log "cdkd deploy --require-approval=broadening"
 CDKD_TEST_UPDATE=custom run_cdkd deploy "${MOVED_STACK}"
 expect_rc 1 "deploy over a wider value from a custom resource"
 expect_log "Returned (AWS::EC2::SecurityGroup): SecurityGroupIngress"
