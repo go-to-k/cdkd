@@ -128,13 +128,14 @@ the deploy warns that AWS has not applied the value yet. If drift reports your o
 deploy, use `--accept`, not `--revert`.
 
 `--revert` refuses a property while AWS holds the value your app declares for it,
-since that drift is the deploy itself: it names the property, exits 2, and still
+since a revert would undo the deploy: it names the property, exits 2, and still
 tries the other drifted properties. That includes a value you took with `--accept`
 that AWS has since changed back to your app's value. It refuses a property your app no longer
 declares only on a resource deployed through Cloud Control, when the deploy's read
 still showed the property and AWS no longer holds it. A property whose value is
-masked, or that AWS holds in another spelling (a KMS alias read back as its key
-ARN), is not refused this way.
+masked, that AWS holds in another spelling (a KMS alias read back as its key
+ARN), or that is a load balancer, listener or target group attribute list, is not
+refused this way.
 
 A deploy or a rollback that changes a list of managed policies, inline policies,
 groups or security group rules sends only its own changes, so a member added
