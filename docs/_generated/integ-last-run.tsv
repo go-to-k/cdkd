@@ -522,6 +522,7 @@ nested-child-first-deploy-failure	2026-11-29T12:26:56Z	PASS	133	verify.sh	rc ok,
 nested-cleanup-at-root	2026-12-24T12:00:05Z	PASS	285	verify.sh	PR #9136; rc ok, orph clean
 nested-old-copy-retry	2026-12-23T18:09:38Z	PASS	199	verify.sh	rc ok, orph clean, own bucket (#9055)
 nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fresh/deployed refusals name all seven Gateway blocks, guarded partial deploys; clean destroy and dedicated state versions removed
+nested-retained-child	2026-12-25T04:59:16Z	PASS	210	verify.sh	rc ok, orph clean
 nested-stack	2026-12-24T22:50:49Z	PASS	105	verify.sh	PR 9192: rc ok, orph clean
 nested-stack-3level	2026-12-23T15:55:36Z	PASS	516	verify.sh	rc ok, orph clean, #9031
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean

@@ -164,6 +164,26 @@ const SITES: Record<string, Site> = {
     { kind: 'carry', why: "rewrites only the loaded records' dependency lists", count: 1 },
   ['src/cli/commands/orphan.ts#orphanCommand#rewriteResult.state']: { kind: 'scrubbed', via: ORPHAN_VIA, count: 1 },
   ['src/cli/commands/state/orphan.ts#stateOrphanResources#rewriteResult.state']: { kind: 'scrubbed', via: ORPHAN_VIA, count: 1 },
+  ['src/deployment/retained-nested-child.ts#detachKeptNestedChild#copyOf(entry, region)']: {
+    kind: 'carry',
+    why: 'copies a loaded record to its kept-stack name, only its parent fields rewritten',
+    count: 1,
+  },
+  ['src/deployment/retained-nested-child.ts#detachKeptNestedChild#{ ...entry.state, detachingTo: entry.target } as DetachedRecord']: {
+    kind: 'carry',
+    why: 'writes back the source record it read under If-Match, only marked with the copy it moves to',
+    count: 1,
+  },
+  ['src/deployment/retained-nested-child.ts#markRemoving#{ ...read.state, detachedFrom: { ...from, removing: true } } as DetachedRecord']: {
+    kind: 'carry',
+    why: 'writes back the copy it read under If-Match, only its detachedFrom marked removing',
+    count: 1,
+  },
+  ['src/deployment/retained-nested-child.ts#markComplete#{ ...read.state, detachedFrom: { ...from, complete: true } } as DetachedRecord']: {
+    kind: 'carry',
+    why: 'writes back the copy it read under If-Match, only its detachedFrom marked complete',
+    count: 1,
+  },
   ['src/cli/commands/refactor/apply.ts#applyStackRefactor#renamed']: {
     kind: 'carry',
     why: 'renames loaded records and rewrites references to the new logical ids',
