@@ -285,6 +285,8 @@ function maskHidesMove(
 ): boolean {
   const before = maskedPropertyFingerprintsOf(previous);
   const after = maskedPropertyFingerprintsOf(current);
+  // The two records are the same whether or not such a property went back, so the replay decides.
+  if (op.producerMovedKeys?.some((key) => holdsMaskLeaf(current.properties[key]))) return true;
   const moved = op.movedKeys ?? [...before.keys()].filter((key) => after.has(key));
   return moved.some(
     (key) =>

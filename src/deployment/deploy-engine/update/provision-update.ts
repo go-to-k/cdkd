@@ -43,6 +43,7 @@ import {
   maskedPropertyFingerprintsOf,
   withRebaselinedFingerprints,
 } from '../../masked-property-fingerprints.js';
+import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { holdsNoSecretText } from '../../secret-redaction/consumed-references.js';
 import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redaction-masks.js';
 import {
@@ -687,6 +688,16 @@ export async function provisionUpdate(
       readBackOther.has(key) ||
       producerReplaced(key) ||
       maskedMoveReadBy(engine, desiredProps[key], conditions) === 'moved'
+  );
+  // The two records compare equal, so only this tells a rollback that the value moved.
+  engine.secretsRun.producerMovedKeys.set(
+    logicalId,
+    [...(engine.secretsRun.maskedMoves.get(logicalId)?.moved ?? [])].filter(
+      (key) =>
+        !movedAsWritten(key) &&
+        maskedMoveReadBy(engine, desiredProps[key], conditions) === 'moved' &&
+        holdsMaskLeaf(currentResource.properties[key])
+    )
   );
   const sentForReaders =
     heldMove === 'moved'

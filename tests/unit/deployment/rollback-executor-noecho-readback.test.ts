@@ -273,6 +273,15 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
         },
       ],
       [
+        'the only change, returned by a producer while the template stood still',
+        (state, op) => {
+          prints('a', 'a')(state, op);
+          op.movedKeys = ['Value'];
+          op.producerMovedKeys = ['Value'];
+          state['Param']!.properties['Description'] = 'old';
+        },
+      ],
+      [
         'the only change, in an older journal',
         (state, op) => {
           prints('a', 'b')(state, op);

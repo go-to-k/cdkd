@@ -48,6 +48,8 @@ export interface CompletedOperation {
    * Written, empty included, whenever it holds one: absent means an older journal.
    */
   movedKeys?: string[] | undefined;
+  /** Those of them written as before: a resource they read returned another value. */
+  producerMovedKeys?: string[] | undefined;
   /** The nested stack ran only for its outputs, so its own journal may hold nothing for this run. */
   nestedOutputsRead?: true | undefined;
   /**
@@ -124,6 +126,8 @@ export interface FailedOperation {
   attemptedProperties?: Record<string, unknown> | undefined;
   /** As on `CompletedOperation`. */
   movedKeys?: string[] | undefined;
+  /** As on `CompletedOperation`. */
+  producerMovedKeys?: string[] | undefined;
   /**
    * attemptedProperties were for a replacement copy: the resource physicalId names never got them,
    * so a revert must not read them as what AWS holds.

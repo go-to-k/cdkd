@@ -78,6 +78,8 @@ export class SecretsRunState {
   replayHeldValues = new Map<string, Map<string, HeldValue>>();
   /** Per resource, the properties this run's update changes. */
   movedKeys = new Map<string, string[]>();
+  /** Masked properties written as before, of which a producer returned another value. */
+  producerMovedKeys = new Map<string, string[]>();
   /** Producers this run sent a masked value that no fingerprint proves unchanged. */
   sentUnprovenMask = new Set<string>();
   /** Per producer this run sent, which masked properties moved. */

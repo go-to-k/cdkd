@@ -87,7 +87,7 @@ export function replacedOldResource(
 
 /** The old copy still holds every earlier value, so none counts as moved. */
 export function withNothingAttempted(op: FailedOperation): FailedOperation {
-  return { ...op, attemptedProperties: undefined, movedKeys: [] };
+  return { ...op, attemptedProperties: undefined, movedKeys: [], producerMovedKeys: undefined };
 }
 
 export async function assertOldResourceIntact(

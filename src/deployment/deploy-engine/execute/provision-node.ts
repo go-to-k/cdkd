@@ -506,10 +506,16 @@ function movedKeysField(
   engine: DeployRun['engine'],
   logicalId: string,
   change: ResourceChange
-): { movedKeys?: string[] } {
-  const movedKeys =
-    change.changeType === 'UPDATE' ? engine.secretsRun.movedKeys.get(logicalId) : undefined;
-  return movedKeys === undefined ? {} : { movedKeys };
+): { movedKeys?: string[]; producerMovedKeys?: string[] } {
+  if (change.changeType !== 'UPDATE') return {};
+  const movedKeys = engine.secretsRun.movedKeys.get(logicalId);
+  if (movedKeys === undefined) return {};
+  const byProducer = engine.secretsRun.producerMovedKeys.get(logicalId) ?? [];
+  if (byProducer.length === 0) return { movedKeys };
+  return {
+    movedKeys: [...new Set([...movedKeys, ...byProducer])],
+    producerMovedKeys: byProducer,
+  };
 }
 
 function journaledUpdatePolicyField(
