@@ -151,7 +151,17 @@ check_kept "Phase 3"
 cdkd diff --fail >/dev/null || { echo "FAIL: Phase 3: a second diff is not clean" >&2; exit 1; }
 cdkd drift >/dev/null || { echo "FAIL: Phase 3: drift after the deploy" >&2; exit 1; }
 
-echo "==> Phase 4: destroy"
+echo "==> Phase 4: the same on the Cloud Control route"
+cdkd deploy --yes --recreate-via-cc-api Policy
+CC_POLICY="$(physical_id Policy)"
+CDKD_TEST_DECLARE=true cdkd deploy --yes --pin-cc-api Policy
+cdkd deploy --yes --pin-cc-api Policy
+if [ "$(physical_id Policy)" != "${CC_POLICY}" ]; then
+  echo "FAIL: Phase 4: the policy on Cloud Control was replaced" >&2; exit 1
+fi
+aws iam get-policy --policy-arn "${CC_POLICY}" >/dev/null || { echo "FAIL: Phase 4: the policy is gone" >&2; exit 1; }
+
+echo "==> Phase 5: destroy"
 cdkd destroy --force
 assert_gone "rule ${NAME} still exists" aws events describe-rule --name "${NAME}" --region "${REGION}"
 assert_gone "rule ${DROPPED_RULE} still exists" aws events describe-rule --name "${DROPPED_RULE}" --region "${REGION}"
@@ -159,6 +169,7 @@ assert_gone "event bus ${NAME} still exists" aws events describe-event-bus --nam
 assert_gone "API ${API_ID} still exists" aws appsync get-graphql-api --api-id "${API_ID}" --region "${REGION}"
 assert_gone "schedule ${SCHEDULE} still exists" aws scheduler get-schedule --name "${SCHEDULE}" --region "${REGION}"
 assert_gone "policy still exists" aws iam get-policy --policy-arn "${POLICY_ARN}"
+assert_gone "Cloud Control policy still exists" aws iam get-policy --policy-arn "${CC_POLICY}"
 assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 echo "==> PASS"

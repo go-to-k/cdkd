@@ -1,3 +1,4 @@
+import { namesSameCreateTimeValue } from '../../analyzer/replacement-rules/declared-defaults.js';
 import { appendSettingsUpdater } from './shared-data-lake-settings.js';
 import {
   CLASSIC_ELB_STICKINESS_SENT_PATH,
@@ -317,6 +318,16 @@ export async function applyUpdateInIdLogScope(
 
     if (resourceType === NETWORK_INTERFACE_TYPE) {
       normalizeRemovedPrivateAddresses(cleanPreviousProperties, cleanProperties, context);
+    }
+
+    // Cloud Control refuses to remove a create-only key even where its value is the AWS default.
+    for (const key of Object.keys({ ...cleanPreviousProperties, ...cleanProperties })) {
+      const desired = cleanProperties[key];
+      if (!namesSameCreateTimeValue(resourceType, key, cleanPreviousProperties[key], desired)) {
+        continue;
+      }
+      if (desired === undefined) delete cleanPreviousProperties[key];
+      else cleanPreviousProperties[key] = desired;
     }
 
     // State keeps `{{resolve:}}` refs, `properties` the values: if a create-only key differs only

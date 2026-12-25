@@ -21,6 +21,7 @@ import { REPLACEMENT_EVIDENCE } from '../../../src/analyzer/replacement-rules/ev
 import { REFUSED_IN_PLACE_UPDATES } from '../../../src/deployment/refused-in-place-update-rows.js';
 import { unappliedSentKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
 import { maskedPropertyFingerprint } from '../../../src/deployment/masked-property-fingerprints.js';
+import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
 import { EventBridgeRuleProvider } from '../../../src/provisioning/providers/eventbridge-rule-provider.js';
 import { scheduleGroupNameOf } from '../../../src/provisioning/providers/scheduler-schedule/group-name.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -252,6 +253,26 @@ describe('the bus spelling AWS answers (#9339)', () => {
       });
     expect(await unapplied(busArn(A, 'bus'))).toEqual([]);
     expect(await unapplied(busArn(A, 'other'))).toEqual(['EventBusName']);
+  });
+
+  it('does not take an old revision for a bare task definition family', async () => {
+    const live = `arn:aws:ecs:us-east-1:${A}:task-definition/fam:4`;
+    const record = (TaskDefinition: string) =>
+      ({
+        physicalId: `arn:aws:ecs:us-east-1:${A}:service/c/s`,
+        resourceType: 'AWS::ECS::Service',
+        properties: { TaskDefinition },
+        observedProperties: { TaskDefinition: live },
+        attributes: {},
+        dependencies: [],
+      }) as unknown as ResourceState;
+    const unapplied = await unappliedSentKeys({
+      provider: new ECSProvider(),
+      prior: record(live),
+      record: record('fam'),
+      readback: { TaskDefinition: live },
+    });
+    expect(unapplied).toEqual(['TaskDefinition']);
   });
 });
 
