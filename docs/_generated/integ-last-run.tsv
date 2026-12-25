@@ -209,7 +209,7 @@ diff-fail-on-destructive	2026-12-24T14:55:16Z	PASS	286	verify.sh	PR #9168; rc ok
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-12-23T21:14:58Z	PASS	60	verify.sh	construct-path anchors: rc ok, orph clean
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
-diff-superseded-old-copy	2026-12-25T05:26:58Z	PASS	218	verify.sh	PR 9271, its final source on 6acc4360b6: rc ok, orph clean
+diff-superseded-old-copy	2026-12-25T07:05:50Z	PASS	200	verify.sh	rc ok, orph clean, phase 4d renamed bucket with policy
 dlm-lifecycle-policy	2026-12-18T03:21:30Z	PASS	236	verify.sh	rc ok, orph clean; multi-AZ policy + 2 copy rules (#8474)
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-global-cluster	2026-12-22T20:35:41Z	PASS	290	verify.sh	rc ok, orph clean; #8939 at 01bb122f5; own bucket
@@ -392,7 +392,7 @@ import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph cl
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-cfn-drift	2026-12-23T16:42:39Z	PASS	290	verify.sh	rc ok, orph clean, #9034 #9045
-import-migrate-cross-stack-protect	2026-12-25T08:49:23Z	PASS	719	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
+import-migrate-cross-stack-protect	2026-12-25T10:47:49Z	PASS	1634	verify.sh	rc ok, orph clean; pairs D/E/F
 import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#7478 PR #7485 at 2b7a87916 (adds the plain-import arm); own state bucket; rc ok, orph clean
 import-migrate-pending-change	2026-12-15T22:15:58Z	PASS	160	verify.sh	rc ok, orph clean; role and policy identity preserved
 import-migrate-removed-resource	2026-12-23T16:46:56Z	PASS	251	verify.sh	rc ok, orph clean, #9034 #9045

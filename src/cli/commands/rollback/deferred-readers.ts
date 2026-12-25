@@ -11,6 +11,7 @@ import {
 } from '../../../deployment/rollback-executor.js';
 import {
   failedOpsAfterCompleted,
+  keptAfterHandled,
   seedsDeleteFirstGuard,
 } from '../../../deployment/rollback-executor/plan.js';
 import {
@@ -74,18 +75,6 @@ export function remainingAfterFailedReplay(
     // whose re-create moved an id (re-point rebuild).
     ...failedToReplay.filter((op) => keptAfterHandled(op, failedResult, completedOps.length > 0)),
   ];
-}
-
-function keptAfterHandled(
-  op: FailedOperation,
-  result: FailedOpReplayResult,
-  completedOpsRemain: boolean
-): boolean {
-  return (
-    seedsDeleteFirstGuard(op) &&
-    !result.remainingFailedOps.includes(op) &&
-    (completedOpsRemain || (result.movedUpstreams ?? []).includes(op.logicalId))
-  );
 }
 
 /**

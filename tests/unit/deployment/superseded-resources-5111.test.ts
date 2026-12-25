@@ -415,11 +415,10 @@ describe('a replaced resource whose delete is refused in use stays recorded (#51
     expect(printed.warn.some((l) => l.includes('Failed to delete old resource Tg'))).toBe(false);
   });
 
-  it('never records a deferred delete whose id another record holds', async () => {
+  it('never records a deferred delete whose resource another record of its type names', async () => {
     const { state, changes } = replacingDeploy();
-    // Another record names the same id (any type): a later run must never
-    // delete it.
-    state.resources['Other'] = record(OLD_TG, 'AWS::Other::Thing', {});
+    // A later run must never delete the resource that record names.
+    state.resources['Other'] = record(OLD_TG, TG, {});
     supersededInUseRetry.attempts = 1;
     // The listener never moves, so the deploy's own retry fails too.
     vi.mocked(provider.update).mockImplementation(async (_l: string, physicalId: string) => ({
@@ -435,6 +434,27 @@ describe('a replaced resource whose delete is refused in use stays recorded (#51
     const warned = printed.warn.filter((l) => l.includes(`Failed to delete old resource Tg`));
     expect(warned).toHaveLength(1);
     expect(warned[0]).not.toContain('cdkd keeps it in state');
+  });
+
+  // go-to-k/cdkd#9244: a record of another type only shares the id.
+  it('records a deferred delete whose id a record of another type shares, and keeps it when the retry fails', async () => {
+    const { state, changes } = replacingDeploy();
+    state.resources['Other'] = record(OLD_TG, 'AWS::Other::Thing', {});
+    supersededInUseRetry.attempts = 1;
+    vi.mocked(provider.update).mockImplementation(async (_l: string, physicalId: string) => ({
+      physicalId,
+      wasReplaced: false,
+      attributes: {},
+    }));
+
+    await run(state, changes).catch(() => undefined);
+
+    expect(
+      supersededResourcesOf(saved.at(-1)!).map((e) => `${e.logicalId}:${e.state.physicalId}`)
+    ).toEqual([`Tg:${OLD_TG}`]);
+    const warned = printed.warn.filter((l) => l.includes(`Failed to delete old resource Tg`));
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('cdkd keeps it in state');
   });
 
   it('a carried entry another TYPE of record names is not deleted, and the drop warns', async () => {

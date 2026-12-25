@@ -24,8 +24,15 @@
    for ever, by a destroy too; an entry dropped for a type AWS can rename loses a
    copy that lives under another name.
 
+   go-to-k/cdkd#9244: a record of another type may share the old copy's id (a
+   bucket policy is recorded under its bucket's name). Before the fix such an
+   old copy was never listed, so a deploy fixing the failure forward, instead of
+   a rollback, left it in AWS untracked.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/superseded-resources.ts
+     src/deployment/deploy-engine/replacement/delete-replaced.ts
+     src/deployment/deploy-engine/superseded-retry.ts
      src/deployment/old-copy-mismatch.ts
      src/deployment/rollback-executor/replay-reverse-replacement.ts
      src/deployment/rollback-executor/replay-reverse-replacement/finish.ts
@@ -48,13 +55,19 @@
      Outside     an old copy is deleted or renamed outside cdkd after the rollback.
      Deploy      the next deploy deletes every entry it loads; `oldCopyGoneCause`
                  decides the entry of a name another owner took.
+     Forward     the next deploy after the kept failures, with no rollback: it
+                 moves the other-type record off the old id (its reference
+                 follows the replacement) and deletes every entry it loads
+                 (`retryCarriedSupersededResources`).
    Fix = FALSE is main before #8842. RecordFailed = FALSE is a first cut: the
    entries are dropped, and a failed delete of the newer copy records nothing.
    OnTaken = "delete" is a type with no recorded identity, "keep" is every type
-   before #8977 and a renameable one after it, "drop" the other types after it. *)
+   before #8977 and a renameable one after it, "drop" the other types after it.
+   HeldUnrecorded = TRUE is main before #9244 with a record of another type
+   holding every old copy's id (`recordSupersededForDeferral`). *)
 EXTENDS Naturals, Sequences
 
-CONSTANTS Fix, RecordFailed, Minted, Deploys, OutsideChange, OnTaken
+CONSTANTS Fix, RecordFailed, Minted, Deploys, OutsideChange, OnTaken, HeldUnrecorded
 
 ASSUME OutsideChange \in {"none", "deleted", "renamed"}
 ASSUME OnTaken \in {"delete", "keep", "drop"}
@@ -72,7 +85,7 @@ Ids == 1..(2 * Deploys + 1)
 Saved == base \ {rec}
 
 TypeOK ==
-  /\ phase \in {"forward", "rollback", "undone", "deployed"}
+  /\ phase \in {"forward", "rollback", "undone", "deployed", "forwarded"}
   /\ k \in 0..Deploys
   /\ olds \in Seq(Names)
   /\ rec \in Ids
@@ -103,7 +116,7 @@ Fail ==
   /\ \E new \in Names \ live :
        /\ rec' = new
        /\ live' = live \cup {new}
-  /\ base' = Saved \cup {rec}
+  /\ base' = IF HeldUnrecorded THEN Saved ELSE Saved \cup {rec}
   /\ UNCHANGED <<phase, other, foreignDeleted, renamed, renamedDropped>>
 
 HandDelete ==
@@ -176,7 +189,15 @@ Deploy ==
   /\ phase' = "deployed"
   /\ UNCHANGED <<k, olds, rec, other, renamed>>
 
-Next == Fail \/ HandDelete \/ Start \/ Readopt \/ Recreate \/ Rerun \/ Take \/ Outside \/ Deploy
+Forward ==
+  /\ phase = "forward"
+  /\ k > 0
+  /\ live' = live \ Saved
+  /\ base' = {}
+  /\ phase' = "forwarded"
+  /\ UNCHANGED <<k, olds, rec, other, foreignDeleted, renamed, renamedDropped>>
+
+Next == Fail \/ HandDelete \/ Start \/ Readopt \/ Recreate \/ Rerun \/ Take \/ Outside \/ Deploy \/ Forward
 
 Spec == Init /\ [][Next]_vars
 
@@ -191,6 +212,9 @@ EveryCopyTracked == phase \in {"rollback", "undone", "deployed"} => live \subset
 
 \* No entry stays that every deploy and destroy is refused on.
 NoEntryStuck == phase = "deployed" => base = {}
+
+\* A deploy fixing kept failures forward leaves no old copy in AWS.
+ForwardCopiesTracked == phase = "forwarded" => live = {rec}
 
 \* An entry goes on a taken name only when its copy is gone.
 NoRenamedCopyDropped == ~renamedDropped

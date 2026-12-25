@@ -187,7 +187,16 @@ export async function settleJournalAtStart(
             : safeMsg`A previous deploy of ${displayStackName(stackName)} ${outcome}. Revert it, ` +
                 `or continue deploying to fix forward.` +
                 safeMsg`\nRevert it with: ${
-                  pasteableCommand('cdkd rollback', [{ value: stackName, hole: 'stack' }]).command
+                  pasteableCommand('cdkd rollback', [
+                    { value: stackName, hole: 'stack' },
+                    // Without the flag, a nested stack's rollback drops its failed update unreverted.
+                    ...(engine.options.parentStackInfo &&
+                    journal.segments.some((s) =>
+                      (s.failedOperations ?? []).some((op) => !revertFailedHasNothingToDo(op))
+                    )
+                      ? [{ literal: '--revert-failed' }]
+                      : []),
+                  ]).command
                 }`
         );
     }
