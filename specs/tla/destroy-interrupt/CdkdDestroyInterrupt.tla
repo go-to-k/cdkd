@@ -65,6 +65,8 @@
    Assumptions: the template declares every resource; an existence read is
    conclusive (an unreadable one refuses the deploy, which changes nothing);
    a resource a delete was sent for is gone at once, never "still deleting".
+   A replacement never fails: a failed one's save keeps its mark unless a clean
+   rollback reverted it, which the unit property test drives instead.
 
    Mode = "none" is main before #9194 for a destroy, before #9207 for a
    removal pass and before #9227 for a replacement (no marker); "flushOnly" writes B but not A, which a kill

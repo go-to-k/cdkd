@@ -4,8 +4,8 @@
  * read `reconcileDestroyUnsettled` with the template change reverted: the twin of
  * `specs/tla/destroy-interrupt/CdkdDestroyInterrupt.tla` for `Op = "replace"` (go-to-k/cdkd#9227):
  *
- *   GoneRecordSuspect (CdkdDestroyInterrupt.tla:223) -> every record a kill left naming a resource AWS deleted is a suspect.
- *   DeployConverges (CdkdDestroyInterrupt.tla:228) -> after the read, every record kept names a resource AWS holds.
+ *   GoneRecordSuspect (CdkdDestroyInterrupt.tla:225) -> every record a kill left naming a resource AWS deleted is a suspect.
+ *   DeployConverges (CdkdDestroyInterrupt.tla:230) -> after the read, every record kept names a resource AWS holds.
  *
  * Replay a failure with the `{ seed, path, endOnFailure: true }` fast-check prints.
  */
