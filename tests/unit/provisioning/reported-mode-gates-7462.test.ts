@@ -549,8 +549,13 @@ function readPathDiscriminators(): {
     }
     // `name` is left out: a read compares `Error.name` wherever it catches a
     // not-found, and that is no response member.
+    // Every use below matches a member as a whole word, so one the file never spells is left out:
+    // an alternation of the whole SDK vocabulary costs seconds per file.
+    const words = new Set(text.match(/\w+/g));
     const members = [
-      ...new Set([...packages].flatMap((p) => [...enumMembers(p)].filter((m) => m !== 'name'))),
+      ...new Set(
+        [...packages].flatMap((p) => [...enumMembers(p)].filter((m) => m !== 'name' && words.has(m)))
+      ),
     ];
     if (members.length === 0) continue;
     const member = `(?:${members.sort((a, b) => b.length - a.length).map(esc).join('|')})`;
