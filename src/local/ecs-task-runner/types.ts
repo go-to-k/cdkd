@@ -1,5 +1,6 @@
 import type { ContainerLogStream } from '../docker-runner.js';
 import type { TaskNetwork } from '../ecs-network.js';
+import type { HostPortOverrides } from './host-ports.js';
 
 export class EcsTaskRunnerError extends Error {
   constructor(message: string) {
@@ -30,6 +31,7 @@ export interface RunEcsTaskOptions {
   envOverrides?: Record<string, Record<string, string | null> | undefined>;
   containerHost: string;
   skipHostPortPublish?: boolean;
+  hostPortOverrides?: HostPortOverrides;
   taskCredentials?: {
     accessKeyId: string;
     secretAccessKey: string;
