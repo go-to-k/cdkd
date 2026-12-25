@@ -1,5 +1,13 @@
 import type { DeployEngine } from '../../deploy-engine.js';
-import type { ResourceChange } from '../../../types/state.js';
+import type { ResourceChange, ResourceState } from '../../../types/state.js';
+import {
+  STATE_RESOURCES_MALFORMED,
+  hasAddressablePhysicalId,
+  unaddressableUpdateRefusalMessage,
+} from '../../../state/malformed-resources-bag.js';
+import { CdkdError } from '../../../utils/error-handler.js';
+import { markNonRetryable } from '../../retryable-errors.js';
+import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import { peekRoutingForLabel, recreateDirectionFor } from '../routing.js';
 import { isOwedOnly, unsentCredentialKeysOf } from '../../create-only-credential-reads.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
@@ -65,4 +73,30 @@ export function refuseUpdateRedactedReads(
   const reads = (context.redactedAttributeReads ?? []).map((read) => read.display);
   warnOfUnsentCredential(engine, logicalId, left, [...new Set(reads)]);
   return left;
+}
+
+/** Nested stacks address by name unless on Cloud Control. */
+export function refuseUnaddressableUpdate(
+  engine: DeployEngine,
+  stackName: string,
+  logicalId: string,
+  record: ResourceState
+): void {
+  const byName =
+    record.resourceType === 'AWS::CloudFormation::Stack' && record.provisionedBy !== 'cc-api';
+  if (byName || hasAddressablePhysicalId(record)) return;
+  throw markRefusedBeforeApplying(
+    markNonRetryable(
+      new CdkdError(
+        unaddressableUpdateRefusalMessage(
+          stackName,
+          engine.stackRegion,
+          logicalId,
+          record.resourceType,
+          engine.options.refusalRecovery
+        ),
+        STATE_RESOURCES_MALFORMED
+      )
+    )
+  );
 }

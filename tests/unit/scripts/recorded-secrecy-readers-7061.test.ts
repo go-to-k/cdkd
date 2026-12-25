@@ -946,6 +946,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'go-to-k/cdkd#9160: a hit WRITES the name of a changed property to the journal, never a value',
   },
+  "src/analyzer/moved-grants.ts#comparedWith#mentionsMask(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9340: a masked record cannot show whether a secret moved; the verdict never holds the value",
+  },
   "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#valueMentionsDynamicReference(value)": {
     count: 1,
     why: "go-to-k/cdkd#8610: a hit EXCLUDES the key from the unapplied-write comparison (the capture names nothing, drift adds no change), so the key keeps its pre-#8610 treatment; it never unmasks or prints a value",
