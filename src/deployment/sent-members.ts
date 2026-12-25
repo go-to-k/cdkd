@@ -72,8 +72,6 @@ export function withSentMembers(
     if (!isBag(held) || !isBag(other)) return held;
     const out: Record<string, unknown> = { ...held };
     for (const [key, value] of Object.entries(other)) {
-      // Some reads take tags from the record, so a planned tag would look like one AWS holds.
-      if (key === 'Tags') continue;
       const at = `${path}.${key}`;
       if (out[key] !== undefined) out[key] = merge(out[key], value, at, false);
       else if (hides(at)) out[key] = value;
@@ -155,6 +153,22 @@ const memberOf = (bag: unknown, key: string): unknown => (isBag(bag) ? bag[key] 
 const entryOf = (list: unknown, name: string): unknown =>
   Array.isArray(list) ? (list as unknown[]).find((entry) => entryName(entry) === name) : undefined;
 
+/** The tags of a hidden list that a failed update sent; `undefined` for none. */
+function tagsAsSent(live: unknown, tried: readonly unknown[]): unknown[] | undefined {
+  if (!Array.isArray(live)) return undefined;
+  const sent = tried.flat().filter(isBag);
+  const own = (live as unknown[]).filter(
+    (tag) =>
+      isBag(tag) &&
+      sent.some(
+        (other) =>
+          other['Key'] === tag['Key'] &&
+          (other['Value'] === tag['Value'] || isRedactedRecordedValue(other['Value']))
+      )
+  );
+  return own.length > 0 ? own : undefined;
+}
+
 /**
  * The read without the hidden members only a failed update named and AWS holds at another value: AWS
  * may have refused that write, so another tool may have set them. `foreign` has their paths,
@@ -215,12 +229,13 @@ export function withoutForeignMembers(args: {
       const tried = undefinedless(attempts.map((bag) => memberOf(bag, key)));
       const at = `${path}.${key}`;
       const want = memberOf(wanted, key);
-      // The read returns only tags AWS accepted from an update.
+      const type = `${shape}.${key}`;
       if (key === 'Tags') {
-        out[key] = value;
+        const hidden = known[key] === undefined && args.hides(type);
+        const own = hidden ? tagsAsSent(value, tried) : value;
+        if (own !== undefined) out[key] = own;
         continue;
       }
-      const type = `${shape}.${key}`;
       if (known[key] !== undefined) {
         out[key] = walk(value, known[key], want, tried, at, type, false);
       } else if (!args.hides(type) || isOwn(value, tried, want, at)) out[key] = value;

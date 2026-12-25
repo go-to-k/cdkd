@@ -218,9 +218,12 @@ const GLOBAL_TABLE_READBACK_KEYS = [
 export class DynamoDBGlobalTableProvider implements ResourceProvider {
   readonly marksEveryWrite = true;
 
-  /** `projectNamed` keeps only the nested members the record or the template declares. */
+  /**
+   * `projectNamed` keeps only the nested members the record or the template declares, and finds the
+   * tags a failed update added by itself.
+   */
   unsettledReadHides(path: string): boolean {
-    return path.includes('.');
+    return path.includes('.') && !path.endsWith('.Tags');
   }
   dynamoDBClient: DynamoDBClient;
 

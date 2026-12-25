@@ -64,6 +64,31 @@ table_id() {
   [ "$(jq 'length' <<<"${ids}")" = 1 ] || { echo "FAIL: expected one table record, got ${ids}" >&2; exit 1; }
   jq -r '.[0]' <<<"${ids}"
 }
+check_failed_update_gone() { # label
+  local index
+  index=$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
+    --query 'Table.GlobalSecondaryIndexes[0].OnDemandThroughput.MaxReadRequestUnits' --output text)
+  case "${index}" in None | -1) ;; *) echo "FAIL: $1 left the index limit at ${index}" >&2; exit 1 ;; esac
+  check_live_policy present dynamodb:Scan
+  STREAM_ARN=$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
+    --query 'Table.LatestStreamArn' --output text)
+  TABLE_ARN="${STREAM_ARN}" check_live_policy absent
+  await_stream_tag 0 "$1"
+}
+stream_tag_count() {
+  aws dynamodb list-tags-of-resource --region "${REGION}" --resource-arn "${STREAM_ARN}" \
+    --query 'length(Tags[?Key==`cdkd-9327`])' --output text
+}
+await_stream_tag() { # count label
+  local got
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    got=$(stream_tag_count) || { echo "FAIL: could not read the stream tags" >&2; exit 1; }
+    if [ "${got}" = "$1" ]; then echo "    OK: $2: the stream has $1 tag(s) of the failed update"; return 0; fi
+    sleep 5
+  done
+  echo "FAIL: $2: the stream has ${got} tag(s) of the failed update, want $1" >&2
+  exit 1
+}
 # GetResourcePolicy lags each write by seconds, so poll.
 check_live_policy() { # present|absent [action]
   local out action="${2:-dynamodb:GetItem}"
@@ -226,18 +251,27 @@ SPELL_RC=0
 CDKD_TEST_SPELLING=fail deploy_phase false v2 >"${SPELL_LOG}" 2>&1 || SPELL_RC=$?
 cat "${SPELL_LOG}"
 [ "${SPELL_RC}" -ne 0 ] || { echo "FAIL: the deploy naming a missing stream succeeded" >&2; exit 1; }
-INDEX=$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
-  --query 'Table.GlobalSecondaryIndexes[0].OnDemandThroughput.MaxReadRequestUnits' --output text)
-case "${INDEX}" in None | -1) ;; *) echo "FAIL: the rollback left the index limit at ${INDEX}" >&2; exit 1 ;; esac
-check_live_policy present dynamodb:Scan
-STREAM_ARN=$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
-  --query 'Table.LatestStreamArn' --output text)
-TABLE_ARN="${STREAM_ARN}" check_live_policy absent
+check_failed_update_gone "the rollback"
 UNSETTLED=$(state_json | jq -c --arg id "$(table_id)" '.resources[$id].unsettledProperties // []')
 [ "${UNSETTLED}" = '[]' ] || { echo "FAIL: ${UNSETTLED} stayed unsettled after the rollback restored them" >&2; exit 1; }
 rm -f "${SPELL_LOG}"
 export CDKD_TEST_SPELLING=base
 check_drift "the rollback of a failed table update"
+
+echo "==> The same failure under --no-rollback: drift --revert takes back what the read hides (#9327)"
+NR_RC=0
+CDKD_TEST_SPELLING=fail CDKD_TEST_REMOVAL=false CDKD_TEST_TAG=v2 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback || NR_RC=$?
+[ "${NR_RC}" -ne 0 ] || { echo "FAIL: the --no-rollback deploy naming a missing stream succeeded" >&2; exit 1; }
+await_stream_tag 1 "premise: the failed deploy"
+TABLE_ARN="${STREAM_ARN}" check_live_policy present dynamodb:GetRecords
+aws dynamodb tag-resource --region "${REGION}" --resource-arn "${STREAM_ARN}" --tags Key=by-hand,Value=1
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+check_failed_update_gone "drift --revert"
+HAND=$(aws dynamodb list-tags-of-resource --region "${REGION}" --resource-arn "${STREAM_ARN}" \
+  --query 'length(Tags[?Key==`by-hand`])' --output text)
+[ "${HAND}" = 1 ] || { echo "FAIL: drift --revert removed the stream tag added by hand" >&2; exit 1; }
+check_drift "drift --revert of a failed table update"
 
 echo "==> Destroy and verify resources and state are gone"
 env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" destroy "${STACK}" \

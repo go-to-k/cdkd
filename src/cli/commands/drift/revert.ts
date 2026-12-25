@@ -32,7 +32,7 @@ import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.
 import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outcome.js';
 import { DriftSecretResolvers } from './secret-resolution.js';
 import { maskMarkedNoEchoBaseline } from './redaction.js';
-import { revertDriftedOutcome } from './revert-outcome.js';
+import { type ApplyRevertUpdateArgs, revertDriftedOutcome } from './revert-outcome.js';
 import {
   movedOutputs,
   readersLeftOnOldRevision,
@@ -63,6 +63,7 @@ import {
   siblingRevertWarning,
 } from './revert-sibling.js';
 import { type UnsetKeyRevert, unsetKeyRevertSplit } from './revert-unset-keys.js';
+import { sentByFailedUpdates } from '../../../deployment/resent-updates.js';
 import {
   type RevertRedetect,
   type RevertedResource,
@@ -492,6 +493,11 @@ export async function runRevert(
         }
         const revertSecretResolvers = new DriftSecretResolvers(report.region);
         const revertProducerRegions = report.producerRegions;
+        let journalRead: ReturnType<ApplyRevertUpdateArgs['sentByFailedUpdates']> | undefined;
+        const sentOfFailedUpdates = (): NonNullable<typeof journalRead> =>
+          (journalRead ??= stateBackend
+            .loadRollbackJournal(report.stackName, report.region)
+            .then((journal) => sentByFailedUpdates(report.state, journal?.segments)));
         const tasks = driftedOutcomes.map(
           (outcome) => () =>
             withPrintingSecrets(
@@ -508,6 +514,7 @@ export async function runRevert(
                   narrowedByLogicalId,
                   reRecordedByLogicalId,
                   settledByRevert,
+                  sentByFailedUpdates: sentOfFailedUpdates,
                   outcome,
                   writeOnlyResend: writeOnlyResend.get(outcome) ?? [],
                   writeOnlyLookupFailed: writeOnlyUnknown.has(outcome),
@@ -787,6 +794,7 @@ export interface RevertDriftedOutcomeArgs {
     }
   >;
   settledByRevert: Map<string, ResourceState>;
+  sentByFailedUpdates: ApplyRevertUpdateArgs['sentByFailedUpdates'];
   outcome: DriftedOutcome;
   writeOnlyResend: readonly string[];
   writeOnlyLookupFailed: boolean;

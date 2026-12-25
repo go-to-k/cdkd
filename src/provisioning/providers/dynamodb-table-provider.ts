@@ -165,6 +165,7 @@ const TABLE_KEYS: readonly string[] = [
 
 const READ_ONLY_WHERE_DECLARED: ReadonlySet<string> = new Set([
   'StreamSpecification.ResourcePolicy',
+  'StreamSpecification.Tags',
   'GlobalSecondaryIndexes.ProvisionedThroughput',
   'GlobalSecondaryIndexes.OnDemandThroughput',
   'GlobalSecondaryIndexes.WarmThroughput',

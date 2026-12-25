@@ -106,8 +106,17 @@ index, is removed; an item only another resource or a person added stays.
 The update may have stopped before some of it. So when AWS rejects the undo,
 other than for missing permissions or a passing conflict, cdkd reads the
 resource and undoes what AWS holds. When that read cannot show that nothing is
-left, cdkd names the properties to check and counts the undo as failed. A
-property that cannot be set back in place is named and left as it is.
+left, cdkd names the properties to check and counts the undo as failed. So
+does a property that cannot be set back in place; the next deploy names it,
+leaves it as it is, and goes on.
+
+Some settings of a DynamoDB table (an index's capacity limits, a stream's
+resource policy) show up only when cdkd asks for them, so cdkd asks for those
+the failed update sent. One that AWS holds at another value may belong to
+another tool: cdkd leaves it and warns. When cdkd cannot tell, because the
+value is a secret it keeps no copy of or a policy that differs only in its
+principal, the undo stops and says so: remove the setting in AWS, or declare
+it in the template to keep it, and deploy again.
 
 An update AWS refused outright changed nothing, so nothing is reverted. A
 custom resource's failed update is not reverted either: do that with

@@ -24,6 +24,12 @@ live again on the same table (`revert-identity.sh`'s identity proof, plus
 change) and a clean follow-up drift. It then destroys the stack and checks that the table and
 state are gone.
 
+Before the destroy, a table update that fails after AWS accepted part of it
+(`CDKD_TEST_SPELLING=fail`) must leave none of its index limit, stream policy or
+stream tag: once through the automatic rollback, and once with `--no-rollback`
+followed by `cdkd drift --revert`, which must keep a stream tag added by hand
+(Refs #9327).
+
 Build the repository first. The maintainer runs this fixture via `/run-integ
 dynamodb-table-policy-baseline`, with `STATE_BUCKET` and `AWS_REGION` set. It
 deploys real AWS resources and is not run as part of the local unit checks.

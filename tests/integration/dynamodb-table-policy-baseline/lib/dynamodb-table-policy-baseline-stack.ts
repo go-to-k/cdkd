@@ -29,7 +29,7 @@ export class DynamoDBTablePolicyBaselineStack extends cdk.Stack {
     });
 
     // go-to-k/cdkd#9327: AWS returns NonKeyAttributes in another order, and a bare account id as the
-    // root ARN. `fail` changes both, adds an index limit and a stream policy, then names a Kinesis
+    // root ARN. `fail` changes both, adds an index limit, a stream policy and a stream tag, then names a Kinesis
     // stream that does not exist.
     const spelling = process.env.CDKD_TEST_SPELLING;
     if (spelling !== undefined) {
@@ -50,6 +50,7 @@ export class DynamoDBTablePolicyBaselineStack extends cdk.Stack {
       cfn.streamSpecification = {
         streamViewType: 'NEW_IMAGE',
         ...(fail && {
+          tags: [{ key: 'cdkd-9327', value: 'failed' }],
           resourcePolicy: {
             policyDocument: {
               Version: '2012-10-17',

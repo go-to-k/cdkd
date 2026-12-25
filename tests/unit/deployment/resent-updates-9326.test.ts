@@ -1,3 +1,4 @@
+import { DynamoDBTableProvider } from '../../../src/provisioning/providers/dynamodb-table-provider.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { previousHeldByAws, undoSent } from '../../../src/deployment/refused-undo.js';
 import {
@@ -486,7 +487,7 @@ describe('when a key counts as restored to its baseline (go-to-k/cdkd#9327)', ()
 });
 
 describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
-  const nested = (path: string): boolean => path.includes('.');
+  const nested = (path: string): boolean => path.includes('.') && !path.endsWith('.Tags');
 
   it('adds what failed updates sent to an entry the record holds, never an entry of its own', () => {
     const recorded = {
@@ -652,6 +653,38 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
     expect(
       withoutForeignMembers({ live, recorded, desired: recorded, sent, names: ['R'], hides: nested })
     ).toEqual({ live, foreign: [], unsure: [] });
+  });
+
+  it.each([
+    ['declares none', undefined],
+    ['declares one', [{ Key: 'new', Value: '1' }]],
+  ])('takes back only the hidden tags a failed update sent, when the template %s', (_title, Tags) => {
+    const provider = new DynamoDBTableProvider();
+    const hides = provider.unsettledReadHides.bind(provider);
+    const recorded = { StreamSpecification: { StreamViewType: 'KEYS_ONLY' } };
+    const tag = (Key: string, Value: string) => ({ Key, Value });
+    const tried = { StreamViewType: 'KEYS_ONLY', Tags: [tag('a', '1'), tag('b', '2'), tag('s', '***')] };
+    const sent = [{ StreamSpecification: tried }];
+    const names = ['StreamSpecification'];
+    expect(withSentMembers(recorded, sent, names, hides)).toEqual({ StreamSpecification: tried });
+    const kept = (live: object[], known: Record<string, unknown> = recorded) =>
+      withoutForeignMembers({
+        live: { StreamSpecification: { StreamViewType: 'KEYS_ONLY', Tags: live } },
+        recorded: known,
+        desired: { StreamSpecification: { StreamViewType: 'KEYS_ONLY', ...(Tags && { Tags }) } },
+        sent,
+        names,
+        hides,
+      });
+    const live = [tag('a', '1'), tag('b', 'theirs'), tag('s', 'secret'), tag('theirs', 'x')];
+    expect(kept(live)).toEqual({
+      live: { StreamSpecification: { StreamViewType: 'KEYS_ONLY', Tags: [live[0], live[2]] } },
+      foreign: [],
+      unsure: [],
+    });
+    expect(kept([tag('theirs', 'x')]).live).toEqual(recorded);
+    const declared = { StreamSpecification: { StreamViewType: 'KEYS_ONLY', Tags: [tag('own', '1')] } };
+    expect(kept(live, declared).live['StreamSpecification']).toHaveProperty('Tags', live);
   });
 
   it('takes back what a failed update sent into a map or an entry it made itself', () => {
