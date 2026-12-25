@@ -92,7 +92,6 @@ describe('members AWS fills in list elements', () => {
     );
     expect(derived.sort()).toEqual([
       'AWS::CodeBuild::Project Name',
-      'AWS::EC2::SecurityGroup SourceSecurityGroupOwnerId',
       'AWS::ECS::TaskDefinition HostPort',
       'AWS::EFS::FileSystem Region',
       'AWS::EMR::InstanceGroupConfig Dimensions',
@@ -165,23 +164,33 @@ describe('list-element values that follow another property (#9186)', () => {
     expect(drift(type, sent!, set!)).not.toEqual([]);
   });
 
-  it('an owner beside a CIDR is a change, and a rule added outside keeps its owner', () => {
+  it('keeps the owner of every rule beside a change, which --accept records whole', () => {
     const type = 'AWS::EC2::SecurityGroup';
     const group = (...rules: object[]) => ({ SecurityGroupIngress: rules });
     const cidr = { IpProtocol: 'tcp', CidrIp: '192.0.2.0/24' };
-    const owned = { ...cidr, SourceSecurityGroupOwnerId: ACCOUNT };
-    expect(drift(type, group(cidr), group(owned))).not.toEqual([]);
-    const [own, foreign] = ['sg-1', 'sg-9'].map((SourceSecurityGroupId) => ({
+    const rule = (SourceSecurityGroupId: string, FromPort: number, owner?: string) => ({
       IpProtocol: 'tcp',
       SourceSecurityGroupId,
-    }));
-    const added = { ...foreign, SourceSecurityGroupOwnerId: '999999999999' };
-    const read = group({ ...own, SourceSecurityGroupOwnerId: ACCOUNT }, added);
-    const [change] = calculateResourceDrift(group(own!), read, {
-      resourceType: type,
-      declaredProperties: group(own!),
+      FromPort,
+      ...(owner && { SourceSecurityGroupOwnerId: owner }),
     });
-    expect(change?.awsValue).toEqual([own, added]);
+    const foreign = rule('sg-9', 1, '999999999999');
+    const sent = group(rule('sg-1', 1), foreign, cidr, rule('sg-1', 2));
+    const read = [rule('sg-1', 2, ACCOUNT), cidr, foreign, rule('sg-1', 1, ACCOUNT)];
+    const compare = (aws: object, state: Record<string, unknown> = sent) =>
+      calculateResourceDrift(state, aws as Record<string, unknown>, {
+        resourceType: type,
+        declaredProperties: sent,
+        unorderedPaths: ['SecurityGroupIngress'],
+      });
+    expect(compare(group(...read))).toEqual([]);
+    expect(compare(group(...read), group(...read))).toEqual([]);
+    const outside = [...read, { ...cidr, CidrIp: '198.51.100.0/24' }];
+    const awsValue = compare(group(...outside))[0]?.awsValue as object[];
+    expect(awsValue).toHaveLength(outside.length);
+    expect(awsValue).toEqual(expect.arrayContaining(outside));
+    const moved = [rule('sg-1', 2, '999999999999'), ...read.slice(1)];
+    expect(compare(group(...moved), group(...read))).not.toEqual([]);
   });
 
   it.each([

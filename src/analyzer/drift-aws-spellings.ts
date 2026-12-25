@@ -224,6 +224,8 @@ interface FilledOnRead {
   readonly members: Readonly<Record<string, unknown>>;
   /** The member that pairs an element with the baseline's; by position without one. */
   readonly by?: string;
+  /** Pairs each element with the one equal to it but for `members`, for a list AWS reorders. */
+  readonly unordered?: true;
 }
 
 /**
@@ -242,6 +244,14 @@ export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> =
         'LaunchTemplateSpecification',
       ],
       members: { LaunchTemplateId: ANY_VALUE, LaunchTemplateName: ANY_VALUE },
+    },
+  ],
+  // AWS names the source group's account; the group id already implies it.
+  'AWS::EC2::SecurityGroup': [
+    {
+      path: ['SecurityGroupIngress', '*'],
+      members: { SourceSecurityGroupOwnerId: ANY_VALUE },
+      unordered: true,
     },
   ],
   'AWS::EFS::FileSystem': [
@@ -672,7 +682,9 @@ function withoutFilled(
   if (segment === undefined) return withoutFilledMembers(baseline, aws, row.members);
   if (segment === '*') {
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
-    const pairs = aws.map((_item, i) => pairedElement(baseline, aws, i, row.by));
+    const pairs = row.unordered
+      ? pairsByContent(baseline, aws, row.members)
+      : aws.map((_item, i) => pairedElement(baseline, aws, i, row.by));
     return ownElementsOr(
       aws,
       baseline,
@@ -815,6 +827,18 @@ function ownElementsOr(
   const same =
     own.length === baseline.length && own.every((item, i) => sameContent(pairs[i], item));
   return same ? own : aws;
+}
+
+function pairsByContent(
+  baseline: readonly unknown[],
+  aws: readonly unknown[],
+  members: Readonly<Record<string, unknown>>
+): readonly unknown[] {
+  const left = [...baseline];
+  return aws.map((item) => {
+    const at = left.findIndex((own) => sameContent(own, withoutFilledMembers(own, item, members)));
+    return at < 0 ? undefined : left.splice(at, 1)[0];
+  });
 }
 
 function pairedElement(

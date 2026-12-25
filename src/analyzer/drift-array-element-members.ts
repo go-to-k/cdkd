@@ -98,17 +98,6 @@ const isRegionOfZone: FilledElementDefault['derived'] = (value, _destination, de
   return typeof zone === 'string' && typeof value === 'string' && zone.slice(0, -1) === value;
 };
 
-/** A group id implies its account; a rule the template does not have keeps it in the report. */
-const isOwnerOfDeclaredGroup: FilledElementDefault['derived'] = (_value, rule, declared) => {
-  const group = rule['SourceSecurityGroupId'];
-  const rules = isPlainObject(declared) ? declared['SecurityGroupIngress'] : undefined;
-  return (
-    typeof group === 'string' &&
-    Array.isArray(rules) &&
-    rules.some((own) => isPlainObject(own) && own['SourceSecurityGroupId'] === group)
-  );
-};
-
 const EMR_BLOCK_DEVICES = ['EbsConfiguration', 'EbsBlockDeviceConfigs', '*'] as const;
 const EMR_SCALING_RULES = ['AutoScalingPolicy', 'Rules', '*'] as const;
 const EMR_SCALING_ALARM = [...EMR_SCALING_RULES, 'Trigger', 'CloudWatchAlarmDefinition'] as const;
@@ -455,12 +444,6 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       ExecutionTimeout: 10,
       Stages: ['POST', 'PRE'],
     }),
-  ],
-  'AWS::EC2::SecurityGroup': [
-    {
-      path: ['SecurityGroupIngress', '*', 'SourceSecurityGroupOwnerId'],
-      derived: isOwnerOfDeclaredGroup,
-    },
   ],
   'AWS::EFS::FileSystem': [
     { path: ['ReplicationConfiguration', 'Destinations', '*', 'Region'], derived: isRegionOfZone },

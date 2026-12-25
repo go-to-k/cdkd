@@ -8633,9 +8633,11 @@
     "AllocationStrategy": "PRIORITIZED",
     "CapacityReservationOptions": {
      "CapacityReservationPreference": "NONE"
-    }
+    },
+    "TimeoutDurationMinutes": 120
    }
-  }
+  },
+  "templateOnly": true
  },
  {
   "type": "AWS::EMR::InstanceFleetConfig",
@@ -8697,9 +8699,11 @@
     "CapacityReservationOptions": {
      "UsageStrategy": "USE_CAPACITY_RESERVATIONS_FIRST",
      "CapacityReservationPreference": "OPEN"
-    }
+    },
+    "TimeoutDurationMinutes": 120
    }
-  }
+  },
+  "templateOnly": true
  },
  {
   "type": "AWS::EMR::InstanceFleetConfig",

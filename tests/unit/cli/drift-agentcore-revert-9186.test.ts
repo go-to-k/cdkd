@@ -106,17 +106,18 @@ const properties = {
   },
 };
 
-const live = { description: '', audience: [] as string[] };
+const live = { description: '', audience: [] as string[], authorizer: true };
 const commands = (name: string): Array<Record<string, any>> =>
   send.mock.calls.map(([cmd]) => cmd).filter((cmd) => cmd.constructor.name === name).map((cmd) => cmd.input);
 
 let exit: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   logged.lines.length = 0;
-  Object.assign(live, { description: 'declared', audience: ['a'] });
+  Object.assign(live, { description: 'declared', audience: ['a'], authorizer: true });
   registry.provider = new AgentCoreRuntimeProvider();
   send.mockImplementation(async (cmd: { constructor: { name: string }; input: Record<string, any> }) => {
     if (cmd.constructor.name === 'UpdateAgentRuntimeCommand') {
+      live.authorizer = true;
       live.description = cmd.input['description'];
       live.audience = cmd.input['authorizerConfiguration'].customJWTAuthorizer.allowedAudience;
       return { agentRuntimeId: 'runtime-1', status: 'READY' };
@@ -130,12 +131,12 @@ beforeEach(() => {
       description: live.description,
       agentRuntimeArtifact: { containerConfiguration: { containerUri: 'repo:latest' } },
       networkConfiguration: { networkMode: 'PUBLIC' },
-      authorizerConfiguration: {
+      ...(live.authorizer && { authorizerConfiguration: {
         customJWTAuthorizer: {
           discoveryUrl: properties.AuthorizerConfiguration.CustomJWTAuthorizer.DiscoveryUrl,
           allowedAudience: live.audience,
         },
-      },
+      } }),
       status: 'READY',
     };
   });
@@ -151,6 +152,8 @@ describe('drift --revert of a runtime whose endpoint overrides AWS never returns
     ['the template', 'audience', false],
     ['a snapshot', 'description', true],
     ['a snapshot', 'audience', true],
+    ['the template', 'authorizer (removed)', false],
+    ['a snapshot', 'authorizer (removed)', true],
   ] as const)('against %s, a changed %s is put back with the overrides', async (_label, changed, snapshot) => {
     const observedProperties = snapshot
       ? await new AgentCoreRuntimeProvider().readCurrentState(
@@ -160,7 +163,8 @@ describe('drift --revert of a runtime whose endpoint overrides AWS never returns
         )
       : undefined;
     if (changed === 'description') live.description = 'changed-outside';
-    else live.audience = ['changed-outside'];
+    else if (changed === 'audience') live.audience = ['changed-outside'];
+    else live.authorizer = false;
     mockGetState.mockResolvedValue({
       state: {
         version: 3,
