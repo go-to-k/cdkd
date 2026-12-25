@@ -12,7 +12,13 @@ import {
   deploySentKeys,
   sentUnshownDriftKeys,
 } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
-import type { DriftedOutcome } from '../../../src/cli/commands/drift/outcome.js';
+import {
+  promotedKeysOf,
+  refuseUnappliedMarkChanges,
+} from '../../../src/cli/commands/drift/revert-unapplied-mark.js';
+import { withoutAcceptedNotes } from '../../../src/cli/commands/drift/accept-notes.js';
+import type { PropertyDrift } from '../../../src/analyzer/drift-calculator.js';
+import type { DriftedOutcome, StackDriftReport } from '../../../src/cli/commands/drift/outcome.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -481,5 +487,117 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
       notComparedCause: undefined,
     };
     expect(await deploySentKeys(record, outcome, provider)).toEqual([]);
+  });
+});
+
+/**
+ * The property twins of `OobRestorable` (specs/tla/late-apply/CdkdLateApply.tla:634) and
+ * `OobRestoresAccepted` (:638), LV-full.cfg: a refusal that is not AWS holding the sent value
+ * marks the key for the next deploy, and an accept of a key drops the notes that refuse it.
+ */
+describe('the revert guard after an out-of-band change (go-to-k/cdkd#9108)', () => {
+  it('marks every refused key AWS does not hold at the sent value', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        bag,
+        bag,
+        bag,
+        fc.subarray([...NAMES]),
+        fc.subarray([...NAMES]),
+        fc.boolean(),
+        async (sentBag, baselineBag, awsBag, unshown, shown, cc) => {
+          const aws = defined(awsBag);
+          const record: ResourceState = {
+            physicalId: 'r',
+            resourceType: TYPE,
+            properties: defined(sentBag),
+            observedProperties: defined(baselineBag),
+            ...(cc
+              ? { provisionedBy: 'cc-api' as const, ccRemovalShownKeys: [...shown] }
+              : { sdkRemovalShownKeys: [...shown] }),
+            sentUnshownKeys: [...unshown],
+          };
+          const changes = await computeDriftChanges({
+            resource: record,
+            logicalId: 'R',
+            provider,
+            comparisonBaseline: record.observedProperties!,
+            aws,
+            resolvePrincipalUniqueId: async () => undefined,
+          });
+          const outcome: DriftedOutcome = {
+            kind: 'drifted',
+            logicalId: 'R',
+            resourceType: TYPE,
+            changes,
+            awsProperties: aws,
+            secrets: new Map(),
+            maskedPaths: new Set(),
+            uncertifiedPaths: [],
+            secretsIncomplete: false,
+            notComparedCause: undefined,
+          };
+          const sent = new Set(await deploySentKeys(record, outcome, provider));
+          // The refusal strips the refused changes from the outcome.
+          const unshownDrifted = sentUnshownDriftKeys(record, outcome);
+          const report = {
+            stackName: 'S',
+            region: 'us-east-1',
+            outcomes: [outcome],
+            state: { resources: { R: record } },
+          } as unknown as StackDriftReport;
+          const refusals = await refuseUnappliedMarkChanges([report], () => ({
+            registry: { getProviderFor: () => ({ provider }) } as never,
+          }));
+          const refused = refusals.get(outcome)?.keys ?? [];
+          const promoted = new Set(promotedKeysOf(outcome));
+          expect([...promoted].sort()).toEqual(unshownDrifted);
+          for (const key of refused) {
+            expect({ key, marked: sent.has(key) || promoted.has(key) }).toEqual({ key, marked: true });
+          }
+        }
+      ),
+      { numRuns: 300 }
+    );
+  });
+
+  it("drops an accepted key's notes, and keeps those of a key with a change left out", () => {
+    const change = fc.record({ key: fc.constantFrom(...NAMES), leaf: fc.constantFrom('p', 'q') });
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(change, { selector: (c) => `${c.key}.${c.leaf}` }),
+        fc.array(fc.boolean(), { minLength: 6, maxLength: 6 }),
+        fc.subarray([...NAMES]),
+        fc.subarray([...NAMES]),
+        fc.subarray([...NAMES]),
+        (specs, picks, unshown, sdkShown, ccShown) => {
+          const changes = specs.map(
+            ({ key, leaf }) => ({ path: `${key}.${leaf}`, keys: [key, leaf] }) as unknown as PropertyDrift
+          );
+          const accepted = changes.filter((_, i) => picks[i]);
+          const record: ResourceState = {
+            physicalId: 'r',
+            resourceType: TYPE,
+            properties: {},
+            sentUnshownKeys: [...unshown],
+            sdkRemovalShownKeys: [...sdkShown],
+            ccRemovalShownKeys: [...ccShown],
+          };
+          withoutAcceptedNotes(record, changes, accepted);
+          const left = (key: string) => changes.some((c, i) => c.path.startsWith(`${key}.`) && !picks[i]);
+          const dropped = (key: string) =>
+            accepted.some((c) => c.path.startsWith(`${key}.`)) && !left(key);
+          for (const [before, after] of [
+            [unshown, record.sentUnshownKeys],
+            [sdkShown, record.sdkRemovalShownKeys],
+            [ccShown, record.ccRemovalShownKeys],
+          ] as const) {
+            const expected = before.filter((key) => !dropped(key));
+            expect(after ?? []).toEqual(expected);
+          }
+        }
+      ),
+      { numRuns: 300 }
+    );
   });
 });

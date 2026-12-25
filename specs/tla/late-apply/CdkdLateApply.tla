@@ -132,7 +132,8 @@
          AWS read (`awsReadRecordedKeys`: an import or a kept live removal,
          #8724); such a value is replaced by the read as before.
      A9  Under "sent", P's value is unmasked and holds no dynamic reference;
-         the revert never refuses a masked P this way (#9108 residue).  A
+         the revert never refuses a masked or secret-referencing member this
+         way, and compares its siblings as P (#9108 residue).  A
          spelling a provider's pair canonicalizer folds, and an ELBv2
          attribute compared per attribute, are `Respell`'s "fold".
 
