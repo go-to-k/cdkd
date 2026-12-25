@@ -306,8 +306,9 @@ lifecycle policy, a policy document on many types) is compared by its content,
 as CloudFormation's drift detection does: the same document with other
 whitespace or another key order is not reported, and neither is a string on
 one side and the same document as an object on the other (an ECS lifecycle
-hook's `HookDetails` written as a string reads back as an object). A changed
-value or a changed list order is.
+hook's `HookDetails` written as a string reads back as an object). A YAML text
+is compared by its content only with an object, as for `Content` of
+`AWS::SSM::Document`. A changed value or a changed list order is reported.
 
 Drift compares only the properties that state records. Fields AWS manages and
 cdkd never stored, such as timestamps and generated identifiers, are ignored.

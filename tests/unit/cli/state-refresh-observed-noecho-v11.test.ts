@@ -385,6 +385,24 @@ describe('cdkd state refresh-observed on a v11 record with NoEcho coordinates', 
     expect(saved.observedMaskedLeaves).toEqual([['Echo'], ['Login']]);
   });
 
+  it('masks a value the record holds only as the mask where the readback repeats it', async () => {
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    const record = makeResource({
+      physicalId: 'db',
+      resourceType: 'AWS::RDS::DBInstance',
+      properties: { Value: '***' },
+    });
+    mockGetState.mockResolvedValueOnce(makeState({ Db: record }));
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Value: 'piece-of-9221', Echo: 'user:piece-of-9221' }),
+    });
+
+    const { error } = await runRefresh(['TestStack']);
+    expect(error).toBeUndefined();
+    const [, , savedState] = mockSaveState.mock.calls[0] as unknown as [string, string, StackState];
+    expect(savedState.resources['Db']!.observedProperties).toEqual({ Value: '***', Echo: '***' });
+  });
+
   it('never learns the region or the stack name, and keeps a named position the readback no longer shows (go-to-k/cdkd#7158, #7602)', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     const record = makeResource({

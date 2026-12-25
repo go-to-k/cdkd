@@ -542,7 +542,35 @@ fi
 revert_identity_snapshot "${REVERT_WORK}/revert-ids-6i-before" "${STACK}" "${LID_6I_TABLE}" || exit 1
 revert_run 6i
 revert_identity_verify "${REVERT_WORK}/revert-ids-6i-before" "${REVERT_WORK}/revert-ids-6i-after" 1 "${REVERT_WORK}/revert-6i.log" || exit 1
-revert_run_assert 6i || exit 1
+# Lambda disables the mapping by itself some time after its stream goes. A revert that reads it
+# after that cannot enable it again, as the old stream is gone; the deploy below replaces it.
+only_mapping_failed_6i() {
+  local plain failed
+  plain="$(sed 's/\x1b\[[0-9;]*m//g' "${REVERT_WORK}/revert-6i.log")"
+  failed="$(grep -F '  ✗ ' <<<"${plain}" || true)"
+  [ "${REVERT_RUN_RC}" -eq 2 ] \
+    && [ "$(grep -c . <<<"${failed}")" -eq 1 ] \
+    && grep -qF "  ✗ ${STACK}/${LID_6I_ESM} (AWS::Lambda::EventSourceMapping): AWS update failed" <<<"${failed}" \
+    && grep -qF 'InvalidParameterValueException' <<<"${failed}" \
+    && grep -qE '^Revert summary: [0-9]+ reverted, 1 failed\.$' <<<"${plain}" \
+    && grep -qF "  ✓ ${STACK}/${LID_6I_TABLE} (AWS::DynamoDB::Table): reverted." <<<"${plain}"
+}
+if only_mapping_failed_6i; then
+  ESM_ID_6I="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+    | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const id=(JSON.parse(b).state??JSON.parse(b)).resources[process.argv[1]]?.physicalId;if(typeof id!=="string"||id==="")throw new Error("no mapping id in state");process.stdout.write(id);})' "${LID_6I_ESM}")" || exit 1
+  ESM_STATE_6I="$(aws lambda get-event-source-mapping --uuid "${ESM_ID_6I}" --query State --output text)" \
+    || { echo "[verify] FAIL step 6i: get-event-source-mapping ${ESM_ID_6I} failed" >&2; exit 1; }
+  case "${ESM_STATE_6I}" in
+    Disabled | Disabling) ;;
+    *)
+      echo "[verify] FAIL step 6i: the revert of the mapping failed although it is ${ESM_STATE_6I}, not disabled" >&2
+      exit 1
+      ;;
+  esac
+  echo "[verify] step 6i: Lambda had disabled the mapping already, so its revert failed as expected"
+else
+  revert_run_assert 6i || exit 1
+fi
 RECORDS_6I="$(stream_records_6i)" || exit 1
 read -r _ STREAM_AFTER_6I ESM_AFTER_6I <<<"${RECORDS_6I}"
 LIVE_6I="$(live_stream_6i "${TABLE_6I}")" || { echo "[verify] FAIL step 6i: describe-table ${TABLE_6I} failed" >&2; exit 1; }
@@ -598,6 +626,20 @@ if [ "${ESM_AFTER_6I}" != "${STREAM_AFTER_6I}" ] || [ "${LIVE_ESM_6I}" != "${STR
   echo "[verify] FAIL step 6i: after the deploy the mapping records ${ESM_AFTER_6I} and reads ${LIVE_ESM_6I}, expected ${STREAM_AFTER_6I}" >&2
   exit 1
 fi
+ESM_STATE_6I=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  ESM_STATE_6I="$(aws lambda get-event-source-mapping --uuid "${ESM_ID_6I}" --query State --output text)" \
+    || { echo "[verify] FAIL step 6i: get-event-source-mapping ${ESM_ID_6I} failed" >&2; exit 1; }
+  case "${ESM_STATE_6I}" in Enabled | Enabling) break ;; esac
+  sleep 5
+done
+case "${ESM_STATE_6I}" in
+  Enabled | Enabling) ;;
+  *)
+    echo "[verify] FAIL step 6i: after the deploy the mapping ${ESM_ID_6I} is ${ESM_STATE_6I}, expected it enabled" >&2
+    exit 1
+    ;;
+esac
 POLICY_DOC_6I="$(aws iam get-role-policy --role-name "${POLICY_ROLE_6I}" --policy-name "${POLICY_NAME_6I}" \
   --query PolicyDocument --output json)" \
   || { echo "[verify] FAIL step 6i: get-role-policy ${POLICY_ROLE_6I}/${POLICY_NAME_6I} failed" >&2; exit 1; }
@@ -606,7 +648,7 @@ if ! grep -qF "${STREAM_AFTER_6I}" <<<"${POLICY_DOC_6I}" || grep -qF "${STREAM_B
   exit 1
 fi
 rm -f "${STEP6I_DEPLOY_LOG}"
-echo "[verify] step 6i ok: the revert named ${LID_6I_ESM} and ${LID_6I_POLICY}; the deploy moved the mapping and the policy to the new stream"
+echo "[verify] step 6i ok: the revert named ${LID_6I_ESM} and ${LID_6I_POLICY}; the deploy moved the enabled mapping and the policy to the new stream"
 
 echo "[verify] step 6h: issue #4283 — a resource deleted out of band is reported as deleted"
 aws glue delete-database --name "${GLUE_DB}"
