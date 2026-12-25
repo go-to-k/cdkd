@@ -1,3 +1,4 @@
+import { refuseDetachingSource } from '../../../deployment/retained-nested-child.js';
 import { readFileSync } from 'node:fs';
 import * as nodePath from 'node:path';
 import {
@@ -75,6 +76,7 @@ async function walkCdkdStateStackTree(
           `and re-import.${orphan.note}\nDrop it with: ${orphan.command}`
       );
     }
+    refuseDetachingSource(childStackName, childResult.state);
     // Check `divergentBodyRegion`, not `state.region`: `getState` normalizes a region-scoped
     // record's region to the key's.
     if (childResult.divergentBodyRegion !== undefined) {

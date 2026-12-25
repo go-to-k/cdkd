@@ -1324,6 +1324,26 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
     });
   });
 
+  describe('saveState mustNotExist (go-to-k/cdkd#9241)', () => {
+    const put = (): Record<string, unknown> =>
+      s3Client.send.mock.calls.at(-1)![0].input as Record<string, unknown>;
+    it('sends If-None-Match only for a new record, never beside If-Match', async () => {
+      s3Client.send.mockResolvedValueOnce({ ETag: '"one"' });
+      await backend.saveState('New', 'us-west-2', v2State('New', 'us-west-2'), { mustNotExist: true });
+      expect(put().IfNoneMatch).toBe('*');
+      s3Client.send.mockResolvedValueOnce({ ETag: '"two"' });
+      await backend.saveState('New', 'us-west-2', v2State('New', 'us-west-2'), {
+        mustNotExist: true,
+        expectedEtag: '"one"',
+      });
+      expect(put().IfNoneMatch).toBeUndefined();
+      expect(put().IfMatch).toBe('"one"');
+      s3Client.send.mockResolvedValueOnce({ ETag: '"three"' });
+      await backend.saveState('New', 'us-west-2', v2State('New', 'us-west-2'));
+      expect(put().IfNoneMatch).toBeUndefined();
+    });
+  });
+
   describe('readOwnStateWrite (go-to-k/cdkd#7523)', () => {
     const preconditionFailed = (attempts: number) =>
       Object.assign(new Error('At least one of the pre-conditions failed'), {

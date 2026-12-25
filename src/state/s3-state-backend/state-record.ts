@@ -300,6 +300,8 @@ export async function saveState(
   state: StackState,
   options: {
     expectedEtag?: string;
+    /** If-None-Match: refuse to write over a record another writer created. */
+    mustNotExist?: boolean;
     migrateLegacy?: boolean;
     /** Await the promise before releasing the stack lock: it deletes a sibling key. */
     deferCleanup?: (cleanup: Promise<void>) => void;
@@ -355,6 +357,7 @@ export async function saveState(
           ContentType: 'application/json',
           // The legacy ETag belongs to a different key.
           ...(!migrateLegacy && expectedEtag && { IfMatch: expectedEtag }),
+          ...(options.mustNotExist === true && !expectedEtag && { IfNoneMatch: '*' }),
         })
       )
     );
