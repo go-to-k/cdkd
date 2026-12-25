@@ -542,6 +542,22 @@ describe('a service deployment ECS fails because it could not assume a role (#93
     expect(ecs.count('delete')).toBe(ecs.count('create'));
   });
 
+  it('a service that held the name before this deploy is neither deleted nor sent again', async () => {
+    const { run } = scenario('lifecycle hook', 'created', 'create');
+    await ecs.send(new CreateServiceCommand({ cluster: 'c', serviceName: 's', taskDefinition: 'td:2' }));
+    ecs.calls = [];
+    expect(await messageOf(run())).toContain('The IAM role that ECS did not assume: Role.');
+    expect(ecs.count('create')).toBe(1);
+    expect(ecs.count('delete')).toBe(0);
+  });
+
+  it('an event older than the deployment does not explain its failure', async () => {
+    const { run } = scenario('lifecycle hook', 'trust policy updated', 'update');
+    ecs.refusal = '(service s) (deployment ecs-svc/1) deployment failed: tasks failed to start.';
+    expect(await messageOf(run())).not.toContain('did not assume');
+    expect(ecs.count('update')).toBe(1);
+  });
+
   it('a service that settles costs no extra call', async () => {
     const { run } = scenario('lifecycle hook', 'created', 'create');
     ecs.assumableAt = 0;
