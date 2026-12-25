@@ -129,6 +129,30 @@ function routeTargetAlias(): CcReadModelRow['apply'] {
   };
 }
 
+/** The read model lists what AWS assigned for a count, and the handler takes the list over the count. */
+function withoutAssignedLists(
+  lists: Readonly<Record<string, string>>
+): Pick<CcReadModelRow, 'needsModel' | 'apply'> {
+  const dropped = ({
+    patch,
+    desired,
+  }: Pick<Parameters<CcReadModelRow['apply']>[0], 'patch' | 'desired'>): string[] =>
+    Object.entries(lists)
+      .filter(
+        ([key, list]) => touches(patch, key) && !isSet(desired[list]) && !touches(patch, list)
+      )
+      .map(([, list]) => list);
+  return {
+    needsModel: (args) => dropped(args).length > 0,
+    apply: ({ patch, desired, live }) => [
+      ...patch,
+      ...dropped({ patch, desired })
+        .filter((list) => isSet(live[list]))
+        .map((list) => ({ op: 'remove' as const, path: toPointer([list]) })),
+    ],
+  };
+}
+
 /** Add a row only by measurement: no schema shows these relations. */
 export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
   string,
@@ -148,6 +172,19 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
         'HttpPost',
         'Port',
       ]),
+    },
+  ],
+  [
+    'AWS::EC2::NetworkInterface',
+    {
+      evidence:
+        'SecondaryPrivateIpAddressCount 1 to 2: "can only be assigned when no secondary private IP address is specified in PrivateIpAddresses"; Ipv4PrefixCount and Ipv6PrefixCount 1 to 2: SUCCESS with one prefix held; each applies, up and down, with its read-back list removed; Ipv6AddressCount applies alone',
+      purpose: 'leave out the addresses AWS assigned for the old count',
+      ...withoutAssignedLists({
+        SecondaryPrivateIpAddressCount: 'PrivateIpAddresses',
+        Ipv4PrefixCount: 'Ipv4Prefixes',
+        Ipv6PrefixCount: 'Ipv6Prefixes',
+      }),
     },
   ],
   [

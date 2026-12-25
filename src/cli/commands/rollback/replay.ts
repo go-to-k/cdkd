@@ -703,6 +703,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     now: failedToReplay,
                     deferred: deferredReaders,
                     late: lateRecreates,
+                    awaits,
                   } = splitDeferredReaders(
                     failedOpsToReplay(
                       failedOps.replay,
@@ -811,7 +812,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                           stateResources
                         ),
                         ...(lateRecreates.length > 0 && {
-                          lateFailedOps: { ops: lateRecreates, run: passes.late },
+                          lateFailedOps: { ops: lateRecreates, run: passes.late, awaits },
                         }),
                       })
                   );

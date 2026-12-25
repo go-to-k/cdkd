@@ -63,6 +63,7 @@ const READBACK_KEYS: readonly string[] = [
 ];
 
 export class KinesisStreamProvider implements ResourceProvider {
+  readonly marksEveryWrite = true;
   client: KinesisClient | undefined;
   createClient: KinesisClient | undefined;
   readonly providerRegion = ambientRegion();

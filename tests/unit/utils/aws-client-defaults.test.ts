@@ -19,7 +19,10 @@ const PROXY_VARS = [
   'no_proxy',
 ] as const;
 
-const PLAIN = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN = {
+  requestHandler: expect.any(NodeHttpHandler),
+  logger: expect.any(Object),
+};
 
 let saved: Record<string, string | undefined>;
 

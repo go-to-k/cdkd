@@ -100,6 +100,9 @@ export async function updateWithRollbackRetry(
     secrets,
     logOnlyNeedles,
   ]);
+  const attempted =
+    context?.unsettledForwardValues === undefined && context?.previousIsAttempted !== undefined;
+  const forward = attempted ? recordedPrevious : context?.unsettledForwardValues;
   const previous = await settleUnsettledPrevious({
     provider,
     logicalId: args[0],
@@ -107,9 +110,12 @@ export async function updateWithRollbackRetry(
     resourceType,
     recordedProperties: recordedPrevious,
     names: context?.unsettledProperties ?? new Set(),
+    ...(forward !== undefined && { sent: [forward] }),
+    ...(attempted && { owned: desired }),
     previous: recordedPrevious,
     desired,
     ...(context?.unsettledItems !== undefined && { attemptedItems: context.unsettledItems }),
+    warn: (message) => logger.warn(mask(message)),
   });
   const removal = prepareRemovalForUpdate(provider, resourceType, desired, previous);
   refuseConvergedReadOnlyRemovals(provider, args[0], resourceType, previous, removal.properties, context?.unsettledProperties); // prettier-ignore

@@ -105,6 +105,7 @@ const FUNCTION_READBACK_KEYS = [
 ] as const;
 
 export class LambdaFunctionProvider implements ResourceProvider {
+  readonly marksEveryWrite = true;
   lambdaClient: LambdaClient;
   /** CreateFunction must go through this client, which refuses the SDK retry of a 5xx. */
   readonly createClient = new LambdaCreateClientCache(() => this.lambdaClient);

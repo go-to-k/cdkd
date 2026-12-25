@@ -1411,7 +1411,7 @@ export function newWorld(sc: Scenario): World {
 export const REACH: Record<string, RegExp> = {
   'older segment, old copy already re-created (#7726)': /deleted old copy was already re-created/,
   'reader of a superseded skip swept (#7735)': /readers are swept: a later attempt owns its record/,
-  'late failed-op re-create (#7725)': /re-creating .* after the reversal of what/,
+  'late failed-op re-create (#7725)': /replaying .* after the reversal of what/,
   're-created old copy moved its readers (#7725)': /readers move onto the copy re-created under a new id/,
   're-adopt kept for a failed reader (#7724)': /Not re-adopting the .* yet/,
   "a copy an earlier replay put back read as this op's (#7746, #7739)": /reads the copy an earlier replay put back/,

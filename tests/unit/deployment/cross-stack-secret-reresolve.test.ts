@@ -131,7 +131,7 @@ import type { ExportIndexStore } from '../../../src/state/export-index-store.js'
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { StateImportEntry } from '../../../src/types/state.js';
 
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler), logger: expect.anything() };
 
 const CONSUMER_REGION = 'ap-northeast-1';
 const PRODUCER_REGION = 'eu-west-1';

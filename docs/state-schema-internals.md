@@ -331,7 +331,10 @@ re-create. A failed UPDATE whose own call reached AWS and marked keys
 unsettled records `ownUpdateMarked: true` (additive, no bump; #8662), so a
 later `--revert-failed` that finds its resource gone re-creates it, as the
 automatic rollback does on the run's marks. An absent value (an older binary's
-journal) leaves the record's unsettled names to decide. A create-first
+journal) leaves the record's unsettled names to decide. One with a write AWS
+accepted that its marks may not describe records `acceptedWrite: true`
+(additive, no bump; #9326): the next deploy sends the template's values again;
+absent, it sends only what differs from the record or is recorded unsettled. A create-first
 replacement of a resource with a create-only credential (an access key rotated
 by `Serial`) records `readersPresent` (whether anything in the template or
 state reads it), and its Outputs reading the credential as
@@ -1803,7 +1806,8 @@ still changing; `Tags` keeps the record's side. After the update (the deploy,
 both rollback revert arms and `drift --revert`) the name is cleared only when
 AWS is no longer changing it and holds the requested value under drift's
 comparator (a block sent whole for #9131 instead when the confirmation above saw
-the value of each declared member AWS does not show held under another name). In a
+the value of each declared member AWS does not show held under another name),
+or shows again what it showed before the failed update (#9327). In a
 deploy's own rollback, a scalar AWS filled in inside a list element is left out
 of that comparison when neither the record nor the reverted update set it. A
 name an earlier deploy may still have a hand in is excluded

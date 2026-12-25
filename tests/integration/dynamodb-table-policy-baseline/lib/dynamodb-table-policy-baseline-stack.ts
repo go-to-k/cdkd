@@ -28,6 +28,81 @@ export class DynamoDBTablePolicyBaselineStack extends cdk.Stack {
       }),
     });
 
+    // go-to-k/cdkd#9327: AWS returns NonKeyAttributes in another order, and a bare account id as the
+    // root ARN. `fail` changes both, adds an index limit, a stream policy and a stream tag, then names a Kinesis
+    // stream that does not exist.
+    const spelling = process.env.CDKD_TEST_SPELLING;
+    if (spelling !== undefined) {
+      const cfn = table.node.defaultChild as dynamodb.CfnTable;
+      const fail = spelling === 'fail';
+      cfn.attributeDefinitions = [
+        { attributeName: 'pk', attributeType: 'S' },
+        { attributeName: 'g', attributeType: 'S' },
+      ];
+      cfn.globalSecondaryIndexes = [
+        {
+          indexName: 'idx',
+          keySchema: [{ attributeName: 'g', keyType: 'HASH' }],
+          projection: { projectionType: 'INCLUDE', nonKeyAttributes: ['x', 'y'] },
+          ...(fail && { onDemandThroughput: { maxReadRequestUnits: 10 } }),
+        },
+      ];
+      cfn.streamSpecification = {
+        streamViewType: 'NEW_IMAGE',
+        ...(fail && {
+          tags: [{ key: 'cdkd-9327', value: 'failed' }],
+          resourcePolicy: {
+            policyDocument: {
+              Version: '2012-10-17',
+              Statement: [
+                {
+                  Effect: 'Allow',
+                  Principal: { AWS: this.account },
+                  Action: 'dynamodb:GetRecords',
+                  Resource: '*',
+                },
+              ],
+            },
+          },
+        }),
+      };
+      cfn.resourcePolicy = {
+        policyDocument: {
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Effect: 'Allow',
+              Principal: { AWS: this.account },
+              Action: fail ? 'dynamodb:Query' : 'dynamodb:Scan',
+              Resource: '*',
+            },
+          ],
+        },
+      };
+      if (fail) {
+        cfn.kinesisStreamSpecification = {
+          streamArn: `arn:aws:kinesis:${this.region}:${this.account}:stream/cdkd-9327-none`,
+        };
+      }
+    }
+
+    // go-to-k/cdkd#9333: a policy AWS refuses, over one another tool put there.
+    if (process.env.CDKD_TEST_REFUSED === 'true') {
+      (table.node.defaultChild as dynamodb.CfnTable).resourcePolicy = {
+        policyDocument: {
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Effect: 'Allow',
+              Principal: { AWS: this.account },
+              Action: 'dynamodb:NoSuchAction',
+              Resource: '*',
+            },
+          ],
+        },
+      };
+    }
+
     // go-to-k/cdkd#6609 slice E: a tag whose value a later phase changes
     // (`CDKD_TEST_TAG`). ListTagsOfResource lags a TagResource by seconds.
     cdk.Tags.of(table).add('Lag6609e', process.env.CDKD_TEST_TAG ?? 'v1');

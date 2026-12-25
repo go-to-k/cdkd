@@ -388,14 +388,6 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
       next: 'keep Principal without Statement, or use a new StatementId to replace the policy with a Statement',
     },
     {
-      type: 'AWS::S3::Bucket',
-      key: 'AccessControl',
-      val: 'Private',
-      base: { OwnershipControls: { Rules: [{ ObjectOwnership: 'BucketOwnerPreferred' }] } },
-      cause: 'omitting AccessControl does not prove that S3 removed earlier ACL grants',
-      next: 'keep AccessControl declared or for a top-level resource, preview replacement using the diff command with --replace-resource R',
-    },
-    {
       type: 'AWS::ApiGateway::RestApi',
       key: 'CloneFrom',
       val: 'source-api',

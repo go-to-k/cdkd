@@ -4821,6 +4821,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "failed-update-accepted-write",
         "firehose-msk-source",
         "fsx-lustre",
         "generated-name-security-group",
@@ -5023,6 +5024,9 @@
           "literal"
         ],
         "export": [
+          "l1"
+        ],
+        "failed-update-accepted-write": [
           "l1"
         ],
         "firehose-msk-source": [
@@ -5328,6 +5332,7 @@
         "ecs-bluegreen",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -5637,6 +5642,9 @@
         ],
         "ecs-gateway-role-propagation": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -6619,6 +6627,7 @@
         "ecs-bluegreen",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -6635,6 +6644,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "failed-update-accepted-write",
         "firehose-msk-source",
         "fsx-lustre",
         "fsx-ontap",
@@ -6991,6 +7001,9 @@
         "ecs-gateway-role-propagation": [
           "l2"
         ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
+        ],
         "ecs-schedule-targets": [
           "l2"
         ],
@@ -7040,6 +7053,9 @@
           "literal"
         ],
         "export": [
+          "l1"
+        ],
+        "failed-update-accepted-write": [
           "l1"
         ],
         "firehose-msk-source": [
@@ -8076,6 +8092,7 @@
         "ecs-bluegreen",
         "ecs-cluster-capacity-settings",
         "ecs-fargate",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -8133,6 +8150,9 @@
         ],
         "ecs-fargate": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -8207,6 +8227,7 @@
         "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
+        "ecs-hook-role-late-refusal",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
@@ -8250,6 +8271,10 @@
         ],
         "ecs-fargate": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1",
+          "literal"
         ],
         "ecs-service-circuit-breaker-rollback": [
           "l2"
@@ -8318,6 +8343,7 @@
         "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -8368,6 +8394,9 @@
         ],
         "ecs-fargate": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -9613,6 +9642,7 @@
         "diff-prefix-migration",
         "drift-revert",
         "drift-verbatim-readback",
+        "failed-update-accepted-write",
         "generated-name-lifecycle",
         "getatt-iam-waf-s3vectors-evaluator",
         "getatt-vpc-managed-policy",
@@ -9649,6 +9679,9 @@
         "drift-verbatim-readback": [
           "l1",
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "generated-name-lifecycle": [
           "literal"
@@ -9725,6 +9758,7 @@
         "drift-verbatim-readback",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "force-delete-options",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
@@ -9778,6 +9812,9 @@
         ],
         "export-imported-bucket-notification": [
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "force-delete-options": [
           "literal"
@@ -9904,6 +9941,7 @@
         "ec2-instance-fanout",
         "ecs-bluegreen",
         "ecs-gateway-role-propagation",
+        "ecs-hook-role-late-refusal",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "eks-service-omissions",
@@ -9916,6 +9954,7 @@
         "eventbridge-scheduler",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-msk-source",
@@ -10279,6 +10318,9 @@
           "l2",
           "literal"
         ],
+        "ecs-hook-role-late-refusal": [
+          "l2"
+        ],
         "ecs-service-default-desired-count": [
           "l2"
         ],
@@ -10317,6 +10359,9 @@
         ],
         "export-imported-bucket-notification": [
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "firehose-iceberg-destination": [
           "l1"
@@ -11408,6 +11453,7 @@
         "dynamodb-ttl-attr-change",
         "ecr",
         "ecs-bluegreen",
+        "ecs-hook-role-late-refusal",
         "efs-lambda",
         "elasticache-snapshot-arns",
         "esm-replacement-rollback",
@@ -11417,6 +11463,7 @@
         "eventsourcemapping-race",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "fifo-sqs-event-source",
         "full-stack-demo",
         "gc-custom-asset-names",
@@ -11717,6 +11764,9 @@
         "ecs-bluegreen": [
           "l2"
         ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
+        ],
         "efs-lambda": [
           "l2"
         ],
@@ -11744,6 +11794,9 @@
         "export-imported-bucket-notification": [
           "l2",
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "fifo-sqs-event-source": [
           "l2",
@@ -13346,6 +13399,7 @@
         "drift-verbatim-readback",
         "event-driven",
         "export",
+        "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-msk-source",
@@ -13552,6 +13606,9 @@
         ],
         "export": [
           "l2"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "firehose-iceberg-destination": [
           "l1"

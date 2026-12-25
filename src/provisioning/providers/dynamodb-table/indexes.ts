@@ -4,6 +4,7 @@ import type {
   GlobalSecondaryIndexDescription,
   LocalSecondaryIndexDescription,
 } from '@aws-sdk/client-dynamodb';
+import { gsiImmutableMembersChanged } from '../dynamodb-globaltable/gsi-diff.js';
 import { configBooleanRefusal } from '../../config-shape.js';
 import { isPlainCapacityBlock } from './table-helpers.js';
 import { withoutOnDemandResetSentinels } from './capacity.js';
@@ -177,10 +178,7 @@ export function gsiUnsendableChangeRefusal(
       if (!gsi['KeySchema']) {
         return `GlobalSecondaryIndex ${name} on DynamoDB table ${logicalId} is missing KeySchema`;
       }
-    } else if (
-      !sameJsonValue(before['KeySchema'], gsi['KeySchema']) ||
-      !sameJsonValue(before['Projection'], gsi['Projection'])
-    ) {
+    } else if (gsiImmutableMembersChanged(before, gsi)) {
       return (
         `GlobalSecondaryIndex ${name} on DynamoDB table ${logicalId} changed its ` +
         `KeySchema or Projection, which DynamoDB cannot modify in place. Rename the ` +

@@ -14,6 +14,7 @@ import {
   keptAfterHandled,
   seedsDeleteFirstGuard,
 } from '../../../deployment/rollback-executor/plan.js';
+import { handlerChanges } from '../../../deployment/rollback-executor/failed-after-completed.js';
 import {
   attemptUsesCompletedCreate,
   readsRegeneratingSecret,
@@ -85,8 +86,14 @@ export function splitDeferredReaders(
   failedToReplay: readonly FailedOperation[],
   stateResources: Record<string, ResourceState>,
   completedOps: readonly CompletedOperation[]
-): { now: FailedOperation[]; deferred: FailedOperation[]; late: FailedOperation[] } {
-  const late = failedOpsAfterCompleted(failedToReplay, completedOps);
+): {
+  now: FailedOperation[];
+  deferred: FailedOperation[];
+  late: FailedOperation[];
+  awaits: ReturnType<typeof handlerChanges>;
+} {
+  const awaits = handlerChanges(failedToReplay, stateResources, completedOps);
+  const late = [...failedOpsAfterCompleted(failedToReplay, completedOps), ...awaits.keys()];
   const deferred = failedToReplay.filter(
     (op) =>
       !late.includes(op) &&
@@ -99,6 +106,7 @@ export function splitDeferredReaders(
     now: failedToReplay.filter((op) => !deferred.includes(op) && !late.includes(op)),
     deferred,
     late,
+    awaits,
   };
 }
 

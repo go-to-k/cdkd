@@ -14,6 +14,30 @@ export function ranOwnUpdateMarks(
   return (engine.unsettledMarks.get(logicalId)?.size ?? 0) > 0;
 }
 
+type MarkedBy = Pick<DeployEngine, 'unsettledMarks' | 'replacementRun'>;
+
+/** Whether AWS accepted a write that the provider's own marks may not describe. */
+export function ranAcceptedWrite(engine: MarkedBy, logicalId: string): boolean {
+  return engine.replacementRun.acceptedWrites.has(logicalId);
+}
+
+type RunFlags = Pick<FailedOperation, 'ownUpdateMarked' | 'acceptedWrite'>;
+
+function runFlags(engine: MarkedBy, logicalId: string): RunFlags {
+  return {
+    ...(ranOwnUpdateMarks(engine, logicalId) && { ownUpdateMarked: true as const }),
+    ...(ranAcceptedWrite(engine, logicalId) && { acceptedWrite: true as const }),
+  };
+}
+
+const sameFlags = (a: RunFlags, b: RunFlags): boolean =>
+  a.ownUpdateMarked === b.ownUpdateMarked && a.acceptedWrite === b.acceptedWrite;
+
+function withFlags(op: FailedOperation, flags: RunFlags): FailedOperation {
+  const { ownUpdateMarked: _own, acceptedWrite: _accepted, ...rest } = op;
+  return { ...rest, ...flags };
+}
+
 /**
  * SDK route only: a provider marks before it sends and never deletes the resource it updates, so a
  * missing one was deleted outside cdkd. A Cloud Control handler may have deleted it itself.
@@ -41,30 +65,33 @@ export async function dropMarksOfMissingResource(
 }
 
 export function stampOwnUpdateMarks(
-  engine: Pick<DeployEngine, 'unsettledMarks'>,
+  engine: MarkedBy,
   failedOperations: readonly FailedOperation[]
 ): FailedOperation[] {
   const stamped: FailedOperation[] = [];
   for (const op of failedOperations) {
-    if (op.changeType !== 'UPDATE' || op.ownUpdateMarked === true) continue;
-    if (!ranOwnUpdateMarks(engine, op.logicalId)) continue;
-    op.ownUpdateMarked = true;
+    if (op.changeType !== 'UPDATE') continue;
+    const flags = { ...runFlags(engine, op.logicalId) };
+    if (op.ownUpdateMarked === true) flags.ownUpdateMarked = true;
+    if (sameFlags(op, flags)) continue;
+    Object.assign(op, flags);
     stamped.push(op);
   }
   return stamped;
 }
 
 export function syncOwnUpdateMarks(
-  engine: Pick<DeployEngine, 'unsettledMarks'>,
+  engine: MarkedBy,
   failedOperations: readonly FailedOperation[]
 ): FailedOperation[] {
   const changed: FailedOperation[] = [];
   for (const op of failedOperations) {
     if (op.changeType !== 'UPDATE') continue;
-    const marked = ranOwnUpdateMarks(engine, op.logicalId);
-    if (marked === (op.ownUpdateMarked === true)) continue;
-    if (marked) op.ownUpdateMarked = true;
-    else delete op.ownUpdateMarked;
+    const flags = runFlags(engine, op.logicalId);
+    if (sameFlags(op, flags)) continue;
+    delete op.ownUpdateMarked;
+    delete op.acceptedWrite;
+    Object.assign(op, flags);
     changed.push(op);
   }
   return changed;
@@ -77,7 +104,12 @@ export async function journalOwnUpdateMarks(
 ): Promise<void> {
   const runId = engine.options.eventRecorder?.runId;
   if (changed.length === 0 || runId === undefined) return;
-  const marked = new Map(changed.map((op) => [op.logicalId, op.ownUpdateMarked === true]));
+  const marked = new Map<string, RunFlags>(
+    changed.map((op) => [
+      op.logicalId,
+      { ownUpdateMarked: op.ownUpdateMarked, acceptedWrite: op.acceptedWrite },
+    ])
+  );
   const ours = (segment: RollbackJournalSegment): boolean =>
     segment.runId === runId && segment.reason === 'auto-rollback-started';
   try {
@@ -87,10 +119,7 @@ export async function journalOwnUpdateMarks(
       (op, segment) => {
         const want = marked.get(op.logicalId);
         if (!ours(segment) || op.changeType !== 'UPDATE' || want === undefined) return op;
-        if (want === (op.ownUpdateMarked === true)) return op;
-        if (want) return { ...op, ownUpdateMarked: true };
-        const { ownUpdateMarked: _dropped, ...rest } = op;
-        return rest;
+        return sameFlags(op, want) ? op : withFlags(op, want);
       }
     );
   } catch (error) {
