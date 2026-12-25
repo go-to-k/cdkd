@@ -152,7 +152,7 @@ export async function warnOnLiveForeignLock(
         (liveness?.state === 'running'
           ? `That process is still running and will keep writing; its next state write `
           : liveness?.state === 'gone'
-            ? `No process ${liveness.pid} is running on this machine, so that run was probably ` +
+            ? safeMsg`No process ${liveness.pid} is running on this machine, so that run was probably ` +
               `killed or crashed; if it is still writing after all, its next state write `
             : expiryKnown
               ? `The lock has not expired, so a process may still be writing; its next state write `
