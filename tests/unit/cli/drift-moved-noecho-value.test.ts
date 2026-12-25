@@ -1029,8 +1029,8 @@ describe('a secret that left its key in AWS', () => {
             // Only the text at the place of the secret differs, or the snapshot masks each text.
             const own = saved.resources['R']!;
             const stored = JSON.stringify(editedList(own.observedProperties ?? own.properties));
-            // Drift masks the secret that a snapshot holds in clear, except the value of a reference.
-            const masked = kind.endsWith('reference') ? secrets.slice(1) : secrets;
+            // Drift masks the secret that a snapshot holds in clear, except the value of a reference that stands alone.
+            const masked = kind.endsWith('reference') && !isTwo ? [] : secrets;
             const held: any[] = JSON.parse(masked.reduce((text, one) => text.replaceAll(JSON.stringify(one), '"***"'), stored));
             const valueOf = (item: unknown): unknown => (isText(item) ? item : (item as Bag)['Value']);
             const known = new Set(held.map(valueOf));
