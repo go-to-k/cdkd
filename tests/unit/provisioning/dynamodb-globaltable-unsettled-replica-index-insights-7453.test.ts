@@ -186,7 +186,7 @@ describe('GlobalTable replica index insights on the unsettled proof (#7453)', ()
   it('keeps Replicas unsettled when a replica index is not found', async () => {
     serve({ 'us-east-1/byG': 'ENABLED', 'eu-west-1/byG': 'missing' });
 
-    expect(await stillUnsettled(['Replicas'])).toEqual(['Replicas']);
+    expect(await stillUnsettled(['Replicas', 'TimeToLiveSpecification'])).toEqual(['Replicas']);
   });
 
   it('keeps every name when an index read fails for another reason', async () => {

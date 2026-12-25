@@ -104,6 +104,15 @@ assert_insights_drift() { # usage: assert_insights_drift <phase> <json file>
   fi
 }
 
+disable_and_revert() { # usage: disable_and_revert <phase> <json file>
+  aws dynamodb update-contributor-insights --table-name "${INDEXED}" --index-name byG \
+    --contributor-insights-action DISABLE --region "${REGION}" >/dev/null
+  wait_index_insights DISABLED
+  assert_insights_drift "$1" "$2"
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+  wait_index_insights ENABLED
+}
+
 drift_paths() { # usage: drift_paths <json file>
   jq -r '[.[] | .drifted[]? | .changes[]? | .path] | unique | .[]' "$1"
 }
@@ -213,21 +222,15 @@ rewrite_state "(.resources.${INDEXED_ID}.observedProperties) |= (
 assert_indexed_clean "Phase 1c" "${WORK_DIR}/drift1c.json"
 echo "    drift clean"
 
-echo "==> Phase 1d: insights of the replica index turned off out of band must drift"
-aws dynamodb update-contributor-insights --table-name "${INDEXED}" --index-name byG \
-  --contributor-insights-action DISABLE --region "${REGION}" >/dev/null
-wait_index_insights DISABLED
-assert_insights_drift "Phase 1d (older snapshot)" "${WORK_DIR}/drift1d.json"
-rewrite_state "del(.resources.${INDEXED_ID}.observedProperties)"
-assert_insights_drift "Phase 1d (no snapshot)" "${WORK_DIR}/drift1d2.json"
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
-wait_index_insights ENABLED
-echo "    reported with both baselines, and --revert turned them back on"
+echo "==> Phase 1d: older snapshot, insights turned off out of band: reported and reverted"
+disable_and_revert "Phase 1d" "${WORK_DIR}/drift1d.json"
+echo "    reported, and --revert turned them back on"
 
-echo "==> Phase 1e: indexed table without a snapshot: no drift"
+echo "==> Phase 1e: no snapshot: no drift, then the same change reported and reverted"
 rewrite_state "del(.resources.${INDEXED_ID}.observedProperties)"
 assert_indexed_clean "Phase 1e" "${WORK_DIR}/drift1e.json"
-echo "    drift clean"
+disable_and_revert "Phase 1e" "${WORK_DIR}/drift1e2.json"
+echo "    drift clean; the change reported, and --revert turned them back on"
 
 echo "==> Phase 2: strip the table's observedProperties (template-bag baseline)"
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/lock.json"; then

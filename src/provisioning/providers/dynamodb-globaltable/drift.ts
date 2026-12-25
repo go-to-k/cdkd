@@ -3,7 +3,7 @@ import { coerceWarmThroughput } from '../../dynamodb-warm-throughput.js';
 import { canonicalizePre5381ReplicaBaseline } from '../../dynamodb-replica-settings.js';
 import { DRIFT_STRIPPED_INDEX_MEMBERS } from './projection.js';
 import { completeCapacityBaseline } from './capacity-baseline.js';
-import { completeReplicaIndexInsightsBaseline } from './replica-index-insights.js';
+import { alignReplicaIndexInsights } from './replica-index-insights.js';
 import {
   canonicalizeStaleIndexList,
   desiredIndexEntriesByName,
@@ -62,14 +62,7 @@ export function getDriftUnorderedPaths(
   this: DynamoDBGlobalTableProvider,
   _resourceType: string
 ): string[] {
-  return [
-    'AttributeDefinitions',
-    'GlobalSecondaryIndexes[]',
-    'LocalSecondaryIndexes[]',
-    'Replicas[]',
-    'Replicas.GlobalSecondaryIndexes[]',
-    'VectorIndexes',
-  ];
+  return ['AttributeDefinitions', 'Replicas[]', 'VectorIndexes'];
 }
 
 /** Old records hold raw SDK descriptions of the local indexes, counters included. */
@@ -177,7 +170,7 @@ export async function canonicalizeDriftPair(
     driftLookupsBarred() ? Promise.resolve(undefined) : this.kmsKeyManager(arn)
   );
   const capacity = completeCapacityBaseline(keyed, aws, properties);
-  return { baseline: completeReplicaIndexInsightsBaseline(capacity, aws, properties), aws };
+  return alignReplicaIndexInsights(capacity, aws, properties);
 }
 
 /** AWS returns nothing for a table without encryption; a baseline taken from the template says so. */

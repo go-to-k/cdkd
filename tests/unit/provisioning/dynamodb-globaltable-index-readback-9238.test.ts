@@ -46,6 +46,8 @@ import { ResourceNotFoundException } from '@aws-sdk/client-dynamodb';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { REFUSED_IN_PLACE_UPDATES } from '../../../src/deployment/refused-in-place-update-rows.js';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { withUnreadFromBaseline } from '../../../src/provisioning/unread-keys.js';
 import type { ReadCurrentStateContext } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -78,9 +80,12 @@ const gsi = (name: string): Bag => ({
   Projection: { ProjectionType: 'ALL' },
 });
 
+const CAPACITY = { ReadCapacityUnits: 3, WriteCapacityUnits: 4 };
+
 interface World {
   lsi: Bag[];
   gsiNames: string[];
+  provisioned?: boolean;
   /** Per `<region>/<index>`: a status, a status and a mode, or the failure to answer with. */
   insights: Record<string, string | { status: string; mode: string } | Error>;
 }
@@ -100,13 +105,17 @@ function serve(): void {
               AttributeName: name,
               AttributeType: 'S',
             })),
-            BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
+            BillingModeSummary: {
+              BillingMode: world.provisioned ? 'PROVISIONED' : 'PAY_PER_REQUEST',
+            },
+            ...(world.provisioned && { ProvisionedThroughput: CAPACITY }),
             DeletionProtectionEnabled: false,
             Replicas: [{ RegionName: 'eu-west-1', ReplicaStatus: 'ACTIVE' }],
             LocalSecondaryIndexes: world.lsi,
             GlobalSecondaryIndexes: world.gsiNames.map((name) => ({
               ...gsi(name),
               IndexStatus: 'ACTIVE',
+              ...(world.provisioned && { ProvisionedThroughput: CAPACITY }),
             })),
           },
         };
@@ -173,10 +182,11 @@ const read = async (properties: Bag, context?: ReadCurrentStateContext): Promise
 /** What `cdkd drift` reports for a record, by path, with what it could not read. */
 async function drift(
   properties: Bag,
-  observed?: Bag
+  observed?: Bag,
+  /** What the command compares: the baseline with its secret references resolved. */
+  baseline = observed ?? properties
 ): Promise<{ paths: string[]; unread: string[] }> {
   const unreadKeys = new Set<string>();
-  const baseline = observed ?? properties;
   const context: ReadCurrentStateContext = {
     unreadKeys,
     ...(observed && { driftBaseline: observed }),
@@ -271,6 +281,9 @@ describe('local secondary indexes', () => {
     await expect(
       new DynamoDBGlobalTableProvider().update('T', TABLE, TYPE, template(), recorded)
     ).resolves.toBeDefined();
+    await expect(
+      new DynamoDBGlobalTableProvider().update('T', TABLE, TYPE, recorded, template())
+    ).resolves.toBeDefined();
     const other = { ...template(), LocalSecondaryIndexes: [{ ...LSI, IndexName: 'byZ' }] };
     await expect(
       new DynamoDBGlobalTableProvider().update('T', TABLE, TYPE, other, recorded)
@@ -283,6 +296,7 @@ describe('local secondary indexes', () => {
     )!;
     const recorded = { LocalSecondaryIndexes: [rawLsi(1)] };
     expect(await row.judge({ LocalSecondaryIndexes: [LSI] }, recorded, TABLE)).toBeUndefined();
+    expect(await row.judge(recorded, { LocalSecondaryIndexes: [LSI] }, TABLE)).toBeUndefined();
     for (const desired of [{}, { LocalSecondaryIndexes: [{ ...LSI, IndexName: 'byZ' }] }]) {
       expect(await row.judge(desired, recorded, TABLE)).toEqual({
         member: 'LocalSecondaryIndexes',
@@ -315,6 +329,7 @@ describe('replica index ContributorInsightsSpecification', () => {
     ["the string 'true'", { Enabled: 'true' }, 'ENABLED'],
     ['true, still enabling', { Enabled: true }, 'ENABLING'],
     ['false', { Enabled: false }, 'DISABLED'],
+    ['false beside a mode', { Enabled: false, Mode: 'THROTTLED_KEYS' }, 'DISABLED'],
     [
       'a mode',
       { Enabled: true, Mode: 'THROTTLED_KEYS' },
@@ -335,6 +350,7 @@ describe('replica index ContributorInsightsSpecification', () => {
 
   it.each([
     ['disabled outside', { Enabled: true }, 'ENABLED', 'DISABLED'],
+    ['failed since', { Enabled: true }, 'ENABLED', 'FAILED'],
     ['enabled outside', { Enabled: false }, 'DISABLED', 'ENABLED'],
     [
       'moved to another mode outside',
@@ -352,6 +368,14 @@ describe('replica index ContributorInsightsSpecification', () => {
         expect.stringMatching(/^Replicas/),
       ]);
     }
+  });
+
+  it('is no drift for a replica whose own disabled block names a mode', async () => {
+    const declared = template();
+    for (const replica of declared['Replicas'] as Bag[]) {
+      replica['ContributorInsightsSpecification'] = { Enabled: false, Mode: 'THROTTLED_KEYS' };
+    }
+    expect((await drift(declared)).paths).toEqual([]);
   });
 
   it('is no drift when the template lists two indexes in another order than AWS', async () => {
@@ -382,6 +406,103 @@ describe('replica index ContributorInsightsSpecification', () => {
     const printed = warn.mock.calls.flat().join('\n');
     expect(printed).toContain('eu-west-1 replica of gt was not read');
     expect(printed).not.toContain('byG');
+  });
+
+  it('a failed read keeps the value of the snapshot, not of the template', async () => {
+    const declared = template();
+    setInsights('DISABLED');
+    const accepted = await read(declared);
+    setInsights(denied());
+    expect((await drift(declared, accepted)).paths).toEqual([]);
+  });
+
+  it('a failure once the deadline of the operation has passed stops the read', async () => {
+    setInsights(denied());
+    const serveNow = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (cmd: Command, region?: string) => {
+      if (cmd.input['IndexName'] !== undefined) await new Promise((r) => setTimeout(r, 60));
+      return serveNow(cmd, region);
+    });
+    let inner: Promise<Bag> | undefined;
+    await withResourceDeadline(() => (inner = read(template(), { unreadKeys: new Set() })), {
+      warnAfterMs: 5,
+      timeoutMs: 20,
+      onWarn: () => {},
+      onTimeout: () => new Error('timed out'),
+    }).catch(() => undefined);
+    await expect(inner).rejects.toThrow('no');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the index name', SECRET_MASK, { Enabled: true }],
+    ['the switch', 'byG', { Enabled: SECRET_MASK }],
+    ['the index name', '{{resolve:secretsmanager:x}}', { Enabled: true }],
+    ['the switch', 'byG', { Enabled: '{{resolve:secretsmanager:x}}' }],
+    ['the mode', 'byG', { Enabled: true, Mode: '{{resolve:secretsmanager:x}}' }],
+  ])('is not compared where the record keeps %s as %s', async (_what, name, spec) => {
+    const resolved = template();
+    const recorded = template(spec, [name]);
+    const snapshot = await read(resolved);
+    for (const replica of snapshot['Replicas'] as Bag[]) {
+      replica['GlobalSecondaryIndexes'] = [
+        { IndexName: name, ContributorInsightsSpecification: spec },
+      ];
+    }
+    const unread = [UNREAD, UNREAD.replace('eu-west-1', 'us-east-1')];
+    mockSend.mockClear();
+    for (const [observed, compared] of [
+      [undefined, resolved],
+      [snapshot, await read(resolved)],
+      [await olderSnapshot(resolved), undefined],
+    ] as const) {
+      mockSend.mockClear();
+      expect(await drift(recorded, observed, compared)).toEqual({ paths: [], unread });
+      expect(insightReads()).toEqual([]);
+    }
+  });
+
+  it('keeps the capacity a replica index holds beside its insights', async () => {
+    world.provisioned = true;
+    const capacity = { ReadProvisionedThroughputSettings: { ReadCapacityUnits: 3 } };
+    const write = { WriteCapacityUnits: 4 };
+    const declared: Bag = {
+      ...template(),
+      BillingMode: 'PROVISIONED',
+      WriteProvisionedThroughputSettings: write,
+      GlobalSecondaryIndexes: ['byG', 'byH'].map((name) => ({
+        ...gsi(name),
+        WriteProvisionedThroughputSettings: write,
+      })),
+      Replicas: REGIONS.map((region) => ({
+        Region: region,
+        ...capacity,
+        GlobalSecondaryIndexes: [
+          {
+            IndexName: 'byG',
+            ...capacity,
+            ContributorInsightsSpecification: { Enabled: true },
+          },
+          { IndexName: 'byH', ...capacity },
+        ],
+      })),
+    };
+    const snapshot = await read(declared);
+    const older = structuredClone(snapshot);
+    for (const replica of older['Replicas'] as Bag[]) {
+      for (const index of replica['GlobalSecondaryIndexes'] as Bag[]) {
+        delete index['ContributorInsightsSpecification'];
+      }
+    }
+    for (const observed of [undefined, snapshot, older]) {
+      expect((await drift(declared, observed)).paths).toEqual([]);
+    }
+    setInsights('DISABLED');
+    for (const observed of [undefined, snapshot, older]) {
+      expect((await drift(declared, observed)).paths).toEqual([
+        expect.stringMatching(/^Replicas/),
+      ]);
+    }
   });
 
   it('a failed read hides nothing else on the replica', async () => {

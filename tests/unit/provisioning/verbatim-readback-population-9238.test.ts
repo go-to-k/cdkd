@@ -4,7 +4,7 @@
  *
  * Derived from the registered providers: every SDK-typed object a type's `readCurrentState` reaches
  * and hands over whole, holding a member the type's CloudFormation schema lacks, is judged here. A
- * new one, or a new member on a judged one, fails until it is. An object already cast to a local
+ * new one, or a new member on a `HANDED_OVER` one, fails until it is. An object already cast to a local
  * type, and a member whose name the schema uses elsewhere under the property, are not seen.
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -12,7 +12,7 @@ import { relative, resolve } from 'node:path';
 import ts from 'typescript-v6';
 import { beforeAll, describe, expect, it } from 'vite-plus/test';
 
-/** Members a template cannot declare yet reach the result. None may be a value AWS computes. */
+/** Members a template cannot declare yet reach the result. None may move without a caller's change. */
 const HANDED_OVER: Record<string, { members: string[]; why: string }> = {
   'cloudfront-distribution/read-state.ts#DistributionConfig via convertToCfnFormat': {
     members: [
