@@ -216,7 +216,7 @@ CI_CONFIGS="$CI_CONFIGS unsent-update/U"
 BUG_CONFIGS="$BUG_CONFIGS unsent-update/U-prefix:RecordTruthful unsent-update/U-refused-prefix:RevertRestores unsent-update/U-resend-prefix:RevertRestores unsent-update/U-strip-prefix:NeverSilent"
 # owed-readers/CdkdOwedReaders.tla (#9176).
 CI_CONFIGS="$CI_CONFIGS owed-readers/W"
-BUG_CONFIGS="$BUG_CONFIGS owed-readers/W-prefix:NeverSilent owed-readers/W-earlier-prefix:NeverSilent owed-readers/W-clear-prefix:RollbackLeavesNothing"
+BUG_CONFIGS="$BUG_CONFIGS owed-readers/W-prefix:NeverSilent owed-readers/W-earlier-prefix:NeverSilent owed-readers/W-clear-prefix:RollbackLeavesNothing owed-readers/W-held-prefix:NeverSilent owed-readers/W-masks-prefix:NeverSilent owed-readers/W-unreverted-prefix:NeverSilent"
 # create-slot/CdkdCreateSlot.tla (#9005; C-race: the assumption off).
 CI_CONFIGS="$CI_CONFIGS create-slot/C"
 BUG_CONFIGS="$BUG_CONFIGS create-slot/C-prefix:NoRefusedCreate create-slot/C-slot-only:NoRefusedCreate create-slot/C-list-only:NoRefusedCreate create-slot/C-race:NoRefusedCreate"

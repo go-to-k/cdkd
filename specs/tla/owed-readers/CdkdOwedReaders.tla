@@ -2,7 +2,8 @@
 (* The readers of a value that state holds only as `***`, when a deploy sends
    the producer and then fails before it sends them (go-to-k/cdkd#9176). C is
    the producer, R reads C, Z reads R. A later plan compares `***` with `***`,
-   so only a mark in the reader's own record tells it that the reader is behind.
+   so only a mark in the reader's own record, or the producer's record that
+   still names the earlier value, tells it that the reader is behind.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/deploy-engine/owed-readers.ts
@@ -11,21 +12,35 @@
      src/deployment/deploy-engine/execute/provision-node.ts
 
    Code map:
-     Deploy(n, stop)  a deploy whose edit of C makes it return `n` (perhaps the
-                      same value), run by provision-node.ts#provisionCreateUpdateNode,
-                      with `--no-rollback`, or interrupted. `stop` is the reader
-                      whose update fails. A producer that was sent marks the
-                      readers this run has not sent:
-                      owed-readers.ts#noteOwedReaders and
+     Deploy(n, stop)  a deploy whose template makes C hold `n`, run by
+                      provision-node.ts#provisionCreateUpdateNode. It plans
+                      from C's record, `cr`, which differs from `c` after an
+                      update AWS applied and cdkd did not save; it sends C where
+                      AWS holds another value, then the readers that must
+                      follow. `stop` is where the run ends:
+                        "C"      AWS applied C, which reported a failure: its
+                                 record is marked (`cm`).
+                        "Ckill"  cdkd was killed before the save.
+                        "R" "Z"  the reader's update was refused.
+                        "Rlost"  AWS applied R, and its save was lost.
+                      The save that records C marks the readers this run has
+                      not sent: owed-readers.ts#noteOwedReaders and
                       owed-readers.ts#withOwedReadsMarked (Mark, main). A mark
                       an earlier run left becomes one no rollback removes
-                      (KeepEarlier, main).
-     Again(stop)      a deploy of the same template: a marked reader is sent, or
-                      refused aloud; with no mark it is reported unchanged.
-     Rollback         `cdkd rollback` of the failed deploy. A mark whose
-                      producers were all put back is removed:
-                      restored-producers.ts#restoredProducers and
+                      (KeepEarlier, main). A producer that AWS already holds is
+                      not sent, but its record still owes its readers
+                      (HeldMoved, main).
+     Refuse(n)        the value cannot be read again: refused, naming the reader.
+     Rollback(back)   `cdkd rollback`, or the automatic one, of the failed
+                      deploy. `back` is whether C got its earlier value: where
+                      state holds it as `***`, only the value AWS holds now can
+                      be sent. A mark whose producers were all put back is
+                      removed: restored-producers.ts#restoredProducers and
                       passed-secret-marks.ts#withoutRestoredResends (Clear,
+                      main), never on two equal masks (RestoreProof, main). R
+                      was sent the new value and its earlier one is masked, so
+                      it stays, and is marked:
+                      restored-producers.ts#markUnrevertedReaders (Unreverted,
                       main).
 
    Not modelled: a rotation behind a public edit of the producer, which marks
@@ -34,66 +49,70 @@
 
 EXTENDS Naturals
 
-CONSTANTS Mark, KeepEarlier, Clear, Runs
+CONSTANTS Mark, KeepEarlier, Clear, HeldMoved, RestoreProof, Unreverted, Runs
 
-VARIABLES c, r, z, mr, mz, before, failed, runs, silent
+VARIABLES c, cr, cm, r, z, mr, mz, before, failed, runs, silent, undone
 
-vars == <<c, r, z, mr, mz, before, failed, runs, silent>>
+vars == <<c, cr, cm, r, z, mr, mz, before, failed, runs, silent, undone>>
 
 Values == 0..2
 \* "owed": a rollback of this run's producer removes it. "kept": only a send does.
 MarkOf(m) == IF ~Mark THEN m
              ELSE IF m = "none" \/ ~KeepEarlier THEN "owed" ELSE "kept"
-Snapshot == [c |-> c, r |-> r, mr |-> mr]
 
 Init ==
-  /\ c = 0 /\ r = 0 /\ z = 0 /\ mr = "none" /\ mz = "none"
-  /\ before = [c |-> 0, r |-> 0, mr |-> "none"]
-  /\ failed = "no" /\ runs = 0 /\ silent = FALSE
+  /\ c = 0 /\ cr = 0 /\ cm = FALSE /\ r = 0 /\ z = 0 /\ mr = "none" /\ mz = "none"
+  /\ before = 0 /\ failed = "no" /\ runs = 0 /\ silent = FALSE /\ undone = FALSE
 
-Send(value, stop) ==
-  /\ c' = value
-  /\ r' = IF stop = "R" THEN r ELSE value
-  /\ mr' = IF stop = "R" THEN MarkOf(mr) ELSE "none"
-  /\ z' = IF stop = "no" THEN value ELSE z
-  /\ mz' = IF stop = "no" THEN "none" ELSE IF stop = "Z" THEN MarkOf(mz) ELSE mz
-  /\ before' = Snapshot
-  /\ failed' = stop
-  /\ runs' = runs + 1
+Lost == {"C", "Ckill"}
+PlansC(n) == n # cr \/ cm
+SendsR(n) == (PlansC(n) /\ (n # c \/ HeldMoved)) \/ mr # "none"
+SendsZ(n) == SendsR(n) \/ mz # "none"
 
-Deploy(n, stop) == runs < Runs /\ Send(n, stop) /\ UNCHANGED silent
+Deploy(n, stop) ==
+  /\ runs < Runs /\ runs' = runs + 1
+  /\ stop \in Lost => PlansC(n)
+  /\ stop \in {"R", "Rlost"} => SendsR(n)
+  /\ stop = "Z" => SendsZ(n)
+  /\ c' = IF PlansC(n) THEN n ELSE c
+  /\ cr' = IF stop \in Lost THEN cr ELSE n
+  /\ cm' = (stop = "C" \/ (stop = "Ckill" /\ cm))
+  /\ r' = IF SendsR(n) /\ stop \notin Lost \cup {"R"} THEN n ELSE r
+  /\ mr' = IF stop \in Lost \/ ~SendsR(n) THEN mr
+           ELSE IF stop \in {"R", "Rlost"} THEN MarkOf(mr) ELSE "none"
+  /\ z' = IF SendsZ(n) /\ stop = "no" THEN r' ELSE z
+  /\ mz' = IF ~SendsZ(n) THEN mz
+           ELSE IF stop = "Z" THEN MarkOf(mz)
+           ELSE IF stop = "no" THEN "none" ELSE mz
+  /\ before' = cr
+  /\ failed' = IF stop \in {"R", "Z"} THEN stop ELSE "no"
+  /\ silent' = (stop = "no" /\ (r' # cr' \/ z' # r'))
+  /\ undone' = FALSE
 
-Again(stop) ==
-  /\ runs < Runs
-  /\ IF mr # "none" THEN
-       \/ Send(c, stop) /\ UNCHANGED silent
-       \* The value cannot be read again: refused, naming the reader.
-       \/ runs' = runs + 1 /\ failed' = "no" /\ UNCHANGED <<c, r, z, mr, mz, before, silent>>
-     ELSE IF mz # "none" THEN
-       /\ z' = r /\ mz' = "none" /\ failed' = "no" /\ runs' = runs + 1
-       /\ UNCHANGED <<c, r, mr, before, silent>>
-     ELSE
-       /\ silent' = (r # c \/ z # r) /\ failed' = "no" /\ runs' = runs + 1
-       /\ UNCHANGED <<c, r, z, mr, mz, before>>
+Refuse(n) ==
+  /\ runs < Runs /\ runs' = runs + 1
+  /\ n = cr /\ SendsZ(n)
+  /\ failed' = "no" /\ silent' = FALSE /\ undone' = FALSE
+  /\ UNCHANGED <<c, cr, cm, r, z, mr, mz, before>>
 
-Rollback ==
+Rollback(back) ==
   /\ failed # "no" /\ failed' = "no"
-  /\ c' = before.c
-  /\ r' = IF failed = "Z" THEN before.r ELSE r
-  /\ mr' = IF failed = "Z" THEN before.mr
-           ELSE IF Clear /\ mr = "owed" THEN "none" ELSE mr
-  /\ mz' = IF failed = "Z" /\ Clear /\ mz = "owed" THEN "none" ELSE mz
-  /\ UNCHANGED <<z, before, runs, silent>>
+  /\ c' = IF back THEN before ELSE c
+  /\ cr' = c' /\ cm' = FALSE
+  /\ mr' = IF failed = "Z" THEN (IF Unreverted THEN "kept" ELSE mr)
+           ELSE IF Clear /\ mr = "owed" /\ (back \/ ~RestoreProof) THEN "none" ELSE mr
+  /\ undone' = (failed = "R" /\ back)
+  /\ UNCHANGED <<r, z, mz, before, runs, silent>>
 
-Stops == {"no", "R", "Z"}
+Stops == {"no", "R", "Rlost", "Z"} \cup Lost
 Next ==
   \/ \E n \in Values, stop \in Stops : Deploy(n, stop)
-  \/ \E stop \in Stops : Again(stop)
-  \/ Rollback
+  \/ \E n \in Values : Refuse(n)
+  \/ \E back \in BOOLEAN : Rollback(back)
 Spec == Init /\ [][Next]_vars
 
-\* A reader that holds an old value is never reported as unchanged.
+\* No deploy ends in success while a reader holds another value than its producer's record.
 NeverSilent == ~silent
-\* After one failed deploy and its rollback, the old template has nothing to send or refuse.
-RollbackLeavesNothing == runs = 1 /\ failed = "no" => mr = "none" /\ mz = "none"
+\* A failed first deploy that was put back leaves the old template nothing to send or refuse.
+RollbackLeavesNothing == runs = 1 /\ undone => mr = "none" /\ mz = "none"
 ===============================================================================
