@@ -513,9 +513,9 @@ describe('a producer holds its cleanup phase for its in-run consumers (go-to-k/c
 
   it('an old copy deferred only in memory is held too, and named for a manual delete on abandon', async () => {
     const queue = new NestedCleanupQueue();
-    // Another record holds the old id: the deferral is never recorded in state.
+    // Another record of the same resource holds the old id: the deferral is never recorded in state.
     await deployStack(makeEngine('R', undefined, queue), PRODUCER, 'R', {
-      extraRecords: { Twin: record('RRev-old', ENDPOINT, { FunctionName: 'twin' }) },
+      extraRecords: { Twin: record('RRev-old', REVISION, { FunctionName: 'f', Code: 'v1' }) },
     });
     expect(deletesOf('RRev-old')).toBe(0);
     expect(listed(PRODUCER)).toEqual([]);

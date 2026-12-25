@@ -40,6 +40,10 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   echo "FAIL: ${LOCAL_DIST} not found; run 'vp run build' first" >&2
   exit 1
 fi
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+[ -n "${ACCOUNT}" ] || { echo "FAIL: could not read the account id" >&2; exit 1; }
+BUCKET_A="cdkd-integ-9244-${ACCOUNT}-${REGION}-a"
+BUCKET_B="cdkd-integ-9244-${ACCOUNT}-${REGION}-b"
 
 cleanup() {
   if [ "${CLEANED_UP:-0}" = "1" ]; then
@@ -52,6 +56,9 @@ cleanup() {
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   for r in "${ROLE_A}" "${ROLE_B}"; do
     aws iam delete-role --role-name "${r}" >/dev/null 2>&1 || true
+  done
+  for b in "${BUCKET_A:-}" "${BUCKET_B:-}"; do
+    [ -n "${b}" ] && aws s3api delete-bucket --bucket "${b}" --region "${REGION}" >/dev/null 2>&1
   done
   for k in state.json lock.json rollback-journal.json; do
     aws s3 rm "s3://${STATE_BUCKET:-}/cdkd/${STACK}/${REGION}/${k}" >/dev/null 2>&1 || true
@@ -98,6 +105,14 @@ expect_no_log() { # usage: expect_no_log <fixed string>
     cat "${LOG}" >&2
     exit 1
   fi
+}
+
+superseded_rows() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node -e '
+    let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      const rows = JSON.parse(s).supersededResources ?? [];
+      console.log(rows.map((r) => `${r.state.resourceType}:${r.state.physicalId}`).sort().join(","));
+    });'
 }
 
 superseded_ids() {
@@ -239,6 +254,37 @@ expect_strangers_role_left "${ROLE_B}"
 [ "$(role_description "${ROLE_A}")" = "old copy probe v2" ] || { echo "FAIL: the live ${ROLE_A} changed" >&2; exit 1; }
 aws iam delete-role --role-name "${ROLE_B}"
 
+echo "==> Phase 4d: a renamed bucket whose policy records the old name stays tracked (#9244)"
+CDKD_TEST_UPDATE=desc,bucket run_cdkd deploy "${STACK}" --yes
+expect_rc 0 "deploy of the bucket with a policy"
+aws s3api head-bucket --bucket "${BUCKET_A}" --region "${REGION}" >/dev/null
+CDKD_TEST_UPDATE=desc,bucket,bucketb,fail run_cdkd deploy "${STACK}" --no-rollback --force-stateful-recreation --yes
+if [ "${RC}" = "0" ]; then
+  echo "FAIL: the bucket rename with the refused queue succeeded" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
+aws s3api head-bucket --bucket "${BUCKET_A}" --region "${REGION}" >/dev/null
+aws s3api head-bucket --bucket "${BUCKET_B}" --region "${REGION}" >/dev/null
+ROWS_4D="$(superseded_rows)"
+case ",${ROWS_4D}," in
+  *",AWS::S3::Bucket:${BUCKET_A},"*) ;;
+  *) echo "FAIL: state does not keep the old bucket ${BUCKET_A} as superseded (rows: ${ROWS_4D})" >&2; cat "${LOG}" >&2; exit 1 ;;
+esac
+expect_log "cdkd keeps it in state, and the next deploy deletes it"
+expect_no_log "otherwise it is no longer tracked in state"
+CDKD_TEST_UPDATE=desc,bucket,bucketb run_cdkd deploy "${STACK}" --yes
+expect_rc 0 "deploy fixing the failure forward"
+expect_log "superseded by an earlier deploy..."
+assert_gone "old bucket ${BUCKET_A} survived the deploy that fixed the failure forward" \
+  aws s3api head-bucket --bucket "${BUCKET_A}" --region "${REGION}"
+aws s3api head-bucket --bucket "${BUCKET_B}" --region "${REGION}" >/dev/null
+[ -z "$(superseded_ids)" ] || { echo "FAIL: state still keeps a superseded entry after the fix-forward deploy" >&2; exit 1; }
+CDKD_TEST_UPDATE=desc run_cdkd deploy "${STACK}" --yes
+expect_rc 0 "deploy removing the bucket"
+assert_gone "bucket ${BUCKET_B} survived its removal from the template" \
+  aws s3api head-bucket --bucket "${BUCKET_B}" --region "${REGION}"
+
 echo "==> Phase 5: destroy, with the old copy's name held by somebody else (#8977)"
 fail_a_rename rename,desc "${ROLE_A}"
 take_role_name "${ROLE_A}"
@@ -258,4 +304,4 @@ assert_gone "role ${ROLE_A} still exists after the test deleted it" \
 
 trap - EXIT INT TERM
 rm -f "${LOG}"
-echo "[verify] PASS — diff and --require-approval count a superseded old copy; a taken name is left alone"
+echo "[verify] PASS — diff and --require-approval count a superseded old copy; a taken name is left alone; a renamed bucket's old copy stays tracked"

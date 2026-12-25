@@ -202,10 +202,13 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
       orphanCreate?: boolean;
       /** go-to-k/cdkd#6712: Endpoint is recorded under the old revision's id (a queue policy's shape). */
       endpointHoldsOldId?: boolean;
+      /** go-to-k/cdkd#9244: Endpoint's type; the revision's own type makes it a record of the same resource. */
+      endpointType?: string;
     } = {}
   ): Promise<{ completedOperations: CompletedOperation[]; state: StackState }> {
     const engine = opts.engine ?? makeEngine();
     const type = opts.revisionType ?? REVISION;
+    const endpointType = opts.endpointType ?? ENDPOINT;
     const template = {
       Resources: {
         Revision: {
@@ -215,7 +218,7 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
             UpdateReplacePolicy: opts.updateReplacePolicy,
           }),
         },
-        Endpoint: { Type: ENDPOINT, Properties: { FunctionName: 'todo-api', RevisionId: 'rev-new' } },
+        Endpoint: { Type: endpointType, Properties: { FunctionName: 'todo-api', RevisionId: 'rev-new' } },
         ...(opts.orphanCreate === true && {
           Orphan: { Type: 'AWS::S3::BucketPolicy', Properties: { Bucket: 'rev-new' } },
         }),
@@ -239,7 +242,7 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
           ...record('rev-old', type, { FunctionName: 'todo-api', Code: 'v1' }),
           ...opts.oldRecord,
         },
-        Endpoint: record(opts.endpointHoldsOldId === true ? 'rev-old' : 'prod', ENDPOINT, {
+        Endpoint: record(opts.endpointHoldsOldId === true ? 'rev-old' : 'prod', endpointType, {
           FunctionName: 'todo-api',
           RevisionId: 'rev-old',
         }),
@@ -264,7 +267,7 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
         {
           logicalId: 'Endpoint',
           changeType: 'UPDATE',
-          resourceType: ENDPOINT,
+          resourceType: endpointType,
           currentProperties: { FunctionName: 'todo-api', RevisionId: 'rev-old' },
           desiredProperties: { FunctionName: 'todo-api', RevisionId: 'rev-new' },
           propertyChanges: [
@@ -526,11 +529,14 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
   });
 
   describe('an old id another record holds (go-to-k/cdkd#6712)', () => {
-    it('a successful deploy deletes it only after the holder moved, and never records it', async () => {
+    const recordedOldIds = (state: StackState): string[] =>
+      supersededResourcesOf(state).map((e) => `${e.logicalId}:${e.state.physicalId}`);
+
+    it('a successful deploy deletes it only after the holder moved, then drops its entry', async () => {
       const result = await deploy({ endpointHoldsOldId: true });
 
       expect(order.filter((o) => o !== 'save')).toEqual(['create rev-new', 'update rev-old', 'delete rev-old']);
-      expect(saved.every((s) => s.supersededResources === undefined)).toBe(true);
+      expect(saved.some((s) => recordedOldIds(s).includes('Revision:rev-old'))).toBe(true);
       expect(supersededResourcesOf(result.state)).toEqual([]);
     });
 
@@ -545,7 +551,37 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
       expect(vi.mocked(provider.delete).mock.calls.map((c) => c[1])).toEqual(['rev-new']);
       expect([...live]).toEqual(['rev-old']);
       expect(saved.at(-1)!.resources['Revision']!.physicalId).toBe('rev-old');
+      expect(saved.at(-1)!.supersededResources).toBeUndefined();
+    });
+
+    // go-to-k/cdkd#9244: a record of another type (a bucket's policy) only shares the id.
+    it('a --no-rollback deploy failing after the replacement keeps the old copy in state for the next deploy', async () => {
+      endpointFails = true;
+
+      await expect(deploy({ endpointHoldsOldId: true })).rejects.toThrow();
+
+      expect(oldDeletes()).toBe(0);
+      expect(live.has('rev-old')).toBe(true);
+      const rowSave = saved.findIndex((s) => s.resources['Revision']?.physicalId === 'rev-new');
+      expect(rowSave).toBeGreaterThanOrEqual(0);
+      expect(recordedOldIds(saved[rowSave]!)).toEqual(['Revision:rev-old']);
+      expect(recordedOldIds(saved.at(-1)!)).toEqual(['Revision:rev-old']);
+      expect(
+        printed.info.some(
+          (l) => l.includes('Old Revision (rev-old) was not deleted') && l.includes('the next deploy deletes it')
+        )
+      ).toBe(true);
+      expect(printed.warn.some((l) => l.includes('rev-old') && l.includes('no longer tracked'))).toBe(false);
+    });
+
+    it('a record of the same resource keeps the old copy out of state', async () => {
+      endpointFails = true;
+
+      await expect(deploy({ endpointHoldsOldId: true, endpointType: REVISION })).rejects.toThrow();
+
+      expect(oldDeletes()).toBe(0);
       expect(saved.every((s) => s.supersededResources === undefined)).toBe(true);
+      expect(printed.warn.some((l) => l.includes('rev-old') && l.includes('no longer tracked'))).toBe(true);
     });
   });
 
