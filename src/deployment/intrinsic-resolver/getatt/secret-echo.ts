@@ -530,6 +530,18 @@ export async function evaluateRecordedSecretEcho(
   const noteUnreadReference = (): void => {
     if (hidden && !carriesSecretMask(recorded)) noteSecretEcho(bag, undefined);
   };
+  if (hidden && context.skipDynamicReferences !== true) {
+    const text = context.nestedOutputText?.(logicalId, attributeName);
+    const evaluated =
+      text === undefined
+        ? undefined
+        : await evaluateSource(resolver, logicalId, attributeName, text, context, { warn: true });
+    if (evaluated !== undefined) {
+      const { value, stored, own } = evaluated;
+      carryStoredForm(resolver, value, stored, text, own, bag, context, sourceKey);
+      return { value };
+    }
+  }
   // Served from a readback of AWS or refused, never from today's parameter value.
   if (declaresNoEchoAttribute(resource, attributeName)) return undefined;
   const properties = evaluableProperties(resource, logicalId, attributeName, context);
@@ -585,7 +597,15 @@ export async function evaluateRecordedSecretEcho(
   }
   if (evaluated === undefined) return undefined;
   const { value, stored, own } = evaluated;
-  if (!isStoredForm(recorded, evaluated)) {
+  // The same value may have been written another way, which the record masked.
+  const holdsEvaluated =
+    isStoredForm(recorded, evaluated) ||
+    (recorded === SECRET_MASK &&
+      (await context.producerHoldsTemplateValue?.(
+        logicalId,
+        Object.hasOwn(properties!, attributeName) ? attributeName : attributeName.split('.')[0]!
+      )) === true);
+  if (!holdsEvaluated) {
     if (hidden || canonicalJson(scalarLeaves(value)) !== canonicalJson(scalarLeaves(recorded))) {
       return undefined;
     }
@@ -698,7 +718,6 @@ export function noteServedReferences(recorded: unknown, context: ResolverContext
   if (whole.length > 0) noteSecretEcho(bag, undefined, whole);
 }
 
-/** Whether a read serves a recorded reference that cdkd could not resolve. */
 /**
  * Whether the producer itself is sent the text of each reference `served` holds, as a `Ref` to a
  * parameter holding one sends it: AWS then returns that text, which is no secret.
@@ -732,6 +751,7 @@ export async function sentAsReferenceText(
   return missing.size === 0;
 }
 
+/** Whether a read serves a recorded reference that cdkd could not resolve. */
 export function leavesRepeatedReference(served: unknown, context: ResolverContext): boolean {
   if (context.bestEffort === true || context.skipDynamicReferences || context.provenanceCapture) {
     return false;

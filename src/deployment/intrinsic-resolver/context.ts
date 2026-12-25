@@ -151,6 +151,10 @@ export interface ResolverContext {
   /** The template properties a producer of this run was resolved from, by node identity. */
   producerTemplateProperties?: (logicalId: string) => Record<string, unknown> | undefined;
   producerPreRunPhysicalId?: (logicalId: string) => string | undefined;
+  /** What an output of a nested stack this run leaves alone resolves from, if that is known. */
+  nestedOutputText?: (logicalId: string, attribute: string) => unknown;
+  /** Whether the producer's record proves AWS holds what the template writes for this property. */
+  producerHoldsTemplateValue?: (logicalId: string, property: string) => Promise<boolean>;
   secretRegionEvidence?: () =>
     | { readonly regions: readonly string[]; readonly complete: boolean }
     | undefined;

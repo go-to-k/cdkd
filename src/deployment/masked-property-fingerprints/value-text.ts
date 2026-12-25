@@ -387,6 +387,27 @@ export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueT
   }
 }
 
+/**
+ * What an output of a nested stack resolves from without a run of that stack, where it is built of
+ * references and public text only.
+ */
+export function referenceTextOfOutput(
+  row: string,
+  attribute: string,
+  sources: MaskedInputSources
+): unknown {
+  const found = valueTextOf({ 'Fn::GetAtt': [row, attribute] }, sources);
+  if (found?.closed !== true || !mentionsDynamicReference(canonicalJson(found.text))) {
+    return undefined;
+  }
+  return holdsSpelledText(found.text) ? undefined : found.text;
+}
+
+function holdsSpelledText(text: unknown): boolean {
+  if (text === null || typeof text !== 'object') return false;
+  return spelledTextOf(text) !== undefined || Object.values(text).some(holdsSpelledText);
+}
+
 /** What a nested stack is told about its parameters: names of this stack are marked as such. */
 export function passedValueTexts(
   parameters: unknown,

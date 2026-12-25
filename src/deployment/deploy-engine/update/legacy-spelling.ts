@@ -32,7 +32,8 @@ export function sentVersionsOf(
   };
 }
 
-/** Whether the versions a record, matching today's plaintext says nothing about what AWS holds, so callers must
+/**
+ * After a rotation, matching today's plaintext says nothing about what AWS holds, so callers must
  * keep the change.
  */
 export function tokenVersionMoved(

@@ -8,7 +8,11 @@ import {
   redactForState,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
-import type { MaskedInputSources } from '../masked-property-fingerprints.js';
+import {
+  inputFingerprinter,
+  valueTextVerdict,
+  type MaskedInputSources,
+} from '../masked-property-fingerprints.js';
 import { passedSecretMacSources } from '../noecho-value-macs.js';
 import { noteSecretNamedRecord } from './masking.js';
 
@@ -115,6 +119,26 @@ export function buildResolverContext(
     producerTemplateProperties: (logicalId: string) =>
       deps.secretsRun().perResourceTemplateProps.get(logicalId),
     secretRegionEvidence: () => deps.runProducerRegionEvidence()?.(),
+    nestedOutputText: (logicalId: string, attribute: string) =>
+      deps.secretsRun().nestedOutputText?.(logicalId, attribute),
+    producerHoldsTemplateValue: async (logicalId: string, property: string) => {
+      const definition = Object.hasOwn(base.template.Resources ?? {}, logicalId)
+        ? base.template.Resources[logicalId]
+        : undefined;
+      const sources = maskedInputSources(
+        deps,
+        base.template,
+        base.resources,
+        base.conditions,
+        stackName
+      );
+      if (definition?.Properties === undefined || sources === undefined) return false;
+      const fingerprints = inputFingerprinter(definition.Properties, sources);
+      const record = Object.hasOwn(base.resources, logicalId)
+        ? base.resources[logicalId]
+        : undefined;
+      return (await valueTextVerdict(record, property, fingerprints)) === 'same';
+    },
     producerPreRunPhysicalId: (logicalId: string) =>
       Object.hasOwn(deps.healBaseline(), logicalId)
         ? deps.healBaseline()[logicalId]?.physicalId

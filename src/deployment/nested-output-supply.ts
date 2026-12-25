@@ -15,8 +15,11 @@ import type { NestedRecordReader } from './nested-ssm-name-check.js';
 import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { propertyNamedBy } from './secret-redaction/repeated-property.js';
 
-/** Whether running the nested stack `row` again gives the value its record holds as `***`. */
-export type NestedOutputSupply = (row: string, attribute: string) => Promise<boolean>;
+/**
+ * Whether running the nested stack `row` again gives the value its record holds as `***`. `'text'`:
+ * it cannot run, but the references the output is built of give the value.
+ */
+export type NestedOutputSupply = (row: string, attribute: string) => Promise<boolean | 'text'>;
 
 interface Level {
   stackName: string;
@@ -100,6 +103,8 @@ export function nestedOutputSupply(args: {
   conditions?: Readonly<Record<string, boolean>> | undefined;
   /** Asked for a read of another stack; without it such a read counts as not supplied. */
   crossStack?: ((node: unknown) => Promise<boolean>) | undefined;
+  /** What an output of an unchanged nested stack resolves from without a run of it. */
+  referenceText?: ((row: string, attribute: string) => unknown) | undefined;
 }): NestedOutputSupply {
   const answers = new Map<string, Promise<boolean>>();
   const children = new Map<string, Promise<Level | undefined>>();
@@ -192,5 +197,10 @@ export function nestedOutputSupply(args: {
   };
 
   const top: Level = { ...args, chain: [] };
-  return (row, attribute) => output(row, attribute, top);
+  return async (row, attribute) => {
+    if (await output(row, attribute, top)) return true;
+    const change = args.changes?.get(row);
+    const unchanged = change === undefined || change.changeType === 'NO_CHANGE';
+    return unchanged && args.referenceText?.(row, attribute) !== undefined ? 'text' : false;
+  };
 }

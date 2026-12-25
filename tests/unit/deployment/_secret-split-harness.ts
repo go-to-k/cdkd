@@ -97,9 +97,11 @@ export function secretSplitHarness(): Harness {
   const attributesOf = (properties: Record<string, unknown>): Record<string, unknown> =>
     structuredClone(h.echo?.(properties) ?? (h.repeats ? properties : {}));
   const returned = (type: string, properties: Record<string, unknown>): object =>
-    type.startsWith('Custom::') && h.noEchoData !== undefined
-      ? { attributes: h.noEchoData(properties), noEchoAttributes: true }
-      : { attributes: attributesOf(properties) };
+    type === 'AWS::IAM::AccessKey'
+      ? { attributes: attributesOf(properties), noEchoAttributeNames: ['SecretAccessKey'] }
+      : type.startsWith('Custom::') && h.noEchoData !== undefined
+        ? { attributes: h.noEchoData(properties), noEchoAttributes: true }
+        : { attributes: attributesOf(properties) };
   const leaf = {
     create: async (id: string, type: string, properties: Record<string, unknown>) => {
       refuse(id);

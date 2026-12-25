@@ -50,6 +50,7 @@ import {
   parameterInputsFor,
   publicReferencesOf,
 } from '../../../deployment/masked-property-fingerprints.js';
+import { referenceTextOfOutput } from '../../../deployment/masked-property-fingerprints/value-text.js';
 import { changeChecks } from './allow-change.js';
 import { crossStackSupply, nestedOutputSupply } from '../../../deployment/nested-output-supply.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
@@ -648,6 +649,8 @@ export async function computeStackDiff(
     knownConditions,
     parameters: mergedParameters,
     outputSupply: nestedOutputSupply({
+      referenceText: (row, attribute) =>
+        maskedInputs.sources && referenceTextOfOutput(row, attribute, maskedInputs.sources),
       stackName,
       region,
       template: effectiveTemplate,

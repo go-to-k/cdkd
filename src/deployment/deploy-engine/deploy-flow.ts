@@ -50,6 +50,7 @@ import {
   withRebaselinedFingerprints,
   withSpelledBackfill,
 } from '../masked-property-fingerprints.js';
+import { referenceTextOfOutput } from '../masked-property-fingerprints/value-text.js';
 import { withPassedSecretBackfill } from '../noecho-value-macs.js';
 import { withProducerRegions } from '../producer-regions-scope.js';
 import {
@@ -430,7 +431,13 @@ export async function doDeployWithPrefetch(
       currentState.resources[logicalId] = withPassedSecretBackfill(record, members);
     }
 
+    const inputSources = maskedInputs?.sources;
+    const referenceText = (row: string, attribute: string): unknown =>
+      inputSources && referenceTextOfOutput(row, attribute, inputSources);
+    engine.secretsRun.nestedOutputText = (row, attribute) =>
+      changes.get(row)?.changeType === 'NO_CHANGE' ? referenceText(row, attribute) : undefined;
     const outputSupply = nestedOutputSupply({
+      referenceText,
       stackName,
       region: engine.stackRegion,
       template: effectiveTemplate,

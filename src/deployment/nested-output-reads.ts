@@ -146,7 +146,9 @@ export async function markNestedOutputReadRuns(args: {
       if (change.changeType !== 'NO_CHANGE' && change.changeType !== 'UPDATE') continue;
       // An edited child may supply what its last record does not.
       if ((change.propertyChanges?.length ?? 0) === 0 || change.changeType === 'NO_CHANGE') {
-        supplied &&= await args.supply(target, output);
+        const supply = await args.supply(target, output);
+        if (supply === 'text') continue;
+        supplied &&= supply;
       }
       rows.add(target);
     }
