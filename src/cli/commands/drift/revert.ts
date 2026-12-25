@@ -147,15 +147,17 @@ export async function runRevert(
         });
         if (provisionedBy !== 'cc-api') {
           if (awsEndpointOverrideActive()) return [];
+          const sendOnly = provider.getDriftSendOnlyPaths?.(o.resourceType) ?? [];
           const names = sdkRevertWriteOnlyNames(
             record.properties,
             o.awsProperties,
             sdkRevertFillPaths(
               getSettledWriteOnlyPropertyPaths(o.resourceType),
               provider.getDriftUnknownPaths?.(o.resourceType, record.properties ?? {}) ?? [],
-              provider.getDriftSendOnlyPaths?.(o.resourceType) ?? []
+              sendOnly
             ),
-            record.observedProperties ?? record.properties ?? {}
+            record.observedProperties ?? record.properties ?? {},
+            sendOnly
           );
           if (names.length > 0) {
             writeOnlyResend.set(o, names);

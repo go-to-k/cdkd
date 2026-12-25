@@ -1,6 +1,6 @@
 /**
  * Only identical text is one value ("07" is not 7), and only at schema-typed scalars; free-form
- * JSON keeps its types.
+ * JSON keeps its types. A resolved reference also equals the number or boolean it spells.
  */
 import { isScalar, spellsScalar } from '../deployment/secret-redaction/scalar-text.js';
 

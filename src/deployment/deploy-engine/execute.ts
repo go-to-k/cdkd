@@ -260,6 +260,18 @@ async function executeDeploymentBody(
   engine.leftoverRun = new LeftoverRun(currentState);
   engine.replacementRun.deferredReplacedDeletes = new Map();
   engine.replacementRun.supersededHost = currentState;
+  engine.replacementRun.deleteMarking.bind(
+    currentState,
+    (onStart) => {
+      const save = saveChain.then(() => {
+        onStart();
+        return savePartialState('replacement delete (marker)');
+      });
+      saveChain = save.catch(() => undefined);
+      return save;
+    },
+    stackName
+  );
   dropHeldSuperseded(currentState, currentState.resources);
   let carriedSuperseded = supersededResourcesOf(currentState);
 

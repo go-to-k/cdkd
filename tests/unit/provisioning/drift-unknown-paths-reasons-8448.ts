@@ -153,6 +153,15 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
   string,
   DriftUnknownReason
 >([
+  ...rows('AWS::BedrockAgentCore::Runtime', [
+    [
+      'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides',
+      notReturned(
+        'GetAgentRuntime',
+        measuredEv(9186, 'a READY runtime that declares them reads back without the member')
+      ),
+    ],
+  ]),
   ...rows('AWS::ApiGateway::RestApi', [
     [
       'Body',
