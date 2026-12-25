@@ -194,7 +194,7 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
 
     const mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     const mockDagBuilder = {

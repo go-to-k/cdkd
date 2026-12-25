@@ -106,7 +106,7 @@ async function scrubWith(
     } as never,
     {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     } as never,
     { dryRun: false, logger } as never

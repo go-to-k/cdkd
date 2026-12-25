@@ -102,7 +102,7 @@ describe('DeployEngine — renderer.start() cannot strand the lock (issue #2171)
     vi.clearAllMocks();
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

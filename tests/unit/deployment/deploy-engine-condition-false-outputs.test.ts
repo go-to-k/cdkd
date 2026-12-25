@@ -93,7 +93,7 @@ describe('DeployEngine - condition-false Outputs are skipped (#1028)', () => {
 
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

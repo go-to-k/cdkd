@@ -141,7 +141,7 @@ describe('DeployEngine records condition verdicts for cdkd diff (#4479)', () => 
       mockStateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-        listRetiringExports: vi.fn().mockResolvedValue(undefined),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {
@@ -361,7 +361,7 @@ describe('DeployEngine records condition verdicts for cdkd diff (#4479)', () => 
       mockStateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-        listRetiringExports: vi.fn().mockResolvedValue(undefined),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {

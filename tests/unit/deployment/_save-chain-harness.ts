@@ -204,7 +204,7 @@ export function buildEngine(sc: Scenario, s: fc.Scheduler, o: Observed): DeployE
     } as never,
     {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     } as never,
     {

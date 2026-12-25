@@ -208,7 +208,7 @@ describe('round 8 SECURITY 1: a NoEcho value that is an ARN, echoed by an attrib
       stateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-        listRetiringExports: vi.fn().mockResolvedValue(undefined),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       new DagBuilder(),

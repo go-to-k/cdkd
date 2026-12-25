@@ -351,7 +351,7 @@ describe('DeployEngine refuses a nested-stack Type change before provisioning (#
     vi.clearAllMocks();
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

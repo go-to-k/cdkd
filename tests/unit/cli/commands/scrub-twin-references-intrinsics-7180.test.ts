@@ -198,7 +198,7 @@ describe('scrub twin references across intrinsics (go-to-k/cdkd#7180)', () => {
         purgeNoncurrentVersions: vi.fn().mockResolvedValue(undefined),
         listStacks: vi.fn().mockResolvedValue([]),
       } as never,
-      { acquireLockWithRetry: vi.fn().mockResolvedValue(undefined), releaseLock: vi.fn().mockResolvedValue(undefined), listRetiringExports: vi.fn().mockResolvedValue(undefined) } as never,
+      { acquireLockWithRetry: vi.fn().mockResolvedValue(undefined), releaseLock: vi.fn().mockResolvedValue(undefined), listRetiringExports: vi.fn(async () => undefined) } as never,
       { dryRun: false, logger } as never
     );
     const saved = saveState.mock.calls.at(-1)?.[2] as StackState | undefined;

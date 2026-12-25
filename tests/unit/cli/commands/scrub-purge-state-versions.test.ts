@@ -161,7 +161,7 @@ describe('cdkd scrub purges the superseded state.json versions (go-to-k/cdkd#262
     vi.spyOn(backend, 'getState').mockResolvedValue({ state: stored, etag: '"e1"' });
     const lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     return scrubStack(stackInfo as never, REGION, backend, lockManager as never, {
@@ -366,7 +366,7 @@ describe('--purge-history purges every EXAMINED record, rewritten or not (go-to-
     vi.spyOn(backend, 'getState').mockResolvedValue({ state: stored, etag: '"e1"' });
     const lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     return scrubStack((o.info ?? stackInfo) as never, REGION, backend, lockManager as never, {
@@ -533,7 +533,7 @@ describe('a LEGACY pre-region-layout record is migrated and both keys purged (go
     });
     const lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     return scrubStack(info as never, REGION, backend, lockManager as never, {

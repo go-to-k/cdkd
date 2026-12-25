@@ -399,7 +399,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       backend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-        listRetiringExports: vi.fn().mockResolvedValue(undefined),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {

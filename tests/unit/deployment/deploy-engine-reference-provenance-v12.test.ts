@@ -298,7 +298,7 @@ async function deploy(opts: {
         popRollbackJournalSegment: vi.fn(),
         deleteRollbackJournal: vi.fn(),
       } as never,
-      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn(), listRetiringExports: vi.fn().mockResolvedValue(undefined) } as never,
+      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn(), listRetiringExports: vi.fn(async () => undefined) } as never,
       {
         buildGraph: vi.fn().mockReturnValue({}),
         getExecutionLevels: vi

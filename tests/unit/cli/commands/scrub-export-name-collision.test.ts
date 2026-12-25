@@ -49,7 +49,7 @@ vi.mock('../../../../src/state/export-index-store.js', () => ({
 vi.mock('../../../../src/state/lock-manager.js', () => ({
   LockManager: vi.fn(() => ({
     acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-    listRetiringExports: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
   })),
 }));
@@ -351,7 +351,7 @@ describe('cdkd scrub - Export.Name colliding with an output NAME (issue #1919)',
     };
     lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
   });

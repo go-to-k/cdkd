@@ -219,7 +219,7 @@ function harness(opts: {
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-    listRetiringExports: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
   };
   const exportIndexStore = { updateForStack: vi.fn().mockResolvedValue(undefined) };

@@ -229,7 +229,7 @@ export function replacementHarness(): Harness {
       } as unknown as never,
       {
         acquireLockWithRetry: vi.fn(async () => undefined),
-        listRetiringExports: vi.fn().mockResolvedValue(undefined),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn(async () => undefined),
       } as unknown as never,
       {

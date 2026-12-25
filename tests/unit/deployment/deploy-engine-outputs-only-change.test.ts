@@ -137,7 +137,7 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     };
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

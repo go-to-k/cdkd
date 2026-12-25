@@ -88,7 +88,7 @@ async function scrubRun(userName: string): Promise<{
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-    listRetiringExports: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
   };
   const result = await scrubStack(

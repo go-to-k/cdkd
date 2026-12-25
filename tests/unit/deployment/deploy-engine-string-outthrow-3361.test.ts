@@ -86,7 +86,7 @@ function makeEngine(
     stateBackend as unknown as never,
     {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     } as unknown as never,
     {} as unknown as never,

@@ -178,7 +178,7 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
       stateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-        listRetiringExports: vi.fn().mockResolvedValue(undefined),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
         getLockInfo: async () => null,
         isLockExpired: () => false,
@@ -1395,7 +1395,7 @@ describe('DeployEngine - a create-only consumer of a recovered NoEcho output', (
       backend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-        listRetiringExports: vi.fn().mockResolvedValue(undefined),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
         getLockInfo: async () => null,
         isLockExpired: () => false,

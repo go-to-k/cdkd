@@ -106,7 +106,7 @@ describe('cdkd scrub masks every legacy copy of a create-only credential (go-to-
   let backend: S3StateBackend;
   const lock = {
     acquireLockWithRetry: vi.fn(async () => undefined),
-    listRetiringExports: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn(async () => undefined),
   };
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };

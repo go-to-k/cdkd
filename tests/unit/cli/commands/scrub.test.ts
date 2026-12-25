@@ -161,7 +161,7 @@ describe('cdkd scrub - scrubStack', () => {
     };
     lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
   });
@@ -432,7 +432,7 @@ describe('cdkd scrub - orphan records (go-to-k/cdkd#2943)', () => {
     vi.clearAllMocks();
     lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     stateBackend = {
@@ -606,7 +606,7 @@ describe('cdkd scrub - orphan needles reach the masking boundary (go-to-k/cdkd#2
     };
     const lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
 

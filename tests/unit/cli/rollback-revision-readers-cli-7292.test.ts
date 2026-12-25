@@ -163,7 +163,7 @@ function install(ops: unknown[] = OPS, resources?: StackState['resources']): voi
     stateBackend: { ...backend, prefix: 'cdkd' },
     lockManager: {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     },
     awsClients: {},

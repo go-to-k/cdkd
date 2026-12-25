@@ -66,7 +66,7 @@ vi.mock('../../../../src/state/s3-state-backend.js', () => ({
 vi.mock('../../../../src/state/lock-manager.js', () => ({
   LockManager: vi.fn(() => ({
     acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-    listRetiringExports: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
   })),
 }));

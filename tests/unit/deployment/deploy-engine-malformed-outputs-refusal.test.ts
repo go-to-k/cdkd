@@ -90,7 +90,7 @@ describe('DeployEngine refuses a malformed `outputs` bag at the load (go-to-k/cd
     vi.clearAllMocks();
     lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     stateBackend = {

@@ -116,7 +116,7 @@ describe('cdkd scrub outputs: no positional array descent across generations (is
     };
     lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
   });

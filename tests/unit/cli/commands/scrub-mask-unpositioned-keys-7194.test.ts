@@ -96,7 +96,7 @@ describe('cdkd scrub --mask-unpositioned runs after the stored-record scrub (go-
       } as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-        listRetiringExports: vi.fn().mockResolvedValue(undefined),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       { dryRun: false, maskUnpositioned: true, logger } as never

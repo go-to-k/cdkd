@@ -161,7 +161,7 @@ describe('cdkd scrub - drops an output key the template cannot name (go-to-k/cdk
     };
     lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
   });
@@ -654,7 +654,7 @@ describe('cdkd scrub - review round 4 (go-to-k/cdkd#4120)', () => {
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn(async () => undefined),
-    listRetiringExports: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn(async () => undefined),
   };
 

@@ -93,7 +93,7 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
       } as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-        listRetiringExports: vi.fn().mockResolvedValue(undefined),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {

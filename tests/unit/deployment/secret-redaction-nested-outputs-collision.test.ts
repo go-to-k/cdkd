@@ -459,7 +459,7 @@ describe('cdkd scrub writes the outputs the deploy persists (#4913)', () => {
           } as never,
           {
             acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
-            listRetiringExports: vi.fn().mockResolvedValue(undefined),
+            listRetiringExports: vi.fn(async () => undefined),
             releaseLock: vi.fn().mockResolvedValue(undefined),
           } as never,
           {

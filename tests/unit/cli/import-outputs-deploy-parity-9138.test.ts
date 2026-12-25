@@ -152,7 +152,7 @@ const registry = () => ({
 });
 const lockManager = () => ({
   acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-  listRetiringExports: vi.fn().mockResolvedValue(undefined),
+  listRetiringExports: vi.fn(async () => undefined),
   releaseLock: vi.fn().mockResolvedValue(undefined),
   getLockInfo: async () => null,
   isLockExpired: () => false,
