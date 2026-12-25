@@ -377,6 +377,7 @@ iam-secret-derived-principals	2026-12-24T03:55:18Z	PASS	200	verify.sh	PR for #90
 iam-sibling-managed-policy-drift	2026-12-24T06:36:48Z	PASS	863	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 iam-user-group-fix-forward-orphan	2026-12-23T15:55:39Z	PASS	150	verify.sh	PR 8892 at 871122c1ef: rc ok, orph clean
 imagebuilder-infra-update	2026-12-21T03:28:36Z	PASS	206	verify.sh	rc ok, orph clean, PR #8784 ac09188e8
+immutable-type-planned-replacement	2026-12-25T01:57:06Z	PASS	332	verify.sh	#9231 at cf3679a1db; rc ok, orph clean
 import-attribute-readback	2026-11-29T11:43:20Z	PASS	158	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attribute-readback-final	2026-11-29T11:13:50Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attribute-readback-misc	2026-11-29T11:08:53Z	PASS	258	verify.sh	rc ok, orph clean; #7208 full sweep
