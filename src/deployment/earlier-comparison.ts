@@ -25,7 +25,7 @@ import type { MaskedInputSources } from './masked-property-fingerprints/input-wa
 import type { PublicReferenceOf } from './masked-property-fingerprints/public-references.js';
 import { sameInput } from './earlier-masked-inputs.js';
 import { injectiveKey } from '../state/record-keys.js';
-import { referenceTokensIn } from './reference-provenance-record.js';
+import { recordedProvenanceOf, referenceTokensIn } from './reference-provenance-record.js';
 import {
   maskAtCoordinates,
   noEchoCoordinatesOf,
@@ -211,7 +211,15 @@ export async function settle(
     next.referenceProvenance = {
       ...record.referenceProvenance,
       ...Object.fromEntries(
-        [...tokens].map((token) => [token, { region: input.region, throughParameter: true }])
+        [...tokens].map((token) => [
+          token,
+          {
+            region: input.region,
+            // This deploy still compares a masked property, by the versions it was sent at.
+            ...(holdsMaskLeaf(value) && recordedProvenanceOf(record, token)),
+            throughParameter: true,
+          },
+        ])
       ),
     };
   }

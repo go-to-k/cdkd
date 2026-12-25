@@ -1,7 +1,7 @@
 /**
  * What holds after any deploy, whatever a property reads: the next deploy of the same template
- * sends nothing, says nothing untrue and has an empty diff; a rotated secret alone is no change;
- * and `cdkd diff` lists every replacement that the deploy then makes.
+ * sends nothing, says nothing untrue and has an empty diff; a rotated secret alone is sent where the
+ * older cdkd sends it; and `cdkd diff` lists every replacement that the deploy then makes.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -25,7 +25,7 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
 );
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
-import { aws, kms, resetDoubles } from './_held-reference-doubles.js';
+import { aws, kms, logged, resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
 import { warnings, World } from './_held-reference-world.js';
 
@@ -215,11 +215,26 @@ const rows: Rows = Object.entries(FORMS).flatMap(([name, form]) =>
   )
 );
 
-const REFUSED = /^F .* requires replacement .* MasterUsername.* stateful resource/;
-const TOO_SHORT_TO_PIN = /that value is shorter than four characters/;
-const TEXT_AT_AWS = /AWS (?:may hold|holds) the text/;
+/**
+ * What the older cdkd sends after a rotation, one letter per level: `n`othing, `r`eplaces,
+ * `u`pdates; `t` nothing, as it sent the text of the reference, which did not change. In capitals
+ * where its diff lists the resource. `!` where its own deploy fails.
+ */
+const ROTATED: Record<string, Record<string, string>> = {
+  'beside a NoEcho value': { secret: 'tTTtttNtr', public: 'tTTtttntn', mixed: 'tTTttt!t!', 'short and mixed': 'tTTttt!t!', script: 'tTTttt!t!' },
+  'alone': { secret: 'TTTTTTrTn', public: 'TTTTTTnTn', mixed: 'TTTTTT!T!', 'short and mixed': 'TTTTTT!T!', script: 'TTTTTT!T!' },
+  'joined with a NoEcho value': { secret: 'ttttttrtr', public: 'ttttttntn', mixed: 'tttttt!t!', 'short and mixed': 'tttttt!t!', script: 'tttttt!t!' },
+  'joined with a NoEcho value and another reference': { secret: 'ttttttrtr', public: 'ttttttntn', mixed: 'tttttt!t!', 'short and mixed': 'tttttt!t!', script: 'tttttt!t!' },
+  'a selected part': { secret: 'NTTNNNRNN', public: 'nTTnnnnnn', mixed: 'NTTNNN!NN', 'short and mixed': 'NTTNNN!NN', script: 'NTTNNN!NN' },
+  'a name that cannot be replaced': { secret: 'tTTttt!tn', public: 'tTTtttntn', mixed: 'tTTttt!tN', 'short and mixed': 'tTTttt!tN', script: 'tTTttt!tN' },
+  'changed in place beside a NoEcho value': { secret: 'TTTTTTNTu', public: 'TTTTTTnTn', mixed: 'TTTTTT!T!', 'short and mixed': 'TTTTTT!T!', script: 'TTTTTT!T!' },
+};
+const OPS: Record<string, string[]> = { n: [], t: [], r: ['create'], u: ['update'] };
 
-const OUTPUTS = ['given an output of a sibling', 'an output of a child'];
+const REFUSED = /^F .* requires replacement .* MasterUsername.* stateful resource/;
+/** The diff says that it cannot compare a hidden value, which the deploy then does. */
+const NOTED = /read a NoEcho parameter, whose value state holds only as \*\*\*/;
+const TEXT_AT_AWS = /AWS (?:may hold|holds) the text/;
 
 /** The diff lists a value that it cannot compare, as it did before; the deploy then sends nothing. */
 const shownUnproven = (form: Form, text: string, level: string, move: string): boolean =>
@@ -233,7 +248,7 @@ const shownUnproven = (form: Form, text: string, level: string, move: string): b
 beforeEach(resetDoubles);
 
 describe.each(MOVES)('%s', (move) => {
-  it.each(rows)('%s', async (_name, { form, text, level, usable }) => {
+  it.each(rows)('%s', async (name, { form, text, level, usable }) => {
     kms.usable = usable;
     aws.secret = { long: 'plain-secret-value', short: 'q7' };
     const [held, other, value] = TEXTS[text]!;
@@ -241,11 +256,13 @@ describe.each(MOVES)('%s', (move) => {
     const at = (inputs: Inputs): Bag => LEVELS[level]!(w, form, inputs);
     const run = async (inputs: Inputs) => {
       const shown = (await w.diff(at(inputs))).changed.filter((id) => id.endsWith('/F'));
+      const noted = logged.printed.some((line) => NOTED.test(line));
       const failure = await w.deploy(at(inputs));
       let error = failure as Error | undefined;
       while (error?.cause) error = error.cause as Error;
       return {
         shown,
+        noted,
         error: error?.message ?? '',
         sent: w.sent.filter((s) => s.id === 'F').map((s) => s.op),
         lines: warnings().join('\n'),
@@ -265,15 +282,8 @@ describe.each(MOVES)('%s', (move) => {
       other: move === 'a value beside it' ? 'lit-two' : 'lit-one',
     };
     const second = await run(to);
-    // A version under four characters is not read again, so its reader gets the current one.
-    const repinned =
-      move === 'rotation' &&
-      text === 'short and mixed' &&
-      OUTPUTS.includes(level) &&
-      second.sent.includes('create');
     expect(second.lines).not.toMatch(TEXT_AT_AWS);
-    if (repinned) expect(second.lines).toMatch(TOO_SHORT_TO_PIN);
-    else if (second.sent.includes('create')) expect(second.shown).toHaveLength(1);
+    if (second.sent.includes('create') && !second.noted) expect(second.shown).toHaveLength(1);
     // Only a database refuses its replacement, and only where its value changed. Main refuses the
     // same rows but the three that read a mixed text through an output, where it sends nothing.
     const refused =
@@ -284,8 +294,26 @@ describe.each(MOVES)('%s', (move) => {
       expect(second.sent).toEqual([]);
     } else {
       expect(second.error).toBe('');
-      if ((move === 'nothing' || move === 'rotation') && !repinned) expect(second.sent).toEqual([]);
-      if (move !== 'rotation') {
+      if (move === 'nothing') expect(second.sent).toEqual([]);
+      if (move === 'rotation') {
+        const code = ROTATED[name.split(', ')[0]!]![text]![Object.keys(LEVELS).indexOf(level)]!;
+        const before = OPS[code.toLowerCase()];
+        const listed = code !== code.toLowerCase();
+        if (code.toLowerCase() === 't') {
+          // Without a key nothing proves the hidden value beside it unchanged.
+          if (!form.noEcho || usable) expect(second.sent).toEqual([]);
+        } else if (before !== undefined) {
+          expect(second.sent).toEqual(before);
+          if (listed === before.length > 0 && !second.noted) {
+            expect(second.shown).toHaveLength(before.length);
+          }
+        }
+        if (second.sent.length > 0) {
+          const right = new World([]);
+          expect(await right.deploy(at(to))).toBeUndefined();
+          expect(w.live.get('F')).toEqual(right.live.get('F'));
+        }
+      } else {
         const right = new World([]);
         expect(await right.deploy(LEVELS[level]!(right, form, to))).toBeUndefined();
         // Never sent, as before: no deploy compares what a function makes of a child's output.

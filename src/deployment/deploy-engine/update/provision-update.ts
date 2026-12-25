@@ -550,13 +550,14 @@ export async function provisionUpdate(
       !('failure' in read) &&
       (await differsOnlyByRotation(engine, {
         logicalId,
+        stackName,
         key,
         record: currentResource,
+        resources: stateResources,
         live: read.live,
         leaves: pendingParameterLeaves.get(key) ?? [],
-        pairs: updateSecrets,
-        parameterValues,
-        context,
+        noEcho: noEchoSources,
+        template: context.template,
         expression: desiredProps[key],
       }));
     const rotatedKeys: string[] = [];

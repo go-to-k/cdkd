@@ -44,6 +44,7 @@ import {
 } from '../resolver-context.js';
 import { noEchoAttributeOverridesFor, noEchoPositionSources } from '../noecho.js';
 import {
+  boundCover,
   noEchoMacCover,
   noEchoMacInputBindingsFor,
   passedSecretMacEntriesFor,
@@ -324,7 +325,7 @@ export async function resolveUpdateInputs(
   await noEchoMacInputBindingsFor(
     engine,
     logicalId,
-    macCover,
+    boundCover(resourceType, updateSecrets, macCover),
     fingerprints,
     fingerprints && engine.secretsRun.perResourceInputFingerprints.get(logicalId)
   );

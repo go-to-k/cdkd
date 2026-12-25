@@ -92,6 +92,13 @@ export const FORMS: Record<string, Form> = {
   ecb: ['AWS::EC2::Instance', 'UserData', b64(Y)],
   sg: launch('SecurityGroups', { 'Fn::Split': [',', { 'Fn::Sub': '${Y},${Q}' }] }),
 };
+/** The hidden value on the other side of the reference. */
+export const HIDDEN_LAST: Record<string, Form> = {
+  fnbYX: named(join(b64(Y), X)),
+  fnYX: named(join(Y, X)),
+  udbYX: launch('UserData', b64({ 'Fn::Sub': '${Y}${X}' })),
+  ccXbY: ['AWS::Logs::Destination', 'DestinationName', join(X, b64(Y))],
+};
 /** Changed in place: the first deploy sends the value. */
 export const IN_PLACE: ReadonlySet<string> = new Set(['lenv', 'ecb']);
 
@@ -112,10 +119,13 @@ export const LEVELS = [
 /** Read through the output of a sibling: the diff cannot tell what it will be after the deploy. */
 export const THROUGH_AN_OUTPUT: ReadonlySet<string> = new Set(['sib', 'outread']);
 
+/** The base64 of a mapping entry given on, and a value read back up into an exported output. */
+export const READ_BACK = ['mapb64', 'childout'] as const;
+
 export interface Row {
   form: string;
   text: string;
-  level: (typeof LEVELS)[number];
+  level: (typeof LEVELS)[number] | (typeof READ_BACK)[number];
   reported: boolean;
   usable: boolean;
 }
@@ -132,6 +142,17 @@ const SPREAD: Row[] = Object.keys(FORMS).flatMap((form, f) =>
   )
 );
 
+/** Every form, text and level; the readback and the MAC key take turns. */
+export const EVERY: Row[] = Object.keys({ ...FORMS, ...HIDDEN_LAST }).flatMap((form, f) =>
+  Object.keys(TEXTS).flatMap((text, t) =>
+    [...LEVELS, ...READ_BACK].map((level, l): Row => {
+      const turn = (f + 2 * t + l) % 4;
+      return { form, text, level, reported: turn < 2, usable: turn % 2 === 0 };
+    })
+  )
+);
+export const keyOf = ({ form }: Row): string => (FORMS[form] ?? HIDDEN_LAST[form])![1];
+
 /** Only the comparison inside the update finds these unchanged: the older plan showed a change. */
 const PLANNED = [true, false].map((on): Row => ({
   form: 'tdbYMQ',
@@ -141,9 +162,16 @@ const PLANNED = [true, false].map((on): Row => ({
   usable: on,
 }));
 
-export const SAMPLE: Row[] = [...SPREAD, ...PLANNED];
+/** No mask finds the short value in what is made of the text. */
+const SHORT_TEXTS = READ_BACK.flatMap((level) =>
+  ['tdXYQ', 'fnY', 'fnXbY', 'udbY', 'udSel', 'rds', 'lenv'].flatMap((form) =>
+    ['short', 'shortmixed'].map((text, t): Row => ({ form, text, level, reported: t === 0, usable: true }))
+  )
+);
 
-export type Move = 'same' | 'x' | 'y' | 'yval' | 'twin' | 'q';
+export const SAMPLE: Row[] = [...SPREAD, ...PLANNED, ...SHORT_TEXTS];
+
+export type Move = 'same' | 'x' | 'shorter' | 'y' | 'yval' | 'twin' | 'q';
 
 export function levelTemplate(
   nested: (template: Bag, parameters?: Bag) => Bag,
@@ -151,9 +179,11 @@ export function levelTemplate(
   move: Move = 'same'
 ): Bag {
   const texts = TEXTS[text]!;
-  const held = move === 'x' || move === 'q' ? texts.same : texts[move];
+  const held =
+    move === 'x' || move === 'shorter' || move === 'q' ? texts.same : texts[move];
+  const hidden = { x: 'hidden-two', shorter: 'hidden' }[move as string] ?? 'hidden-one';
   const own = {
-    X: { Type: 'String', NoEcho: true, Default: move === 'x' ? 'hidden-two' : 'hidden-one' },
+    X: { Type: 'String', NoEcho: true, Default: hidden },
     Y: { Type: 'String', Default: held },
     Q: { Type: 'String', Default: move === 'q' ? 'lit-two' : 'lit-one' },
   };
@@ -164,7 +194,7 @@ export function levelTemplate(
   };
   const Mappings = { M: { a: { b: held } } };
   const Conditions = { Yes: { 'Fn::Equals': ['1', '1'] } };
-  const [Type, key, value] = FORMS[form]!;
+  const [Type, key, value] = (FORMS[form] ?? HIDDEN_LAST[form])!;
   const required = Type.includes('Lambda')
     ? { Handler: 'i.h' }
     : Type.includes('Launch')
@@ -211,6 +241,17 @@ export function levelTemplate(
       return give({ 'Fn::Sub': 'p-${Y}' });
     case 'givenb64':
       return give(b64(Y));
+    case 'mapb64':
+      return give(b64(MAPPED));
+    case 'childout': {
+      const reader = { ...child, Outputs: { O: { Value: Y } } };
+      const Value = { 'Fn::GetAtt': ['C', 'Outputs.O'] };
+      return {
+        ...give(MAPPED),
+        Resources: { C: nested(reader, pass(MAPPED)) },
+        Outputs: { TopO: { Value, Export: { Name: 'top-o' } } },
+      };
+    }
     case 'givenif':
       return give({ 'Fn::If': ['Yes', MAPPED, Q] });
     case 'two':

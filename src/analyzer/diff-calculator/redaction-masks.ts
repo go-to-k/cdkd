@@ -68,7 +68,13 @@ export async function maskUnmovedRedactionMasks(
   for (const key of Object.keys(current)) {
     if (!Object.hasOwn(desired, key) || !Object.hasOwn(rawDesired, key)) continue;
     if (!holdsMaskLeaf(current[key])) continue;
-    if (holdsMaskLeaf(desired[key]) && !isMaskLeaf(current[key])) continue;
+    if (
+      holdsMaskLeaf(desired[key]) &&
+      !isMaskLeaf(current[key]) &&
+      !mixesReferenceWhereMasked(current[key], desired[key])
+    ) {
+      continue;
+    }
     // A comparison fetches no secret, so a piece taken out of one leaves the whole property as
     // written.
     const unresolved = readsAnyInput(rawDesired[key]) && equalJson(desired[key], rawDesired[key]);
@@ -131,7 +137,8 @@ export async function maskUnmovedRedactionMasks(
       unprovable &&
       !mentionsMask(desired[key]) &&
       (dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 ||
-        holdsNoEchoLeafAt(record, key))
+        holdsNoEchoLeafAt(record, key)) &&
+      !mixesReferenceWhereMasked(current[key], desired[key])
     ) {
       continue;
     }
@@ -411,6 +418,21 @@ function readsAnyInput(value: unknown): boolean {
 
 function equalJson(a: unknown, b: unknown): boolean {
   return canonicalJson(a) === canonicalJson(b);
+}
+
+/** A record masks a text that reads a secret and more: the deploy compares the mask. */
+function mixesReferenceWhereMasked(recorded: unknown, desired: unknown): boolean {
+  if (isMaskLeaf(recorded)) {
+    const [token] = dynamicReferenceTokens(JSON.stringify(desired) ?? '');
+    return token !== undefined && token !== desired;
+  }
+  if (desired === null || typeof desired !== 'object') return false;
+  if (recorded === null || typeof recorded !== 'object') return false;
+  return Object.entries(desired).some(
+    ([key, child]) =>
+      Object.hasOwn(recorded, key) &&
+      mixesReferenceWhereMasked((recorded as Record<string, unknown>)[key], child)
+  );
 }
 
 function maskedWhere(recorded: unknown, desired: unknown): unknown {

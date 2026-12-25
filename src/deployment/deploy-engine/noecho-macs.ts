@@ -1,7 +1,13 @@
 import type { DeployEngine } from '../deploy-engine.js';
 import type { CloudFormationTemplate, UpdateContext } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
-import { noEchoParametersReadBy, type NoEchoPositionSources } from '../secret-redaction.js';
+import {
+  noEchoParametersReadBy,
+  type NoEchoPositionSources,
+  type RecordedSecretValues,
+} from '../secret-redaction.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../secret-redaction/nested-stack/parameter-tables.js';
+import { resolvedThroughParameter } from '../secret-redaction/reference-provenance.js';
 import type { BindingFingerprinter } from '../masked-property-fingerprints.js';
 import {
   DROPPED_PASSED_SECRET_MACS,
@@ -51,6 +57,22 @@ export function noEchoMacCover(
     cover.set(key, new Set(parameters));
   }
   return cover;
+}
+
+/**
+ * A nested stack is entered where its parameters read a reference through a parameter or a
+ * mapping: only a resource in it tells whether a rotated value is sent.
+ */
+export function boundCover(
+  resourceType: string,
+  secrets: RecordedSecretValues | undefined,
+  cover: ReadonlyMap<string, ReadonlySet<string>>
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const enters =
+    resourceType === NESTED_STACK_RESOURCE_TYPE &&
+    secrets !== undefined &&
+    resolvedThroughParameter(secrets);
+  return enters ? new Map() : cover;
 }
 
 export async function noEchoMacInputBindingsFor(

@@ -90,6 +90,7 @@ import {
   noEchoPositionSources,
 } from './noecho.js';
 import {
+  boundCover,
   noEchoMacCover,
   noEchoMacInputBindingsFor,
   passedSecretMacEntriesFor,
@@ -193,7 +194,7 @@ export async function provisionCreate(
   await noEchoMacInputBindingsFor(
     engine,
     logicalId,
-    macCover,
+    boundCover(resourceType, context.recordedSecretValues, macCover),
     fingerprinter,
     engine.secretsRun.perResourceInputFingerprints.get(logicalId)
   );
