@@ -88,6 +88,7 @@ export class ReplacementRunState {
 
   /** Before the old resource's delete is sent: a failed one may have removed or stripped it. */
   noteOldDeleteSent(logicalId: string): void {
+    this.sdkUpdates.delete(logicalId);
     if (this.replacementAttempts.has(logicalId)) {
       this.replacementAttempts.set(logicalId, 'old-delete-sent');
     }
@@ -101,7 +102,7 @@ export class ReplacementRunState {
     }
   }
 
-  /** Updates an SDK provider was asked to make: it never removes the resource it updates. */
+  /** SDK-route updates that sent no delete: the provider never removes the resource it updates. */
   readonly sdkUpdates = new Set<string>();
 
   /** The journal fields saying what a failed UPDATE may have done to the recorded resource. */

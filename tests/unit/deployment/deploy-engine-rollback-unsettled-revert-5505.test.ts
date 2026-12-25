@@ -625,20 +625,26 @@ describe('a resource deleted outside cdkd, updated on the SDK route (go-to-k/cdk
   ] as const) {
     it(`never re-creates a resource that goes missing after a first read that ${first}`, async () => {
       const create = vi.fn(async () => ({ physicalId: 'stream', attributes: {} }));
+      let failed = false;
       let reads = 0;
       const run = await deploy({
         template: encrypted,
         update: async (_call, context) => {
           context?.markUnsettled?.(ENC);
+          failed = true;
           throw failure('ResourceInUseException');
         },
         moving: () => [ENC],
         live: () => ({}),
-        read: async () => (++reads === 1 ? answer() : RESOURCE_NOT_FOUND),
+        read: async () => {
+          if (!failed) return { DeliveryStreamName: 'stream' };
+          return ++reads === 1 ? answer() : RESOURCE_NOT_FOUND;
+        },
         create,
         options: { unsettledRevertWait: { timeoutMs: 60_000, pollMs: 5 } },
       });
       expect(reads).toBeGreaterThan(1);
+      expect(infoed('to settle before reverting')).toBe(true);
       expect(create).not.toHaveBeenCalled();
       expect(infoed('re-creating')).toBe(false);
       expect(warned('AWS reports this resource no longer exists (deleted outside cdkd)')).toBe(true);

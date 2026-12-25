@@ -623,6 +623,14 @@ describe('every place that throws the refusal (#9195)', () => {
   });
 });
 
+it("an SDK update whose fallback sent the old copy's delete no longer rules out its own removal", () => {
+  const run = new ReplacementRunState();
+  run.sdkUpdates.add(ID);
+  expect(run.updateAttemptFields(ID)).toEqual({ updatedViaSdk: true });
+  run.noteOldDeleteSent(ID);
+  expect(run.updateAttemptFields(ID)).toEqual({});
+});
+
 it('a delete-first replacement that removed the old copy has its own field', () => {
   const run = new ReplacementRunState();
   run.noteReplacementAttempt(ID);
