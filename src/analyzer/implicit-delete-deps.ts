@@ -1,7 +1,9 @@
 import {
   RETAINED_ARN_PATHS,
+  LOWER_CASED_NAME_TYPES,
   RETAINED_ID_LISTS,
   RETAINED_ID_MEMBERS,
+  RETAINED_NAMES,
   RETAINED_OTHER_KEYS,
 } from './implicit-delete-retained-tables.js';
 import * as cc from '../provisioning/cc-top-level-removals.js';
@@ -422,8 +424,7 @@ function targetReferenceKeys(target: DeleteOrderingResource): string[] {
   const keys = [typedId(target.resourceType, id)];
   const scoped = target[cleanupApiTarget] ?? otherTargetId(target);
   if (scoped !== undefined) keys.push(typedId(target.resourceType, scoped));
-  // DMS stores a subnet group name in lower case; the record may keep the template's spelling.
-  if (target.resourceType === 'AWS::DMS::ReplicationSubnetGroup' && id !== id.toLowerCase()) {
+  if (LOWER_CASED_NAME_TYPES.has(target.resourceType) && id !== id.toLowerCase()) {
     keys.push(typedId(target.resourceType, id.toLowerCase()));
   }
   const arn = id.startsWith('arn:') ? canonicalArn(id) : recordedTargetArn(target);
@@ -490,10 +491,20 @@ function addRetainedId(
     for (const [type, ...members] of paths) addArnsAt(result, type, value, members);
     return;
   }
-  const nested = RETAINED_ID_MEMBERS.get(resource.resourceType);
-  if (nested?.key === key) {
-    for (const [member, type, pattern] of nested.members) {
-      const held = (value as Record<string, unknown> | null)?.[member];
+  const name = RETAINED_NAMES.get(resource.resourceType)?.get(key);
+  if (name) {
+    const [type, pattern] = name;
+    if (typeof value === 'string' && pattern.test(value)) {
+      result.add(typedId(type, LOWER_CASED_NAME_TYPES.has(type) ? value.toLowerCase() : value));
+    }
+    return;
+  }
+  const nested = RETAINED_ID_MEMBERS.get(resource.resourceType)?.get(key);
+  if (nested) {
+    for (const [path, type, pattern] of nested) {
+      const held = path
+        .split('.')
+        .reduce<unknown>((at, member) => (at as Record<string, unknown> | null)?.[member], value);
       for (const id of Array.isArray(held) ? held : [held]) {
         if (typeof id === 'string' && pattern.test(id)) result.add(typedId(type, id));
       }
@@ -518,14 +529,6 @@ function addRetainedId(
       }
       break;
     }
-    case 'AWS::DAX::Cluster.ParameterGroupName':
-      if (/^[a-z][a-z0-9-]*$/i.test(value)) result.add(typedId('AWS::DAX::ParameterGroup', value));
-      break;
-    case 'AWS::DMS::InstanceProfile.SubnetGroupIdentifier':
-      if (/^[a-z0-9._-]+$/i.test(value)) {
-        result.add(typedId('AWS::DMS::ReplicationSubnetGroup', value.toLowerCase()));
-      }
-      break;
     case 'AWS::Redshift::Cluster.ElasticIp':
       if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) result.add(typedId('AWS::EC2::EIP', value));
       break;
@@ -578,6 +581,9 @@ function addRetainedId(
     case 'AWS::EC2::Instance.HostId':
       if (/^h-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::Host', value));
       break;
+    case 'AWS::AppConfig::ConfigurationProfile.KmsKeyIdentifier':
+    case 'AWS::CustomerProfiles::Domain.DefaultEncryptionKey':
+    case 'AWS::DSQL::Cluster.KmsEncryptionKey':
     case 'AWS::DocDB::DBCluster.MasterUserSecretKmsKeyId':
     case 'AWS::KinesisVideo::Stream.KmsKeyId':
     case 'AWS::Logs::LogAnomalyDetector.KmsKeyId':
@@ -615,10 +621,12 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
       continue;
     }
     if (
-      /ids?$|^SecurityGroups$/i.test(key) ||
+      /ids?$/i.test(key) ||
+      RETAINED_ID_LISTS.get(resource.resourceType)?.has(key) ||
+      RETAINED_NAMES.get(resource.resourceType)?.has(key) ||
       RETAINED_ARN_PATHS.get(resource.resourceType)?.has(key) ||
       RETAINED_OTHER_KEYS.get(resource.resourceType) === key ||
-      RETAINED_ID_MEMBERS.get(resource.resourceType)?.key === key
+      RETAINED_ID_MEMBERS.get(resource.resourceType)?.has(key)
     ) {
       addRetainedId(result, resource, key, value);
       continue;

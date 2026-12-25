@@ -1,12 +1,15 @@
 /** Where a property that AWS keeps after its removal holds the ids and ARNs of other resources. */
 const SG: readonly [string, RegExp] = ['AWS::EC2::SecurityGroup', /^sg-[a-f0-9]+$/];
 const SUBNET: readonly [string, RegExp] = ['AWS::EC2::Subnet', /^subnet-[a-f0-9]+$/];
+const VPC: readonly [string, RegExp] = ['AWS::EC2::VPC', /^vpc-[a-f0-9]+$/];
 const CERT: readonly [string, RegExp] = ['AWS::Transfer::Certificate', /^cert-[a-f0-9]+$/];
 const DOMAIN: readonly [string, RegExp] = ['AWS::SecurityAgent::TargetDomain', /^td-[a-f0-9-]+$/];
 export const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, RegExp]>>([
   ['AWS::AmazonMQ::Broker', new Map([['SecurityGroups', SG]])],
+  ['AWS::AutoScaling::AutoScalingGroup', new Map([['VPCZoneIdentifier', SUBNET]])],
   ['AWS::DocDB::DBCluster', new Map([['VpcSecurityGroupIds', SG]])],
   ['AWS::DAX::Cluster', new Map([['SecurityGroupIds', SG]])],
+  ['AWS::DMS::InstanceProfile', new Map([['VpcSecurityGroups', SG]])],
   ['AWS::DMS::ReplicationInstance', new Map([['VpcSecurityGroupIds', SG]])],
   [
     'AWS::DocDBElastic::Cluster',
@@ -58,6 +61,18 @@ export const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly A
     'AWS::EMRServerless::Application',
     new Map<string, readonly ArnPath[]>([
       ['IdentityCenterConfiguration', [['AWS::SSO::Instance', 'IdentityCenterInstanceArn']]],
+    ]),
+  ],
+  [
+    'AWS::GroundStation::MissionProfile',
+    new Map<string, readonly ArnPath[]>([
+      [
+        'StreamsKmsKey',
+        [
+          ['AWS::KMS::Key', 'KmsKeyArn'],
+          ['AWS::KMS::Alias', 'KmsAliasArn'],
+        ],
+      ],
     ]),
   ],
   [
@@ -133,41 +148,160 @@ export const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly A
   ],
 ]);
 
-/** Kept references whose name does not end in Id(s) or Arn(s). */
+/** Other kept references, each read by its own rule. */
 export const RETAINED_OTHER_KEYS: ReadonlyMap<string, string> = new Map([
-  ['AWS::DAX::Cluster', 'ParameterGroupName'],
-  ['AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier'],
+  ['AWS::AppConfig::ConfigurationProfile', 'KmsKeyIdentifier'],
+  ['AWS::CustomerProfiles::Domain', 'DefaultEncryptionKey'],
+  ['AWS::DSQL::Cluster', 'KmsEncryptionKey'],
   ['AWS::Redshift::Cluster', 'ElasticIp'],
   ['AWS::SecurityLake::DataLake', 'EncryptionConfiguration'],
   ['AWS::WorkSpaces::Workspace', 'VolumeEncryptionKey'],
 ]);
 
+const NAME = /^[a-z0-9._-]+$/i;
+const DATABREW_NAME = /^[\w .-]+$/;
+/** Kept properties that hold the name of another stack resource, which is its physical id. */
+export const RETAINED_NAMES = new Map<string, ReadonlyMap<string, readonly [string, RegExp]>>([
+  [
+    'AWS::CodeDeploy::DeploymentGroup',
+    new Map([['DeploymentConfigName', ['AWS::CodeDeploy::DeploymentConfig', NAME]]]),
+  ],
+  ['AWS::DAX::Cluster', new Map([['ParameterGroupName', ['AWS::DAX::ParameterGroup', NAME]]])],
+  [
+    'AWS::DataBrew::Job',
+    new Map([
+      ['DatasetName', ['AWS::DataBrew::Dataset', DATABREW_NAME]],
+      ['ProjectName', ['AWS::DataBrew::Project', DATABREW_NAME]],
+    ]),
+  ],
+  [
+    'AWS::DMS::InstanceProfile',
+    new Map([['SubnetGroupIdentifier', ['AWS::DMS::ReplicationSubnetGroup', NAME]]]),
+  ],
+  [
+    'AWS::DocDB::DBCluster',
+    new Map([['DBClusterParameterGroupName', ['AWS::DocDB::DBClusterParameterGroup', NAME]]]),
+  ],
+  [
+    'AWS::ElastiCache::CacheCluster',
+    new Map([['CacheParameterGroupName', ['AWS::ElastiCache::ParameterGroup', NAME]]]),
+  ],
+  [
+    'AWS::MemoryDB::Cluster',
+    new Map([['ParameterGroupName', ['AWS::MemoryDB::ParameterGroup', NAME]]]),
+  ],
+  [
+    'AWS::Neptune::DBCluster',
+    new Map([['DBClusterParameterGroupName', ['AWS::Neptune::DBClusterParameterGroup', NAME]]]),
+  ],
+  [
+    'AWS::Neptune::DBInstance',
+    new Map([['DBParameterGroupName', ['AWS::Neptune::DBParameterGroup', NAME]]]),
+  ],
+  [
+    'AWS::RDS::DBCluster',
+    new Map([
+      ['DBClusterParameterGroupName', ['AWS::RDS::DBClusterParameterGroup', NAME]],
+      ['Domain', ['AWS::DirectoryService::MicrosoftAD', /^d-[a-f0-9]+$/]],
+    ]),
+  ],
+  [
+    'AWS::RDS::DBInstance',
+    new Map([
+      ['DBParameterGroupName', ['AWS::RDS::DBParameterGroup', NAME]],
+      ['OptionGroupName', ['AWS::RDS::OptionGroup', NAME]],
+    ]),
+  ],
+  ['AWS::SSM::Association', new Map([['Name', ['AWS::SSM::Document', NAME]]])],
+]);
+
+/** These services store the name in lower case; a record may keep the template's spelling. */
+export const LOWER_CASED_NAME_TYPES: ReadonlySet<string> = new Set([
+  'AWS::DAX::ParameterGroup',
+  'AWS::DMS::ReplicationSubnetGroup',
+  'AWS::DocDB::DBClusterParameterGroup',
+  'AWS::ElastiCache::ParameterGroup',
+  'AWS::MemoryDB::ParameterGroup',
+  'AWS::Neptune::DBClusterParameterGroup',
+  'AWS::Neptune::DBParameterGroup',
+  'AWS::RDS::DBClusterParameterGroup',
+  'AWS::RDS::DBParameterGroup',
+  'AWS::RDS::OptionGroup',
+]);
+
 type IdMember = readonly [member: string, targetType: string, pattern: RegExp];
-/** Kept objects that hold bare ids in their members, each one id or a list. */
+/** Kept objects that hold bare ids in their members (a dotted path), each one id or a list. */
 export const RETAINED_ID_MEMBERS: ReadonlyMap<
   string,
-  { readonly key: string; readonly members: readonly IdMember[] }
-> = new Map([
+  ReadonlyMap<string, readonly IdMember[]>
+> = new Map<string, ReadonlyMap<string, readonly IdMember[]>>([
   [
     'AWS::AppStream::Fleet',
-    {
-      key: 'DomainJoinInfo',
-      members: [['DirectoryName', 'AWS::AppStream::DirectoryConfig', /./]],
-    },
+    new Map<string, readonly IdMember[]>([
+      ['DomainJoinInfo', [['DirectoryName', 'AWS::AppStream::DirectoryConfig', /./]]],
+      [
+        'VpcConfig',
+        [
+          ['SecurityGroupIds', ...SG],
+          ['SubnetIds', ...SUBNET],
+        ],
+      ],
+    ]),
+  ],
+  [
+    'AWS::CodeBuild::Project',
+    new Map<string, readonly IdMember[]>([
+      [
+        'VpcConfig',
+        [
+          ['SecurityGroupIds', ...SG],
+          ['Subnets', ...SUBNET],
+          ['VpcId', ...VPC],
+        ],
+      ],
+    ]),
   ],
   [
     'AWS::CodeConnections::Host',
-    {
-      key: 'VpcConfiguration',
-      members: [
-        ['SecurityGroupIds', ...SG],
-        ['SubnetIds', ...SUBNET],
-        ['VpcId', 'AWS::EC2::VPC', /^vpc-[a-f0-9]+$/],
+    new Map<string, readonly IdMember[]>([
+      [
+        'VpcConfiguration',
+        [
+          ['SecurityGroupIds', ...SG],
+          ['SubnetIds', ...SUBNET],
+          ['VpcId', ...VPC],
+        ],
       ],
-    },
+    ]),
+  ],
+  [
+    'AWS::ECS::Service',
+    new Map<string, readonly IdMember[]>([
+      [
+        'NetworkConfiguration',
+        [
+          ['AwsvpcConfiguration.SecurityGroups', ...SG],
+          ['AwsvpcConfiguration.Subnets', ...SUBNET],
+        ],
+      ],
+    ]),
+  ],
+  [
+    'AWS::EMRServerless::Application',
+    new Map<string, readonly IdMember[]>([
+      [
+        'NetworkConfiguration',
+        [
+          ['SecurityGroupIds', ...SG],
+          ['SubnetIds', ...SUBNET],
+        ],
+      ],
+    ]),
   ],
   [
     'AWS::WorkSpaces::Directory',
-    { key: 'WorkspaceCreationProperties', members: [['CustomSecurityGroupId', ...SG]] },
+    new Map<string, readonly IdMember[]>([
+      ['WorkspaceCreationProperties', [['CustomSecurityGroupId', ...SG]]],
+    ]),
   ],
 ]);
