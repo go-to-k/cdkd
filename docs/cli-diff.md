@@ -133,6 +133,10 @@ deploy will treat that property.
   Since the old resource is gone before the deploy succeeds, the line ends
   `— a failed deploy's rollback does not restore what AWS held for it beyond
   its recorded properties`.
+- `[requires replacement: AWS cannot update this resource type in place; ...]`:
+  the type has no update handler, so any change deletes the resource and creates
+  it again. `may require replacement` means that only the deploy can tell whether
+  anything changes.
 - `(known after deploy)`: the new value refers to a resource this deploy will
   create, so the value does not exist yet. A value this diff could not read,
   such as a missing SSM parameter, prints the same way.

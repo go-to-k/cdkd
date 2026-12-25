@@ -175,9 +175,9 @@ before you pass it:
 cdkd diff MyStack --recursive
 ```
 
-The diff shows the replacements that a template change causes. It cannot show
-a replacement that follows a rejected update, because cdkd decides that one
-during the deploy.
+The diff shows the replacements that a template change causes, and those of a
+type AWS cannot update at all. It cannot show a replacement that cdkd learns of
+only when AWS rejects the update during the deploy.
 
 The flag also lets a replacement empty the old resource. cdkd normally refuses
 to delete a non-empty S3 bucket or an ECR repository that has images, unless

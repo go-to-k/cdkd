@@ -15,6 +15,7 @@ import {
 import { isScrutinizedProperty, SecurityChanges } from './security-changes.js';
 import { securityDiffTemplates, undecidedChanges, type UndecidedValue } from './security-diff.js';
 import { isCertainReplacement } from './replacement-certainty.js';
+import { refusedUpdateVerdict } from './diff-calculator/immutable-type-replacement.js';
 import {
   PROVIDER_REPLACEMENT_PLANNERS,
   providerReplacementReason,
@@ -160,6 +161,14 @@ function withoutProperties(
 ): ResourceChange | undefined {
   if (!remaining.length && !change.attributeChanges?.length) return undefined;
   const copy = { ...change, propertyChanges: remaining };
+  if (copy.updateUnsupported !== undefined) {
+    const verdict = refusedUpdateVerdict(copy);
+    if (verdict === undefined) {
+      delete copy.providerReplacement;
+      delete copy.updateUnsupported;
+    } else copy.updateUnsupported = verdict;
+    return copy;
+  }
   // Some SDK update handlers replace internally, and a certain replacement may have superseded
   // that marker: re-plan on the remaining properties.
   if (

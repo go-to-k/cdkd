@@ -114,8 +114,9 @@ versions of the AWS CDK CLI read `allowChange` too.
 
 ### What the checks do not stop
 
-`cdkd diff` cannot list a replacement cdkd falls back to when AWS rejects an
-update; `requireApproval` stops before it. Neither stops a [few replacements](cli-deploy-safety-ci-flags.md#a-question-during-the-deploy)
+`cdkd diff` lists the replacement of a type AWS cannot update at all. It cannot
+list one that cdkd learns of only when AWS rejects an update; `requireApproval`
+stops before it. Neither stops a [few replacements](cli-deploy-safety-ci-flags.md#a-question-during-the-deploy)
 made inside one update, such as a custom resource whose handler returns a new
 ID. `RemovalPolicy.RETAIN` keeps the old resource through a replacement,
 except one made inside such an update: an SNS subscription or a Route 53 record

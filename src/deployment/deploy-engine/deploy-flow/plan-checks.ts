@@ -519,7 +519,7 @@ async function refuseInUseExportChanges(
             pc.provisionalReplacement !== true
         ) ||
           record.resourceType !== change.resourceType ||
-          change.providerReplacement !== undefined)) ||
+          (change.providerReplacement !== undefined && change.updateUnsupported !== 'may'))) ||
       recreateTargetIdsFor(engine.options.recreateTargets, stackName)?.has(logicalId) === true
     );
   };
