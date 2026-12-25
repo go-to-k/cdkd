@@ -23,6 +23,7 @@ import {
 } from '../secret-redaction/recorded-secrecy.js';
 import { baselineHoldingExpected } from '../expected-baseline.js';
 import { withoutDroppedTags } from '../dropped-tags.js';
+import { neverAppliesUpdate } from '../../provisioning/cloud-control/never-applied-updates.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
 
@@ -60,6 +61,7 @@ export function unappliedSentCandidates(
     .filter(
       (key) =>
         !(unread && key === 'Tags') &&
+        !neverAppliesUpdate(record.resourceType, key) &&
         Object.hasOwn(before, key) &&
         Object.hasOwn(readback, key) &&
         comparableRecordedValue(current[key]) &&

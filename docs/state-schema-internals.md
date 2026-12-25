@@ -1802,7 +1802,13 @@ still changing; `Tags` keeps the record's side. After the update (the deploy,
 both rollback revert arms and `drift --revert`) the name is cleared only when
 AWS is no longer changing it and holds the requested value under drift's
 comparator (a block sent whole for #9131 instead when the confirmation above saw
-the value of each declared member AWS does not show held under another name); otherwise it stays on the new record. `drift --accept` clears it
+the value of each declared member AWS does not show held under another name). In a
+deploy's own rollback, a scalar AWS filled in inside a list element is left out
+of that comparison when neither the record nor the reverted update set it. A
+name an earlier deploy may still have a hand in is excluded
+(`UpdateContext.attemptsKnown`, #9303). A deploy never keeps a property whose
+service has no update API for it unsettled (`never-applied-updates.ts`, #9302).
+Otherwise it stays on the new record. `drift --accept` clears it
 without that check: it records the live value, so record and AWS agree by
 construction. The record the update writes carries no field, which clears it.
 `recordAfterRollbackUpdate` drops it (a rollback revert, `--revert-failed`,

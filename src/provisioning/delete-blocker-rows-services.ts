@@ -80,6 +80,13 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
         `${T}ec2-eip-delete-disassociate-6715.test.ts`,
         'disassociates its own instance association after an InUse refusal, then releases'
       ),
+      handled(
+        'the association a deleted load balancer still holds',
+        `${P}ec2/igw-eip.ts`,
+        'releaseOnceLetGo',
+        `${T}ec2-eip-service-hold-9305.test.ts`,
+        'waits until AWS shows no association, then releases'
+      ),
     ],
   },
   none('AWS::EC2::VPC', 'DeleteVpcCommand', perms('ec2:DeleteVpc, ec2:DescribeVpcs')),

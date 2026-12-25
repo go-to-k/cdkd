@@ -5,6 +5,7 @@ import {
   valueMentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { sentAsRead } from './kms-key-spelling.js';
+import { withoutNeverApplied } from './never-applied-updates.js';
 import { accountKey } from '../policy-document-content.js';
 import type { JsonPatchGenerator, JsonPatchOp } from '../json-patch-generator.js';
 import type { UpdateContext } from '../../types/resource/contexts.js';
@@ -367,14 +368,21 @@ function canonical(value: unknown): unknown {
  */
 export function unappliedDeclaredPaths(
   resourceType: string,
-  args: Parameters<typeof unappliedUpdatePaths>[0] & { physicalId?: string | undefined }
+  {
+    update,
+    ...args
+  }: Parameters<typeof unappliedUpdatePaths>[0] & {
+    physicalId?: string | undefined;
+    update?: Parameters<typeof withoutNeverApplied>[3];
+  }
 ): ReturnType<typeof unappliedUpdatePaths> {
   const { physicalId, live } = args;
-  return unappliedUpdatePaths(
+  const paths = unappliedUpdatePaths(
     comparedWithoutServiceAdded(resourceType, {
       ...args,
       previous: sentAsRead(resourceType, physicalId, args.previous, live),
       desired: sentAsRead(resourceType, physicalId, args.desired, live),
     })
   );
+  return update === undefined ? paths : withoutNeverApplied(resourceType, paths, args, update);
 }
