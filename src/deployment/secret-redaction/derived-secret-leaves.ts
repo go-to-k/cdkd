@@ -7,7 +7,6 @@ import {
   secretReferencesConsumedBy,
 } from './consumed-references.js';
 import { dynamicReferenceSpans, dynamicReferenceTokens } from './redact-path/reference-tokens.js';
-import { declaresNoEcho } from '../noecho-declared.js';
 import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
 import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
 import {
@@ -186,17 +185,24 @@ export function recordDerivedSecretText(
     );
   // Template literals and public parameter values are never needles, or that public text gets
   // masked wherever it stands.
+  const own = templateLiteralsOf(node);
   const literals = [
-    ...templateLiteralsOf(node),
+    ...own,
     ...(template === undefined ? [] : wholeTemplateLiteralsOf(template)),
     ...publicInputs(),
   ];
+  // The author hid this value, so the same text elsewhere in the template does not make it public.
+  const hidden = readsNoEcho(node) ? [...noEcho.values()].flat() : [];
+  const isPublicText = (text: string): boolean =>
+    (hidden.some((secret) => secret.includes(text)) ? own : literals).some((literal) =>
+      literal.includes(text)
+    );
   const walk = (value: unknown): void => {
     if (typeof value === 'string') {
       if (
         value.length >= MIN_NEEDLE_LENGTH &&
         dynamicReferenceTokens(value).length === 0 &&
-        !literals.some((literal) => literal.includes(value)) &&
+        !isPublicText(value) &&
         !plaintexts.includes(value) &&
         carriesSecretText(value)
       ) {
@@ -218,19 +224,9 @@ function containsIntrinsic(node: unknown, key: string): boolean {
 function wholeTemplateLiteralsOf(template: object): readonly string[] {
   const known = literalsByTemplate.get(template);
   if (known !== undefined) return known;
-  const literals = templateLiteralsOf(withoutNoEchoDefaults(template));
+  const literals = templateLiteralsOf(template);
   literalsByTemplate.set(template, literals);
   return literals;
-}
-
-function withoutNoEchoDefaults(template: object): object {
-  const { Parameters: parameters } = template as { Parameters?: unknown };
-  if (parameters === null || typeof parameters !== 'object') return template;
-  const shown = Object.entries(parameters).map(([name, spec]) => [
-    name,
-    declaresNoEcho(spec) ? {} : (spec as unknown),
-  ]);
-  return { ...template, Parameters: Object.fromEntries(shown) as object };
 }
 
 const literalsByTemplate = new WeakMap<object, readonly string[]>();

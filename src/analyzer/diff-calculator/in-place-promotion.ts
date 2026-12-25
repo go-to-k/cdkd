@@ -9,7 +9,6 @@ import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
-import { unprovenProducerWarning } from './redaction-masks.js';
 import { propertyNamedBy } from '../../deployment/secret-redaction/repeated-property.js';
 import type { DiffCalculator } from '../diff-calculator.js';
 import { secretEchoOracle, usedParts, visibleMove } from './secret-echo.js';
@@ -51,9 +50,7 @@ export function promoteInPlaceAttributeDependents(
   freshParameters?: ReadonlySet<string>,
   recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined,
   replaces?: (logicalId: string) => boolean,
-  conditions?: Readonly<Record<string, boolean>>,
-  /** The create-only reads already warned of. */
-  onUnproven?: Set<string>
+  conditions?: Readonly<Record<string, boolean>>
 ): boolean {
   const changedPropsByUpstream = new Map<string, Set<string>>();
   const inPlaceUpdateTypeByUpstream = new Map<string, string>();
@@ -196,14 +193,6 @@ export function promoteInPlaceAttributeDependents(
           siblingsOf(change)
         );
       const own = change.propertyChanges?.find((pc) => pc.path === propKey);
-      if (!ownChange && !listed && hidden === 'unknown' && ceiling().requiresReplacement) {
-        const site = `${dependentId}.${propKey}`;
-        if (onUnproven !== undefined && !onUnproven.has(site)) {
-          onUnproven.add(site);
-          this.logger.warn(unprovenProducerWarning(dependentId, propKey));
-        }
-        continue;
-      }
       if (ownChange && matched && !recheck) {
         const wasRecheck = own !== undefined && recheckRows.delete(own);
         if (raiseSyntheticRow(change, propKey, ceiling) || wasRecheck) {

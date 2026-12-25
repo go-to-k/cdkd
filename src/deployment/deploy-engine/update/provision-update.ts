@@ -38,7 +38,14 @@ import {
   liveHoldsFreshLeaves,
 } from '../../deploy-value-equality.js';
 import { noEchoLeavesOf, valueAtCoordinate } from '../../secret-redaction.js';
-import { withRebaselinedFingerprints } from '../../masked-property-fingerprints.js';
+import {
+  maskedPropertyFingerprint,
+  maskedPropertyFingerprintsOf,
+  withRebaselinedFingerprints,
+} from '../../masked-property-fingerprints.js';
+import { isPublicPiece } from '../../secret-redaction/consumed-references.js';
+import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redaction-masks.js';
+import { maskedMoveReadBy, noteMaskedMoves } from '../producer-moves.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { readsProducerReplacedThisRun, setAtCoordinate } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
@@ -138,6 +145,7 @@ export async function provisionUpdate(
     suppliesFreshMaskOnlyValue,
     provenanceUnchanged,
     recordMatchesDesired,
+    unprovenKeys,
     sendsUnproven,
     repairedRepeats,
     unsettledNames,
@@ -301,6 +309,16 @@ export async function provisionUpdate(
       splitPieces.proven
     );
   }
+  /** Text beside the secret of another resource, written as before: it cannot have moved. */
+  const readsPublicPiece = (key: string): boolean => {
+    const source = desiredProps[key];
+    return (
+      typeof source === 'object' &&
+      source !== null &&
+      isPublicPiece(updateSecrets, source) &&
+      maskedPropertyFingerprintsOf(currentResource).get(key) === maskedPropertyFingerprint(source)
+    );
+  };
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
@@ -364,6 +382,11 @@ export async function provisionUpdate(
         lowered.push(pc);
         continue;
       }
+      if (freshLeaves.length > 0 && !nested && !forced && readsPublicPiece(pc.path)) {
+        noEchoHeldPaths.add(pc.path);
+        lowered.push({ ...pc, requiresReplacement: false });
+        continue;
+      }
       if (freshLeaves.length > 0 && !nested) {
         // A Type change replaces anyway, and the record's provider describes the OLD type: no
         // read.
@@ -396,12 +419,14 @@ export async function provisionUpdate(
           lowered.push({ ...pc, requiresReplacement: false });
           continue;
         }
-        if (
-          verdict !== 'held' &&
-          verdict !== 'differs' &&
-          !forced &&
-          (await resolved.sameText(pc.path))
-        ) {
+        const unread = verdict !== 'held' && verdict !== 'differs' && !forced;
+        if (unread && maskedMoveReadBy(engine, desiredProps[pc.path], conditions) === 'unknown') {
+          engine.logger.warn(unprovenProducerWarning(logicalId, pc.path));
+          noEchoHeldPaths.add(pc.path);
+          lowered.push({ ...pc, requiresReplacement: false });
+          continue;
+        }
+        if (unread && (await resolved.sameText(pc.path))) {
           engine.logger.warn(
             safeMsg`${logicalId}.${pc.path} is a create-only property written from the same secret as before, and AWS could not confirm its value (${verdict}). It is not replaced: if the secret was rotated, deploy with --replace-resource ${logicalId} to apply the new value.`
           );
@@ -443,6 +468,7 @@ export async function provisionUpdate(
   const parameterSettledPaths = new Set<string>();
   const parameterHeldKeys = new Set<string>();
   const parameterUnreadablePaths: string[] = [];
+  const readBackOther = new Set<string>();
   // Only unreported keys may be settled by MACs: replays never send unreadable ones, so AWS cannot
   // diverge from a MAC.
   const parameterUnreportedPaths = new Set<string>();
@@ -538,6 +564,8 @@ export async function provisionUpdate(
         if (verdict === 'held') {
           parameterSettledPaths.add(key);
           parameterHeldKeys.add(key);
+        } else if (verdict === 'differs') {
+          readBackOther.add(key);
         } else if (verdict === 'not-readable') {
           parameterUnreadablePaths.push(key);
           parameterUnreportedPaths.add(key);
@@ -599,6 +627,17 @@ export async function provisionUpdate(
   // recreate target.
   const confirmedPaths = new Set([...noEchoHeldPaths, ...parameterSettledPaths]);
   if (!sendsUnproven(confirmedPaths)) engine.secretsRun.sentUnprovenMask.delete(logicalId);
+  noteMaskedMoves(
+    engine,
+    logicalId,
+    unprovenKeys.filter((key) => !confirmedPaths.has(key)),
+    (key) =>
+      movedAsWritten(key) ||
+      macChangedPaths.has(key) ||
+      readBackOther.has(key) ||
+      producerReplaced(key) ||
+      maskedMoveReadBy(engine, desiredProps[key], conditions) === 'moved'
+  );
   if (
     confirmedPaths.size > 0 &&
     mayTakeNoChangeSkip &&

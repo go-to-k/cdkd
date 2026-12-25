@@ -688,6 +688,7 @@ export async function compareWithRecord(
     suppliesFreshMaskOnlyValue,
     provenanceUnchanged,
     recordMatchesDesired,
+    unprovenKeys,
     sendsUnproven,
     repairedRepeats: repeatedRepairs.size > 0,
     unsettledNames,

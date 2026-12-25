@@ -109,6 +109,17 @@ export function secretSplitHarness(): Harness {
       h.sent.push(`delete ${id}`);
     },
     getAttribute: async () => undefined,
+    get import() {
+      return h.readsBack
+        ? async (input: { logicalId: string; knownPhysicalId?: string }) =>
+            live.has(input.logicalId)
+              ? {
+                  physicalId: input.knownPhysicalId!,
+                  attributes: attributesOf(live.get(input.logicalId)!),
+                }
+              : null
+        : undefined;
+    },
     get readCurrentState() {
       return h.readsBack
         ? async (_physicalId: string, id: string) => structuredClone(live.get(id))

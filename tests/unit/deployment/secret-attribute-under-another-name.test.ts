@@ -174,3 +174,59 @@ describe('an attribute that holds the secret its producer was sent', () => {
     else expect(error).toContain(`Cannot resolve P.${row.attribute} for R`);
   });
 });
+
+describe('a piece of a NoEcho value whose text the template also spells', () => {
+  const PIECE = VALUES['db']!.split('-')[1]!;
+  const SPELLED = {
+    'its own Default': {},
+    'the Description of another resource': { description: `about ${PIECE}` },
+    'the Description of the producer': { own: PIECE },
+    'the Default of a public parameter': { shown: PIECE },
+  };
+  it.each(
+    Object.entries(SPELLED).flatMap(([name, where]) =>
+      [true, false].map((kms) => ({ name, where, kms }))
+    )
+  )('$name, KMS $kms', async ({ where, kms }) => {
+    const { description, own, shown } = where as Record<string, string | undefined>;
+    const template = (text: string): CloudFormationTemplate => {
+      const producer = READERS.Value(SHAPES.piece({ Ref: 'In' }));
+      return stack(
+        {
+          P: { ...producer, Properties: { ...producer.Properties, Description: own ?? 'd' } },
+          ...(description && { Q: READERS.Value(description) }),
+          ...Object.fromEntries(
+            ATTRIBUTES.map((attribute) => {
+              const reader = READERS.Value({ 'Fn::GetAtt': ['P', attribute] });
+              return [
+                `R${attribute}`,
+                { ...reader, Properties: { ...reader.Properties, Description: text } },
+              ];
+            })
+          ),
+        },
+        {
+          Parameters: {
+            In: { Type: 'String', NoEcho: true, Default: VALUES['db'] },
+            ...(shown && { Shown: { Type: 'String', Default: shown } }),
+          },
+        }
+      );
+    };
+    const h = started(kms);
+    await h.deploy(template('a'));
+    const { Description: _own, ...sent } = recordOf(h, 'P').properties!;
+    const { Description: _back, ...returned } = recordOf(h, 'P').attributes!;
+    expect(JSON.stringify([sent, returned])).not.toContain(PIECE);
+    for (const attribute of ATTRIBUTES) {
+      expect(JSON.stringify(recordOf(h, `R${attribute}`))).not.toContain(PIECE);
+    }
+    await h.deploy(template('a'));
+    if (kms) expect(h.sent).toEqual([]);
+    const edited = template('a');
+    edited.Resources['P']!.Properties!['Description'] = 'edited';
+    await h.deploy(edited);
+    expect(h.sent).toContain('update P');
+    expect(h.live.get('P')!['Description']).toBe('edited');
+  });
+});

@@ -3,6 +3,7 @@
 export { maskedRecordRemedyFor } from './masking/remedy.js';
 import { DeployEngine, EMPTY_SECRETS } from '../deploy-engine.js';
 import type { HeldValue } from '../rollback-executor/types.js';
+import type { MaskedMove } from './producer-moves.js';
 import type { ChildTemplateLoader, parameterInputsFor } from '../masked-property-fingerprints.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -79,6 +80,8 @@ export class SecretsRunState {
   movedKeys = new Map<string, string[]>();
   /** Producers this run sent a masked value that no fingerprint proves unchanged. */
   sentUnprovenMask = new Set<string>();
+  /** Per producer this run sent, which masked properties moved. */
+  maskedMoves = new Map<string, MaskedMove>();
   /** Updates that sent nothing, as their resources hold every value already. */
   unsentUpdates = new Set<string>();
   owedReaders: OwedReaders = new Map();

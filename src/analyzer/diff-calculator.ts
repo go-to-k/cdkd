@@ -192,8 +192,7 @@ export class DiffCalculator {
     freshParameters?: ReadonlySet<string>,
     recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined,
     replaces?: (logicalId: string) => boolean,
-    conditions?: Readonly<Record<string, boolean>>,
-    onUnproven?: Set<string>
+    conditions?: Readonly<Record<string, boolean>>
   ): boolean {
     return promoteInPlaceAttributeDependents.call(
       this,
@@ -204,8 +203,7 @@ export class DiffCalculator {
       freshParameters,
       recordedAttributesOf,
       replaces,
-      conditions,
-      onUnproven
+      conditions
     );
   }
 

@@ -337,6 +337,8 @@ export async function computeStackDiff(
     options.parentSecretParameters
   );
 
+  // A plain `ssm` token names its parameter's type only once this run looked it up.
+  const secretTokens = new Set(secretStandInTokens);
   const resolveRecordingInto =
     (
       bag: RecordedSecretValues,
@@ -375,6 +377,7 @@ export async function computeStackDiff(
         // Secret `{{resolve:...}}` refs stay unresolved: state stores the expression, and
         // resolving would print plaintext.
         skipDynamicReferences: true,
+        skippedSecretReferences: secretTokens,
         ...(attributeHealer && { attributeHealer }),
       };
       try {
@@ -863,12 +866,12 @@ export async function computeStackDiff(
   const shownChanges = new Map(
     [...changes].map(([logicalId, change]) => [
       logicalId,
-      maskResourceChangeForDisplay(change, mask, secretReaders.holds),
+      maskResourceChangeForDisplay(change, mask, secretTokens, secretReaders.holds),
     ])
   );
   const nameCorpus = printingCorpusOf(printing.maskCorpus());
   const shownOutputChanges = outputChanges.map((change) =>
-    maskOutputChangeForDisplay(change, mask, nameCorpus)
+    maskOutputChangeForDisplay(change, mask, nameCorpus, secretTokens)
   );
   if (hasMaskableValues(printing.maskCorpus())) {
     // Mask after each sanitizing step: stripping can assemble a secret that was not matchable

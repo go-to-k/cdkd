@@ -31,6 +31,7 @@ import {
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { noteSplitReferences, openPartReads } from './getatt/unresolved-reads.js';
+import { resolvedPlaintextOf } from '../secret-redaction/pairs.js';
 import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
 import {
   notePublicPiece,
@@ -438,12 +439,14 @@ function notePublicPieces(
   secrets: RecordedSecretValues
 ): void {
   if (source === null || typeof source !== 'object') return;
-  if (secretReferencesConsumedBy(secrets, source).size > 0) return;
+  const read = [...secretReferencesConsumedBy(secrets, source)].map((token) =>
+    resolvedPlaintextOf(secrets, token)
+  );
   const echo = secretEchoOf(secrets, source);
-  if (echo === undefined) return;
+  if ((echo === undefined && read.length === 0) || read.includes(undefined)) return;
   const spans: { start: number; end: number; cut: boolean }[] = [];
-  for (const value of new Set([...echo.derived, ...echo.whole])) {
-    if (value === '') continue;
+  for (const value of new Set([...(echo?.derived ?? []), ...(echo?.whole ?? []), ...read])) {
+    if (value === undefined || value === '') continue;
     for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
       spans.push({ start: at, end: at + value.length, cut: value.includes(delimiter) });
     }

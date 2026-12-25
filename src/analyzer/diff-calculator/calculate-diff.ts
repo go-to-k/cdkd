@@ -680,7 +680,6 @@ export async function calculateDiff(
     );
   }
   // Both keep-in-place calls must run before the replacement passes, or readers get promoted.
-  const unprovenReads = new Set<string>();
   keepOnlineReshardingInPlace(changes, desiredTemplate);
   keepVersionUpgradeInPlace(changes, desiredTemplate);
   do {
@@ -708,8 +707,7 @@ export async function calculateDiff(
               ? currentState.resources[logicalId]?.attributes
               : undefined,
           (logicalId) => forcedReplacements.has(logicalId),
-          scalarConversion?.conditions,
-          unprovenReads
+          scalarConversion?.conditions
         ),
         this.promoteSiblingMovedAttributeDependents(
           changes,
