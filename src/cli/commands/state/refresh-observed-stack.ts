@@ -1,3 +1,4 @@
+import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import {
@@ -355,6 +356,10 @@ export async function refreshObservedForStack(
               previous: leavesInOrderOf(redacted, resource),
               publicTokens: new Set([region, stackName]),
               provenPublic: (token) => provenPublicValue(publicSsmProof, token),
+              moved: {
+                snapshot: resource.observedProperties,
+                neverRead: getSettledWriteOnlyPropertyPaths(resource.resourceType),
+              },
             });
             const previous = resource.observedProperties;
             resource.observedProperties = redactForState(echoes.bag, {

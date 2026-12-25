@@ -1,3 +1,4 @@
+import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import type { RecordedProvenanceFields } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { isDeepStrictEqual } from 'node:util';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
@@ -424,6 +425,10 @@ export async function runAccept(
           {
             readback: outcome.awsProperties,
             isEditable: existing.observedProperties === undefined,
+            moved: {
+              snapshot: existing.observedProperties,
+              neverRead: getSettledWriteOnlyPropertyPaths(outcome.resourceType),
+            },
           },
           new Set([report.region, report.stackName])
         );

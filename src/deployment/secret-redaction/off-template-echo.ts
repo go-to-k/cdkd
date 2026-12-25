@@ -33,6 +33,7 @@ import {
   removedKeyOf,
   type PriorSecretRecord,
 } from './removed-secret-keys.js';
+import { movedSecretPaths, movedSecretTest } from './moved-secret.js';
 import {
   isRenderedElsewhere,
   maskRenderedDefinition,
@@ -216,6 +217,11 @@ export interface OffTemplateEchoInput {
   readonly publicTokens?: ReadonlySet<string> | undefined;
   readonly provenPublic?: ProvenPublicValue | undefined;
   readonly prior?: readonly PriorSecretRecord[] | undefined;
+  /** For a fresh readback that no write of this run explains: the snapshot it replaces. */
+  readonly moved?: {
+    readonly snapshot: Record<string, unknown> | undefined;
+    readonly neverRead: ReadonlyArray<readonly string[]>;
+  };
   /** An import: AWS may still hold what the template replaced or dropped. */
   readonly unsent?: boolean;
 }
@@ -550,6 +556,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     ...removedHits.filter((coordinate) => valueAtCoordinate(bag, coordinate) !== undefined),
     ...definition.hidden,
     ...hiddenDocuments,
+    ...movedHits(input, isSecretReference),
   ];
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
   // Recorded entries never lapse on a changed leaf: nothing proves AWS dropped the secret, and its
@@ -591,6 +598,22 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     isDefinitionProven: definition.isProven,
     isDefinitionAsSent: definition.isAsSent,
   };
+}
+
+/** Where the readback may show a secret that left its place, if a caller asks for it. */
+function movedHits(
+  { bag, readback = bag, properties, moved }: OffTemplateEchoInput,
+  isSecretReference: SecretReferenceTest
+): (string | number)[][] {
+  if (moved === undefined) return [];
+  const { snapshot, neverRead } = moved;
+  const test = movedSecretTest(
+    { baseline: snapshot ?? properties, properties, ...(snapshot === undefined && { neverRead }) },
+    readback,
+    isSecretReference
+  );
+  const isElsewhere = isRenderedElsewhere(properties);
+  return movedSecretPaths(bag, test).filter((path) => !isElsewhere || !isRenderedKey(path));
 }
 
 /** Without a readback keep the positions, else the next writer has nothing to find a kept value by. */
@@ -713,6 +736,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     readonly source?: Record<string, unknown> | undefined;
     readonly secretTexts?: readonly string[] | undefined;
     readonly isEditable?: boolean;
+    readonly moved?: OffTemplateEchoInput['moved'];
   },
   publicTokens?: ReadonlySet<string>,
   earlier: readonly PriorSecretRecord[] = [],
@@ -746,6 +770,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     sourceProperties: raw.source,
     secretTexts: raw.secretTexts,
     isEditable: raw.isEditable ?? unsent,
+    ...(raw.moved && { moved: raw.moved }),
     provenDefinitionHash: record.provenDefinitionHash,
     physicalId: record.physicalId,
     previous: record.observedMaskedLeaves,

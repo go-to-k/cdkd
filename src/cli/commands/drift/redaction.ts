@@ -356,9 +356,9 @@ export function acceptRefusalReason(
   if (!maskedPaths.has(change.path)) return undefined;
   if (mentionsMask(change.path)) {
     return (
-      'its property NAME came back carrying a secret value, so cdkd cannot name the key to ' +
-      'write — and no redaction pass can clear it either, since they all walk values and never ' +
-      'keys. ROTATE the secret; that is the only remedy'
+      'its property NAME may carry a secret value, so cdkd cannot name the key to write — and no ' +
+      'redaction pass can clear it either, since they all walk values and never keys. If that ' +
+      'name holds a secret, ROTATE the secret; that is the only remedy'
     );
   }
   if (change.awsValue === undefined) {
@@ -381,11 +381,8 @@ export function acceptRefusalReason(
       'encoding of a secret value, cdkd never records the value, so no deploy replaces the mask'
     );
   }
-  if (
-    RENDERED_DEFINITION_KEYS.has(change.path.split('.', 1)[0]!) &&
-    !valueMentionsDynamicReference(change.stateValue)
-  ) {
-    return 'cdkd cannot tell whether it shows a secret of this definition that moved';
+  if (!valueMentionsDynamicReference(change.stateValue)) {
+    return 'cdkd cannot tell whether it shows a secret of this property that moved';
   }
   return (
     'it carries a secret dynamic reference and the value AWS currently holds is not the one ' +

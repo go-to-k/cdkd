@@ -1,3 +1,4 @@
+import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
@@ -224,6 +225,10 @@ export async function captureObservedForImportedResources(
               properties: resource.properties ?? {},
               noEchoLeaves: resource.noEchoLeaves,
               physicalId: resource.physicalId,
+              moved: {
+                snapshot: (prior ?? resource).observedProperties,
+                neverRead: getSettledWriteOnlyPropertyPaths(resource.resourceType),
+              },
               ...(prior
                 ? {
                     unsent: true,

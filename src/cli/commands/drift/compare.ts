@@ -19,13 +19,13 @@ import {
   treesOfTexts,
   secretReferenceTest,
 } from '../../../deployment/secret-redaction/off-template-echo.js';
+import { movedSecretTest } from '../../../deployment/secret-redaction/moved-secret.js';
 import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
 import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
 import {
   definitionSecretBreaksOut,
   editedDefinitionTest,
   strayDefinitionTextTest,
-  type MayShowASecret,
 } from '../../../deployment/secret-redaction/rendered-definition.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
@@ -258,12 +258,25 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   );
   const keysOf = (change: PropertyDrift): readonly string[] =>
     change.keys ?? change.path.split('.');
-  const strayTestOf = (change: PropertyDrift): MayShowASecret | undefined =>
-    strayTests.get(keysOf(change)[0]!);
-  const isStray = (change: PropertyDrift): boolean =>
-    strayTestOf(change)?.(change.stateValue, change.awsValue) ?? false;
-  const isStrayKey = (change: PropertyDrift, key: string): boolean =>
-    strayTestOf(change)?.key(key) ?? false;
+  const moved = movedSecretTest(
+    {
+      baseline,
+      resolved: comparisonBaseline,
+      properties: resource.properties ?? {},
+      ...(!useObserved && { neverRead: getSettledWriteOnlyPropertyPaths(resource.resourceType) }),
+    },
+    aws,
+    secretReferenceTest()
+  );
+  const isStray = (change: PropertyDrift): boolean => {
+    const key = keysOf(change)[0]!;
+    const inDefinition = strayTests.get(key);
+    return inDefinition
+      ? inDefinition(change.stateValue, change.awsValue)
+      : moved.value(key, change.awsValue);
+  };
+  const isStrayName = (top: string, name: string): boolean =>
+    strayTests.get(top)?.key(name) ?? moved.text(top, name);
   const isEditedPath = editedDefinitionTest(
     {
       properties: resource.properties ?? {},
@@ -337,7 +350,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       ([key, ...below]) =>
         below.length > 0 || !RENDERED_DEFINITION_KEYS.has(key!) || aws[key!] === undefined
     ),
-    { value: isStray, key: isStrayKey }
+    { value: isStray, key: (change, name) => isStrayName(keysOf(change)[0]!, name) }
   );
   // Order matters: causes that affect the exit code must rank above the exit-0 ones.
   const notComparedCause: NotComparedCause | undefined = secretResolutionFailed
@@ -384,8 +397,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       ...(withheld && { withheld }),
       withoutStrayKeys: (path) => {
         const keys = path.split('.');
-        const test = strayTests.get(keys[0]!);
-        const at = keys.findIndex((key, i) => i > 0 && test?.key(key) === true);
+        const at = keys.findIndex((key, i) => i > 0 && isStrayName(keys[0]!, key));
         return at < 0 ? path : [...keys.slice(0, at), SECRET_MASK].join('.');
       },
       awsProperties: aws,
