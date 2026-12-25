@@ -7,7 +7,8 @@ All three run once, at the end of the run.
 
 - Walk the session that produced this PR. For each surprise, friction or user
   correction the tooling caused, make the smallest edit that fixes it, now
-  (AGENTS.md's Tooling Policy). One not fixed now is a row in
+  (AGENTS.md's Tooling Policy). One not fixed now, or an
+  already-clear rule broken anyway, is a row in
   [../../../../docs/tooling-backlog.md](../../../../docs/tooling-backlog.md).
 - The retrospective is part of the checklist, not an optional coda.
 

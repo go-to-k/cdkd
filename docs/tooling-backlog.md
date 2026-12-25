@@ -14,7 +14,7 @@ which is for cdkd behaviour a user CAN hit.
 **How an item gets here.** A tooling weakness is fixed when it is seen, by the
 smallest edit to the text or command that caused it; how often it has happened
 does not matter. Write a row only for one that is not fixed now, with the
-reason. A new hook, markgate gate or CI fence is the last resort, for a failure
+reason, or for an already-clear rule that was broken anyway. A new hook, markgate gate or CI fence is the last resort, for a failure
 no edit can fix. "Cost is not a tiebreaker for verification depth" governs
 verifying PRODUCT changes and explicitly does not reach here. Rows below that
 say "first occurrence, so nothing is built" predate this rule; that wording is
