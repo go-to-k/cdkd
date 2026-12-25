@@ -185,6 +185,7 @@ async function readState(stack: string, region: string) {
   return answer ?? answered.get(`${stack}|${region}`) ?? null;
 }
 const mockSaveState = vi.fn<(...args: unknown[]) => Promise<string>>();
+const mockListStacks = vi.fn<() => Promise<{ stackName: string; region?: string }[]>>();
 const mockStackInstanceIdForFirstWrite = vi.fn<(...args: unknown[]) => Promise<string>>(async () => '00000000-0000-4000-8000-000000000000');
 const mockPeekStackInstanceSibling = vi.fn<
   (...args: unknown[]) => Promise<{ stackInstanceId: string; stackIdFromInstance: boolean } | null>
@@ -203,6 +204,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     verifyBucketExists: mockVerifyBucketExists,
     getState: readState,
     saveState: mockSaveState,
+    listStacks: mockListStacks,
     stackInstanceIdForFirstWrite: mockStackInstanceIdForFirstWrite,
     peekStackInstanceSibling: mockPeekStackInstanceSibling,
     markRollbackJournalImported: mockMarkRollbackJournalImported,
@@ -368,6 +370,8 @@ describe('cdkd import', () => {
     mockGetState.mockResolvedValue(null);
     mockSaveState.mockReset();
     mockSaveState.mockResolvedValue('"new-etag"');
+    mockListStacks.mockReset();
+    mockListStacks.mockResolvedValue([]);
     mockMarkRollbackJournalImported.mockReset();
     mockMarkRollbackJournalImported.mockResolvedValue([]);
     mockAcquireLock.mockReset();
@@ -8513,6 +8517,372 @@ describe('cdkd import', () => {
       expect(errorSpy.mock.calls[0]?.[0]).toMatch(/not compatible with --dry-run/);
       expect(mockGetCfnResourceTree).not.toHaveBeenCalled();
       expect(mockPrepareRetirement).not.toHaveBeenCalled();
+    });
+
+    // Property twin of ExportsServed (specs/tla/migrate-nested-outputs/CdkdMigrateNestedOutputs.tla:95):
+    // once the walk ends, the child's and the parent's records carry the exports CloudFormation had.
+    describe("migrated nested stacks' Outputs (go-to-k/cdkd#9198)", () => {
+      type Saved = {
+        outputs?: Record<string, unknown>;
+        exportNames?: string[];
+        resources: Record<string, { attributes?: Record<string, unknown> }>;
+      };
+      const QUEUE_URL = 'https://sqs.us-east-1.amazonaws.com/123456789012/child-q';
+      const GRAND_URL = 'https://sqs.us-east-1.amazonaws.com/123456789012/grand-q';
+      let dir: string;
+      beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-outputs-'));
+      });
+      afterEach(() => {
+        rmSync(dir, { recursive: true, force: true });
+      });
+
+      const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/P-Child-1/u';
+      const grandArn = 'arn:aws:cloudformation:us-east-1:123:stack/P-Child-1-Grand-2/u';
+      /** A root P with a bucket and a nested Child (and optionally a Grand under Child). */
+      function scenario(opts: {
+        rootOutputs?: CloudFormationTemplate['Outputs'];
+        childParameters?: Record<string, unknown>;
+        childParameterDefault?: string;
+        childOutputs: CloudFormationTemplate['Outputs'];
+        grandOutputs?: CloudFormationTemplate['Outputs'];
+      }): void {
+        const grand = opts.grandOutputs !== undefined;
+        writeFileSync(
+          join(dir, 'Child.nested.template.json'),
+          JSON.stringify({
+            Parameters: {
+              BucketParam: {
+                Type: 'String',
+                ...(opts.childParameterDefault !== undefined && {
+                  Default: opts.childParameterDefault,
+                }),
+              },
+            },
+            Resources: {
+              Queue: { Type: 'AWS::SQS::Queue', Properties: {} },
+              ...(grand && {
+                Grand: {
+                  Type: 'AWS::CloudFormation::Stack',
+                  Properties: { TemplateURL: 'x' },
+                  Metadata: { 'aws:asset:path': 'Grand.nested.template.json' },
+                },
+              }),
+            },
+            Outputs: opts.childOutputs,
+          })
+        );
+        if (grand) {
+          writeFileSync(
+            join(dir, 'Grand.nested.template.json'),
+            JSON.stringify({
+              Resources: { GrandQueue: { Type: 'AWS::SQS::Queue', Properties: {} } },
+              Outputs: opts.grandOutputs,
+            })
+          );
+        }
+        const tmpl: CloudFormationTemplate = {
+          ...template({
+            Bucket: { Type: 'AWS::S3::Bucket', Properties: {} },
+            Child: {
+              Type: 'AWS::CloudFormation::Stack',
+              Properties: {
+                TemplateURL: 'x',
+                Parameters: opts.childParameters ?? { BucketParam: { Ref: 'Bucket' } },
+              },
+            },
+          }),
+          ...(opts.rootOutputs && { Outputs: opts.rootOutputs }),
+        };
+        mockSynthesize.mockResolvedValue({
+          stacks: [
+            {
+              ...stackInfo('P', tmpl),
+              nestedTemplates: { Child: join(dir, 'Child.nested.template.json') },
+            },
+          ],
+        });
+        mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+        mockGetProvider.mockReturnValue({
+          import: vi.fn(async (input: { knownPhysicalId?: string }) => ({
+            physicalId: input.knownPhysicalId ?? 'unknown',
+            attributes: {},
+          })),
+        });
+        mockGetCfnResourceTree.mockResolvedValue({
+          stackName: 'P',
+          physicalId: 'P',
+          resources: new Map([
+            ['Bucket', 'bucket-real'],
+            ['Child', childArn],
+          ]),
+          nested: new Map([
+            [
+              'Child',
+              {
+                stackName: childArn,
+                physicalId: childArn,
+                resources: new Map([
+                  ['Queue', QUEUE_URL],
+                  ...(grand ? ([['Grand', grandArn]] as [string, string][]) : []),
+                ]),
+                nested: grand
+                  ? new Map([
+                      [
+                        'Grand',
+                        {
+                          stackName: grandArn,
+                          physicalId: grandArn,
+                          resources: new Map([['GrandQueue', GRAND_URL]]),
+                          nested: new Map(),
+                        },
+                      ],
+                    ])
+                  : new Map(),
+              },
+            ],
+          ]),
+        });
+      }
+      /** The LAST save of a record, and the call order of every save. */
+      function lastSave(stack: string): { state: Saved; order: number } {
+        const calls = mockSaveState.mock.calls
+          .map((c, i) => ({ c: c as unknown[], order: mockSaveState.mock.invocationCallOrder[i]! }))
+          .filter(({ c }) => c[0] === stack);
+        expect(calls.length, `no save of ${stack}`).toBeGreaterThan(0);
+        const last = calls[calls.length - 1]!;
+        return { state: structuredClone(last.c[2]) as Saved, order: last.order };
+      }
+      async function migrate(): Promise<void> {
+        // Snapshot each saved record: the import keeps mutating the object it saved. Each save
+        // answers its own etag, so a later save's expectedEtag is checkable.
+        let n = 0;
+        mockSaveState.mockImplementation(async (...args: unknown[]) => {
+          args[2] = structuredClone(args[2]);
+          return `"e${++n}"`;
+        });
+        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+      }
+      /** Each save of `stack` after its first passes the etag the save before it returned. */
+      async function expectEtagChain(stack: string): Promise<void> {
+        const calls = mockSaveState.mock.calls
+          .map((c, i) => ({ c: c as unknown[], result: mockSaveState.mock.results[i]! }))
+          .filter(({ c }) => c[0] === stack);
+        expect(calls.length, stack).toBeGreaterThan(1);
+        for (let i = 1; i < calls.length; i++) {
+          expect(calls[i]!.c[3], `${stack} save ${i}`).toEqual({
+            expectedEtag: await calls[i - 1]!.result.value,
+          });
+        }
+      }
+
+      it("records a child's exported output from its own resource", async () => {
+        scenario({
+          childOutputs: { QueueUrl: { Value: { Ref: 'Queue' }, Export: { Name: 'ChildQueueUrl' } } },
+        });
+        await migrate();
+        const { state } = lastSave('P~Child');
+        expect(state.outputs).toEqual({ QueueUrl: QUEUE_URL, ChildQueueUrl: QUEUE_URL });
+        expect(state.exportNames).toEqual(['ChildQueueUrl']);
+        // No output reads a nested stack: each record is written once, as before.
+        const saved = mockSaveState.mock.calls.map((c) => (c as unknown[])[0]);
+        expect(saved).toEqual(['P', 'P~Child']);
+      });
+
+      it('binds the parameter the parent passes, not its Default', async () => {
+        scenario({
+          childParameterDefault: 'the-default',
+          childOutputs: {
+            Passed: { Value: { Ref: 'BucketParam' }, Export: { Name: 'ChildPassed' } },
+          },
+        });
+        await migrate();
+        const { state } = lastSave('P~Child');
+        expect(state.outputs).toEqual({ Passed: 'bucket-real', ChildPassed: 'bucket-real' });
+        expect(state.exportNames).toEqual(['ChildPassed']);
+      });
+
+      it.each([
+        ['a masked value', '***'],
+        ['a dynamic reference', '{{resolve:secretsmanager:s:SecretString:k}}'],
+        ['an unresolvable intrinsic', { 'Fn::GetAtt': ['Nope', 'Arn'] }],
+      ])(
+        'leaves the export set unknown when the passed parameter is %s, even with a Default',
+        async (_name, passed) => {
+          scenario({
+            childParameters: { BucketParam: passed },
+            childParameterDefault: 'the-default',
+            childOutputs: {
+              Passed: { Value: { Ref: 'BucketParam' }, Export: { Name: 'ChildPassed' } },
+            },
+          });
+          await migrate();
+          const { state } = lastSave('P~Child');
+          expect(JSON.stringify(state.outputs ?? {})).not.toContain('the-default');
+          expect(state.outputs ?? {}).toEqual({});
+          expect(state.exportNames).toBeUndefined();
+        }
+      );
+
+      it("records the root's re-export of a child output after the child's record", async () => {
+        scenario({
+          childOutputs: { QueueRef: { Value: { Ref: 'Queue' } } },
+          rootOutputs: {
+            ReExport: {
+              Value: { 'Fn::GetAtt': ['Child', 'Outputs.QueueRef'] },
+              Export: { Name: 'RootQueueUrl' },
+            },
+          },
+        });
+        await migrate();
+        const root = lastSave('P');
+        const child = lastSave('P~Child');
+        expect(root.state.outputs).toEqual({ ReExport: QUEUE_URL, RootQueueUrl: QUEUE_URL });
+        expect(root.state.exportNames).toEqual(['RootQueueUrl']);
+        expect(root.order).toBeGreaterThan(child.order);
+        await expectEtagChain('P');
+        // The child's outputs are read for the pass, not written to the parent's row.
+        expect(root.state.resources['Child']?.attributes ?? {}).not.toHaveProperty(
+          'Outputs.QueueRef'
+        );
+      });
+
+      it("records a child's re-export of a grandchild output, and the root's of the child's", async () => {
+        scenario({
+          grandOutputs: { GrandRef: { Value: { Ref: 'GrandQueue' } } },
+          childOutputs: {
+            GrandUrl: { Value: { 'Fn::GetAtt': ['Grand', 'Outputs.GrandRef'] } },
+            GrandExport: {
+              Value: { 'Fn::GetAtt': ['Grand', 'Outputs.GrandRef'] },
+              Export: { Name: 'ChildGrandUrl' },
+            },
+          },
+          rootOutputs: {
+            Top: {
+              Value: { 'Fn::GetAtt': ['Child', 'Outputs.GrandUrl'] },
+              Export: { Name: 'RootGrandUrl' },
+            },
+          },
+        });
+        await migrate();
+        const grand = lastSave('P~Child~Grand');
+        const child = lastSave('P~Child');
+        const root = lastSave('P');
+        expect(grand.state.outputs).toEqual({ GrandRef: GRAND_URL });
+        expect(child.state.outputs).toEqual({
+          GrandUrl: GRAND_URL,
+          GrandExport: GRAND_URL,
+          ChildGrandUrl: GRAND_URL,
+        });
+        expect(child.state.exportNames).toEqual(['ChildGrandUrl']);
+        expect(root.state.outputs).toEqual({ Top: GRAND_URL, RootGrandUrl: GRAND_URL });
+        expect(root.state.exportNames).toEqual(['RootGrandUrl']);
+        expect(child.order).toBeGreaterThan(grand.order);
+        expect(root.order).toBeGreaterThan(child.order);
+        await expectEtagChain('P~Child');
+        await expectEtagChain('P');
+      });
+
+      it("publishes the child's export, and the parent's re-export after the children", async () => {
+        const { ExportIndexStore } = await import('../../../src/state/export-index-store.js');
+        const publish = vi.spyOn(ExportIndexStore.prototype, 'updateForStack').mockResolvedValue();
+        try {
+          scenario({
+            childOutputs: {
+              QueueUrl: { Value: { Ref: 'Queue' }, Export: { Name: 'ChildQueueUrl' } },
+              QueueRef: { Value: { Ref: 'Queue' } },
+            },
+            rootOutputs: {
+              ReExport: {
+                Value: { 'Fn::GetAtt': ['Child', 'Outputs.QueueRef'] },
+                Export: { Name: 'RootQueueUrl' },
+              },
+            },
+          });
+          await migrate();
+          const calls = publish.mock.calls.map((c, i) => ({
+            stack: c[0],
+            exports: c[2],
+            order: publish.mock.invocationCallOrder[i]!,
+          }));
+          const child = calls.find((c) => c.stack === 'P~Child');
+          const root = calls.find((c) => c.stack === 'P');
+          expect(child?.exports).toEqual({ ChildQueueUrl: QUEUE_URL });
+          expect(root?.exports).toEqual({ RootQueueUrl: QUEUE_URL });
+          expect(root!.order).toBeGreaterThan(lastSave('P').order);
+          expect(child!.order).toBeGreaterThan(lastSave('P~Child').order);
+        } finally {
+          publish.mockRestore();
+        }
+      });
+
+      it("leaves the root's export set unknown when the child output it reads is a credential", async () => {
+        const SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEYvalue';
+        scenario({
+          childOutputs: { KeyRef: { Value: { 'Fn::GetAtt': ['Queue', 'SecretAccessKey'] } } },
+          rootOutputs: {
+            ReExport: {
+              Value: { 'Fn::GetAtt': ['Child', 'Outputs.KeyRef'] },
+              Export: { Name: 'RootKey' },
+            },
+          },
+        });
+        mockGetProvider.mockReturnValue({
+          import: vi.fn(async (input: { knownPhysicalId?: string }) => ({
+            physicalId: input.knownPhysicalId ?? 'unknown',
+            attributes: { SecretAccessKey: SECRET },
+          })),
+        });
+        await migrate();
+        const root = lastSave('P');
+        expect(root.state.outputs ?? {}).toEqual({});
+        expect(root.state.exportNames).toBeUndefined();
+      });
+
+      it('warns before the prompt when a consumer read names the CloudFormation stack (#9199)', async () => {
+        scenario({ childOutputs: {} });
+        mockListStacks.mockResolvedValue([{ stackName: 'Cons', region: 'us-east-1' }]);
+        mockGetState.mockImplementation(async (stack: string) =>
+          stack === 'Cons'
+            ? {
+                state: {
+                  ...existingRecord('Cons'),
+                  imports: [{ sourceStack: 'OldP', sourceRegion: 'us-east-1', exportName: 'X' }],
+                },
+                etag: '"c"',
+              }
+            : null
+        );
+        readlineQuestion.mockResolvedValue('y');
+        await runImport(['import', 'P', '--app', 'x', '--migrate-from-cloudformation', 'OldP']);
+        const at = warnSpy.mock.calls.findIndex((c) =>
+          String(c[0]).includes('import its exports under the CloudFormation stack name OldP')
+        );
+        expect(at).toBeGreaterThanOrEqual(0);
+        expect(String(warnSpy.mock.calls[at]![0])).toContain('  - Cons: cdkd deploy Cons');
+        expect(warnSpy.mock.invocationCallOrder[at]!).toBeLessThan(
+          readlineQuestion.mock.invocationCallOrder[0]!
+        );
+      });
+
+      it.each([
+        ['a dynamic reference', '{{resolve:secretsmanager:s:SecretString:k}}'],
+        ['a masked value', { 'Fn::Join': ['', ['x', '***']] }],
+      ])("leaves the root's export set unknown when the child output it reads is %s", async (_n, value) => {
+        scenario({
+          childOutputs: { QueueRef: { Value: value } },
+          rootOutputs: {
+            ReExport: {
+              Value: { 'Fn::GetAtt': ['Child', 'Outputs.QueueRef'] },
+              Export: { Name: 'RootQueueUrl' },
+            },
+          },
+        });
+        await migrate();
+        const root = lastSave('P');
+        expect(root.state.outputs ?? {}).toEqual({});
+        expect(root.state.exportNames).toBeUndefined();
+      });
     });
 
     describe('nested-stack recursive walk (issue #464)', () => {

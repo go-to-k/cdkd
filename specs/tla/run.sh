@@ -72,6 +72,9 @@ CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-prefix:NoSettlingRemnantLeft"
 CI_CONFIGS="$CI_CONFIGS table-tags/T"
 BUG_CONFIGS="$BUG_CONFIGS table-tags/T-prefix:FinishTagChanges"
+# late-default/CdkdLateDefault.tla (#9273).
+CI_CONFIGS="$CI_CONFIGS late-default/LD"
+BUG_CONFIGS="$BUG_CONFIGS late-default/LD-prefix:NoPhantomDrift"
 # late-approval/CdkdLateApproval.tla (#9171).
 CI_CONFIGS="$CI_CONFIGS late-approval/A"
 BUG_CONFIGS="$BUG_CONFIGS late-approval/A-prefix:ReplacedOnlyAfterYes"
@@ -89,6 +92,9 @@ BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
 # lost-child-readers/CdkdLostChildReaders.tla.
 CI_CONFIGS="$CI_CONFIGS lost-child-readers/L"
 BUG_CONFIGS="$BUG_CONFIGS lost-child-readers/L-prefix:ReaderOnLiveChild"
+# migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).
+CI_CONFIGS="$CI_CONFIGS migrate-nested-outputs/M"
+BUG_CONFIGS="$BUG_CONFIGS migrate-nested-outputs/M-prefix:ExportsServed migrate-nested-outputs/M-root-prefix:ExportsServed"
 # lost-resolvers/CdkdLostResolvers.tla.
 CI_CONFIGS="$CI_CONFIGS lost-resolvers/LR"
 BUG_CONFIGS="$BUG_CONFIGS lost-resolvers/LR-prefix:ResolverBackOrNamed"
@@ -282,6 +288,7 @@ module_for() {
     replica-scaling) echo CdkdReplicaScaling.tla ;;
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
+    late-default) echo CdkdLateDefault.tla ;;
     late-approval) echo CdkdLateApproval.tla ;;
     nat-clear) echo CdkdNatClear.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
@@ -298,6 +305,7 @@ module_for() {
     topic-recreate) echo CdkdTopicRecreate.tla ;;
     lost-child-readers) echo CdkdLostChildReaders.tla ;;
     lost-resolvers) echo CdkdLostResolvers.tla ;;
+    migrate-nested-outputs) echo CdkdMigrateNestedOutputs.tla ;;
     regenerated-secret) echo CdkdRegeneratedSecret.tla ;;
     band-recreate) echo CdkdBandRecreate.tla ;;
     gc-scan) echo CdkdGcScan.tla ;;

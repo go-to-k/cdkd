@@ -434,6 +434,7 @@ gates:
       - "src/utils/interrupt-signals.ts"
       - "src/provisioning/cloud-control/unapplied-update.ts"
       - "src/provisioning/cloud-control/late-apply-settle.ts"
+      - "src/provisioning/cloud-control/late-service-defaults.ts"
       - "src/provisioning/cloud-control/create.ts"
       - "src/provisioning/cloud-control/create-slot.ts"
       - "src/provisioning/cloud-control/delete.ts"
@@ -532,6 +533,10 @@ gates:
       - "src/cli/commands/state/destroy-order.ts"
       - "src/cli/commands/destroy/helpers.ts"
       - "src/state/active-import-consumers.ts"
+      # migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).
+      - "src/cli/commands/import/locked-import.ts"
+      - "src/cli/commands/import/nested.ts"
+      - "src/cli/commands/import/nested-outputs.ts"
       # destroy-consumer-recheck/CdkdDestroyConsumerRecheck.tla (#9169).
       - "src/cli/commands/destroy-runner/run.ts"
       - "src/cli/commands/destroy-runner/under-lock-steps.ts"
