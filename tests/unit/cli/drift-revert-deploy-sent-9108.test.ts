@@ -82,6 +82,8 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 }));
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
+import { withoutAcceptedNotes } from '../../../src/cli/commands/drift/accept-notes.js';
+import type { PropertyDrift } from '../../../src/analyzer/drift-calculator.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
 
@@ -597,7 +599,9 @@ describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-
       expect(sent).toEqual([]);
       expect(stdout).toContain(`refused to revert ${KIND}: the read right after the last deploy did not show what it left there`);
       expect(stdout).toContain(UNSHOWN);
-      expect(stdout).toContain("cdkd marks it unsettled: 'cdkd deploy' sends the template's value again");
+      expect(stdout).toContain(
+        "The revert's state write marks it unsettled, so 'cdkd deploy' sends the template's value again"
+      );
       for (const line of stdout.split('\n').filter((l) => l.includes('refused to revert'))) {
         expect(line).not.toContain(spelled);
         expect(line).not.toContain(STALE);
@@ -665,6 +669,44 @@ describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-
       expect(saved?.resources['Drifted']?.sentUnshownKeys).toEqual([KIND]);
     });
 
+    it('a key AWS also holds at the sent value is refused as unshown and marked', async () => {
+      const { sent, stdout, saved } = await runDrift(
+        stateOf({ sentUnshownKeys: [KIND] }),
+        ['--revert', '--yes'],
+        { DeliveryStreamName: 'drifted', [KIND]: SENT }
+      );
+      expect(sent).toEqual([]);
+      expect(stdout).toContain(`refused to revert ${KIND}: the read right after the last deploy`);
+      expect(stdout).not.toContain(REASON);
+      expect(saved?.resources['Drifted']?.unsettledProperties).toEqual([KIND]);
+    });
+
+    it('names each group and speaks of several keys in the plural', async () => {
+      const { stdout, saved } = await runDrift(
+        stateOf({
+          properties: { DeliveryStreamName: 'renamed', [KIND]: SENT, [ENC]: { KeyType: 'AWS_OWNED_CMK' } },
+          observedProperties: { DeliveryStreamName: 'drifted', [KIND]: STALE, [ENC]: { KeyType: 'CUSTOMER_MANAGED_CMK' } },
+          sentUnshownKeys: [KIND, ENC],
+          unsettledProperties: ['DeliveryStreamName'],
+        }),
+        ['--revert', '--yes'],
+        { DeliveryStreamName: 'drifted', [KIND]: spelled, [ENC]: { KeyType: 'OTHER' } }
+      );
+      expect(stdout).toContain(`${ENC}, ${KIND}: the read right after the last deploy did not show what it left there`);
+      expect(stdout).toContain("The revert's state write marks them unsettled");
+      expect(stdout).toContain('DeliveryStreamName: the last deploy sent a value AWS was not seen taking');
+      expect(saved?.resources['Drifted']?.unsettledProperties).toEqual(['DeliveryStreamName', ENC, KIND].sort());
+    });
+
+    it('a failed save names the marks it could not record', async () => {
+      mockSaveState.mockRejectedValueOnce(new Error('s3 down'));
+      await runDrift(stateOf({ sentUnshownKeys: [KIND] }), ['--revert', '--yes'], {
+        DeliveryStreamName: 'drifted',
+        [KIND]: spelled,
+      });
+      expect(logLines.join('\n')).toContain('could not record which refused properties the next deploy sends again');
+    });
+
     it('a key the list names that did not drift is neither refused nor marked', async () => {
       const { sent, saved } = await runDrift(
         stateOf({ sentUnshownKeys: ['DeliveryStreamName'] }),
@@ -701,6 +743,40 @@ describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-
         { DeliveryStreamName: 'drifted', [KIND]: spelled }
       );
       expect(other.saved?.resources['Drifted']?.sentUnshownKeys).toEqual([ENC]);
+    });
+
+    it.each([
+      ['Cloud Control', { provisionedBy: 'cc-api', ccRemovalShownKeys: [KIND, 'Other'] }, 'ccRemovalShownKeys'],
+      ['SDK', { provisionedBy: 'sdk', sdkRemovalShownKeys: [KIND, 'Other'] }, 'sdkRemovalShownKeys'],
+    ] as const)('--accept of a removed key drops it from the %s removal list', async (_route, more, field) => {
+      const { saved } = await runDrift(
+        stateOf({
+          properties: { DeliveryStreamName: 'drifted' },
+          observedProperties: { DeliveryStreamName: 'drifted', [KIND]: STALE },
+          ...(more as unknown as Partial<ResourceState>),
+        }),
+        ['--accept', '--yes'],
+        { DeliveryStreamName: 'drifted', [KIND]: 'OutOfBand' }
+      );
+      expect(saved?.resources['Drifted']?.observedProperties?.[KIND]).toBe('OutOfBand');
+      expect(saved?.resources['Drifted']?.[field]).toEqual(['Other']);
+    });
+  });
+
+  describe('withoutAcceptedNotes', () => {
+    const change = (path: string): PropertyDrift => ({ path, stateValue: 'a', awsValue: 'b' }) as PropertyDrift;
+
+    it('keeps the notes of a key with a change the accept left out', () => {
+      const kept = change(`${ENC}.KeyARN`);
+      const taken = change(`${ENC}.KeyType`);
+      const other = change(KIND);
+      const record = {
+        sentUnshownKeys: [ENC, KIND],
+        sdkRemovalShownKeys: [ENC, KIND],
+      } as unknown as ResourceState;
+      withoutAcceptedNotes(record, [kept, taken, other], [taken, other]);
+      expect(record.sentUnshownKeys).toEqual([ENC]);
+      expect(record.sdkRemovalShownKeys).toEqual([ENC]);
     });
   });
 });

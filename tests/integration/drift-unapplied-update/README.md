@@ -32,6 +32,10 @@ unsettled and drift compares it against the record.
    (exit 2) and puts nothing back.
    5b. After an out-of-band description, `drift --revert` refuses it again,
    marks it unsettled, and the next deploy removes it.
+   5c. With `Description` declared again and AWS holding it as `cdkd-desc` (a
+   spelling drift does not fold), the record is seeded with a stale baseline
+   and `sentUnshownKeys: ["Description"]`; `drift --revert` refuses it and
+   marks it unsettled, and the next deploy sends `cdkd desc` again.
 6. **Phase 6 (destroy)**: the service, namespace, VPC and state file are gone.
 
 ## Run

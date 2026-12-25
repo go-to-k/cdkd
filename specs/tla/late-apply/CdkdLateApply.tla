@@ -30,6 +30,7 @@
      src/cli/commands/drift/report-json.ts
      src/cli/commands/drift/revert.ts
      src/cli/commands/drift/accept.ts
+     src/cli/commands/drift/accept-notes.ts
      src/state/unsettled-properties.ts
      src/state/sent-unshown-keys.ts
 
@@ -552,12 +553,13 @@ PartialRevert ==
   /\ UNCHANGED <<visible, pending, phase, seg, n, rbGoal, goal, undone, undoneRemoval>>
   /\ UNCHANGED guard
 
-\* `cdkd drift --accept` of P: the snapshot takes AWS's value, and its marks and note go.
+\* `cdkd drift --accept` of P: the snapshot takes AWS's value, and its marks and notes go
+\* (accept-notes.ts#withoutAcceptedNotes).
 DriftAccept ==
   /\ AcceptOn
   /\ visible # Base
   \* Design B ("resend") sends `properties`, which an accept never writes.
-  /\ rec' = [rec EXCEPT !.obs = visible, !.uns = FALSE, !.late = FALSE,
+  /\ rec' = [rec EXCEPT !.obs = visible, !.uns = FALSE, !.late = FALSE, !.rnote = FALSE,
                         !.unote = @ /\ UnshownMode = "resend", !.nobase = FALSE]
   /\ goal' = None
   /\ accd' = visible

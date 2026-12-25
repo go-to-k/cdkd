@@ -14,6 +14,7 @@ import {
 } from '../../../state/unsettled-properties.js';
 import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
 import { deploySentKeys, sentUnshownDriftKeys } from './revert-deploy-sent.js';
+import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
@@ -108,9 +109,9 @@ export function unappliedMarkRefusal(
               ? `Run ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} without --dry-run to mark ` +
                 `${unshown.length === 1 ? 'it' : 'them'} so ${proseQuoted(cdkdRemedy('cdkd deploy'))} ` +
                 `sends the template's value again, or ${accept} to keep AWS's (go-to-k/cdkd#9108).`
-              : `cdkd marks ${unshown.length === 1 ? 'it' : 'them'} unsettled: ` +
-                `${proseQuoted(cdkdRemedy('cdkd deploy'))} sends the template's value again; ` +
-                `${accept} keeps AWS's (go-to-k/cdkd#9108).`),
+              : `The revert's state write marks ${unshown.length === 1 ? 'it' : 'them'} ` +
+                `unsettled, so ${proseQuoted(cdkdRemedy('cdkd deploy'))} sends the template's ` +
+                `value again; ${accept} keeps AWS's (go-to-k/cdkd#9108).`),
         ]),
     ...(sent.length === 0
       ? []
@@ -170,7 +171,13 @@ export async function refuseUnappliedMarkChanges(
           ? []
           : stripUnappliedMarkChanges(o, await unappliedMarkKeys(record, provider));
       const unshown = stripUnappliedMarkChanges(o, sentUnshownDriftKeys(record, o));
-      const sent = stripUnappliedMarkChanges(o, await deploySentKeys(record, o, provider));
+      // A pair canonicalizer may log; mask with the outcome's printing bag as detection does.
+      const sent = stripUnappliedMarkChanges(
+        o,
+        await withPrintingSecrets(o.printingNeedles ?? o.secrets, () =>
+          deploySentKeys(record, o, provider)
+        )
+      );
       const refused = [...marked, ...unshown, ...sent];
       if (refused.length === 0) continue;
       refusals.set(o, { stack: report.stackName, keys: refused });

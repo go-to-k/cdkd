@@ -43,7 +43,7 @@ import { otherPhysicalIds } from './baseline-keys.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
 import { settleUnsettled } from './report-json.js';
-import { setSentUnshownKeys, sentUnshownKeysOf } from '../../../state/sent-unshown-keys.js';
+import { withoutAcceptedNotes } from './accept-notes.js';
 import { withheldAcceptRefusal } from './withheld-members.js';
 import { stampAcceptedLateReadPaths } from '../../../provisioning/late-read-paths.js';
 import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
@@ -426,13 +426,7 @@ export async function runAccept(
         if (existing.observedProperties === undefined) {
           settleUnreadKeysAtCapture(acceptedRecord, new Set(outcome.unreadKeys));
         }
-        const acceptedKeys = new Set(
-          accepted.map((change) => String(segmentsOf(changeAddress(change))[0]))
-        );
-        setSentUnshownKeys(
-          acceptedRecord,
-          [...sentUnshownKeysOf(acceptedRecord)].filter((key) => !acceptedKeys.has(key))
-        );
+        withoutAcceptedNotes(acceptedRecord, outcome.changes, accepted);
         const stored = recordWithoutRedactedSiblingMembers(acceptedRecord, siblings);
         if (stored !== acceptedRecord) {
           logger.warn(

@@ -323,6 +323,7 @@ gates:
       - "src/state/sent-unshown-keys.ts"
       - "src/cli/commands/drift/revert.ts"
       - "src/cli/commands/drift/accept.ts"
+      - "src/cli/commands/drift/accept-notes.ts"
       - "src/deployment/observed-capture-missed.ts"
       - "src/provisioning/providers/s3-bucket/read-state.ts"
       - "src/deployment/deploy-engine/record-shape.ts"

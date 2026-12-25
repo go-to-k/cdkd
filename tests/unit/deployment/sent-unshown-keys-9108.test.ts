@@ -6,6 +6,11 @@
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
+import {
+  changedComparableKeys,
+  markUnappliedSentKeys,
+} from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
+import { SERVICE_TAG_TYPES } from '../../../src/provisioning/cloud-control/service-tag-types.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
@@ -196,3 +201,29 @@ describe('sentUnshownKeys at the capture after an in-place update (go-to-k/cdkd#
     expect(next['R']!.sentUnshownKeys).toEqual([KIND]);
   });
 });
+
+describe('changedComparableKeys (go-to-k/cdkd#9108)', () => {
+  const rec = (type: string, properties: Record<string, unknown>): ResourceState =>
+    ({ physicalId: 'p', resourceType: type, properties, attributes: {}, dependencies: [] }) as ResourceState;
+  const TAGS = [{ Key: 'k', Value: 'v' }];
+
+  it('leaves out Tags on a type whose read never shows its own tags, and keeps them elsewhere', () => {
+    const [listing] = [...SERVICE_TAG_TYPES].find(([, t]) => t.list !== undefined)!;
+    expect(changedComparableKeys(rec(listing, {}), rec(listing, { Tags: TAGS }))).toEqual([]);
+    expect(changedComparableKeys(rec(FIREHOSE, {}), rec(FIREHOSE, { Tags: TAGS }))).toEqual(['Tags']);
+  });
+
+  it('leaves out a key whose previous value was a secret reference or a mask', () => {
+    for (const previous of ['{{resolve:ssm:/k}}', '***']) {
+      expect(changedComparableKeys(rec(FIREHOSE, { [KIND]: previous }), rec(FIREHOSE, { [KIND]: 'x' }))).toEqual([]);
+    }
+    expect(changedComparableKeys(rec(FIREHOSE, { [KIND]: 'y' }), rec(FIREHOSE, { [KIND]: 'x' }))).toEqual([KIND]);
+  });
+
+  it('names every changed key when no provider routes the resource', async () => {
+    const record = rec(FIREHOSE, after);
+    await markUnappliedSentKeys({ warn: () => {} }, undefined, 'R', record, rec(FIREHOSE, before), after);
+    expect(record.sentUnshownKeys).toEqual([KIND]);
+  });
+});
+

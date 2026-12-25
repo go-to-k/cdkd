@@ -1916,8 +1916,9 @@ them: its revert behaves as it did before. An older binary's deploy rebuilds the
 record of a resource it updates, so the field is dropped there; on a record it
 does not rewrite, the field stays as the last capture by a newer binary left it,
 and a stale entry can only refuse a revert (marking the key for the next deploy
-to send the template's value again), which `--accept` or the next capture by a
-newer binary clears.
+to send the template's value again). The next capture by a newer binary rewrites
+both; `--accept` of the key clears a `sentUnshownKeys` entry, while a
+`sdkRemovalShownKeys` entry stays until that capture, as `ccRemovalShownKeys` does.
 
 
 

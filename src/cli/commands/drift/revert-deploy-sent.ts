@@ -134,14 +134,12 @@ export async function deploySentKeys(
   collectSecretMaskPaths(record.properties ?? {}, secretPaths);
   const masked = [...maskedPathsOf(record, outcome), ...secretPaths];
   // Only a change at or around a masked or secret-bearing leaf is left out; its siblings decide.
-  const eligible = outcome.changes.filter((change) => {
-    const path = (change.keys ?? change.path.split('.')).join('.');
-    return (
-      !masked.some((leaf) => overlaps(leaf, path) || overlaps(leaf, change.path)) &&
+  const eligible = outcome.changes.filter(
+    (change) =>
+      !masked.some((leaf) => overlaps(leaf, change.path)) &&
       !holdsSecretText(change.stateValue) &&
       !holdsSecretText(change.awsValue)
-    );
-  });
+  );
   // Against the template, an ELBv2 attribute list matching every declared attribute takes the
   // template's list, so it is compared per attribute instead.
   const attributeKeys = new Set(elbv2AttributeKeys(record.resourceType));
