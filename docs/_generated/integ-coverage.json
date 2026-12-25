@@ -15247,6 +15247,7 @@
         "getstackoutput-crossregion",
         "globaltable-keyschema-replace",
         "iam-access-key",
+        "immutable-type-planned-replacement",
         "import-attribute-readback",
         "import-attribute-readback-final",
         "import-attribute-readback-misc",
@@ -15554,6 +15555,9 @@
         ],
         "iam-access-key": [
           "l2"
+        ],
+        "immutable-type-planned-replacement": [
+          "l1"
         ],
         "import-attribute-readback": [
           "l2"
@@ -16652,6 +16656,7 @@
     "AWS::MediaLive::CloudWatchAlarmTemplateGroup",
     "AWS::MediaLive::EventBridgeRuleTemplate",
     "AWS::MediaLive::EventBridgeRuleTemplateGroup",
+    "AWS::MediaPackage::PackagingConfiguration",
     "AWS::MediaPackageV2::Channel",
     "AWS::MediaPackageV2::ChannelGroup",
     "AWS::MediaPackageV2::OriginEndpoint",

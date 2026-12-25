@@ -15,6 +15,7 @@ import {
   describeFinding,
   findControlBytes,
   isBinaryPath,
+  type ControlByteFinding,
 } from '../../../scripts/check-source-control-bytes.js';
 
 const REPO_ROOT = join(import.meta.dirname, '../../..');
@@ -145,33 +146,36 @@ describe('describeFinding', () => {
  */
 const SWEEP_TIMEOUT_MS = 60_000;
 
+/** `undefined` when `path` is not a readable regular file. */
+function findingsIn(path: string): ControlByteFinding[] | undefined {
+  const full = join(REPO_ROOT, path);
+  try {
+    return statSync(full).isFile() ? findControlBytes(readFileSync(full)) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Tracked files only: the probes below create and remove untracked ones between sweeps. */
+const trackedFindings = new Map<string, ControlByteFinding[] | undefined>();
+
+function trackedFindingsIn(path: string): ControlByteFinding[] | undefined {
+  if (!trackedFindings.has(path)) trackedFindings.set(path, findingsIn(path));
+  return trackedFindings.get(path);
+}
+
 function sweepTree(): { offenders: string[]; tracked: string[]; untracked: string[] } {
   const offenders: string[] = [];
   const read = { tracked: [] as string[], untracked: [] as string[] };
 
-  for (const [origin, paths] of [
-    ['tracked', trackedFiles()],
-    ['untracked', untrackedFiles()],
+  for (const [origin, paths, findingsOf] of [
+    ['tracked', trackedFiles(), trackedFindingsIn],
+    ['untracked', untrackedFiles(), findingsIn],
   ] as const) {
     for (const path of paths) {
       if (isBinaryPath(path)) continue;
-      const full = join(REPO_ROOT, path);
-      let stat;
-      try {
-        stat = statSync(full);
-      } catch {
-        continue;
-      }
-      if (!stat.isFile()) continue;
-
-      let content;
-      try {
-        content = readFileSync(full);
-      } catch {
-        continue;
-      }
-
-      const findings = findControlBytes(content);
+      const findings = findingsOf(path);
+      if (findings === undefined) continue;
       read[origin].push(path);
       for (const finding of findings.slice(0, 5)) {
         offenders.push(describeFinding(path, finding));
