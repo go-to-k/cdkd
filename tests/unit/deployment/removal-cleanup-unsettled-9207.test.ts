@@ -336,7 +336,7 @@ describe("the next deploy's read of a deploy's marker (go-to-k/cdkd#9207)", () =
 
     await expect(refusal).rejects.toMatchObject({ code: 'DEPLOY_DESTROY_UNSETTLED_UNREADABLE' });
     const message = String(((await refusal.catch((e: unknown) => e)) as Error).message);
-    expect(message).toContain('The last cdkd deploy of MyStack did not confirm deleting the resources removed');
+    expect(message).toContain('The last cdkd deploy of MyStack did not confirm deleting the resources it removed');
     expect(message).not.toContain('cdkd destroy');
   });
 
@@ -352,7 +352,7 @@ describe("the next deploy's read of a deploy's marker (go-to-k/cdkd#9207)", () =
 
   it("a refactor refuses with the deploy's wording", () => {
     expect(() => refuseDestroyUnsettledForRefactor(stopped(), 'MyStack')).toThrow(
-      /The last cdkd deploy of MyStack did not confirm deleting the resources removed from its template, so its state may name resources that it deleted/
+      /The last cdkd deploy of MyStack did not confirm deleting the resources it removed from its template or replaced, so its state may name resources that it deleted/
     );
     expect(() => refuseDestroyUnsettledForRefactor(stopped(), 'MyStack')).not.toThrow(/cdkd destroy/);
   });

@@ -33,12 +33,12 @@ interface StackState {
   stackIdFromInstance?: true; // v16+: see stackIdTailOf
   retiredNameGenerations?: Record<string, number>; // v13+: logical id -> generation at exit
   pendingMovesOut?: PendingMoveOut[]; // no bump: unfinished `cdkd refactor` move out (ids); deploy/destroy refuse (#5212)
-  terminationProtection?: true; // no bump: from synth (root only); destroy / state destroy refuse (#5238)
+  terminationProtection?: true; // no bump: from synth (root only); destroy/state destroy refuse (#5238)
   nestedSsmNamesChecked?: true; // no bump: children checked for a pre-#6272 SSM name (#6282)
   nestedStackTags?: Record<string, Record<string, string>>; // no bump: row -> child's applied stack tags (#6871)
   signalReceiverStackId?: string; // no bump: CFn signal receiver's StackId, AWS::StackId's value; destroy deletes it (#6705)
   supersededJournalSegments?: { timestamp: number; runId?: string }[]; // no bump: journal segments a SUCCESS save superseded; only success saves write it, never a failure save; `cdkd rollback` keeps only their proven orphans (#7524)
-  destroyUnsettled?: { since: number; inFlight?: string[]; checkedAt?; by?: 'deploy' }; // no bump (#9194): unfinished destroy or removal pass; all carry it; its end or a deploy settling each suspect clears it
+  destroyUnsettled?: { since: number; inFlight?: string[]; checkedAt?; by?: 'deploy' }; // no bump (#9194): unfinished destroy or deploy delete; all carry it; its end or a deploy settling each suspect clears it
   lastModified: number;
 }
 
