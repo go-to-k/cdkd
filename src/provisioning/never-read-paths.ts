@@ -11,10 +11,14 @@ export function neverReadPathsOf(
   const known = Object.hasOwn(NEVER_READ_PROPERTIES, resourceType)
     ? NEVER_READ_PROPERTIES[resourceType]!
     : [];
+  let unknown: readonly string[] = [];
+  try {
+    unknown = provider.getDriftUnknownPaths?.(resourceType, properties ?? {}) ?? [];
+  } catch {
+    // A path that is not known here only withholds more, and a capture must not fail for it.
+  }
   return [
     ...getSettledWriteOnlyPropertyPaths(resourceType),
-    ...[...known, ...(provider.getDriftUnknownPaths?.(resourceType, properties ?? {}) ?? [])].map(
-      (path) => path.split('.')
-    ),
+    ...[...known, ...unknown].map((path) => path.split('.')),
   ];
 }

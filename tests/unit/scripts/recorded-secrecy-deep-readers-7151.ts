@@ -436,6 +436,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'asks for the mask KIND (go-to-k/cdkd#9228): the value of a reference is found by other passes too, so only a masked one is searched for inside every longer text',
   },
+  'src/deployment/secret-redaction/moved-secret.ts#miss#mentionsMask(String(leaf))': {
+    count: 1,
+    why: 'asks for the mask KIND (go-to-k/cdkd#9228): only a leaf without the mask has a resolved value to look for, and any other withholds the whole property',
+  },
   'src/deployment/secret-redaction/moved-secret.ts#isSecretText#mentionsMask(text)': {
     count: 1,
     why: 'finds where the baseline holds a secret by its place alone (go-to-k/cdkd#9228); a wrong yes withholds new text of the property, never shows more',
