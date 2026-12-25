@@ -283,6 +283,7 @@ echo "[verify] step 6c: values the SDK reads return and drift used to leave out 
 physical() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources'][sys.argv[1]]['physicalId'])" "$1"
 }
+EVENT_QUEUE="$(physical EventQueue)"; PIPE_QUEUE="$(physical PipeQueue)"
 POOL="$(physical Pool)"; PARAM="$(physical Param)"; ESM="$(physical Esm)"; PIPE="$(physical Pipe)"
 REST="$(physical Rest)"; CONSUMER="$(physical Consumer)"; WORKER_ROLE="$(physical WorkerRole)"
 HTTP_API="$(physical HttpApi)"; HTTP_AUTH="$(physical HttpAuthorizer)"
@@ -373,6 +374,9 @@ assert_gone "user pool ${POOL} leaked" aws cognito-idp describe-user-pool --user
 assert_gone "parameter ${PARAM} leaked" aws ssm get-parameter --name "${PARAM}" --region "${REGION}"
 assert_gone "event source mapping ${ESM} leaked" aws lambda get-event-source-mapping --uuid "${ESM}" --region "${REGION}"
 assert_gone "pipe ${PIPE} leaked" aws pipes describe-pipe --name "${PIPE}" --region "${REGION}"
+for queue in "${EVENT_QUEUE}" "${PIPE_QUEUE}"; do
+  assert_gone "queue ${queue} leaked" aws sqs get-queue-attributes --queue-url "${queue}" --region "${REGION}"
+done
 assert_gone "REST API ${REST} leaked" aws apigateway get-rest-api --rest-api-id "${REST}" --region "${REGION}"
 assert_gone "HTTP API ${HTTP_API} leaked" aws apigatewayv2 get-api --api-id "${HTTP_API}" --region "${REGION}"
 assert_gone "function ${CONSUMER} leaked" aws lambda get-function --function-name "${CONSUMER}" --region "${REGION}"
