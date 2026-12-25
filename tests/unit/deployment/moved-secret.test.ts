@@ -267,6 +267,39 @@ describe('movedSecretTest', () => {
 
     it.each<[string, Bag, Bag, Partial<MovedSecretRecord>, string[], string[]]>([
       ['its secret removed', { L: [{ S: '***' }, { S: 'b' }] }, { L: [{ S: 'b' }] }, {}, ['L'], []],
+      [
+        'one of two equal texts new, without a snapshot',
+        { L: [{ S: '***' }, { S: 'b', C: 'a' }, { C: 'a' }] },
+        { L: [{ S: 'v' }, { S: 'b', C: 'a' }, { C: 'w' }] },
+        { isTemplate: true },
+        ['L'],
+        [],
+      ],
+      [
+        'a member AWS added where another item declares it',
+        { L: [{ S: '***' }, { S: 'b', C: 'a' }] },
+        { L: [{ S: 'v', C: 'w' }, { S: 'b', C: 'a' }] },
+        { isTemplate: true },
+        [],
+        ['L'],
+      ],
+      [
+        'a secret at a member AWS added to another item',
+        { L: [{ S: '***' }, { C: 'a' }] },
+        { L: [{ S: 'v' }, { C: 'a', S: 'w' }] },
+        { isTemplate: true },
+        [],
+        ['L'],
+      ],
+      ...['Added', 'TOKEN', 'my-key'].map((name): [string, Bag, Bag, Partial<MovedSecretRecord>, string[], string[]] => [
+        `the new name ${name}`,
+        { L: [{ S: '***', Name: 'b' }] },
+        { L: [{ S: 'v', Name: 'b', [name]: 5 }] },
+        { isTemplate: true },
+        name === 'Added' ? [] : ['L'],
+        [],
+      ]),
+      ['a new name in a map', { L: [{ TOKEN: '***' }] }, { L: [{ TOKEN: 'v', Added: 5 }] }, { isTemplate: true }, ['L'], []],
       ['one of two equal texts new', { L: ['***', 'a', 'a'] }, { L: ['v', 'a', 'w'] }, {}, ['L'], []],
       [
         'an item more, at members the snapshot masks',

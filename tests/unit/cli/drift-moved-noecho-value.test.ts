@@ -1302,7 +1302,7 @@ describe('a secret that left its key in AWS', () => {
       expect(output).not.toContain('Own.Origins:');
       expect(log.lines.filter((line) => line.includes('Own left as recorded'))).toHaveLength(1);
       const saved = mockSaveState.mock.calls.at(-1)![2].resources['R'];
-      expect([saved.observedProperties['Own'].Comment, saved.ccRemovalShownKeys]).toEqual(['as-is', ['Own']]);
+      expect([(saved!.observedProperties!['Own'] as Bag)['Comment'], saved!.ccRemovalShownKeys]).toEqual(['as-is', ['Own']]);
     });
 
     it.each(['the public one edited', 'none'])('says nothing after an accept that saved each property: %s', async (name) => {

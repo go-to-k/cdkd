@@ -256,11 +256,12 @@ A `{{resolve:...}}` reference that drift can resolve is told by its value, so
 drift shows the other texts beside it.
 
 When the first snapshot of a resource starts, AWS may return members in such a
-list that the template does not declare. Nothing tells them from members someone
-added by hand, so the property is left as recorded there too. The next deploy
-that changes the resource takes the snapshot. Where a snapshot already holds
-`***` at a member, a new text there is saved as `***`, the command says so, and
-drift lists it as not compared.
+list that the template does not declare, such as the defaults of a container
+definition. cdkd saves their names and numbers as they are and their texts as
+`***`, the command says so, and drift lists those texts as not compared. It does
+so only while the list has the declared number of items and every declared text.
+A new key of a map, such as an environment variable, leaves the property as
+recorded.
 
 While every masked value stands at its place, a key someone adds beside it is
 shown as it is. cdkd reads the value AWS holds there, so a copy of it is

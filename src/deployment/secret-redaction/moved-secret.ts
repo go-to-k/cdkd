@@ -376,12 +376,17 @@ export function movedSecretTest(
     const masksAt = (member: string): number =>
       heldMembers.get(member)?.filter(({ text }) => isSecretText(text)).length ?? 0;
     const liveMembers = byMember(live.filter(({ isKey }) => !isKey));
-    const hasGrown = (member: string): boolean =>
-      (liveMembers.get(member)?.length ?? 0) > (heldMembers.get(member)?.length ?? 0);
+    const growthOf = (member: string): number =>
+      (liveMembers.get(member)?.length ?? 0) - (heldMembers.get(member)?.length ?? 0);
     const [declaredCounts, liveCounts] = [itemCounts(held), itemCounts(now)];
     const isFilledByAws =
       isTemplate && [...declaredCounts].every(([place, count]) => liveCounts.get(place) === count);
     let isSure = names.length === 0 || (isFilledByAws && areAddedMembers(names, declared));
+    /** Whether `count` new texts stand beside all that the template declares at `member`. */
+    const isAdded = (member: string, count: number): boolean =>
+      isFilledByAws && count <= growthOf(member);
+    const isMaskedBefore = (member: string, count: number): boolean =>
+      growthOf(member) <= 0 && count <= masksAt(member);
     const liveTexts = new Set(live.filter(({ isKey }) => !isKey).map(memberAndText));
     /** A number that is no known secret. */
     const isPlainNumber = ({ path, text }: Leaf): boolean =>
@@ -401,19 +406,17 @@ export function movedSecretTest(
       if (found.length === 0) continue;
       if (isMissing) isSure = false;
       else if (found.length > count) {
-        if (!isFilledByAws && (hasGrown(member) || found.length > masksAt(member))) isSure = false;
-        else filled.add(key);
+        if (isAdded(member, found.length - count) || isMaskedBefore(member, found.length)) {
+          filled.add(key);
+        } else isSure = false;
       }
     }
     for (const [member, leaves] of values) {
       if (secrets.has(member)) continue;
-      const isMasked = !hasGrown(member) && leaves.length <= masksAt(member);
-      const isAdded =
-        isFilledByAws &&
-        (heldMembers.get(member) ?? []).every((leaf) => liveTexts.has(memberAndText(leaf)));
-      if (!isMasked && !isAdded) isSure = false;
+      const isNewHere = isAdded(member, leaves.length);
+      if (!isNewHere && !isMaskedBefore(member, leaves.length)) isSure = false;
       else {
-        const texts = leaves.filter((leaf) => !(isAdded && isPlainNumber(leaf)));
+        const texts = leaves.filter((leaf) => !(isNewHere && isPlainNumber(leaf)));
         texts.forEach(({ path }) => foundInLists.add(JSON.stringify([key, ...at, ...path])));
         if (texts.length > 0) filled.add(key);
       }
