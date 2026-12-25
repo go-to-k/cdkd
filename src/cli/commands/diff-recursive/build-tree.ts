@@ -93,6 +93,7 @@ import {
 } from './passed-secret-display.js';
 import { subtreeTaintedNames } from './cross-stack-taint.js';
 import { computeStackDiff } from './compute-stack-diff.js';
+import type { SettledRead } from '../../../analyzer/moved-grants.js';
 import {
   type CrossStackPreview,
   orderProducersFirst,
@@ -102,6 +103,7 @@ import {
   noEchoFedChildParameters,
   changedChildParameters,
   childParametersReading,
+  passedParameter,
   resolveChildStackParameters,
   recordedTemplateResources,
   healerUnderRecordPrintingBag,
@@ -130,6 +132,7 @@ export async function buildDiffTree(args: {
   parameters?: Record<string, unknown>;
   parentUnresolvedParameters?: ReadonlySet<string>;
   parentMovedParameters?: ReadonlySet<string>;
+  settledParentParameter?: (name: string) => Promise<SettledRead>;
   parentSecretParameters?: ReadonlySet<string>;
   /** Receives the names of the outputs this stack's deploy moves, once its subtree is walked. */
   onMovedOutputs?: (names: ReadonlySet<string>) => void;
@@ -195,6 +198,7 @@ export async function buildDiffTree(args: {
     parameters,
     parentUnresolvedParameters,
     parentMovedParameters,
+    settledParentParameter,
     parentSecretParameters,
     onMovedOutputs,
     parentRow,
@@ -310,6 +314,7 @@ export async function buildDiffTree(args: {
           ...(parameters && { parameters }),
           ...(parentUnresolvedParameters && { parentUnresolvedParameters }),
           ...(parentMovedParameters && { parentMovedParameters }),
+          ...(settledParentParameter && { settledParentParameter }),
           ...(parentSecretParameters && { parentSecretParameters }),
           ...(mayWriteSsm && { mayWriteSsm }),
           ssmWritesBefore,
@@ -625,7 +630,10 @@ export async function buildDiffTree(args: {
         diffCalculator,
         parameters: childParameters,
         parentUnresolvedParameters: childUnresolvedParameters,
-        ...(childMovedParameters.size > 0 && { parentMovedParameters: childMovedParameters }),
+        ...(childMovedParameters.size > 0 && {
+          parentMovedParameters: childMovedParameters,
+          settledParentParameter: (name) => stackDiff.settledValue(passedParameter(resource, name)),
+        }),
         parentSecretParameters: childParametersReading(resource, stackDiff.readsSecret),
         onMovedOutputs: (names) => movedNestedOutputs.set(logicalId, names),
         parentRow: {

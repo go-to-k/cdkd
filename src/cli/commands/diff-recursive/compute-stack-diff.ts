@@ -54,7 +54,7 @@ import {
   publicReferencesOf,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
-import { movedPermissionReads } from './moved-permissions.js';
+import { movedPermissionReads, withoutInputs } from './moved-permissions.js';
 import { movedOutputsReader } from './moved-outputs.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
@@ -385,7 +385,8 @@ export async function computeStackDiff(
       crossStackReads?: Map<string, CrossStackRead>,
       redactedAttributeReads?: RedactedAttributeRead[],
       backend: S3StateBackend = stateBackend,
-      records?: Readonly<Record<string, ResourceState>>
+      records?: Readonly<Record<string, ResourceState>>,
+      inputs?: Readonly<Record<string, unknown>>
     ) =>
     async (value: unknown): Promise<unknown> => {
       const context: ResolverContext = {
@@ -406,13 +407,13 @@ export async function computeStackDiff(
         stateBackend: backend,
         stackName,
         ...(crossStackPreview && { crossStackPreview }),
-        ...(movedInputs && { movedInputs }),
+        ...(movedInputs && { movedInputs: withoutInputs(movedInputs, inputs) }),
         stackIdTail: () => stackIdTailOf(currentState, stackName),
         stackIdOverride: () => currentState?.signalReceiverStackId,
         bestEffort: true,
         // Pass parameters and defaults as the deploy does, or `Ref`s to them diff as spurious
         // UPDATEs.
-        ...(mergedParameters && { parameters: mergedParameters }),
+        ...(mergedParameters && { parameters: { ...mergedParameters, ...inputs } }),
         ...(conditions && { conditions }),
         // Secret `{{resolve:...}}` refs stay unresolved: state stores the expression, and
         // resolving would print plaintext.
@@ -860,24 +861,27 @@ export async function computeStackDiff(
     return held;
   };
 
-  const { movedGrants, ...permissionReads } = movedPermissionReads(
-    {
-      changes,
-      records: stateForDiff.resources,
-      template: effectiveTemplate,
-      resolve: (value, records) =>
-        resolveRecordingInto(
-          diffSecrets,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          records
-        )(value),
-      readsUnknownInput: readsMovedInput,
-    },
-    resolved.outputs
-  );
+  const { movedGrants, ...permissionReads } = movedPermissionReads({
+    changes,
+    records: stateForDiff.resources,
+    template: effectiveTemplate,
+    resolve: (value, records, inputs) =>
+      resolveRecordingInto(
+        diffSecrets,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        records,
+        inputs
+      )(value),
+    plannedOutputs: resolved.outputs,
+    movedInputs,
+    fromParent: options.settledParentParameter,
+    noEcho: noEchoParametersOf(template),
+    mask: printing.mask,
+    readsSecret: secretReaders.holds,
+  });
 
   for (const reason of removedReads) warnOfRefusal(logger, stackName, printing.mask(reason));
 

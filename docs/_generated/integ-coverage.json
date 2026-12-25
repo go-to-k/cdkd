@@ -11461,6 +11461,7 @@
         "refactor-lambda-version",
         "rename-refactor",
         "replaced-user-of-removed-resource",
+        "require-approval-broadening",
         "rollback-deferred-old-gone",
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
@@ -11994,6 +11995,9 @@
           "literal"
         ],
         "replaced-user-of-removed-resource": [
+          "l2"
+        ],
+        "require-approval-broadening": [
           "l2"
         ],
         "rollback-deferred-old-gone": [

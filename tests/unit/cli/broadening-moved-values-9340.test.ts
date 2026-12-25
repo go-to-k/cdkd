@@ -199,8 +199,10 @@ describe('the permission check judges the value the deploy writes (#9340)', () =
             after: fc.constantFrom(NARROW, OPEN, '*', '10.1.0.0/16'),
             ownEdit: fc.boolean(),
             renamed: fc.boolean(),
+            created: fc.boolean(),
+            nested: fc.constantFrom('none', 'output', 'stored'),
           }),
-          async ({ hops, shapes, reader, before, after, ownEdit, renamed }) => {
+          async ({ hops, shapes, reader, before, after, ownEdit, renamed, created, nested }) => {
             const { type, props } = READERS[reader]!;
             const Resources: Resources = {};
             const records: Record<string, ResourceState> = {};
@@ -211,10 +213,42 @@ describe('the permission check judges the value the deploy writes (#9340)', () =
               records[`P${i}`] = parameterRecord(before);
               if (i === 0 && renamed) records['P0']!.properties['Name'] = '/old';
             }
-            const last = SHAPES[shapes[hops - 1]!]!(`P${hops - 1}`);
+            if (created) {
+              Resources['New'] = parameter(after);
+              Resources['P0']!.Properties['Value'] = { 'Fn::GetAtt': ['New', 'Value'] };
+            }
+            let last = SHAPES[shapes[hops - 1]!]!(`P${hops - 1}`);
+            const states: Record<string, Record<string, ResourceState>> = { P: records };
+            const nestedTemplates: Record<string, string> = {};
+            if (nested !== 'none') {
+              const child = path.join(dir, `child-${nested}.json`);
+              const stored = nested === 'stored';
+              fs.writeFileSync(
+                child,
+                JSON.stringify({
+                  Parameters: { In: { Type: 'String' } },
+                  Resources: { K: parameter(stored ? { Ref: 'In' } : 'fixed') },
+                  Outputs: {
+                    Out: { Value: stored ? { 'Fn::GetAtt': ['K', 'Value'] } : { Ref: 'In' } },
+                  },
+                })
+              );
+              const row = (In: unknown) => ({ TemplateURL: 'https://example.com/t', Parameters: { In } });
+              Resources['Kid'] = {
+                Type: 'AWS::CloudFormation::Stack',
+                Properties: row(last),
+                Metadata: { 'aws:asset:path': child },
+              };
+              records['Kid'] = record('AWS::CloudFormation::Stack', row(before), {
+                'Outputs.Out': before,
+              });
+              states['P~Kid'] = { K: parameterRecord(stored ? before : 'fixed') };
+              nestedTemplates['Kid'] = child;
+              last = { 'Fn::GetAtt': ['Kid', 'Outputs.Out'] };
+            }
             Resources['Reader'] = { Type: type, Properties: props(last, ownEdit ? 'new' : 'old') };
             records['Reader'] = record(type, props(before, 'old'));
-            const node = await walk({ Resources }, { P: records });
+            const node = await walk({ Resources }, states, nestedTemplates);
             const as = (value: string, edit: string) => ({
               Resources: { Reader: { Type: type, Properties: props(value, edit) } },
             });
@@ -225,7 +259,7 @@ describe('the permission check judges the value the deploy writes (#9340)', () =
             expect(await broadens(node)).toBe(written.permissionsBroadened);
           }
         ),
-        { numRuns: 150 }
+        { numRuns: 250 }
       );
     },
     CONTENDED_CASE_TIMEOUT_MS
@@ -288,6 +322,118 @@ describe('the permission check judges the value the deploy writes (#9340)', () =
       }
     );
     expect(await broadens(node)).toBe(false);
+  });
+
+  it('does not flag a replaced resource read by its name', async () => {
+    const topic = (TopicName: string) => ({ Type: 'AWS::SNS::Topic', Properties: { TopicName } });
+    const policy = (Resource: unknown): Bag => ({
+      PolicyName: 'p',
+      Roles: ['r'],
+      PolicyDocument: { Statement: [{ Effect: 'Allow', Action: 'sns:Publish', Resource }] },
+    });
+    const arn = 'arn:aws:sns:us-east-1:123456789012:a';
+    const node = await walk(
+      {
+        Resources: {
+          T: topic('b'),
+          Pol: {
+            Type: 'AWS::IAM::Policy',
+            Properties: policy({ 'Fn::Sub': 'arn:aws:sns:us-east-1:123456789012:${T.TopicName}' }),
+          },
+        },
+      },
+      {
+        P: {
+          T: {
+            ...record('AWS::SNS::Topic', { TopicName: 'a' }, { TopicName: 'a', TopicArn: arn }),
+            physicalId: arn,
+          },
+          Pol: record('AWS::IAM::Policy', policy(arn)),
+        },
+      }
+    );
+    expect(await broadens(node)).toBe(false);
+    expect((await node.securityDiff!()).notJudged).toBeUndefined();
+  });
+
+  it('names a permission only the deploy can judge', async () => {
+    const node = await walk(
+      {
+        Resources: {
+          Cr: { Type: 'Custom::Cidr', Properties: { ServiceToken: 't', Input: 'new' } },
+          Sg: sg({ 'Fn::GetAtt': ['Cr', 'Cidr'] }),
+        },
+      },
+      {
+        P: {
+          Cr: record('Custom::Cidr', { ServiceToken: 't', Input: 'old' }, { Cidr: NARROW }),
+          Sg: sgRecord(NARROW),
+        },
+      }
+    );
+    expect(await node.securityDiff!()).toMatchObject({
+      broadening: false,
+      notJudged: ['Sg (AWS::EC2::SecurityGroup): SecurityGroupIngress'],
+    });
+  });
+
+  it.each([
+    ['directly', 'plain-secret-9340', { Ref: 'S' }],
+    ['through a resource', 'plain-secret-9340', { 'Fn::GetAtt': ['K', 'Value'] }],
+    ['too short to mask', 'q7z', { 'Fn::GetAtt': ['K', 'Value'] }],
+  ])("never prints a nested stack's NoEcho value read %s", async (_name, secret, output) => {
+    const child = path.join(dir, 'secret-child.json');
+    fs.writeFileSync(
+      child,
+      JSON.stringify({
+        Parameters: { S: { Type: 'String', NoEcho: true, Default: secret } },
+        Resources: { K: parameter({ Ref: 'S' }) },
+        Outputs: { Out: { Value: output } },
+      })
+    );
+    const trust = (id: unknown): Bag => ({
+      AssumeRolePolicyDocument: {
+        Statement: [
+          {
+            Effect: 'Allow',
+            Action: 'sts:AssumeRole',
+            Principal: { AWS: '*' },
+            Condition: { StringEquals: { 'sts:ExternalId': id } },
+          },
+        ],
+      },
+    });
+    const node = await walk(
+      {
+        Resources: {
+          Kid: {
+            Type: 'AWS::CloudFormation::Stack',
+            Properties: { TemplateURL: 'https://example.com/new' },
+            Metadata: { 'aws:asset:path': child },
+          },
+          Role: {
+            Type: 'AWS::IAM::Role',
+            Properties: trust({ 'Fn::GetAtt': ['Kid', 'Outputs.Out'] }),
+          },
+        },
+      },
+      {
+        P: {
+          Kid: record(
+            'AWS::CloudFormation::Stack',
+            { TemplateURL: 'https://example.com/old' },
+            { 'Outputs.Out': 'was-public' }
+          ),
+          Role: record('AWS::IAM::Role', trust('was-public')),
+        },
+        'P~Kid': { K: parameterRecord('was-public') },
+      },
+      { Kid: child }
+    );
+    const shown = await node.securityDiff!();
+    expect(shown.broadening).toBe(true);
+    expect(shown.rendered).toContain('masked');
+    expect(JSON.stringify(shown)).not.toContain(secret);
   });
 
   describe('through a nested stack output', () => {
@@ -358,6 +504,7 @@ describe('what only the deploy knows', () => {
           judged: rules(NARROW),
           readsUnknown: (value) => JSON.stringify(value).includes('Cr'),
           namesOwnResource: () => false,
+          mayWiden: true,
         },
       ]
     );
@@ -367,7 +514,30 @@ describe('what only the deploy knows', () => {
     expect(beyond(NARROW)).toEqual([]);
   });
 
+  it('asks nothing for a value the resource already holds', () => {
+    expect(
+      grantsBeyondPlan(
+        'AWS::EC2::SecurityGroup',
+        { SecurityGroupIngress: rules(OPEN) },
+        { SecurityGroupIngress: rules(OPEN) },
+        [
+          {
+            path: 'SecurityGroupIngress',
+            template,
+            judged: rules(NARROW),
+            readsUnknown: (value) => JSON.stringify(value).includes('Cr'),
+            namesOwnResource: () => false,
+            mayWiden: true,
+          },
+        ]
+      )
+    ).toEqual([]);
+  });
+
   it.each([
+    ['arn:aws:execute-api:us-east-1:1:abcdefghij/*', 'arn:aws:execute-api:us-east-1:1:zyxw/*', true],
+    ['reader-1A2B', 'reader-9Z8Y', true],
+    ['reader', '*', false],
     ['arn:aws:sqs:us-east-1:1:a', 'arn:aws:sqs:us-east-1:1:b', true],
     ['arn:aws:iam::1:role/a', 'arn:aws:iam::1:role/b', true],
     ['arn:aws:s3:::a/*', 'arn:aws:s3:::b/*', true],

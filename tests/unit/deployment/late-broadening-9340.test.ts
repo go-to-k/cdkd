@@ -1,7 +1,13 @@
 /** go-to-k/cdkd#9340: `--require-approval=broadening` over values the deploy itself moves. */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
-import { grantsBeyondPlan, settleMovedGrants } from '../../../src/analyzer/moved-grants.js';
+import { type ChildStack, grantsBeyondPlan, settleMovedGrants } from '../../../src/analyzer/moved-grants.js';
+import { approveLateGrants } from '../../../src/deployment/deployment-approval.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
+import {
+  withResourceDeadline,
+} from '../../../src/deployment/resource-deadline.js';
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-engine/options.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -55,6 +61,70 @@ const PRODUCERS = {
   custom: { type: 'Custom::Cidr', attribute: 'Cidr', property: 'Input' },
 } as const;
 
+describe('approveLateGrants', () => {
+  const change: ResourceChange = {
+    logicalId: 'Sg',
+    changeType: 'UPDATE',
+    resourceType: 'AWS::EC2::SecurityGroup',
+    propertyChanges: [
+      {
+ path: 'SecurityGroupIngress',
+ oldValue: rules(NARROW).SecurityGroupIngress,
+ newValue: rules(OPEN).SecurityGroupIngress,
+ requiresReplacement: false,
+ },
+      {
+ path: 'SecurityGroupEgress',
+ oldValue: rules(NARROW).SecurityGroupIngress,
+ newValue: rules(OPEN).SecurityGroupIngress,
+ requiresReplacement: false,
+ },
+    ],
+  };
+  const ask = (
+    approveDeployment: (request: DeploymentApprovalRequest) => Promise<boolean>,
+    extra: Partial<Parameters<typeof approveLateGrants>[0]> = {},
+    allow?: string[]
+  ) =>
+    approveLateGrants({
+      options: { approveDeployment, ...(allow && { allowChange: new ChangeAllowance(allow) }) },
+      stackName: 'S',
+      change,
+      records: {
+        Sg: { physicalId: 'sg-1', resourceType: 'AWS::EC2::SecurityGroup', properties: {} },
+      },
+      ...extra,
+    });
+
+  it('reports the question, and asks only about what no rule allows', async () => {
+    const onAsked = vi.fn();
+    const reportAllowed = vi.fn();
+    const approver = vi.fn(async (_request: DeploymentApprovalRequest) => true);
+    const rule = ['AWS::EC2::SecurityGroup#SecurityGroupEgress'];
+    await expect(ask(approver, { onAsked, reportAllowed }, rule)).resolves.toBe(true);
+    expect(onAsked).toHaveBeenCalledTimes(1);
+    expect(reportAllowed).toHaveBeenCalledTimes(1);
+    const shown = approver.mock.calls[0]![0].securityChanges;
+    expect(shown).toContain('SecurityGroupIngress');
+    expect(shown).not.toContain('SecurityGroupEgress');
+  });
+
+  it('turns a refusal to ask into a decline', async () => {
+    await expect(ask(() => Promise.reject(new Error('not interactive')))).resolves.toBe(false);
+  });
+
+  it('does not spend the resource deadline on the question', async () => {
+    const slow = () => new Promise<boolean>((done) => setTimeout(() => done(true), 80));
+    await expect(
+      withResourceDeadline(() => ask(slow), {
+        warnAfterMs: 20,
+        timeoutMs: 40,
+        onTimeout: () => new Error('deadline'),
+      })
+    ).resolves.toBe(true);
+  });
+});
+
 describe('an ARN only the deploy knows', () => {
   const before = 'arn:aws:iam::123456789012:role/reader';
   const after = 'arn:aws:iam::123456789012:role/admin';
@@ -62,22 +132,36 @@ describe('an ARN only the deploy knows', () => {
     Statement: [{ Effect: 'Allow', Action: 'sts:AssumeRole', Principal: { AWS } }],
   });
   const row = (type: string, Properties: Record<string, unknown> = {}) => ({ Type: type, Properties });
-  const child = (output: unknown) => ({
+  const ofRole = (Arn: string): ResourceState =>
+    ({
+      physicalId: 'r',
+      resourceType: 'AWS::IAM::Role',
+      properties: {},
+      attributes: { Arn },
+    }) as unknown as ResourceState;
+  const childRecords = { Role: ofRole(before), Other: ofRole(after) };
+  const child = (output: unknown): ChildStack => ({
     template: {
       Parameters: { In: { Type: 'String' } },
       Resources: {
         Role: row('AWS::IAM::Role'),
+        Other: row('AWS::IAM::Role'),
         Held: row('AWS::SSM::Parameter', { Type: 'String', Value: after }),
         Cr: row('Custom::Arn'),
       },
       Outputs: { Out: { Value: output } },
     } as unknown as CloudFormationTemplate,
-    identity: 'child',
-    childTemplate: () => undefined,
+    records: childRecords,
+    resolve: async (value) => {
+      const read = (value as { 'Fn::GetAtt'?: [keyof typeof childRecords, string] })['Fn::GetAtt'];
+      return read === undefined ? value : childRecords[read[0]]?.attributes?.[read[1]];
+    },
+    child: async () => undefined,
   });
 
   it.each([
     ['the ARN of a role in a nested stack', { 'Fn::GetAtt': ['Role', 'Arn'] }, false],
+    ['the ARN of another role than before', { 'Fn::GetAtt': ['Other', 'Arn'] }, true],
     ['a value a nested stack stores', { 'Fn::GetAtt': ['Held', 'Value'] }, true],
     ['a nested custom resource', { 'Fn::GetAtt': ['Cr', 'Arn'] }, true],
     ['a nested parameter', { Ref: 'In' }, true],
@@ -117,10 +201,15 @@ describe('an ARN only the deploy knows', () => {
         ],
       ]),
       records: {
-        Kid: { physicalId: 'k', resourceType: type, properties: {}, attributes: {} },
+        Kid: {
+          physicalId: 'k',
+          resourceType: type,
+          properties: {},
+          attributes: nested ? { 'Outputs.Out': before } : { Arn: before },
+        },
       } as Record<string, ResourceState>,
       template: { Resources: { Kid: row(type) } } as unknown as CloudFormationTemplate,
-      childTemplate: (id) => (id === 'Kid' && nested ? child(output) : undefined),
+      child: async (id) => (id === 'Kid' && nested ? child(output) : undefined),
       resolve: async (value) => value,
     });
     const paths = grantsBeyondPlan(
@@ -268,7 +357,17 @@ describe('--require-approval=broadening over a value the deploy moves (#9340)', 
 
   it('asks before the reader is updated when only the deploy knows it', async () => {
     approve.mockResolvedValue(false);
-    await expect(deploy('custom', OPEN)).rejects.toThrow();
+    const refused = await deploy('custom', OPEN).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    const chain = [];
+    for (let e = refused as { cause?: unknown } | undefined; e; e = e.cause as typeof e) chain.push(e);
+    const refusal = chain.find((e) => (e as { code?: string }).code === 'LATE_GRANT_NOT_APPROVED');
+    expect(refusal).toBeDefined();
+    expect(isMarkedNonRetryable(refusal)).toBe(true);
+    expect(isRefusedBeforeApplying(refusal, 'Sg')).toBe(true);
+    expect((refusal as Error).message).not.toContain(OPEN);
     expect(updated()).toEqual(['Source']);
     expect(approve).toHaveBeenCalledTimes(1);
     const { securityChanges } = approve.mock.calls[0]![0];

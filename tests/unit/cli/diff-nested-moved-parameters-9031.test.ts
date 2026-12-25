@@ -796,7 +796,7 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
           {
             ...OPEN,
             CidrIp: {
-              'Fn::Select': [1, { 'Fn::Split': [',', { 'Fn::Sub': '${In},10.0.0.0/8' }] }],
+              'Fn::Select': [0, { 'Fn::Split': ['v1', { 'Fn::Sub': '10.0.0.0/8${In}' }] }],
             },
           },
         ]),

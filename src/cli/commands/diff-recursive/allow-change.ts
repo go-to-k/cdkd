@@ -42,12 +42,12 @@ export function changeChecks(
     undecidedValue,
     readsSecret,
   };
-  let settled: Promise<ResourceChange[]> | undefined;
-  const permissionPlan = (): Promise<ResourceChange[]> =>
+  let settled: ReturnType<typeof settleMovedGrants> | undefined;
+  const permissionPlan = (): ReturnType<typeof settleMovedGrants> =>
     (settled ??=
       movedGrants === undefined
-        ? Promise.resolve([...changes.values()])
-        : settleMovedGrants(movedGrants).then((plan) => plan.changes));
+        ? Promise.resolve({ changes: [...changes.values()], unjudged: new Map() })
+        : settleMovedGrants(movedGrants));
   const project = (
     allowance: ChangeAllowance,
     check: Exclude<DiffFailOn, 'never'>,
@@ -70,21 +70,27 @@ export function changeChecks(
       return typeof path === 'string' ? shownName(shortConstructPath(path)) : undefined;
     },
     securityDiff: async (allowance) => {
-      const plan = await permissionPlan();
-      return allowance
+      const { changes: plan, unjudged } = await permissionPlan();
+      const security = await (allowance
         ? diffSecurity({
             ...securityInputs,
             changes: project(allowance, 'broadening', plan).changes,
             fullPlan: plan,
           })
-        : diffSecurity({ ...securityInputs, changes: plan });
+        : diffSecurity({ ...securityInputs, changes: plan }));
+      const notJudged = [...unjudged].flatMap(([id, grants]) =>
+        grants
+          .filter((grant) => grant.mayWiden)
+          .map((grant) => safeMsg`${id} (${changes.get(id)?.resourceType ?? ''}): ${grant.path}`)
+      );
+      return notJudged.length > 0 ? { ...security, notJudged } : security;
     },
     checkChanges: async (allowance, check, checkedChildren) => {
       allowance.recordResources(records, template);
       const { changes: remaining, allowed } = project(
         allowance,
         check,
-        check === 'broadening' ? await permissionPlan() : changes.values()
+        check === 'broadening' ? (await permissionPlan()).changes : changes.values()
       );
       const counted =
         check === 'any-change' && checkedChildren?.size

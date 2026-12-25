@@ -82,6 +82,8 @@ export interface StackDiffResult {
   }>;
   /** What this deploy makes of an output of this stack; UNMASKED, like `securityDiff`'s input. */
   settledOutput: (name: string) => Promise<SettledRead>;
+  /** What this deploy makes of a value a nested stack's `Parameters` pass. */
+  settledValue: (raw: unknown) => Promise<SettledRead>;
   /** Every nested stack must be noted before `securityDiff` or `settledOutput` is asked. */
   noteNestedOutputs: (logicalId: string, output: StackDiffResult['settledOutput']) => void;
   childStackTags?: ReadonlyMap<string, Record<string, string> | undefined>;
@@ -162,6 +164,7 @@ export interface ComputeStackDiffOptions {
   parentUnresolvedParameters?: ReadonlySet<string>;
   /** Parameters fed by a value the parent's own plan moves: their readers are unknown here. */
   parentMovedParameters?: ReadonlySet<string>;
+  settledParentParameter?: (name: string) => Promise<SettledRead>;
   parentSecretParameters?: ReadonlySet<string>;
   mayWriteSsm?: MayWriteSsm;
   /** What the deploy has written to SSM by the time it reaches this stack. */

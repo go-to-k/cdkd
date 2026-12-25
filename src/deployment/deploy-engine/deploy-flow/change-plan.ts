@@ -2,7 +2,8 @@ import { diffLogMasker } from '../masking.js';
 import type { OldCopiesKeptForConsumers } from '../../../analyzer/destructive-changes.js';
 import { subFloorDisplayTainted } from '../sub-floor-display.js';
 import { redactParametersForDiff } from '../masking.js';
-import { settleMovedGrants } from '../../../analyzer/moved-grants.js';
+import { readsNoEchoParameter, settleMovedGrants } from '../../../analyzer/moved-grants.js';
+import { childStacksOf } from '../../nested-child-stack.js';
 import { securityDiffWithPassedSecretWithheld } from '../../../cli/commands/diff-recursive/passed-secret-display.js';
 import { getAccountInfo } from '../../intrinsic-function-resolver.js';
 import { GeneratedNameGuard, type GeneratedNameGuardInput } from '../../generated-name-guard.js';
@@ -190,7 +191,15 @@ export async function prepareChangeExecution(
           changes,
           records: currentState.resources,
           template: effectiveTemplate,
-          childTemplate: engine.secretsRun.fingerprintChildTemplates,
+          child: childStacksOf({
+            stackName,
+            childTemplate: engine.secretsRun.fingerprintChildTemplates,
+            readRecord: async (name) =>
+              (await engine.stateBackend.getState(name, engine.stackRegion))?.state,
+            resolve: (value, over) =>
+              engine.resolver.resolve(value, { ...diffResolverContext, ...over, parameters: {} }),
+          }),
+          holdsSecret: (raw) => readsNoEchoParameter(effectiveTemplate, raw),
           resolve: (value, resources) =>
             engine.resolver.resolve(value, { ...diffResolverContext, resources }),
         })

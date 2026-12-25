@@ -78,6 +78,14 @@ function securityDiffOf(node: DiffTreeNode, allowance?: ChangeAllowance): Promis
   return node.securityDiff(allowance);
 }
 
+/** Names what this preview cannot judge, so exit 0 is not read as "no permission widens". */
+function warnNotJudged(node: DiffTreeNode, { notJudged }: SecurityDiff): void {
+  if (notJudged === undefined) return;
+  getLogger().warn(
+    safeMsg`Stack ${node.displayName}: these permissions read a value only the deploy knows, so whether they broaden was not checked: ${notJudged.join(', ')}. "cdkd deploy --require-approval=broadening" asks during the deploy if they do.`
+  );
+}
+
 function logTable(rendered: string, log: (row: string) => void): void {
   for (const row of rendered.replace(/\n+$/, '').split('\n')) log(safeMsg`${row}`);
 }
@@ -355,6 +363,7 @@ async function runDiff(
         }
         const results = [];
         for (const node of nodes) results.push({ node, security: await securityDiffOf(node) });
+        for (const { node, security } of results) warnNotJudged(node, security);
         if (!results.some(({ security }) => security.broadening)) {
           logger.info(safeMsg`\n✓ No security-broadening changes for stack ${tree.displayName}`);
           continue;
@@ -436,6 +445,7 @@ async function runDiff(
       let broadening = 0;
       for (const node of trees.flatMap(treeNodes)) {
         const security = await securityDiffOf(node);
+        warnNotJudged(node, security);
         const remaining = allowance ? await securityDiffOf(node, allowance) : security;
         if (
           !options.json &&

@@ -61,6 +61,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'transient',
     why: 'A comparison record for the diff, never saved.',
   },
+  'src/analyzer/moved-grants.ts#settleWithin': {
+    sites: 2,
+    kind: 'transient',
+    why: 'A copy that answers a moved attribute for the permission check, never saved.',
+  },
   'src/analyzer/orphan-rewriter/rewrite.ts#rewriteResourceReferences': {
     sites: 1,
     kind: 'rename',

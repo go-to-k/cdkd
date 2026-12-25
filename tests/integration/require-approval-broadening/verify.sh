@@ -250,10 +250,14 @@ assert_gone "queue ${QUEUE_A} survived its replacement" \
   aws sqs get-queue-url --queue-name "${QUEUE_A}"
 
 echo "==> Phase 5: a rule that reads a value the same deploy widens (#9340)"
-cidr_of() { # usage: cidr_of <direct|chained|nested>
+cidr_of() { # usage: cidr_of <direct|chained|nested|looped|returned>
   aws ec2 describe-security-groups --region "${REGION}" \
     --filters "Name=group-name,Values=${MOVED_PREFIX}-$1" \
     --query 'SecurityGroups[0].IpPermissions[0].IpRanges[0].CidrIp' --output text
+}
+nested_id() { # the nested stack's logical id, from the parent's state
+  aws s3 cp "s3://${STATE_BUCKET}/cdkd/${MOVED_STACK}/${REGION}/state.json" - |
+    jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::CloudFormation::Stack") | .key'
 }
 expect_cidr() { # usage: expect_cidr <group> <cidr>
   local got
@@ -267,12 +271,14 @@ CDKD_TEST_UPDATE=own run_cdkd diff "${MOVED_STACK}" --fail-on=broadening
 expect_rc 1 "diff --fail-on=broadening over a widened parameter"
 expect_log "${MOVED_STACK}/Direct"
 expect_log "${MOVED_STACK}/Chained"
+expect_log "${MOVED_STACK}/Looped"
 expect_log "Everyone (IPv4)"
 CDKD_TEST_UPDATE=own run_cdkd deploy "${MOVED_STACK}"
 expect_rc 1 "deploy over a widened parameter"
 expect_log "${REFUSAL}"
 expect_cidr direct 10.0.0.0/8
 expect_cidr chained 10.0.0.0/8
+expect_cidr looped 10.0.0.0/8
 
 CDKD_TEST_UPDATE=kid run_cdkd diff "${MOVED_STACK}" --fail-on=broadening
 expect_rc 1 "diff --fail-on=broadening over a widened nested output"
@@ -282,6 +288,17 @@ expect_rc 1 "deploy over a nested output only the deploy knows"
 expect_log "grant more than the plan showed"
 expect_log "Nested (AWS::EC2::SecurityGroup): SecurityGroupIngress"
 expect_cidr nested 10.0.0.0/8
+INNER="$(jq -r '.resources.Inner.physicalId' < <(aws s3 cp "s3://${STATE_BUCKET}/cdkd/${MOVED_STACK}~$(nested_id)/${REGION}/state.json" -))"
+INNER_VALUE="$(aws ssm get-parameter --region "${REGION}" --name "${INNER}" --query 'Parameter.Value' --output text)"
+[ "${INNER_VALUE}" = "10.0.0.0/8" ] || { echo "FAIL: the refused deploy left ${INNER} at ${INNER_VALUE}" >&2; exit 1; }
+
+CDKD_TEST_UPDATE=custom run_cdkd diff "${MOVED_STACK}" --fail-on=broadening
+expect_rc 0 "diff cannot know what the custom resource returns"
+expect_log "whether they broaden was not checked: Returned (AWS::EC2::SecurityGroup): SecurityGroupIngress"
+CDKD_TEST_UPDATE=custom run_cdkd deploy "${MOVED_STACK}"
+expect_rc 1 "deploy over a wider value from a custom resource"
+expect_log "Returned (AWS::EC2::SecurityGroup): SecurityGroupIngress"
+expect_cidr returned 10.0.0.0/8
 
 CDKD_TEST_UPDATE=rename run_cdkd diff "${MOVED_STACK}" --fail-on=broadening
 expect_rc 0 "a policy naming a replaced nested queue grants nothing new"
@@ -292,16 +309,20 @@ aws iam get-role-policy --role-name "${MOVED_PREFIX}" --policy-name send \
   --query 'PolicyDocument' --output json >"${LOG}"
 expect_log "${MOVED_PREFIX}-b"
 
-CDKD_TEST_UPDATE=own,kid,rename run_cdkd deploy "${MOVED_STACK}" \
+CDKD_TEST_UPDATE=own,kid,rename,custom run_cdkd deploy "${MOVED_STACK}" \
   --allow-change "broadening=${MOVED_STACK}/Direct" \
   --allow-change "broadening=${MOVED_STACK}/Chained" \
-  --allow-change "broadening=${MOVED_STACK}/Nested"
+  --allow-change "broadening=${MOVED_STACK}/Nested" \
+  --allow-change "broadening=${MOVED_STACK}/Looped" \
+  --allow-change "broadening=${MOVED_STACK}/Returned"
 expect_rc 0 "pre-approved widened rules"
 expect_no_log "requires approval"
 expect_cidr direct 0.0.0.0/0
 expect_cidr chained 0.0.0.0/0
 expect_cidr nested 0.0.0.0/0
-CDKD_TEST_UPDATE=own,kid,rename run_cdkd destroy "${MOVED_STACK}" --force
+expect_cidr looped 0.0.0.0/0
+expect_cidr returned 0.0.0.0/0
+CDKD_TEST_UPDATE=own,kid,rename,custom run_cdkd destroy "${MOVED_STACK}" --force
 expect_rc 0 "destroy ${MOVED_STACK}"
 assert_gone "role ${MOVED_PREFIX} still exists after destroy" \
   aws iam get-role --role-name "${MOVED_PREFIX}"

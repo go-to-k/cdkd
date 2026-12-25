@@ -629,9 +629,11 @@ policy or rule that changed fails the check, since whether it broadens cannot
 be told.
 
 A rule or policy that reads a value the same deploy changes is judged by the new
-value, also through a nested stack's output. `cdkd diff` cannot know a value a
-custom resource returns, so it does not fail on one;
-`cdkd deploy --require-approval=broadening` asks when it learns it.
+value, also when it passes through nested stacks. Some values are known only
+during the deploy, such as an attribute a custom resource returns or the new
+address of an updated Elastic IP. The diff prints a warning that names the
+permissions that read one, and does not fail on them;
+`cdkd deploy --require-approval=broadening` asks when it learns the value.
 [`--require-approval`](cli-deploy-safety-ci-flags.md#broadening) explains the
 comparison.
 
