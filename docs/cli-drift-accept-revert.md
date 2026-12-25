@@ -39,6 +39,13 @@ by an older cdkd, gets one: `--accept` captures it from AWS, as
 properties stay as they were too.
 A list entry added in AWS and accepted is not read as an entry to remove.
 
+> [!NOTE]
+> An accepted list entry that is later removed outside cdkd is not reported
+> once the list holds exactly what your template declares again. This covers an
+> IAM role's, user's or group's managed and inline policies, a user's groups, a
+> managed policy's attachments, an instance profile's roles and a security
+> group's rules, and matches CloudFormation, which compares with the template.
+
 A later `cdkd deploy` keeps what you accepted as long as the deploy does not
 update that resource. A deploy that updates it for another change sends the
 values in your template, and can put the accepted property back. To keep the
