@@ -359,7 +359,7 @@ glue-securityconfig-replace	2026-12-24T18:54:57Z	PASS	90	verify.sh	#9171 at 146c
 glue-update-hardening	2026-12-24T07:57:46Z	PASS	491	verify.sh	PR #9120; rc ok, orph clean
 groundstation-telemetry-sink	2026-12-21T09:16:15Z	PASS	81	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
-healthimaging-stateful-update-fallback	2026-12-11T01:01:50Z	PASS	312	verify.sh	rc ok, orph clean; #8019 07f4601d5
+healthimaging-stateful-update-fallback	2026-12-25T02:33:27Z	PASS	321	verify.sh	#9231 at 467719491a; rc ok, orph clean
 healthlake-datastore-create-rate	2026-12-23T20:37:00Z	PASS	477	verify.sh	PR 9054
 held-key-rename	2026-12-23T16:03:16Z	PASS	165	verify.sh	PR 8892 at 871122c1ef: rc ok, orph clean
 iam-access-key	2026-12-24T18:04:23Z	PASS	933	verify.sh	#9172; rc ok, orph clean
