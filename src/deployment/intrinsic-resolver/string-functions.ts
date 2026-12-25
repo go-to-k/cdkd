@@ -236,7 +236,15 @@ export async function resolveSelect(
   }
 
   const listReads = openPartReads(resolver, context);
-  const resolvedList = await resolver.resolveValue(list, listReads.context);
+  let resolvedList: unknown;
+  try {
+    resolvedList = await resolver.resolveValue(list, listReads.context);
+  } catch (error) {
+    const before = isSplitCall(list) ? piecesBeforeReference.get(error as object) : undefined;
+    // allow-template-keyed-bag-read: an array index
+    if (before === undefined || position >= before.length) throw error;
+    return before[position];
+  }
 
   if (!Array.isArray(resolvedList)) {
     // Deliberately a plain Error: `cdkd scrub` abandons only this key for it, but the whole
@@ -452,6 +460,15 @@ function notePublicPieces(
   );
 }
 
+/** What the refused split still gives: the text before the first reference, whatever it holds. */
+const piecesBeforeReference = new WeakMap<object, readonly string[]>();
+
+const isSplitCall = (value: unknown): boolean =>
+  value !== null &&
+  typeof value === 'object' &&
+  Object.keys(value).length === 1 &&
+  Object.hasOwn(value, 'Fn::Split');
+
 /**
  * The pieces before the first one a masked attribute fills. Where the mask stands is known, how
  * many pieces the value under it has is not.
@@ -526,11 +543,17 @@ export async function resolveSplit(
     readsRepeatedReference(value, context) &&
     carriesDynamicReference(resolvedValue)
   ) {
-    throw markNonRetryable(
+    const refusal = markNonRetryable(
       new IntrinsicResolutionRefusalError(
         `Fn::Split: the value to split is a secret read through Fn::GetAtt, which a comparison does not look up`
       )
     );
+    const at = resolvedValue.indexOf('{{resolve:');
+    piecesBeforeReference.set(
+      refusal,
+      resolvedValue.slice(0, at).split(String(delimiter)).slice(0, -1)
+    );
+    throw refusal;
   }
 
   // Comparison passes hold secrets as tokens: keep a token whole only if the real pass resolves it
