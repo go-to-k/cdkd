@@ -189,6 +189,8 @@ export async function prepareChangeExecution(
       ? await settleMovedGrants({
           changes,
           records: currentState.resources,
+          template: effectiveTemplate,
+          childTemplate: engine.secretsRun.fingerprintChildTemplates,
           resolve: (value, resources) =>
             engine.resolver.resolve(value, { ...diffResolverContext, resources }),
         })

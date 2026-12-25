@@ -1,6 +1,7 @@
 /** go-to-k/cdkd#9340: `--require-approval=broadening` over values the deploy itself moves. */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
+import { grantsBeyondPlan, settleMovedGrants } from '../../../src/analyzer/moved-grants.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-engine/options.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -53,6 +54,84 @@ const PRODUCERS = {
   parameter: { type: 'AWS::SSM::Parameter', attribute: 'Value', property: 'Value' },
   custom: { type: 'Custom::Cidr', attribute: 'Cidr', property: 'Input' },
 } as const;
+
+describe('an ARN only the deploy knows', () => {
+  const before = 'arn:aws:iam::123456789012:role/reader';
+  const after = 'arn:aws:iam::123456789012:role/admin';
+  const trust = (AWS: unknown) => ({
+    Statement: [{ Effect: 'Allow', Action: 'sts:AssumeRole', Principal: { AWS } }],
+  });
+  const row = (type: string, Properties: Record<string, unknown> = {}) => ({ Type: type, Properties });
+  const child = (output: unknown) => ({
+    template: {
+      Parameters: { In: { Type: 'String' } },
+      Resources: {
+        Role: row('AWS::IAM::Role'),
+        Held: row('AWS::SSM::Parameter', { Type: 'String', Value: after }),
+        Cr: row('Custom::Arn'),
+      },
+      Outputs: { Out: { Value: output } },
+    } as unknown as CloudFormationTemplate,
+    identity: 'child',
+    childTemplate: () => undefined,
+  });
+
+  it.each([
+    ['the ARN of a role in a nested stack', { 'Fn::GetAtt': ['Role', 'Arn'] }, false],
+    ['a value a nested stack stores', { 'Fn::GetAtt': ['Held', 'Value'] }, true],
+    ['a nested custom resource', { 'Fn::GetAtt': ['Cr', 'Arn'] }, true],
+    ['a nested parameter', { Ref: 'In' }, true],
+    ['a literal output', after, true],
+    ['a custom resource of the stack', undefined, true],
+  ])('%s', async (_name, output, asks) => {
+    const nested = output !== undefined;
+    const read = { 'Fn::GetAtt': nested ? ['Kid', 'Outputs.Out'] : ['Kid', 'Arn'] };
+    const type = nested ? 'AWS::CloudFormation::Stack' : 'Custom::Arn';
+    const kid = {
+      logicalId: 'Kid',
+      changeType: 'UPDATE' as const,
+      resourceType: type,
+      desiredProperties: {},
+      propertyChanges: [{ path: 'X', oldValue: 1, newValue: 2, requiresReplacement: false }],
+    };
+    const { unjudged } = await settleMovedGrants({
+      changes: new Map<string, ResourceChange>([
+        ['Kid', kid],
+        [
+          'Trusted',
+          {
+            logicalId: 'Trusted',
+            changeType: 'UPDATE',
+            resourceType: 'AWS::IAM::Role',
+            desiredProperties: { AssumeRolePolicyDocument: trust(read) },
+            propertyChanges: [
+              {
+                path: 'AssumeRolePolicyDocument',
+                oldValue: trust(before),
+                newValue: trust(read),
+                requiresReplacement: false,
+                inPlacePropagated: true,
+              },
+            ],
+          },
+        ],
+      ]),
+      records: {
+        Kid: { physicalId: 'k', resourceType: type, properties: {}, attributes: {} },
+      } as Record<string, ResourceState>,
+      template: { Resources: { Kid: row(type) } } as unknown as CloudFormationTemplate,
+      childTemplate: (id) => (id === 'Kid' && nested ? child(output) : undefined),
+      resolve: async (value) => value,
+    });
+    const paths = grantsBeyondPlan(
+      'AWS::IAM::Role',
+      { AssumeRolePolicyDocument: trust(before) },
+      { AssumeRolePolicyDocument: trust(after) },
+      unjudged.get('Trusted')!
+    );
+    expect(paths.length > 0).toBe(asks);
+  });
+});
 
 describe('--require-approval=broadening over a value the deploy moves (#9340)', () => {
   const approve = vi.fn<(request: DeploymentApprovalRequest) => Promise<boolean>>();

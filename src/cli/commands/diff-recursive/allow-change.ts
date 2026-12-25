@@ -31,7 +31,7 @@ export function changeChecks(
   replaceResources?: ReadonlySet<string>,
   undecidedValue?: (value: unknown) => boolean,
   readsSecret?: (value: unknown) => boolean,
-  movedGrants?: Omit<MovedGrantsInput, 'changes' | 'records'>
+  movedGrants?: Omit<MovedGrantsInput, 'changes' | 'records' | 'template'>
 ): Pick<StackDiffResult, 'securityDiff' | 'constructPath' | 'checkChanges'> {
   const { resources: records } = state;
   const securityInputs = {
@@ -47,7 +47,9 @@ export function changeChecks(
     (settled ??=
       movedGrants === undefined
         ? Promise.resolve([...changes.values()])
-        : settleMovedGrants({ ...movedGrants, changes, records }).then((plan) => plan.changes));
+        : settleMovedGrants({ ...movedGrants, changes, records, template }).then(
+            (plan) => plan.changes
+          ));
   const project = (
     allowance: ChangeAllowance,
     check: Exclude<DiffFailOn, 'never'>,

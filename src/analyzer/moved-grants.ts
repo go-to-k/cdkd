@@ -3,6 +3,8 @@ import {
   mentionsMask,
   valueMentionsDynamicReference,
 } from '../deployment/secret-redaction/recorded-secrecy.js';
+import type { ChildTemplateLoader } from '../deployment/masked-property-fingerprints.js';
+import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
 import { computedGetAttOwners, extractGetAttRefs } from './diff-calculator/in-place-promotion.js';
 import { REF_READ } from './diff-calculator/shared.js';
@@ -25,13 +27,17 @@ export interface UnjudgedGrant {
   readonly template: unknown;
   readonly judged: unknown;
   readonly readsUnknown: (value: unknown) => boolean;
+  /** Whether a new ARN in the value is only the new name of a resource the stack replaced. */
+  readonly namesOwnResource: (value: unknown) => boolean;
 }
 
 export interface MovedGrantsInput {
   readonly changes: ReadonlyMap<string, ResourceChange>;
   readonly records: Records;
+  readonly template: CloudFormationTemplate;
   readonly resolve: (value: unknown, records: Records) => Promise<unknown>;
   readonly nestedOutput?: SettledNestedOutput;
+  readonly childTemplate?: ChildTemplateLoader | undefined;
   /** Whether a value reads an input of this stack that only its parent's deploy settles. */
   readonly readsUnknownInput?: ((value: unknown) => boolean) | undefined;
 }
@@ -207,6 +213,37 @@ function comparedWith(read: SettledRead, recorded: unknown): SettledRead {
   return isHidden(read.value) ? { kind: 'hidden' } : read;
 }
 
+/** Whether every read names a resource, by its id or by an attribute it does not declare. */
+function namesOnlyResources(
+  template: CloudFormationTemplate,
+  value: unknown,
+  childTemplate: ChildTemplateLoader | undefined
+): boolean {
+  const reads = [...extractGetAttRefs(value)];
+  if (reads.length === 0 || computedGetAttOwners(value).length > 0) return false;
+  return reads.every(([id, attributes]) => {
+    const resource = ownValue(template.Resources, id);
+    if (resource === undefined || isCustomResource(resource.Type)) return false;
+    return [...attributes].every((attribute) => {
+      if (attribute === REF_READ) return true;
+      if (resource.Type !== NESTED_STACK_TYPE) {
+        return ownValue(resource.Properties, attribute) === undefined;
+      }
+      const child = childTemplate?.(id);
+      const output = ownValue(child?.template.Outputs, attribute.slice(OUTPUT_PREFIX.length));
+      return (
+        child !== undefined &&
+        output !== undefined &&
+        namesOnlyResources(child.template, output.Value, child.childTemplate)
+      );
+    });
+  });
+}
+
+function ownValue<T>(bag: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
+  return bag !== undefined && Object.hasOwn(bag, key) ? bag[key] : undefined;
+}
+
 function readsAny(keys: ReadonlySet<string>): (value: unknown) => boolean {
   return (value) =>
     computedGetAttOwners(value).some((id) => keys.has(id)) ||
@@ -221,7 +258,7 @@ function withMovedReads(
   judged: unknown,
   resolved: unknown,
   reads: (value: unknown) => boolean,
-  settle: (judged: unknown, resolved: unknown) => unknown = (_, value) => value
+  settle: (judged: unknown, resolved: unknown, template: unknown) => unknown = (_, value) => value
 ): unknown {
   if (!reads(template)) return judged;
   if (!isIntrinsic(template)) {
@@ -249,7 +286,7 @@ function withMovedReads(
       }
     }
   }
-  return settle(judged, resolved);
+  return settle(judged, resolved, template);
 }
 
 function isBag(value: unknown): value is Record<string, unknown> {
@@ -310,7 +347,13 @@ export async function settleMovedGrants(
       }
       if (left.size === 0) continue;
       const open = unjudged.get(change.logicalId) ?? [];
-      open.push({ path: pc.path, template, judged, readsUnknown: readsAny(left) });
+      open.push({
+        path: pc.path,
+        template,
+        judged,
+        readsUnknown: readsAny(left),
+        namesOwnResource: (value) => namesOnlyResources(input.template, value, input.childTemplate),
+      });
       unjudged.set(change.logicalId, open);
     }
     changes.push({ ...change, propertyChanges: settledRows });
@@ -326,13 +369,14 @@ export function grantsBeyondPlan(
   unjudged: readonly UnjudgedGrant[]
 ): string[] {
   return unjudged
-    .filter(({ path, template, judged, readsUnknown }) => {
+    .filter(({ path, template, judged, readsUnknown, namesOwnResource }) => {
       const written = withMovedReads(
         template,
         judged,
         resolved[path],
         readsUnknown,
-        withoutRenamedResources
+        (before, after, read) =>
+          namesOwnResource(read) ? withoutRenamedResources(before, after) : after
       );
       if (isDeepStrictEqual(written, judged)) return false;
       const templateWith = (value: unknown) => ({

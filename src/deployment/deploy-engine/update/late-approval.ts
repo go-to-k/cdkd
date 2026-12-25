@@ -235,7 +235,11 @@ export async function askGrantsBeyondPlan(
     onAsked: () => engine.generatedNameGuard?.noteApprovalPrompted(),
     reportAllowed: (message) => engine.logger.info(message),
   });
-  if (approved) return;
+  if (approved) {
+    // A retried update must not ask again.
+    engine.replacementRun.unjudgedGrants.delete(change.logicalId);
+    return;
+  }
   throw markRefusedBeforeApplying(
     markNonRetryable(
       new CdkdError(

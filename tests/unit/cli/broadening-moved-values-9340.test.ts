@@ -357,6 +357,7 @@ describe('what only the deploy knows', () => {
           template,
           judged: rules(NARROW),
           readsUnknown: (value) => JSON.stringify(value).includes('Cr'),
+          namesOwnResource: () => false,
         },
       ]
     );

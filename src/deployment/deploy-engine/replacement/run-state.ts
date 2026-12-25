@@ -56,7 +56,7 @@ export class ReplacementRunState {
   listedReplacements: ReadonlySet<string> = new Set();
 
   /** Permissions the plan judged without a value only this deploy knows, by logical ID. */
-  unjudgedGrants: ReadonlyMap<string, readonly UnjudgedGrant[]> = new Map();
+  unjudgedGrants: Map<string, UnjudgedGrant[]> = new Map();
 
   lateExports: LateExportWatch | undefined = undefined;
 

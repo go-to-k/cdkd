@@ -895,7 +895,7 @@ export async function computeStackDiff(
   };
 
   const nestedOutputsOf = new Map<string, StackDiffResult['settledOutput']>();
-  const movedGrants: Omit<MovedGrantsInput, 'changes' | 'records'> = {
+  const movedGrants: Omit<MovedGrantsInput, 'changes' | 'records' | 'template'> = {
     resolve: (value, records) =>
       resolveRecordingInto(diffSecrets, undefined, undefined, undefined, undefined, records)(value),
     nestedOutput: async (logicalId, output) => nestedOutputsOf.get(logicalId)?.(output),
@@ -905,7 +905,12 @@ export async function computeStackDiff(
   const settledOutput: StackDiffResult['settledOutput'] = async (name) => {
     const output = effectiveTemplate.Outputs?.[name] as { Value?: unknown } | undefined;
     if (output === undefined) return { kind: 'unknown' };
-    movedReads ??= new MovedReads({ ...movedGrants, changes, records: stateForDiff.resources });
+    movedReads ??= new MovedReads({
+      ...movedGrants,
+      changes,
+      records: stateForDiff.resources,
+      template: effectiveTemplate,
+    });
     return movedReads.valueOf(output.Value, () => Promise.resolve(resolved.outputs[name]));
   };
 
