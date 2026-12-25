@@ -1,0 +1,355 @@
+/**
+ * A producer P takes a value from a source, R reads P through an attribute, Z reads R. Whatever
+ * fails, is killed, is rolled back or is written another way on the way: a deploy that ends in
+ * success leaves every reader with what a new stack gets, one that does not names the reader, and
+ * no record holds the secret.
+ */
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+const VALUES: Record<string, string> = vi.hoisted(() => ({}));
+const KMS = vi.hoisted(() => ({ down: false }));
+const ROTATED = vi.hoisted(() => 'deltadelta-deltaone');
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const fns = {
+    setLevel: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => fns,
+  };
+  return { getLogger: () => fns };
+});
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    sts: { send: async () => ({ Account: '123456789012' }) },
+    secretsManager: {
+      send: async (command: { input: { SecretId: string } }) => ({
+        SecretString: VALUES[command.input.SecretId],
+        ARN: `arn:${command.input.SecretId}`,
+        VersionId: `00000000-0000-4000-8000-00000000000${VALUES[command.input.SecretId] === ROTATED ? 2 : 1}`,
+      }),
+    },
+  }),
+}));
+vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
+  const actual = (await importOriginal()) as object;
+  const { createHmac } = await import('node:crypto');
+  class FakeKMSClient {
+    async send(command: { input: { Message?: Uint8Array } }): Promise<unknown> {
+      if (command.input.Message === undefined) {
+        throw Object.assign(new Error('no key'), { name: 'NotFoundException' });
+      }
+      if (KMS.down) throw Object.assign(new Error('no'), { name: 'AccessDeniedException' });
+      return {
+        KeyId: 'arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555',
+        Mac: new Uint8Array(createHmac('sha256', 'k').update(command.input.Message).digest()),
+      };
+    }
+    destroy(): void {}
+  }
+  return { ...actual, KMSClient: FakeKMSClient };
+});
+
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import { secretSplitHarness, type Harness } from './_secret-split-harness.js';
+
+
+Object.assign(VALUES, {
+  db: 'alphaalpha-alphaone',
+  other: 'bravobravo-bravotwo',
+  beside: 'gammagamma-gammaone',
+});
+type Which = 'db' | 'other';
+interface Written {
+  value: unknown;
+  parameters?: object;
+  resources?: object;
+  more?: object;
+}
+const reference = (name: string): string => `{{resolve:secretsmanager:${name}}}`;
+const select = (index: number, delimiter: string, value: unknown): unknown => ({
+  'Fn::Select': [index, { 'Fn::Split': [delimiter, value] }],
+});
+const parameter = (Default: string, NoEcho = false): Written => ({
+  value: { Ref: 'In' },
+  parameters: { In: { Type: 'String', Default, ...(NoEcho && { NoEcho }) } },
+});
+const SOURCES = {
+  'a NoEcho parameter': (which: Which) => parameter(VALUES[which]!, true),
+  'a reference': (which: Which): Written => ({ value: reference(which) }),
+  'custom resource data': (which: Which): Written => ({
+    value: { 'Fn::GetAtt': ['C', 'Secret'] },
+    resources: { C: { Type: 'Custom::Token', Properties: { ServiceToken: 'arn:f', Which: which } } },
+  }),
+};
+type Source = keyof typeof SOURCES;
+const PRODUCED: Record<string, (value: unknown) => unknown> = {
+  'the value': (value) => value,
+  'a piece of it': (value) => select(1, '-', value),
+  'public text beside it': (value) => ({ 'Fn::Join': ['|', [{ Ref: 'AWS::Region' }, value]] }),
+  'the value beside a secret': (value) => ({ 'Fn::Join': ['-', [value, reference('beside')]] }),
+};
+const ssm = (Value: unknown, Description = 'a'): object => ({
+  Type: 'AWS::SSM::Parameter',
+  Properties: { Type: 'String', Value, Description },
+});
+const attr = (id: string, name: string): object => ({ 'Fn::GetAtt': [id, name] });
+const cross = <A, B>(as: readonly A[], bs: readonly B[]): Array<A & B> =>
+  as.flatMap((a) => bs.map((b) => ({ ...a, ...b })));
+const each = <K extends string, V>(key: K, values: readonly V[]): Array<Record<K, V>> =>
+  values.map((value) => ({ [key]: value }) as Record<K, V>);
+
+const started = (row: { kms: boolean; readsBack: boolean }): Harness => {
+  const h = secretSplitHarness();
+  h.readsBack = row.readsBack;
+  h.echo = (properties) =>
+    'Value' in properties ? { ...properties, Alias: properties['Value'] } : properties;
+  h.noEchoData = (properties) => ({ Secret: VALUES[String(properties['Which'])] });
+  KMS.down = !row.kms;
+  return h;
+};
+/** The error of a deploy, `''` where it succeeds. */
+const run = async (
+  h: Harness,
+  template: object,
+  child?: object,
+  options: object = {}
+): Promise<string> => {
+  try {
+    await h.deploy(template as CloudFormationTemplate, { captureObservedState: true, ...options }, child as CloudFormationTemplate);
+    return '';
+  } catch (error) {
+    const texts: string[] = [];
+    for (let at = error as Error | undefined; at; at = at.cause as Error | undefined) texts.push(at.message);
+    return texts.join(' <- ');
+  }
+};
+const held = (h: Harness, ids: readonly string[]): unknown[] => ids.map((id) => h.live.get(id)?.['Value']);
+const NAMED = /Cannot resolve \S+ for [PRZN]\b|needs a credential|holds only as \*\*\*/;
+const expectNoSecret = (h: Harness): void =>
+  expect(JSON.stringify([...h.states.values()].map(({ resources, outputs }) => [resources, outputs]))).not.toMatch(/(?:alpha|bravo|gamma|delta)[a-z]+/);
+
+const FACTS = cross(each('kms', [true, false]), each('readsBack', [true, false]));
+const FLOWS = cross(
+  cross(FACTS, each('source', Object.keys(SOURCES) as Source[])),
+  cross(each('produced', Object.keys(PRODUCED)), each('attribute', ['Value', 'Alias']))
+);
+const chain = (row: (typeof FLOWS)[number], which: Which): object => {
+  const { value, parameters, resources } = SOURCES[row.source](which);
+  return {
+    ...(parameters && { Parameters: parameters }),
+    Resources: { ...resources, P: ssm(PRODUCED[row.produced]!(value)), R: ssm(attr('P', row.attribute)), Z: ssm(attr('R', 'Value')) },
+  };
+};
+const expected = async (row: (typeof FLOWS)[number], which: Which): Promise<unknown[]> => {
+  const fresh = started(row);
+  expect(await run(fresh, chain(row, which))).toBe('');
+  return held(fresh, ['P', 'R', 'Z']);
+};
+
+/** Without the MAC key nothing records that a send began, and AWS already shows the new value. */
+const killedUnseen = (event: string, row: (typeof FLOWS)[number]): boolean =>
+  event === 'P killed' &&
+  !row.kms &&
+  row.readsBack &&
+  row.source === 'a NoEcho parameter' &&
+  row.attribute === 'Alias';
+
+const EVENTS = ['P lost', 'P killed', 'R refused', 'R lost', 'R killed', 'Z refused', 'Z lost'];
+describe.each(EVENTS)('%s', (event) => {
+  it.each(cross(FLOWS, each('noRollback', [true, false])))(
+    'then the retry: KMS $kms, readback $readsBack, $source, $produced, $attribute, noRollback $noRollback',
+    async (row) => {
+      const right = await expected(row, 'other');
+      const h = started(row);
+      await run(h, chain(row, 'db'));
+      const [id, kind] = event.split(' ') as [string, string];
+      if (kind === 'refused') h.refused.add(id);
+      else if (kind === 'lost') h.appliedThenFailed.add(id);
+      else h.killedAfter = id;
+      await run(h, chain(row, 'other'), undefined, { noRollback: row.noRollback });
+      h.refused.clear();
+      h.appliedThenFailed.clear();
+      delete h.killedAfter;
+      const retried = await run(h, chain(row, 'other'));
+      expectNoSecret(h);
+      if (killedUnseen(event, row)) {
+        const old = await expected(row, 'db');
+        expect(held(h, ['P', 'R', 'Z'])).toEqual([right[0], old[1], old[2]]);
+      } else if (retried === '') expect(held(h, ['P', 'R', 'Z'])).toEqual(right);
+      else expect(retried).toMatch(NAMED);
+    }
+  );
+});
+
+describe.each(['P', 'R', 'Z'])('%s refused and rolled back', (id) => {
+  it.each(FLOWS)('then the old template: KMS $kms, readback $readsBack, $source, $produced, $attribute', async (row) => {
+    const right = await expected(row, 'db');
+    const h = started(row);
+    await run(h, chain(row, 'db'));
+    h.refused.add(id);
+    await run(h, chain(row, 'other'));
+    h.refused.clear();
+    const result = await run(h, chain(row, 'db'));
+    expectNoSecret(h);
+    if (result === '') expect(held(h, ['P', 'R', 'Z'])).toEqual(right);
+    else expect(result).toMatch(NAMED);
+  });
+});
+
+/** The value was returned once, and neither the record nor AWS gives it again. */
+const returnedOnce = (row: (typeof FLOWS)[number]): boolean =>
+  row.source === 'custom resource data' ||
+  (row.source === 'a reference' &&
+    row.produced === 'a piece of it' &&
+    row.attribute === 'Alias' &&
+    !row.readsBack);
+
+const CREATE_ONLY: Record<string, (read: unknown) => unknown> = {
+  whole: (read) => read,
+  'public piece': (read) => select(0, '|', { 'Fn::Join': ['|', [{ Ref: 'AWS::Region' }, read]] }),
+  Join: (read) => ({ 'Fn::Join': ['/', ['pre', read]] }),
+};
+it.each(cross(FLOWS, each('name', Object.keys(CREATE_ONLY))))(
+  'an unrelated edit never replaces a create-only reader: KMS $kms, readback $readsBack, $source, $produced, $attribute, $name',
+  async (row) => {
+    const h = started(row);
+    const rule = (Description: string): object => {
+      const { Resources, ...rest } = chain(row, 'db') as { Resources: Record<string, unknown> };
+      const Name = CREATE_ONLY[row.name]!(attr('P', row.attribute));
+      return { ...rest, Resources: { ...Resources, R: { Type: 'AWS::Events::Rule', Properties: { Name, Description, ScheduleExpression: 'rate(1 day)' } }, Z: ssm('z') } };
+    };
+    expect(await run(h, rule('a'))).toBe('');
+    expect(await run(h, rule('a'))).toBe('');
+    expect(h.sent.filter((op) => op.endsWith(' R'))).toEqual([]);
+    const edited = await run(h, rule('b'));
+    if (returnedOnce(row)) {
+      expect(edited).toMatch(NAMED);
+      expect(h.sent.filter((op) => op.endsWith(' R'))).toEqual([]);
+    } else {
+      expect(edited).toBe('');
+      expect(h.sent.filter((op) => op.endsWith(' R'))).toEqual(['update R']);
+    }
+    expectNoSecret(h);
+  }
+);
+
+it.each(FLOWS.filter((row) => row.kms && row.source === 'a NoEcho parameter'))(
+  'a create-only reader is replaced when the value moved: readback $readsBack, $produced, $attribute',
+  async (row) => {
+    const h = started(row);
+    const rule = (which: Which): object => {
+      const { Resources, ...rest } = chain(row, which) as { Resources: Record<string, unknown> };
+      const Endpoint = attr('P', row.attribute);
+      const R = {
+        Type: 'AWS::SNS::Subscription',
+        Properties: { Protocol: 'https', TopicArn: 't', Endpoint },
+      };
+      return { ...rest, Resources: { ...Resources, R, Z: ssm('z') } };
+    };
+    expect(await run(h, rule('db'))).toBe('');
+    expect(await run(h, rule('other'))).toBe('');
+    expect(h.sent.filter((op) => op.endsWith(' R'))).toEqual(['create R', 'delete R']);
+    expect(h.live.get('R')?.['Endpoint']).toBe(h.live.get('P')?.['Value']);
+    expectNoSecret(h);
+  }
+);
+
+const SPELLED: Record<string, (which: Which) => Written> = {
+  literal: (which) => ({ value: reference(which) }),
+  parameter: (which) => parameter(reference(which)),
+  mapping: (which) => ({ value: { 'Fn::FindInMap': ['M', 'a', 'b'] }, more: { Mappings: { M: { a: { b: reference(which) } } } } }),
+};
+const SHAPES: Record<string, (value: unknown) => unknown> = {
+  cut: (value) => select(0, '-', value),
+  'two joined': (value) => ({ 'Fn::Join': ['/', [value, reference('beside')]] }),
+  'text joined': (value) => ({ 'Fn::Join': ['/', ['pre', value]] }),
+  sub: (value) => ({ 'Fn::Sub': ['${V}/x', { V: value }] }),
+  'cut of a join': (value) => select(0, '/', { 'Fn::Join': ['/', [value, 'tail']] }),
+};
+const TEXTS = Object.keys(SPELLED).flatMap((spelled) => Object.keys(SHAPES).map((shape) => ({ spelled, shape })));
+/** A reference in a parameter or a mapping has no `-` to cut at, and is sent as its text. */
+const sendsText = (text: (typeof TEXTS)[number]): boolean =>
+  text.spelled !== 'literal' && text.shape === 'cut';
+const RESPELLED = cross(
+  cross(cross(FACTS, each('nested', [false, true])), each('attribute', ['Value', 'Alias'])),
+  cross(cross(each('from', TEXTS), each('to', TEXTS)), each('which', ['db', 'other'] as const))
+).map((row) => ({ ...row, title: `${row.from.spelled} ${row.from.shape} -> ${row.to.spelled} ${row.to.shape}` })).filter(
+  // State records that text and the secret alike, so such a move is not seen, as before.
+  (row) => row.which === 'other' || sendsText(row.from) === sendsText(row.to)
+);
+// Every pair of texts, each under a few of the other facts.
+it.each(RESPELLED.filter((_row, i) => i % 11 === 0))(
+  'written another way: $title of $which, nested $nested, $attribute, KMS $kms, readback $readsBack',
+  async (row) => {
+    const templates = (text: (typeof TEXTS)[number], which: Which, Description: string): [object, object?] => {
+      const { value, parameters, more } = SPELLED[text.spelled]!(which);
+      const written = SHAPES[text.shape]!(value);
+      const base = { ...more, ...(parameters && { Parameters: parameters }) };
+      if (!row.nested) return [{ ...base, Resources: { P: ssm(written), R: ssm(attr('P', row.attribute), Description) } }];
+      const Child = {
+        Type: 'AWS::CloudFormation::Stack',
+        Metadata: { 'aws:asset:path': 'child.nested.template.json' },
+        Properties: { TemplateURL: 'https://s3.amazonaws.com/b/c.json', Parameters: { X: written } },
+      };
+      return [
+        { ...base, Resources: { Child, R: ssm(attr('Child', 'Outputs.O'), Description) } },
+        { Parameters: { X: { Type: 'String' } }, Resources: { P: ssm({ Ref: 'X' }) }, Outputs: { O: { Value: attr('P', row.attribute) } } },
+      ];
+    };
+    const fresh = started(row);
+    expect(await run(fresh, ...templates(row.to, row.which, 'a'))).toBe('');
+    const h = started(row);
+    await run(h, ...templates(row.from, 'db', 'a'));
+    await run(h, ...templates(row.from, 'db', 'a'));
+    const changed = await run(h, ...templates(row.to, row.which, 'a'));
+    expectNoSecret(h);
+    expect(changed).toBe('');
+    expect(held(h, ['P', 'R'])).toEqual(held(fresh, ['P', 'R']));
+    const edited = await run(h, ...templates(row.to, row.which, 'b'));
+    expectNoSecret(h);
+    if (edited === '') expect(held(h, ['P', 'R'])).toEqual(held(fresh, ['P', 'R']));
+    else expect(edited).toMatch(NAMED);
+    await run(h, ...templates(row.to, row.which, 'b'));
+    expect(h.sent).toEqual([]);
+  }
+);
+
+it.each(cross(FACTS, each('attribute', ['Value', 'Alias'])))(
+  'a nested value written another way after a rotation: KMS $kms, readback $readsBack, $attribute',
+  async (row) => {
+    const templates = (X: unknown): [object, object] => [
+      {
+        Resources: {
+          Child: {
+            Type: 'AWS::CloudFormation::Stack',
+            Metadata: { 'aws:asset:path': 'child.nested.template.json' },
+            Properties: { TemplateURL: 'https://s3.amazonaws.com/b/c.json', Parameters: { X } },
+          },
+          R: ssm(attr('Child', 'Outputs.O')),
+        },
+      },
+      {
+        Parameters: { X: { Type: 'String' } },
+        Resources: { P: ssm({ Ref: 'X' }) },
+        Outputs: { O: { Value: attr('P', row.attribute) } },
+      },
+    ];
+    const before = VALUES['db']!;
+    const h = started(row);
+    expect(await run(h, ...templates(SHAPES['cut of a join']!(reference('db'))))).toBe('');
+    try {
+      VALUES['db'] = ROTATED;
+      expect(await run(h, ...templates(reference('db')))).toBe('');
+      const [producer, reader] = held(h, ['P', 'R']);
+      expect(reader).toBe(producer);
+      expectNoSecret(h);
+      expect(await run(h, ...templates(reference('db')))).toBe('');
+      expect(h.sent).toEqual([]);
+    } finally {
+      VALUES['db'] = before;
+    }
+  }
+);

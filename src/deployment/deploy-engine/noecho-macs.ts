@@ -248,25 +248,28 @@ export function dropFailedUpdateMacs(
   resources: Record<string, ResourceState>,
   only?: string
 ): void {
-  for (const [logicalId, sent] of engine.noEchoRun.noEchoMacSent) {
+  const run = engine.noEchoRun;
+  let sources: NoEchoPositionSources | undefined;
+  for (const [logicalId, sent] of run.noEchoMacSent) {
     if (only !== undefined && logicalId !== only) continue;
     const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
-    const macs = record?.noEchoValueMacs;
-    if (record === undefined || macs === undefined) continue;
-    // A dropped passed-secret member stays as one: the key must never read as a record that never
-    // had one.
-    const left = Object.fromEntries(
-      Object.entries(macs).flatMap(([key, entry]) =>
-        !sent.has(key)
-          ? [[key, entry]]
-          : rawPassedSecretMember(record, key) !== undefined
-            ? [[key, { [PASSED_SECRET_MACS]: { ...RESEND_PASSED_SECRET_MACS } }]]
-            : []
-      )
-    );
+    if (record === undefined) continue;
+    const desired = run.constructPathTemplate?.Resources[logicalId]?.Properties;
+    sources ??= noEchoPositionSources(run, resources);
+    const macs: Record<string, unknown> = { ...record.noEchoValueMacs };
+    for (const key of sent) {
+      // AWS may hold what was sent already, and then no later plan sees that the value moved. The
+      // mark makes the next deploy send the key, and with it the readers.
+      const marked =
+        rawPassedSecretMember(record, key) !== undefined ||
+        (Object.hasOwn(record.properties ?? {}, key) &&
+          noEchoMacParametersOf(desired?.[key], sources).length > 0);
+      if (marked) macs[key] = { [PASSED_SECRET_MACS]: { ...RESEND_PASSED_SECRET_MACS } };
+      else delete macs[key];
+    }
     const { noEchoValueMacs: _dropped, ...rest } = record;
     resources[logicalId] = (
-      Object.keys(left).length > 0 ? { ...rest, noEchoValueMacs: left } : rest
+      Object.keys(macs).length > 0 ? { ...rest, noEchoValueMacs: macs } : rest
     ) as ResourceState;
   }
 }

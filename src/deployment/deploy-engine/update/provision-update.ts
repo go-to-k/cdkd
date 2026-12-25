@@ -1,3 +1,5 @@
+import { tokensIn } from './legacy-spelling.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../../secret-redaction/nested-stack/parameter-tables.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
@@ -49,6 +51,7 @@ import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redac
 import {
   maskedMoveReadBy,
   noteMaskedMoves,
+  readsOnlyTheSame,
   readsOnlyReferenceParameters,
 } from '../producer-moves.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
@@ -432,6 +435,16 @@ export async function provisionUpdate(
           continue;
         }
         const unread = verdict !== 'held' && verdict !== 'differs' && !forced;
+        if (
+          unread &&
+          parameterLeaves.length === 0 &&
+          !passedSecretSendFailed(currentResource, pc.path) &&
+          readsOnlyTheSame(engine, desiredProps[pc.path], conditions)
+        ) {
+          noEchoHeldPaths.add(pc.path);
+          lowered.push({ ...pc, requiresReplacement: false });
+          continue;
+        }
         if (unread && maskedMoveReadBy(engine, desiredProps[pc.path], conditions) === 'unknown') {
           engine.logger.warn(unprovenProducerWarning(logicalId, pc.path));
           noEchoHeldPaths.add(pc.path);
@@ -689,7 +702,15 @@ export async function provisionUpdate(
       macChangedPaths.has(key) ||
       readBackOther.has(key) ||
       producerReplaced(key) ||
-      maskedMoveReadBy(engine, desiredProps[key], conditions) === 'moved'
+      maskedMoveReadBy(engine, desiredProps[key], conditions) === 'moved',
+    macConfirmedPaths,
+    mayTakeNoChangeSkip &&
+      recordMatchesDesired &&
+      resourceType !== NESTED_STACK_RESOURCE_TYPE &&
+      tokensIn(desiredForSkipCheck).length === 0 &&
+      Object.entries(currentResource.properties).every(
+        ([key, value]) => macConfirmedPaths.has(key) || !holdsMaskLeaf(value)
+      )
   );
   // The two records compare equal, so only this tells a rollback that the value moved.
   engine.secretsRun.producerMovedKeys.set(

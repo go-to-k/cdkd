@@ -18,6 +18,10 @@ export interface MaskedMove {
   readonly moved: ReadonlySet<string>;
   /** Those cdkd sent and cannot tell. */
   readonly unknown: ReadonlySet<string>;
+  /** Those whose MACs prove them as last sent. */
+  readonly same: ReadonlySet<string>;
+  /** Whether `same` is all the send carried that its record cannot show. */
+  readonly onlySame: boolean;
 }
 
 /**
@@ -31,6 +35,7 @@ export function maskedMoveReadBy(
 ): 'moved' | 'unknown' | undefined {
   let verdict: 'moved' | 'unknown' | undefined;
   eachAttributeRead(takenFnIfArms(source, conditions ?? {}), (producer, name) => {
+    if (gaveTheSame(engine, producer, name)) return;
     const attribute = name ?? '';
     const sent = engine.secretsRun.maskedMoves.get(producer);
     // A handler that ran may return anything.
@@ -44,16 +49,44 @@ export function maskedMoveReadBy(
   return verdict;
 }
 
+function gaveTheSame(
+  engine: Pick<DeployEngine, 'secretsRun'>,
+  producer: string,
+  attribute: string | undefined
+): boolean {
+  const sent = engine.secretsRun.maskedMoves.get(producer);
+  return sent !== undefined && (sent.onlySame || sent.same.has(attribute ?? ''));
+}
+
+/** Whether every resource `source` reads was sent in this run with proven the values of before. */
+export function readsOnlyTheSame(
+  engine: Pick<DeployEngine, 'secretsRun'>,
+  source: unknown,
+  conditions: Record<string, boolean> | undefined
+): boolean {
+  let reads = 0;
+  let same = 0;
+  eachAttributeRead(takenFnIfArms(source, conditions ?? {}), (producer, name) => {
+    reads++;
+    if (gaveTheSame(engine, producer, name)) same++;
+  });
+  return reads > 0 && reads === same;
+}
+
 /** Call before a producer is sent, with the masked properties no fingerprint proves unchanged. */
 export function noteMaskedMoves(
   engine: Pick<DeployEngine, 'secretsRun'>,
   logicalId: string,
   unproven: readonly string[],
-  moved: (key: string) => boolean
+  moved: (key: string) => boolean,
+  same: ReadonlySet<string>,
+  onlySame: boolean
 ): void {
   engine.secretsRun.maskedMoves.set(logicalId, {
     moved: new Set(unproven.filter(moved)),
     unknown: new Set(unproven.filter((key) => !moved(key))),
+    same,
+    onlySame,
   });
 }
 

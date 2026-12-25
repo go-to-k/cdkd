@@ -2470,7 +2470,7 @@ describe('an old record repaired by a deploy that also changes the reader', () =
       const options = { noRollback, parameters: { Np: NOECHO } };
       const e = engine([['P'], ['R']], { options });
       await e.deploy(template({ Ref: 'Np' }));
-      const macOf = (): string | undefined => /"noEchoValueMacs":\{[^}]*\}/.exec(JSON.stringify(e.state().resources['R']))?.[0];
+      const macOf = (): string | undefined => /"kms-hmac-sha256:[^"]*"/.exec(JSON.stringify(e.state().resources['R']))?.[0];
       const sentMac = macOf();
       expect(sentMac !== undefined).toBe(macs);
       const plain = e.sent.get('R')!['Value'];

@@ -211,8 +211,6 @@ describe('a producer whose property is written from another source', () => {
         if (live(h) !== live(fresh)) problems.push(`${at}: later R holds ${String(live(h))}`);
       }
     }
-    // TABLE
-    if (process.env.TABLE_OUT) (await import('node:fs')).appendFileSync(process.env.TABLE_OUT, [...new Set(problems)].map((x) => `${row.kms ? 'K' : 'k'} ${row.produced}|${row.attribute}|${row.reader}| ${x}\n`).join(''));
     expect([...new Set(problems)]).toEqual([]);
   });
 });
