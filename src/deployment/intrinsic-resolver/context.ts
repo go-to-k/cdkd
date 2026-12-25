@@ -111,6 +111,10 @@ export interface ResolverContext {
     string,
     import('../../types/state.js').ReferenceProvenance
   >;
+  passedParameterClasses?: ReadonlyMap<
+    string,
+    import('../masked-property-fingerprints/nested-outputs.js').PassedParameterClass
+  >;
   /** Absent means `literal`: a token the template spells. */
   provenanceRoute?: 'read';
   /** Receives provenance only, never secret pairs. */

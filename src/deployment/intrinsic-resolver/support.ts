@@ -222,7 +222,9 @@ export function carriedWithRenderedSpelling(
 ): Array<[string, string]> {
   const carried = inheritedSecretsCarriedBy(value, inherited);
   if (typeof value !== 'string') return carried;
-  const spelling = inheritedParameterExpression(inherited, parameterName, value);
+  // Two levels down only the pair of the whole text spells it.
+  const spelling =
+    inheritedParameterExpression(inherited, parameterName, value) ?? inherited.get(value);
   if (typeof spelling !== 'string') return carried;
   const have = new Set(carried.map(([plaintext]) => plaintext));
   for (const [plaintext, expression] of inherited) {

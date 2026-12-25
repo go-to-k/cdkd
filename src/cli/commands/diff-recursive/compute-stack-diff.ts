@@ -42,7 +42,7 @@ import {
   parameterInputsFor,
   passedParameterTextsFor,
   publicReferencesOf,
-  readsOtherReference,
+  readsOtherInputs,
   type MaskedInputSources,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
@@ -511,9 +511,9 @@ async function stackDiffOf(
     },
   };
   if (nestedChild) {
-    if (!asEarlier)
-      maskedInputs.readsOtherReference = (record, key, properties) =>
-        readsOtherReference(record, key, inputFingerprinter(properties, inputSources));
+    if (!asEarlier && options.inheritedInputs !== undefined)
+      maskedInputs.readsOtherInputs = (record, key, properties) =>
+        readsOtherInputs(record, key, inputFingerprinter(properties, inputSources));
   } else {
     Object.assign(maskedInputs, {
       sources: inputSources,

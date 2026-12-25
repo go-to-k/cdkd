@@ -32,7 +32,11 @@ import { SECRET, SHORT as OTHER, type Bag } from './_held-reference-harness.js';
 import { World } from './_held-reference-world.js';
 import {
   parameterInputsFor,
+  inputFingerprinter,
+  maskedPropertyFingerprint,
+  maskedSpelledFingerprintsFor,
   passedParameterTextsFor,
+  provesSameReferences,
 } from '../../../src/deployment/masked-property-fingerprints.js';
 
 const RESOLVER = new URL('../../../src/deployment/intrinsic-function-resolver.ts', import.meta.url);
@@ -327,4 +331,45 @@ it('gives a nested stack the texts of references, and no value', async () => {
     mapped: SECRET,
     joined: { 'Fn::Join': ['-', [{ Ref: 'N' }, SECRET]] },
   });
+});
+
+it('gives the text of a mapping entry as written, with its public references', async () => {
+  const entry = `a ${SECRET} b {{resolve:ssm:/app/public:1}}`;
+  const template = held(entry);
+  const { parameterInput } = parameterInputsFor({ template: template as never, values: {} });
+  const texts = await passedParameterTextsFor(
+    { mapped: SOURCES['mapping']!(entry) },
+    {
+      template: template as never,
+      parameterInput,
+      resolve: () => Promise.resolve({ value: `a ${SECRET} b public-text` }),
+    }
+  );
+  expect(texts.get('mapped')).toBe(entry);
+});
+
+it('takes a reference it could not name for no proof that it is the same one', async () => {
+  const properties = { V: { 'Fn::Base64': { Ref: 'P' } } };
+  const proofOf = async (spelled?: string): Promise<boolean> => {
+    const fingerprinter = inputFingerprinter(properties, {
+      template: { Parameters: { P: { Type: 'String' } }, Resources: {} },
+      parameterInput: () => ({
+        kind: 'secret',
+        passed: true,
+        ...(spelled !== undefined && { spelled }),
+      }),
+      resolve: () => Promise.reject(new Error('unused')),
+    });
+    const entries = await maskedSpelledFingerprintsFor(['V'], fingerprinter);
+    expect(entries['V']).toBeDefined();
+    const record = {
+      properties: { V: '***' },
+      maskedPropertyFingerprints: { V: maskedPropertyFingerprint(properties.V) },
+      maskedPropertyInputFingerprints: { V: await fingerprinter('V') },
+      maskedPropertySpelledFingerprints: entries,
+    };
+    return provesSameReferences(record, 'V', entries['V']);
+  };
+  expect(await proofOf(SECRET)).toBe(true);
+  expect(await proofOf()).toBe(false);
 });

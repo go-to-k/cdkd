@@ -183,6 +183,11 @@ export function setUpRunValueMacs(
     parameterValues,
     inherited: engine.noEchoRun.inheritedNoEchoParameters,
     heldTexts: engine.noEchoRun.heldReferences.texts,
+    passedTexts: new Map(
+      [...(engine.options.passedParameterTexts ?? [])].filter(
+        ([name]) => engine.options.passedParameterClasses?.get(name) === 'held'
+      )
+    ),
     passedSecret: engine.noEchoRun.passedSecretParameters,
     stackName,
     region: engine.stackRegion,

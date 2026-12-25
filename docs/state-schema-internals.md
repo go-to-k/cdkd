@@ -2372,7 +2372,10 @@ CloudFormation does.
   comparison then asks only about those it takes, so the entry does not tell
   the verdict of a condition over a secret. The text is hashed, never stored.
   For a parameter a parent stack fills, the parent's expression enters with the
-  texts of the references in it, never the value it gives. A resolved secret, a
+  texts of the references in it, never the value it gives, also where every
+  reference in it is public. Where the text is not known (a sibling stack's
+  output, for example), the hash is of the template node alone, behind a `?`:
+  it proves nothing about the reference. A resolved secret, a
   `NoEcho` parameter and a condition's verdict never enter it, so a flip of a
   condition over a reference is still not sent. A record without the entry (an
   older cdkd wrote it, or rewrote the input fingerprint) does not say which

@@ -267,7 +267,7 @@ export function passedSecretParametersOf(args: {
     return names;
   }
   for (const [name, passed] of args.passedClasses) {
-    if (passed !== 'secret' || !Object.hasOwn(declared, name)) continue;
+    if ((passed !== 'secret' && passed !== 'held') || !Object.hasOwn(declared, name)) continue;
     if (declaresNoEcho(declared[name]) || args.inheritedNoEcho.has(name)) continue;
     if (!Object.hasOwn(args.parameterValues, name) || args.parameterValues[name] === undefined) {
       continue;
@@ -390,6 +390,8 @@ export interface NoEchoValueMacsOptions {
   parameters: ReadonlySet<string>;
   /** Texts of parameters that hold a reference: their MAC names the reference, not its value. */
   heldTexts?: ReadonlyMap<string, unknown>;
+  /** The same for parameters a parent passes, whose earlier MACs are made only where asked for. */
+  passedTexts?: ReadonlyMap<string, unknown>;
   logger: { debug(message: string): void; info(message: string): void };
   client?: () => NoEchoMacClient;
   ensureKey?: () => Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }>;
@@ -455,8 +457,13 @@ export class NoEchoValueMacs {
     const messages: Array<[string, Buffer]> = [];
     for (const name of names) {
       const held = this.options.heldTexts?.has(name) === true;
-      const value = held ? this.options.heldTexts?.get(name) : values[name];
-      const message = noEchoMacMessage(binding, name, value, held);
+      const passed = !held && this.options.passedTexts?.has(name) === true;
+      const value = held
+        ? this.options.heldTexts?.get(name)
+        : passed
+          ? this.options.passedTexts?.get(name)
+          : values[name];
+      const message = noEchoMacMessage(binding, name, value, held || passed);
       if (message !== undefined) messages.push([name, message]);
       const text = held ? noEchoMacMessage(binding, name, value) : undefined;
       if (text !== undefined) messages.push([`${SENT_TEXT}${name}`, text]);
@@ -596,6 +603,7 @@ export function createNoEchoValueMacs(args: {
   parameterValues: Readonly<Record<string, unknown>>;
   inherited?: ReadonlySet<string>;
   heldTexts?: ReadonlyMap<string, unknown>;
+  passedTexts?: ReadonlyMap<string, unknown>;
   passedSecret?: ReadonlySet<string>;
   stackName: string;
   region: string;
@@ -618,6 +626,7 @@ export function createNoEchoValueMacs(args: {
     values: args.parameterValues,
     parameters,
     ...(args.heldTexts !== undefined && { heldTexts: args.heldTexts }),
+    ...(args.passedTexts !== undefined && { passedTexts: args.passedTexts }),
     logger: args.logger,
     ...(args.client !== undefined && { client: args.client }),
     ...(args.purpose !== undefined && { purpose: args.purpose }),

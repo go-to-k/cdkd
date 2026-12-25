@@ -79,7 +79,9 @@ export function recordInheritedParameterSecrets(
     recorded.set(plaintext, carried);
     const parentEntry = context.inheritedReferenceProvenance?.get(carried);
     if (parentEntry !== undefined) {
-      recordReferenceProvenanceEntry(recorded, carried, parentEntry, 'read');
+      // Rotating a secret that a parameter holds is no change, so nothing compares its version.
+      const held = context.passedParameterClasses?.get(parameterName) === 'held';
+      recordReferenceProvenanceEntry(recorded, carried, parentEntry, held ? 'literal' : 'read');
       if (parentEntry.throughParameter === true) markThroughParameter(recorded, carried);
     }
     recordInheritedParameterRead(recorded, inherited, parameterName);

@@ -14,9 +14,13 @@ import {
 } from './nested-outputs.js';
 
 export type ParameterInput =
-  | { kind: 'value'; value: unknown }
-  /** `spelled`: the text of a public parameter that holds a reference; absent for any secret value. */
-  | { kind: 'secret'; spelled?: unknown; passed?: true }
+  /** `spelled`: the text of the public reference whose value a parent passes. */
+  | { kind: 'value'; value: unknown; spelled?: unknown }
+  /**
+   * `spelled`: the text of a public parameter that holds a reference; absent for any secret value.
+   * `held`: a parent passes it, and an earlier cdkd passed the text of every reference in it.
+   */
+  | { kind: 'secret'; spelled?: unknown; passed?: true; held?: true }
   | { kind: 'unknown' };
 
 export interface MaskedInputSources {
@@ -145,17 +149,22 @@ export function parameterInputsFor(args: {
           kind: 'secret',
           spelled: args.passedTexts.get(name),
           passed: true,
+          ...(args.passedClasses?.get(name) === 'held' && { held: true as const }),
         });
       } else {
         inputs.set(
           name,
           !noEcho && !passed && spellsReference(value)
             ? { kind: 'secret', spelled: value }
-            : { kind: 'secret' }
+            : { kind: 'secret', ...(!noEcho && passed && { passed: true as const }) }
         );
       }
     } else {
-      inputs.set(name, { kind: 'value', value });
+      inputs.set(name, {
+        kind: 'value',
+        value,
+        ...(fromParent && args.passedTexts?.has(name) && { spelled: args.passedTexts.get(name) }),
+      });
       bound[name] = value;
     }
   }
@@ -193,7 +202,8 @@ export type Taint = 'clean' | 'tainted' | 'unknown';
 /** `used` never reaches a record: it can follow the verdict of a condition over a secret. */
 export interface SpelledInput {
   node: unknown;
-  text: unknown;
+  /** Absent where a parent passes a secret whose reference it cannot name. */
+  text?: unknown;
   used: boolean;
 }
 
@@ -206,6 +216,8 @@ export interface Walk {
   unused?: true;
   /** Counts such an input as concrete, for a caller that compares the collected texts. */
   spelledConcrete?: true;
+  /** Counts a secret whose text an earlier cdkd sent as concrete. Never set for a fingerprint. */
+  heldConcrete?: true;
   /** Puts the text in the form. Never set for the input fingerprint. */
   spelledInForm?: true;
   sources: MaskedInputSources;
@@ -438,7 +450,7 @@ function keptSpelled(node: unknown, text: unknown, walk: Walk): InputForm {
   walk.spelled?.push({ node, text, used: walk.unused !== true });
   return {
     form: walk.spelledInForm === true ? text : node,
-    concrete: walk.spelledConcrete === true,
+    concrete: walk.spelledConcrete === true || walk.heldConcrete === true,
   };
 }
 
@@ -446,7 +458,9 @@ export async function resolvedInput(
   node: unknown,
   walk: Walk,
   /** The value is recorded or template text, never an attribute the save may redact. */
-  isLookup = false
+  isLookup = false,
+  /** The mapping entry as written: `value` has its public references resolved. */
+  entry?: unknown
 ): Promise<InputForm> {
   let resolved: { value: unknown; secrets?: RecordedSecretValues; keepAsWritten?: boolean };
   try {
@@ -461,7 +475,7 @@ export async function resolvedInput(
       spellsReference(resolved.value) &&
       !holdsNeedle(canonicalJson(resolved.value), [resolved.secrets])
     ) {
-      return keptSpelled(node, resolved.value, walk);
+      return keptSpelled(node, spellsReference(entry) ? entry : resolved.value, walk);
     }
     return { form: node, concrete: false };
   }
@@ -485,8 +499,15 @@ async function nameInput(name: string, node: unknown, walk: Walk): Promise<Input
         input.spelled !== undefined
           ? keptSpelled(node, input.spelled, walk)
           : { form: node, concrete: false };
-      if (input.passed === true) part.concrete = false;
+      if (input.passed === true && input.spelled === undefined) {
+        walk.spelled?.push({ node, used: walk.unused !== true });
+      }
+      if (input.passed === true) part.concrete = walk.heldConcrete === true && input.held === true;
       return walk.covered?.has(name) === true ? { ...part, proven: true } : part;
+    }
+    if (input.spelled !== undefined) {
+      const kept = keptSpelled(node, input.spelled, walk);
+      if (walk.spelledInForm === true) return kept;
     }
     return walk.sources.asEarlier === true && walk.sources.passedPublic?.has(name) === true
       ? { form: node, concrete: false }
@@ -608,7 +629,11 @@ function provesHeldReference(name: string, walk: Walk): boolean {
   return input.kind === 'secret' && input.spelled !== undefined && input.passed !== true;
 }
 
-export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> {
+/** An earlier cdkd resolved a reference that a string it built held, and sent any other as text. */
+const BUILDS_TEXT: ReadonlySet<string | undefined> = new Set(['Fn::Join', 'Fn::Sub']);
+
+export async function inputForm(value: unknown, from: Walk): Promise<InputForm> {
+  let walk = from;
   if (typeof value === 'string') {
     return mentionsDynamicReference(value) && walk.tokensConcrete !== true
       ? { form: value, concrete: false, ...proof(walk, () => true) }
@@ -628,6 +653,10 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
     return objectForm(value, walk);
   }
   const operand = value[key];
+  if (walk.heldConcrete === true && BUILDS_TEXT.has(key)) {
+    const { heldConcrete: _held, ...built } = walk;
+    walk = built;
+  }
   switch (key) {
     case 'Ref': {
       if (typeof operand !== 'string') return { form: value, concrete: false };
@@ -745,7 +774,8 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
       if (walk.spelledConcrete === true && key === 'Fn::FindInMap' && keepsNode(args.form)) {
         return { form: { [key]: args.form }, concrete: true };
       }
-      const resolved = await resolvedInput(value, walk, true);
+      const entry = key === 'Fn::FindInMap' ? entryAt(args.form, walk.sources.template) : undefined;
+      const resolved = await resolvedInput(value, walk, true, entry);
       if (resolved.concrete || (walk.spelledInForm === true && resolved.form !== value)) {
         return resolved;
       }

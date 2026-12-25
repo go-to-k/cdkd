@@ -384,9 +384,16 @@ export async function nestedOutputInput(
 export interface SpelledTexts {
   /** One digest per kept input, taken or not. */
   entry: string;
-  /** The digests of the inputs the property takes. Compare only; never record. */
-  used: readonly string[];
+  /**
+   * The digests of the inputs the property takes, each also as it is recorded where its reference
+   * could not be named. Compare only; never record.
+   */
+  used: ReadonlyArray<{ digest: string; unnamed: string }>;
 }
+
+const UNNAMED_DIGEST = '?';
+
+export const isUnnamed = (digest: string): boolean => digest.startsWith(UNNAMED_DIGEST);
 
 export async function maskedInputFingerprint(
   templateValue: unknown,
@@ -397,14 +404,20 @@ export async function maskedInputFingerprint(
 
 function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefined {
   if (spelled.length === 0) return undefined;
-  const digestOf = ({ node, text }: SpelledInput): string =>
+  const hash = (value: object): string =>
     createHash('sha256')
-      .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, node, text }))
+      .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, ...value }))
       .digest('hex');
-  const digests = [...new Set(spelled.map(digestOf))].sort();
+  const unnamed = ({ node }: SpelledInput): string => `${UNNAMED_DIGEST}${hash({ node })}`;
+  const named = ({ node, text }: SpelledInput): string => hash({ node, text });
+  const digests = spelled.map((input) =>
+    input.text === undefined ? unnamed(input) : named(input)
+  );
   return {
-    entry: `${SPELLED_FINGERPRINT_PREFIX}${digests.join(',')}`,
-    used: [...new Set(spelled.filter((input) => input.used).map(digestOf))],
+    entry: `${SPELLED_FINGERPRINT_PREFIX}${[...new Set(digests)].sort().join(',')}`,
+    used: spelled
+      .filter((input) => input.used && input.text !== undefined)
+      .map((input) => ({ digest: named(input), unnamed: unnamed(input) })),
   };
 }
 
@@ -498,13 +511,26 @@ export async function maskedInputProof(
     : undefined;
 }
 
-export type PassedParameterClass = 'clean' | 'secret' | 'unknown';
+/** `'held'`: a secret of which an earlier cdkd passed the text, so rotating it is no change. */
+export type PassedParameterClass = 'clean' | 'secret' | 'held' | 'unknown';
 
 export async function classifyPassedParameters(
   parameters: unknown,
   sources: MaskedInputSources
 ): Promise<Map<string, PassedParameterClass>> {
-  return classifyPassed(parameters, sources, { stackChain: new Set(), shared: newShared() });
+  const classes = await classifyPassed(parameters, sources, {
+    stackChain: new Set(),
+    shared: newShared(),
+  });
+  for (const [name, passed] of classes) {
+    if (passed !== 'secret') continue;
+    const held = await inputForm((parameters as Record<string, unknown>)[name], {
+      ...newWalk(sources),
+      heldConcrete: true,
+    }).catch(() => undefined);
+    if (held?.concrete === true) classes.set(name, 'held');
+  }
+  return classes;
 }
 
 async function classifyPassed(

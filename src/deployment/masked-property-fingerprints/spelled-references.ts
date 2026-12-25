@@ -4,9 +4,13 @@
  */
 import type { ResourceState } from '../../types/state.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { boundSpelledFingerprints, SPELLED_FINGERPRINT_PREFIX } from './core.js';
+import {
+  boundSpelledFingerprints,
+  SPELLED_FINGERPRINT_PREFIX,
+  splitInputFingerprint,
+} from './core.js';
 import { isPlainObject } from './input-walk.js';
-import type { SpelledTexts } from './nested-outputs.js';
+import { isUnnamed, type SpelledTexts } from './nested-outputs.js';
 import {
   type BindingFingerprinter,
   type InputFingerprinter,
@@ -15,6 +19,9 @@ import {
 
 /** `'unrecorded'`: an older cdkd wrote the record, so nothing tells which secret it was sent with. */
 export type SpelledVerdict = 'same' | 'moved' | 'unrecorded';
+
+const digestsOf = (entry: string | undefined): string[] =>
+  entry?.slice(SPELLED_FINGERPRINT_PREFIX.length).split('+')[0]!.split(',') ?? [];
 
 async function textsOf(
   key: string,
@@ -61,22 +68,37 @@ export async function spelledReferencesVerdict(
   fingerprinter: InputFingerprinter | undefined
 ): Promise<SpelledVerdict> {
   const now = await textsOf(key, fingerprinter);
-  if (now === undefined) return 'same';
+  if (now === undefined || digestsOf(now.entry).every(isUnnamed)) return 'same';
   const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
   if (recorded === undefined) return 'unrecorded';
-  const sent = recorded.slice(SPELLED_FINGERPRINT_PREFIX.length).split('+')[0]!.split(',');
-  return now.used.every((digest) => sent.includes(digest)) ? 'same' : 'moved';
+  const sent = digestsOf(recorded);
+  return now.used.every((input) => sent.includes(input.digest) || sent.includes(input.unnamed))
+    ? 'same'
+    : 'moved';
 }
 
-/** Reads nothing for a record that does not say which references were sent. */
-export async function readsOtherReference(
+/** Whether the record names every reference the property reads now, and no other input moved. */
+export function provesSameReferences(
+  record: unknown,
+  key: string,
+  entry: string | undefined
+): boolean {
+  if (entry === undefined || digestsOf(entry).some(isUnnamed)) return false;
+  return maskedPropertySpelledFingerprintsOf(record).get(key) === entry;
+}
+
+/** Reads nothing for a record that this version did not write. */
+export async function readsOtherInputs(
   record: unknown,
   key: string,
   fingerprinter: InputFingerprinter
 ): Promise<boolean> {
+  if (!maskedPropertySpelledFingerprintsOf(record).has(key)) return false;
+  if ((await spelledReferencesVerdict(record, key, fingerprinter)) === 'moved') return true;
+  const now = await fingerprinter(key).catch(() => undefined);
+  const before = maskedPropertyInputFingerprintsOf(record).get(key)!;
   return (
-    maskedPropertySpelledFingerprintsOf(record).has(key) &&
-    (await spelledReferencesVerdict(record, key, fingerprinter)) === 'moved'
+    now !== undefined && splitInputFingerprint(now).input !== splitInputFingerprint(before).input
   );
 }
 

@@ -68,6 +68,7 @@ import {
   raiseResolvedCreateOnlyReplacements,
   readersReplacedWith,
 } from './create-only-moves.js';
+import { differsOnlyByRotation } from './rotated-only.js';
 import { settleAsEarlierUpdate } from './earlier-verdict.js';
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts } from './noecho-macs.js';
@@ -541,6 +542,20 @@ export async function provisionUpdate(
         ? 'held'
         : 'differs';
     };
+    const rotatedOnly = async (key: string): Promise<boolean> =>
+      read !== undefined &&
+      !('failure' in read) &&
+      (await differsOnlyByRotation(engine, {
+        logicalId,
+        key,
+        record: currentResource,
+        live: read.live,
+        leaves: pendingParameterLeaves.get(key) ?? [],
+        pairs: updateSecrets,
+        parameterValues,
+        context,
+        expression: desiredProps[key],
+      }));
     const rotatedKeys: string[] = [];
     const lowered: PropertyChange[] = [];
     late.replacedAnyway =
@@ -608,6 +623,7 @@ export async function provisionUpdate(
       } else if (
         verdict === 'differs' &&
         provenChangedAt(pc.path, read) &&
+        !(await rotatedOnly(pc.path)) &&
         (await approveReplacementOf(pc, () => readersReplacedWith(createOnlyInputs, change, [pc])))
       ) {
         // Log the id, path and cause only, never the value.
@@ -620,7 +636,11 @@ export async function provisionUpdate(
       } else {
         // Never replace on a readback's word alone: a provider may normalize what it echoes.
         const staleOnly = staleCoordinates.some((coordinate) => coordinate[0] === pc.path);
-        if (verdict === 'differs' && provenChangedAt(pc.path, read)) {
+        if (
+          verdict === 'differs' &&
+          provenChangedAt(pc.path, read) &&
+          !(await rotatedOnly(pc.path))
+        ) {
           late.declined.add(pc.path);
         }
         const why = verdict === 'differs' ? late.differsWhy(pc.path) : verdict;
@@ -643,6 +663,9 @@ export async function provisionUpdate(
         if (verdict === 'held') {
           parameterSettledPaths.add(key);
           parameterHeldKeys.add(key);
+        } else if (verdict === 'differs' && held === undefined && (await rotatedOnly(key))) {
+          rotatedKeys.push(key);
+          parameterSettledPaths.add(key);
         } else if (held === 'sent') {
           if (verdict === 'differs') rotatedKeys.push(key);
           parameterSettledPaths.add(key);
