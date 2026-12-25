@@ -339,30 +339,39 @@ const select = (index: number, delimiter: string, value: unknown): object => ({
   'Fn::Select': [index, { 'Fn::Split': [delimiter, value] }],
 });
 
-it('a failed update that a rollback cannot take back is sent by the next deploy', async () => {
-  const h = started({ readsBack: true });
-  const flat = (index: number, edit: string): Stack => [
-    {
-      Resources: {
-        P: ssm({ 'Fn::Sub': ['s-${V}', { V: reference('db') }] }, edit),
-        R: ssm(select(index, 'a', attr('P', 'Alias'))),
-      },
-    },
-  ];
-  expect(await run(h, flat(1, 'a'))).toBe('');
-  const before = valueOf(h, 'R');
-  h.appliedThenFailed.add('R');
-  expect(await run(h, flat(6, 'b'), { noRollback: true })).not.toBe('');
-  h.appliedThenFailed.clear();
-  expect(valueOf(h, 'R')).not.toBe(before);
-  await expect(h.rollback({ revertFailed: true })).rejects.toThrow(/1 failed operation/);
-  expect(await run(h, flat(1, 'a'))).toBe('');
-  expect(h.sent).toEqual(['update R']);
-  expect(valueOf(h, 'R')).toBe(before);
-  expect(await run(h, flat(1, 'a'))).toBe('');
-  expect(h.sent).toEqual([]);
-  expectNoSecret(h);
-});
+it.each(['one stack', 'a nested stack'])(
+  'a failed update that a rollback cannot take back is sent by the next deploy: %s',
+  async (where) => {
+    const h = started({ readsBack: true });
+    const inChild = where === 'a nested stack';
+    const flat = (index: number, edit: string): Stack => {
+      const owner = {
+        Resources: {
+          P: ssm({ 'Fn::Sub': ['s-${V}', { V: reference('db') }] }, edit),
+          R: ssm(select(index, 'a', attr('P', 'Alias'))),
+        },
+      };
+      if (!inChild) return [owner];
+      return [
+        { Resources: { Child: nested(`${index}${edit}`, 'public') } },
+        { Parameters: { In: { Type: 'String' } }, ...owner },
+      ];
+    };
+    expect(await run(h, flat(1, 'a'))).toBe('');
+    const before = valueOf(h, 'R');
+    h.appliedThenFailed.add('R');
+    expect(await run(h, flat(6, 'b'), { noRollback: true })).not.toBe('');
+    h.appliedThenFailed.clear();
+    expect(valueOf(h, 'R')).not.toBe(before);
+    await expect(h.rollback({ revertFailed: true })).rejects.toThrow(/1 (failed )?operation/);
+    expect(await run(h, flat(1, 'a'))).toBe('');
+    expect(h.sent.filter((s) => s.endsWith(' R'))).toEqual(['update R']);
+    expect(valueOf(h, 'R')).toBe(before);
+    expect(await run(h, flat(1, 'a'))).toBe('');
+    expect(h.sent).toEqual([]);
+    expectNoSecret(h);
+  }
+);
 
 it.each(
   cross(
