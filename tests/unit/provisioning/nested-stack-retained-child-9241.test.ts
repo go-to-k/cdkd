@@ -238,7 +238,7 @@ describe('detachKeptNestedChild', () => {
     );
     expect(b.read('P~A', REGION)).toBeDefined();
     // A file system's token stays for its whole life: an entry its record holds is settled.
-    b.setLedger('P~A', REGION, { T: { token: 't', createdId: 'kept-table' } });
+    b.setLedger('P~A', REGION, { T: { token: 't', createdId: 'kept-table', holderUnknown: true } });
     await expect(
       detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)
     ).resolves.toBeDefined();

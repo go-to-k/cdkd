@@ -149,11 +149,7 @@ async function collect(
   const recorded = new Set(Object.values(state.resources).map((r) => r?.physicalId));
   // A settled entry names a resource the record holds; any other may name an unrecorded create.
   const unsettled = Object.values(ledger?.sent ?? {}).some(
-    (e) =>
-      e.createdId === undefined ||
-      !recorded.has(e.createdId) ||
-      e.holderUnknown === true ||
-      (e.earlier?.length ?? 0) > 0
+    (e) => e.createdId === undefined || !recorded.has(e.createdId) || (e.earlier?.length ?? 0) > 0
   );
   if (unsettled) {
     throw refusal(
