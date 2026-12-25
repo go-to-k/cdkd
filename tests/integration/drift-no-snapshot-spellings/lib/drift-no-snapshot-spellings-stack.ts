@@ -83,6 +83,13 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         { type: 'S3', artifactIdentifier: 'art', location: artifacts.ref, name: 'out' },
         { type: 'S3', artifactIdentifier: 'unnamed', location: artifacts.ref },
       ],
+      secondarySources: [
+        {
+          type: 'GITHUB',
+          sourceIdentifier: 'pub',
+          location: 'https://github.com/aws/aws-cdk.git',
+        },
+      ],
       encryptionKey: 'alias/aws/s3',
     });
 
@@ -384,7 +391,10 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
             name: 'weekly',
             createRule: { cronExpression: 'cron(0 0 ? * 1 *)' },
             retainRule: { count: 3 },
-            crossRegionCopyRules: [{ target: 'us-west-2', encrypted: false }],
+            crossRegionCopyRules: [
+              { target: 'us-west-2', encrypted: false },
+              { target: 'us-east-2', encrypted: true },
+            ],
           },
         ],
       },
@@ -432,6 +442,14 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     const closed = new ec2.CfnSecurityGroup(this, 'EgressGroup', {
       groupDescription: 'd',
       vpcId: vpc.vpcId,
+      securityGroupIngress: [
+        {
+          ipProtocol: 'tcp',
+          fromPort: 443,
+          toPort: 443,
+          sourceSecurityGroupId: group.securityGroupId,
+        },
+      ],
     });
     new ec2.CfnSecurityGroupEgress(this, 'Egress', {
       groupId: closed.attrGroupId,

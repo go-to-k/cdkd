@@ -92,6 +92,7 @@ describe('members AWS fills in list elements', () => {
     );
     expect(derived.sort()).toEqual([
       'AWS::CodeBuild::Project Name',
+      'AWS::EC2::SecurityGroup SourceSecurityGroupOwnerId',
       'AWS::ECS::TaskDefinition HostPort',
       'AWS::EFS::FileSystem Region',
       'AWS::EMR::InstanceGroupConfig Dimensions',
@@ -136,6 +137,17 @@ describe('list-element values that follow another property (#9186)', () => {
     const project = (artifact: object) => ({ Name: 'project', SecondaryArtifacts: [artifact] });
     const sent = { Type: 'S3', ArtifactIdentifier: 'a' };
     const found = drift('AWS::CodeBuild::Project', project(sent), project({ ...sent, Name: name }));
+    expect(found.length === 0).toBe(clean);
+  });
+
+  it.each([
+    [{ SourceSecurityGroupId: 'sg-1' }, true],
+    [{ SourceSecurityGroupId: 'sg-2' }, false],
+    [{ CidrIp: '192.0.2.0/24' }, false],
+  ])('an ingress rule from sg-1 read as %j with its owner: clean is %s', (source, clean) => {
+    const group = (rule: object) => ({ SecurityGroupIngress: [{ IpProtocol: 'tcp', ...rule }] });
+    const live = group({ ...source, SourceSecurityGroupOwnerId: ACCOUNT });
+    const found = drift('AWS::EC2::SecurityGroup', group({ SourceSecurityGroupId: 'sg-1' }), live);
     expect(found.length === 0).toBe(clean);
   });
 

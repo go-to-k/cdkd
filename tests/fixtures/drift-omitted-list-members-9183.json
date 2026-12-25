@@ -207,7 +207,6 @@
    "SecurityGroupIngress.SourcePrefixListId",
    "SecurityGroupIngress.SourceSecurityGroupId",
    "SecurityGroupIngress.SourceSecurityGroupName",
-   "SecurityGroupIngress.SourceSecurityGroupOwnerId",
    "SecurityGroupIngress.ToPort"
   ],
   "AWS::ECS::Service": [

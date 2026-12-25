@@ -432,6 +432,14 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       Stages: ['POST', 'PRE'],
     }),
   ],
+  // AWS names the source group's account on every such rule; a group id already implies it.
+  'AWS::EC2::SecurityGroup': [
+    {
+      path: ['SecurityGroupIngress', '*', 'SourceSecurityGroupOwnerId'],
+      derived: (value, rule) =>
+        typeof value === 'string' && typeof rule['SourceSecurityGroupId'] === 'string',
+    },
+  ],
   'AWS::EFS::FileSystem': [
     { path: ['ReplicationConfiguration', 'Destinations', '*', 'Region'], derived: isRegionOfZone },
   ],

@@ -6722,5 +6722,39 @@
     "Region": "us-west-2"
    }
   ]
+ },
+ {
+  "type": "AWS::EC2::SecurityGroup",
+  "region": "us-east-2",
+  "path": "SecurityGroupIngress",
+  "template": [
+   {
+    "IpProtocol": "tcp",
+    "FromPort": 1,
+    "ToPort": 1,
+    "CidrIpv6": "2001:db8::/32"
+   },
+   {
+    "IpProtocol": "tcp",
+    "FromPort": 2,
+    "ToPort": 2,
+    "SourceSecurityGroupId": "sg-0c594431fe8afce35"
+   }
+  ],
+  "aws": [
+   {
+    "IpProtocol": "tcp",
+    "FromPort": 1,
+    "ToPort": 1,
+    "CidrIpv6": "2001:db8::/32"
+   },
+   {
+    "IpProtocol": "tcp",
+    "FromPort": 2,
+    "ToPort": 2,
+    "SourceSecurityGroupId": "sg-0c594431fe8afce35",
+    "SourceSecurityGroupOwnerId": "123456789012"
+   }
+  ]
  }
 ]
