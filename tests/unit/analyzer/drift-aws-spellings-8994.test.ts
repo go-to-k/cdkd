@@ -91,7 +91,10 @@ describe('members AWS fills in list elements', () => {
       list.filter((row) => row.derived !== undefined).map((row) => `${type} ${row.path.at(-1)}`)
     );
     expect(derived.sort()).toEqual([
+      'AWS::CodeBuild::Project Name',
       'AWS::ECS::TaskDefinition HostPort',
+      'AWS::EFS::FileSystem Region',
+      'AWS::EMR::InstanceGroupConfig Dimensions',
       'AWS::ElasticLoadBalancing::LoadBalancer InstanceProtocol',
       'AWS::ElasticLoadBalancingV2::Listener ForwardConfig',
       'AWS::ElasticLoadBalancingV2::Listener TargetGroupArn',
@@ -122,6 +125,112 @@ describe('members AWS fills in list elements', () => {
       ContainerDefinitions: [{ PortMappings: [{ ContainerPort: 80, ...mapping }] }],
     });
     expect(drift('AWS::ECS::TaskDefinition', wrap(sent), wrap(read)).length === 0).toBe(clean);
+  });
+});
+
+describe('list-element values that follow another property (#9186)', () => {
+  it.each([
+    ['project', true],
+    ['other', false],
+  ])('an unnamed CodeBuild artifact read as %s: clean is %s', (name, clean) => {
+    const project = (artifact: object) => ({ Name: 'project', SecondaryArtifacts: [artifact] });
+    const sent = { Type: 'S3', ArtifactIdentifier: 'a' };
+    const found = drift('AWS::CodeBuild::Project', project(sent), project({ ...sent, Name: name }));
+    expect(found.length === 0).toBe(clean);
+  });
+
+  it.each([
+    [{ SourceSecurityGroupId: 'sg-1' }, true],
+    [{ SourceSecurityGroupId: 'sg-2' }, false],
+    [{ CidrIp: '192.0.2.0/24' }, false],
+  ])('an ingress rule from sg-1 read as %j with its owner: clean is %s', (source, clean) => {
+    const group = (rule: object) => ({ SecurityGroupIngress: [{ IpProtocol: 'tcp', ...rule }] });
+    const live = group({ ...source, SourceSecurityGroupOwnerId: ACCOUNT });
+    const found = drift('AWS::EC2::SecurityGroup', group({ SourceSecurityGroupId: 'sg-1' }), live);
+    expect(found.length === 0).toBe(clean);
+  });
+
+  it.each([
+    ['AWS::DynamoDB::GlobalTable', 'GlobalSecondaryIndexes.*.ReadOnDemandThroughputSettings'],
+    ['AWS::DynamoDB::GlobalTable', 'GlobalSecondaryIndexes.*.WriteOnDemandThroughputSettings'],
+    ['AWS::DynamoDB::GlobalTable', 'Replicas.*.GlobalSecondaryIndexes.*.ReadOnDemandThroughputSettings'],
+    ['AWS::DynamoDB::Table', 'GlobalSecondaryIndexes.*.OnDemandThroughput'],
+    ['AWS::ECS::Service', 'ServiceConnectConfiguration.Services.*.Timeout'],
+    ['AWS::Glue::Trigger', 'Actions.*.NotificationProperty'],
+  ])('%s: an empty %s, which AWS drops, is no drift', (type, path) => {
+    const beside = { Marker: 'kept' };
+    const [sent, read, set] = [{}, undefined, { Outside: 1 }].map((v) => bag(path.split('.'), v, beside));
+    expect(drift(type, sent!, read!)).toEqual([]);
+    expect(drift(type, sent!, set!)).not.toEqual([]);
+  });
+
+  it('spells the strategies of each EMR task fleet as its own template entry', () => {
+    const fleets = (...strategies: string[]) => ({
+      Instances: {
+        TaskInstanceFleets: strategies.map((AllocationStrategy) => ({
+          LaunchSpecifications: { SpotSpecification: { AllocationStrategy } },
+        })),
+      },
+    });
+    const sent = fleets('lowest-price', 'diversified');
+    expect(drift('AWS::EMR::Cluster', sent, fleets('LOWEST_PRICE', 'DIVERSIFIED'))).toEqual([]);
+    expect(drift('AWS::EMR::Cluster', sent, fleets('LOWEST_PRICE', 'LOWEST_PRICE'))).not.toEqual([]);
+  });
+
+  it('keeps the owner of every rule beside a change, which --accept records whole', () => {
+    const type = 'AWS::EC2::SecurityGroup';
+    const group = (...rules: object[]) => ({ SecurityGroupIngress: rules });
+    const cidr = { IpProtocol: 'tcp', CidrIp: '192.0.2.0/24' };
+    const rule = (SourceSecurityGroupId: string, FromPort: number, owner?: string) => ({
+      IpProtocol: 'tcp',
+      SourceSecurityGroupId,
+      FromPort,
+      ...(owner && { SourceSecurityGroupOwnerId: owner }),
+    });
+    const foreign = rule('sg-9', 1, '999999999999');
+    const sent = group(rule('sg-1', 1), foreign, cidr, rule('sg-1', 2));
+    const read = [rule('sg-1', 2, ACCOUNT), cidr, foreign, rule('sg-1', 1, ACCOUNT)];
+    const compare = (aws: object, state: Record<string, unknown> = sent) =>
+      calculateResourceDrift(state, aws as Record<string, unknown>, {
+        resourceType: type,
+        declaredProperties: sent,
+        unorderedPaths: ['SecurityGroupIngress'],
+      });
+    expect(compare(group(...read))).toEqual([]);
+    expect(compare(group(...read), group(...read))).toEqual([]);
+    const outside = [...read, { ...cidr, CidrIp: '198.51.100.0/24' }];
+    const awsValue = compare(group(...outside))[0]?.awsValue as object[];
+    expect(awsValue).toHaveLength(outside.length);
+    expect(awsValue).toEqual(expect.arrayContaining(outside));
+    const moved = [rule('sg-1', 2, '999999999999'), ...read.slice(1)];
+    expect(compare(group(...moved), group(...read))).not.toEqual([]);
+  });
+
+  it.each([
+    [{ AvailabilityZoneName: 'us-west-2a' }, { Region: 'us-west-2' }, true],
+    [{ AvailabilityZoneName: 'us-west-2a' }, { Region: 'us-east-2' }, false],
+    [{ Region: 'us-west-2' }, { Region: 'us-east-2' }, false],
+  ])('an EFS replica sent as %j and read as %j: clean is %s', (sent, read, clean) => {
+    const state = (item: object) => ({ ReplicationConfiguration: { Destinations: [item] } });
+    const live = state({ FileSystemId: 'fs-1', ...read });
+    const found = calculateResourceDrift(state({ ...sent, AvailabilityZoneName: undefined }), live, {
+      resourceType: 'AWS::EFS::FileSystem',
+      declaredProperties: state(sent),
+    });
+    expect(found.length === 0).toBe(clean);
+  });
+
+  it.each([
+    [[{ Key: 'JobFlowId', Value: 'j-1' }], true],
+    [[{ Key: 'JobFlowId', Value: 'j-2' }], false],
+  ])('an EMR alarm read with dimensions %j: clean is %s', (Dimensions, clean) => {
+    const group = (alarm: object) => ({
+      JobFlowId: 'j-1',
+      AutoScalingPolicy: { Rules: [{ Trigger: { CloudWatchAlarmDefinition: alarm } }] },
+    });
+    const sent = { MetricName: 'm' };
+    const found = drift('AWS::EMR::InstanceGroupConfig', group(sent), group({ ...sent, Dimensions }));
+    expect(found.length === 0).toBe(clean);
   });
 });
 
@@ -301,7 +410,7 @@ describe('a name and the ARN of the same resource', () => {
   });
 
   it.each([
-    ['fam', 'fam:7', false],
+    ['fam', 'fam:7', true],
     ['fam:7', 'fam:7', true],
     ['fam:7', 'fam:8', false],
     ['fam', 'fam-2:7', false],

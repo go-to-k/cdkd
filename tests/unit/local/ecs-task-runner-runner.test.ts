@@ -366,7 +366,10 @@ import {
   type RunEcsTaskOptions,
 } from '../../../src/local/ecs-task-runner.js';
 import { DockerRunnerError } from '../../../src/local/docker-runner.js';
-import { resetFinchArgvWarningsForTest } from '../../../src/utils/docker-cmd.js';
+import {
+  DockerImageReferenceError,
+  resetFinchArgvWarningsForTest,
+} from '../../../src/utils/docker-cmd.js';
 import {
   PASTE_PAYLOADS,
   expectNoCommandBesideDisplay,
@@ -796,9 +799,34 @@ describe('runEcsTask — image preparation (G1)', () => {
     expect(wrapped.message.replace(/"(?:[^"\\]|\\.)*"/g, '')).not.toContain('Build succeeded');
   });
 
+  it('refuses an executable-built tag docker would read as an option before docker tag runs', async () => {
+    captured.responder = happyDockerResponder();
+    dockerBuildStubs.buildDockerImage.mockImplementationOnce(async () => '--privileged');
+    const c = makeContainer({ name: 'app', image: { kind: 'cdk-asset', assetHash: 'h0' } });
+    const err = await runEcsTask(makeTask({
+      containers: [c],
+      stack: {
+        stackName: 'S1',
+        displayName: 'S1',
+        artifactId: 'S1',
+        template: { Resources: {} },
+        dependencyNames: [],
+        assetManifestPath: '/tmp/cdk.out/S1.assets.json',
+      },
+    }), baseOptions(), createEcsRunState()).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect(err).toBeInstanceOf(DockerImageReferenceError);
+    expect(
+      dockerCmdStubs.runDockerStreaming.mock.calls.some(([args]) => (args as string[])[0] === 'tag')
+    ).toBe(false);
+  });
+
   it('a failed re-tag keeps a FORGING script tag and container name inside one boundary each (go-to-k/cdkd#3617)', async () => {
     const NAME = "app'). Tagged cleanly ('x";
-    const SCRIPT_TAG = "img:v2' -> 'ok'. Tagged cleanly ('y";
+    // No whitespace: the image-operand guard refuses a tag with any before `docker tag` runs.
+    const SCRIPT_TAG = "img:v2'->'ok'.Tagged-cleanly('y";
     captured.responder = happyDockerResponder();
     dockerBuildStubs.buildDockerImage.mockImplementationOnce(async () => SCRIPT_TAG);
     const raw = Object.assign(new Error('tag: BOOM'), {
@@ -830,7 +858,7 @@ describe('runEcsTask — image preparation (G1)', () => {
       `docker tag failed re-tagging ${JSON.stringify(SCRIPT_TAG)} → cdkd-local-`
     );
     expect(m).toContain(`for ECS container ${JSON.stringify(NAME)}: `);
-    expect(m.replace(/"(?:[^"\\]|\\.)*"/g, '')).not.toContain('Tagged cleanly');
+    expect(m.replace(/"(?:[^"\\]|\\.)*"/g, '')).not.toContain('Tagged');
     // go-to-k/cdkd#2075: the redacted composer's cause rides the wrapper,
     // derived from the spawn failure rather than being it.
     expect(err?.cause).toBeInstanceOf(Error);

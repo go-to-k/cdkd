@@ -2,9 +2,10 @@ import { Command } from 'commander';
 import { listTasks, stopTask } from '../../local/detached-tasks.js';
 import { stopTargetTasks } from '../../local/detached-task-batch.js';
 import { isTaskId } from '../../local/ecs-task-runner/detached-record.js';
-import { terminalSafe } from '../../utils/display-safe.js';
+import { displaySafe, stringifyJsonLine } from '../../utils/display-safe.js';
 import { withErrorHandling } from '../../utils/error-handler.js';
 import { reserveStdoutForPayload } from '../../utils/logger.js';
+import { writeStdout } from '../../utils/terminal-write.js';
 
 export function registerTaskCommands(local: Command): void {
   local
@@ -16,7 +17,7 @@ export function registerTaskCommands(local: Command): void {
         reserveStdoutForPayload();
         const rows = await listTasks();
         if (options.json) {
-          process.stdout.write(JSON.stringify(rows) + '\n');
+          process.stdout.write(`${stringifyJsonLine(rows)}\n`);
           return;
         }
         const lines = rows.map((r) =>
@@ -25,10 +26,10 @@ export function registerTaskCommands(local: Command): void {
             r.status.padEnd(7),
             r.mode.padEnd(12),
             r.createdAt,
-            terminalSafe(r.target),
+            displaySafe(r.target),
           ].join('  ')
         );
-        process.stdout.write(
+        writeStdout(
           [
             'TASK ID                           STATUS   MODE          CREATED                   TARGET',
             ...lines,

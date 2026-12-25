@@ -1,5 +1,15 @@
 {
  "clean": {
+  "AWS::ApiGateway::Deployment": [
+   "StageDescription.MethodSettings.CacheDataEncrypted",
+   "StageDescription.MethodSettings.CacheTtlInSeconds",
+   "StageDescription.MethodSettings.CachingEnabled",
+   "StageDescription.MethodSettings.DataTraceEnabled",
+   "StageDescription.MethodSettings.LoggingLevel",
+   "StageDescription.MethodSettings.MetricsEnabled",
+   "StageDescription.MethodSettings.ThrottlingBurstLimit",
+   "StageDescription.MethodSettings.ThrottlingRateLimit"
+  ],
   "AWS::ApiGateway::Method": [
    "Integration.IntegrationResponses.ContentHandling",
    "Integration.IntegrationResponses.SelectionPattern"
@@ -9,19 +19,87 @@
    "MethodSettings.CacheTtlInSeconds",
    "MethodSettings.CachingEnabled",
    "MethodSettings.DataTraceEnabled",
+   "MethodSettings.HttpMethod",
    "MethodSettings.LoggingLevel",
+   "MethodSettings.MetricsEnabled",
+   "MethodSettings.ResourcePath",
    "MethodSettings.ThrottlingBurstLimit",
    "MethodSettings.ThrottlingRateLimit"
   ],
   "AWS::AppSync::GraphQLApi": [
-   "AdditionalAuthenticationProviders.OpenIDConnectConfig.ClientId"
+   "AdditionalAuthenticationProviders.LambdaAuthorizerConfig.IdentityValidationExpression",
+   "AdditionalAuthenticationProviders.OpenIDConnectConfig.ClientId",
+   "AdditionalAuthenticationProviders.UserPoolConfig.AppIdClientRegex"
   ],
   "AWS::AutoScaling::AutoScalingGroup": [
    "LifecycleHookSpecificationList.NotificationMetadata",
    "LifecycleHookSpecificationList.NotificationTargetARN",
    "LifecycleHookSpecificationList.RoleARN",
    "MixedInstancesPolicy.LaunchTemplate.Overrides.ImageId",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.AcceleratorCount.Max",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.AcceleratorCount.Min",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.AcceleratorTotalMemoryMiB.Max",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.AcceleratorTotalMemoryMiB.Min",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BareMetal",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselineEbsBandwidthMbps.Max",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselineEbsBandwidthMbps.Min",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BurstablePerformance",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.LocalStorage",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MaxSpotPriceAsPercentageOfOptimalOnDemandPrice",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MemoryGiBPerVCpu.Max",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MemoryGiBPerVCpu.Min",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MemoryMiB.Max",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.NetworkBandwidthGbps.Max",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.NetworkBandwidthGbps.Min",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.NetworkInterfaceCount.Max",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.NetworkInterfaceCount.Min",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.OnDemandMaxPricePercentageOverLowestPrice",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.RequireHibernateSupport",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.SpotMaxPricePercentageOverLowestPrice",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.TotalLocalStorageGB.Max",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.TotalLocalStorageGB.Min",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.VCpuCount.Max",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceType",
    "MixedInstancesPolicy.LaunchTemplate.Overrides.WeightedCapacity"
+  ],
+  "AWS::BedrockAgentCore::Runtime": [
+   "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.S3.BucketOwnerAccountId",
+   "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.AuthorizingClaimMatchValue.ClaimMatchValue.MatchValueString",
+   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.RoutingDomain",
+   "FilesystemConfigurations.S3BucketMount.Prefix",
+   "FilesystemConfigurations.S3BucketMount.S3BucketOwner",
+   "FilesystemConfigurations.S3BucketMount.S3BucketRegion"
+  ],
+  "AWS::Budgets::Budget": [
+   "NotificationsWithSubscribers.Notification.ThresholdType"
+  ],
+  "AWS::CertificateManager::Certificate": [
+   "DomainValidationOptions.DomainName",
+   "DomainValidationOptions.HostedZoneId",
+   "DomainValidationOptions.ValidationDomain"
+  ],
+  "AWS::CloudFormation::Stack": [
+   "Outputs.Description",
+   "Outputs.ExportName",
+   "Outputs.OutputKey",
+   "Outputs.OutputValue"
+  ],
+  "AWS::CloudFront::Distribution": [
+   "DistributionConfig.CacheBehaviors.CachePolicyId",
+   "DistributionConfig.CacheBehaviors.OriginRequestPolicyId",
+   "DistributionConfig.CacheBehaviors.RealtimeLogConfigArn",
+   "DistributionConfig.CacheBehaviors.ResponseHeadersPolicyId",
+   "DistributionConfig.Origins.CustomOriginConfig.IpAddressType",
+   "DistributionConfig.Origins.CustomOriginConfig.OriginHttpVersion",
+   "DistributionConfig.Origins.OriginShield.OriginShieldRegion",
+   "DistributionConfig.Origins.ResponseCompletionTimeout",
+   "DistributionConfig.Origins.VpcOriginConfig.OriginHttpVersion",
+   "DistributionConfig.Origins.VpcOriginConfig.OwnerAccountId",
+   "DistributionConfig.TenantConfig.ParameterDefinitions.Definition.StringSchema.Comment",
+   "DistributionConfig.TenantConfig.ParameterDefinitions.Definition.StringSchema.DefaultValue"
+  ],
+  "AWS::CloudTrail::Trail": [
+   "AdvancedEventSelectors.Name"
   ],
   "AWS::CloudWatch::Alarm": [
    "Metrics.AccountId",
@@ -43,31 +121,81 @@
    "SecondaryArtifacts.OverrideArtifactName",
    "SecondaryArtifacts.Path",
    "SecondarySources.BuildSpec",
+   "SecondarySources.BuildStatusConfig.Context",
+   "SecondarySources.BuildStatusConfig.TargetUrl",
    "SecondarySources.GitCloneDepth",
    "SecondarySources.InsecureSsl",
    "SecondarySources.ReportBuildStatus"
   ],
+  "AWS::CodeCommit::Repository": [
+   "Triggers.CustomData"
+  ],
   "AWS::Cognito::UserPool": [
+   "Schema.AttributeDataType",
    "Schema.DeveloperOnlyAttribute",
    "Schema.Mutable",
-   "Schema.Required"
+   "Schema.NumberAttributeConstraints.MaxValue",
+   "Schema.NumberAttributeConstraints.MinValue",
+   "Schema.Required",
+   "Schema.StringAttributeConstraints.MaxLength",
+   "Schema.StringAttributeConstraints.MinLength"
   ],
   "AWS::DLM::LifecyclePolicy": [
+   "PolicyDetails.Actions.CrossRegionCopy.EncryptionConfiguration.CmkArn",
+   "PolicyDetails.Schedules.ArchiveRule.RetainRule.RetentionArchiveTier.Interval",
+   "PolicyDetails.Schedules.ArchiveRule.RetainRule.RetentionArchiveTier.IntervalUnit",
    "PolicyDetails.Schedules.CopyTags",
    "PolicyDetails.Schedules.CreateRule.CronExpression",
    "PolicyDetails.Schedules.CreateRule.Interval",
    "PolicyDetails.Schedules.CreateRule.IntervalUnit",
    "PolicyDetails.Schedules.CreateRule.Location",
    "PolicyDetails.Schedules.CrossRegionCopyRules.CmkArn",
+   "PolicyDetails.Schedules.CrossRegionCopyRules.Target",
    "PolicyDetails.Schedules.CrossRegionCopyRules.TargetRegion",
+   "PolicyDetails.Schedules.DeprecateRule.Interval",
+   "PolicyDetails.Schedules.DeprecateRule.IntervalUnit",
+   "PolicyDetails.Schedules.FastRestoreRule.Interval",
+   "PolicyDetails.Schedules.FastRestoreRule.IntervalUnit",
    "PolicyDetails.Schedules.RetainRule.Interval",
-   "PolicyDetails.Schedules.RetainRule.IntervalUnit"
+   "PolicyDetails.Schedules.RetainRule.IntervalUnit",
+   "PolicyDetails.Schedules.ShareRules.UnshareIntervalUnit"
   ],
   "AWS::DynamoDB::GlobalTable": [
+   "GlobalSecondaryIndexes.ReadOnDemandThroughputSettings.MaxReadRequestUnits",
+   "GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityUnits",
+   "GlobalSecondaryIndexes.WarmThroughput.ReadUnitsPerSecond",
+   "GlobalSecondaryIndexes.WarmThroughput.WriteUnitsPerSecond",
+   "GlobalSecondaryIndexes.WriteOnDemandThroughputSettings.MaxWriteRequestUnits",
+   "GlobalSecondaryIndexes.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity",
+   "GlobalSecondaryIndexes.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.DisableScaleIn",
+   "GlobalSecondaryIndexes.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleInCooldown",
+   "GlobalSecondaryIndexes.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleOutCooldown",
+   "Replicas.ContributorInsightsSpecification.Mode",
    "Replicas.DeletionProtectionEnabled",
    "Replicas.DisassociationProtectionEnabled",
+   "Replicas.GlobalSecondaryIndexes.ContributorInsightsSpecification.Mode",
+   "Replicas.GlobalSecondaryIndexes.ReadOnDemandThroughputSettings.MaxReadRequestUnits",
+   "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity",
+   "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.DisableScaleIn",
+   "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleInCooldown",
+   "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleOutCooldown",
+   "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityUnits",
    "Replicas.GlobalTableSettingsReplicationMode",
+   "Replicas.KinesisStreamSpecification.ApproximateCreationDateTimePrecision",
+   "Replicas.ReadOnDemandThroughputSettings.MaxReadRequestUnits",
+   "Replicas.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity",
+   "Replicas.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.DisableScaleIn",
+   "Replicas.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleInCooldown",
+   "Replicas.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleOutCooldown",
+   "Replicas.ReadProvisionedThroughputSettings.ReadCapacityUnits",
    "Replicas.TableClass"
+  ],
+  "AWS::DynamoDB::Table": [
+   "GlobalSecondaryIndexes.ContributorInsightsSpecification.Mode",
+   "GlobalSecondaryIndexes.OnDemandThroughput.MaxReadRequestUnits",
+   "GlobalSecondaryIndexes.OnDemandThroughput.MaxWriteRequestUnits",
+   "GlobalSecondaryIndexes.WarmThroughput.ReadUnitsPerSecond",
+   "GlobalSecondaryIndexes.WarmThroughput.WriteUnitsPerSecond"
   ],
   "AWS::EC2::Instance": [
    "BlockDeviceMappings.Ebs.DeleteOnTermination",
@@ -76,38 +204,79 @@
    "BlockDeviceMappings.Ebs.KmsKeyId",
    "BlockDeviceMappings.Ebs.SnapshotId",
    "BlockDeviceMappings.Ebs.Throughput",
+   "BlockDeviceMappings.Ebs.VolumeSize",
    "BlockDeviceMappings.Ebs.VolumeType",
    "BlockDeviceMappings.VirtualName",
    "NetworkInterfaces.AssociateCarrierIpAddress",
    "NetworkInterfaces.AssociatePublicIpAddress",
    "NetworkInterfaces.DeleteOnTermination",
    "NetworkInterfaces.Description",
+   "NetworkInterfaces.EnaSrdSpecification.EnaSrdEnabled",
+   "NetworkInterfaces.EnaSrdSpecification.EnaSrdUdpSpecification.EnaSrdUdpEnabled",
    "NetworkInterfaces.Ipv6AddressCount",
    "NetworkInterfaces.NetworkInterfaceId",
    "NetworkInterfaces.PrivateIpAddress",
-   "NetworkInterfaces.SecondaryPrivateIpAddressCount"
+   "NetworkInterfaces.SecondaryPrivateIpAddressCount",
+   "NetworkInterfaces.SubnetId"
+  ],
+  "AWS::EC2::NatGateway": [
+   "AvailabilityZoneAddresses.AvailabilityZone",
+   "AvailabilityZoneAddresses.AvailabilityZoneId"
   ],
   "AWS::EC2::SecurityGroup": [
+   "SecurityGroupEgress.CidrIp",
    "SecurityGroupEgress.CidrIpv6",
    "SecurityGroupEgress.Description",
    "SecurityGroupEgress.DestinationPrefixListId",
    "SecurityGroupEgress.DestinationSecurityGroupId",
    "SecurityGroupEgress.FromPort",
    "SecurityGroupEgress.ToPort",
+   "SecurityGroupIngress.CidrIp",
    "SecurityGroupIngress.CidrIpv6",
    "SecurityGroupIngress.Description",
    "SecurityGroupIngress.FromPort",
    "SecurityGroupIngress.SourcePrefixListId",
    "SecurityGroupIngress.SourceSecurityGroupId",
    "SecurityGroupIngress.SourceSecurityGroupName",
-   "SecurityGroupIngress.SourceSecurityGroupOwnerId",
    "SecurityGroupIngress.ToPort"
   ],
   "AWS::ECS::Service": [
+   "DeploymentConfiguration.LifecycleHooks.HookTargetArn",
+   "DeploymentConfiguration.LifecycleHooks.RoleArn",
+   "GatewayConnectors.DeregistrationDelay.TimeoutSeconds",
+   "GatewayConnectors.HealthCheck.HealthCheckIntervalSeconds",
+   "GatewayConnectors.HealthCheck.HealthCheckPort",
+   "GatewayConnectors.HealthCheck.HealthCheckProtocol",
+   "GatewayConnectors.HealthCheck.HealthCheckTimeoutSeconds",
+   "GatewayConnectors.HealthCheck.HealthyThresholdCount",
+   "GatewayConnectors.HealthCheck.Matcher.GrpcCode",
+   "GatewayConnectors.HealthCheck.Matcher.HttpCode",
+   "GatewayConnectors.HealthCheck.UnhealthyThresholdCount",
+   "LoadBalancers.AdvancedConfiguration.TestListenerRule",
    "LoadBalancers.LoadBalancerName",
+   "LoadBalancers.TargetGroupArn",
+   "PlacementConstraints.Expression",
+   "PlacementStrategies.Field",
    "ServiceConnectConfiguration.Services.ClientAliases.DnsName",
    "ServiceConnectConfiguration.Services.DiscoveryName",
-   "ServiceConnectConfiguration.Services.IngressPortOverride"
+   "ServiceConnectConfiguration.Services.IngressPortOverride",
+   "ServiceConnectConfiguration.Services.Timeout.IdleTimeoutSeconds",
+   "ServiceConnectConfiguration.Services.Timeout.PerRequestTimeoutSeconds",
+   "ServiceConnectConfiguration.Services.Tls.KmsKey",
+   "ServiceRegistries.ContainerName",
+   "ServiceRegistries.ContainerPort",
+   "ServiceRegistries.Port",
+   "VolumeConfigurations.ManagedEBSVolume.Encrypted",
+   "VolumeConfigurations.ManagedEBSVolume.FilesystemType",
+   "VolumeConfigurations.ManagedEBSVolume.Iops",
+   "VolumeConfigurations.ManagedEBSVolume.KmsKeyId",
+   "VolumeConfigurations.ManagedEBSVolume.SizeInGiB",
+   "VolumeConfigurations.ManagedEBSVolume.SnapshotId",
+   "VolumeConfigurations.ManagedEBSVolume.TagSpecifications.PropagateTags",
+   "VolumeConfigurations.ManagedEBSVolume.Throughput",
+   "VolumeConfigurations.ManagedEBSVolume.VolumeInitializationRate",
+   "VolumeConfigurations.ManagedEBSVolume.VolumeType",
+   "VpcLatticeConfigurations.AdvancedConfiguration.TestListenerRule"
   ],
   "AWS::ECS::TaskDefinition": [
    "ContainerDefinitions.Cpu",
@@ -124,28 +293,126 @@
    "ContainerDefinitions.MemoryReservation",
    "ContainerDefinitions.MountPoints.ReadOnly",
    "ContainerDefinitions.PortMappings.AppProtocol",
+   "ContainerDefinitions.PortMappings.ContainerPort",
    "ContainerDefinitions.PortMappings.ContainerPortRange",
    "ContainerDefinitions.PortMappings.Name",
    "ContainerDefinitions.Privileged",
    "ContainerDefinitions.PseudoTerminal",
    "ContainerDefinitions.ReadonlyRootFilesystem",
+   "ContainerDefinitions.ResourceRequirements.SharingStrategy.NvidiaMps.MaxComputePercent",
+   "ContainerDefinitions.ResourceRequirements.Value",
    "ContainerDefinitions.RestartPolicy.RestartAttemptPeriod",
    "ContainerDefinitions.StartTimeout",
    "ContainerDefinitions.StopTimeout",
+   "ContainerDefinitions.SystemControls.Value",
    "ContainerDefinitions.User",
    "ContainerDefinitions.VersionConsistency",
    "ContainerDefinitions.VolumesFrom.ReadOnly",
    "ContainerDefinitions.WorkingDirectory",
    "Volumes.ConfiguredAtLaunch",
    "Volumes.DockerVolumeConfiguration.Autoprovision",
-   "Volumes.Host.SourcePath"
+   "Volumes.EFSVolumeConfiguration.AuthorizationConfig.AccessPointId",
+   "Volumes.EFSVolumeConfiguration.AuthorizationConfig.IAM",
+   "Volumes.EFSVolumeConfiguration.TransitEncryption",
+   "Volumes.EFSVolumeConfiguration.TransitEncryptionPort",
+   "Volumes.Host.SourcePath",
+   "Volumes.S3FilesVolumeConfiguration.AccessPointArn",
+   "Volumes.S3FilesVolumeConfiguration.TransitEncryptionPort"
   ],
   "AWS::EFS::FileSystem": [
    "LifecyclePolicies.TransitionToArchive",
-   "LifecyclePolicies.TransitionToPrimaryStorageClass"
+   "LifecyclePolicies.TransitionToIA",
+   "LifecyclePolicies.TransitionToPrimaryStorageClass",
+   "ReplicationConfiguration.Destinations.AvailabilityZoneName",
+   "ReplicationConfiguration.Destinations.KmsKeyId",
+   "ReplicationConfiguration.Destinations.RoleArn"
+  ],
+  "AWS::EMR::Cluster": [
+   "Applications.Version",
+   "Instances.CoreInstanceFleet.InstanceTypeConfigs.BidPrice",
+   "Instances.CoreInstanceFleet.InstanceTypeConfigs.BidPriceAsPercentageOfOnDemandPrice",
+   "Instances.CoreInstanceFleet.InstanceTypeConfigs.CustomAmiId",
+   "Instances.CoreInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
+   "Instances.CoreInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
+   "Instances.CoreInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsOptimized",
+   "Instances.CoreInstanceFleet.InstanceTypeConfigs.Priority",
+   "Instances.CoreInstanceFleet.InstanceTypeConfigs.WeightedCapacity",
+   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Action.Market",
+   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.AdjustmentType",
+   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.CoolDown",
+   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Description",
+   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.EvaluationPeriods",
+   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Namespace",
+   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Statistic",
+   "Instances.CoreInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
+   "Instances.CoreInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
+   "Instances.MasterInstanceFleet.InstanceTypeConfigs.BidPrice",
+   "Instances.MasterInstanceFleet.InstanceTypeConfigs.BidPriceAsPercentageOfOnDemandPrice",
+   "Instances.MasterInstanceFleet.InstanceTypeConfigs.CustomAmiId",
+   "Instances.MasterInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
+   "Instances.MasterInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
+   "Instances.MasterInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsOptimized",
+   "Instances.MasterInstanceFleet.InstanceTypeConfigs.Priority",
+   "Instances.MasterInstanceFleet.InstanceTypeConfigs.WeightedCapacity",
+   "Instances.MasterInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
+   "Instances.MasterInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
+   "Instances.TaskInstanceFleets.InstanceTypeConfigs.BidPrice",
+   "Instances.TaskInstanceFleets.InstanceTypeConfigs.BidPriceAsPercentageOfOnDemandPrice",
+   "Instances.TaskInstanceFleets.InstanceTypeConfigs.CustomAmiId",
+   "Instances.TaskInstanceFleets.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
+   "Instances.TaskInstanceFleets.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
+   "Instances.TaskInstanceFleets.InstanceTypeConfigs.EbsConfiguration.EbsOptimized",
+   "Instances.TaskInstanceFleets.InstanceTypeConfigs.Priority",
+   "Instances.TaskInstanceFleets.InstanceTypeConfigs.WeightedCapacity",
+   "Instances.TaskInstanceFleets.LaunchSpecifications.OnDemandSpecification.CapacityReservationOptions.CapacityReservationPreference",
+   "Instances.TaskInstanceFleets.LaunchSpecifications.OnDemandSpecification.CapacityReservationOptions.CapacityReservationResourceGroupArn",
+   "Instances.TaskInstanceFleets.LaunchSpecifications.OnDemandSpecification.CapacityReservationOptions.UsageStrategy",
+   "Instances.TaskInstanceFleets.LaunchSpecifications.SpotSpecification.AllocationStrategy",
+   "Instances.TaskInstanceFleets.LaunchSpecifications.SpotSpecification.BlockDurationMinutes",
+   "Instances.TaskInstanceFleets.Name",
+   "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.AllocationStrategy",
+   "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions.CapacityReservationPreference",
+   "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions.CapacityReservationResourceGroupArn",
+   "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions.UsageStrategy",
+   "Instances.TaskInstanceFleets.ResizeSpecifications.SpotResizeSpecification.AllocationStrategy",
+   "Instances.TaskInstanceFleets.ResizeSpecifications.SpotResizeSpecification.TimeoutDurationMinutes",
+   "Instances.TaskInstanceFleets.TargetOnDemandCapacity",
+   "Instances.TaskInstanceFleets.TargetSpotCapacity",
+   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Action.Market",
+   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.AdjustmentType",
+   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.CoolDown",
+   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Description",
+   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.EvaluationPeriods",
+   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Namespace",
+   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Statistic",
+   "Instances.TaskInstanceGroups.BidPrice",
+   "Instances.TaskInstanceGroups.CustomAmiId",
+   "Instances.TaskInstanceGroups.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
+   "Instances.TaskInstanceGroups.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
+   "Instances.TaskInstanceGroups.EbsConfiguration.EbsOptimized",
+   "Instances.TaskInstanceGroups.Market",
+   "Instances.TaskInstanceGroups.Name",
+   "PlacementGroupConfigs.PlacementStrategy",
+   "Steps.ActionOnFailure",
+   "Steps.HadoopJarStep.MainClass"
+  ],
+  "AWS::EMR::InstanceFleetConfig": [
+   "InstanceTypeConfigs.BidPrice",
+   "InstanceTypeConfigs.CustomAmiId",
+   "InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
+   "InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
+   "InstanceTypeConfigs.EbsConfiguration.EbsOptimized",
+   "InstanceTypeConfigs.Priority"
+  ],
+  "AWS::EMR::InstanceGroupConfig": [
+   "AutoScalingPolicy.Rules.Action.Market",
+   "AutoScalingPolicy.Rules.Description",
+   "EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
+   "EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput"
   ],
   "AWS::ElasticLoadBalancingV2::Listener": [
    "DefaultActions.FixedResponseConfig.MessageBody",
+   "DefaultActions.ForwardConfig.TargetGroupStickinessConfig.DurationSeconds",
    "DefaultActions.Order"
   ],
   "AWS::ElasticLoadBalancingV2::LoadBalancer": [
@@ -161,30 +428,70 @@
   "AWS::Events::Rule": [
    "Targets.EcsParameters.Group",
    "Targets.EcsParameters.LaunchType",
+   "Targets.EcsParameters.NetworkConfiguration.AwsVpcConfiguration.AssignPublicIp",
+   "Targets.EcsParameters.PlacementConstraints.Expression",
+   "Targets.EcsParameters.PlacementConstraints.Type",
+   "Targets.EcsParameters.PlacementStrategies.Field",
+   "Targets.EcsParameters.PlacementStrategies.Type",
    "Targets.EcsParameters.PlatformVersion",
    "Targets.EcsParameters.PropagateTags",
    "Targets.EcsParameters.ReferenceId",
    "Targets.Input",
    "Targets.InputPath",
+   "Targets.RedshiftDataParameters.DbUser",
+   "Targets.RedshiftDataParameters.SecretManagerArn",
+   "Targets.RedshiftDataParameters.Sql",
+   "Targets.RedshiftDataParameters.StatementName",
    "Targets.RetryPolicy.MaximumEventAgeInSeconds",
+   "Targets.RetryPolicy.MaximumRetryAttempts",
    "Targets.RoleArn"
   ],
+  "AWS::FraudDetector::Detector": [
+   "EventType.EntityTypes.Description",
+   "EventType.EntityTypes.Inline",
+   "EventType.EventVariables.Description",
+   "EventType.EventVariables.Inline",
+   "EventType.EventVariables.VariableType",
+   "EventType.Labels.Description",
+   "EventType.Labels.Inline",
+   "Rules.Description",
+   "Rules.DetectorId",
+   "Rules.Language",
+   "Rules.Outcomes.Description",
+   "Rules.Outcomes.Inline"
+  ],
+  "AWS::GameLift::GameServerGroup": [
+   "InstanceDefinitions.WeightedCapacity"
+  ],
   "AWS::Glue::Crawler": [
+   "Targets.CatalogTargets.ConnectionName",
+   "Targets.CatalogTargets.DlqEventQueueArn",
+   "Targets.CatalogTargets.EventQueueArn",
+   "Targets.DeltaTargets.ConnectionName",
    "Targets.DynamoDBTargets.ScanAll",
    "Targets.DynamoDBTargets.ScanRate",
+   "Targets.HudiTargets.ConnectionName",
+   "Targets.IcebergTargets.ConnectionName",
    "Targets.S3Targets.ConnectionName",
    "Targets.S3Targets.DlqEventQueueArn",
    "Targets.S3Targets.EventQueueArn",
    "Targets.S3Targets.SampleSize"
   ],
+  "AWS::Glue::SecurityConfiguration": [
+   "EncryptionConfiguration.S3Encryptions.KmsKeyArn"
+  ],
   "AWS::Glue::Table": [
    "TableInput.PartitionKeys.Comment",
    "TableInput.PartitionKeys.Type",
    "TableInput.StorageDescriptor.Columns.Comment",
-   "TableInput.StorageDescriptor.Columns.Type"
+   "TableInput.StorageDescriptor.Columns.Type",
+   "TableInput.ViewDefinition.Representations.ValidationConnection",
+   "TableInput.ViewDefinition.Representations.ViewExpandedText"
   ],
   "AWS::Glue::Trigger": [
    "Actions.CrawlerName",
+   "Actions.JobName",
+   "Actions.NotificationProperty.NotifyDelayAfter",
    "Actions.SecurityConfiguration",
    "Actions.Timeout",
    "Predicate.Conditions.CrawlState",
@@ -192,15 +499,50 @@
    "Predicate.Conditions.JobName",
    "Predicate.Conditions.State"
   ],
+  "AWS::KinesisFirehose::DeliveryStream": [
+   "IcebergDestinationConfiguration.DestinationTableConfigurationList.S3ErrorOutputPrefix"
+  ],
+  "AWS::Neptune::DBCluster": [
+   "AssociatedRoles.FeatureName"
+  ],
   "AWS::Pipes::Pipe": [
+   "TargetParameters.BatchJobParameters.ContainerOverrides.Environment.Name",
+   "TargetParameters.BatchJobParameters.ContainerOverrides.Environment.Value",
+   "TargetParameters.BatchJobParameters.DependsOn.JobId",
+   "TargetParameters.BatchJobParameters.DependsOn.Type",
    "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.Cpu",
+   "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.Environment.Name",
+   "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.Environment.Value",
    "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.Memory",
    "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.MemoryReservation",
+   "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.Name",
+   "TargetParameters.EcsTaskParameters.Overrides.InferenceAcceleratorOverrides.DeviceName",
+   "TargetParameters.EcsTaskParameters.Overrides.InferenceAcceleratorOverrides.DeviceType",
    "TargetParameters.EcsTaskParameters.PlacementConstraints.Expression",
-   "TargetParameters.EcsTaskParameters.PlacementStrategy.Field"
+   "TargetParameters.EcsTaskParameters.PlacementConstraints.Type",
+   "TargetParameters.EcsTaskParameters.PlacementStrategy.Field",
+   "TargetParameters.EcsTaskParameters.PlacementStrategy.Type"
+  ],
+  "AWS::RDS::DBCluster": [
+   "AssociatedRoles.FeatureName"
+  ],
+  "AWS::RDS::DBInstance": [
+   "AdditionalStorageVolumes.Iops",
+   "AdditionalStorageVolumes.MaxAllocatedStorage",
+   "AdditionalStorageVolumes.StorageThroughput",
+   "StatusInfos.Message",
+   "StatusInfos.Normal",
+   "StatusInfos.Status",
+   "StatusInfos.StatusType"
+  ],
+  "AWS::RDS::DBProxy": [
+   "Auth.Description"
   ],
   "AWS::S3::Bucket": [
    "AnalyticsConfigurations.Prefix",
+   "AnalyticsConfigurations.StorageClassAnalysis.DataExport.Destination.BucketAccountId",
+   "AnalyticsConfigurations.StorageClassAnalysis.DataExport.Destination.Prefix",
+   "BucketEncryption.ServerSideEncryptionConfiguration.ServerSideEncryptionByDefault.KMSMasterKeyID",
    "CorsConfiguration.CorsRules.Id",
    "CorsConfiguration.CorsRules.MaxAge",
    "IntelligentTieringConfigurations.Prefix",
@@ -210,727 +552,25 @@
    "LifecycleConfiguration.Rules.ExpirationDate",
    "LifecycleConfiguration.Rules.ExpirationInDays",
    "LifecycleConfiguration.Rules.ExpiredObjectDeleteMarker",
+   "LifecycleConfiguration.Rules.Id",
    "LifecycleConfiguration.Rules.NoncurrentVersionExpiration.NewerNoncurrentVersions",
    "LifecycleConfiguration.Rules.NoncurrentVersionExpirationInDays",
+   "LifecycleConfiguration.Rules.NoncurrentVersionTransition.NewerNoncurrentVersions",
    "LifecycleConfiguration.Rules.NoncurrentVersionTransitions.NewerNoncurrentVersions",
    "LifecycleConfiguration.Rules.ObjectSizeGreaterThan",
    "LifecycleConfiguration.Rules.ObjectSizeLessThan",
    "LifecycleConfiguration.Rules.Prefix",
+   "LifecycleConfiguration.Rules.Transition.TransitionDate",
+   "LifecycleConfiguration.Rules.Transition.TransitionInDays",
    "LifecycleConfiguration.Rules.Transitions.TransitionDate",
+   "LifecycleConfiguration.Rules.Transitions.TransitionInDays",
    "MetricsConfigurations.AccessPointArn",
    "MetricsConfigurations.Prefix",
    "ReplicationConfiguration.Rules.Destination.Account",
    "ReplicationConfiguration.Rules.Destination.StorageClass",
-   "ReplicationConfiguration.Rules.Prefix"
-  ],
-  "AWS::Scheduler::Schedule": [
-   "Target.EcsParameters.PlacementConstraints.Expression",
-   "Target.EcsParameters.PlacementStrategy.Field"
-  ],
-  "AWS::WAFv2::WebACL": [
-   "Rules.Action.Block.CustomResponse.CustomResponseBodyKey",
-   "Rules.Statement.ByteMatchStatement.SearchStringBase64",
-   "Rules.Statement.ManagedRuleGroupStatement.Version",
-   "Rules.Statement.SqliMatchStatement.FieldToMatch.Body.OversizeHandling",
-   "Rules.Statement.SqliMatchStatement.SensitivityLevel"
-  ]
- },
- "unmeasured": {
-  "AWS::ApiGateway::Authorizer": [
-   "JwtConfiguration.Issuers.AdditionalClaims.Required"
-  ],
-  "AWS::ApiGateway::Deployment": [
-   "StageDescription.MethodSettings.CacheDataEncrypted",
-   "StageDescription.MethodSettings.CacheTtlInSeconds",
-   "StageDescription.MethodSettings.CachingEnabled",
-   "StageDescription.MethodSettings.DataTraceEnabled",
-   "StageDescription.MethodSettings.HttpMethod",
-   "StageDescription.MethodSettings.LoggingLevel",
-   "StageDescription.MethodSettings.MetricsEnabled",
-   "StageDescription.MethodSettings.ResourcePath",
-   "StageDescription.MethodSettings.ThrottlingBurstLimit",
-   "StageDescription.MethodSettings.ThrottlingRateLimit"
-  ],
-  "AWS::ApiGateway::Stage": [
-   "MethodSettings.HttpMethod",
-   "MethodSettings.MetricsEnabled",
-   "MethodSettings.ResourcePath"
-  ],
-  "AWS::AppConfig::Environment": [
-   "Monitors.AlarmRoleArn"
-  ],
-  "AWS::AppSync::GraphQLApi": [
-   "AdditionalAuthenticationProviders.LambdaAuthorizerConfig.AuthorizerResultTtlInSeconds",
-   "AdditionalAuthenticationProviders.LambdaAuthorizerConfig.AuthorizerUri",
-   "AdditionalAuthenticationProviders.LambdaAuthorizerConfig.IdentityValidationExpression",
-   "AdditionalAuthenticationProviders.OpenIDConnectConfig.Issuer",
-   "AdditionalAuthenticationProviders.UserPoolConfig.AppIdClientRegex",
-   "AdditionalAuthenticationProviders.UserPoolConfig.AwsRegion",
-   "AdditionalAuthenticationProviders.UserPoolConfig.UserPoolId"
-  ],
-  "AWS::AutoScaling::AutoScalingGroup": [
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.AcceleratorCount.Max",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.AcceleratorCount.Min",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.AcceleratorTotalMemoryMiB.Max",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.AcceleratorTotalMemoryMiB.Min",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BareMetal",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselineEbsBandwidthMbps.Max",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselineEbsBandwidthMbps.Min",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselinePerformanceFactors.Cpu.References.InstanceFamily",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BurstablePerformance",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.LocalStorage",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MaxSpotPriceAsPercentageOfOptimalOnDemandPrice",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MemoryGiBPerVCpu.Max",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MemoryGiBPerVCpu.Min",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MemoryMiB.Max",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MemoryMiB.Min",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.NetworkBandwidthGbps.Max",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.NetworkBandwidthGbps.Min",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.NetworkInterfaceCount.Max",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.NetworkInterfaceCount.Min",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.OnDemandMaxPricePercentageOverLowestPrice",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.RequireHibernateSupport",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.SpotMaxPricePercentageOverLowestPrice",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.TotalLocalStorageGB.Max",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.TotalLocalStorageGB.Min",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.VCpuCount.Max",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.VCpuCount.Min",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceType",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.LaunchTemplateSpecification.LaunchTemplateId",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.LaunchTemplateSpecification.LaunchTemplateName"
-  ],
-  "AWS::BedrockAgentCore::Runtime": [
-   "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.S3.BucketOwnerAccountId",
-   "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.AuthorizingClaimMatchValue.ClaimMatchValue.MatchValueString",
-   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.EndpointIpAddressType",
-   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.RoutingDomain",
-   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.VpcIdentifier",
-   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource.ResourceConfigurationIdentifier",
-   "FilesystemConfigurations.S3BucketMount.Prefix",
-   "FilesystemConfigurations.S3BucketMount.S3BucketOwner",
-   "FilesystemConfigurations.S3BucketMount.S3BucketRegion"
-  ],
-  "AWS::Budgets::Budget": [
-   "NotificationsWithSubscribers.Notification.ThresholdType",
-   "ResourceTags.Value"
-  ],
-  "AWS::CertificateManager::Certificate": [
-   "DomainValidationOptions.DomainName",
-   "DomainValidationOptions.HostedZoneId",
-   "DomainValidationOptions.ValidationDomain"
-  ],
-  "AWS::CloudFormation::Stack": [
-   "Outputs.Description",
-   "Outputs.ExportName",
-   "Outputs.OutputKey",
-   "Outputs.OutputValue"
-  ],
-  "AWS::CloudFront::Distribution": [
-   "DistributionConfig.CacheBehaviors.CachePolicyId",
-   "DistributionConfig.CacheBehaviors.DefaultTTL",
-   "DistributionConfig.CacheBehaviors.FunctionAssociations.EventType",
-   "DistributionConfig.CacheBehaviors.FunctionAssociations.FunctionARN",
-   "DistributionConfig.CacheBehaviors.LambdaFunctionAssociations.EventType",
-   "DistributionConfig.CacheBehaviors.LambdaFunctionAssociations.IncludeBody",
-   "DistributionConfig.CacheBehaviors.LambdaFunctionAssociations.LambdaFunctionARN",
-   "DistributionConfig.CacheBehaviors.MaxTTL",
-   "DistributionConfig.CacheBehaviors.MinTTL",
-   "DistributionConfig.CacheBehaviors.OriginRequestPolicyId",
-   "DistributionConfig.CacheBehaviors.RealtimeLogConfigArn",
-   "DistributionConfig.CacheBehaviors.ResponseHeadersPolicyId",
-   "DistributionConfig.CustomErrorResponses.ResponseCode",
-   "DistributionConfig.CustomErrorResponses.ResponsePagePath",
-   "DistributionConfig.DefaultCacheBehavior.FunctionAssociations.EventType",
-   "DistributionConfig.DefaultCacheBehavior.FunctionAssociations.FunctionARN",
-   "DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.EventType",
-   "DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.IncludeBody",
-   "DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.LambdaFunctionARN",
-   "DistributionConfig.Origins.CustomOriginConfig.IpAddressType",
-   "DistributionConfig.Origins.CustomOriginConfig.OriginHttpVersion",
-   "DistributionConfig.Origins.OriginShield.OriginShieldRegion",
-   "DistributionConfig.Origins.ResponseCompletionTimeout",
-   "DistributionConfig.Origins.VpcOriginConfig.OriginHttpVersion",
-   "DistributionConfig.Origins.VpcOriginConfig.OriginKeepaliveTimeout",
-   "DistributionConfig.Origins.VpcOriginConfig.OriginReadTimeout",
-   "DistributionConfig.Origins.VpcOriginConfig.OwnerAccountId",
-   "DistributionConfig.TenantConfig.ParameterDefinitions.Definition.StringSchema.Comment",
-   "DistributionConfig.TenantConfig.ParameterDefinitions.Definition.StringSchema.DefaultValue"
-  ],
-  "AWS::CloudTrail::Trail": [
-   "AdvancedEventSelectors.Name",
-   "InsightSelectors.InsightType"
-  ],
-  "AWS::CloudWatch::Alarm": [
-   "Metrics.MetricStat.Metric.MetricName",
-   "Metrics.MetricStat.Metric.Namespace"
-  ],
-  "AWS::CodeBuild::Project": [
-   "FileSystemLocations.MountOptions",
-   "SecondaryArtifacts.ArtifactIdentifier",
-   "SecondaryArtifacts.Location",
-   "SecondaryArtifacts.Name",
-   "SecondarySourceVersions.SourceVersion",
-   "SecondarySources.Auth.Resource",
-   "SecondarySources.BuildStatusConfig.Context",
-   "SecondarySources.BuildStatusConfig.TargetUrl",
-   "SecondarySources.Location",
-   "SecondarySources.SourceIdentifier",
-   "Triggers.FilterGroups.ExcludeMatchedPattern"
-  ],
-  "AWS::CodeCommit::Repository": [
-   "Triggers.CustomData"
-  ],
-  "AWS::Cognito::UserPool": [
-   "AccountRecoverySetting.RecoveryMechanisms.Name",
-   "AccountRecoverySetting.RecoveryMechanisms.Priority",
-   "Schema.AttributeDataType",
-   "Schema.Name",
-   "Schema.NumberAttributeConstraints.MaxValue",
-   "Schema.NumberAttributeConstraints.MinValue",
-   "Schema.StringAttributeConstraints.MaxLength",
-   "Schema.StringAttributeConstraints.MinLength"
-  ],
-  "AWS::DLM::LifecyclePolicy": [
-   "CrossRegionCopyConfiguration.Destinations.TargetRegion",
-   "CrossRegionCopyTargets.TargetRegion",
-   "PolicyDetails.Actions.CrossRegionCopy.EncryptionConfiguration.CmkArn",
-   "PolicyDetails.CrossRegionCopyConfiguration.Destinations.TargetRegion",
-   "PolicyDetails.CrossRegionCopyTargets.TargetRegion",
-   "PolicyDetails.Schedules.ArchiveRule.RetainRule.RetentionArchiveTier.Count",
-   "PolicyDetails.Schedules.ArchiveRule.RetainRule.RetentionArchiveTier.Interval",
-   "PolicyDetails.Schedules.ArchiveRule.RetainRule.RetentionArchiveTier.IntervalUnit",
-   "PolicyDetails.Schedules.CreateRule.Scripts.ExecuteOperationOnScriptFailure",
-   "PolicyDetails.Schedules.CreateRule.Scripts.ExecutionHandler",
-   "PolicyDetails.Schedules.CreateRule.Scripts.ExecutionHandlerService",
-   "PolicyDetails.Schedules.CreateRule.Scripts.ExecutionTimeout",
-   "PolicyDetails.Schedules.CreateRule.Scripts.MaximumRetryCount",
-   "PolicyDetails.Schedules.CrossRegionCopyRules.Target",
-   "PolicyDetails.Schedules.DeprecateRule.Count",
-   "PolicyDetails.Schedules.DeprecateRule.Interval",
-   "PolicyDetails.Schedules.DeprecateRule.IntervalUnit",
-   "PolicyDetails.Schedules.FastRestoreRule.Count",
-   "PolicyDetails.Schedules.FastRestoreRule.Interval",
-   "PolicyDetails.Schedules.FastRestoreRule.IntervalUnit",
-   "PolicyDetails.Schedules.Name",
-   "PolicyDetails.Schedules.RetainRule.Count",
-   "PolicyDetails.Schedules.ShareRules.UnshareInterval",
-   "PolicyDetails.Schedules.ShareRules.UnshareIntervalUnit"
-  ],
-  "AWS::DynamoDB::GlobalTable": [
-   "GlobalSecondaryIndexes.Projection.ProjectionType",
-   "GlobalSecondaryIndexes.ReadOnDemandThroughputSettings.MaxReadRequestUnits",
-   "GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityUnits",
-   "GlobalSecondaryIndexes.WarmThroughput.ReadUnitsPerSecond",
-   "GlobalSecondaryIndexes.WarmThroughput.WriteUnitsPerSecond",
-   "GlobalSecondaryIndexes.WriteOnDemandThroughputSettings.MaxWriteRequestUnits",
-   "GlobalSecondaryIndexes.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity",
-   "GlobalSecondaryIndexes.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.DisableScaleIn",
-   "GlobalSecondaryIndexes.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleInCooldown",
-   "GlobalSecondaryIndexes.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleOutCooldown",
-   "GlobalTableWitnesses.Region",
-   "LocalSecondaryIndexes.Projection.ProjectionType",
-   "Replicas.ContributorInsightsSpecification.Mode",
-   "Replicas.GlobalSecondaryIndexes.ContributorInsightsSpecification.Mode",
-   "Replicas.GlobalSecondaryIndexes.ReadOnDemandThroughputSettings.MaxReadRequestUnits",
-   "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity",
-   "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.DisableScaleIn",
-   "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleInCooldown",
-   "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleOutCooldown",
-   "Replicas.GlobalSecondaryIndexes.ReadProvisionedThroughputSettings.ReadCapacityUnits",
-   "Replicas.KinesisStreamSpecification.ApproximateCreationDateTimePrecision",
-   "Replicas.PointInTimeRecoverySpecification.PointInTimeRecoveryEnabled",
-   "Replicas.PointInTimeRecoverySpecification.RecoveryPeriodInDays",
-   "Replicas.ReadOnDemandThroughputSettings.MaxReadRequestUnits",
-   "Replicas.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity",
-   "Replicas.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.DisableScaleIn",
-   "Replicas.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleInCooldown",
-   "Replicas.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration.ScaleOutCooldown",
-   "Replicas.ReadProvisionedThroughputSettings.ReadCapacityUnits",
-   "VectorIndexes.Projection.ProjectionType"
-  ],
-  "AWS::DynamoDB::Table": [
-   "GlobalSecondaryIndexes.ContributorInsightsSpecification.Mode",
-   "GlobalSecondaryIndexes.OnDemandThroughput.MaxReadRequestUnits",
-   "GlobalSecondaryIndexes.OnDemandThroughput.MaxWriteRequestUnits",
-   "GlobalSecondaryIndexes.Projection.ProjectionType",
-   "GlobalSecondaryIndexes.WarmThroughput.ReadUnitsPerSecond",
-   "GlobalSecondaryIndexes.WarmThroughput.WriteUnitsPerSecond",
-   "KeySchema.AttributeName",
-   "KeySchema.KeyType",
-   "LocalSecondaryIndexes.Projection.ProjectionType",
-   "VectorIndexes.Projection.ProjectionType"
-  ],
-  "AWS::EC2::Instance": [
-   "BlockDeviceMappings.Ebs.VolumeSize",
-   "ElasticInferenceAccelerators.Count",
-   "NetworkInterfaces.EnaSrdSpecification.EnaSrdEnabled",
-   "NetworkInterfaces.EnaSrdSpecification.EnaSrdUdpSpecification.EnaSrdUdpEnabled",
-   "NetworkInterfaces.SubnetId"
-  ],
-  "AWS::EC2::NatGateway": [
-   "AvailabilityZoneAddresses.AvailabilityZone",
-   "AvailabilityZoneAddresses.AvailabilityZoneId"
-  ],
-  "AWS::EC2::SecurityGroup": [
-   "SecurityGroupEgress.CidrIp",
-   "SecurityGroupIngress.CidrIp"
-  ],
-  "AWS::ECS::Cluster": [
-   "ClusterSettings.Name",
-   "ClusterSettings.Value",
-   "DefaultCapacityProviderStrategy.CapacityProvider",
-   "Tags.Key",
-   "Tags.Value"
-  ],
-  "AWS::ECS::Service": [
-   "CapacityProviderStrategy.CapacityProvider",
-   "DeploymentConfiguration.LifecycleHooks.HookTargetArn",
-   "DeploymentConfiguration.LifecycleHooks.RoleArn",
-   "DeploymentConfiguration.LifecycleHooks.TargetType",
-   "DeploymentConfiguration.LifecycleHooks.TimeoutConfiguration.Action",
-   "DeploymentConfiguration.LifecycleHooks.TimeoutConfiguration.TimeoutInMinutes",
-   "GatewayConnectors.DeregistrationDelay.TimeoutSeconds",
-   "GatewayConnectors.HealthCheck.HealthCheckIntervalSeconds",
-   "GatewayConnectors.HealthCheck.HealthCheckPath",
-   "GatewayConnectors.HealthCheck.HealthCheckPort",
-   "GatewayConnectors.HealthCheck.HealthCheckProtocol",
-   "GatewayConnectors.HealthCheck.HealthCheckTimeoutSeconds",
-   "GatewayConnectors.HealthCheck.HealthyThresholdCount",
-   "GatewayConnectors.HealthCheck.Matcher.GrpcCode",
-   "GatewayConnectors.HealthCheck.Matcher.HttpCode",
-   "GatewayConnectors.HealthCheck.UnhealthyThresholdCount",
-   "LoadBalancers.AdvancedConfiguration.ProductionListenerRule",
-   "LoadBalancers.AdvancedConfiguration.RoleArn",
-   "LoadBalancers.AdvancedConfiguration.TestListenerRule",
-   "LoadBalancers.ContainerName",
-   "LoadBalancers.ContainerPort",
-   "LoadBalancers.TargetGroupArn",
-   "PlacementConstraints.Expression",
-   "PlacementStrategies.Field",
-   "ServiceConnectConfiguration.ContainerConfigurations.LogLevel",
-   "ServiceConnectConfiguration.Services.Timeout.IdleTimeoutSeconds",
-   "ServiceConnectConfiguration.Services.Timeout.PerRequestTimeoutSeconds",
-   "ServiceConnectConfiguration.Services.Tls.IssuerCertificateAuthority.AwsPcaAuthorityArn",
-   "ServiceConnectConfiguration.Services.Tls.KmsKey",
-   "ServiceConnectConfiguration.Services.Tls.RoleArn",
-   "ServiceRegistries.ContainerName",
-   "ServiceRegistries.ContainerPort",
-   "ServiceRegistries.Port",
-   "ServiceRegistries.RegistryArn",
-   "Tags.Key",
-   "Tags.Value",
-   "VolumeConfigurations.ManagedEBSVolume.Encrypted",
-   "VolumeConfigurations.ManagedEBSVolume.FilesystemType",
-   "VolumeConfigurations.ManagedEBSVolume.Iops",
-   "VolumeConfigurations.ManagedEBSVolume.KmsKeyId",
-   "VolumeConfigurations.ManagedEBSVolume.SizeInGiB",
-   "VolumeConfigurations.ManagedEBSVolume.SnapshotId",
-   "VolumeConfigurations.ManagedEBSVolume.TagSpecifications.PropagateTags",
-   "VolumeConfigurations.ManagedEBSVolume.TagSpecifications.Tags.Key",
-   "VolumeConfigurations.ManagedEBSVolume.TagSpecifications.Tags.Value",
-   "VolumeConfigurations.ManagedEBSVolume.Throughput",
-   "VolumeConfigurations.ManagedEBSVolume.VolumeInitializationRate",
-   "VolumeConfigurations.ManagedEBSVolume.VolumeType",
-   "VpcLatticeConfigurations.AdvancedConfiguration.AlternateTargetGroupArn",
-   "VpcLatticeConfigurations.AdvancedConfiguration.ProductionListenerRule",
-   "VpcLatticeConfigurations.AdvancedConfiguration.TestListenerRule"
-  ],
-  "AWS::ECS::TaskDefinition": [
-   "ContainerDefinitions.DependsOn.Condition",
-   "ContainerDefinitions.DependsOn.ContainerName",
-   "ContainerDefinitions.Environment.Name",
-   "ContainerDefinitions.Environment.Value",
-   "ContainerDefinitions.EnvironmentFiles.Type",
-   "ContainerDefinitions.EnvironmentFiles.Value",
-   "ContainerDefinitions.ExtraHosts.Hostname",
-   "ContainerDefinitions.ExtraHosts.IpAddress",
-   "ContainerDefinitions.FirelensConfiguration.Type",
-   "ContainerDefinitions.LinuxParameters.Devices.HostPath",
-   "ContainerDefinitions.LinuxParameters.Tmpfs.ContainerPath",
-   "ContainerDefinitions.MountPoints.ContainerPath",
-   "ContainerDefinitions.MountPoints.SourceVolume",
-   "ContainerDefinitions.PortMappings.ContainerPort",
-   "ContainerDefinitions.RepositoryCredentials.CredentialsParameter",
-   "ContainerDefinitions.ResourceRequirements.SharingStrategy.NvidiaMps.MaxComputePercent",
-   "ContainerDefinitions.ResourceRequirements.Value",
-   "ContainerDefinitions.RestartPolicy.Enabled",
-   "ContainerDefinitions.SystemControls.Namespace",
-   "ContainerDefinitions.SystemControls.Value",
-   "ContainerDefinitions.VolumesFrom.SourceContainer",
-   "InferenceAccelerators.DeviceName",
-   "InferenceAccelerators.DeviceType",
-   "PlacementConstraints.Expression",
-   "ProxyConfiguration.ProxyConfigurationProperties.Name",
-   "ProxyConfiguration.ProxyConfigurationProperties.Value",
-   "Tags.Key",
-   "Tags.Value",
-   "Volumes.EFSVolumeConfiguration.AuthorizationConfig.AccessPointId",
-   "Volumes.EFSVolumeConfiguration.AuthorizationConfig.IAM",
-   "Volumes.EFSVolumeConfiguration.RootDirectory",
-   "Volumes.EFSVolumeConfiguration.TransitEncryption",
-   "Volumes.EFSVolumeConfiguration.TransitEncryptionPort",
-   "Volumes.Name",
-   "Volumes.S3FilesVolumeConfiguration.AccessPointArn",
-   "Volumes.S3FilesVolumeConfiguration.RootDirectory",
-   "Volumes.S3FilesVolumeConfiguration.TransitEncryptionPort"
-  ],
-  "AWS::EFS::AccessPoint": [
-   "AccessPointTags.Key",
-   "AccessPointTags.Value"
-  ],
-  "AWS::EFS::FileSystem": [
-   "LifecyclePolicies.TransitionToIA",
-   "ReplicationConfiguration.Destinations.AvailabilityZoneName",
-   "ReplicationConfiguration.Destinations.FileSystemId",
-   "ReplicationConfiguration.Destinations.KmsKeyId",
-   "ReplicationConfiguration.Destinations.Region",
-   "ReplicationConfiguration.Destinations.RoleArn",
-   "ReplicationConfiguration.Destinations.Status",
-   "ReplicationConfiguration.Destinations.StatusMessage"
-  ],
-  "AWS::EMR::Cluster": [
-   "Applications.Name",
-   "Applications.Version",
-   "Configurations.Classification",
-   "Instances.CoreInstanceFleet.InstanceTypeConfigs.BidPrice",
-   "Instances.CoreInstanceFleet.InstanceTypeConfigs.BidPriceAsPercentageOfOnDemandPrice",
-   "Instances.CoreInstanceFleet.InstanceTypeConfigs.Configurations.Classification",
-   "Instances.CoreInstanceFleet.InstanceTypeConfigs.CustomAmiId",
-   "Instances.CoreInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
-   "Instances.CoreInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
-   "Instances.CoreInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumesPerInstance",
-   "Instances.CoreInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsOptimized",
-   "Instances.CoreInstanceFleet.InstanceTypeConfigs.Priority",
-   "Instances.CoreInstanceFleet.InstanceTypeConfigs.WeightedCapacity",
-   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Action.Market",
-   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.AdjustmentType",
-   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.CoolDown",
-   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Description",
-   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.EvaluationPeriods",
-   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Namespace",
-   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Statistic",
-   "Instances.CoreInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Unit",
-   "Instances.CoreInstanceGroup.Configurations.Classification",
-   "Instances.CoreInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
-   "Instances.CoreInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
-   "Instances.CoreInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumesPerInstance",
-   "Instances.MasterInstanceFleet.InstanceTypeConfigs.BidPrice",
-   "Instances.MasterInstanceFleet.InstanceTypeConfigs.BidPriceAsPercentageOfOnDemandPrice",
-   "Instances.MasterInstanceFleet.InstanceTypeConfigs.Configurations.Classification",
-   "Instances.MasterInstanceFleet.InstanceTypeConfigs.CustomAmiId",
-   "Instances.MasterInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
-   "Instances.MasterInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
-   "Instances.MasterInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumesPerInstance",
-   "Instances.MasterInstanceFleet.InstanceTypeConfigs.EbsConfiguration.EbsOptimized",
-   "Instances.MasterInstanceFleet.InstanceTypeConfigs.Priority",
-   "Instances.MasterInstanceFleet.InstanceTypeConfigs.WeightedCapacity",
-   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Action.Market",
-   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.AdjustmentType",
-   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.CoolDown",
-   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Description",
-   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.EvaluationPeriods",
-   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Namespace",
-   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Statistic",
-   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Unit",
-   "Instances.MasterInstanceGroup.Configurations.Classification",
-   "Instances.MasterInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
-   "Instances.MasterInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
-   "Instances.MasterInstanceGroup.EbsConfiguration.EbsBlockDeviceConfigs.VolumesPerInstance",
-   "Instances.TaskInstanceFleets.InstanceTypeConfigs.BidPrice",
-   "Instances.TaskInstanceFleets.InstanceTypeConfigs.BidPriceAsPercentageOfOnDemandPrice",
-   "Instances.TaskInstanceFleets.InstanceTypeConfigs.Configurations.Classification",
-   "Instances.TaskInstanceFleets.InstanceTypeConfigs.CustomAmiId",
-   "Instances.TaskInstanceFleets.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
-   "Instances.TaskInstanceFleets.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
-   "Instances.TaskInstanceFleets.InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumesPerInstance",
-   "Instances.TaskInstanceFleets.InstanceTypeConfigs.EbsConfiguration.EbsOptimized",
-   "Instances.TaskInstanceFleets.InstanceTypeConfigs.Priority",
-   "Instances.TaskInstanceFleets.InstanceTypeConfigs.WeightedCapacity",
-   "Instances.TaskInstanceFleets.LaunchSpecifications.OnDemandSpecification.CapacityReservationOptions.CapacityReservationPreference",
-   "Instances.TaskInstanceFleets.LaunchSpecifications.OnDemandSpecification.CapacityReservationOptions.CapacityReservationResourceGroupArn",
-   "Instances.TaskInstanceFleets.LaunchSpecifications.OnDemandSpecification.CapacityReservationOptions.UsageStrategy",
-   "Instances.TaskInstanceFleets.LaunchSpecifications.SpotSpecification.AllocationStrategy",
-   "Instances.TaskInstanceFleets.LaunchSpecifications.SpotSpecification.BlockDurationMinutes",
-   "Instances.TaskInstanceFleets.Name",
-   "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.AllocationStrategy",
-   "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions.CapacityReservationPreference",
-   "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions.CapacityReservationResourceGroupArn",
-   "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions.UsageStrategy",
-   "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.TimeoutDurationMinutes",
-   "Instances.TaskInstanceFleets.ResizeSpecifications.SpotResizeSpecification.AllocationStrategy",
-   "Instances.TaskInstanceFleets.ResizeSpecifications.SpotResizeSpecification.TimeoutDurationMinutes",
-   "Instances.TaskInstanceFleets.TargetOnDemandCapacity",
-   "Instances.TaskInstanceFleets.TargetSpotCapacity",
-   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Action.Market",
-   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.AdjustmentType",
-   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.CoolDown",
-   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Description",
-   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.EvaluationPeriods",
-   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Namespace",
-   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Statistic",
-   "Instances.TaskInstanceGroups.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Unit",
-   "Instances.TaskInstanceGroups.BidPrice",
-   "Instances.TaskInstanceGroups.Configurations.Classification",
-   "Instances.TaskInstanceGroups.CustomAmiId",
-   "Instances.TaskInstanceGroups.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
-   "Instances.TaskInstanceGroups.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
-   "Instances.TaskInstanceGroups.EbsConfiguration.EbsBlockDeviceConfigs.VolumesPerInstance",
-   "Instances.TaskInstanceGroups.EbsConfiguration.EbsOptimized",
-   "Instances.TaskInstanceGroups.Market",
-   "Instances.TaskInstanceGroups.Name",
-   "PlacementGroupConfigs.PlacementStrategy",
-   "Steps.ActionOnFailure",
-   "Steps.HadoopJarStep.MainClass",
-   "Steps.HadoopJarStep.StepProperties.Key",
-   "Steps.HadoopJarStep.StepProperties.Value"
-  ],
-  "AWS::EMR::InstanceFleetConfig": [
-   "InstanceTypeConfigs.BidPrice",
-   "InstanceTypeConfigs.Configurations.Classification",
-   "InstanceTypeConfigs.CustomAmiId",
-   "InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
-   "InstanceTypeConfigs.EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
-   "InstanceTypeConfigs.EbsConfiguration.EbsOptimized",
-   "InstanceTypeConfigs.Priority",
-   "InstanceTypeConfigs.WeightedCapacity"
-  ],
-  "AWS::EMR::InstanceGroupConfig": [
-   "AutoScalingPolicy.Rules.Action.Market",
-   "AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.AdjustmentType",
-   "AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.CoolDown",
-   "AutoScalingPolicy.Rules.Description",
-   "AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.EvaluationPeriods",
-   "AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Namespace",
-   "AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Statistic",
-   "AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Unit",
-   "Configurations.Classification",
-   "EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Iops",
-   "EbsConfiguration.EbsBlockDeviceConfigs.VolumeSpecification.Throughput",
-   "EbsConfiguration.EbsBlockDeviceConfigs.VolumesPerInstance"
-  ],
-  "AWS::ElasticLoadBalancingV2::Listener": [
-   "Certificates.CertificateArn",
-   "DefaultActions.AuthenticateOidcConfig.ClientSecret",
-   "DefaultActions.ForwardConfig.TargetGroupStickinessConfig.DurationSeconds",
-   "DefaultActions.ForwardConfig.TargetGroups.TargetGroupArn",
-   "ListenerAttributes.Key",
-   "ListenerAttributes.Value"
-  ],
-  "AWS::ElasticLoadBalancingV2::LoadBalancer": [
-   "LoadBalancerAttributes.Key",
-   "LoadBalancerAttributes.Value",
-   "Tags.Value"
-  ],
-  "AWS::ElasticLoadBalancingV2::TargetGroup": [
-   "TargetGroupAttributes.Key",
-   "TargetGroupAttributes.Value"
-  ],
-  "AWS::Events::Rule": [
-   "Tags.Key",
-   "Tags.Value",
-   "Targets.BatchParameters.ArrayProperties.Size",
-   "Targets.BatchParameters.RetryStrategy.Attempts",
-   "Targets.DeadLetterConfig.Arn",
-   "Targets.EcsParameters.CapacityProviderStrategy.Base",
-   "Targets.EcsParameters.CapacityProviderStrategy.Weight",
-   "Targets.EcsParameters.NetworkConfiguration.AwsVpcConfiguration.AssignPublicIp",
-   "Targets.EcsParameters.PlacementConstraints.Expression",
-   "Targets.EcsParameters.PlacementConstraints.Type",
-   "Targets.EcsParameters.PlacementStrategies.Field",
-   "Targets.EcsParameters.PlacementStrategies.Type",
-   "Targets.EcsParameters.TagList.Key",
-   "Targets.EcsParameters.TagList.Value",
-   "Targets.RedshiftDataParameters.DbUser",
-   "Targets.RedshiftDataParameters.SecretManagerArn",
-   "Targets.RedshiftDataParameters.Sql",
-   "Targets.RedshiftDataParameters.StatementName",
-   "Targets.RedshiftDataParameters.WithEvent",
-   "Targets.RetryPolicy.MaximumRetryAttempts"
-  ],
-  "AWS::FraudDetector::Detector": [
-   "AssociatedModels.Arn",
-   "EventType.EntityTypes.Arn",
-   "EventType.EntityTypes.CreatedTime",
-   "EventType.EntityTypes.Description",
-   "EventType.EntityTypes.Inline",
-   "EventType.EntityTypes.LastUpdatedTime",
-   "EventType.EntityTypes.Name",
-   "EventType.EventVariables.Arn",
-   "EventType.EventVariables.CreatedTime",
-   "EventType.EventVariables.DataSource",
-   "EventType.EventVariables.DataType",
-   "EventType.EventVariables.DefaultValue",
-   "EventType.EventVariables.Description",
-   "EventType.EventVariables.Inline",
-   "EventType.EventVariables.LastUpdatedTime",
-   "EventType.EventVariables.Name",
-   "EventType.EventVariables.VariableType",
-   "EventType.Labels.Arn",
-   "EventType.Labels.CreatedTime",
-   "EventType.Labels.Description",
-   "EventType.Labels.Inline",
-   "EventType.Labels.LastUpdatedTime",
-   "EventType.Labels.Name",
-   "Rules.Arn",
-   "Rules.CreatedTime",
-   "Rules.Description",
-   "Rules.DetectorId",
-   "Rules.Expression",
-   "Rules.Language",
-   "Rules.LastUpdatedTime",
-   "Rules.Outcomes.Arn",
-   "Rules.Outcomes.CreatedTime",
-   "Rules.Outcomes.Description",
-   "Rules.Outcomes.Inline",
-   "Rules.Outcomes.LastUpdatedTime",
-   "Rules.Outcomes.Name",
-   "Rules.RuleId",
-   "Rules.RuleVersion"
-  ],
-  "AWS::GameLift::GameServerGroup": [
-   "InstanceDefinitions.WeightedCapacity",
-   "Tags.Key",
-   "Tags.Value"
-  ],
-  "AWS::Glue::Crawler": [
-   "Targets.CatalogTargets.ConnectionName",
-   "Targets.CatalogTargets.DatabaseName",
-   "Targets.CatalogTargets.DlqEventQueueArn",
-   "Targets.CatalogTargets.EventQueueArn",
-   "Targets.DeltaTargets.ConnectionName",
-   "Targets.DeltaTargets.CreateNativeDeltaTable",
-   "Targets.DeltaTargets.WriteManifest",
-   "Targets.DynamoDBTargets.Path",
-   "Targets.HudiTargets.ConnectionName",
-   "Targets.HudiTargets.MaximumTraversalDepth",
-   "Targets.IcebergTargets.ConnectionName",
-   "Targets.IcebergTargets.MaximumTraversalDepth",
-   "Targets.JdbcTargets.ConnectionName",
-   "Targets.JdbcTargets.Path",
-   "Targets.MongoDBTargets.ConnectionName",
-   "Targets.MongoDBTargets.Path",
-   "Targets.S3Targets.Path"
-  ],
-  "AWS::Glue::Database": [
-   "DatabaseInput.CreateTableDefaultPermissions.Principal.DataLakePrincipalIdentifier"
-  ],
-  "AWS::Glue::SecurityConfiguration": [
-   "EncryptionConfiguration.S3Encryptions.KmsKeyArn",
-   "EncryptionConfiguration.S3Encryptions.S3EncryptionMode"
-  ],
-  "AWS::Glue::Table": [
-   "OpenTableFormatInput.IcebergInput.IcebergTableInput.PartitionSpec.Fields.FieldId",
-   "OpenTableFormatInput.IcebergInput.IcebergTableInput.Schema.Fields.Doc",
-   "TableInput.ViewDefinition.Representations.Dialect",
-   "TableInput.ViewDefinition.Representations.DialectVersion",
-   "TableInput.ViewDefinition.Representations.ValidationConnection",
-   "TableInput.ViewDefinition.Representations.ViewExpandedText",
-   "TableInput.ViewDefinition.Representations.ViewOriginalText"
-  ],
-  "AWS::Glue::Trigger": [
-   "Actions.JobName",
-   "Actions.NotificationProperty.NotifyDelayAfter",
-   "Predicate.Conditions.LogicalOperator"
-  ],
-  "AWS::KinesisFirehose::DeliveryStream": [
-   "IcebergDestinationConfiguration.DestinationTableConfigurationList.S3ErrorOutputPrefix",
-   "Tags.Value"
-  ],
-  "AWS::Lambda::EventSourceMapping": [
-   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.Type",
-   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.URI",
-   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs.Attribute",
-   "FilterCriteria.Filters.Pattern",
-   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.Type",
-   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.URI",
-   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs.Attribute",
-   "SourceAccessConfigurations.Type",
-   "SourceAccessConfigurations.URI",
-   "Tags.Value"
-  ],
-  "AWS::Lambda::Function": [
-   "FileSystemConfigs.S3FilesConfig.DirectS3Read",
-   "Tags.Value"
-  ],
-  "AWS::Lambda::MicrovmImage": [
-   "Tags.Value"
-  ],
-  "AWS::Lambda::NetworkConnector": [
-   "Tags.Value"
-  ],
-  "AWS::Neptune::DBCluster": [
-   "AssociatedRoles.FeatureName",
-   "Tags.Value"
-  ],
-  "AWS::Pipes::Pipe": [
-   "SourceParameters.FilterCriteria.Filters.Pattern",
-   "TargetParameters.BatchJobParameters.ContainerOverrides.Environment.Name",
-   "TargetParameters.BatchJobParameters.ContainerOverrides.Environment.Value",
-   "TargetParameters.BatchJobParameters.DependsOn.JobId",
-   "TargetParameters.BatchJobParameters.DependsOn.Type",
-   "TargetParameters.EcsTaskParameters.CapacityProviderStrategy.Base",
-   "TargetParameters.EcsTaskParameters.CapacityProviderStrategy.Weight",
-   "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.Environment.Name",
-   "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.Environment.Value",
-   "TargetParameters.EcsTaskParameters.Overrides.ContainerOverrides.Name",
-   "TargetParameters.EcsTaskParameters.Overrides.InferenceAcceleratorOverrides.DeviceName",
-   "TargetParameters.EcsTaskParameters.Overrides.InferenceAcceleratorOverrides.DeviceType",
-   "TargetParameters.EcsTaskParameters.PlacementConstraints.Type",
-   "TargetParameters.EcsTaskParameters.PlacementStrategy.Type"
-  ],
-  "AWS::RDS::DBCluster": [
-   "AssociatedRoles.FeatureName",
-   "Tags.Value"
-  ],
-  "AWS::RDS::DBInstance": [
-   "AdditionalStorageVolumes.AllocatedStorage",
-   "AdditionalStorageVolumes.Iops",
-   "AdditionalStorageVolumes.MaxAllocatedStorage",
-   "AdditionalStorageVolumes.StorageOperationPercentProgress",
-   "AdditionalStorageVolumes.StorageOperationStatus",
-   "AdditionalStorageVolumes.StorageThroughput",
-   "AdditionalStorageVolumes.StorageType",
-   "AdditionalStorageVolumes.VolumeName",
-   "ProcessorFeatures.Name",
-   "ProcessorFeatures.Value",
-   "StatusInfos.Message",
-   "StatusInfos.Normal",
-   "StatusInfos.Status",
-   "StatusInfos.StatusType",
-   "Tags.Value"
-  ],
-  "AWS::RDS::DBProxy": [
-   "Auth.AuthScheme",
-   "Auth.Description",
-   "Auth.IAMAuth",
-   "Auth.SecretArn",
-   "Tags.Key",
-   "Tags.Value"
-  ],
-  "AWS::RDS::DBProxyEndpoint": [
-   "Tags.Key",
-   "Tags.Value"
-  ],
-  "AWS::RDS::DBProxyTargetGroup": [
-   "Tags.Value"
-  ],
-  "AWS::RDS::DBSubnetGroup": [
-   "Tags.Value"
-  ],
-  "AWS::S3::Bucket": [
-   "AnalyticsConfigurations.StorageClassAnalysis.DataExport.Destination.BucketAccountId",
-   "AnalyticsConfigurations.StorageClassAnalysis.DataExport.Destination.Prefix",
-   "BucketEncryption.ServerSideEncryptionConfiguration.ServerSideEncryptionByDefault.KMSMasterKeyID",
-   "LifecycleConfiguration.Rules.Id",
-   "LifecycleConfiguration.Rules.NoncurrentVersionTransition.NewerNoncurrentVersions",
-   "LifecycleConfiguration.Rules.Transition.TransitionDate",
-   "LifecycleConfiguration.Rules.Transition.TransitionInDays",
-   "LifecycleConfiguration.Rules.Transitions.TransitionInDays",
-   "OwnershipControls.Rules.ObjectOwnership",
-   "ReplicationConfiguration.Rules.DeleteMarkerReplication.Status",
    "ReplicationConfiguration.Rules.Filter.And.Prefix",
    "ReplicationConfiguration.Rules.Filter.Prefix",
-   "ReplicationConfiguration.Rules.Id",
+   "ReplicationConfiguration.Rules.Prefix",
    "ReplicationConfiguration.Rules.Priority",
    "WebsiteConfiguration.RoutingRules.RedirectRule.HostName",
    "WebsiteConfiguration.RoutingRules.RedirectRule.HttpRedirectCode",
@@ -941,13 +581,11 @@
    "WebsiteConfiguration.RoutingRules.RoutingRuleCondition.KeyPrefixEquals"
   ],
   "AWS::S3Express::DirectoryBucket": [
-   "BucketEncryption.ServerSideEncryptionConfiguration.BucketKeyEnabled",
    "BucketEncryption.ServerSideEncryptionConfiguration.ServerSideEncryptionByDefault.KMSMasterKeyID",
    "InventoryConfigurations.Destination.BucketAccountId",
    "InventoryConfigurations.Destination.Prefix",
    "InventoryConfigurations.Prefix",
    "LifecycleConfiguration.Rules.ExpirationInDays",
-   "LifecycleConfiguration.Rules.Id",
    "LifecycleConfiguration.Rules.ObjectSizeGreaterThan",
    "LifecycleConfiguration.Rules.ObjectSizeLessThan",
    "LifecycleConfiguration.Rules.Prefix",
@@ -966,64 +604,358 @@
    "DeliveryStatusLogging.SuccessFeedbackSampleRate"
   ],
   "AWS::SSM::Document": [
-   "Attachments.Key",
-   "Attachments.Name",
-   "Requires.Name",
-   "Requires.Version",
-   "Tags.Key",
-   "Tags.Value"
+   "Attachments.Name"
   ],
   "AWS::Scheduler::Schedule": [
-   "Target.EcsParameters.CapacityProviderStrategy.Base",
-   "Target.EcsParameters.CapacityProviderStrategy.Weight",
+   "Target.EcsParameters.PlacementConstraints.Expression",
    "Target.EcsParameters.PlacementConstraints.Type",
+   "Target.EcsParameters.PlacementStrategy.Field",
    "Target.EcsParameters.PlacementStrategy.Type"
-  ],
-  "AWS::StepFunctions::StateMachine": [
-   "LoggingConfiguration.Destinations.CloudWatchLogsLogGroup.LogGroupArn"
   ],
   "AWS::WAFv2::WebACL": [
    "DataProtectionConfig.DataProtections.ExcludeRateBasedDetails",
    "DataProtectionConfig.DataProtections.ExcludeRuleMatchDetails",
+   "Rules.Action.Block.CustomResponse.CustomResponseBodyKey",
    "Rules.Action.Monetize.PriceMultiplier",
    "Rules.Statement.ByteMatchStatement.FieldToMatch.Body.OversizeHandling",
    "Rules.Statement.ByteMatchStatement.FieldToMatch.JsonBody.InvalidFallbackBehavior",
    "Rules.Statement.ByteMatchStatement.FieldToMatch.JsonBody.OversizeHandling",
-   "Rules.Statement.ByteMatchStatement.FieldToMatch.UriFragment.FallbackBehavior",
    "Rules.Statement.ByteMatchStatement.SearchString",
-   "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesACFPRuleSet.EnableRegexInPath",
-   "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesATPRuleSet.EnableRegexInPath",
-   "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesAntiDDoSRuleSet.ClientSideActionConfig.Challenge.ExemptUriRegularExpressions.RegexString",
+   "Rules.Statement.ByteMatchStatement.SearchStringBase64",
    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesAntiDDoSRuleSet.ClientSideActionConfig.Challenge.Sensitivity",
    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesAntiDDoSRuleSet.SensitivityToBlock",
-   "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesBotControlRuleSet.EnableMachineLearning",
    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.LoginPath",
    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.PayloadType",
    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Block.CustomResponse.CustomResponseBodyKey",
    "Rules.Statement.ManagedRuleGroupStatement.RuleActionOverrides.ActionToUse.Monetize.PriceMultiplier",
+   "Rules.Statement.ManagedRuleGroupStatement.Version",
    "Rules.Statement.RegexMatchStatement.FieldToMatch.Body.OversizeHandling",
    "Rules.Statement.RegexMatchStatement.FieldToMatch.JsonBody.InvalidFallbackBehavior",
    "Rules.Statement.RegexMatchStatement.FieldToMatch.JsonBody.OversizeHandling",
-   "Rules.Statement.RegexMatchStatement.FieldToMatch.UriFragment.FallbackBehavior",
    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.Body.OversizeHandling",
    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.JsonBody.InvalidFallbackBehavior",
    "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.JsonBody.OversizeHandling",
-   "Rules.Statement.RegexPatternSetReferenceStatement.FieldToMatch.UriFragment.FallbackBehavior",
    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Block.CustomResponse.CustomResponseBodyKey",
    "Rules.Statement.RuleGroupReferenceStatement.RuleActionOverrides.ActionToUse.Monetize.PriceMultiplier",
    "Rules.Statement.SizeConstraintStatement.FieldToMatch.Body.OversizeHandling",
    "Rules.Statement.SizeConstraintStatement.FieldToMatch.JsonBody.InvalidFallbackBehavior",
    "Rules.Statement.SizeConstraintStatement.FieldToMatch.JsonBody.OversizeHandling",
-   "Rules.Statement.SizeConstraintStatement.FieldToMatch.UriFragment.FallbackBehavior",
+   "Rules.Statement.SqliMatchStatement.FieldToMatch.Body.OversizeHandling",
    "Rules.Statement.SqliMatchStatement.FieldToMatch.JsonBody.InvalidFallbackBehavior",
    "Rules.Statement.SqliMatchStatement.FieldToMatch.JsonBody.OversizeHandling",
-   "Rules.Statement.SqliMatchStatement.FieldToMatch.UriFragment.FallbackBehavior",
+   "Rules.Statement.SqliMatchStatement.SensitivityLevel",
    "Rules.Statement.XssMatchStatement.FieldToMatch.Body.OversizeHandling",
    "Rules.Statement.XssMatchStatement.FieldToMatch.JsonBody.InvalidFallbackBehavior",
-   "Rules.Statement.XssMatchStatement.FieldToMatch.JsonBody.OversizeHandling",
-   "Rules.Statement.XssMatchStatement.FieldToMatch.UriFragment.FallbackBehavior",
+   "Rules.Statement.XssMatchStatement.FieldToMatch.JsonBody.OversizeHandling"
+  ]
+ },
+ "refused": {
+  "AWS::ApiGateway::Deployment": [
+   "StageDescription.MethodSettings.HttpMethod",
+   "StageDescription.MethodSettings.ResourcePath"
+  ],
+  "AWS::AppConfig::Environment": [
+   "Monitors.AlarmRoleArn"
+  ],
+  "AWS::AppSync::GraphQLApi": [
+   "AdditionalAuthenticationProviders.LambdaAuthorizerConfig.AuthorizerUri",
+   "AdditionalAuthenticationProviders.OpenIDConnectConfig.Issuer",
+   "AdditionalAuthenticationProviders.UserPoolConfig.AwsRegion",
+   "AdditionalAuthenticationProviders.UserPoolConfig.UserPoolId"
+  ],
+  "AWS::AutoScaling::AutoScalingGroup": [
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MemoryMiB.Min",
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.VCpuCount.Min"
+  ],
+  "AWS::BedrockAgentCore::Runtime": [
+   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.EndpointIpAddressType",
+   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.VpcIdentifier",
+   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource.ResourceConfigurationIdentifier"
+  ],
+  "AWS::CloudFront::Distribution": [
+   "DistributionConfig.CacheBehaviors.FunctionAssociations.EventType",
+   "DistributionConfig.CacheBehaviors.FunctionAssociations.FunctionARN",
+   "DistributionConfig.CacheBehaviors.LambdaFunctionAssociations.EventType",
+   "DistributionConfig.CacheBehaviors.LambdaFunctionAssociations.LambdaFunctionARN",
+   "DistributionConfig.DefaultCacheBehavior.FunctionAssociations.EventType",
+   "DistributionConfig.DefaultCacheBehavior.FunctionAssociations.FunctionARN",
+   "DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.EventType",
+   "DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.LambdaFunctionARN"
+  ],
+  "AWS::CloudTrail::Trail": [
+   "InsightSelectors.InsightType"
+  ],
+  "AWS::CloudWatch::Alarm": [
+   "Metrics.MetricStat.Metric.MetricName",
+   "Metrics.MetricStat.Metric.Namespace"
+  ],
+  "AWS::CodeBuild::Project": [
+   "SecondaryArtifacts.ArtifactIdentifier",
+   "SecondaryArtifacts.Location",
+   "SecondarySourceVersions.SourceVersion",
+   "SecondarySources.Location",
+   "SecondarySources.SourceIdentifier"
+  ],
+  "AWS::Cognito::UserPool": [
+   "AccountRecoverySetting.RecoveryMechanisms.Name",
+   "AccountRecoverySetting.RecoveryMechanisms.Priority"
+  ],
+  "AWS::DLM::LifecyclePolicy": [
+   "CrossRegionCopyTargets.TargetRegion",
+   "PolicyDetails.CrossRegionCopyTargets.TargetRegion",
+   "PolicyDetails.Schedules.CreateRule.Scripts.ExecutionHandler",
+   "PolicyDetails.Schedules.Name"
+  ],
+  "AWS::DynamoDB::GlobalTable": [
+   "GlobalSecondaryIndexes.Projection.ProjectionType",
+   "GlobalTableWitnesses.Region",
+   "LocalSecondaryIndexes.Projection.ProjectionType",
+   "VectorIndexes.Projection.ProjectionType"
+  ],
+  "AWS::DynamoDB::Table": [
+   "GlobalSecondaryIndexes.Projection.ProjectionType",
+   "KeySchema.AttributeName",
+   "KeySchema.KeyType",
+   "LocalSecondaryIndexes.Projection.ProjectionType",
+   "VectorIndexes.Projection.ProjectionType"
+  ],
+  "AWS::EC2::Instance": [
+   "ElasticInferenceAccelerators.Count"
+  ],
+  "AWS::ECS::Cluster": [
+   "ClusterSettings.Name",
+   "ClusterSettings.Value",
+   "DefaultCapacityProviderStrategy.CapacityProvider",
    "Tags.Key",
    "Tags.Value"
+  ],
+  "AWS::ECS::Service": [
+   "CapacityProviderStrategy.CapacityProvider",
+   "LoadBalancers.AdvancedConfiguration.ProductionListenerRule",
+   "LoadBalancers.AdvancedConfiguration.RoleArn",
+   "LoadBalancers.ContainerName",
+   "LoadBalancers.ContainerPort",
+   "ServiceConnectConfiguration.ContainerConfigurations.LogLevel",
+   "ServiceConnectConfiguration.Services.Tls.IssuerCertificateAuthority.AwsPcaAuthorityArn",
+   "ServiceConnectConfiguration.Services.Tls.RoleArn",
+   "ServiceRegistries.RegistryArn",
+   "Tags.Key",
+   "Tags.Value",
+   "VolumeConfigurations.ManagedEBSVolume.TagSpecifications.Tags.Key",
+   "VolumeConfigurations.ManagedEBSVolume.TagSpecifications.Tags.Value",
+   "VpcLatticeConfigurations.AdvancedConfiguration.AlternateTargetGroupArn",
+   "VpcLatticeConfigurations.AdvancedConfiguration.ProductionListenerRule"
+  ],
+  "AWS::ECS::TaskDefinition": [
+   "ContainerDefinitions.DependsOn.Condition",
+   "ContainerDefinitions.DependsOn.ContainerName",
+   "ContainerDefinitions.Environment.Name",
+   "ContainerDefinitions.EnvironmentFiles.Type",
+   "ContainerDefinitions.EnvironmentFiles.Value",
+   "ContainerDefinitions.ExtraHosts.Hostname",
+   "ContainerDefinitions.ExtraHosts.IpAddress",
+   "ContainerDefinitions.FirelensConfiguration.Type",
+   "ContainerDefinitions.LinuxParameters.Devices.HostPath",
+   "ContainerDefinitions.LinuxParameters.Tmpfs.ContainerPath",
+   "ContainerDefinitions.MountPoints.ContainerPath",
+   "ContainerDefinitions.MountPoints.SourceVolume",
+   "ContainerDefinitions.RepositoryCredentials.CredentialsParameter",
+   "ContainerDefinitions.RestartPolicy.Enabled",
+   "ContainerDefinitions.SystemControls.Namespace",
+   "ContainerDefinitions.VolumesFrom.SourceContainer",
+   "InferenceAccelerators.DeviceName",
+   "InferenceAccelerators.DeviceType",
+   "PlacementConstraints.Expression",
+   "ProxyConfiguration.ProxyConfigurationProperties.Name",
+   "ProxyConfiguration.ProxyConfigurationProperties.Value",
+   "Tags.Key",
+   "Tags.Value",
+   "Volumes.Name"
+  ],
+  "AWS::EFS::AccessPoint": [
+   "AccessPointTags.Key",
+   "AccessPointTags.Value"
+  ],
+  "AWS::EMR::Cluster": [
+   "Applications.Name",
+   "Configurations.Classification",
+   "Instances.CoreInstanceFleet.InstanceTypeConfigs.Configurations.Classification",
+   "Instances.CoreInstanceGroup.Configurations.Classification",
+   "Instances.MasterInstanceFleet.InstanceTypeConfigs.Configurations.Classification",
+   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Action.Market",
+   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.AdjustmentType",
+   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Action.SimpleScalingPolicyConfiguration.CoolDown",
+   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Description",
+   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.EvaluationPeriods",
+   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Namespace",
+   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Statistic",
+   "Instances.MasterInstanceGroup.AutoScalingPolicy.Rules.Trigger.CloudWatchAlarmDefinition.Unit",
+   "Instances.MasterInstanceGroup.Configurations.Classification",
+   "Instances.TaskInstanceFleets.InstanceTypeConfigs.Configurations.Classification",
+   "Instances.TaskInstanceGroups.Configurations.Classification",
+   "Steps.HadoopJarStep.StepProperties.Key",
+   "Steps.HadoopJarStep.StepProperties.Value"
+  ],
+  "AWS::EMR::InstanceFleetConfig": [
+   "InstanceTypeConfigs.Configurations.Classification"
+  ],
+  "AWS::EMR::InstanceGroupConfig": [
+   "Configurations.Classification"
+  ],
+  "AWS::ElasticLoadBalancingV2::Listener": [
+   "Certificates.CertificateArn",
+   "DefaultActions.AuthenticateOidcConfig.ClientSecret",
+   "DefaultActions.ForwardConfig.TargetGroups.TargetGroupArn"
+  ],
+  "AWS::ElasticLoadBalancingV2::LoadBalancer": [
+   "Tags.Value"
+  ],
+  "AWS::Events::Rule": [
+   "Tags.Key",
+   "Tags.Value",
+   "Targets.BatchParameters.ArrayProperties.Size",
+   "Targets.BatchParameters.RetryStrategy.Attempts",
+   "Targets.DeadLetterConfig.Arn",
+   "Targets.EcsParameters.TagList.Key",
+   "Targets.EcsParameters.TagList.Value"
+  ],
+  "AWS::FraudDetector::Detector": [
+   "EventType.EntityTypes.Name",
+   "EventType.EventVariables.DataSource",
+   "EventType.EventVariables.DataType",
+   "EventType.EventVariables.DefaultValue",
+   "EventType.EventVariables.Name",
+   "EventType.Labels.Name",
+   "Rules.Expression",
+   "Rules.Outcomes.Name",
+   "Rules.RuleId"
+  ],
+  "AWS::GameLift::GameServerGroup": [
+   "Tags.Key",
+   "Tags.Value"
+  ],
+  "AWS::Glue::Crawler": [
+   "Targets.CatalogTargets.DatabaseName",
+   "Targets.DynamoDBTargets.Path",
+   "Targets.JdbcTargets.ConnectionName",
+   "Targets.MongoDBTargets.ConnectionName",
+   "Targets.MongoDBTargets.Path",
+   "Targets.S3Targets.Path"
+  ],
+  "AWS::Glue::Database": [
+   "DatabaseInput.CreateTableDefaultPermissions.Principal.DataLakePrincipalIdentifier"
+  ],
+  "AWS::Glue::SecurityConfiguration": [
+   "EncryptionConfiguration.S3Encryptions.S3EncryptionMode"
+  ],
+  "AWS::Glue::Table": [
+   "OpenTableFormatInput.IcebergInput.IcebergTableInput.PartitionSpec.Fields.FieldId",
+   "OpenTableFormatInput.IcebergInput.IcebergTableInput.Schema.Fields.Doc",
+   "TableInput.ViewDefinition.Representations.Dialect",
+   "TableInput.ViewDefinition.Representations.DialectVersion",
+   "TableInput.ViewDefinition.Representations.ViewOriginalText"
+  ],
+  "AWS::Glue::Trigger": [
+   "Predicate.Conditions.LogicalOperator"
+  ],
+  "AWS::KinesisFirehose::DeliveryStream": [
+   "Tags.Value"
+  ],
+  "AWS::Lambda::EventSourceMapping": [
+   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.Type",
+   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.URI",
+   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs.Attribute",
+   "FilterCriteria.Filters.Pattern",
+   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.Type",
+   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.URI",
+   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs.Attribute",
+   "SourceAccessConfigurations.Type",
+   "SourceAccessConfigurations.URI"
+  ],
+  "AWS::Lambda::Function": [
+   "Tags.Value"
+  ],
+  "AWS::Lambda::MicrovmImage": [
+   "Tags.Value"
+  ],
+  "AWS::Neptune::DBCluster": [
+   "Tags.Value"
+  ],
+  "AWS::Pipes::Pipe": [
+   "SourceParameters.FilterCriteria.Filters.Pattern"
+  ],
+  "AWS::RDS::DBCluster": [
+   "Tags.Value"
+  ],
+  "AWS::RDS::DBInstance": [
+   "AdditionalStorageVolumes.AllocatedStorage",
+   "AdditionalStorageVolumes.StorageType",
+   "AdditionalStorageVolumes.VolumeName",
+   "ProcessorFeatures.Name",
+   "ProcessorFeatures.Value",
+   "Tags.Value"
+  ],
+  "AWS::RDS::DBProxy": [
+   "Auth.SecretArn",
+   "Tags.Key"
+  ],
+  "AWS::RDS::DBProxyEndpoint": [
+   "Tags.Key"
+  ],
+  "AWS::RDS::DBSubnetGroup": [
+   "Tags.Value"
+  ],
+  "AWS::S3::Bucket": [
+   "OwnershipControls.Rules.ObjectOwnership",
+   "ReplicationConfiguration.Rules.DeleteMarkerReplication.Status"
+  ],
+  "AWS::SSM::Document": [
+   "Attachments.Key",
+   "Requires.Name",
+   "Tags.Key",
+   "Tags.Value"
+  ],
+  "AWS::StepFunctions::StateMachine": [
+   "LoggingConfiguration.Destinations.CloudWatchLogsLogGroup.LogGroupArn"
+  ],
+  "AWS::WAFv2::WebACL": [
+   "Tags.Key",
+   "Tags.Value"
+  ]
+ },
+ "reported": {
+  "AWS::AutoScaling::AutoScalingGroup": [
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselinePerformanceFactors.Cpu.References.InstanceFamily"
+  ],
+  "AWS::Cognito::UserPool": [
+   "Schema.Name"
+  ],
+  "AWS::DLM::LifecyclePolicy": [
+   "CrossRegionCopyConfiguration.Destinations.TargetRegion"
+  ],
+  "AWS::ECS::TaskDefinition": [
+   "ContainerDefinitions.Environment.Value"
+  ],
+  "AWS::ElasticLoadBalancingV2::Listener": [
+   "ListenerAttributes.Key",
+   "ListenerAttributes.Value"
+  ],
+  "AWS::ElasticLoadBalancingV2::LoadBalancer": [
+   "LoadBalancerAttributes.Key",
+   "LoadBalancerAttributes.Value"
+  ],
+  "AWS::ElasticLoadBalancingV2::TargetGroup": [
+   "TargetGroupAttributes.Key",
+   "TargetGroupAttributes.Value"
+  ],
+  "AWS::WAFv2::WebACL": [
+   "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesAntiDDoSRuleSet.ClientSideActionConfig.Challenge.ExemptUriRegularExpressions.RegexString"
+  ]
+ },
+ "unmeasured": {
+  "AWS::CodeBuild::Project": [
+   "SecondarySources.Auth.Resource",
+   "Triggers.FilterGroups.ExcludeMatchedPattern"
   ]
  }
 }

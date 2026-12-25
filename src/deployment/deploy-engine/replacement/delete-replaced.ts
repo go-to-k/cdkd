@@ -56,6 +56,7 @@ import {
   takePreDeleteSnapshot,
 } from './delete-context.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
+import { isReplacementMarkerUnsaved } from './delete-marker.js';
 import { ACCESS_KEY_REFUSED_SKIP_REASON, isAccessKeySkipReason } from '../../stack-access-keys.js';
 
 /** A failed or skipped delete of the old resource only warns: its replacement already exists. */
@@ -165,6 +166,8 @@ export async function deleteReplacedAfterCreate(
     secretNameBagFor(deps.secretsRun(), logicalId),
   ]);
   try {
+    // A failed marker save sends nothing: the delete waits for the cleanup pass like any refusal.
+    if (!isRetry) await run.markBeforeOldDelete(logicalId);
     const deletionContext = {
       ...(sentSnapshotIdentifier !== undefined && {
         finalSnapshotIdentifier: sentSnapshotIdentifier,
@@ -233,7 +236,9 @@ export async function deleteReplacedAfterCreate(
       logicalId,
       run.replacedOldMaySurvive.get(logicalId) === 'unconfirmed'
         ? 'unconfirmed'
-        : replacedDeleteFailureVerdict(deleteError)
+        : isReplacementMarkerUnsaved(deleteError)
+          ? 'kept'
+          : replacedDeleteFailureVerdict(deleteError)
     );
     const deferred = run.deferredReplacedDeletes;
     if (!isRetry && deferred !== undefined) {

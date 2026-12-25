@@ -831,7 +831,25 @@ function calledName(fn: FnLike): string | undefined {
   return undefined;
 }
 
-function callsOf(name: string, declFile: ParsedFile, isMethod: boolean): { calls: ts.CallExpression[]; asValue: boolean } {
+interface CallSites {
+  readonly calls: readonly ts.CallExpression[];
+  readonly asValue: boolean;
+}
+
+const callsCache = new Map<string, CallSites>();
+
+function callsOf(name: string, declFile: ParsedFile, isMethod: boolean): CallSites {
+  // A method lookup matches by name in every file, so only a function's depends on where it is declared.
+  const key = isMethod ? `M|${name}` : `F|${name}|${declFile.rel}`;
+  let found = callsCache.get(key);
+  if (found === undefined) {
+    found = findCalls(name, declFile, isMethod);
+    callsCache.set(key, found);
+  }
+  return found;
+}
+
+function findCalls(name: string, declFile: ParsedFile, isMethod: boolean): CallSites {
   const calls: ts.CallExpression[] = [];
   let asValue = false;
   const exported = new Set([name]);
@@ -1171,7 +1189,7 @@ class Judge {
       ts.isIdentifier(n) && n.text === decl.text && n !== decl && isReference(n) && declarationOf(n) === decl;
     this.scan(`W|${this.key(decl, env, path)}|${escapes}`, out, (own) => {
       const scope = declaringScope(decl);
-      this.writesThrough(refersHere, [scope], env, own, path);
+      this.writesThrough(refersHere, writesOf(scope.getSourceFile()).filter((w) => within(w.node, scope)), env, own, path);
       if (escapes !== 'none') this.escapes(refersHere, scope, own, path, escapes);
     });
   }
@@ -1187,7 +1205,7 @@ class Judge {
       return decl !== undefined && memberKey(decl) === name;
     };
     this.scan(`N|${name}|${path.join('.')}|${this.factsKey}`, out, (own) =>
-      this.writesThrough(named, [...files.values()].map((f) => f.source), EMPTY_ENV, own, path)
+      this.writesThrough(named, writesNaming(name), EMPTY_ENV, own, path)
     );
   }
 
@@ -1223,19 +1241,16 @@ class Judge {
 
   private writesThrough(
     matches: (n: ts.Node) => boolean,
-    scopes: ts.Node[],
+    writes: readonly Write[],
     env: Env,
     out: Judgement,
     path: Path
   ): void {
-    for (const scope of scopes) {
-      for (const w of writesOf(scope.getSourceFile())) {
-        if (!within(w.node, scope)) continue;
-        const chain = chainTo(w.target, matches);
-        if (chain === undefined) continue;
-        const rest = reach([...chain, ...w.suffix], path);
-        if (rest !== undefined) this.into(w.value, env, out, [...w.wrap, ...rest]);
-      }
+    for (const w of writes) {
+      const chain = chainTo(w.target, matches);
+      if (chain === undefined) continue;
+      const rest = reach([...chain, ...w.suffix], path);
+      if (rest !== undefined) this.into(w.value, env, out, [...w.wrap, ...rest]);
     }
   }
 
@@ -1707,6 +1722,30 @@ function writesOf(source: ts.SourceFile): Write[] {
   return out;
 }
 
+const writesByName = new Map<string, Write[]>();
+
+/** Every write, in any file, whose target chain spells `name`: a superset of what `chainTo` can match by that name. */
+function writesNaming(name: string): readonly Write[] {
+  if (writesByName.size === 0) {
+    for (const file of files.values()) {
+      for (const w of writesOf(file.source)) {
+        const names = new Set<string>();
+        chainTo(w.target, (n) => {
+          if (ts.isPropertyAccessExpression(n)) names.add(n.name.text);
+          else if (ts.isIdentifier(n)) names.add(n.text);
+          return false;
+        });
+        for (const n of names) {
+          const found = writesByName.get(n);
+          if (found === undefined) writesByName.set(n, [w]);
+          else found.push(w);
+        }
+      }
+    }
+  }
+  return writesByName.get(name) ?? [];
+}
+
 function chainTo(target: ts.Node, matches: (n: ts.Node) => boolean): Path | undefined {
   const segments: string[] = [];
   let cur = unwrap(target);
@@ -1991,6 +2030,8 @@ function listSourceFiles(dir: string): string[] {
 export function analyzeFiles(sources: ReadonlyMap<string, string>): Site[] {
   files.clear();
   writesCache.clear();
+  callsCache.clear();
+  writesByName.clear();
   for (const [rel, text] of sources) files.set(rel, parse(text, rel));
   const judge = new Judge();
   const provenanceJudge = new Judge(true);

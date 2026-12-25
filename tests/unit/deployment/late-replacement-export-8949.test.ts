@@ -702,7 +702,7 @@ describe('providers that replace inside update()', () => {
     expect(asked![1]).toBe(firstCall ?? 'delete');
     if (asked![1] === 'create') {
       const afterAsk = text.slice(asked!.index);
-      const noted = afterAsk.search(/\w+\?\.beforeOldDelete\?\.\(\)/);
+      const noted = afterAsk.search(/await \w+\?\.beforeOldDelete\?\.\(\)/);
       expect(noted).toBeGreaterThan(-1);
       expect(noted).toBeLessThan(afterAsk.search(/await this\.delete\w*\(/));
     }

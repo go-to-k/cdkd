@@ -86,6 +86,7 @@ import {
   resolveTaskCredentialChannels,
 } from './credentials.js';
 import { buildRunTaskImageOverride, selectRunTaskImageOverride } from './image-override.js';
+import { writeStderr } from '../../../utils/terminal-write.js';
 
 export async function localRunTaskCommand(
   target: string,
@@ -319,7 +320,7 @@ async function runTask(
       signalCount += 1;
       if (signalCount >= 2) {
         // The credentials file needs no notice: its exit listener removes it, or names it.
-        process.stderr.write(`${forceExitLead(signal, firstSignal)}; container cleanup skipped.\n`);
+        writeStderr(`${forceExitLead(signal, firstSignal)}; container cleanup skipped.\n`);
         process.exit(shutdownSignalExitCode(signal));
       }
       firstSignal = signal;

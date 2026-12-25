@@ -11,6 +11,7 @@ import { getLiveRenderer } from '../../utils/live-renderer.js';
 import { loadCdkJson } from '../config-loader.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { confirmOrRefuse, serializePrompt } from './confirm-prompt.js';
+import { writeStdout } from '../../utils/terminal-write.js';
 
 export const REQUIRE_APPROVAL_VALUES = [
   'never',
@@ -51,7 +52,7 @@ export function createApprovalPrompter(options: { yes: boolean }): DeploymentApp
   return (request) => {
     return serializePrompt(() =>
       getLiveRenderer().suspendWhile(async () => {
-        process.stdout.write(renderApprovalRequest(request));
+        writeStdout(renderApprovalRequest(request));
         return confirmOrRefuse('Do you wish to deploy these changes?', {
           refusal:
             `Deployment of stack ${displayIdent(request.stackName)} requires approval ` +

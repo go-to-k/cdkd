@@ -15,6 +15,7 @@ import {
   partitionSensitiveEnv,
   describeDockerCapturedOutput,
   describeDockerFailure,
+  dockerImageOperand,
   finchSecretArgvRefusal,
   redactDockerArgvValues,
   runDockerForeground,
@@ -78,7 +79,11 @@ export async function pullImage(
     logger.debug(`Skipping docker pull for ${image} (--no-pull)`);
     return;
   }
-  const pullArgs = ['pull', ...(platform ? ['--platform', platform] : []), image];
+  const pullArgs = [
+    'pull',
+    ...(platform ? ['--platform', platform] : []),
+    dockerImageOperand(image),
+  ];
   if (getLogger().getLevel() === 'debug') {
     logger.info(`Pulling ${image}...`);
     try {
@@ -237,7 +242,12 @@ async function runDetachedContainer(opts: DockerRunOptions): Promise<string> {
     entryPointTail = opts.entryPoint.slice(1);
   }
 
-  args.push(...noImplicitEcrPullArgs(opts.image), opts.image, ...entryPointTail, ...opts.cmd);
+  args.push(
+    ...noImplicitEcrPullArgs(opts.image),
+    dockerImageOperand(opts.image),
+    ...entryPointTail,
+    ...opts.cmd
+  );
 
   const logger = getLogger().child('docker');
   logger.debug(`${getDockerCmd()} ${redactDockerArgvValues(args).join(' ')}`);
@@ -417,7 +427,7 @@ export function removeContainersSync(ids: readonly string[]): void {
 }
 
 export async function imageInLocalCache(image: string): Promise<boolean> {
-  const args = ['image', 'inspect', '--format', '{{.Id}}', image];
+  const args = ['image', 'inspect', '--format', '{{.Id}}', dockerImageOperand(image)];
   try {
     await execFileAsync(getDockerCmd(), args);
     return true;
@@ -452,7 +462,7 @@ export async function startNamespacePortForwarder(
     `container:${containerId}`,
     '--entrypoint',
     'node',
-    LOOPBACK_FORWARDER_IMAGE,
+    dockerImageOperand(LOOPBACK_FORWARDER_IMAGE),
     '-e',
     NAMESPACE_PORT_FORWARDER_SCRIPT,
     String(listenPort),

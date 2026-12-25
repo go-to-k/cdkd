@@ -1,5 +1,6 @@
 import { CdkdError } from '../../../utils/error-handler.js';
 import { isReleasedBucketNotificationRules, type PreDeleteJournal } from './pre-delete-restore.js';
+import { writeStderr } from '../../../utils/terminal-write.js';
 
 export class ExportInterruptedError extends CdkdError {
   public readonly exitCode = 130;
@@ -51,7 +52,7 @@ export function watchPutBackInterrupt(opts: {
       /** best-effort: the recovery line is the real guarantee */
     }
     const buckets = opts.journal.filter(isReleasedBucketNotificationRules).length;
-    process.stderr.write(
+    writeStderr(
       `\nForce-quit: ` +
         [
           ...(buckets === 0 || opts.journal.length > buckets

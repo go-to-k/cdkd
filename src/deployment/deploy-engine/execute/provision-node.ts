@@ -476,6 +476,8 @@ export async function provisionCreateUpdateNode(
     change.changeType as 'CREATE' | 'UPDATE',
     readinessScope.deferred
   );
+  // The successor's record rides this save; until then the marker names the replaced one.
+  if (change.changeType === 'UPDATE') engine.replacementRun.deleteMarking.settle(logicalId, true);
   saveStateAfterResource(logicalId);
   if (engine.replacementRun.recreatedUnderSameId.has(logicalId))
     enqueueLostChildren(createUpdateExecutor);
