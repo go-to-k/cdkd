@@ -95,6 +95,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'ecs-protection/CdkdEcsProtection.tla',
       'ecs-rollout-wait/CdkdEcsRolloutWait.tla',
       'esm-residue/CdkdEsmResidue.tla',
+      'events-index/CdkdEventsIndex.tla',
       'export-index-removal/CdkdExportIndexRemoval.tla',
       'failed-create-recovery/CdkdFailedCreateRecovery.tla',
       'failed-update-revert/CdkdFailedUpdateRevert.tla',

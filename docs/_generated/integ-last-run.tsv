@@ -190,7 +190,7 @@ deletion-policy-snapshot	2026-11-28T19:04:50Z	PASS	281	verify.sh	us-west-2 lane 
 deletion-policy-snapshot-heavy	2026-12-23T11:34:58Z	PASS	1077	verify.sh	PR 9009 at 809cd23f1e; rc ok, orph clean; own bucket; new another-cluster arm
 depends-on-flip	2026-11-29T12:47:23Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 deploy-first-force-quit	2026-12-23T03:37:51Z	PASS	165	verify.sh	rc ok, orph clean, #8971
-deploy-force-quit-rollback	2026-12-25T05:36:32Z	PASS	231	verify.sh	#9279: rc ok, orph clean
+deploy-force-quit-rollback	2026-12-25T08:35:29Z	PASS	285	verify.sh	rc ok, orph clean; #9279 lock step + SIGKILL arm lists the killed run UNKNOWN (#9293); own state bucket
 deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#7481)
 destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 destroy-data-guard	2026-12-23T15:21:40Z	PASS	105	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
@@ -249,10 +249,10 @@ dsql	2026-12-19T10:58:09Z	PASS	431	verify.sh	rc ok, orph clean; multi-Region Tag
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-12-18T12:22:06Z	PASS	155	verify.sh	rc ok, orph clean
 dynamodb-fix-forward-orphan	2026-12-15T14:44:38Z	PASS	171	verify.sh	us-east-1; fix-forward deleted the earlier failed CREATE and kept the re-used table name after rebase; destroy 3 deleted/0 errors, 0 orphans; dedicated state bucket removed
-dynamodb-globaltable	2026-12-23T21:29:39Z	PASS	2149	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
+dynamodb-globaltable	2026-12-25T07:16:48Z	PASS	2293	verify.sh	PR 9281: rc ok, orph clean
 dynamodb-globaltable-implied-stream	2026-12-15T17:51:29Z	PASS	381	verify.sh	us-east-1 + us-west-2; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
-dynamodb-globaltable-replica-settings	2026-12-24T08:50:12Z	PASS	4254	verify.sh	PR #9120; rc ok, orph clean
-dynamodb-globaltable-unsettled-index-insights	2026-12-15T17:46:18Z	PASS	100	verify.sh	us-east-1; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
+dynamodb-globaltable-replica-settings	2026-12-25T07:53:51Z	PASS	4554	verify.sh	PR 9281: rc ok, orph clean
+dynamodb-globaltable-unsettled-index-insights	2026-12-25T06:40:47Z	PASS	170	verify.sh	PR 9281: rc ok, orph clean
 dynamodb-globaltable-unsettled-replica-capacity	2026-12-15T17:54:44Z	PASS	582	verify.sh	us-east-1 + us-west-2; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
 dynamodb-gsi-update	2026-12-20T19:46:18Z	PASS	5596	verify.sh	rc ok, orph clean (PR #8767)
 dynamodb-ondemand	2026-12-22T09:43:51Z	PASS	801	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
@@ -355,7 +355,7 @@ globaltable-delete-protection-preflight	2026-12-23T05:55:04Z	PASS	501	verify.sh	
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-keyschema-replace	2026-12-24T12:02:29Z	PASS	141	verify.sh	PR #9136; rc ok, orph clean
 globaltable-stream-view-type	2026-12-22T21:43:02Z	PASS	1347	verify.sh	PR 8935 at 51468962d; rc ok, orph clean; own bucket
-globaltable-template-baseline-drift	2026-12-23T20:57:12Z	PASS	90	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
+globaltable-template-baseline-drift	2026-12-25T06:54:01Z	PASS	964	verify.sh	PR 9281: rc ok, orph clean
 glue-securityconfig-replace	2026-12-24T18:54:57Z	PASS	90	verify.sh	#9171 at 146c780251; rc ok, orph clean
 glue-update-hardening	2026-12-24T07:57:46Z	PASS	491	verify.sh	PR #9120; rc ok, orph clean
 groundstation-telemetry-sink	2026-12-21T09:16:15Z	PASS	81	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
@@ -453,7 +453,7 @@ legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; 
 legacy-synthesizer-assets	2026-12-24T02:04:00Z	PASS	85	verify.sh	#9072 us-east-1; rc 0, orph clean
 lightsail-alarm-throttle	2026-12-23T10:55:00Z	PASS	246	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 list-parameters	2026-11-29T12:50:54Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
-listener-cert-vgw-propagation	2026-12-22T09:54:21Z	PASS	455	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
+listener-cert-vgw-propagation	2026-12-25T05:01:59Z	PASS	601	verify.sh	PR 9281: rc ok, orph clean
 local-aws-emulator	2026-12-21T17:33:32Z	PASS	176	verify.sh	367184c94; image built from AWS official Dockerfile; rc ok, orph clean, docker sweep clean
 local-ecs-service-connect	2026-12-23T06:57:43Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-engine-role-identity	2026-12-23T07:11:20Z	PASS	86	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump

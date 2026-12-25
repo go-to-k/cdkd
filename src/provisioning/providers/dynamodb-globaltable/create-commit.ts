@@ -43,6 +43,7 @@ export async function createPhaseCommit(
     | 'properties'
     | 'effectiveProperties'
     | 'createdTableId'
+    | 'deployReadLimits'
   >
 ) {
   const {
@@ -63,6 +64,7 @@ export async function createPhaseCommit(
     properties,
     effectiveProperties,
     createdTableId,
+    deployReadLimits,
   } = scope;
   let { registeredBeforeReplicas } = scope;
   try {
@@ -107,7 +109,8 @@ export async function createPhaseCommit(
         logicalId,
         billingMode,
         undefined,
-        maskSecrets
+        maskSecrets,
+        deployReadLimits
       );
     }
 
