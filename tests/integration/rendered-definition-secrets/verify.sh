@@ -250,7 +250,7 @@ assert_no_version_holds_a_secret "Phase 2"
 
 echo "==> Phase 2b: an unchanged redeploy writes no definition"
 MARKS_BEFORE="$(write_marks)"
-assert_eq "Phase 2b values read" "3" "$(grep -cvE '^(null|)$' <<<"${MARKS_BEFORE}")"
+assert_eq "Phase 2b values read" "3" "$(grep -cvE '^(null)?$' <<<"${MARKS_BEFORE}")"
 DEPLOY_OUT="$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || {
   echo "FAIL: Phase 2b redeploy exited non-zero" >&2
   exit 1
