@@ -117,6 +117,8 @@ export function losesASecret(declared: string, isSecretReference: SecretTest): b
   return marked !== undefined && isTree(marked.parsed) && !holdsEveryMark(marked);
 }
 
+export const isDocumentText = (text: string): boolean => isTree(parsedDocument(text));
+
 export function isMarkedTree(marked: MarkedDefinition | undefined): boolean {
   return marked !== undefined && isTree(marked.parsed);
 }

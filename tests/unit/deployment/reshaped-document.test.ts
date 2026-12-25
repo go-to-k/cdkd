@@ -53,10 +53,11 @@ describe('a document read back in another form', () => {
         { isSecretReference, sent: sent === undefined ? undefined : { D: sent } },
         (path) => hidden.push(path)
       )['D'];
-    expect(masked('q7Z')).toBe('***');
-    expect(masked('x-***')).toBe('x-***');
+    expect(masked('{"a":"q7Z"}')).toBe('***');
+    expect(masked('{"a":"***"}')).toBe('{"a":"***"}');
+    expect(masked('q7Z')).toBe('q7Z');
     expect(hidden).toEqual([]);
-    expect(masked('other', 'q7Z')).toBe('other');
+    expect(masked('{"a":"other"}', '{"a":"q7Z"}')).toBe('{"a":"other"}');
     expect(masked(8443, '8443')).toBe('***');
     expect(hidden).toEqual([['D']]);
   });

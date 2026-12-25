@@ -19,6 +19,7 @@ import {
 import {
   declaredTreeOf,
   holdsSecretsInValuesOnly,
+  isDocumentText,
   isMarkedTree,
   losesASecret,
   markedDocumentOf,
@@ -205,8 +206,11 @@ export function withDocumentsMasked(
     const isSent = typeof raw === 'string' && !isMaskLeaf(raw);
     for (const place of places) {
       const held = valueAtCoordinate(out, place);
-      // The other passes judge a text by what was sent.
-      if (!isScalar(held) || (typeof held === 'string' && (isSent || mentionsMask(held)))) continue;
+      // The walks by value mask any other text.
+      if (!isScalar(held)) continue;
+      if (typeof held === 'string' && (isSent || mentionsMask(held) || !isDocumentText(held))) {
+        continue;
+      }
       out = replaceAtCoordinates(out, [{ coordinate: place, value: SECRET_MASK }]);
       if (sent !== undefined) onHidden(place);
     }
