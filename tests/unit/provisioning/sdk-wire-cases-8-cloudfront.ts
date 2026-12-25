@@ -7,6 +7,7 @@ import {
   type Bag,
   type TypeCase,
 } from './sdk-wire-harness.js';
+import { REMOVAL_OMITTED_MEMBERS } from '../../../src/provisioning/providers/cloudfront-distribution/shared.js';
 import { CloudFrontDistributionProvider } from '../../../src/provisioning/providers/cloudfront-distribution-provider.js';
 
 /**
@@ -39,9 +40,8 @@ type Converter = {
  * tell a reset from a member left at its live value: both differ from the
  * `update(reduced, reduced)` side. The reset to `REMOVAL_RESET_DEFAULTS` is
  * pinned in `cloudfront-distribution-provider.test.ts`; a member with no
- * schema-documented default (AnycastIpListId, CacheTagConfig,
- * ConnectionFunctionAssociation, ConnectionMode, ContinuousDeploymentPolicyId,
- * IPV6Enabled, Staging, TenantConfig, ViewerMtlsConfig) keeps its live value
+ * schema-documented default or off value (AnycastIpListId, ConnectionMode,
+ * IPV6Enabled, Staging, TenantConfig) keeps its live value
  * with a warning by design (`REMOVAL_RESET_DEFAULTS`, cloudfront-distribution/shared.ts), the
  * absent-field removal class tracked by go-to-k/cdkd#1160.
  */
@@ -218,7 +218,8 @@ const DISTRIBUTION_FULL: Bag = {
     Restrictions: {
       GeoRestriction: { Locations: ['JP', 'US'], RestrictionType: 'whitelist' },
     },
-    Staging: true,
+    // Not true: a staging distribution keeps its live ContinuousDeploymentPolicyId.
+    Staging: false,
     TenantConfig: {
       ParameterDefinitions: [
         {
@@ -280,6 +281,14 @@ const nestedUpdateRemoves = Object.fromEntries(
     .map((p) => [`update-remove:${p.join('.')}`, MEMBER_WHOLE_FROM_NEXT])
 );
 
+/** Left out of the update, which CloudFront reads as a removal: the wire equals one never set. */
+const omittedMemberRemoves = Object.fromEntries(
+  [...REMOVAL_OMITTED_MEMBERS].map((key) => [
+    `update-remove:DistributionConfig.${key}`,
+    'UpdateDistribution clears the member when the config lacks it (`REMOVAL_OMITTED_MEMBERS`, cloudfront-distribution/shared.ts)',
+  ])
+);
+
 const LEGACY_ALLOW_LISTED =
   'a legacy pre-2012 DistributionConfig member the modern Create/UpdateDistribution API has no member for and CDK never synthesizes; allow-listed in scripts/gen-nested-key-coverage.ts:2355-2391';
 
@@ -337,6 +346,7 @@ export const CLOUDFRONT_CASES: TypeCase[] = [
         bag: DISTRIBUTION_FULL,
         expectedSilent: {
           ...nestedUpdateRemoves,
+          ...omittedMemberRemoves,
           // Not a gap: a missing Comment is always sent as '' (its CFn default),
           // which overwrites the live value whatever the previous side held
           // (`mergeUpdateConfig` and `convertToSdkFormat`, cloudfront-distribution/).
