@@ -25,8 +25,10 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
 );
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
-import { logged, resetDoubles } from './_held-reference-doubles.js';
-import { PUBLIC, SECRET, VALUE_OF, type Bag } from './_held-reference-harness.js';
+import { settle } from '../../../src/deployment/earlier-comparison.js';
+import { aws, logged, resetDoubles } from './_held-reference-doubles.js';
+import { SHORT_VALUE } from './_held-reference-levels.js';
+import { PUBLIC, SECRET, SHORT, VALUE_OF, type Bag } from './_held-reference-harness.js';
 import { World } from './_held-reference-world.js';
 
 const HIDDEN = 'noecho-plain-7731';
@@ -48,6 +50,15 @@ const launch = (held: unknown, read: unknown): Bag => ({
   Type: 'AWS::AutoScaling::LaunchConfiguration',
   Properties: { ImageId: 'ami-1', BlockDeviceMappings: [{ DeviceName: held, VirtualName: read }] },
 });
+
+/** The record of a `launch` that sent `text`. */
+function asEarlierLeft(record: Bag, text: string): void {
+  const [mapping] = (record['properties'] as Bag)['BlockDeviceMappings'] as Bag[];
+  mapping!['DeviceName'] = text;
+  for (const key of Object.keys(record)) {
+    if (/Fingerprints$|^observedProperties$/.test(key)) delete record[key];
+  }
+}
 
 function templateOf(w: World, read: unknown, level: (typeof LEVELS)[number], text: string): Bag {
   const own = {
@@ -108,11 +119,7 @@ describe.each(LEVELS)('%s', (level) => {
           const passed = properties['Parameters'] as Bag | undefined;
           if (passed !== undefined) passed['Y'] = `${text} `;
           if (record['resourceType'] !== 'AWS::AutoScaling::LaunchConfiguration') continue;
-          const [mapping] = (record['properties'] as Bag)['BlockDeviceMappings'] as Bag[];
-          mapping!['DeviceName'] = text;
-          for (const key of Object.keys(record)) {
-            if (/Fingerprints$|^observedProperties$/.test(key)) delete record[key];
-          }
+          asEarlierLeft(record, text);
         }
       }
       let compared = false;
@@ -132,6 +139,102 @@ describe.each(LEVELS)('%s', (level) => {
       expect(said.filter((line) => !own(line))).toEqual([]);
       // Nothing is masked beside the text of a secret's reference: its record reads as the value's.
       if (!(id && text === SECRET)) expect(compared).toBe(true);
+    });
+  });
+});
+
+it('`cdkd diff` prints no value that is also the key of a mapping entry', async () => {
+  const w = new World();
+  const held = { 'Fn::FindInMap': ['M', HIDDEN, 'held'] };
+  const template = {
+    Parameters: { X: { Type: 'String', NoEcho: true, Default: HIDDEN } },
+    Mappings: { M: { [HIDDEN]: { held: PUBLIC } } },
+    Resources: { F: launch(held, { Ref: 'X' }) },
+  };
+  expect(await w.deploy(template)).toBeUndefined();
+  const old = structuredClone(w.states.get('R')!);
+  w.states.set('R', old);
+  // As an earlier cdkd left it: the reference as text, and no record of what was read.
+  asEarlierLeft(old.resources['F'] as unknown as Bag, PUBLIC);
+  await w.diff(template);
+  expect(logged.all.filter((line) => line.includes(HIDDEN))).toEqual([]);
+});
+
+it('records nothing for a property whose save cannot be told', async () => {
+  const record = { physicalId: 'F', resourceType: 'T', properties: { P: 'text' }, attributes: {} };
+  const resources = { F: record } as unknown as Parameters<typeof settle>[0]['resources'];
+  const input = {
+    resources,
+    template: { Resources: { F: { Type: 'T', Properties: { P: { Ref: 'Y' } } } } },
+    resolve: async () => `a ${SHORT_VALUE}`,
+    asSent: async () => 'text',
+    saved: async () => Promise.reject(new Error('refused')),
+    said: new Set<string>(),
+    warn: () => undefined,
+  };
+  await settle(input as unknown as Parameters<typeof settle>[0], 'F', 'P');
+  expect(resources['F']).toBe(record);
+});
+
+describe('a short secret beside a public value', () => {
+  const text = `a ${SHORT} b ${PUBLIC}`;
+  const sources: Record<string, { of: Bag; read: unknown; given?: Record<string, string> }> = {
+    'the default of a parameter': { of: { Default: text }, read: { Ref: 'Y' } },
+    'a parameter given to the deploy': { of: {}, read: { Ref: 'Y' }, given: { Y: text } },
+    'a mapping': { of: { Default: 'z' }, read: { 'Fn::FindInMap': ['M', 'K', 'held'] } },
+  };
+  const holds = (written: string): boolean =>
+    written.includes(SHORT_VALUE) ||
+    (written.match(/[A-Za-z0-9+/]{8,}={0,2}/g) ?? []).some((part) =>
+      Buffer.from(part, 'base64').toString('latin1').includes(SHORT_VALUE)
+    );
+
+  describe.each(Object.keys(sources))('in %s', (from) => {
+    it.each([1, 2, 3])('is written nowhere, %i stacks deep', async (depth) => {
+      aws.secret.short = SHORT_VALUE;
+      const { of, read, given } = sources[from]!;
+      const w = new World();
+      const own = {
+        Parameters: {
+          X: { Type: 'String', NoEcho: true, Default: HIDDEN },
+          Y: { Type: 'String', ...of },
+        },
+        Mappings: { M: { K: { held: text } } },
+      };
+      const encodes = { 'Fn::Base64': { Ref: 'Y' } };
+      let template: Bag =
+        depth === 1
+          ? {
+              ...own,
+              Resources: {
+                F: launch(read, { Ref: 'X' }),
+                G: launch({ 'Fn::Base64': read }, { Ref: 'X' }),
+              },
+            }
+          : { Resources: { F: launch({ Ref: 'Y' }, { Ref: 'X' }), G: launch(encodes, { Ref: 'X' }) } };
+      const Parameters = { X: { Type: 'String', NoEcho: true }, Y: { Type: 'String' } };
+      for (let at = depth; at > 1; at--) {
+        const Y = at === 2 ? read : { Ref: 'Y' };
+        const C = w.nested({ Parameters, ...template }, { X: { Ref: 'X' }, Y });
+        template = { ...(at === 2 && own), Resources: { C } };
+      }
+      for (let again = 0; again < 3; again++) {
+        expect(await w.deploy(template, given && { parameters: given })).toBeUndefined();
+        const written = [...w.states.values(), ...w.written].map((one) => JSON.stringify(one));
+        expect(written.length).toBeGreaterThan(0);
+        expect([...written, ...logged.all].filter(holds)).toEqual([]);
+        if (again > 0) continue;
+        // As an earlier cdkd left it.
+        for (const [name, state] of w.states) {
+          const old = structuredClone(state);
+          w.states.set(name, old);
+          for (const record of Object.values(old.resources) as unknown as Bag[]) {
+            if (record['resourceType'] !== 'AWS::AutoScaling::LaunchConfiguration') continue;
+            const encoding = record === (old.resources as unknown as Bag)['G'];
+            asEarlierLeft(record, encoding ? encoded(text) : text);
+          }
+        }
+      }
     });
   });
 });

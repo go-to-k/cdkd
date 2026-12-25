@@ -2,7 +2,8 @@
  * Every way to write a held reference in one create-only property, at every distance, over records
  * the last cdkd before held references were resolved wrote (`_held-reference-levels.jsonl`, with
  * what that cdkd then does). An unchanged template replaces nothing and sends nothing that cdkd
- * would not, `cdkd diff` agrees, and the text that stays at AWS is reported once.
+ * would not, `cdkd diff` agrees, and the text that stays at AWS is reported once. No record,
+ * journal entry or line holds a hidden value, however short it is.
  */
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -34,6 +35,7 @@ import {
   IN_PLACE,
   levelTemplate,
   SAMPLE,
+  SHORT_VALUE,
   THROUGH_AN_OUTPUT,
   type Move,
   type Row,
@@ -71,10 +73,26 @@ function worldOf(row: Row, main: MainRow): World {
   return w;
 }
 
+const HIDDEN = ['hidden-one', 'hidden-two', 'plain-secret-value', 'plain-secure-value', SHORT_VALUE];
+/** Also inside an encoded text: a value below the length a mask looks for is only found whole. */
+const showsHidden = (text: string): boolean =>
+  [text, ...(text.match(/[A-Za-z0-9+/]{8,}={0,2}/g) ?? []).map((part) => Buffer.from(part, 'base64').toString('latin1'))]
+    .some((part) => HIDDEN.some((value) => part.includes(value)));
+
 async function step(w: World, row: Row, main: MainRow, move: Move) {
   const template = levelTemplate(w.nested.bind(w), row, move);
-  const shown = (await w.diff(template)).changed.some((id) => id.endsWith('/F'));
+  const leaks: string[] = [];
+  // The edit that spells the value in the template hides nothing.
+  const search = (texts: readonly string[]): void => {
+    if (move !== 'yval') leaks.push(...texts.filter(showsHidden));
+  };
+  const preview = await w.diff(template);
+  search([JSON.stringify(preview), ...logged.printed]);
+  const shown = preview.changed.some((id) => id.endsWith('/F'));
   const failure = await w.deploy(template, { forceStatefulRecreation: true });
+  search([...w.states.values(), ...w.written].map((written) => JSON.stringify(written)));
+  search(logged.printed);
+  expect(leaks).toEqual([]);
   if (main.fails !== true && (move === 'same' || main.edits[move] !== 'failed')) expect(failure).toBeUndefined();
   return {
     failed: failure !== undefined,
@@ -84,15 +102,20 @@ async function step(w: World, row: Row, main: MainRow, move: Move) {
   };
 }
 
-async function fresh(row: Row, move: Move): Promise<Bag | undefined> {
+/** What an older record hides whole, a new one can hide by piece. */
+const SPLITS: ReadonlySet<string> = new Set(['udSel', 'sg']);
+const recorded = (w: World): unknown =>
+  [...w.states.values()].map(({ resources }) => resources['F']?.properties).find(Boolean);
+
+async function fresh(row: Row, move: Move) {
   const w = new World(unreported(row));
   expect(await w.deploy(levelTemplate(w.nested.bind(w), row, move))).toBeUndefined();
-  return w.live.get('F');
+  return { live: w.live.get('F'), record: recorded(w) };
 }
 
 beforeEach(() => {
   resetDoubles();
-  Object.assign(aws.secret, { twin: aws.secret.long });
+  Object.assign(aws.secret, { twin: aws.secret.long, shorttwin: SHORT_VALUE });
 });
 
 it('has a record for each row', () => {
@@ -115,7 +138,8 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
 
   it.each(own)('%s: unchanged', async (_label, row, main) => {
     kms.usable = row.usable;
-    const right = await fresh(row, 'same');
+    if (row.text.startsWith('short')) aws.secret.short = SHORT_VALUE;
+    const { live: right, record } = await fresh(row, 'same');
     const w = worldOf(row, main);
     const steps = [];
     for (let again = 0; again < 3; again++) steps.push(await step(w, row, main, 'same'));
@@ -130,14 +154,18 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
       expect(steps.flatMap(({ ops }) => ops)).not.toContain('create');
       expect(w.live.get('F')).toEqual(right);
     }
-    if (!main.shown) {
+    if (!SPLITS.has(form) && !THROUGH_AN_OUTPUT.has(row.level) && steps.every(({ failed }) => !failed)) expect(recorded(w)).toEqual(record);
+    // A nested stack records `***` for a short secret beside a public value, and the diff compares
+    // that with the text, as it does for the reference written in the template.
+    if (!main.shown && !(row.text === 'shortmixed' && row.level.startsWith('two'))) {
       const settled = THROUGH_AN_OUTPUT.has(row.level) ? steps.slice(2) : steps;
       for (const { shown, ops, failed } of settled) if (ops.length === 0 && !failed) expect(shown).toBe(false);
     }
-  });
+  }, 30_000);
 
   it.each(own)('%s: edited later', async (_label, row, main) => {
     kms.usable = row.usable;
+    if (row.text.startsWith('short')) aws.secret.short = SHORT_VALUE;
     // The edits take turns.
     const moves = ['x', 'y', 'yval', 'twin', 'q'] as const;
     const at = SAMPLE.indexOf(row);
@@ -147,7 +175,7 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
       await step(w, row, main, 'same');
       const { ops, failed } = await step(w, row, main, move);
       if (failed) continue;
-      const right = JSON.stringify(w.live.get('F')) === JSON.stringify(await fresh(row, move));
+      const right = JSON.stringify(w.live.get('F')) === JSON.stringify((await fresh(row, move)).live);
       if (ops.length > 0) expect(right).toBe(true);
       if (main.edits[move].includes('create') && ops.length === 0 && !right) expect(said).not.toBe('');
       if (!ops.includes('create') && move === 'y') expect(main.edits.y).not.toContain('create');
@@ -158,5 +186,5 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
         expect(ops).toContain('create');
       }
     }
-  });
+  }, 30_000);
 });

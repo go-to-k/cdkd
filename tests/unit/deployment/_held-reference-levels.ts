@@ -2,6 +2,9 @@
 import { PUBLIC, SECRET, SECURE, SHORT, SSM_SECURE, type Bag } from './_held-reference-harness.js';
 
 const TWIN = '{{resolve:secretsmanager:app:SecretString:twin::}}';
+const SHORT_TWIN = '{{resolve:secretsmanager:app:SecretString:shorttwin::}}';
+/** Too short for a mask by its value; its characters are in no hash and no encoded text. */
+export const SHORT_VALUE = 'q~7';
 const OTHER_PUBLIC = '{{resolve:ssm:/app/other-public:1}}';
 const script = (value: string): string => `#!/bin/bash\nexport PW=${value}\n`;
 const mixed = (secret: string, open: string): string => `a ${secret} b ${open}`;
@@ -27,6 +30,13 @@ export const TEXTS: Record<string, Record<'same' | 'y' | 'yval' | 'twin', string
     y: script(SHORT),
     yval: script('plain-secret-value'),
     twin: script(TWIN),
+  },
+  short: { same: SHORT, y: SECRET, yval: SHORT_VALUE, twin: SHORT_TWIN },
+  shortmixed: {
+    same: mixed(SHORT, PUBLIC),
+    y: mixed(SHORT, OTHER_PUBLIC),
+    yval: mixed(SHORT_VALUE, 'public-text'),
+    twin: mixed(SHORT_TWIN, PUBLIC),
   },
 };
 

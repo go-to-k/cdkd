@@ -223,8 +223,9 @@ export async function savedValueOf(
     { template, resources, parameters: parameterValues, conditions },
     stackName
   );
-  const now = await withLogMuted(() => engine.resolver.resolve(structuredClone(node), context));
-  const source = { [key]: node };
+  // The object that is resolved: a save finds the references of a text by the node it came from.
+  const source = { [key]: structuredClone(node) };
+  const now = await withLogMuted(() => engine.resolver.resolve(source[key], context));
   const redacted = redactForState(
     { [key]: now },
     {
@@ -270,11 +271,11 @@ async function resolveEarlierValues(
     { template, resources, parameters: parameterValues, conditions },
     stackName
   );
-  const parameters = properties['Parameters'];
+  const parameters = structuredClone(properties['Parameters']);
   let resolved: { Parameters?: Record<string, unknown> };
   try {
     resolved = (await engine.resolver.resolve(
-      { Parameters: structuredClone(parameters) },
+      { Parameters: parameters },
       context
     )) as typeof resolved;
   } catch {

@@ -185,6 +185,8 @@ export async function settle(
       )[key]
     : desired;
   const saved = await input.saved?.(key, node).catch(() => undefined);
+  // `shown` can hold a short secret that no needle finds: only a save tells what to record.
+  if (input.saved !== undefined && saved === undefined && written === undefined) return;
   const value = written ?? (saved === undefined ? asRecorded(stored, shown) : saved.value);
   const observed = isReadableBag(record.observedProperties)
     ? (record.observedProperties as Record<string, unknown> | undefined)

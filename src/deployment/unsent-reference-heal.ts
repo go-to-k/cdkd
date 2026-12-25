@@ -21,6 +21,7 @@ import {
   declaresParameter,
   parameterKeepsReferenceText,
 } from './intrinsic-resolver/held-references.js';
+import { SPELLED_SECRET_REFERENCE_PREFIXES } from './secret-redaction/anchors.js';
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import { markNonRetryable } from './retryable-errors.js';
 import { recordedProvenanceOf, referenceTokensIn } from './reference-provenance-record.js';
@@ -535,8 +536,12 @@ async function laterEdit({
     const value = await resolve(structuredClone(read)).catch(() => undefined);
     const text = JSON.stringify(value) ?? '';
     const masked = mentionsMask(text);
-    secret ||= masked || text.includes('{{resolve:');
     const sent = await asSent?.(structuredClone(read)).catch(() => value);
+    // A short secret handed to a nested stack stands in `value` as it is.
+    secret ||=
+      masked ||
+      text.includes('{{resolve:') ||
+      SPELLED_SECRET_REFERENCE_PREFIXES.some((prefix) => JSON.stringify(sent)?.includes(prefix));
     open ||= asSent !== undefined && !masked && !isDeepStrictEqual(sent, value);
   }
   const change = 'is changed to the value itself or to another reference';
