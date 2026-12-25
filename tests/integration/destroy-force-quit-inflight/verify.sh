@@ -120,13 +120,16 @@ wait_deletes_settle() {
   while true; do
     table="gone"
     if ! gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}"; then
+      # The delete can finish between the probe and this read: a second gone-probe settles it.
       table="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
-        --query Table.TableStatus --output text)" || return 1
+        --query Table.TableStatus --output text)" \
+        || { gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" || return 1; table="gone"; }
     fi
     stream="gone"
     if ! gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}"; then
       stream="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" \
-        --query StreamDescriptionSummary.StreamStatus --output text)" || return 1
+        --query StreamDescriptionSummary.StreamStatus --output text)" \
+        || { gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" || return 1; stream="gone"; }
     fi
     if [ "${table}" != "DELETING" ] && [ "${stream}" != "DELETING" ]; then
       echo "    table: ${table}, stream: ${stream}"
@@ -285,7 +288,8 @@ run_interrupted_removal() { # usage: run_interrupted_removal kill|force-quit
       status="gone"
       if ! gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}"; then
         status="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" \
-          --query StreamDescriptionSummary.StreamStatus --output text)" || return 1
+          --query StreamDescriptionSummary.StreamStatus --output text)" \
+          || { gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" || return 1; status="gone"; }
       fi
       [ "${status}" = "ACTIVE" ] || break
     fi
@@ -389,7 +393,8 @@ run_interrupted_replacement() { # usage: run_interrupted_replacement kill|force-
       status="gone"
       if ! gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}"; then
         status="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
-          --query Table.TableStatus --output text)" || return 1
+          --query Table.TableStatus --output text)" \
+          || { gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" || return 1; status="gone"; }
       fi
       [ "${status}" = "ACTIVE" ] || break
     fi
