@@ -121,7 +121,7 @@ export function secretMovesOf(
     /** Those that two equal masks do not prove unchanged. */
     unproven: ReadonlySet<string>;
     provenSame: ReadonlySet<string>;
-    versionMoveOf: (key: string) => SecretMove;
+    versionMoveOf: (key: string, valueProven?: boolean) => SecretMove;
     movedAsWritten: (key: string) => boolean;
     sameTextAsRecorded: (key: string) => boolean;
     provenMoved: (key: string) => boolean;
@@ -131,9 +131,8 @@ export function secretMovesOf(
     keys.map((key): [string, SecretMove] => {
       if (proofs.kept.has(key)) return [key, 'same'];
       const owed = secretResendOf(record, key)?.move;
-      if (!proofs.unproven.has(key) || (proofs.provenSame.has(key) && owed === undefined)) {
-        return [key, proofs.versionMoveOf(key)];
-      }
+      const proven = proofs.provenSame.has(key) && owed === undefined;
+      if (proven || !proofs.unproven.has(key)) return [key, proofs.versionMoveOf(key, proven)];
       const moved =
         owed === 'moved' ||
         (proofs.movedAsWritten(key) && !(owed === 'unknown' && proofs.sameTextAsRecorded(key))) ||

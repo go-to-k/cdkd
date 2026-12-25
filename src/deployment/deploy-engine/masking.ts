@@ -4,7 +4,7 @@ export { maskedRecordRemedyFor } from './masking/remedy.js';
 import { DeployEngine, EMPTY_SECRETS } from '../deploy-engine.js';
 import type { OutputGenerations } from './output-generations.js';
 import type { HeldValue } from '../rollback-executor/types.js';
-import type { SentVerdict } from './sent-verdicts.js';
+import type { SecretMove, SentVerdict } from './sent-verdicts.js';
 import type { ChildTemplateLoader, parameterInputsFor } from '../masked-property-fingerprints.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -93,6 +93,10 @@ export class SecretsRunState {
   nestedOutputText: ((row: string, attribute: string) => unknown) | undefined;
   nestedOutputSupply: NestedOutputSupply | undefined;
   owedReaders: OwedReaders = new Map();
+  /** Per nested stack, the outputs that moved in an earlier run of it that its row missed. */
+  missedOutputMoves = new Map<string, ReadonlyMap<string, SecretMove>>();
+  /** Per resource this run did not send, the keys proven to hold what the template gives them. */
+  provenHeldKeys = new Map<string, ReadonlySet<string>>();
   /** Per resource, the masked keys whose mark every save of this run writes: not put back, or not sent. */
   unrevertedReaders = new Map<string, ReadonlyMap<string, SecretResend>>();
   /** Nested stacks whose run changed nothing. */

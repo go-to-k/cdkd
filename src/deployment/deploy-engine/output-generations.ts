@@ -157,20 +157,29 @@ export function noteChildOutputs(
   const keyOf = (name: string): string => name.slice(NESTED_OUTPUT_PREFIX.length);
   const generation = (from: OutputGenerations, name: string): string | undefined =>
     Object.hasOwn(from, keyOf(name)) ? from[keyOf(name)] : undefined;
+  const known = (name: string): boolean =>
+    generation(before, name) !== undefined && generation(now, name) !== undefined;
   const inDoubt = new Set(ran?.outputsInDoubt);
   const keys = new Map<string, SecretMove>();
+  const earlier = new Map<string, SecretMove>();
   // Another template may give an output of the same resources another value.
   const sameTemplate = !(change.propertyChanges ?? []).some(({ path }) => path === 'TemplateURL');
   for (const name of names) {
     const [was, is] = [generation(before, name), generation(now, name)];
-    if (inDoubt.has(keyOf(name)) || was === undefined || is === undefined)
-      keys.set(name, 'unknown');
-    else if (partsOf(was)[0] === partsOf(is)[0]) {
+    if (was === undefined || is === undefined) keys.set(name, 'unknown');
+    else if (partsOf(was)[0] !== partsOf(is)[0]) {
+      const move = is.startsWith(UNPROVEN) ? 'unknown' : 'moved';
+      keys.set(name, move);
+      earlier.set(name, move);
+    } else {
       const text = partsOf(is)[1];
       const sameText = sameTemplate || (text !== undefined && text === partsOf(was)[1]);
-      keys.set(name, sameText ? 'same' : 'unknown');
-    } else keys.set(name, is.startsWith(UNPROVEN) ? 'unknown' : 'moved');
+      keys.set(name, sameText && !inDoubt.has(keyOf(name)) ? 'same' : 'unknown');
+    }
   }
+  const unsent = ran?.changedNothing === true;
+  // This row missed a run of the nested stack: the readers hold what it gave before that one.
+  if (unsent && earlier.size > 0) engine.secretsRun.missedOutputMoves.set(logicalId, earlier);
   const settled =
     ran?.changedNothing === true &&
     inDoubt.size === 0 &&
@@ -185,7 +194,7 @@ export function noteChildOutputs(
     engine,
     logicalId,
     settled ? new Map(names.map((name) => [name, 'same'])) : keys,
-    !settled
+    !settled && !(unsent && earlier.size === 0 && names.every((name) => known(name)))
   );
   return settled;
 }
@@ -203,4 +212,19 @@ export function withChildOutputGenerations(
   if (now === undefined) return record;
   const { nestedOutputGenerations: _before, ...rest } = record;
   return Object.keys(now).length === 0 ? rest : { ...rest, nestedOutputGenerations: { ...now } };
+}
+
+/**
+ * Call before a rollback: a row it puts back takes the outputs of before again, so the next run
+ * of the nested stack sees that they moved.
+ */
+export function settleChildOutputGenerations(
+  engine: Pick<DeployEngine, 'secretsRun'>,
+  resources: Record<string, ResourceState>
+): void {
+  for (const id of engine.secretsRun.childOutputGenerations.keys()) {
+    const record = Object.hasOwn(resources, id) ? resources[id] : undefined;
+    if (record !== undefined) resources[id] = withChildOutputGenerations(engine, id, record);
+  }
+  engine.secretsRun.childOutputGenerations.clear();
 }

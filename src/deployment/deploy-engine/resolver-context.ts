@@ -121,6 +121,8 @@ export function buildResolverContext(
     secretRegionEvidence: () => deps.runProducerRegionEvidence()?.(),
     nestedOutputText: (logicalId: string, attribute: string) =>
       deps.secretsRun().nestedOutputText?.(logicalId, attribute),
+    producerProvenHeld: (logicalId: string, property: string) =>
+      deps.secretsRun().provenHeldKeys.get(logicalId)?.has(property) === true,
     producerHoldsTemplateValue: async (logicalId: string, property: string) => {
       const definition = Object.hasOwn(base.template.Resources ?? {}, logicalId)
         ? base.template.Resources[logicalId]

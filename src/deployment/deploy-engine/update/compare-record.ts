@@ -1,3 +1,4 @@
+import { readsAnyInput } from '../../../analyzer/diff-calculator/redaction-masks.js';
 import { isPlainTemplateDiffRow } from '../../../analyzer/replacement-certainty.js';
 import {
   isMaskLeaf,
@@ -432,6 +433,7 @@ export async function compareWithRecord(
     return leaves.filter((leaf) => !witnessConfirms(key, leaf));
   };
   const pendingParameterLeaves = new Map<string, FreshNoEchoLeaf[]>();
+  const onlyThroughProducers = new Set<string>();
   const addParameterLeaf = (key: string, leaf: FreshNoEchoLeaf): void => {
     if (witnessConfirms(key, leaf)) return;
     const list = pendingParameterLeaves.get(key) ?? [];
@@ -450,7 +452,9 @@ export async function compareWithRecord(
           coordinate.length - 1 <= leaf.path.length &&
           coordinate.slice(1).every((segment, i) => segment === leaf.path[i])
       );
-      if (!covered) addParameterLeaf(key, leaf);
+      if (covered) continue;
+      if (!pendingParameterLeaves.has(key)) onlyThroughProducers.add(key);
+      addParameterLeaf(key, leaf);
     }
   }
   const witnessCauseAt = (key: string): 'parameter' | 'position' | undefined => {
@@ -536,20 +540,19 @@ export async function compareWithRecord(
           ),
         ]);
   };
+  const readsOnlyUnsent = (key: string): boolean =>
+    recordMatchesDesired &&
+    readsOnlyUnchangedChildren(
+      takenFnIfArms(desiredProps[key], noEchoSources?.conditions ?? {}),
+      unsentProducersOf(key),
+      engine.replacementRun.plan
+    );
+  for (const key of onlyThroughProducers) {
+    if (readsOnlyUnsent(key)) pendingParameterLeaves.delete(key);
+  }
   const suppliesFreshMaskOnlyValue =
     pendingParameterLeaves.size > 0 ||
-    Object.keys(resolvedProps).some(
-      (key) =>
-        otherFreshAt(key).length > 0 &&
-        !(
-          recordMatchesDesired &&
-          readsOnlyUnchangedChildren(
-            takenFnIfArms(desiredProps[key], noEchoSources?.conditions ?? {}),
-            unsentProducersOf(key),
-            engine.replacementRun.plan
-          )
-        )
-    );
+    Object.keys(resolvedProps).some((key) => otherFreshAt(key).length > 0 && !readsOnlyUnsent(key));
   const unsettledNames = unsettledPropertiesOf(currentResource);
   const movedAsWritten = (key: string): boolean =>
     movedMasked.has(key) ||
@@ -591,17 +594,19 @@ export async function compareWithRecord(
     )
   );
   /** A public edit sends the whole resource, with a secret rotated since. */
-  const versionMoveOf = (key: string): SecretMove => {
+  const versionMoveOf = (key: string, valueProven = false): SecretMove => {
     const stored = desiredForSkipCheck[key];
     const tokens = new Set([
       ...maskedReferenceTokens({ [key]: desiredProps[key] }, { [key]: stored }, updateSecrets),
       ...tokensIn(stored),
     ]);
     if (tokenVersionMoved(currentResource, tokens, updateSecrets)) return 'moved';
-    // An older record names no version of a reference it holds as a mask.
+    // An older record names no version of a reference it holds as a mask, and none names what a
+    // parameter passes.
     const recorded = referenceProvenanceOf(currentResource);
     return holdsMaskLeaf(stored) &&
-      [...tokens].some((token) => recorded?.[token]?.versions === undefined)
+      ((tokens.size === 0 && !valueProven && readsAnyInput(desiredProps[key])) ||
+        [...tokens].some((token) => recorded?.[token]?.versions === undefined))
       ? 'unknown'
       : 'same';
   };

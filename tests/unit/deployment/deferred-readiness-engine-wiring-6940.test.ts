@@ -63,6 +63,7 @@ function runFor(readiness: DeferredReadinessRun): DeployRun {
       sentVerdicts: new Map(),
       writtenMoves: new Map(),
       owedReaders: new Map(),
+      missedOutputMoves: new Map(),
     },
     noEchoRun: { readersToSend: new Map() },
     logger: { info: () => undefined, debug: () => undefined },

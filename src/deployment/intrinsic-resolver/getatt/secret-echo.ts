@@ -542,9 +542,14 @@ export async function evaluateRecordedSecretEcho(
       return { value };
     }
   }
-  // Served from a readback of AWS or refused, never from today's parameter value.
-  if (declaresNoEchoAttribute(resource, attributeName)) return undefined;
   const properties = evaluableProperties(resource, logicalId, attributeName, context);
+  const property =
+    properties !== undefined && Object.hasOwn(properties, attributeName)
+      ? attributeName
+      : attributeName.split('.')[0]!;
+  const provenHeld = context.producerProvenHeld?.(logicalId, property) === true;
+  // Served from a readback of AWS or refused, never from a parameter value that may have moved.
+  if (!provenHeld && declaresNoEchoAttribute(resource, attributeName)) return undefined;
   const source = propertyNamedBy(properties, attributeName, context.conditions);
   if (source === undefined) {
     if (!hidden && unwalkedSecret(properties, logicalId, attributeName, context)) {
@@ -601,10 +606,7 @@ export async function evaluateRecordedSecretEcho(
   const holdsEvaluated =
     isStoredForm(recorded, evaluated) ||
     (recorded === SECRET_MASK &&
-      (await context.producerHoldsTemplateValue?.(
-        logicalId,
-        Object.hasOwn(properties!, attributeName) ? attributeName : attributeName.split('.')[0]!
-      )) === true);
+      (provenHeld || (await context.producerHoldsTemplateValue?.(logicalId, property)) === true));
   if (!holdsEvaluated) {
     if (hidden || canonicalJson(scalarLeaves(value)) !== canonicalJson(scalarLeaves(recorded))) {
       return undefined;

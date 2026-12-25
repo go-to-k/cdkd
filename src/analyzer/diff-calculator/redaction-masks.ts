@@ -456,7 +456,7 @@ function subReadsOutside(operand: unknown): boolean {
   return subPlaceholders(text).some((name) => !Object.hasOwn(own, name));
 }
 
-function readsAnyInput(value: unknown): boolean {
+export function readsAnyInput(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(readsAnyInput);
   if (value === null || typeof value !== 'object') return false;
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
@@ -488,8 +488,11 @@ function maskedWhere(recorded: unknown, desired: unknown): unknown {
 
 export type PassedSecretBackfill = { fingerprint: string; macs: Record<string, string> };
 
+const replacementFor = (logicalId: string): string =>
+  safeMsg`deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}`;
+
 export function unprovenProducerWarning(logicalId: string, key: string): string {
-  return safeMsg`${logicalId}: ${key} is create-only and reads a secret through another resource, and its record does not show whether that secret changed. It is not replaced: to apply a changed one, deploy with --replace-resource ${logicalId}.`;
+  return safeMsg`${logicalId}: ${key} is create-only and reads a secret through another resource, and its record does not show whether that secret changed. It is not replaced: to apply a changed one, ${replacementFor(logicalId)}. If that deploy cannot read the value, it names the resource to change with it.`;
 }
 
 export async function reportUnverifiedPassedSecrets(args: {
@@ -515,7 +518,7 @@ export async function reportUnverifiedPassedSecrets(args: {
       warn(unprovenProducerWarning(logicalId, key));
     } else if (verdict === 'rewritten') {
       warn(
-        safeMsg`${logicalId}: ${key} is create-only, and the parent stack now passes the secret it reads in another way that gives the same value unless the secret was rotated. It is not replaced: to apply a rotated secret, deploy with --replace-resource ${logicalId}.`
+        safeMsg`${logicalId}: ${key} is create-only, and the parent stack now passes the secret it reads in another way that gives the same value unless the secret was rotated. It is not replaced: to apply a rotated secret, ${replacementFor(logicalId)}.`
       );
     } else if (verdict === 'absent' && backfills === undefined) {
       warn(

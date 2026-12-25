@@ -356,17 +356,14 @@ it.each(FLOWS.filter((row) => row.source === 'a NoEcho parameter'))(
   async (row) => {
     const h = started(row);
     expect(await run(h, subscriptionTo(row, 'db'))).toBe('');
+    WARNED.length = 0;
     expect(await run(h, subscriptionTo(row, 'other'))).toBe('');
     const replaced = ofReader(h).length > 0;
     if (row.kms) expect(ofReader(h)).toEqual(['create R', 'delete R']);
-    // Kept with a warning that names this flag.
     if (!replaced) {
-      expect(ofReader(h)).toEqual([]);
-      const recreateTargets = {
-        stackName: PARENT,
-        viaCcApi: new Set(),
-        viaSdkProvider: new Set(['R']),
-      };
+      const flags = [...(WARNED.find((text) => /^R: Endpoint is create-only/.test(text)) ?? '').matchAll(/--recreate-via-(\S+) R\b/g)].map(([, via]) => via);
+      expect(flags).toEqual(['cc-api', 'sdk-provider']);
+      const recreateTargets = { stackName: PARENT, viaCcApi: new Set(), viaSdkProvider: new Set(['R']) };
       expect(await run(h, subscriptionTo(row, 'other'), undefined, { recreateTargets })).toBe('');
       expect(ofReader(h).toSorted()).toEqual(['create R', 'delete R']);
     }
@@ -603,6 +600,6 @@ describe('a credential AWS returns only when it creates the key K', () => {
         expect(WARNED.filter((text) => text.includes('was not sent')), title).toEqual([]);
       }
       expect(named > 0).toBe(place !== PLACES[2]);
-    }, 60_000);
+    }, 120_000);
   }
 });

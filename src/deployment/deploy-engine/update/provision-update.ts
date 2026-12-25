@@ -78,7 +78,7 @@ import {
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts, withStaleHeldValues } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
-import { recordUnsentUpdate } from './record-unsent.js';
+import { noteProvenHeld, recordUnsentUpdate } from './record-unsent.js';
 import { updatePolicyReplacementRefusal } from '../update-policy.js';
 import {
   generatedNameInScope,
@@ -292,6 +292,7 @@ export async function provisionUpdate(
   // `requiresReplacement` may be only a ceiling; NoEcho is recorded as `***`, so only an AWS
   // readback proves such a value unmoved.
   const noEchoHeldPaths = new Set<string>();
+  const readHeldPaths = new Set<string>();
   // Take before the block below lowers them. Use the SCHEMA: the diff flag misses write-only keys
   // and failed lookups.
   const isSchemaCreateOnly = (key: string): boolean =>
@@ -519,6 +520,7 @@ export async function provisionUpdate(
           safeMsg`${logicalId}.${pc.path} carries a NoEcho value AWS already holds: not replaced.`
         );
         noEchoHeldPaths.add(pc.path);
+        readHeldPaths.add(pc.path);
       }
       lowered.push({ ...pc, requiresReplacement: false });
     }
@@ -558,7 +560,9 @@ export async function provisionUpdate(
       if (!readsOnlyUnchangedChildren(source, unsent, engine.replacementRun.plan)) continue;
       const read = await readOnce();
       if ('failure' in read || !Object.hasOwn(read.live, key)) continue;
-      if (liveHoldsFreshLeaves(read.live, resolved, key, leaves)) noEchoHeldPaths.add(key);
+      if (!liveHoldsFreshLeaves(read.live, resolved, key, leaves)) continue;
+      noEchoHeldPaths.add(key);
+      readHeldPaths.add(key);
     }
   }
 
@@ -782,6 +786,10 @@ export async function provisionUpdate(
     });
     if (held !== undefined) stateResources[logicalId] = held;
     recordUnsent();
+    noteProvenHeld(engine, currentResource, logicalId, provenSame, [
+      ...parameterHeldKeys,
+      ...readHeldPaths,
+    ]);
     // AWS holds these values, so its answer serves a reader of this resource.
     const positioned = engine.noEchoRun.noEchoPositionedValues;
     positioned.set(

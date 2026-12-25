@@ -153,6 +153,8 @@ export interface ResolverContext {
   producerPreRunPhysicalId?: (logicalId: string) => string | undefined;
   /** What an output of a nested stack this run leaves alone resolves from, if that is known. */
   nestedOutputText?: (logicalId: string, attribute: string) => unknown;
+  /** Whether this run proved that AWS holds what the template gives `property`, NoEcho or not. */
+  producerProvenHeld?: (logicalId: string, property: string) => boolean;
   /** Whether the producer's record proves AWS holds what the template writes for this property. */
   producerHoldsTemplateValue?: (logicalId: string, property: string) => Promise<boolean>;
   secretRegionEvidence?: () =>

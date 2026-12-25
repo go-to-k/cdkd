@@ -33,6 +33,7 @@ import type { SettledNestedRows } from '../../nested-child-journal.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import { retiredAfterRollback, type RolledBackCreate } from '../../../state/name-generation.js';
 import { secretResendOf } from '../../secret-resends.js';
+import { settleChildOutputGenerations } from '../output-generations.js';
 import { restoredProducers, unrevertedMoves } from '../../rollback-executor/restored-producers.js';
 import { dropUnsettledMarks, recordUnsettledMarks } from './helpers.js';
 import {
@@ -227,6 +228,7 @@ export async function rollbackFailedDeploy(
           failedOperations
         )
       : failedOperations;
+    settleChildOutputGenerations(engine, newResources);
     const beforeRollback = { ...newResources };
     const rollbackResult = await performRollback(
       engine.rollbackDeps(),

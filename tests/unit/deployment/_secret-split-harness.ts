@@ -1,4 +1,5 @@
 /** A real engine, nested stack provider and diff over a fake provider and fake secret stores. */
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -96,7 +97,6 @@ export function secretSplitHarness(): Harness {
   const live = new Map<string, Record<string, unknown>>();
   const copies = new Map<string, Record<string, unknown>>();
   let killed = false;
-  let runs = 0;
   const refuse = (id: string): void => {
     if (killed) throw new Error('the run was killed');
     if (h.refused.has(id)) {
@@ -301,12 +301,11 @@ export function secretSplitHarness(): Harness {
       };
       const dagBuilder = new DagBuilder();
       const diffCalculator = new RecordingDiff();
-      runs += 1;
       const options = {
         captureObservedState: false,
         concurrency: 1,
         // A nested stack reverts by the journal segments of the run.
-        eventRecorder: { runId: `run-${runs}`, record: vi.fn() },
+        eventRecorder: { runId: `run-${randomUUID()}`, record: vi.fn() },
         ...extra,
       };
       const engine = new DeployEngine(

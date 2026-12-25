@@ -83,6 +83,7 @@ function runFor(template: CloudFormationTemplate, run: DeferredReadinessRun): De
         sentVerdicts: new Map(),
         writtenMoves: new Map(),
         owedReaders: new Map(),
+        missedOutputMoves: new Map(),
       },
       noEchoRun: { readersToSend: new Map() },
       logger: { info: () => undefined, debug: () => undefined },

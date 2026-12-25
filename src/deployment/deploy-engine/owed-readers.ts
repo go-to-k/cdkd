@@ -30,7 +30,7 @@ export function noteOwedReaders(
   logicalId: string,
   change: ResourceChange,
   replaced: boolean,
-  resources: Readonly<Record<string, ResourceState>>,
+  resources: Record<string, ResourceState>,
   template: CloudFormationTemplate,
   conditions: Record<string, boolean> | undefined
 ): void {
@@ -38,6 +38,16 @@ export function noteOwedReaders(
   for (const readers of run.owedReaders.values()) readers.delete(logicalId);
   // A new resource, or a handler that ran, may return another value for the same properties.
   const anew = replaced || isCustomResourceType(change.resourceType);
+  const missed = run.missedOutputMoves.get(logicalId);
+  if (missed !== undefined) {
+    const moveOf: MoveOf = (attribute) => missed.get(attribute ?? '') ?? 'same';
+    const owed = maskedReadersOf(logicalId, resources, template, conditions, moveOf);
+    if (owed.size > 0) run.owedReaders.set(logicalId, owed);
+    for (const reader of owed.keys()) {
+      resources[reader] = withOwedReadsMarked(run.owedReaders, reader, resources[reader]!);
+    }
+    return;
+  }
   const verdict = run.sentVerdicts.get(logicalId);
   if (verdict?.sent === false) return;
   if (!anew && verdict === undefined) {

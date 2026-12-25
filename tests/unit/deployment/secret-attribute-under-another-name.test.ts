@@ -147,7 +147,7 @@ describe('an attribute that holds the secret its producer was sent', () => {
       !row.kms;
     if (kept) {
       expect(valueOf(h, row)).toBe(before);
-      expect(warned()).toContain('--replace-resource R');
+      expect(warned()).toContain('--recreate-via-cc-api R or --recreate-via-sdk-provider R');
     } else {
       expect(valueOf(h, row)).toBe(valueOf(fresh, row));
     }

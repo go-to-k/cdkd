@@ -1,6 +1,6 @@
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { ResourceState } from '../../../types/state.js';
-import { withoutSecretResends } from '../../secret-resends.js';
+import { secretResendOf, withoutSecretResends } from '../../secret-resends.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { withSplitTextRecorded } from './settle-split-pieces.js';
 
@@ -31,4 +31,22 @@ export function recordUnsentUpdate(
       engine.secretsRun.perResourceInputFingerprints.get(logicalId)
     );
   }
+}
+
+/** Call for a resource not sent because AWS holds its secrets: they serve its readers. */
+export function noteProvenHeld(
+  engine: Pick<DeployEngine, 'secretsRun'>,
+  record: ResourceState,
+  logicalId: string,
+  /** By what the record says it was last sent. */
+  unmoved: ReadonlySet<string>,
+  readBack: readonly string[]
+): void {
+  engine.secretsRun.provenHeldKeys.set(
+    logicalId,
+    new Set([
+      ...readBack,
+      ...[...unmoved].filter((key) => secretResendOf(record, key) === undefined),
+    ])
+  );
 }
