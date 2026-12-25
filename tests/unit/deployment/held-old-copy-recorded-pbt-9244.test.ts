@@ -3,7 +3,8 @@
  * of the stack names the same resource; a record of another type under the same id (a bucket's
  * policy, a queue's policy) only shares the id. Driven through every entry point that records an
  * old copy, over generated sets of other records. Property twin of `ForwardCopiesTracked` and
- * `NoForeignDelete` (specs/tla/superseded-entries/CdkdSupersededEntries.tla:217, :207).
+ * `NoForeignDelete` (specs/tla/superseded-entries/CdkdSupersededEntries.tla:217, :208): the
+ * deferral never deletes inline, and the next deploy refuses a copy while any record holds its id.
  */
 import fc from 'fast-check';
 import { describe, it, expect, vi } from 'vite-plus/test';
@@ -93,7 +94,7 @@ async function recordOldCopy(
   subject: ResourceState,
   resources: Record<string, ResourceState>,
   host: Pick<StackState, 'supersededResources'>
-): Promise<void> {
+): Promise<ResourceProvider> {
   const run = new ReplacementRunState();
   run.supersededHost = host;
   run.deferredReplacedDeletes = new Map();
@@ -124,7 +125,7 @@ async function recordOldCopy(
       noEchoDeleteValues: undefined,
       inlinePolicyClaimed: undefined,
     });
-    return;
+    return provider;
   }
   if (entry === 'custom-old-id') {
     await deleteOldIdAfterDeploy(run, deps, {
@@ -136,7 +137,7 @@ async function recordOldCopy(
       secrets: new Map(),
       noEchoDeleteValues: async () => undefined,
     });
-    return;
+    return provider;
   }
   await deleteReplacedAfterCreate(
     run,
@@ -152,6 +153,7 @@ async function recordOldCopy(
     new Map(),
     'sdk'
   );
+  return provider;
 }
 
 describe('a replaced old copy is recorded unless a record names the same resource (go-to-k/cdkd#9244)', () => {
@@ -172,7 +174,7 @@ describe('a replaced old copy is recorded unless a record names the same resourc
         });
         const host: Pick<StackState, 'supersededResources'> = {};
 
-        await recordOldCopy(entry, subject, resources, host);
+        const provider = await recordOldCopy(entry, subject, resources, host);
 
         const othersOnly = Object.entries(resources).filter(([id]) => id !== 'Subject');
         const named = othersOnly.some(([, r]) => namesSameResource(subject, r));
@@ -183,7 +185,13 @@ describe('a replaced old copy is recorded unless a record names the same resourc
         expect(rows.map((r) => `${r.logicalId}:${r.state.physicalId}`)).toEqual(
           named ? [] : ['Subject:old-id']
         );
-        const shape = `${entry}/${named ? 'named' : sharedByOtherType ? 'shared' : 'free'}`;
+        const sameTypeOther = othersOnly.some(
+          ([, r]) => r.physicalId === OLD_ID && r.resourceType === subjectType && !namesSameResource(subject, r)
+        );
+        const shape = `${entry}/${
+          named ? 'named' : sameTypeOther ? 'sameTypeOther' : sharedByOtherType ? 'shared' : 'free'
+        }`;
+        if (entry === 'deferral') expect(provider.delete).not.toHaveBeenCalled();
         reached.set(shape, (reached.get(shape) ?? 0) + 1);
 
         for (const row of rows) {
@@ -206,6 +214,10 @@ describe('a replaced old copy is recorded unless a record names the same resourc
       expect(reached.get(`${entry}/free`) ?? 0).toBeGreaterThan(0);
       expect(reached.get(`${entry}/shared`) ?? 0).toBeGreaterThan(0);
       expect(reached.get(`${entry}/named`) ?? 0).toBeGreaterThan(0);
+    }
+    // A same-type record sharing the id that names another resource (a permission on another function).
+    for (const entry of ['core', 'deferral', 'inline-failure']) {
+      expect(reached.get(`${entry}/sameTypeOther`) ?? 0).toBeGreaterThan(0);
     }
   });
 });

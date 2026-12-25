@@ -465,6 +465,20 @@ describe('a producer holds its cleanup phase for its in-run consumers (go-to-k/c
     );
   });
 
+  // go-to-k/cdkd#9244: a record of another type only shares the id; it never re-adopts the copy.
+  it('an old copy whose id a record of another type shares is recorded, and the queue still deletes it', async () => {
+    const queue = new NestedCleanupQueue();
+    await deployStack(makeEngine('R', undefined, queue), PRODUCER, 'R', {
+      extraRecords: { Twin: record('RRev-old', ENDPOINT, { FunctionName: 'twin' }) },
+    });
+    expect(listed(PRODUCER)).toEqual(['RRev-old']);
+
+    await queue.runAll({ interrupted: () => false }, silent);
+
+    expect(deletesOf('RRev-old')).toBe(1);
+    expect(listed(PRODUCER)).toEqual([]);
+  });
+
   it("a held pass's skipped delete moves the producer's row out of Updated, as the inline pass does (go-to-k/cdkd#7209)", async () => {
     skip.add('RRev-old');
     // Inline (no hold): the skip moves the replaced row from updated to partial.

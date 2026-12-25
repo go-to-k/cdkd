@@ -58,7 +58,7 @@ cleanup() {
     aws iam delete-role --role-name "${r}" >/dev/null 2>&1 || true
   done
   for b in "${BUCKET_A:-}" "${BUCKET_B:-}"; do
-    [ -n "${b}" ] && aws s3api delete-bucket --bucket "${b}" --region "${REGION}" >/dev/null 2>&1
+    [ -n "${b}" ] && aws s3api delete-bucket --bucket "${b}" --region "${REGION}" >/dev/null 2>&1 || true
   done
   for k in state.json lock.json rollback-journal.json; do
     aws s3 rm "s3://${STATE_BUCKET:-}/cdkd/${STACK}/${REGION}/${k}" >/dev/null 2>&1 || true
