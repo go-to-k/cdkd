@@ -75,6 +75,7 @@
         "local-run-task",
         "local-run-task-multi-container",
         "nested-stack-deep",
+        "rendered-definition-secrets",
         "stage-assets"
       ]
     },
@@ -4697,6 +4698,7 @@
     "--container-host",
     "--container-instances",
     "--container-repo",
+    "--content",
     "--content-type",
     "--contributor-insights-action",
     "--cookie-expiration-period",
@@ -4788,6 +4790,7 @@
     "--distribution-configuration-arn",
     "--distributions",
     "--dns-name",
+    "--document-format",
     "--document-version",
     "--domain",
     "--domain-id",

@@ -839,6 +839,26 @@ describe('a secret in a definition the service reads back rendered', () => {
     }
   );
 
+  it.each(DOCUMENT_ROWS.filter(([, , { route }, { value }]) => route !== ROUTES.echo || typeof value === 'string'))(
+    '%s, %s: a snapshot an earlier version saved after an edit is no drift',
+    async (...row) => {
+      const [, , shape, kind] = row;
+      const h = await movedReadbackHarness(shape.route);
+      await h.deploy(shape.declare(kind.value), { extra: EXTRA });
+      EDITS['text beside the secret edited in AWS']!(h, kind.secret);
+      const state = h.states.get(STACK)!;
+      const record = state.resources['R']!;
+      record.observedProperties = structuredClone(
+        await (h.provider as ResourceProvider).readCurrentState!('d', 'R', shape.route.type)
+      ) as Bag;
+      delete record.observedMaskedLeaves;
+      const { isDrifted, cause, exit } = await verdictOf(h, shape.route, state);
+      expect(isDrifted).toBe(false);
+      expect(exit).toBe(cause === 'uncertifiedBaseline' ? 2 : 0);
+      expect(await leaksOfDrift(h, shape, kind, state)).toEqual([]);
+    }
+  );
+
   /** The other properties a provider reads back parsed, where a template may give a text. */
   const PARSED: [string, string, ((read: unknown) => unknown)?][] = [
     ['AWS::Events::Archive', 'EventPattern'],

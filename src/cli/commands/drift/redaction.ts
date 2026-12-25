@@ -45,7 +45,6 @@ import type { ResourceState } from '../../../types/state.js';
 import { derivedSecretLeavesOf } from '../../../deployment/secret-redaction/derived-secret-leaves.js';
 import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
 import {
-  documentKeysOf,
   withDocumentsMasked,
   secretReferenceTest,
 } from '../../../deployment/secret-redaction/off-template-echo.js';
@@ -264,11 +263,8 @@ export function partitionHiddenDefinitionChanges(
   record: ResourceState
 ): { kept: PropertyDrift[]; hiddenPaths: string[] } {
   const observed = record.observedProperties ?? {};
-  const documents = documentKeysOf(record.properties ?? {}, secretReferenceTest());
   const isHidden = ({ path, stateValue, awsValue }: PropertyDrift): boolean =>
-    (RENDERED_DEFINITION_KEYS.has(path) ||
-      documents.has(path) ||
-      (typeof observed[path] === 'string' && typeof record.properties?.[path] === 'object')) &&
+    RENDERED_DEFINITION_KEYS.has(path) &&
     isMaskLeaf(stateValue) &&
     observed[path] !== undefined &&
     observed[path] !== stateValue &&
