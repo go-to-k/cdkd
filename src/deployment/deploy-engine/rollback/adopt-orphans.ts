@@ -23,6 +23,7 @@ import {
   maskAtCoordinates,
   noEchoCoordinatesOf,
 } from '../../secret-redaction.js';
+import { withDefinitionsMasked } from '../../secret-redaction/off-template-echo.js';
 import type { RollbackDeps } from './deps.js';
 
 export function redactOperationsForJournal<T extends CompletedOperation | FailedOperation>(
@@ -96,7 +97,7 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
       const previous = next.previousState;
       const adopted = adoptedOrphanRecords.get(deps.owner);
       const loaded = adopted?.has(op.logicalId) ? adopted.get(op.logicalId) : previous;
-      next.previousState = applyNoEchoPersist(
+      const redacted = applyNoEchoPersist(
         deps.noEchoRun(),
         deps.noEchoDeps(),
         op.logicalId,
@@ -115,6 +116,8 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
         undefined,
         true
       );
+      // As a save does: an earlier version may have left a secret in the snapshot.
+      next.previousState = withDefinitionsMasked({ own: redacted })['own']!;
     }
     return next as unknown as T;
   });

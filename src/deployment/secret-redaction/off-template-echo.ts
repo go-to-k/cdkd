@@ -1,4 +1,4 @@
-import { MIN_NEEDLE_LENGTH, isPlainObject } from './rules.js';
+import { priorUnderKeysOf } from '../../provisioning/readback-key-aliases.js';
 import { identityKeyFor } from './identity-keys.js';
 import {
   canonicalCoordinates,
@@ -9,7 +9,23 @@ import {
   valueAtCoordinate,
   type NoEchoCoordinate,
 } from './noecho-leaves.js';
-import { mentionsMask, opensDynamicReferenceTo } from './recorded-secrecy.js';
+import {
+  type SecretReferenceTest,
+  secretReferenceTest,
+  type ProvenPublicValue,
+  plaintextFor,
+  secretReferenceLeaves,
+  listPairing,
+  readbackValueAt,
+  readbackPathOf,
+  possiblePathsOf,
+} from './off-template-echo/pairing.js';
+import {
+  isRenderedKey,
+  documentProofOf,
+  withDocumentsMasked,
+} from './off-template-echo/readback-documents.js';
+import { isMaskLeaf, mentionsMask, opensDynamicReferenceTo } from './recorded-secrecy.js';
 import { dynamicReferenceTokens } from './redact-path/reference-tokens.js';
 import {
   isOffTemplateByProperties,
@@ -17,7 +33,29 @@ import {
   removedKeyOf,
   type PriorSecretRecord,
 } from './removed-secret-keys.js';
-import { priorUnderKeysOf } from '../../provisioning/readback-key-aliases.js';
+import {
+  isRenderedElsewhere,
+  maskRenderedDefinition,
+  provenDefinitionHashOf,
+  type DefinitionEvidence,
+} from './rendered-definition.js';
+import { MIN_NEEDLE_LENGTH, isPlainObject } from './rules.js';
+export {
+  secretReferenceTest,
+  plaintextFor,
+  secretReferenceLeaves,
+  corroborates,
+  listPairing,
+  type SecretReferenceTest,
+  type ProvenPublicValue,
+} from './off-template-echo/pairing.js';
+export {
+  documentKeysOf,
+  documentProofOf,
+  treesOfTexts,
+  withDocumentsMasked,
+  withDocumentsParsed,
+} from './off-template-echo/readback-documents.js';
 
 export interface OffTemplateEchoRecord {
   resourceType?: unknown;
@@ -26,22 +64,8 @@ export interface OffTemplateEchoRecord {
   physicalId?: unknown;
   noEchoLeaves?: unknown;
   observedMaskedLeaves?: unknown;
+  provenDefinitionHash?: string;
 }
-
-export type SecretReferenceTest = (token: string) => boolean;
-
-/**
- * A plain `ssm` token surviving in persisted properties names a SecureString, so it is secret
- * unless proven public.
- */
-export function secretReferenceTest(provenPublic?: ProvenPublicValue): SecretReferenceTest {
-  return (token) =>
-    opensDynamicReferenceTo(token, 'ssm-secure') ||
-    opensDynamicReferenceTo(token, 'secretsmanager') ||
-    (opensDynamicReferenceTo(token, 'ssm') && provenPublic?.(token) === undefined);
-}
-
-export type ProvenPublicValue = (token: string) => string | undefined;
 
 export function observedMaskedLeavesOf(record: {
   observedMaskedLeaves?: unknown;
@@ -59,173 +83,6 @@ export function withoutObservedMaskedLeaves(
     observed,
     leaves.map((coordinate) => ({ coordinate, value: null }))
   );
-}
-
-export function plaintextFor(recorded: string, readback: unknown): string | undefined {
-  if (typeof readback !== 'string' || readback === recorded || mentionsMask(readback)) {
-    return undefined;
-  }
-  const tokens = dynamicReferenceTokens(recorded);
-  if (tokens.length === 1) {
-    const at = recorded.indexOf(tokens[0]!);
-    const prefix = recorded.slice(0, at);
-    const suffix = recorded.slice(at + tokens[0]!.length);
-    if (
-      readback.length >= prefix.length + suffix.length &&
-      readback.startsWith(prefix) &&
-      readback.endsWith(suffix)
-    ) {
-      return readback.slice(prefix.length, readback.length - suffix.length);
-    }
-    return undefined;
-  }
-  return tokens.length > 1 ? readback : undefined;
-}
-
-export function secretReferenceLeaves(
-  bag: unknown,
-  isSecretReference: SecretReferenceTest
-): Array<{ coordinate: (string | number)[]; text: string }> {
-  const out: Array<{ coordinate: (string | number)[]; text: string }> = [];
-  const walk = (node: unknown, path: (string | number)[]): void => {
-    if (typeof node === 'string') {
-      if (dynamicReferenceTokens(node).some((token) => isSecretReference(token))) {
-        out.push({ coordinate: path, text: node });
-      }
-      return;
-    }
-    if (Array.isArray(node)) {
-      node.forEach((item, i) => walk(item, [...path, i]));
-      return;
-    }
-    if (isPlainObject(node)) {
-      for (const [key, value] of Object.entries(node)) walk(value, [...path, key]);
-    }
-  };
-  walk(bag, []);
-  return out;
-}
-
-export function corroborates(
-  live: unknown,
-  recorded: unknown,
-  isSecretReference: SecretReferenceTest
-): boolean {
-  if (typeof recorded === 'string') {
-    if (mentionsMask(recorded)) return true;
-    if (dynamicReferenceTokens(recorded).some((token) => isSecretReference(token))) {
-      return typeof live === 'string';
-    }
-    return live === recorded;
-  }
-  if (Array.isArray(recorded)) {
-    return (
-      Array.isArray(live) &&
-      live.length === recorded.length &&
-      recorded.every((item, i) => corroborates(live[i], item, isSecretReference))
-    );
-  }
-  if (isPlainObject(recorded)) {
-    return (
-      isPlainObject(live) &&
-      Object.entries(recorded).every(
-        ([key, value]) =>
-          Object.hasOwn(live, key) && corroborates(live[key], value, isSecretReference)
-      )
-    );
-  }
-  return live === recorded;
-}
-
-/**
- * Positional pairing needs every element to corroborate, else a reorder hands over another item's
- * public value.
- */
-export function listPairing(
-  live: readonly unknown[],
-  recorded: readonly unknown[],
-  isSecretReference: SecretReferenceTest
-): ((recordedIndex: number) => number | undefined) | undefined {
-  const key = identityKeyFor(live, recorded);
-  if (key !== undefined) {
-    // NaN and object identities keep the linear `===` scan: a Map key would match NaN to itself,
-    // which `===` never does.
-    let firstIndex: Map<unknown, number> | undefined;
-    return (index) => {
-      const element = recorded[index];
-      if (!isPlainObject(element)) return undefined;
-      const wanted = element[key];
-      if (typeof wanted === 'object' || Number.isNaN(wanted)) {
-        const found = live.findIndex((item) => isPlainObject(item) && item[key] === wanted);
-        return found < 0 ? undefined : found;
-      }
-      if (firstIndex === undefined) {
-        firstIndex = new Map();
-        live.forEach((item, i) => {
-          if (isPlainObject(item) && !firstIndex!.has(item[key])) firstIndex!.set(item[key], i);
-        });
-      }
-      return firstIndex.get(wanted);
-    };
-  }
-  if (
-    live.length === recorded.length &&
-    recorded.every((item, i) => corroborates(live[i], item, isSecretReference))
-  ) {
-    return (index) => index;
-  }
-  return undefined;
-}
-
-function readbackValueAt(
-  readback: unknown,
-  properties: unknown,
-  coordinate: NoEchoCoordinate,
-  isSecretReference: SecretReferenceTest
-): unknown {
-  let live = readback;
-  let recorded = properties;
-  for (const segment of coordinate) {
-    if (typeof segment === 'number') {
-      if (!Array.isArray(live) || !Array.isArray(recorded)) return undefined;
-      const index = listPairing(live, recorded, isSecretReference)?.(segment);
-      if (index === undefined) return undefined;
-      live = live[index];
-      recorded = recorded[segment];
-      continue;
-    }
-    if (!isPlainObject(live) || !Object.hasOwn(live, segment)) return undefined;
-    live = live[segment];
-    recorded = isPlainObject(recorded) ? recorded[segment] : undefined;
-  }
-  return live;
-}
-
-function readbackPathOf(
-  readback: unknown,
-  properties: unknown,
-  coordinate: NoEchoCoordinate,
-  isSecretReference: SecretReferenceTest
-): (string | number)[] | undefined {
-  const path: (string | number)[] = [];
-  let live = readback;
-  let recorded = properties;
-  for (const segment of coordinate) {
-    if (typeof segment === 'number') {
-      if (!Array.isArray(live) || !Array.isArray(recorded)) return undefined;
-      const index = listPairing(live, recorded, isSecretReference)?.(segment);
-      if (index === undefined) return undefined;
-      path.push(index);
-      live = live[index];
-      recorded = recorded[segment];
-      continue;
-    }
-    if (!isPlainObject(live) || !Object.hasOwn(live, segment)) return undefined;
-    path.push(segment);
-    live = live[segment];
-    recorded = isPlainObject(recorded) ? recorded[segment] : undefined;
-  }
-  return path;
 }
 
 function offTemplateEchoes(
@@ -329,7 +186,11 @@ function declaredValueAt(
     if (typeof segment === 'number') {
       if (!Array.isArray(live) || !Array.isArray(source)) return undefined;
       const pairing = listPairing(live, source, isSecretReference);
-      if (pairing === undefined) return valueAtCoordinate(bag, coordinate);
+      if (pairing === undefined) {
+        // A mask is what no item declares, or its entry would not have been recorded.
+        const own = valueAtCoordinate(bag, coordinate);
+        return isMaskLeaf(own) ? undefined : own;
+      }
       source = source[source.findIndex((_, i) => pairing(i) === segment)];
       live = live[segment];
       continue;
@@ -346,6 +207,10 @@ export interface OffTemplateEchoInput {
   readonly properties: Record<string, unknown>;
   readonly resolvedProperties?: Record<string, unknown>;
   readonly noEchoLeaves?: unknown;
+  readonly sourceProperties?: Record<string, unknown> | undefined;
+  readonly secretTexts?: readonly string[] | undefined;
+  readonly provenDefinitionHash?: string | undefined;
+  readonly isEditable?: boolean | undefined;
   readonly physicalId?: unknown;
   readonly previous?: unknown;
   readonly publicTokens?: ReadonlySet<string> | undefined;
@@ -424,12 +289,31 @@ function mayBeUnsent(
 export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   bag: Record<string, unknown>;
   leaves: (string | number)[][];
+  isDefinitionProven: boolean;
+  isDefinitionAsSent: boolean;
 } {
-  const { bag, properties, publicTokens } = input;
-  const readback = input.readback ?? bag;
+  const { properties, publicTokens } = input;
+  const readback = input.readback ?? input.bag;
   const resolved = input.resolvedProperties ?? properties;
   const physicalId = typeof input.physicalId === 'string' ? input.physicalId : '';
   const isSecretReference = secretReferenceTest(input.provenPublic);
+  const evidence: DefinitionEvidence = {
+    isSecretReference,
+    sent: input.resolvedProperties,
+    source: input.sourceProperties,
+    readback: input.readback,
+    secretTexts: input.secretTexts,
+    proof: input.provenDefinitionHash,
+    isEditable: input.isEditable,
+    isStored: input.readback === undefined && input.resolvedProperties === undefined,
+  };
+  const hiddenDocuments: (readonly (string | number)[])[] = [];
+  const definition = maskRenderedDefinition(
+    withDocumentsMasked(input.bag, properties, evidence, (path) => hiddenDocuments.push(path)),
+    properties,
+    evidence
+  );
+  const { bag } = definition;
   const needles = new Set<string>();
   const exact = new Set<string>();
   // `whole: false`: a readback value differing from the held plaintext is often an AWS placeholder
@@ -444,12 +328,15 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   };
   const corroborated = (live: unknown, held: unknown): boolean =>
     typeof held !== 'string' || mentionsMask(held) || held === live;
-  for (const coordinate of noEchoLeavesOf({ noEchoLeaves: input.noEchoLeaves }) ?? []) {
-    const live = readbackValueAt(readback, resolved, coordinate, isSecretReference);
-    const held = valueAtCoordinate(resolved, coordinate);
-    learn(live, corroborated(live, held));
-    learn(held);
-  }
+  const learnMasked = (coordinates: readonly NoEchoCoordinate[]): void => {
+    for (const coordinate of coordinates) {
+      const live = readbackValueAt(readback, resolved, coordinate, isSecretReference);
+      const held = valueAtCoordinate(resolved, coordinate);
+      learn(live, corroborated(live, held));
+      learn(held);
+    }
+  };
+  learnMasked(noEchoLeavesOf({ noEchoLeaves: input.noEchoLeaves }) ?? []);
   for (const { coordinate, text } of secretReferenceLeaves(properties, isSecretReference)) {
     const live = plaintextFor(
       text,
@@ -629,6 +516,14 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       }
     }
   }
+  const isNamedWithout = ((): ((leaf: unknown) => boolean) => {
+    const [inside, whole] = [[...needles], new Set(exact)];
+    return (leaf) =>
+      typeof leaf === 'string' &&
+      (whole.has(leaf) || inside.some((needle) => leaf.includes(needle)));
+  })();
+  // A value derived from a secret, such as one part of a split, is recorded as the mask only.
+  learnMasked(maskedStringLeaves(properties, isMaskLeaf));
   const found =
     needles.size === 0 && exact.size === 0
       ? []
@@ -637,6 +532,13 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     ...found.filter((coordinate) => {
       const leaf = valueAtCoordinate(bag, coordinate);
       if (leaf === undefined) return false;
+      if (
+        isRenderedKey(coordinate) &&
+        isMaskLeaf(leaf) &&
+        !isNamedWithout(valueAtCoordinate(readback, coordinate))
+      ) {
+        return false;
+      }
       return !(
         typeof leaf === 'string' &&
         !mentionsMask(leaf) &&
@@ -646,6 +548,8 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     // Name removed keys even if the scan rewrote them: the next pass resolves nothing, so only the
     // name keeps them masked.
     ...removedHits.filter((coordinate) => valueAtCoordinate(bag, coordinate) !== undefined),
+    ...definition.hidden,
+    ...hiddenDocuments,
   ];
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
   // Recorded entries never lapse on a changed leaf: nothing proves AWS dropped the secret, and its
@@ -664,6 +568,10 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     isOffTemplate(masked, properties, at, isSecretReference) ||
     (mayBeUnsent(input, properties, at) && differsFromTemplate(at));
   const kept = [...previous, ...unread].flatMap((coordinate): NoEchoCoordinate[] => {
+    if (isRenderedKey(coordinate) && isRenderedElsewhere(properties)) {
+      const isHidden = shown(coordinate) && holdsMaskAbove(coordinate);
+      if (isHidden || definition.isSettled) return isHidden ? [coordinate] : [];
+    }
     if (!shown(coordinate)) {
       return isOffTemplateByProperties(properties, coordinate) ? [coordinate] : [];
     }
@@ -677,7 +585,12 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     masked,
     kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate))
   );
-  return { bag: remasked, leaves: canonicalCoordinates([...kept, ...hits]) };
+  return {
+    bag: remasked,
+    leaves: canonicalCoordinates([...kept, ...hits]),
+    isDefinitionProven: definition.isProven,
+    isDefinitionAsSent: definition.isAsSent,
+  };
 }
 
 /** Without a readback keep the positions, else the next writer has nothing to find a kept value by. */
@@ -732,40 +645,6 @@ function lastItemPathOf(
 }
 
 /**
- * Every place `coordinate` can mean, as its item may be one `source` lacks at any level. With
- * `complete`, `source` held every item, so only a list that cannot be paired leaves it open.
- */
-function possiblePathsOf(
-  live: unknown,
-  source: unknown,
-  coordinate: NoEchoCoordinate,
-  isSecretReference: SecretReferenceTest,
-  complete = false
-): (string | number)[][] {
-  const [segment, ...rest] = coordinate;
-  if (segment === undefined) return [[]];
-  const below = (at: string | number, node: unknown, from: unknown): (string | number)[][] =>
-    possiblePathsOf(node, from, rest, isSecretReference, complete).map((path) => [at, ...path]);
-  if (typeof segment === 'string') {
-    if (!isPlainObject(live) || !Object.hasOwn(live, segment)) return [[...coordinate]];
-    return below(segment, live[segment], isPlainObject(source) ? source[segment] : undefined);
-  }
-  if (!Array.isArray(live)) return [];
-  const recorded: readonly unknown[] = Array.isArray(source) ? source : [];
-  const pairing = listPairing(live, recorded, isSecretReference);
-  const own = pairing?.(segment);
-  if (complete && pairing && own === undefined) return [];
-  const declared = new Set(pairing && recorded.map((_, i) => pairing(i)));
-  return live.flatMap((item, i) =>
-    i === own
-      ? below(i, item, recorded[segment])
-      : declared.has(i) || (complete && pairing)
-        ? []
-        : below(i, item, undefined)
-  );
-}
-
-/**
  * The record's masked positions in the list order of `bag`, its next snapshot. Kept without a
  * snapshot, a position is in template or in AWS order, or in an item the template dropped: each is
  * named.
@@ -793,11 +672,47 @@ export function leavesInOrderOf(
   });
 }
 
+/** Whether a snapshot of an earlier version may show a secret of `properties`. */
+function mayShowASecret(properties: Record<string, unknown>): boolean {
+  return (
+    isRenderedElsewhere(properties) ||
+    maskedStringLeaves(properties, isMaskLeaf).length > 0 ||
+    secretReferenceLeaves(properties, secretReferenceTest()).length > 0
+  );
+}
+
+/** For a save that writes records back as read: none keeps a definition an older version saved. */
+export function withDefinitionsMasked<R extends OffTemplateEchoRecord>(
+  resources: Record<string, R>
+): Record<string, R> {
+  return Object.fromEntries(
+    Object.entries(resources).map(([id, record]) => [
+      id,
+      record.observedProperties !== undefined && mayShowASecret(record.properties ?? {})
+        ? withOffTemplateEchoesMasked(record, {})
+        : record,
+    ])
+  );
+}
+
+/** The definition the snapshot of `record` holds, where that is known to hold no secret. */
+export function provenDefinitionOf(record: OffTemplateEchoRecord): [string, unknown][] {
+  const { observedProperties, provenDefinitionHash: proof } = record;
+  if (observedProperties === undefined || proof === undefined) return [];
+  const isProven = [false, true].some(
+    (isAsSent) => proof === provenDefinitionHashOf(observedProperties, isAsSent)
+  );
+  return isProven ? Object.entries(observedProperties).filter(([key]) => isRenderedKey([key])) : [];
+}
+
 export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
   record: R,
   raw: {
     readonly properties?: Record<string, unknown>;
     readonly readback?: Record<string, unknown>;
+    readonly source?: Record<string, unknown> | undefined;
+    readonly secretTexts?: readonly string[] | undefined;
+    readonly isEditable?: boolean;
   },
   publicTokens?: ReadonlySet<string>,
   earlier: readonly PriorSecretRecord[] = [],
@@ -822,12 +737,16 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     else delete next.observedMaskedLeaves;
     return next;
   }
-  const { bag, leaves } = maskOffTemplateEchoes({
+  const { bag, leaves, isDefinitionProven, isDefinitionAsSent } = maskOffTemplateEchoes({
     bag: observed,
     ...(raw.readback !== undefined && { readback: raw.readback }),
     properties: record.properties ?? {},
     ...(raw.properties !== undefined && { resolvedProperties: raw.properties }),
     noEchoLeaves: record.noEchoLeaves,
+    sourceProperties: raw.source,
+    secretTexts: raw.secretTexts,
+    isEditable: raw.isEditable ?? unsent,
+    provenDefinitionHash: record.provenDefinitionHash,
     physicalId: record.physicalId,
     previous: record.observedMaskedLeaves,
     publicTokens,
@@ -835,7 +754,15 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     unsent,
   });
   const previous = JSON.stringify(observedMaskedLeavesOf(record) ?? []);
-  if (bag === observed && JSON.stringify(leaves) === previous) {
+  // This pass hid each document it could not vouch for.
+  const proof = isDefinitionProven
+    ? provenDefinitionHashOf(bag, isDefinitionAsSent)
+    : documentProofOf(record.properties ?? {}, bag);
+  if (
+    bag === observed &&
+    JSON.stringify(leaves) === previous &&
+    proof === record.provenDefinitionHash
+  ) {
     if (leaves.length === 0 && record.observedMaskedLeaves !== undefined) {
       const next = { ...record };
       delete next.observedMaskedLeaves;
@@ -846,5 +773,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
   const next = { ...record, observedProperties: bag };
   if (leaves.length > 0) next.observedMaskedLeaves = leaves;
   else delete next.observedMaskedLeaves;
+  if (proof !== undefined) next.provenDefinitionHash = proof;
+  else delete next.provenDefinitionHash;
   return next;
 }

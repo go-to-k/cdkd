@@ -9971,6 +9971,7 @@
         "recreate-via-cc-api",
         "recreate-via-sdk-provider",
         "ref-shape-compound-cc-ids",
+        "rendered-definition-secrets",
         "replace-delete-first-failed-rollback",
         "replaced-delete-failed-rollback",
         "require-approval-broadening",
@@ -10561,6 +10562,10 @@
         ],
         "ref-shape-compound-cc-ids": [
           "l1"
+        ],
+        "rendered-definition-secrets": [
+          "l2",
+          "literal"
         ],
         "replace-delete-first-failed-rollback": [
           "l2",
@@ -15351,6 +15356,7 @@
         "bench-ccapi",
         "cc-removal-end-states",
         "migrate-from-cfn",
+        "rendered-definition-secrets",
         "ssm-document-replace",
         "wide-independent"
       ],
@@ -15366,6 +15372,10 @@
         ],
         "migrate-from-cfn": [
           "l1"
+        ],
+        "rendered-definition-secrets": [
+          "l1",
+          "literal"
         ],
         "ssm-document-replace": [
           "l1",
@@ -16553,6 +16563,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "iam-propagation-stress",
         "import-attribute-readback-final",
+        "rendered-definition-secrets",
         "replacement-immutable-name",
         "rollback-launch-template-version",
         "secret-substring-literal",
@@ -16572,6 +16583,10 @@
         ],
         "import-attribute-readback-final": [
           "l1"
+        ],
+        "rendered-definition-secrets": [
+          "l1",
+          "literal"
         ],
         "replacement-immutable-name": [
           "l2",

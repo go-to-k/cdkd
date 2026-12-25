@@ -92,7 +92,7 @@ describe('engine writers state the mark as the claim, in both directions (#5047)
     expect(outputs(false)).toEqual({ Out: RESOLVED_LEAF });
   });
 
-  it("the journal's `previousState` readback: a marked bag holds the token, an unmarked one its plaintext", () => {
+  it("the journal's `previousState` readback: a marked bag holds the token, an unmarked one a mask", () => {
     const journal = (marked: boolean): unknown => {
       const engine = makeBareEngine();
       const run = (engine as unknown as { secretsRun: { perResourceSecrets: Map<string, RecordedSecretValues> } }).secretsRun;
@@ -114,7 +114,8 @@ describe('engine writers state the mark as the claim, in both directions (#5047)
       return op!.previousState.observedProperties;
     };
     expect(journal(true)).toEqual({ Url: FRAMED_PERSISTED });
-    expect(journal(false)).toEqual({ Url: FRAMED_RESOLVED });
+    // Only an earlier version's record brings a plaintext here.
+    expect(journal(false)).toEqual({ Url: '***' });
   });
 
   it('`redactRollbackRecord` (the replay restore): a marked readback holds the token, an unmarked one its plaintext', () => {

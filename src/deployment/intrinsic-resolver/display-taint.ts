@@ -5,6 +5,7 @@ import { logOnlyValuesOf, recordLogOnlyValue } from '../secret-redaction/log-onl
 import { attributionRefusedParameters } from '../secret-redaction/nested-stack/parameter-tables.js';
 import { literalTextHoldsSubFloorSecret } from '../secret-redaction/positions.js';
 import { readsNoEchoSource } from '../secret-redaction/noecho-leaves.js';
+import { declaresNoEcho } from '../noecho-declared.js';
 import { boundPrintingBags } from '../resource-secrets-scope.js';
 import {
   mixesDynamicReference,
@@ -112,13 +113,27 @@ function bagsSignature(context: ResolverContext): string {
     .join(',');
 }
 
+/** By its declaration: its value is recorded only once a `Ref` to it resolves. */
+function isShortNoEcho(template: CloudFormationTemplate, name: string, value: unknown): boolean {
+  const declared = template.Parameters;
+  if (declared == null || !Object.hasOwn(declared, name) || !declaresNoEcho(declared[name])) {
+    return false;
+  }
+  return (Array.isArray(value) ? value : [value]).some((item) => {
+    const text = typeof item === 'string' || typeof item === 'number' ? String(item) : '';
+    return text !== '' && text.length < MIN_NEEDLE_LENGTH;
+  });
+}
+
 function computeTaintedNames(
   context: ResolverContext,
   template: CloudFormationTemplate
 ): ReadonlySet<string> {
   const passed: string[] = [];
   for (const [name, value] of Object.entries(context.parameters ?? {})) {
-    if (parameterDisplayTainted(name, value, context)) passed.push(name);
+    if (isShortNoEcho(template, name, value) || parameterDisplayTainted(name, value, context)) {
+      passed.push(name);
+    }
   }
   passed.push(...resourcesReadingTaintedCrossStack(template, crossStackTaintOf(context)));
   const key = JSON.stringify(passed.sort());

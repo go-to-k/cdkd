@@ -1,3 +1,4 @@
+import { renderedDefinitionSecretPaths } from '../../deployment/secret-redaction/rendered-definition.js';
 import {
   SFNClient,
   CreateStateMachineCommand,
@@ -449,69 +450,12 @@ export class StepFunctionsProvider implements ResourceProvider {
     return { baseline: this.canonicalizeDriftProperties(resourceType, baseline), aws };
   }
 
-  /**
-   * If the template body cannot be walked, return the whole `Definition`: over-masking is the safe
-   * direction.
-   */
   getDriftSecretPathAliases(
     _resourceType: string,
     properties: Record<string, unknown>,
     secretPaths: ReadonlySet<string>
   ): string[] {
-    const substitutions = properties['DefinitionSubstitutions'];
-    if (
-      substitutions === null ||
-      typeof substitutions !== 'object' ||
-      Array.isArray(substitutions)
-    ) {
-      return [];
-    }
-    const secretNames = Object.keys(substitutions).filter(
-      (name) =>
-        secretPaths.has('DefinitionSubstitutions') ||
-        [...secretPaths].some(
-          (p) =>
-            p === `DefinitionSubstitutions.${name}` ||
-            p.startsWith(`DefinitionSubstitutions.${name}.`)
-        )
-    );
-    if (secretNames.length === 0) return [];
-
-    const definitionString = properties['DefinitionString'];
-    const raw = definitionString !== undefined ? definitionString : properties['Definition'];
-    let body: unknown = raw;
-    if (typeof raw === 'string') {
-      try {
-        body = JSON.parse(raw) as unknown;
-      } catch {
-        return ['Definition'];
-      }
-    }
-    if (body === undefined || body === null || typeof body !== 'object') return ['Definition'];
-
-    const tokens = secretNames.map((name) => `\${${name}}`);
-    const carries = (text: string): boolean => tokens.some((t) => text.includes(t));
-    const aliases: string[] = [];
-    const walk = (value: unknown, path: string, arrayPath: string | undefined): void => {
-      if (typeof value === 'string') {
-        if (carries(value)) aliases.push(arrayPath ?? path);
-        return;
-      }
-      if (Array.isArray(value)) {
-        value.forEach((item, i) => walk(item, `${path}.${i}`, arrayPath ?? path));
-        return;
-      }
-      if (value !== null && typeof value === 'object') {
-        for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-          // A placeholder in a key puts the secret into the path itself, so mask the enclosing
-          // object.
-          if (carries(key)) aliases.push(arrayPath ?? path);
-          walk(child, `${path}.${key}`, arrayPath);
-        }
-      }
-    };
-    walk(body, 'Definition', undefined);
-    return [...new Set(aliases)];
+    return renderedDefinitionSecretPaths(properties, secretPaths);
   }
 
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
