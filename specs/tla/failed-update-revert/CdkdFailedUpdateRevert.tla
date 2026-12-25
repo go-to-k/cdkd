@@ -73,7 +73,8 @@
                     (main, #8750) marks nothing for it (failed-update-marks.ts#handlerRefusedUpdate,
                     handlerRefusedUpdate); before, it marked the patch's keys.
 
-                    SdkRoute: the update runs in an SDK provider.  MarkAccepted
+                    SdkRoute: the update runs in an SDK provider, which
+                    never deletes the resource it updates.  MarkAccepted
                     (main, #9326): unsettled-marks.ts#acceptedWriteNoter notes
                     the update once the SDK logs an accepted write
                     (accepted-writes.ts#noteAcceptedCall), and the journal
@@ -202,9 +203,10 @@ DeleteOutside ==
 Fail(k) ==
   /\ phase = "idle"
   /\ IF exists THEN k \in {"partial", "delete", "nothing", "notupdatable"} ELSE k = "notfound"
+  /\ ~(SdkRoute /\ k = "delete")
   /\ val' = IF k = "partial" THEN "new" ELSE val
   /\ exists' = (exists /\ k # "delete")
-  /\ uns' = IF SdkRoute THEN MarkAccepted /\ k \in {"partial", "delete"}
+  /\ uns' = IF SdkRoute THEN MarkAccepted /\ k = "partial"
             ELSE MarkSent /\ (k = "notfound" => ~MissingMarksNothing) /\ ~(RefusalMarksNothing /\ k = "notupdatable")
   /\ refused' = (k = "notupdatable")
   /\ remarked' \in (IF stale /\ uns' THEN BOOLEAN ELSE {FALSE})
