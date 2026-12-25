@@ -125,7 +125,10 @@ function plan(names: readonly string[]) {
   return { changes: rows.map(({ change }) => change), state, template };
 }
 
-function diffFails(names: readonly string[], checked: ReadonlySet<string> | undefined): boolean {
+async function diffFails(
+  names: readonly string[],
+  checked: ReadonlySet<string> | undefined
+): Promise<boolean> {
   const { changes, state, template } = plan(names);
   const checks = changeChecks(
     'S',
@@ -136,7 +139,7 @@ function diffFails(names: readonly string[], checked: ReadonlySet<string> | unde
     { resolutionFailed: false, exportNames: new Set() },
     {}
   );
-  const result = checks.checkChanges(new ChangeAllowance(RULES), 'any-change', checked);
+  const result = await checks.checkChanges(new ChangeAllowance(RULES), 'any-change', checked);
   return result.hasResourceChanges || result.outputsUncertain;
 }
 
@@ -171,31 +174,31 @@ function subsets(): string[][] {
 }
 
 describe('diff --recursive --fail-on any-change with --allow-change (#8589)', () => {
-  it('passes a parent whose only remaining row is a nested-stack update its child node checks', () => {
-    expect(diffFails(['nestedUpdate', 'allowedCode'], NESTED_IDS)).toBe(false);
-    expect(diffFails(['nestedParametersUpdate'], NESTED_IDS)).toBe(false);
+  it('passes a parent whose only remaining row is a nested-stack update its child node checks', async () => {
+    expect(await diffFails(['nestedUpdate', 'allowedCode'], NESTED_IDS)).toBe(false);
+    expect(await diffFails(['nestedParametersUpdate'], NESTED_IDS)).toBe(false);
   });
 
-  it('keeps the row when the child is not checked (no --recursive)', () => {
-    expect(diffFails(['nestedUpdate', 'allowedCode'], undefined)).toBe(true);
-    expect(diffFails(['nestedUpdate'], new Set(['SomeOtherRow']))).toBe(true);
+  it('keeps the row when the child is not checked (no --recursive)', async () => {
+    expect(await diffFails(['nestedUpdate', 'allowedCode'], undefined)).toBe(true);
+    expect(await diffFails(['nestedUpdate'], new Set(['SomeOtherRow']))).toBe(true);
   });
 
-  it('keeps nested creates, deletes and attribute changes, which the parent itself applies', () => {
-    expect(diffFails(['nestedCreate'], NESTED_IDS)).toBe(true);
-    expect(diffFails(['nestedDelete'], NESTED_IDS)).toBe(true);
-    expect(diffFails(['nestedAttributeUpdate'], NESTED_IDS)).toBe(true);
+  it('keeps nested creates, deletes and attribute changes, which the parent itself applies', async () => {
+    expect(await diffFails(['nestedCreate'], NESTED_IDS)).toBe(true);
+    expect(await diffFails(['nestedDelete'], NESTED_IDS)).toBe(true);
+    expect(await diffFails(['nestedAttributeUpdate'], NESTED_IDS)).toBe(true);
   });
 
   it('keeps a row whose recorded type is not a nested stack', async () => {
-    expect(diffFails(['typeSwap'], NESTED_IDS)).toBe(true);
+    expect(await diffFails(['typeSwap'], NESTED_IDS)).toBe(true);
     expect(await deployAsks(['typeSwap'])).toBe(true);
   });
 
-  it('still fails when a parent Output reads the nested stack', () => {
+  it('still fails when a parent Output reads the nested stack', async () => {
     const { changes, state, template } = plan(['nestedUpdate']);
     template.Outputs = { Out: { Value: { 'Fn::GetAtt': ['Inner', 'Outputs.X'] } } };
-    const result = changeChecks(
+    const result = await changeChecks(
       'S',
       new Map(changes.map((c) => [c.logicalId, c])),
       state,
@@ -211,11 +214,11 @@ describe('diff --recursive --fail-on any-change with --allow-change (#8589)', ()
   it.each(subsets().map((names) => [names.join('+'), names]))(
     'agrees with the deploy approval on %s',
     async (_label, names) => {
-      expect(diffFails(names as string[], NESTED_IDS)).toBe(await deployAsks(names as string[]));
+      expect(await diffFails(names as string[], NESTED_IDS)).toBe(await deployAsks(names as string[]));
     }
   );
 
-  it('derives the checked rows from the tree node children', () => {
+  it('derives the checked rows from the tree node children', async () => {
     const { changes, state, template } = plan(['nestedUpdate']);
     const checks = changeChecks(
       'S',
@@ -236,10 +239,10 @@ describe('diff --recursive --fail-on any-change with --allow-change (#8589)', ()
     } as unknown as DiffTreeNode;
     const leaf = { ...parent, children: [] } as DiffTreeNode;
     const allowance = new ChangeAllowance(RULES);
-    expect(checkAllowedChanges([parent], allowance, 'any-change', {}).get(parent)).toMatchObject({
+    expect((await checkAllowedChanges([parent], allowance, 'any-change', {})).get(parent)).toMatchObject({
       hasResourceChanges: false,
     });
-    expect(checkAllowedChanges([leaf], allowance, 'any-change', {}).get(leaf)).toMatchObject({
+    expect((await checkAllowedChanges([leaf], allowance, 'any-change', {})).get(leaf)).toMatchObject({
       hasResourceChanges: true,
     });
   });

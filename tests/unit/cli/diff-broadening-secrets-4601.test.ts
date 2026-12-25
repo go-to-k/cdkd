@@ -93,7 +93,7 @@ describe('cdkd diff --fail-on=broadening never prints a NoEcho value (go-to-k/cd
     expect(diff.changes.get('Pol')?.propertyChanges).toContainEqual(
       expect.objectContaining({ path: 'Roles', oldValue: ['(previous NoEcho value)'], newValue: ['***'] })
     );
-    const check = diff.checkChanges(new ChangeAllowance(['AWS::IAM::Policy#Roles.0']), 'any-change');
+    const check = await diff.checkChanges(new ChangeAllowance(['AWS::IAM::Policy#Roles.0']), 'any-change');
     expect(check.hasResourceChanges).toBe(false);
     expect(check.allowed).toHaveLength(1);
     expect(diff.constructPath('Pol')).toBe('S/***');

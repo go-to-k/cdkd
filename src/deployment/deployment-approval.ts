@@ -424,6 +424,59 @@ export async function approveLateReplacement(args: {
   }
 }
 
+/** Asks about permissions that broaden by a value the plan could not know; names no value. */
+export async function approveLateGrants(args: {
+  options: Pick<DeployEngineOptions, 'approveDeployment' | 'allowChange'>;
+  stackName: string;
+  change: ResourceChange;
+  records: Readonly<Record<string, ResourceState>>;
+  template?: CloudFormationTemplate | undefined;
+  onAsked?: () => void;
+  reportAllowed?: (message: string) => void;
+}): Promise<boolean> {
+  const level = 'broadening';
+  const { approveDeployment: approve, allowChange } = args.options;
+  if (approve === undefined) return true;
+  if (enclosingDeadlineExpired()) return false;
+  try {
+    let open: ResourceChange | undefined = args.change;
+    if (allowChange?.appliesTo(level)) {
+      const { changes, allowed } = allowChange.filter({
+        stackName: args.stackName,
+        check: level,
+        changes: [args.change],
+        records: args.records,
+        template: args.template,
+      });
+      if (allowed.length > 0) {
+        args.reportAllowed?.(formatAllowedChanges(allowed, `--require-approval=${level}`));
+      }
+      open = changes[0];
+    }
+    if (!open?.propertyChanges?.length) return true;
+    const rows = open.propertyChanges.map(
+      (pc) => safeMsg`  ${args.change.logicalId} (${args.change.resourceType}): ${pc.path}`
+    );
+    const approved = await whileEnclosingDeadlinesPaused(() =>
+      approve({
+        stackName: args.stackName,
+        level,
+        allowChangeCanHelp: true,
+        counts: { create: 0, update: 1, delete: 0 },
+        destructiveChanges: [],
+        securityChanges: [
+          'These permissions read a value this deploy changed, and grant more than the plan showed:',
+          ...rows,
+        ].join('\n'),
+      })
+    );
+    if (approve.autoApproves !== true) args.onAsked?.();
+    return approved;
+  } catch {
+    return false;
+  }
+}
+
 function approvalAfterTimeout(stackName: string): Error {
   return markNonRetryable(
     new CdkdError(
