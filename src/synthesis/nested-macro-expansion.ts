@@ -84,6 +84,18 @@ export function nestedTemplateBytes(templatePath: string): number {
   return template === undefined ? 0 : JSON.stringify(template).length;
 }
 
+/** The parameter names a nested-stack row passes its child; `unknown` when not a literal map. */
+function rowParameterKeys(template: unknown, logicalId: string): string[] | 'unknown' {
+  const resources = (template as { Resources?: unknown } | undefined)?.Resources;
+  const row = (resources as Record<string, { Properties?: unknown }> | undefined)?.[logicalId];
+  const params = (row?.Properties as { Parameters?: unknown } | undefined)?.Parameters;
+  if (params === undefined) return [];
+  if (params === null || typeof params !== 'object' || Array.isArray(params)) return 'unknown';
+  return Object.keys(params).some((k) => k.startsWith('Fn::') || k === 'Ref')
+    ? 'unknown'
+    : Object.keys(params);
+}
+
 function childPaths(
   template: unknown,
   templatePath: string
@@ -117,14 +129,25 @@ export function macroCarryingNestedTemplates(stack: Pick<StackInfo, 'nestedTempl
  * nested-stack rows.
  */
 export async function expandNestedTemplateMacros(
-  stack: Pick<StackInfo, 'nestedTemplates'>,
+  stack: Pick<StackInfo, 'nestedTemplates'> & { template?: unknown },
   expand: (
     template: CloudFormationTemplate,
-    templatePath: string
+    templatePath: string,
+    passed: ReadonlySet<string> | 'unknown'
   ) => Promise<CloudFormationTemplate>
 ): Promise<number> {
   let expandedCount = 0;
   const done = new Map<string, string>();
+  const passedByPath = new Map<string, Set<string> | 'unknown'>();
+  const notePassed = (parent: unknown, logicalId: string, childPath: string): void => {
+    const keys = rowParameterKeys(parent, logicalId);
+    const known = passedByPath.get(childPath);
+    if (keys === 'unknown' || known === 'unknown') {
+      passedByPath.set(childPath, 'unknown');
+      return;
+    }
+    passedByPath.set(childPath, new Set([...(known ?? []), ...keys]));
+  };
 
   const processFile = async (templatePath: string, depth: number): Promise<string> => {
     const memo = done.get(templatePath);
@@ -143,11 +166,13 @@ export async function expandNestedTemplateMacros(
 
     let changed = false;
     if (containsMacro(template)) {
-      template = await expand(template, templatePath);
+      template = await expand(template, templatePath, passedByPath.get(templatePath) ?? 'unknown');
       expandedCount++;
       changed = true;
     }
-    for (const { logicalId, childPath } of childPaths(template, templatePath)) {
+    const rows = childPaths(template, templatePath);
+    for (const { logicalId, childPath } of rows) notePassed(template, logicalId, childPath);
+    for (const { logicalId, childPath } of rows) {
       const next = await processFile(childPath, depth + 1);
       if (next === childPath) continue;
       const row = (template.Resources as Record<string, { Metadata?: Record<string, unknown> }>)[
@@ -168,6 +193,9 @@ export async function expandNestedTemplateMacros(
 
   const top = stack.nestedTemplates;
   if (top === undefined) return 0;
+  for (const [logicalId, templatePath] of Object.entries(top)) {
+    notePassed(stack.template, logicalId, templatePath);
+  }
   for (const [logicalId, templatePath] of Object.entries(top)) {
     const next = await processFile(templatePath, 1);
     if (next !== templatePath) top[logicalId] = next;

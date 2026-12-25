@@ -406,9 +406,14 @@ describe('Synthesizer — deferred / selection-aware macro expansion (issues #11
     // Only the macro-carrying stack expanded; STS resolved the default
     // state bucket inside the public method.
     expect(mockExpandMacros).toHaveBeenCalledTimes(1);
-    const opts = mockExpandMacros.mock.calls[0]?.[1] as { region: string; stateBucket: string };
+    const opts = mockExpandMacros.mock.calls[0]?.[1] as {
+      region: string;
+      stateBucket: string;
+      nested?: boolean;
+    };
     expect(opts.region).toBe('us-east-1');
     expect(opts.stateBucket).toBe('cdkd-state-123456789012');
+    expect(opts.nested).toBeUndefined();
     expect(result.stacks[0]?.template).toBe(EXPANDED_TEMPLATE);
     expect(result.stacks[1]?.template).toBe(PLAIN_TEMPLATE);
   });

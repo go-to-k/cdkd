@@ -2824,6 +2824,13 @@
       "scenarios": []
     },
     {
+      "name": "language-extensions",
+      "annotated": true,
+      "scenarios": [
+        "cfn-macro-expansion"
+      ]
+    },
+    {
       "name": "launchtemplate-asg-inplace",
       "annotated": false,
       "scenarios": []
@@ -4759,6 +4766,7 @@
       "scenario": "cfn-macro-expansion",
       "description": "CloudFormation macro / `Fn::Transform` expansion via transient CFn changeset round-trip (SAM, AWS::Include, AWS::LanguageExtensions, custom macros). See `docs/design/463-cfn-macros.md`.",
       "fixtures": [
+        "language-extensions",
         "macro-expansion"
       ]
     },
