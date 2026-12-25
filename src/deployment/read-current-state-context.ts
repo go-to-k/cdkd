@@ -59,6 +59,7 @@ export function buildReadCurrentStateContext(
   return {
     siblings,
     unreadKeys: new Set(),
+    secretKeys: new Set(),
     ...(ccApiRead && { ccApiRead: true }),
     ...(ownAttributes && { attributes: ownAttributes }),
     ...(ownObserved && { driftBaseline: ownObserved }),

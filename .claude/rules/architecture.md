@@ -76,9 +76,9 @@ A deliberate REFUSAL propagates out of `Fn::Sub` rather than being swallowed (is
 **CloudFormation fallback for cross-stack references** ([#1697](https://github.com/go-to-k/cdkd/issues/1697); default on, `--no-cfn-fallback` disables it on `deploy` / `diff`). When an `Fn::ImportValue` / same-account `Fn::GetStackOutput` reference is in no cdkd record that holds anything, it falls back to CloudFormation: `ListExports` (paginated, consumer's region) for `Fn::ImportValue`, `DescribeStacks` outputs (target region) for `Fn::GetStackOutput`. Invariants:
 
 - cdkd-first precedence is inherent — the fallback only runs on a cdkd miss.
-- A CFn-sourced resolution is WEAK (CloudFormation may delete the producer) but IS recorded in `state.imports` / `state.outputReads` under the CFn stack's NAME, so a producer migrated to cdkd under that name is protected (#9138). No schema change.
+- A CFn-sourced resolution is WEAK (CloudFormation may delete the producer) but IS recorded in `state.imports` / `state.outputReads` under the record name its migration takes (`<root>~<logicalId>` when nested, `cfn-record-name.ts`), so the migrated producer is protected (#9170). No schema change.
 - Lookup failures degrade to a warning plus the original not-found error.
 - The `RoleArn` (cross-account) path NEVER takes the fallback.
-- It relaxes `cdkd export`'s leaf-first migration ordering: remaining cdkd consumers resolve an exported producer's outputs through the fallback.
+- It relaxes `cdkd export`'s leaf-first ordering: remaining consumers resolve through it.
 
 Full design: [docs/cross-stack-internals.md](../../docs/cross-stack-internals.md).

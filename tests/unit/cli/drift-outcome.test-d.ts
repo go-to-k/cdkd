@@ -51,6 +51,7 @@ describe('DriftOutcome exhaustiveness (issue #2135)', () => {
           | 'noEchoParameter'
           | 'maskedEcho'
           | 'derivedSecret'
+          | 'secretInRecord'
           | 'captureMissed'
           | 'propertyNotRead'
         >(),
