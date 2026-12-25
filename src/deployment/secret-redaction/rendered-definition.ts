@@ -126,6 +126,14 @@ function literalsAround(source: unknown): Around | undefined {
   return { literals, isPlain };
 }
 
+/** Each part of `body` that the unresolved `source` does not spell; undefined when unknown. */
+export function filledSpansOf(body: string, source: unknown): Span[] | undefined {
+  const around = literalsAround(source);
+  return (
+    around && partsBetween(body, around.literals)?.map((part) => ({ ...part, text: undefined }))
+  );
+}
+
 /** Undefined when nothing tells where the secret stands; empty when it is an empty text. */
 function spansOfSent(body: string, source: unknown, texts: readonly string[]): Span[] | undefined {
   const held = texts.filter((text) => text !== '' && body.includes(text));

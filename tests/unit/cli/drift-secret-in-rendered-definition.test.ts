@@ -7,7 +7,7 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 const log = vi.hoisted(() => ({ lines: [] as string[] }));
 const VALUES = vi.hoisted(
   () =>
-    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531', shortpiece: 'someuser-w6V', breaker: 'q","leak":"tail9999' }) as Record<string, string>
+    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531', shortpiece: 'someuser-w6V', breaker: 'q","leak":"tail9999', port: '5432', shortport: '80', flag: 'true', portpiece: 'x-5432', newline: 'a\nleak: tail7777' }) as Record<string, string>
 );
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -184,6 +184,9 @@ const EXTRA = {
     Pb: { Type: 'String', NoEcho: true, Default: 'q","leak":"tail8888' },
     Pe: { Type: 'String', NoEcho: true, Default: '' },
     Pp: { Type: 'String', NoEcho: true, Default: 'someuser-j5U' },
+    Pn: { Type: 'String', NoEcho: true, Default: 'a\nleak: tail6666' },
+    Pport: { Type: 'String', NoEcho: true, Default: '5432' },
+    Pflag: { Type: 'String', NoEcho: true, Default: 'true' },
   },
 };
 
@@ -238,6 +241,15 @@ const inObject = (value: unknown): unknown =>
     item === '@' ? { 'Fn::Join': ['', ['x-', value, '-y']] } : item
   );
 const YAML_BODY = stringifyYaml(JSON.parse(asl('x-@-y')));
+const policyOf = (value: unknown): Bag => {
+  const body = JSON.stringify({
+    Version: '2012-10-17',
+    Statement: [{ Sid: 'x-@-y', Action: ['s3:GetObject'], Resource: 'as-is' }],
+  });
+  return {
+    Content: typeof value === 'string' ? body.replace('@', value) : joined(value, body),
+  };
+};
 const DOCUMENTS: Record<string, Shape> = {
   'SSM document, JSON': {
     route: ROUTES.document,
@@ -254,6 +266,31 @@ const DOCUMENTS: Record<string, Shape> = {
         typeof value === 'string' ? YAML_BODY.replace('@', value) : joined(value, YAML_BODY),
       DocumentFormat: 'YAML',
     }),
+  },
+  'SSM document, YAML list': {
+    route: ROUTES.document,
+    declare: (value) => ({
+      Content:
+        typeof value === 'string'
+          ? `schemaVersion: '2.2'\nl: [a, "x-${value}-y", as-is]\n`
+          : joined(value, `schemaVersion: '2.2'\nl: [a, "x-@-y", as-is]\n`),
+      DocumentFormat: 'YAML',
+    }),
+  },
+  'policy the service completes': {
+    route: reread((content) => {
+      const policy = JSON.parse(content);
+      return { Id: 'default', ...policy, Statement: [...policy.Statement, { Sid: 'Own' }] };
+    }),
+    declare: (value) => policyOf(value),
+  },
+  'policy the service shortens': {
+    route: reread((content) => {
+      const { Statement, ...policy } = JSON.parse(content);
+      const [{ Action, ...only }] = Statement;
+      return { ...policy, Statement: { ...only, Action: Action[0] } };
+    }),
+    declare: (value) => policyOf(value),
   },
   'SSM document, object': {
     route: ROUTES.document,
@@ -524,9 +561,63 @@ describe('a secret in a definition the service reads back rendered', () => {
     expect(await leaksOfDrift(h, shape, kind, h.states.get(STACK)!)).toEqual([]);
   });
 
+  const HIDDEN_PLACES: Record<string, string> = {
+    'a JSON key': '{"plain":"as-is","k-@":1}',
+    'a nested JSON key': '{"plain":"as-is","l":[{"k-@":{"a":"b"}}]}',
+    'a YAML key': 'plain: as-is\nk-@: 1\n',
+    'a quoted YAML key': 'plain: as-is\nm:\n  "k-@": [1]\n',
+    'a YAML comment': '# @\nplain: as-is\n',
+    'a member another one replaces': '{"plain":"@","plain":"as-is"}',
+  };
+  const NEWLINE_KINDS: Record<string, Kind> = {
+    'value that holds a line': { value: ref('newline'), secret: 'tail7777', rotates: 'newline' },
+    'NoEcho value that holds a line': { value: { Ref: 'Pn' }, secret: 'tail6666' },
+  };
+  const KEY_ROWS = Object.entries(HIDDEN_PLACES).flatMap(([place, body]) =>
+    Object.entries({ ...KINDS, ...NEWLINE_KINDS })
+      // Elsewhere such a value makes the text no document, which the service refuses.
+      .filter(([kind]) => !/ends its text|holds a line/.test(kind) || place === 'a YAML comment')
+      .map(([kindName, kind]) => [place, kindName, body, kind] as const)
+  );
+  it.each(KEY_ROWS)('a secret in %s of a document, %s: nothing shows it', async (...row) => {
+    const [place, , body, kind] = row;
+    const h = await movedReadbackHarness(ROUTES.document);
+    const declare = (): Bag => ({
+      Name: 'n',
+      Content:
+        typeof kind.value === 'string' ? body.replace('@', kind.value) : joined(kind.value, body),
+      DocumentFormat: place.includes('YAML') ? 'YAML' : 'JSON',
+    });
+    await h.deploy(declare(), { extra: EXTRA });
+    await h.deploy(declare(), { extra: { ...EXTRA, Description: 'd' }, other: 'two' });
+    const state = h.states.get(STACK)!;
+    expect(shows(state, kind.secret)).toBe(false);
+    expect(shows(h.journal, kind.secret)).toBe(false);
+    const { exit, isDrifted } = await verdictOf(h, ROUTES.document, state);
+    expect({ exit, isDrifted }).toEqual({ exit: 0, isDrifted: false });
+    const editKeys =
+      (edit: (key: string) => string) =>
+      ({ live }: MovedHarness): void => {
+        const walk = (value: unknown): unknown => {
+          if (Array.isArray(value)) return value.map(walk);
+          if (value === null || typeof value !== 'object') return value;
+          return Object.fromEntries(Object.entries(value).map(([k, v]) => [edit(k), walk(v)]));
+        };
+        const parsed = parseYaml(live.definition!, { uniqueKeys: false });
+        live.definition = JSON.stringify(walk(parsed));
+      };
+    const edits = {
+      ...EDITS,
+      'key changed': editKeys((key) => key.replace('k-', 'n-')),
+      'key replaced': editKeys((key) => (key.startsWith('k-') ? 'other' : key)),
+    };
+    const shape = { route: ROUTES.document, declare };
+    expect(await leaksOfDrift(h, shape, kind, state, edits)).toEqual([]);
+  });
+
   const SHOWN = ROWS.filter(([, , shape]) => shape.route !== ROUTES.echo);
   // The others are lists and maps as any property is.
-  const TEXT_IN_STATE = DOCUMENT_ROWS.filter(([name]) => !/object$|without names/.test(name));
+  const TEXT_IN_STATE = DOCUMENT_ROWS.filter(([name]) => !/object$|without names|YAML list|policy/.test(name));
   it.each([...SHOWN, ...TEXT_IN_STATE])('%s, %s: drift prints none that moved in AWS', async (...row) => {
     const [, , shape, kind] = row;
     const leaks: string[] = [];
@@ -601,17 +692,121 @@ describe('a secret in a definition the service reads back rendered', () => {
       'NoEcho value that ends its text',
     ],
   };
+  /** The state after `--accept` saved an edit of a property that holds no secret. */
+  const acceptedBeside = async (h: MovedHarness, route: Route, state: StackState): Promise<StackState> => {
+    const provider = h.provider as ResourceProvider;
+    const read = provider.readCurrentState!.bind(provider);
+    const key =
+      route.type === 'AWS::StepFunctions::StateMachine'
+        ? 'RoleArn'
+        : route.type === 'AWS::SSM::Document'
+          ? 'DocumentType'
+          : 'Name';
+    provider.readCurrentState = async (...args) => ({
+      ...((await read(...args)) as Bag),
+      [key]: 'edited',
+    });
+    await drift(h, route, state, ['--accept', '--yes']);
+    const saved = mockSaveState.mock.calls.at(-1)?.[2];
+    expect(saved?.resources['R']!.observedProperties![key]).toBe('edited');
+    return saved!;
+  };
+  /** An accept beside these masks what the declared document does not spell. */
+  const MASKED_BY_ACCEPT: Record<string, string[]> = {
+    'policy the service completes': ['whole', 'digits'],
+    'object read back as text': ['whole', 'digits'],
+  };
   it.each([...SHOWN, ...DOCUMENT_ROWS])('%s, %s: an unchanged stack keeps its exit code', async (...row) => {
     const [shapeName, kindName, shape, kind] = row;
     const h = await movedReadbackHarness(shape.route);
     const exit = INCOMPLETE[shapeName]?.includes(kindName) ? 2 : 0;
+    const verdicts: Record<string, unknown> = {};
+    const note = async (save: string, state: StackState): Promise<void> => {
+      const { exit: own, isDrifted } = await verdictOf(h, shape.route, state);
+      verdicts[save] = { exit: own, isDrifted };
+      expect(shows(state, kind.secret), save).toBe(false);
+    };
     for (const other of ['one', 'two', 'three']) {
       await h.deploy(shape.declare(kind.value), { extra: EXTRA, other });
-      expect(await verdictOf(h, shape.route, h.states.get(STACK)!), other).toMatchObject({
-        exit,
-        isDrifted: false,
-      });
+      await note(other, h.states.get(STACK)!);
     }
+    await note('accept', await acceptedBeside(h, shape.route, h.states.get(STACK)!));
+    const same = { exit, isDrifted: false };
+    const accept = MASKED_BY_ACCEPT[shapeName]?.includes(kindName) ? { ...same, exit: 2 } : same;
+    expect(verdicts).toEqual({ one: same, two: same, three: same, accept });
+  });
+
+  it.each(['Inputs', 'Outputs', 'InputVariables', 'StopSequences'])(
+    'an empty list of %s, which only the service adds, leaves the flow comparable',
+    async (added) => {
+      const route: Route = {
+        ...ROUTES.flow,
+        render: (sent) => {
+          const model = ROUTES.flow.render(sent as never) as Bag;
+          model['Definition'].States.A[added] = [];
+          return model;
+        },
+      };
+      for (const [name, kind] of Object.entries(KINDS)) {
+        if (name.endsWith('ends its text') || name === 'base64') continue;
+        const h = await movedReadbackHarness(route);
+        const shape = textFilled(route);
+        for (const other of ['one', 'two']) {
+          await h.deploy(shape.declare(kind.value), { extra: EXTRA, other });
+          const state = h.states.get(STACK)!;
+          expect(shows(state, kind.secret), name).toBe(false);
+          expect((await verdictOf(h, route, state)).exit, `${name} ${other}`).toBe(0);
+        }
+        editLive(h, (t) => t.split('as-is').join('changed'));
+        const { isDrifted } = await verdictOf(h, route, h.states.get(STACK)!);
+        expect(isDrifted, name).toBe(true);
+      }
+    }
+  );
+
+  const SCALARS: Record<string, unknown> = {
+    'number of a reference': ref('port'),
+    'short number of a reference': ref('shortport'),
+    'boolean of a reference': ref('flag'),
+    'number of a piece': piece(ref('portpiece')),
+    'number of a NoEcho parameter': { Ref: 'Pport' },
+    'boolean of a NoEcho parameter': { Ref: 'Pflag' },
+  };
+  const PLACES: Record<string, (value: unknown) => Bag> = {
+    'a property': (value) => ({ Port: value }),
+    'a map': (value) => ({ Rule: { FromPort: value, Text: 'as-is' } }),
+    'a named list': (value) => ({ Rules: [{ Name: 'a', FromPort: value }, { Name: 'b' }] }),
+    'a list': (value) => ({ Ports: [value, 'as-is'] }),
+  };
+  it.each(
+    Object.keys(SCALARS).flatMap((kind) => Object.keys(PLACES).map((place) => [kind, place] as const))
+  )('a %s in %s that reads back as one is no drift after any save', async (kind, place) => {
+    const typed = (value: unknown): unknown =>
+      JSON.parse(JSON.stringify(value), (_key, item) =>
+        ['5432', '80', 'true'].includes(item) ? JSON.parse(item) : item
+      );
+    const route: Route = {
+      type: 'AWS::Bedrock::Prompt',
+      provisionedBy: 'cc-api',
+      render: (sent) => typed(sent) as Bag,
+    };
+    const h = await movedReadbackHarness(route);
+    const properties = PLACES[place]!(SCALARS[kind]);
+    const exits: Record<string, number> = {};
+    for (const other of ['one', 'two', 'three']) {
+      await h.deploy(properties, { extra: EXTRA, other });
+      exits[other] = (await verdictOf(h, route, h.states.get(STACK)!)).exit;
+    }
+    if (kind.endsWith('of a reference')) {
+      // What stands beside the reference is as it was sent, so an edit of it is seen.
+      const live = h.live.model!;
+      h.live.model = JSON.parse(JSON.stringify(live).replace(/5432|80|true/, '91')) as Bag;
+      expect((await verdictOf(h, route, h.states.get(STACK)!)).isDrifted).toBe(true);
+      h.live.model = live;
+    }
+    const accepted = await acceptedBeside(h, route, h.states.get(STACK)!);
+    exits['accept'] = (await verdictOf(h, route, accepted)).exit;
+    expect(exits).toEqual({ one: 0, two: 0, three: 0, accept: 0 });
   });
 
   it('shows a definition whole once a deploy takes its secret out', async () => {
@@ -884,8 +1079,46 @@ describe('a secret in a definition the service reads back rendered', () => {
     ['AWS::ApiGateway::RestApi', 'Policy'],
     ['AWS::IAM::Role', 'AssumeRolePolicyDocument'],
     ['AWS::IAM::ManagedPolicy', 'PolicyDocument'],
+    ['AWS::IAM::Policy', 'PolicyDocument'],
     ['AWS::SSM::Parameter', 'Policies', (read) => [read]],
   ];
+  /** The same below a property that is itself a list or a map. */
+  const PARSED_WITHIN: [string, string, (document: unknown) => unknown][] = [
+    ...['AWS::IAM::Role', 'AWS::IAM::User', 'AWS::IAM::Group'].map(
+      (type): [string, string, (document: unknown) => unknown] => [
+        type,
+        'Policies',
+        (document) => [
+          { PolicyName: 'a', PolicyDocument: asl('other') },
+          { PolicyName: 'b', PolicyDocument: document },
+        ],
+      ]
+    ),
+    ['AWS::DynamoDB::Table', 'ResourcePolicy', (document) => ({ PolicyDocument: document })],
+  ];
+  it.each(PARSED_WITHIN)('%s: a secret in a text within %s is not saved', async (type, key, within) => {
+    const route: Route = {
+      type,
+      provisionedBy: 'cc-api',
+      render: (sent) =>
+        JSON.parse(JSON.stringify(sent), (name, value) =>
+          name === 'PolicyDocument' ? JSON.parse(value) : value
+        ),
+    };
+    const wrong: string[] = [];
+    for (const [name, kind] of Object.entries(KINDS)) {
+      const h = await movedReadbackHarness(route);
+      for (const other of ['one', 'two']) {
+        await h.deploy({ [key]: within(folded(kind.value)) }, { extra: EXTRA, other });
+        const state = h.states.get(STACK)!;
+        expect(state.resources['R']!.observedProperties?.[key], name).toBeDefined();
+        if (shows(state, kind.secret)) wrong.push(`${name} ${other}: saved`);
+        const { exit, isDrifted } = await verdictOf(h, route, state);
+        if (exit !== 0 || isDrifted) wrong.push(`${name} ${other}: exit ${exit}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
   it.each(PARSED)('%s: a secret in a text %s is not saved', async (type, key, held) => {
     const route: Route = {
       type,

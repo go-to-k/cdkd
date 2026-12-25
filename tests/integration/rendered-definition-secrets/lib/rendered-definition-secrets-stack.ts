@@ -79,10 +79,8 @@ export class RenderedDefinitionSecretsStack extends cdk.Stack {
                     ModelId: 'amazon.nova-lite-v1:0',
                     TemplateType: 'TEXT',
                     TemplateConfiguration: {
-                      Text: {
-                        Text: 'x-${Piece}-y {{topic}}',
-                        InputVariables: [{ Name: 'topic' }],
-                      },
+                      // Without its InputVariables, which AWS adds empty.
+                      Text: { Text: 'x-${Piece}-y {{topic}}' },
                     },
                   },
                 },
@@ -94,7 +92,7 @@ export class RenderedDefinitionSecretsStack extends cdk.Stack {
           {
             Name: 'Out',
             Type: 'Output',
-            // Without its Configuration, which AWS adds.
+            Configuration: { Output: {} },
             Inputs: [{ Name: 'document', Type: 'String', Expression: '$.data' }],
           },
         ],

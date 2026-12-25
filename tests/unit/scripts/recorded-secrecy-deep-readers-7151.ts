@@ -420,6 +420,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "finds the reference tokens the replay resolves: it needs the marker KIND, and a plaintext leaf has nothing to resolve",
   },
+  'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#withDocumentsMasked#isMaskLeaf(raw)': {
+    count: 1,
+    why: 'the text as sent, which a save that sent nothing spells as the mask (go-to-k/cdkd#9221): it then proves nothing of a key, and the snapshot stays as the write left it',
+  },
+  'src/deployment/secret-redaction/off-template-echo.ts#declaredValueAt#isMaskLeaf(own)': {
+    count: 1,
+    why: 'a masked leaf of a list no item of which can be paired (go-to-k/cdkd#9221); a wrong yes keeps its `observedMaskedLeaves` entry, so it stays named as not compared',
+  },
   'src/deployment/secret-redaction/rendered-definition/marked-text.ts#holdsSecret#mentionsMask(text)': {
     count: 1,
     why: 'the mask inside a declared text marks a secret place (go-to-k/cdkd#9221); a wider `masked` hides MORE of the definition, never less',

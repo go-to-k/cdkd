@@ -9,6 +9,7 @@ import {
   render,
   spansOfRecorded,
   type MarkedDefinition,
+  type Span,
 } from './rendered-definition/marked-text.js';
 import {
   hasOnlyPlacesOf,
@@ -30,7 +31,10 @@ function parsedDocument(text: string): unknown {
   const json = parsedJson(text);
   if (json !== undefined) return json;
   try {
-    return parseYaml(text, { logLevel: 'error' }) as unknown;
+    const yaml = parseYaml(text, { logLevel: 'error' }) as unknown;
+    // Refuses an alias that stands inside its own anchor.
+    JSON.stringify(yaml);
+    return yaml;
   } catch {
     return undefined;
   }
@@ -42,7 +46,14 @@ export function markedDocumentOf(
   isSecretReference: SecretTest
 ): MarkedDefinition | undefined {
   const spans = spansOfRecorded(declared, isSecretReference);
-  if (spans.length === 0) return undefined;
+  return spans.length === 0 ? undefined : markedAt(declared, spans, isSecretReference);
+}
+
+function markedAt(
+  declared: string,
+  spans: readonly Span[],
+  isSecretReference: SecretTest
+): MarkedDefinition {
   if (declared.includes(MARK)) return { text: declared, parsed: undefined, secrets: [] };
   const json = render(declared, spans, undefined, isSecretReference, () => false);
   if (json.parsed !== undefined) return json;
@@ -63,6 +74,41 @@ export function markedDocumentOf(
 }
 
 const isTree = (value: unknown): value is object => typeof value === 'object' && value !== null;
+
+/** Whether no secret stands in a comment, or in a member another one replaces. */
+function holdsEveryMark({ parsed, secrets }: MarkedDefinition): boolean {
+  const text = JSON.stringify(parsed) ?? '';
+  return secrets.every((_, i) => text.includes(`${MARK}${i}${MARK}`));
+}
+
+function holdsMarkedKey(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(holdsMarkedKey);
+  return (
+    isTree(value) &&
+    Object.entries(value).some(([key, child]) => key.includes(MARK) || holdsMarkedKey(child))
+  );
+}
+
+/** Whether `sent`, a document whose secrets stand at `spans`, has none outside its values. */
+export function holdsSecretsInValuesOnly(sent: string, spans: readonly Span[]): boolean {
+  const marked = markedAt(sent, spans, () => false);
+  return (
+    isTree(marked.parsed) &&
+    !holdsMarkedKey(marked.parsed) &&
+    hasSameShape(marked.parsed, parsedDocument(sent))
+  );
+}
+
+/** The document `declared` spells with its references; undefined unless each stands in a value. */
+export function declaredTreeOf(
+  declared: string,
+  isSecretReference: SecretTest
+): object | undefined {
+  const spans = spansOfRecorded(declared, isSecretReference);
+  if (spans.length === 0 || !holdsSecretsInValuesOnly(declared, spans)) return undefined;
+  const parsed = parsedDocument(declared);
+  return isTree(parsed) ? parsed : undefined;
+}
 
 export function isMarkedTree(marked: MarkedDefinition | undefined): boolean {
   return marked !== undefined && isTree(marked.parsed);
@@ -100,14 +146,15 @@ export function placedDocument(
   const marked = markedDocumentOf(declared, isSecretReference);
   if (marked === undefined) return held;
   if (!isTree(held)) {
+    // A text that is no document may come back as the number or boolean it spells.
+    if (!isTree(marked.parsed)) return held;
     if (typeof held !== 'string') return SECRET_MASK;
-    return !isTree(marked.parsed) || spellsEach(tokensOf(declared, isSecretReference), held)
-      ? held
-      : SECRET_MASK;
+    return spellsEach(tokensOf(declared, isSecretReference), held) ? held : SECRET_MASK;
   }
   if (marked.parsed === undefined) return SECRET_MASK;
   // No document to place: the baseline walk masks each leaf at an unsent reference.
   if (sent === undefined && !isTree(marked.parsed)) return held;
+  if (!holdsEveryMark(marked)) return SECRET_MASK;
   if (isEditable && hasOtherKeys(marked.parsed, held)) return SECRET_MASK;
   const { places, texts } = placesOfMarked(marked);
   const isClean = places.every(({ path, harmless = [] }) => {

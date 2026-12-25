@@ -11,9 +11,12 @@ import { maskedStringLeaves } from '../removed-secret-keys.js';
 import {
   newlyMasked,
   isRenderedElsewhere,
+  filledSpansOf,
   type DefinitionEvidence,
 } from '../rendered-definition.js';
 import {
+  declaredTreeOf,
+  holdsSecretsInValuesOnly,
   isMarkedTree,
   markedDocumentOf,
   placedDocument,
@@ -24,6 +27,7 @@ import {
   secretReferenceLeaves,
   readbackPathOf,
   possiblePathsOf,
+  secretReferenceTest,
 } from './pairing.js';
 
 export const isRenderedKey = ([key]: NoEchoCoordinate): boolean =>
@@ -60,6 +64,29 @@ export function treesOfTexts(
   return documents;
 }
 
+/**
+ * `properties` as a source for a snapshot that holds its documents parsed: each is then paired
+ * member by member, where its text would leave no leaf certified.
+ */
+export function withDocumentsParsed(
+  properties: Record<string, unknown>,
+  bag: Record<string, unknown>,
+  isIncluded: (key: string) => boolean
+): Record<string, unknown> {
+  const isSecretReference = secretReferenceTest();
+  const parsed = secretReferenceLeaves(properties, isSecretReference).flatMap(
+    ({ coordinate, text }) => {
+      if (!isIncluded(String(coordinate[0])) || isRenderedKey(coordinate)) return [];
+      const at = readbackPathOf(bag, properties, coordinate, isSecretReference);
+      const held = at && valueAtCoordinate(bag, at);
+      if (held === undefined || held === null || typeof held !== 'object') return [];
+      const value = declaredTreeOf(text, isSecretReference);
+      return value === undefined ? [] : [{ coordinate: [...coordinate], value }];
+    }
+  );
+  return parsed.length === 0 ? properties : replaceAtCoordinates(properties, parsed);
+}
+
 /** Returns its first argument, with a mask or a recorded reference where a document holds a secret. */
 export function withDocumentsMasked(
   bag: Record<string, unknown>,
@@ -67,7 +94,7 @@ export function withDocumentsMasked(
   evidence: DefinitionEvidence,
   onHidden: (path: readonly (string | number)[]) => void = () => undefined
 ): Record<string, unknown> {
-  const { isSecretReference, sent, secretTexts, isEditable } = evidence;
+  const { isSecretReference, sent, source, secretTexts, isEditable } = evidence;
   let out = bag;
   const put = (at: readonly (string | number)[], next: unknown): void => {
     const held = valueAtCoordinate(out, at);
@@ -122,8 +149,29 @@ export function withDocumentsMasked(
     }
   }
   for (const coordinate of maskedStringLeaves(properties, isMaskLeaf)) {
-    const above = isDefinitionKey(coordinate) ? undefined : textAbove(coordinate);
-    if (above !== undefined) put(above, SECRET_MASK);
+    if (isDefinitionKey(coordinate)) continue;
+    const above = textAbove(coordinate);
+    if (above !== undefined) {
+      put(above, SECRET_MASK);
+      continue;
+    }
+    // No walk masks a key. Only a write tells whether the document has a secret in one.
+    const raw = valueAtCoordinate(sent, coordinate);
+    if (typeof raw !== 'string' || isMaskLeaf(raw)) continue;
+    const at = readbackPathOf(out, properties, coordinate, isSecretReference);
+    const places =
+      at === undefined
+        ? possiblePathsOf(out, properties, coordinate, isSecretReference, true)
+        : [at];
+    const trees = places.filter((place) => {
+      const held = valueAtCoordinate(out, place);
+      return held !== null && typeof held === 'object';
+    });
+    if (trees.length === 0) continue;
+    // A short secret is in no list of texts, so every part the template fills counts as one.
+    const spans = filledSpansOf(raw, valueAtCoordinate(source, coordinate));
+    if (spans !== undefined && holdsSecretsInValuesOnly(raw, spans)) continue;
+    for (const place of trees) put(place, SECRET_MASK);
   }
   return out;
 }

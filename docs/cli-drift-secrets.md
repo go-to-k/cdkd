@@ -61,8 +61,8 @@ cdkd does not compare what it hides, and names the resource as not compared:
   text around each placeholder, so an edit of that text is reported as `***`
   with exit code `1`. `--accept` and `--revert` both refuse the masked value, so
   the exit code can stay `1` until you put the text back or deploy a change. The
-  edit is only named where AWS adds members to the definition. A replaced value
-  is not seen.
+  edit is only named where AWS adds members to the definition, other than the
+  empty lists Bedrock adds to a flow. A replaced value is not seen.
 - Where state does not keep that text, an edit of the string that holds such a
   secret is not seen. The exit code is `0`, or `2` where the comparison was
   already incomplete. This is a `DefinitionString`
@@ -87,9 +87,9 @@ cdkd does not compare what it hides, and names the resource as not compared:
 The same applies to any property declared as JSON or YAML text that AWS reads
 back as an object, such as `Content` of `AWS::SSM::Document` or a policy
 document. A secret reference in it is found at its place, and an edit beside it
-is reported. The document is hidden whole when the secret ends its own text, or
-when AWS returns the document as text in another spelling and a secret in it is
-under 4 characters or is held only as `***`.
+is reported. The document is hidden whole when the secret ends its own text or
+stands in a key or a comment, or when AWS returns the document as text in another
+spelling and a secret in it is under 4 characters or is held only as `***`.
 
 Two moves of a value that state holds only as `***` are not detected, and the
 report prints it:

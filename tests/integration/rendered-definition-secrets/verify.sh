@@ -217,11 +217,12 @@ assert_no_version_holds_a_secret() { # usage: assert_no_version_holds_a_secret "
   fi
   echo "    $1: ${count} version(s) of state.json and every other object of the stack hold no secret"
 }
-write_marks() { # what changes when a machine or the flow is written
+write_marks() { # what changes when a machine, the document or the flow is written
   local arn
   for arn in "${TEXT_ARN}" "${FILLED_ARN}"; do
     aws stepfunctions describe-state-machine --state-machine-arn "${arn}" --region "${REGION}" --query revisionId --output text
   done
+  aws ssm describe-document --name "${DOC_NAME}" --region "${REGION}" --query Document.LatestVersion --output text
   aws cloudcontrol get-resource --type-name AWS::Bedrock::Flow --identifier "${FLOW_ID}" --region "${REGION}" \
     --query ResourceDescription.Properties --output text | jq -r '.UpdatedAt'
 }
@@ -277,7 +278,9 @@ assert_holds "Phase 1 live definition of TextMachine (pin)" "$(machine_definitio
 assert_holds "Phase 1 live definition of TextMachine (long)" "$(machine_definition "${TEXT_ARN}")" "x-${LONG}-y"
 assert_holds "Phase 1 live definition of FilledMachine (piece)" "$(machine_definition "${FILLED_ARN}")" "x-${PIECE}-y"
 assert_holds "Phase 1 live definition of FilledFlow (piece)" "$(flow_definition)" "x-${PIECE}-y"
-assert_eq "Phase 1 the member AWS adds to the flow" '{"Output":{}}' "$(flow_definition | jq -c '.Nodes[] | select(.Name == "Out") | .Configuration')"
+assert_eq "Phase 1 the members AWS adds to the flow" '[[],[],[]]' "$(flow_definition | jq -c '
+  (.Nodes | map({key: .Name, value: .}) | from_entries) as $n
+  | [$n.In.Inputs, $n.Out.Outputs, $n.Pr.Configuration.Prompt.SourceConfiguration.Inline.TemplateConfiguration.Text.InputVariables]')"
 assert_holds "Phase 1 live content of Doc (pin)" "$(document_content)" "x-${PIN}-y"
 assert_no_secret "Phase 1 state.json" "$(state_json)"
 assert_eq "Phase 1 observed public text of Doc" "as-is" "$(observed_document .description)"
@@ -299,16 +302,15 @@ assert_drift "Phase 2" 0
 
 echo "==> [${SECONDS}s] Phase 2b: an unchanged redeploy writes no definition"
 MARKS_BEFORE="$(write_marks)"
-assert_eq "Phase 2b values read" "3" "$(grep -cvE '^(null)?$' <<<"${MARKS_BEFORE}")"
+assert_eq "Phase 2b values read" "4" "$(grep -cvE '^(null)?$' <<<"${MARKS_BEFORE}")"
 DEPLOY_OUT="$(node "${LOCAL_DIST}" deploy "${STACK}" --app "${ASSEMBLY}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || {
   echo "FAIL: Phase 2b redeploy exited non-zero" >&2
   exit 1
 }
 assert_no_secret "Phase 2b deploy output" "${DEPLOY_OUT}"
-assert_eq "Phase 2b revision of each machine and update time of the flow" "${MARKS_BEFORE}" "$(write_marks)"
+assert_eq "Phase 2b revision of each machine, version of the document and update time of the flow" "${MARKS_BEFORE}" "$(write_marks)"
 
 echo "==> [${SECONDS}s] Phase 2c: drift reports public text edited by hand"
-FIRST_VERSION="$(aws ssm describe-document --name "${DOC_NAME}" --region "${REGION}" --query Document.DefaultVersion --output text)"
 DOC_BEFORE="$(document_content)"
 EDITED_VERSION="$(aws ssm update-document --name "${DOC_NAME}" --document-version '$LATEST' --document-format YAML \
   --content "${DOC_BEFORE//as-is/edited-by-hand}" --region "${REGION}" --query DocumentDescription.DocumentVersion --output text)"
@@ -323,7 +325,6 @@ for id in TextMachine FilledMachine; do
 done
 assert_drifted "Phase 2c" Doc "Content.description"
 set_definition "${FILLED_ARN}" "${FILLED_BEFORE}"
-set_default_document_version "${FIRST_VERSION}" "as-is"
 drift --revert --yes
 assert_eq "Phase 2c drift --revert exit code" "0" "${DRIFT_RC}"
 assert_no_secret "Phase 2c cdkd drift --revert" "${DRIFT_OUT}"
@@ -335,6 +336,13 @@ done
 assert_holds "Phase 2c TextMachine after the revert (public text)" "${AFTER}" "as-is"
 assert_holds "Phase 2c TextMachine after the revert (pin)" "${AFTER}" "x-${PIN}-y"
 assert_holds "Phase 2c TextMachine after the revert (long)" "${AFTER}" "x-${LONG}-y"
+for _ in $(seq 1 60); do
+  AFTER="$(document_content)"
+  if ! grep -qF -- "edited-by-hand" <<<"${AFTER}"; then break; fi
+  sleep 1
+done
+assert_holds "Phase 2c Doc after the revert (public text)" "${AFTER}" "as-is"
+assert_holds "Phase 2c Doc after the revert (pin)" "${AFTER}" "x-${PIN}-y"
 drift
 assert_eq "Phase 2c drift exit code after the revert" "0" "${DRIFT_RC}"
 # Reads every version saved so far, those of the deploys included.

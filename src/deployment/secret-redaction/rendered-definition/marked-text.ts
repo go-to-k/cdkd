@@ -229,9 +229,13 @@ export function spelled(
   return isWhole ? text : undefined;
 }
 
-/** A flow adds these lists to its nodes. */
+/** Bedrock adds these lists, empty, to the nodes and prompts of a flow. */
 export function isAddedList(key: string, value: unknown): boolean {
-  return /^(in|out)puts$/i.test(key) && Array.isArray(value) && value.length === 0;
+  return (
+    /^(inputs|outputs|inputVariables|stopSequences)$/i.test(key) &&
+    Array.isArray(value) &&
+    value.length === 0
+  );
 }
 
 /** Whether `text` may be `marked` with some value for each secret. */

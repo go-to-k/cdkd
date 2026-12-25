@@ -3,6 +3,7 @@ import { isPlainObject, MIN_NEEDLE_LENGTH } from '../rules.js';
 import { carriesSecretMask } from '../mask-only.js';
 import { subtreeHasDynamicReference } from './subtree.js';
 import { hasPlainPrototype } from './json-equality.js';
+import { isAddedList } from '../rendered-definition/marked-text.js';
 
 const DEFINITION_SOURCE_KEYS = ['DefinitionSubstitutions', 'DefinitionString', 'Definition'];
 
@@ -210,7 +211,9 @@ export function alignedSecretLeaf(root: unknown, leaf: SecretLeaf): { value: unk
       cursor = cursor[segment as number];
     } else {
       if (!isPlainObject(cursor)) return undefined;
-      const own = Object.keys(cursor);
+      const own = Object.entries(cursor)
+        .filter(([key, value]) => shape.has(key) || !isAddedList(key, value))
+        .map(([key]) => key);
       if (own.length !== shape.size || own.some((k) => !shape.has(k))) return undefined;
       if (!Object.hasOwn(cursor, segment)) return undefined;
       cursor = cursor[segment as string];
@@ -244,7 +247,9 @@ export function spelledKeysOf(properties: Record<string, unknown>): Set<string> 
 export function someKeyIsUnspelled(value: unknown, spelled: (key: string) => boolean): boolean {
   if (Array.isArray(value)) return value.some((item) => someKeyIsUnspelled(item, spelled));
   if (isPlainObject(value)) {
-    return Object.entries(value).some(([k, v]) => !spelled(k) || someKeyIsUnspelled(v, spelled));
+    return Object.entries(value).some(
+      ([k, v]) => !isAddedList(k, v) && (!spelled(k) || someKeyIsUnspelled(v, spelled))
+    );
   }
   return false;
 }

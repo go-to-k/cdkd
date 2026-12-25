@@ -53,6 +53,7 @@ export {
   documentKeysOf,
   treesOfTexts,
   withDocumentsMasked,
+  withDocumentsParsed,
 } from './off-template-echo/readback-documents.js';
 
 export interface OffTemplateEchoRecord {
@@ -184,7 +185,11 @@ function declaredValueAt(
     if (typeof segment === 'number') {
       if (!Array.isArray(live) || !Array.isArray(source)) return undefined;
       const pairing = listPairing(live, source, isSecretReference);
-      if (pairing === undefined) return valueAtCoordinate(bag, coordinate);
+      if (pairing === undefined) {
+        // A mask is what no item declares, or its entry would not have been recorded.
+        const own = valueAtCoordinate(bag, coordinate);
+        return isMaskLeaf(own) ? undefined : own;
+      }
       source = source[source.findIndex((_, i) => pairing(i) === segment)];
       live = live[segment];
       continue;
@@ -682,6 +687,16 @@ export function withDefinitionsMasked<R extends OffTemplateEchoRecord>(
         : record,
     ])
   );
+}
+
+/** The definition the snapshot of `record` holds, where that is known to hold no secret. */
+export function provenDefinitionOf(record: OffTemplateEchoRecord): [string, unknown][] {
+  const { observedProperties, provenDefinitionHash: proof } = record;
+  if (observedProperties === undefined || proof === undefined) return [];
+  const isProven = [false, true].some(
+    (isAsSent) => proof === provenDefinitionHashOf(observedProperties, isAsSent)
+  );
+  return isProven ? Object.entries(observedProperties).filter(([key]) => isRenderedKey([key])) : [];
 }
 
 export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(

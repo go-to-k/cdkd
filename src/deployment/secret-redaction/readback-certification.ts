@@ -205,6 +205,7 @@ export function refuseUncertifiedReadbackPositions(
   // needles and changes no verdict.
   mark?: boolean
 ): unknown {
+  if (bag === SECRET_MASK) return mark ? POSITION_DECIDED : bag;
   // The string check on `bag` stops a container being replaced by a scalar, which fabricates a
   // baseline.
   if (isDynamicReferenceString(source) && typeof bag === 'string') {
