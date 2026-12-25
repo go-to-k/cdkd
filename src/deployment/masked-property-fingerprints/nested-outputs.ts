@@ -1,7 +1,7 @@
 import { mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import { createHash } from 'node:crypto';
 import type { CloudFormationTemplate } from '../../types/resource.js';
-import { readsReference, textForm } from '../encoded-reference-text.js';
+import { readsReference, textForm, spellsAnyReference } from '../encoded-reference-text.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import {
   canonicalJson,
@@ -542,20 +542,30 @@ export async function passedParameterTextsFor(
     try {
       const { form } = await inputForm(expression, { ...newWalk(sources), spelledInForm: true });
       if (spellsReference(form)) texts.set(name, form);
-      else if (mentionsDynamicReference(canonicalJson(sources.template.Mappings ?? {}))) {
-        const earlier = {
+      else {
+        let told = true;
+        const held = {
           template: sources.template,
           conditions: sources.conditions,
           parameter: (parameter: string) => {
             const input = sources.parameterInput(parameter);
-            return input.kind === 'value' ? input.value : undefined;
+            if (input.kind === 'value') return input.value;
+            if (input.kind === 'secret' && typeof input.spelled === 'string') return input.spelled;
+            told = false;
+            return undefined;
           },
-          resolve: async (node: unknown) => (await sources.resolve(node)).value,
-          asSent: true as const,
+          resolve: async (node: unknown) => {
+            told = false;
+            return (await sources.resolve(node)).value;
+          },
         };
-        if (!readsReference(expression, earlier)) continue;
-        const { value } = await textForm(expression, earlier).catch(() => ({ value: undefined }));
-        if (spellsReference(value)) texts.set(name, value);
+        if (!readsReference(expression, held)) continue;
+        const none = { value: undefined };
+        const { value: text } = await textForm(expression, held).catch(() => none);
+        // Known to hold no reference: an earlier parent that passed one is a change.
+        if (told && text !== undefined && !spellsAnyReference(text)) continue;
+        const { value } = await textForm(expression, { ...held, asSent: true }).catch(() => none);
+        if (value !== undefined) texts.set(name, value);
       }
     } catch (error) {
       if (!(error instanceof UnknownInput)) throw error;

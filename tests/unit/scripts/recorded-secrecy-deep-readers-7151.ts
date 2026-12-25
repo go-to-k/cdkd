@@ -44,9 +44,9 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'keeps the mask on both sides of a comparison that only asks whether another leaf replaces the resource; nothing is printed or stored',
   },
-  'src/deployment/encoded-reference-text.ts#readsReference#mentionsDynamicReference(node)': {
+  "src/deployment/encoded-reference-text.ts#spellsAnyReference#mentionsDynamicReference(JSON.stringify(value) ?? '')": {
     count: 1,
-    why: 'needs the KIND: asks the template and what its parameters hold whether a reference is read; a mask is no reference, and nothing is printed or stored',
+    why: 'needs the KIND: whether a text a parent passes holds a reference; a mask is no reference, and nothing is printed or stored',
   },
   'src/deployment/encoded-reference-text.ts#textForm#mentionsDynamicReference(of)': {
     count: 1,

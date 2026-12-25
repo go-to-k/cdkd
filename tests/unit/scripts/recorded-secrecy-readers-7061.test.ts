@@ -1027,6 +1027,14 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'the whole bag decides on the mask alone: a reference there is what makes the record a candidate, so `masked` for a reference would end the feature',
   },
+  "src/deployment/encoded-reference-text.ts#readsStoredText#mentionsDynamicReference(JSON.stringify(from.resources[name]?.attributes) ?? '')": {
+    count: 1,
+    why: 'needs the KIND: a recorded answer that holds a reference makes the text that reads it unknown, so the resource is kept; a hit replaces nothing and prints nothing',
+  },
+  'src/deployment/unsent-reference-heal.ts#laterEdit#mentionsMask(stored)': {
+    count: 1,
+    why: 'a mask in the property only chooses the more careful sentence of a warning; no value is printed',
+  },
   'src/deployment/secret-redaction/recorded-literals.ts#holdsReference#mentionsDynamicReference(node)': {
     count: 1,
     why: "go-to-k/cdkd#7353: the keep's two fast paths, over the record's `properties` and the redacted output: a miss only skips putting a literal back (the redacted bag is returned as is), so a wider `masked` would only skip fewer bags",

@@ -149,7 +149,7 @@ async function named(name: string, node: unknown, from: ReferenceTextSources): P
   if (held === undefined) return resolved(node, from);
   return isPlain(held) || Array.isArray(held)
     ? textForm(held, from)
-    : { value: held, encoded: false };
+    : { value: held, encoded: typeof held === 'string' && holdsEncodedReference(held) };
 }
 
 async function resolved(node: unknown, from: ReferenceTextSources): Promise<TextForm> {
@@ -173,7 +173,7 @@ export function readsReference(node: unknown, from: ReferenceTextSources): boole
       : []),
   ];
   return (
-    names.some((name) => mentionsDynamicReference(JSON.stringify(from.parameter(name)) ?? '')) ||
+    names.some((name) => spellsAnyReference(from.parameter(name))) ||
     Object.values(node).some((child) => readsReference(child, from))
   );
 }
@@ -199,12 +199,13 @@ export async function referenceTextsPassed(
       (form) => form.value,
       () => UNKNOWN_TEXT
     );
-    if (value === UNKNOWN_TEXT || spells(value)) texts.set(name, value);
+    if (value === UNKNOWN_TEXT || spellsAnyReference(value)) texts.set(name, value);
   }
   return texts;
 }
 
-const spells = (value: unknown): boolean =>
+/** Whether a text holds a reference, as it is or encoded. */
+export const spellsAnyReference = (value: unknown): boolean =>
   mentionsDynamicReference(JSON.stringify(value) ?? '') ||
   stringsIn(value).some(holdsEncodedReference);
 

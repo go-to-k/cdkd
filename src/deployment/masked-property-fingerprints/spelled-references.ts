@@ -68,6 +68,18 @@ export async function spelledReferencesVerdict(
   return now.used.every((digest) => sent.includes(digest)) ? 'same' : 'moved';
 }
 
+/** Reads nothing for a record that does not say which references were sent. */
+export async function readsOtherReference(
+  record: unknown,
+  key: string,
+  fingerprinter: InputFingerprinter
+): Promise<boolean> {
+  return (
+    maskedPropertySpelledFingerprintsOf(record).has(key) &&
+    (await spelledReferencesVerdict(record, key, fingerprinter)) === 'moved'
+  );
+}
+
 /** `updated`: the resource is sent in this deploy, with the property as it is now. */
 export function unrecordedReferencesNote(logicalId: string, key: string, updated: boolean): string {
   return (
