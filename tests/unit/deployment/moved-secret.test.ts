@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   clearSecretsIn,
+  undeclaredListTexts,
   movedSecretTest,
   propertiesWithMovedSecrets,
   listedSecretsIn,
@@ -313,6 +314,7 @@ describe('movedSecretTest', () => {
           ]
         )
       ),
+      ['a new name in a list with a snapshot', { L: [{ S: '***', Name: 'b' }] }, { L: [{ S: 'v', Name: 'b', Added: 5 }] }, {}, ['L'], []],
       ['one of two equal texts new', { L: ['***', 'a', 'a'] }, { L: ['v', 'a', 'w'] }, {}, ['L'], []],
       [
         'an item more, at members the snapshot masks',
@@ -353,6 +355,20 @@ describe('movedSecretTest', () => {
       ['nothing', { T: '***', N: 'n' }, { T: '***', N: 'by hand' }, [], []],
     ])('finds a secret an old snapshot holds in clear: %s', (_name, properties, snapshot, maskedLeaves, found) => {
       expect(clearSecretsIn(snapshot, { properties, maskedLeaves }, secretReferenceTest())).toEqual(found);
+    });
+
+    it('finds the texts of a list with a secret that the template does not declare in clear', () => {
+      const properties = { L: [{ S: '***', N: 'a' }, { S: REF }], P: [{ N: 'a' }], Placed: ['***'] };
+      const snapshot = {
+        L: [{ S: 'moved', N: 'a' }, { S: '***', N: 'own', C: 5 }, { S: REF }, { S: 'a' }],
+        P: [{ N: 'other' }],
+        Placed: ['v'],
+        M: 'm',
+      };
+      const find = (isEach: boolean) =>
+        undeclaredListTexts(snapshot, { properties, placed: new Set(['Placed']) }, secretReferenceTest(), isEach);
+      expect(find(false)).toEqual([['L', 0, 'S']]);
+      expect(find(true)).toEqual([['L', 0, 'S'], ['L', 1, 'N']]);
     });
 
     it('names a property only where a changed list has several candidates', () => {
