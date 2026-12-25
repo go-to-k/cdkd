@@ -618,6 +618,11 @@ export async function buildDiffTree(args: {
         : new Map<string, SsmWrites>();
     const precedingStacks = [...preceding].map((id) => `${stackName}~${id}`);
     const childPreview = crossStackPreview?.seenAfter(precedingStacks);
+    const movedByParent = childMovedParameters.size > 0 && {
+      parentMovedParameters: childMovedParameters,
+      settledParentParameter: (name: string) =>
+        stackDiff.settledValue(passedParameter(resource, name)),
+    };
     const buildChild = (): Promise<DiffTreeNode> =>
       buildDiffTree({
         stackName: childStackName,
@@ -630,10 +635,7 @@ export async function buildDiffTree(args: {
         diffCalculator,
         parameters: childParameters,
         parentUnresolvedParameters: childUnresolvedParameters,
-        ...(childMovedParameters.size > 0 && {
-          parentMovedParameters: childMovedParameters,
-          settledParentParameter: (name) => stackDiff.settledValue(passedParameter(resource, name)),
-        }),
+        ...movedByParent,
         parentSecretParameters: childParametersReading(resource, stackDiff.readsSecret),
         onMovedOutputs: (names) => movedNestedOutputs.set(logicalId, names),
         parentRow: {

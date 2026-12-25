@@ -613,7 +613,19 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9031: the parent diff's masked new side, not a record: a hit only counts the parameter as changed, and only its name leaves",
   },
-  "src/cli/commands/diff-recursive/compute-stack-diff.ts#movedOutputs#isMaskLeaf(stored)": {
+  "src/analyzer/moved-grants.ts#isHidden#valueMentionsDynamicReference(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9340: asks whether a value can be compared for the permission check; a hit counts as a change that cannot be judged or as none, and no value is printed",
+  },
+  "src/analyzer/moved-grants.ts#isHidden#mentionsMask(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9340: asks whether a value can be compared for the permission check; a hit counts as a change that cannot be judged or as none, and no value is printed",
+  },
+  "src/cli/commands/diff-recursive/moved-outputs.ts#movedOutputsReader#isMaskLeaf(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: asks whether there is a recorded value to compare; only the output's name leaves",
+  },
+  "src/cli/commands/diff-recursive/moved-outputs.ts#movedOutputsReader#isMaskLeaf(stored)": {
     count: 2,
     why: "go-to-k/cdkd#9031: asks whether there is a stored value to compare; only the output's name leaves",
   },
