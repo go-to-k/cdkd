@@ -5647,6 +5647,12 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
 
   const TEMPLATE_KEY_EXPRESSIONS: ReadonlyArray<readonly [string, number, string]> = [
     [
+      'src/deployment/deploy-engine/owed-credential-copies.ts',
+      1,
+      'the name of the nested stack itself, `<stack>~<logicalId>`, as its state has it; an ' +
+        'in-memory map read back by that name, and a logical ID holds no `~`',
+    ],
+    [
       'src/deployment/deploy-engine/update/unsent-credential-reads.ts',
       1,
       'an attribute named `<logicalId>.<attribute>` in a warning only',
