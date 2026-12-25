@@ -109,6 +109,7 @@ describe('cdkd scrub repositions a stored Fn::Split piece (go-to-k/cdkd#7844)', 
       } as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       { dryRun: false, logger: getLogger() } as never

@@ -262,6 +262,7 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
       } as never,
       {
         acquireLockWithRetry: () => Promise.resolve(true),
+        listRetiringExports: async () => undefined,
         releaseLock: () => Promise.resolve(undefined),
         getLockInfo: async () => null,
         isLockExpired: () => false,

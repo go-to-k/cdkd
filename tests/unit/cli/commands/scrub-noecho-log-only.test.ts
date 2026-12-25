@@ -104,6 +104,7 @@ function backends(state: StackState): { stateBackend: unknown; lockManager: unkn
     },
     lockManager: {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     },
   };
