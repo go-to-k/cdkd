@@ -346,7 +346,7 @@ describe('the table drives every blocking source compute-stack-diff.ts has', () 
     expect([...sites].sort()).toEqual([...SOURCES.map((s) => s.site), ...STACK_LEVEL_SITES].sort());
     const assignments = [...source.matchAll(/^\s*(?:let \{ )?blocking\b[^\n]*/gm)].map((m) => m[0].trim());
     for (const line of assignments) {
-      expect(line).toMatch(/^(let \{ blocking \} = orphanSplice;|blocking = \[(?:\.\.\.binding\.blocking, )?\.\.\.blocking, \.\.\.\w+\.blocking\];|blocking: shownBlocking,)$/);
+      expect(line).toMatch(/^(let \{ blocking \} = orphanSplice;|blocking = \[(?:\.\.\.binding\.blocking, )?\.\.\.blocking, \.\.\.\w+\.blocking\];|blocking,|blocking: shown\.blocking,)$/);
     }
   });
 });

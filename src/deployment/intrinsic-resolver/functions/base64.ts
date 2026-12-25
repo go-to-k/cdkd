@@ -8,7 +8,7 @@ import {
   maskPrintedNeedlesForLog,
 } from '../masking.js';
 import { markNonRetryable } from '../../retryable-errors.js';
-import { type ResolverContext } from '../support.js';
+import { carriesDynamicReference, type ResolverContext } from '../support.js';
 import { alreadyResolvedByParent } from '../held-references.js';
 import { keepsSecretReferenceToken } from '../context.js';
 import {
@@ -25,7 +25,8 @@ import { composedOfTemplateText } from '../../secret-redaction/public-provenance
 
 /** An earlier cdkd encoded such a text as it stood; every cdkd resolved what the others give. */
 const yieldsHeldText = (value: unknown): boolean =>
-  !/"Fn::(Join|Sub|GetAtt|ImportValue|GetStackOutput)"|\{\{resolve:/.test(JSON.stringify(value));
+  !carriesDynamicReference(value) &&
+  !/"Fn::(Join|Sub|GetAtt|ImportValue|GetStackOutput)"/.test(JSON.stringify(value));
 
 export async function resolveBase64(
   resolver: IntrinsicFunctionResolver,
