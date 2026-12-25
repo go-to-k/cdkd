@@ -91,6 +91,7 @@ export class World {
     this.sent = [];
     this.written.length = 0;
     logged.all.length = 0;
+    logged.printed.length = 0;
     logged.warn.length = 0;
     clearRecordedSecretExpressions();
     const note = (op: string, id: string, props: Bag): void => {
@@ -107,7 +108,7 @@ export class World {
       create: async (id: string, _t: string, props: Bag) => {
         note('create', id, props);
         return {
-          physicalId: `${id}-${randomUUID()}`,
+          physicalId: String(props['QueueName'] ?? `${id}-${randomUUID()}`),
           attributes: id === 'Role' ? { Arn: `arn:aws:iam::123456789012:role/${id}` } : {},
           ...answered(id, props),
         };
@@ -247,6 +248,7 @@ export class World {
   /** `refusals`: with what the deploy refuses before it changes anything, as `cdkd diff` shows it. */
   async diff(template: Bag, { refusals = false } = {}) {
     logged.all.length = 0;
+    logged.printed.length = 0;
     const reads = aws.secretReads;
     const root = await buildDiffTree({
       stackName: 'R',

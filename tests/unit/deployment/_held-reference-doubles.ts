@@ -1,7 +1,10 @@
 /** What the tests of held references put in the place of AWS and the logger. Imports no source. */
 import { createHmac } from 'node:crypto';
 
-export const logged = { warn: [] as string[], all: [] as string[] };
+import { currentLogLineMasker } from '../../../src/utils/log-line-masker.js';
+
+/** `all` is what each call was given; `printed` is what the logger makes of it. */
+export const logged = { warn: [] as string[], all: [] as string[], printed: [] as string[] };
 
 export function loggerModule(): object {
   const line =
@@ -9,6 +12,7 @@ export function loggerModule(): object {
     (...args: unknown[]): void => {
       const text = args.map(String).join(' ');
       logged.all.push(text);
+      logged.printed.push(currentLogLineMasker()?.(text) ?? text);
       sink?.push(text);
     };
   const fns: Record<string, unknown> = {

@@ -87,20 +87,23 @@ describe.each(LEVELS)('%s', (level) => {
       const template = templateOf(w, read, level, text);
       const lines = (): string => logged.all.join('\n');
       const said: string[] = [];
+      const printed: string[] = [];
       // Beside a public one the text in the condition stands for nothing hidden.
       const shown = text === SECRET ? [VALUE_OF[SECRET]!] : [];
       const check = (by: string): void => {
         for (const value of [HIDDEN, encoded(HIDDEN), encoded(`user-${HIDDEN}`), ...shown]) {
           for (const line of logged.all) if (line.includes(value)) said.push(`${by}: ${line}`);
+          for (const line of logged.printed) if (line.includes(value)) printed.push(`${by}: ${line}`);
         }
       };
       expect(await w.deploy(template)).toBeUndefined();
+      check('deploy');
       // As an earlier cdkd left it: AWS and the records hold the text of the reference.
-      const made = w.states.get('R')!.resources['Q']!.physicalId;
+      expect(w.states.get('R')!.resources['Q']!.physicalId).toBe(`queue-${HIDDEN}`);
       for (const [name, written] of w.states) {
-        const state = JSON.parse(JSON.stringify(written).replaceAll(made, `queue-${HIDDEN}`));
+        const state = structuredClone(written);
         w.states.set(name, state);
-        for (const record of Object.values(state.resources) as Bag[]) {
+        for (const record of Object.values(state.resources) as unknown as Bag[]) {
           const properties = record['properties'] as Bag;
           const passed = properties['Parameters'] as Bag | undefined;
           if (passed !== undefined) passed['Y'] = `${text} `;
@@ -121,9 +124,10 @@ describe.each(LEVELS)('%s', (level) => {
         compared ||= lines().includes('AWS holds the text');
         check('deploy');
       }
+      expect(printed).toEqual([]);
       const id = label.includes('physical id');
-      // No record says that a physical id a nested stack is given holds the value: its own deploy
-      // prints it, as it did before.
+      // A nested stack is not told that a physical id it is given holds the value: only the logger
+      // hides it there, with the values bound around the nested deploy.
       const own = (line: string): boolean => id && level !== 'the stack' && line.startsWith('deploy');
       expect(said.filter((line) => !own(line))).toEqual([]);
       // Nothing is masked beside the text of a secret's reference: its record reads as the value's.
