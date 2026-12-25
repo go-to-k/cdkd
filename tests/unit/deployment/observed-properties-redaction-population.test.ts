@@ -57,11 +57,13 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'in-memory earlier record `settleUnreadKeysAtCapture` compares with.',
   },
   'src/deployment/secret-redaction/off-template-echo.ts': {
-    sites: 1,
+    sites: 5,
     why:
       '`withOffTemplateEchoesMasked` (go-to-k/cdkd#7158) — writes back the bag it was handed, ' +
       'already redacted by its caller, with more leaves masked: it adds no leaf, only removes ' +
-      'secrets echoed under keys the template lacks.',
+      'secrets echoed under keys the template lacks. `withSnapshotMasked` masks places of the ' +
+      'stored snapshot that hold a secret in clear, and adds no text; the other three read a ' +
+      'snapshot or hand it over in memory.',
   },
   'src/deployment/secret-redaction/stored-reference-positions.ts': {
     sites: 1,
@@ -333,7 +335,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(49);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(53);
     expect(Object.keys(EXPECTED)).toHaveLength(32);
   });
 
