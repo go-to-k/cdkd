@@ -47,6 +47,8 @@ import { writeRecordedMapping } from './overrides.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
 import { resolveImportedProperties } from './resolve-properties.js';
 import { recordImportedOutputs } from './outputs.js';
+import { withNestedOutputAttributes } from './nested-outputs.js';
+import { warnConsumersOfRenamedMigration } from './renamed-migration-consumers.js';
 import type { ExportIndexStore } from '../../../state/export-index-store.js';
 import { refuseImportPropertyViolations } from './required-properties.js';
 import {
@@ -106,6 +108,8 @@ export interface LockedImportContext {
   lockManager: LockManager;
   stackInfo: StackInfo;
   targetRegion: string;
+  /** The command's region: a legacy record with no region is read there. */
+  baseRegion: string;
   regionClients: AwsClients;
   providerRegistry: ProviderRegistry;
   assetRedirect: AssetRedirectMap | undefined;
@@ -140,6 +144,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     lockManager,
     stackInfo,
     targetRegion,
+    baseRegion,
     regionClients,
     providerRegistry,
     assetRedirect,
@@ -447,6 +452,17 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     return;
   }
 
+  if (migrationCfnStackName !== undefined) {
+    await warnConsumersOfRenamedMigration({
+      stateBackend,
+      cfnStackName: migrationCfnStackName,
+      stackName: stackInfo.stackName,
+      region: targetRegion,
+      baseRegion,
+      logger,
+    });
+  }
+
   if (!options.yes) {
     const importedCount = importedRows.length;
     const preservedCount =
@@ -675,16 +691,24 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       { writeAhead: false }
     );
   }
-  const importedOutputs = await recordImportedOutputs(
-    { stateBackend, lockManager, providerRegistry, exportIndexStore, logger },
-    stackInfo.stackName,
-    targetRegion,
-    recordTemplate,
-    stackState,
-    existingState,
-    deployedTemplate,
-    stackInfo.nestedTemplates
-  );
+  const recordOutputs = () =>
+    recordImportedOutputs(
+      { stateBackend, lockManager, providerRegistry, exportIndexStore, logger },
+      stackInfo.stackName,
+      targetRegion,
+      recordTemplate,
+      stackState,
+      existingState,
+      deployedTemplate,
+      stackInfo.nestedTemplates
+    );
+  const walksChildren =
+    migrationCfnStackName !== undefined &&
+    migrationTree !== undefined &&
+    accountIdForNestedSynth !== undefined &&
+    migrationTree.nested.size > 0;
+  // An output can read a nested stack's: the pass runs once the children's records hold theirs.
+  const importedOutputs = walksChildren ? undefined : await recordOutputs();
   await recordImportOnRollbackJournal(
     stateBackend,
     stackInfo.stackName,
@@ -701,7 +725,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     saveOptions
   );
   logger.info(`✓ State written: ${stackInfo.stackName} (${targetRegion})`);
-  await importedOutputs.publish(stackState);
+  await importedOutputs?.publish(stackState);
   const recordIndex = newMigrationRecordIndex();
   const failedInChildren: string[] = [];
   registerStackRecords(recordIndex, stackInfo.stackName, rows, deployedOnlyIds);
@@ -716,6 +740,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   let unmanagedInChildren = 0;
   let undroppedRecords: string[] = [];
   if (migrationCfnStackName && migrationTree && accountIdForNestedSynth) {
+    const childRecords = new Map<string, StackState>();
     try {
       unmanagedInChildren = await importNestedStackChildrenRecursive({
         lockRecovery,
@@ -728,6 +753,9 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         parentSynthTemplate: stateTemplate,
         parentInheritedNoEchoParameters: NO_PARENT_FED_PARAMETERS,
         parentConditions: rootConditionVerdicts,
+        parentRecord: stackState,
+        childRecords,
+        exportIndexStore,
         nestedPath: [],
         replaced: nestedReplaced,
         stateBackend,
@@ -743,7 +771,19 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         failedInChildren,
         preRetainTemplates: nestedPreRetainTemplates,
       });
-      await captureAfterChildren(importedStack, captureArgs, captureOptions.refused, savedEtag);
+      const etag = await captureAfterChildren(
+        importedStack,
+        captureArgs,
+        captureOptions.refused,
+        savedEtag
+      );
+      if (walksChildren) {
+        const outputs = await withNestedOutputAttributes(stackState, childRecords, recordOutputs);
+        await stateBackend.saveState(stackInfo.stackName, targetRegion, stackState, {
+          expectedEtag: etag,
+        });
+        await outputs.publish(stackState);
+      }
     } finally {
       undroppedRecords = await dropRecordsHeldElsewhere({
         index: recordIndex,

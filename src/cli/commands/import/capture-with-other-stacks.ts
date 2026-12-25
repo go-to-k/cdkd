@@ -81,14 +81,17 @@ export async function captureOptionsFor(
   };
 }
 
-/** After the children's records are written: captures the baselines refused for them. */
+/**
+ * After the children's records are written: captures the baselines refused for them. Returns the
+ * record's etag after the save, or `expectedEtag` when nothing was saved.
+ */
 export async function captureAfterChildren(
   stack: ImportedStack,
   capture: CaptureArgs,
   only: ReadonlySet<string>,
   expectedEtag: string
-): Promise<void> {
-  if (only.size === 0) return;
+): Promise<string> {
+  if (only.size === 0) return expectedEtag;
   const [state, registry, logger, refusals, rebuilt, reconcile, existing] = capture;
   await captureObservedForImportedResources(
     state,
@@ -100,5 +103,5 @@ export async function captureAfterChildren(
     existing,
     { ...(await captureOptionsFor(stack, state, false)), only }
   );
-  await stack.stateBackend.saveState(stack.stackName, stack.region, state, { expectedEtag });
+  return stack.stateBackend.saveState(stack.stackName, stack.region, state, { expectedEtag });
 }

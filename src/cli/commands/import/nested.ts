@@ -39,7 +39,7 @@ import {
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import type { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import { stackInstanceIdCarriedFrom } from '../../../types/state.js';
+import { stackInstanceIdCarriedFrom, type StackState } from '../../../types/state.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { importOne, refuseLostReplacedRows, warnMigrationOrphans } from './import-one.js';
 import { parameterIndependentVerdicts } from './nested-preflight.js';
@@ -51,6 +51,9 @@ import {
 import { captureObservedForImportedResources } from './observed-capture.js';
 import { collectImportableResources, mergeCfnDerivedOverrides } from './overrides.js';
 import { resolveImportedProperties } from './resolve-properties.js';
+import { recordImportedOutputs } from './outputs.js';
+import { childParametersFromParentRecord, withNestedOutputAttributes } from './nested-outputs.js';
+import type { ExportIndexStore } from '../../../state/export-index-store.js';
 import {
   deployedPropertiesOf,
   overlayDeployedProperties,
@@ -176,6 +179,11 @@ export async function importNestedStackChildrenRecursive(args: {
   parentSynthTemplate: CloudFormationTemplate;
   parentInheritedNoEchoParameters: ParentFedParameters;
   parentConditions: Readonly<Record<string, boolean>> | undefined;
+  /** The parent's record as written: its nested-stack rows hold the parameters each child gets. */
+  parentRecord: StackState;
+  /** Filled with each direct child's record as written, outputs included. */
+  childRecords: Map<string, StackState>;
+  exportIndexStore: ExportIndexStore | undefined;
   nestedPath: string[];
   replaced: ReplacedCfnResource[];
   stateBackend: S3StateBackend;
@@ -546,6 +554,38 @@ export async function importNestedStackChildrenRecursive(args: {
         captureOptions
       );
 
+      const outputsDeps = {
+        stateBackend,
+        lockManager,
+        providerRegistry,
+        exportIndexStore: args.exportIndexStore,
+        logger,
+      };
+      const childBinding = childParametersFromParentRecord(
+        args.parentRecord,
+        childLogicalId,
+        childRecordTemplate,
+        childParentFed
+      );
+      // Index from the PRE-rewrite template: the asset rewrite also alters `aws:asset:path`.
+      const grandchildTemplates =
+        childTreeNode.nested.size > 0
+          ? indexGrandchildTemplatePaths(childStateTemplate, childTemplatePath)
+          : nullPrototypeRecord<string>();
+      const recordChildOutputs = () =>
+        recordImportedOutputs(
+          outputsDeps,
+          childStackName,
+          childRegion,
+          childBinding.template,
+          childStackState,
+          childPrior?.state ?? null,
+          childDeployedTemplate,
+          grandchildTemplates,
+          { parameters: childBinding.parameters }
+        );
+      // A child whose own children follow reads their outputs: its pass runs after them.
+      const childOutputs = childTreeNode.nested.size > 0 ? undefined : await recordChildOutputs();
       await recordImportOnRollbackJournal(
         stateBackend,
         childStackName,
@@ -556,6 +596,7 @@ export async function importNestedStackChildrenRecursive(args: {
         logger
       );
       const savedEtag = await stateBackend.saveState(childStackName, childRegion, childStackState);
+      await childOutputs?.publish(childStackState);
       registerStackRecords(args.recordIndex, childStackName, rows, childDeployedOnlyIds);
       for (const row of rows) {
         if (row.outcome !== 'failed') continue;
@@ -569,21 +610,21 @@ export async function importNestedStackChildrenRecursive(args: {
       );
 
       if (childTreeNode.nested.size > 0) {
+        const grandchildRecords = new Map<string, StackState>();
         leftUnmanaged += await importNestedStackChildrenRecursive({
           lockRecovery: args.lockRecovery,
           parentStackName: childStackName,
           parentRegion: childRegion,
-          // Index from the PRE-rewrite template: the asset rewrite also alters `aws:asset:path`.
-          parentNestedTemplates: indexGrandchildTemplatePaths(
-            childStateTemplate,
-            childTemplatePath
-          ),
+          parentNestedTemplates: grandchildTemplates,
           parentTree: childTreeNode,
           parentStackTags: childStackTags,
           parentDeployedTemplate: childDeployedTemplate,
           parentSynthTemplate: childStateTemplate,
           parentInheritedNoEchoParameters: childParentFed,
           parentConditions: childConditions,
+          parentRecord: childStackState,
+          childRecords: grandchildRecords,
+          exportIndexStore: args.exportIndexStore,
           nestedPath: [...args.nestedPath, childLogicalId],
           replaced: args.replaced,
           stateBackend,
@@ -599,8 +640,23 @@ export async function importNestedStackChildrenRecursive(args: {
           failedInChildren: args.failedInChildren,
           preRetainTemplates: args.preRetainTemplates,
         });
-        await captureAfterChildren(childStack, captureArgs, captureOptions.refused, savedEtag);
+        const etag = await captureAfterChildren(
+          childStack,
+          captureArgs,
+          captureOptions.refused,
+          savedEtag
+        );
+        const outputs = await withNestedOutputAttributes(
+          childStackState,
+          grandchildRecords,
+          recordChildOutputs
+        );
+        await stateBackend.saveState(childStackName, childRegion, childStackState, {
+          expectedEtag: etag,
+        });
+        await outputs.publish(childStackState);
       }
+      args.childRecords.set(childLogicalId, childStackState);
     } finally {
       await lockManager.releaseLock(childStackName, childRegion).catch((err) => {
         logger.warn(
