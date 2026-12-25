@@ -405,6 +405,8 @@ export function redactDriftChanges(
   /** What of AWS may show a secret where the record is public: a value, or a key of the path. */
   mayShow: {
     readonly value: (change: PropertyDrift) => boolean;
+    /** The same of the recorded side. */
+    readonly state?: (change: PropertyDrift) => boolean;
     readonly key: (change: PropertyDrift, key: string) => boolean;
   } = { value: () => false, key: () => false }
 ): { changes: PropertyDrift[]; maskedPaths: SecretPathSet } {
@@ -415,7 +417,10 @@ export function redactDriftChanges(
     !hasMaskableValues(secrets) &&
     secretPaths.size === 0 &&
     maskPaths.size === 0 &&
-    !changes.some((change) => holdsMaskLeaf(change.stateValue))
+    !changes.some(
+      (change) =>
+        holdsMaskLeaf(change.stateValue) || mayShow.state?.(change) || mayShow.value(change)
+    )
   ) {
     return { changes, maskedPaths: new Set<string>() };
   }
@@ -448,7 +453,12 @@ export function redactDriftChanges(
       continue;
     }
     const literals = recordedLiteralsAt(recordedProperties, change.path);
-    const stateValue = redactDriftValue(change.stateValue, secrets, secretBearing, literals);
+    const stateValue = redactDriftValue(
+      change.stateValue,
+      secrets,
+      secretBearing || mayShow.state?.(change) === true,
+      literals
+    );
     const stray = mayShow.value(change);
     const awsValue = redactDriftValue(change.awsValue, secrets, secretBearing || stray, literals);
     if (

@@ -250,23 +250,33 @@ does not count as empty.
 person can rename the item and give its old name to another one. So cdkd takes
 the value as known only while nothing else in the list changed. After an edit of
 any other text there, a new or a copied item, a new name, or a removed item,
-drift shows the new texts as `***`, and the commands above leave the property as
-state had it. New numbers under 4 digits, `true` and `false` are shown and saved.
+drift shows the new texts as `***`. If the resource has a snapshot, the commands
+above leave the property as state had it. New numbers under 4 digits, `true` and
+`false` are shown and saved.
 A `{{resolve:...}}` reference that drift can resolve is told by its value, so
 drift shows the other texts beside it.
 
 When the first snapshot of a resource starts, AWS may return such a list in
 another form than the template: with defaults and items of its own, or with a
-name in lower case or a principal as an ARN. cdkd saves the names and numbers as
-they are and each text the template does not spell so as `***`. The command says
-so, and drift lists those texts as not compared. An edit made by hand before
-that snapshot is saved in the same way. The property is left as recorded only
-where the masked value is missing, or where a new key is one that AWS does not
-add, such as one with a digit in a map.
+name in lower case or a principal as an ARN. While the masked value stands at
+its member, cdkd saves the list. A text the template declares is saved as AWS
+returned it, also in another case or with a trailing dot. Of the other texts and
+numbers, cdkd saves those of items it can pair with the template, and `***` for
+the rest. The command says so, and drift lists them as not compared. The
+property is left as recorded where the masked value is missing, where another
+declared text of the same member changed, or where a new key is one that AWS
+does not add, such as one with a digit in a map.
 
-An earlier version could save the value in the clear in such a list. A command
-that saves the snapshot again masks every text of the list that the template
-does not declare.
+An item added at the member of the masked value, such as a tag beside a tag that
+holds one, can be the item of the value under another name. A first snapshot
+saves its text as `***`, so drift lists it as not compared and does not report a
+later edit of it.
+
+An earlier version could save the value in the clear in such a list. Drift
+compares that snapshot as it is, reports a difference with exit code `1` and
+shows the texts that may be the value as `***`. A command that saves the
+snapshot again masks the texts at the member of the value that the template does
+not declare, so a later edit of an item AWS added there is not reported either.
 
 While every masked value stands at its place, a key someone adds beside it is
 shown as it is. cdkd reads the value AWS holds there, so a copy of it is
@@ -277,17 +287,18 @@ falls back to the rule above when it cannot resolve the reference.
 These cases are not detected. The report prints the value, and a command that
 reads AWS again can save it:
 
-- A value that left its place for another top-level property, or whose old
-  place, outside a list, holds a new value.
+- A value that left for another top-level property, or whose old place holds a
+  new value. Within one list such a move is detected, but not a move out of the
+  list to a new key or text beside it.
 - A value under 4 characters that was copied into a longer text or key name.
 - `true`, `false` or a number under 4 digits that was copied elsewhere while
   its own place still holds it.
 - Without a snapshot, a copy that AWS itself keeps outside the declared place,
   once AWS no longer returns the value at the declared place.
-- In a first snapshot, a value that left its place in a list and is now a number
-  at a member the template does not declare, or a new key spelled like a
-  property name, such as `DbToken`, or in a map as words without a digit. Both
-  are saved in the clear.
+- In a first snapshot, a value that someone swapped with another text of its list
+  before, where the text now stands at another member of an item that cdkd can
+  pair with the template, or is a new key spelled like a property name, such as
+  `DbToken`, or in a map as words without a digit. It is saved in the clear.
 - A secret that was rotated after the deploy, where the old value of its
   reference moved.
 
@@ -297,8 +308,8 @@ template, an edit of a public item there stays silent until the next deploy that
 changes the resource.
 
 `cdkd import` and `cdkd state refresh-observed` do not resolve references. They
-save the value of a reference that left for another top-level property, or whose
-old place, outside a list, holds a new value, although drift withholds it.
+save the value of a reference in the cases of the first item above, although
+drift withholds it.
 Rotate the secret in that case.
 
 ## A masked position cdkd could not certify

@@ -20,7 +20,7 @@ import {
   treesOfTexts,
   secretReferenceTest,
   withNoEchoMasked,
-  withSnapshotMasked,
+  snapshotForDrift,
 } from '../../../deployment/secret-redaction/off-template-echo.js';
 import {
   movedSecretTest,
@@ -115,12 +115,11 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   } = args;
   const publicTokens = new Set([region, ...(stackName === undefined ? [] : [stackName])]);
   const captured = withFailedTagCaptureUnread(args.resource, awsRead);
-  const resource = withSnapshotMasked(
-    captured,
-    publicTokens,
-    // Drift resolves a reference, so it knows the value from another text.
-    () => false
-  );
+  const {
+    compared: resource,
+    shown: maskedRecord,
+    isHidden,
+  } = snapshotForDrift(captured, publicTokens);
   // Walk the union of keys only for an observed baseline; against `properties`, AWS defaults would
   // be false drift.
   const useObserved = resource.observedProperties !== undefined;
@@ -279,9 +278,13 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     properties: resource.properties ?? {},
     noEchoLeaves: resource.noEchoLeaves,
   });
-  const maskedLeaves = useObserved ? observedMaskedLeavesOf(resource) : undefined;
+  const maskedLeaves = useObserved ? observedMaskedLeavesOf(maskedRecord) : undefined;
   const movedRecord = {
-    baseline: useObserved ? baseline : declared,
+    baseline: !useObserved
+      ? declared
+      : maskedRecord === resource
+        ? baseline
+        : driftBaselineOf(maskedRecord),
     isTemplate: !useObserved,
     maskedLeaves,
     resolved: comparisonBaseline,
@@ -301,7 +304,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     const inDefinition = strayTests.get(key);
     return inDefinition
       ? inDefinition(change.stateValue, change.awsValue)
-      : moved.value(keysOf(change), change.awsValue);
+      : moved.value(keysOf(change), change.awsValue) || isHidden(key, change.awsValue);
   };
   const isStrayName = (top: string, name: string): boolean =>
     strayTests.get(top)?.key(name) ?? moved.name(top, name);
@@ -378,7 +381,11 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       ([key, ...below]) =>
         below.length > 0 || !RENDERED_DEFINITION_KEYS.has(key!) || aws[key!] === undefined
     ),
-    { value: isStray, key: (change, name) => isStrayName(keysOf(change)[0]!, name) }
+    {
+      value: isStray,
+      state: (change) => isHidden(keysOf(change)[0]!, change.stateValue),
+      key: (change, name) => isStrayName(keysOf(change)[0]!, name),
+    }
   );
   // Order matters: causes that affect the exit code must rank above the exit-0 ones.
   const notComparedCause: NotComparedCause | undefined = secretResolutionFailed

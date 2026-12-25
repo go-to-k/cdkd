@@ -25,9 +25,8 @@ describe('a property left as recorded', () => {
     const previous = [['Own', 'L', 0, 'X']];
     const maskedLeaves = [['Own', 'L', 1, 'X'], ['M', 'gone']];
     expect(reread(properties, snapshot, live, { previous, maskedLeaves })).toEqual({
-      // The names in the list are no declared texts, so they are masked as in a first snapshot.
-      bag: { Own: { T: '***', L: [{ N: '***' }, { N: '***', X: '***' }] }, M: 'new' },
-      leaves: [['Own', 'L', 0, 'N'], ['Own', 'L', 1, 'N'], ['Own', 'L', 1, 'X']],
+      bag: { Own: { T: '***', L: [{ N: 'a' }, { N: 'b', X: '***' }] }, M: 'new' },
+      leaves: [['Own', 'L', 1, 'X']],
       kept: ['Own'],
     });
   });

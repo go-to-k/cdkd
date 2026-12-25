@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   clearSecretsIn,
-  undeclaredListTexts,
   movedSecretTest,
   propertiesWithMovedSecrets,
   listedSecretsIn,
@@ -262,8 +261,8 @@ describe('movedSecretTest', () => {
       const own = { L: [{ Id: 'a', S: '***' }] };
       const live = { L: [{ Id: 'a', S: 'v' }, { Id: 'n', S: 'old' }] };
       const items = { L: [{ Id: 'a', S: '***' }, { Id: 'n', S: '***' }] };
-      // An item the template does not declare may show the secret, so its texts are masked.
-      expect(saved(own, live, items, []).bag).toEqual({ L: [{ Id: 'a', S: '***' }, { Id: '***', S: '***' }] });
+      // An item the template does not declare may show the secret at its member.
+      expect(saved(own, live, items, []).bag).toEqual({ L: [{ Id: 'a', S: '***' }, { Id: 'n', S: '***' }] });
     });
 
     it.each<[string, Bag, Bag, Partial<MovedSecretRecord>, string[], string[]]>([
@@ -274,7 +273,7 @@ describe('movedSecretTest', () => {
         { L: [{ S: 'v' }, { S: 'b', C: 'a' }, { C: 'w' }] },
         { isTemplate: true },
         [],
-        ['L'],
+        [],
       ],
       [
         'a member AWS added where another item declares it',
@@ -282,7 +281,7 @@ describe('movedSecretTest', () => {
         { L: [{ S: 'v', C: 'w' }, { S: 'b', C: 'a' }] },
         { isTemplate: true },
         [],
-        ['L'],
+        [],
       ],
       [
         'a secret at a member AWS added to another item',
@@ -296,6 +295,7 @@ describe('movedSecretTest', () => {
         [
           ['Added', true, true],
           ['TTL', true, true],
+          ['s3BackupMode', true, true],
           ['S3Config', true, true],
           ['mode', false, true],
           ['max-size', false, true],
@@ -315,6 +315,9 @@ describe('movedSecretTest', () => {
         )
       ),
       ['a new name in a list with a snapshot', { L: [{ S: '***', Name: 'b' }] }, { L: [{ S: 'v', Name: 'b', Added: 5 }] }, {}, ['L'], []],
+      ['fewer texts than masks', { L: ['***', '***', '***'] }, { L: ['v', 'a'] }, { properties: { L: ['***', 'a', 'b'] } }, ['L'], []],
+      ['the declared text at the place of a secret changed, without a snapshot', { L: ['***', 'a'] }, { L: ['v', 'w'] }, { isTemplate: true }, ['L'], []],
+      ['a declared text in another case, without a snapshot', { L: ['***', 'A.b'] }, { L: ['v', 'a.B.'] }, { isTemplate: true }, [], []],
       ['one of two equal texts new', { L: ['***', 'a', 'a'] }, { L: ['v', 'a', 'w'] }, {}, ['L'], []],
       [
         'an item more, at members the snapshot masks',
@@ -357,22 +360,26 @@ describe('movedSecretTest', () => {
       expect(clearSecretsIn(snapshot, { properties, maskedLeaves }, secretReferenceTest())).toEqual(found);
     });
 
-    it('finds the texts of a list with a secret that the template does not declare in clear', () => {
+    it('finds the texts at the member of a secret that the template does not declare in clear', () => {
+      const find = (properties: Bag, snapshot: Bag, more: Bag = {}) =>
+        clearSecretsIn(snapshot, { properties, placed: new Set(['Placed']), ...more }, secretReferenceTest());
       const properties = { L: [{ S: '***', N: 'a' }, { S: REF }], P: [{ N: 'a' }], Placed: ['***'] };
       const snapshot = {
-        L: [{ S: 'moved', N: 'a' }, { S: '***', N: 'own', C: 5 }, { S: REF }, { S: 'a' }],
+        L: [{ S: 'moved', N: 'a' }, { S: '***', N: 'own', C: 5 }, { S: REF }],
         P: [{ N: 'other' }],
         Placed: ['v'],
         M: 'm',
       };
-      const find = (isEach: boolean) =>
-        undeclaredListTexts(snapshot, { properties, placed: new Set(['Placed']) }, secretReferenceTest(), isEach);
-      expect(find(false)).toEqual([['L', 0, 'S']]);
-      expect(find(true)).toEqual([['L', 0, 'S'], ['L', 1, 'N']]);
+      expect(find(properties, snapshot)).toEqual([['L', 0, 'S']]);
+      // The item of the same name shows the mask, so the text of another item is none.
+      const named = { L: [{ Key: 'a', Value: 'x' }, { Key: 'b', Value: '***' }] };
+      const added = { Key: 'auto', Value: 'by-policy' };
+      expect(find(named, { L: [...named.L, added] })).toEqual([]);
+      expect(find(named, { L: [{ Key: 'a', Value: '***' }, { Key: 'b', Value: 'v' }] })).toEqual([['L', 1, 'Value']]);
+      expect(find(named, { L: [{ Key: 'a', Value: 'x' }, added] })).toEqual([['L', 1, 'Value']]);
       // A place an earlier version found by its value says nothing of the texts beside it.
-      const listed = { properties: { P: [{ N: 'a' }] }, maskedLeaves: [['P', 0, 'C']] };
       const beside = { P: [{ N: 'a', C: '***' }, { N: 'b', C: 'public' }] };
-      expect(clearSecretsIn(beside, listed, secretReferenceTest())).toEqual([]);
+      expect(find({ P: [{ N: 'a' }] }, beside, { maskedLeaves: [['P', 0, 'C']] })).toEqual([]);
     });
 
     it('names a property only where a changed list has several candidates', () => {

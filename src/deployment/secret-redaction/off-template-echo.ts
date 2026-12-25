@@ -39,7 +39,6 @@ import {
   listedSecretsIn,
   propertiesWithMovedSecrets,
   recordedProperty,
-  undeclaredListTexts,
   type MovedSecretTest,
 } from './moved-secret.js';
 import { RENDERED_DEFINITION_KEYS } from './redact-path/definition.js';
@@ -315,7 +314,6 @@ export function maskOffTemplateEchoes(given: OffTemplateEchoInput): {
   isDefinitionAsSent: boolean;
 } {
   const input = withMovedSnapshotMasked(given);
-  const writtenBack = snapshotToWriteBack(input);
   const { properties, publicTokens } = input;
   const readback = input.readback ?? input.bag;
   const resolved = input.resolvedProperties ?? properties;
@@ -573,7 +571,7 @@ export function maskOffTemplateEchoes(given: OffTemplateEchoInput): {
     ...removedHits.filter((coordinate) => valueAtCoordinate(bag, coordinate) !== undefined),
     ...definition.hidden,
     ...hiddenDocuments,
-    ...clearPlacesKept(given, writtenBack),
+    ...clearPlacesKept(given, input),
   ];
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
   // Recorded entries never lapse on a changed leaf: nothing proves AWS dropped the secret, and its
@@ -614,7 +612,7 @@ export function maskOffTemplateEchoes(given: OffTemplateEchoInput): {
   // A place recorded before may hold a secret that nothing else names any more.
   const publicTexts = moved?.publicTextsMaskedIn(remasked, [...hits, ...previous, ...kept]) ?? [];
   const isPublic = new Set(publicTexts.map(({ coordinate }) => JSON.stringify(coordinate)));
-  const recorded = recordedInstead(remasked, input, moved, writtenBack.snapshot);
+  const recorded = recordedInstead(remasked, input, moved);
   const isListed = (at: NoEchoCoordinate): boolean => at.some((own) => typeof own === 'number');
   const isRead = (at: NoEchoCoordinate): boolean => !recorded.has(String(at[0]));
   return {
@@ -627,7 +625,9 @@ export function maskOffTemplateEchoes(given: OffTemplateEchoInput): {
       ...[...kept, ...hits, ...inLists].filter(
         (at) => (isRead(at) || !isListed(at)) && !isPublic.has(JSON.stringify(at))
       ),
-      ...writtenBack.leaves.filter((at) => !isRead(at) && isFromSnapshot(input, String(at[0]))),
+      ...(observedMaskedLeavesOf({ observedMaskedLeaves: input.moved?.maskedLeaves }) ?? []).filter(
+        (at) => !isRead(at) && isFromSnapshot(input, String(at[0]))
+      ),
     ]),
     kept: [...recorded.keys()],
     filled: (moved?.filledKeys() ?? []).filter((key) => !recorded.has(key)),
@@ -679,6 +679,39 @@ export function withSnapshotMasked<R extends OffTemplateEchoRecord>(
   return { ...masked, observedMaskedLeaves: canonicalCoordinates([...maskedLeaves, ...listed]) };
 }
 
+/**
+ * The record as drift compares it, and as it may show it. A text in a list that may be a secret is
+ * compared, as a difference is one whatever the text is, but `isHidden` tells not to print it.
+ */
+export function snapshotForDrift<R extends OffTemplateEchoRecord>(
+  record: R,
+  publicTokens: ReadonlySet<string>
+): { compared: R; shown: R; isHidden: (key: string, value: unknown) => boolean } {
+  // Drift resolves a reference, so it knows the value from another text.
+  const shown = withSnapshotMasked(record, publicTokens, () => false);
+  const { observedProperties: snapshot } = record;
+  if (shown === record || snapshot === undefined) {
+    return { compared: record, shown, isHidden: () => false };
+  }
+  const hidden = maskedStringLeaves(shown.observedProperties, isMaskLeaf)
+    .map((at) => ({ at, text: valueAtCoordinate(snapshot, at) }))
+    .filter(({ text }) => !(typeof text === 'string' && isMaskLeaf(text)));
+  const isListed = (at: NoEchoCoordinate): boolean => at.some((own) => typeof own === 'number');
+  const listed = hidden.filter(({ at }) => isListed(at));
+  const texts = new Set(listed.map(({ at, text }) => JSON.stringify([at[0], String(text)])));
+  const outside = hidden.filter(({ at }) => !isListed(at)).map(({ at }) => at);
+  return {
+    compared: { ...record, observedProperties: maskAtCoordinates(snapshot, outside) },
+    shown,
+    isHidden: (key, value) => holdsText(value, (own) => texts.has(JSON.stringify([key, own]))),
+  };
+}
+
+function holdsText(value: unknown, test: (text: string) => boolean): boolean {
+  if (value === null || typeof value !== 'object') return test(String(value));
+  return Object.values(value).some((child) => holdsText(child, test));
+}
+
 function withMovedSnapshotMasked(input: OffTemplateEchoInput): OffTemplateEchoInput {
   const { moved, properties, noEchoLeaves, publicTokens, provenPublic } = input;
   if (moved?.snapshot === undefined) return input;
@@ -696,35 +729,12 @@ function withMovedSnapshotMasked(input: OffTemplateEchoInput): OffTemplateEchoIn
   return { ...input, moved: { ...moved, snapshot, maskedLeaves } };
 }
 
-interface WrittenBack {
-  readonly snapshot: Record<string, unknown> | undefined;
-  readonly leaves: readonly NoEchoCoordinate[];
-}
-
-/** The snapshot as a command may save it again: as a deploy would, each text AWS added masked. */
-function snapshotToWriteBack({
-  moved,
-  properties: own,
-  noEchoLeaves,
-  provenPublic,
-}: OffTemplateEchoInput): WrittenBack {
-  const leaves = observedMaskedLeavesOf({ observedMaskedLeaves: moved?.maskedLeaves }) ?? [];
-  if (moved?.snapshot === undefined) return { snapshot: undefined, leaves };
-  const properties = withNoEchoMasked({ properties: own, noEchoLeaves });
-  const found = undeclaredListTexts(
-    moved.snapshot,
-    { properties, placed: placedKeysOf(properties), maskedLeaves: leaves },
-    secretReferenceTest(provenPublic),
-    true
-  );
-  return { snapshot: maskAtCoordinates(moved.snapshot, found), leaves: [...leaves, ...found] };
-}
-
 /** The secrets in clear that an accepted bag keeps from the snapshot. */
 function clearPlacesKept(
   { bag, moved }: OffTemplateEchoInput,
-  { snapshot }: WrittenBack
+  input: OffTemplateEchoInput
 ): NoEchoCoordinate[] {
+  const snapshot = input.moved?.snapshot;
   if (moved?.isAccepted !== true || moved.snapshot === snapshot) return [];
   return maskedStringLeaves(snapshot, isMaskLeaf).filter((at) => {
     const own = valueAtCoordinate(moved.snapshot, at);
@@ -763,17 +773,16 @@ function movedTestOf(
 function recordedInstead(
   bag: Record<string, unknown>,
   input: OffTemplateEchoInput,
-  test: MovedSecretTest | undefined,
-  writtenBack: WrittenBack['snapshot']
+  test: MovedSecretTest | undefined
 ): ReadonlyMap<string, unknown> {
   if (test === undefined || input.moved === undefined) return new Map();
-  const { neverRead, isAccepted } = input.moved;
+  const { snapshot, neverRead, isAccepted } = input.moved;
   const guessed = isAccepted === true ? [] : test.unsureKeys();
   return new Map(
     [...new Set([...propertiesWithMovedSecrets(bag, test), ...guessed])].map((key) => [
       key,
       isFromSnapshot(input, key)
-        ? writtenBack![key]
+        ? snapshot![key]
         : recordedProperty(key, { baseline: withNoEchoMasked(input), neverRead }),
     ])
   );
