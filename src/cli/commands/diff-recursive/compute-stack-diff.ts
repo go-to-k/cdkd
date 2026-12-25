@@ -55,6 +55,7 @@ import {
   publicReferencesOf,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
+import { type MovedGrantsInput, MovedReads } from '../../../analyzer/moved-grants.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
 import { producerStatesFrom } from './producer-states-from.js';
@@ -387,7 +388,8 @@ export async function computeStackDiff(
       printingSecrets?: RecordedSecretValues,
       crossStackReads?: Map<string, CrossStackRead>,
       redactedAttributeReads?: RedactedAttributeRead[],
-      backend: S3StateBackend = stateBackend
+      backend: S3StateBackend = stateBackend,
+      records?: Readonly<Record<string, ResourceState>>
     ) =>
     async (value: unknown): Promise<unknown> => {
       const context: ResolverContext = {
@@ -404,7 +406,7 @@ export async function computeStackDiff(
         ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
         ...(secretStandInTokens && { secretStandInTokens }),
         template: effectiveTemplate,
-        resources: currentState.resources,
+        resources: records ?? currentState.resources,
         stateBackend: backend,
         stackName,
         ...(crossStackPreview && { crossStackPreview }),
@@ -892,6 +894,21 @@ export async function computeStackDiff(
     return held;
   };
 
+  const nestedOutputsOf = new Map<string, StackDiffResult['settledOutput']>();
+  const movedGrants: Omit<MovedGrantsInput, 'changes' | 'records'> = {
+    resolve: (value, records) =>
+      resolveRecordingInto(diffSecrets, undefined, undefined, undefined, undefined, records)(value),
+    nestedOutput: async (logicalId, output) => nestedOutputsOf.get(logicalId)?.(output),
+    readsUnknownInput: readsMovedInput,
+  };
+  let movedReads: MovedReads | undefined;
+  const settledOutput: StackDiffResult['settledOutput'] = async (name) => {
+    const output = effectiveTemplate.Outputs?.[name] as { Value?: unknown } | undefined;
+    if (output === undefined) return { kind: 'unknown' };
+    movedReads ??= new MovedReads({ ...movedGrants, changes, records: stateForDiff.resources });
+    return movedReads.valueOf(output.Value, () => Promise.resolve(resolved.outputs[name]));
+  };
+
   for (const reason of removedReads) warnOfRefusal(logger, stackName, printing.mask(reason));
 
   const printingSecrets = printing.corpus();
@@ -958,8 +975,13 @@ export async function computeStackDiff(
       knownConditions,
       options.replaceResources,
       movedInputs && ((value) => namesCondition(value, movedInputs.conditions)),
-      secretReaders.holds
+      secretReaders.holds,
+      movedGrants
     ),
+    settledOutput,
+    noteNestedOutputs: (logicalId, output) => {
+      nestedOutputsOf.set(logicalId, output);
+    },
     outputChanges: shownOutputChanges,
     adoptedOrphans,
     adoptedRecords,

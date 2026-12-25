@@ -8,6 +8,7 @@ import {
   findDestructiveChanges,
   shortConstructPath,
 } from '../../../analyzer/destructive-changes.js';
+import { type MovedGrantsInput, settleMovedGrants } from '../../../analyzer/moved-grants.js';
 import { diffSecurity } from '../../../analyzer/security-diff.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, StackState } from '../../../types/state.js';
@@ -29,7 +30,8 @@ export function changeChecks(
   conditions: Readonly<Record<string, boolean>> | undefined,
   replaceResources?: ReadonlySet<string>,
   undecidedValue?: (value: unknown) => boolean,
-  readsSecret?: (value: unknown) => boolean
+  readsSecret?: (value: unknown) => boolean,
+  movedGrants?: Omit<MovedGrantsInput, 'changes' | 'records'>
 ): Pick<StackDiffResult, 'securityDiff' | 'constructPath' | 'checkChanges'> {
   const { resources: records } = state;
   const securityInputs = {
@@ -40,12 +42,22 @@ export function changeChecks(
     undecidedValue,
     readsSecret,
   };
-  const project = (allowance: ChangeAllowance, check: Exclude<DiffFailOn, 'never'>) =>
+  let settled: Promise<ResourceChange[]> | undefined;
+  const permissionPlan = (): Promise<ResourceChange[]> =>
+    (settled ??=
+      movedGrants === undefined
+        ? Promise.resolve([...changes.values()])
+        : settleMovedGrants({ ...movedGrants, changes, records }).then((plan) => plan.changes));
+  const project = (
+    allowance: ChangeAllowance,
+    check: Exclude<DiffFailOn, 'never'>,
+    plan: Iterable<ResourceChange>
+  ) =>
     allowance.filter({
       stackName,
       check,
       recreateTargets: replaceResources,
-      changes: changes.values(),
+      changes: plan,
       records,
       template,
       undecidedValue,
@@ -57,17 +69,23 @@ export function changeChecks(
       const path = constructPathOf(template, id) ?? recorded;
       return typeof path === 'string' ? shownName(shortConstructPath(path)) : undefined;
     },
-    securityDiff: (allowance) =>
-      allowance
+    securityDiff: async (allowance) => {
+      const plan = await permissionPlan();
+      return allowance
         ? diffSecurity({
             ...securityInputs,
-            changes: project(allowance, 'broadening').changes,
-            fullPlan: [...changes.values()],
+            changes: project(allowance, 'broadening', plan).changes,
+            fullPlan: plan,
           })
-        : diffSecurity({ ...securityInputs, changes: changes.values() }),
-    checkChanges: (allowance, check, checkedChildren) => {
+        : diffSecurity({ ...securityInputs, changes: plan });
+    },
+    checkChanges: async (allowance, check, checkedChildren) => {
       allowance.recordResources(records, template);
-      const { changes: remaining, allowed } = project(allowance, check);
+      const { changes: remaining, allowed } = project(
+        allowance,
+        check,
+        check === 'broadening' ? await permissionPlan() : changes.values()
+      );
       const counted =
         check === 'any-change' && checkedChildren?.size
           ? remaining.filter((change) => !standsForCheckedChild(change, checkedChildren, records))
@@ -121,14 +139,14 @@ function checkedChildrenOf(node: DiffTreeNode): Set<string> {
   );
 }
 
-export function checkAllowedChanges(
+export async function checkAllowedChanges(
   nodes: DiffTreeNode[],
   allowance: ChangeAllowance,
   failOn: Exclude<DiffFailOn, 'never'>,
   options: { allowChange?: string[]; json?: boolean }
 ) {
   const logger = getLogger();
-  const checked = new Map<DiffTreeNode, ReturnType<StackDiffResult['checkChanges']>>();
+  const checked = new Map<DiffTreeNode, Awaited<ReturnType<StackDiffResult['checkChanges']>>>();
   for (const node of nodes) {
     if (!node.checkChanges) {
       throw new CdkdError(
@@ -136,7 +154,7 @@ export function checkAllowedChanges(
         'ALLOW_CHANGE_FAILED'
       );
     }
-    const result = node.checkChanges(allowance, failOn, checkedChildrenOf(node));
+    const result = await node.checkChanges(allowance, failOn, checkedChildrenOf(node));
     checked.set(node, result);
     if (result.outputsUncertain && node.outputChanges.length === 0) {
       logger.error(

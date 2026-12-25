@@ -399,6 +399,7 @@ export async function buildDiffTree(args: {
     region,
     constructPath: stackDiff.constructPath,
     checkChanges: stackDiff.checkChanges,
+    settledOutput: stackDiff.settledOutput,
     changes: maskPassedSecretChanges(
       changes,
       template,
@@ -683,12 +684,11 @@ export async function buildDiffTree(args: {
           inheritedMixedSecretTagKeys: childMixedSecretTagKeys,
         }),
       });
-    childNodes.set(
-      logicalId,
-      await (hasMaskableValues(childDerivedNames)
-        ? withPrintingSecrets(childDerivedNames, buildChild)
-        : buildChild())
-    );
+    const childNode = await (hasMaskableValues(childDerivedNames)
+      ? withPrintingSecrets(childDerivedNames, buildChild)
+      : buildChild());
+    childNodes.set(logicalId, childNode);
+    if (childNode.settledOutput) stackDiff.noteNestedOutputs(logicalId, childNode.settledOutput);
   }
   for (const logicalId of templateChildIds) node.children.push(childNodes.get(logicalId)!);
   onMovedOutputs?.(

@@ -7,6 +7,7 @@ import { isJournalRequestToken } from '../../../types/rollback-journal-pending-r
 import { type RollbackRetainedCopy } from '../../kept-in-history.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { UnaskedReplacements } from '../../deployment-approval.js';
+import type { UnjudgedGrant } from '../../../analyzer/moved-grants.js';
 import type { LateExportWatch } from '../../export-change-guard.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
 import type { ResourceChange, StackState, SupersededResourceRecord } from '../../../types/state.js';
@@ -53,6 +54,9 @@ export class ReplacementRunState {
 
   /** The replacements the question before the deploy named, or an `allowChange` rule approved. */
   listedReplacements: ReadonlySet<string> = new Set();
+
+  /** Permissions the plan judged without a value only this deploy knows, by logical ID. */
+  unjudgedGrants: ReadonlyMap<string, readonly UnjudgedGrant[]> = new Map();
 
   lateExports: LateExportWatch | undefined = undefined;
 

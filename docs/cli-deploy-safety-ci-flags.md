@@ -445,7 +445,17 @@ the change it is about to make:
   resolved as far as `cdkd diff` resolves it. A property that only reads a
   parameter or another stack's output can therefore count as changed when that
   value moved, where the AWS CDK CLI sees no change.
+- A value another resource of the stack changes in the same deploy, such as an
+  SSM parameter's `Value`, is compared as its new value.
 - A reference to a replaced resource is not a change, as in the AWS CDK CLI.
+
+Some values are known only during the deploy: a custom resource's attribute, or
+an output of a nested stack that the deploy updates. cdkd judges those just
+before it updates the resource that reads them, and asks then if they grant more
+than the first table showed. The question names the resource and the property,
+not the value. Without a terminal, or when declined, the deploy fails at that
+resource and rolls back. A `broadening=<construct path>` rule in
+[`--allow-change`](#allow-change) approves it in advance.
 
 A value that holds a secret, such as a `NoEcho` parameter's value in a policy
 condition, is shown as `***` in the table; the decision to ask still reads it.

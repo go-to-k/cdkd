@@ -396,7 +396,7 @@ async function runDiff(
     }
     const checked =
       allowance && !securityOnly && failOn !== 'never'
-        ? checkAllowedChanges(trees.flatMap(treeNodes), allowance, failOn, options)
+        ? await checkAllowedChanges(trees.flatMap(treeNodes), allowance, failOn, options)
         : undefined;
     if (
       failOn === 'any-change' &&

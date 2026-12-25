@@ -2,6 +2,7 @@ import { diffLogMasker } from '../masking.js';
 import type { OldCopiesKeptForConsumers } from '../../../analyzer/destructive-changes.js';
 import { subFloorDisplayTainted } from '../sub-floor-display.js';
 import { redactParametersForDiff } from '../masking.js';
+import { settleMovedGrants } from '../../../analyzer/moved-grants.js';
 import { securityDiffWithPassedSecretWithheld } from '../../../cli/commands/diff-recursive/passed-secret-display.js';
 import { getAccountInfo } from '../../intrinsic-function-resolver.js';
 import { GeneratedNameGuard, type GeneratedNameGuardInput } from '../../generated-name-guard.js';
@@ -180,6 +181,19 @@ export async function prepareChangeExecution(
   });
   const planAsked = planHookAsked(engine.options.onDestructivePlan, stackName);
 
+  const { approveDeployment, requireApproval } = engine.options;
+  const judged =
+    requireApproval === 'broadening' &&
+    approveDeployment !== undefined &&
+    approveDeployment.autoApproves !== true
+      ? await settleMovedGrants({
+          changes,
+          records: currentState.resources,
+          resolve: (value, resources) =>
+            engine.resolver.resolve(value, { ...diffResolverContext, resources }),
+        })
+      : undefined;
+  if (judged !== undefined) engine.replacementRun.unjudgedGrants = judged.unjudged;
   const prompted = await requireDeploymentApproval({
     options: engine.options,
     outputsMayChange: (targets) =>
@@ -190,7 +204,7 @@ export async function prepareChangeExecution(
       engine.replacementRun.listedReplacements = listed;
     },
     stackName,
-    changes: changes.values(),
+    changes: judged?.changes ?? changes.values(),
     records: currentState.resources,
     orphans: currentState.orphans,
     supersededResources: currentState.supersededResources,

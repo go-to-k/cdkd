@@ -31,6 +31,8 @@ ROLE="cdkd-integ-4601-broadening"
 POLICY="broadening-probe"
 QUEUE_A="cdkd-integ-7804-a"
 QUEUE_B="cdkd-integ-7804-b"
+MOVED_STACK="CdkdRequireApprovalMovedValues"
+MOVED_PREFIX="cdkd-integ-9340"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG="${TMPDIR:-/tmp}/cdkd-4601-broadening.$$.log"
 
@@ -52,6 +54,7 @@ cleanup() {
   set +eu
   rm -f "${LOG}"
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  node "${LOCAL_DIST}" state destroy "${MOVED_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${POLICY}" >/dev/null 2>&1 || true
   aws iam delete-role --role-name "${ROLE}" >/dev/null 2>&1 || true
   for q in "${QUEUE_A}" "${QUEUE_B}"; do
@@ -246,7 +249,69 @@ expect_log ":${QUEUE_B}"
 assert_gone "queue ${QUEUE_A} survived its replacement" \
   aws sqs get-queue-url --queue-name "${QUEUE_A}"
 
-echo "==> Phase 5: destroy"
+echo "==> Phase 5: a rule that reads a value the same deploy widens (#9340)"
+cidr_of() { # usage: cidr_of <direct|chained|nested>
+  aws ec2 describe-security-groups --region "${REGION}" \
+    --filters "Name=group-name,Values=${MOVED_PREFIX}-$1" \
+    --query 'SecurityGroups[0].IpPermissions[0].IpRanges[0].CidrIp' --output text
+}
+expect_cidr() { # usage: expect_cidr <group> <cidr>
+  local got
+  got="$(cidr_of "$1")"
+  [ "${got}" = "$2" ] || { echo "FAIL: group $1 allows ${got}, expected $2" >&2; exit 1; }
+}
+run_cdkd deploy "${MOVED_STACK}" --yes
+expect_rc 0 "deploy the narrow rules"
+
+CDKD_TEST_UPDATE=own run_cdkd diff "${MOVED_STACK}" --fail-on=broadening
+expect_rc 1 "diff --fail-on=broadening over a widened parameter"
+expect_log "${MOVED_STACK}/Direct"
+expect_log "${MOVED_STACK}/Chained"
+expect_log "Everyone (IPv4)"
+CDKD_TEST_UPDATE=own run_cdkd deploy "${MOVED_STACK}"
+expect_rc 1 "deploy over a widened parameter"
+expect_log "${REFUSAL}"
+expect_cidr direct 10.0.0.0/8
+expect_cidr chained 10.0.0.0/8
+
+CDKD_TEST_UPDATE=kid run_cdkd diff "${MOVED_STACK}" --fail-on=broadening
+expect_rc 1 "diff --fail-on=broadening over a widened nested output"
+expect_log "${MOVED_STACK}/Nested"
+CDKD_TEST_UPDATE=kid run_cdkd deploy "${MOVED_STACK}"
+expect_rc 1 "deploy over a nested output only the deploy knows"
+expect_log "grant more than the plan showed"
+expect_log "Nested (AWS::EC2::SecurityGroup): SecurityGroupIngress"
+expect_cidr nested 10.0.0.0/8
+
+CDKD_TEST_UPDATE=rename run_cdkd diff "${MOVED_STACK}" --fail-on=broadening
+expect_rc 0 "a policy naming a replaced nested queue grants nothing new"
+CDKD_TEST_UPDATE=rename run_cdkd deploy "${MOVED_STACK}"
+expect_rc 0 "deploy replacing the nested queue asks nothing"
+expect_no_log "requires approval"
+aws iam get-role-policy --role-name "${MOVED_PREFIX}" --policy-name send \
+  --query 'PolicyDocument' --output json >"${LOG}"
+expect_log "${MOVED_PREFIX}-b"
+
+CDKD_TEST_UPDATE=own,kid,rename run_cdkd deploy "${MOVED_STACK}" \
+  --allow-change "broadening=${MOVED_STACK}/Direct" \
+  --allow-change "broadening=${MOVED_STACK}/Chained" \
+  --allow-change "broadening=${MOVED_STACK}/Nested"
+expect_rc 0 "pre-approved widened rules"
+expect_no_log "requires approval"
+expect_cidr direct 0.0.0.0/0
+expect_cidr chained 0.0.0.0/0
+expect_cidr nested 0.0.0.0/0
+CDKD_TEST_UPDATE=own,kid,rename run_cdkd destroy "${MOVED_STACK}" --force
+expect_rc 0 "destroy ${MOVED_STACK}"
+assert_gone "role ${MOVED_PREFIX} still exists after destroy" \
+  aws iam get-role --role-name "${MOVED_PREFIX}"
+assert_gone "queue ${MOVED_PREFIX}-b still exists after destroy" \
+  aws sqs get-queue-url --queue-name "${MOVED_PREFIX}-b"
+LEFT="$(aws ec2 describe-security-groups --region "${REGION}" \
+  --filters "Name=group-name,Values=${MOVED_PREFIX}-*" --query 'length(SecurityGroups)' --output text)"
+[ "${LEFT}" = "0" ] || { echo "FAIL: ${LEFT} security group(s) survived destroy" >&2; exit 1; }
+
+echo "==> Phase 6: destroy"
 CDKD_TEST_UPDATE=broaden,queue,queue2 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "role ${ROLE} still exists after destroy" \
