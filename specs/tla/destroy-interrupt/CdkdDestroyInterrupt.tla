@@ -85,6 +85,9 @@
                    marked arms); the in-memory record leaves.
      RevertB(r)    the revert's update sent; AWS holds the old values; the
                    in-memory record is rebuilt from them.
+     RefuseB(r)    the revert fails before its update is sent: AWS and the
+                   record keep the deploy's values, and later saves do not
+                   name its keys (revert-write-marks.ts#RevertWriteMarks).
      SaveB(r)      the step's save (`afterOp`, rollback-step-save.ts#rollbackStepSaves):
                    the record as rebuilt, its mark and its unsettled keys
                    dropped in one body.
@@ -272,6 +275,15 @@ RevertB(r) ==
   /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
   /\ UNCHANGED <<saved, recVal, unsettled>>
 
+RefuseB(r) ==
+  /\ phase = "rollingBack"
+  /\ r \in Rev /\ ~done[r]
+  /\ done' = [done EXCEPT ![r] = TRUE]
+  /\ saved' = [saved EXCEPT ![r] = TRUE]
+  /\ unsettled' = unsettled \ {r}
+  /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
+  /\ UNCHANGED <<val, recVal>>
+
 SaveB(r) ==
   /\ phase = "rollingBack" /\ Mode \in {"fixed", "stepOnly", "noOverlay"}
   /\ done[r] /\ ~saved[r]
@@ -288,7 +300,7 @@ FinishB ==
   /\ \A r \in Res : done[r]
   /\ phase' = "stopped"
   /\ rec' = [r \in Res |-> r \notin Del]
-  /\ recVal' = [r \in Res |-> IF r \in Rev THEN "old" ELSE recVal[r]]
+  /\ recVal' = [r \in Res |-> IF r \in Rev THEN val[r] ELSE recVal[r]]
   /\ saved' = [r \in Res |-> TRUE]
   /\ marked' = FALSE
   /\ suspect' = {}
@@ -327,7 +339,7 @@ Next ==
   \/ \E r \in Res : Send(r) \/ Settle(r) \/ Abandon(r)
   \/ \E r \in Res : MarkR(r) \/ SendR(r) \/ CreateR(r) \/ SaveR(r)
   \/ BeginB \/ FinishB
-  \/ \E r \in Res : MarkB(r) \/ SendB(r) \/ RevertB(r) \/ SaveB(r)
+  \/ \E r \in Res : MarkB(r) \/ SendB(r) \/ RevertB(r) \/ RefuseB(r) \/ SaveB(r)
 
 Spec == Init /\ [][Next]_vars
 
