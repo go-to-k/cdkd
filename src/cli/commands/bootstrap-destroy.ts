@@ -9,6 +9,7 @@ import {
   type ObjectIdentifier,
 } from '@aws-sdk/client-s3';
 import { ECRClient, DeleteRepositoryCommand } from '@aws-sdk/client-ecr';
+import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { getLogger } from '../../utils/logger.js';
 import type { Logger } from '../../types/config.js';
@@ -16,7 +17,11 @@ import { CdkdError, normalizeAwsError } from '../../utils/error-handler.js';
 import { setAwsClients, AwsClients } from '../../utils/aws-clients.js';
 import { applyRoleArnIfSet } from '../../utils/role-arn.js';
 import { rebuildClientForBucketRegion } from '../../utils/bucket-region-client.js';
-import { assertAssetBucketRegion, isCrossRegionRedirect } from '../../assets/asset-storage.js';
+import {
+  assertAssetBucketRegion,
+  assertAssetStorageOwned,
+  isCrossRegionRedirect,
+} from '../../assets/asset-storage.js';
 import { getDefaultStateBucketName } from '../config-loader.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import {
@@ -49,7 +54,7 @@ import {
 } from './state-file-keys.js';
 import { mentionsAssetStorage } from './gc/asset-references.js';
 import { boundedClient, withDeletionWindow } from './gc/deletion-window.js';
-import { displayIdent } from '../../utils/display-safe.js';
+import { displayIdent, safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
 import { LISTING_ENCODING_TYPE, decodeListingKey } from '../../utils/s3-listing-keys.js';
@@ -498,6 +503,36 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
       marker = parseBootstrapMarker(markerBody, resolvedMarkerKey);
     }
 
+    // Before the scan, the plan and the prompt: nothing is offered for deletion that cdkd does not
+    // own.
+    let ownership = { bucketAbsent: false, repoAbsent: false };
+    if (marker) {
+      const ownershipEcr = new ECRClient({
+        ...awsClientDefaults({ profile: options.profile }),
+        region,
+        ...(options.profile && { profile: options.profile }),
+      });
+      try {
+        ownership = await assertAssetStorageOwned({
+          marker,
+          markerKey: resolvedMarkerKey,
+          stateBucket: bucketName,
+          accountId,
+          s3: awsClients.s3,
+          ecr: ownershipEcr,
+          cloudFormation: () =>
+            new CloudFormationClient({
+              ...awsClientDefaults({ profile: options.profile }),
+              region,
+              ...(options.profile && { profile: options.profile }),
+            }),
+          command: 'cdkd bootstrap --destroy',
+        });
+      } finally {
+        ownershipEcr.destroy();
+      }
+    }
+
     const scanListing: { before?: ListedStateObject[] } = {};
     if (marker && !options.force) {
       logger.info('Scanning stack state for references to the asset storage...');
@@ -618,17 +653,27 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
           logger,
         },
         async (window) => {
-          await emptyAndDeleteBucket(
-            boundedClient(awsClients.s3),
-            storage.assetBucket,
-            accountId,
-            'Asset bucket',
-            logger,
-            region,
-            window.heartbeat
-          );
+          if (ownership.bucketAbsent) {
+            logger.info(safeMsg`Asset bucket ${storage.assetBucket} does not exist — skipping`);
+          } else {
+            await emptyAndDeleteBucket(
+              boundedClient(awsClients.s3),
+              storage.assetBucket,
+              accountId,
+              'Asset bucket',
+              logger,
+              region,
+              window.heartbeat
+            );
+          }
           await window.heartbeat();
-          await deleteContainerRepo(storage.containerRepo, region, options.profile, logger, true);
+          if (ownership.repoAbsent) {
+            logger.info(
+              safeMsg`Container-asset repository ${storage.containerRepo} does not exist — skipping`
+            );
+          } else {
+            await deleteContainerRepo(storage.containerRepo, region, options.profile, logger, true);
+          }
           // The bucket is versioned: purge old marker versions, even when the delete partly fails.
           try {
             await stateBackend.deleteRawObjects([resolvedMarkerKey]);
