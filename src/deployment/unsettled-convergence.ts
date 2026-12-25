@@ -13,6 +13,8 @@ import {
 } from '../cli/commands/drift/write-only-gaps.js';
 import { withoutServiceAddedEntries } from '../provisioning/cc-service-added-entries.js';
 import type { ResourceProvider } from '../types/resource.js';
+import { readSaysGone } from './deleted-outside-cdkd.js';
+import { DELETED_RESOURCE_REMEDY } from './deleted-resource-remedy.js';
 import { ProvisioningError } from '../utils/error-handler.js';
 import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address.js';
 
@@ -84,6 +86,24 @@ async function readLive(
   return live as Record<string, unknown>;
 }
 
+async function isGone(args: Identity): Promise<boolean> {
+  const { provider, physicalId, logicalId, resourceType, recordedProperties } = args;
+  if (provider.readCurrentState === undefined) return false;
+  return readSaysGone(async () =>
+    provider.readCurrentState!(physicalId, logicalId, resourceType, recordedProperties)
+  );
+}
+
+function goneRefusal(args: Identity): ProvisioningError {
+  return new ProvisioningError(
+    `${args.logicalId} (${args.resourceType}): AWS reports this resource no longer exists, ` +
+      `so nothing was updated. ${DELETED_RESOURCE_REMEDY}`,
+    args.resourceType,
+    args.logicalId,
+    args.physicalId
+  );
+}
+
 function refusal(args: Identity, names: Iterable<string>, why: string): ProvisioningError {
   const list = [...names].sort().join(', ');
   return new ProvisioningError(
@@ -125,6 +145,7 @@ export async function settleUnsettledPrevious(
       throw error;
     });
     if (moving.size > 0) {
+      if (await isGone(args)) throw goneRefusal(args);
       throw refusal(args, moving, 'AWS is still changing it or cdkd could not confirm it settled');
     }
   }
@@ -145,6 +166,7 @@ export async function settleUnsettledPrevious(
   if (live === undefined) return previous;
   if (live === 'unreadable') {
     if (substituted.size === 0) return previous;
+    if (await isGone(args)) throw goneRefusal(args);
     throw refusal(args, substituted, 'the resource could not be read to converge it');
   }
   let out = { ...previous };
@@ -645,7 +667,8 @@ export async function waitForUnsettledSettled(
     } catch {
       // Unconfirmed: keep waiting
     }
-    if (!moving) return 'settled';
+    // A resource that is gone never settles; the revert decides what to do about it.
+    if (!moving || (await isGone(args))) return 'settled';
     const left = deadline - Date.now();
     if (left <= 0) return 'moving';
     const until = Date.now() + Math.min(args.pollMs, left);

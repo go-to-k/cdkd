@@ -12,6 +12,13 @@ import {
   projectCleanupTarget,
   retainedReferences,
 } from '../../../src/analyzer/implicit-delete-deps.js';
+import {
+  RETAINED_ARN_PATHS,
+  RETAINED_ID_LISTS,
+  RETAINED_ID_MEMBERS,
+  RETAINED_NAMES,
+  RETAINED_OTHER_KEYS,
+} from '../../../src/analyzer/implicit-delete-retained-tables.js';
 import { CC_TOP_LEVEL_REMOVALS, keepsRemovedValue } from '../../../src/provisioning/cc-top-level-removals.js';
 import { buildDeleteGraph } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
 import { runDeletesInDependencyOrder } from '../../../src/cli/commands/destroy-runner/delete-dag.js';
@@ -259,7 +266,6 @@ describe('delete a retained reference before its target (#8260)', () => {
   it.each<[string, string, unknown, string, string, string?]>([
     ['AWS::Connect::SecurityProfile', 'AllowedAccessControlHierarchyGroupId', groupId,
       'AWS::Connect::UserHierarchyGroup', `${connect}/agent-group/${groupId}`, `${connect}/security-profile/${groupId}`],
-    ['AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'group-1', 'AWS::DMS::ReplicationSubnetGroup', 'group-1'],
     ['AWS::ElasticLoadBalancingV2::Listener', 'MutualAuthentication', { Mode: 'verify', TrustStoreArn: arnOf('elasticloadbalancing', 'truststore/t/1') },
       'AWS::ElasticLoadBalancingV2::TrustStore', arnOf('elasticloadbalancing', 'truststore/t/1')],
     ...['AWS::Elasticsearch::Domain', 'AWS::OpenSearchService::Domain'].map((domain): [string, string, unknown, string, string] => [
@@ -292,7 +298,34 @@ describe('delete a retained reference before its target (#8260)', () => {
     ['AWS::CodeConnections::Host', 'VpcConfiguration', { VpcId: 'vpc-0a1b' }, 'AWS::EC2::VPC', 'vpc-0a1b'],
     ['AWS::CodeConnections::Host', 'VpcConfiguration', { SubnetIds: ['subnet-0a1b'] }, 'AWS::EC2::Subnet', 'subnet-0a1b'],
     ['AWS::CodeConnections::Host', 'VpcConfiguration', { SecurityGroupIds: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
-    ['AWS::DAX::Cluster', 'ParameterGroupName', 'group-1', 'AWS::DAX::ParameterGroup', 'group-1'],
+    ...[...RETAINED_NAMES].flatMap(([holder, keys]) =>
+      [...keys].map(([key, [type]]): [string, string, unknown, string, string] => {
+        const value = key === 'Domain' ? 'd-0a1b' : 'group-1';
+        return [holder, key, value, type, key === 'SnapshotCopyGrantName' ? arnOf('redshift', 'snapshotcopygrant:group-1') : value];
+      })
+    ),
+    ['AWS::SageMaker::Domain', 'DomainSettings', { SecurityGroupIds: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::Redshift::Cluster', 'SnapshotCopyGrantName', 'Group-1', 'AWS::Redshift::SnapshotCopyGrant', arnOf('redshift', 'snapshotcopygrant:group-1')],
+    ['AWS::SageMaker::UserProfile', 'UserSettings', { SecurityGroups: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::SageMaker::Domain', 'DefaultSpaceSettings', { SecurityGroups: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::Lambda::EventSourceMapping', 'SourceAccessConfigurations', [{ Type: 'VPC_SUBNET', URI: 'subnet:subnet-0a1b' }], 'AWS::EC2::Subnet', 'subnet-0a1b'],
+    ['AWS::Lambda::EventSourceMapping', 'SourceAccessConfigurations', [{ Type: 'VPC_SECURITY_GROUP', URI: 'security_group:sg-0a1b' }], 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::AutoScaling::AutoScalingGroup', 'VPCZoneIdentifier', ['subnet-0a1b'], 'AWS::EC2::Subnet', 'subnet-0a1b'],
+    ['AWS::DMS::InstanceProfile', 'VpcSecurityGroups', ['sg-0a1b'], 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::AppConfig::ConfigurationProfile', 'KmsKeyIdentifier', arnOf('kms', 'key/00000000-0000-0000-0000-000000000001'), 'AWS::KMS::Key', arnOf('kms', 'key/00000000-0000-0000-0000-000000000001')],
+    ['AWS::CustomerProfiles::Domain', 'DefaultEncryptionKey', arnOf('kms', 'key/00000000-0000-0000-0000-000000000001'), 'AWS::KMS::Key', arnOf('kms', 'key/00000000-0000-0000-0000-000000000001')],
+    ['AWS::DSQL::Cluster', 'KmsEncryptionKey', arnOf('kms', 'key/00000000-0000-0000-0000-000000000001'), 'AWS::KMS::Key', arnOf('kms', 'key/00000000-0000-0000-0000-000000000001')],
+    ['AWS::GroundStation::MissionProfile', 'StreamsKmsKey', { KmsKeyArn: arnOf('kms', 'key/k1') }, 'AWS::KMS::Key', arnOf('kms', 'key/k1')],
+    ['AWS::GroundStation::MissionProfile', 'StreamsKmsKey', { KmsAliasArn: arnOf('kms', 'alias/a1') }, 'AWS::KMS::Alias', arnOf('kms', 'alias/a1')],
+    ['AWS::AppStream::Fleet', 'VpcConfig', { SubnetIds: ['subnet-0a1b'] }, 'AWS::EC2::Subnet', 'subnet-0a1b'],
+    ['AWS::AppStream::Fleet', 'VpcConfig', { SecurityGroupIds: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::CodeBuild::Project', 'VpcConfig', { VpcId: 'vpc-0a1b' }, 'AWS::EC2::VPC', 'vpc-0a1b'],
+    ['AWS::CodeBuild::Project', 'VpcConfig', { Subnets: ['subnet-0a1b'] }, 'AWS::EC2::Subnet', 'subnet-0a1b'],
+    ['AWS::CodeBuild::Project', 'VpcConfig', { SecurityGroupIds: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::ECS::Service', 'NetworkConfiguration', { AwsvpcConfiguration: { Subnets: ['subnet-0a1b'] } }, 'AWS::EC2::Subnet', 'subnet-0a1b'],
+    ['AWS::ECS::Service', 'NetworkConfiguration', { AwsvpcConfiguration: { SecurityGroups: ['sg-0a1b'] } }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::EMRServerless::Application', 'NetworkConfiguration', { SubnetIds: ['subnet-0a1b'] }, 'AWS::EC2::Subnet', 'subnet-0a1b'],
+    ['AWS::EMRServerless::Application', 'NetworkConfiguration', { SecurityGroupIds: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
     ['AWS::DAX::Cluster', 'SecurityGroupIds', ['sg-0a1b'], 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
     ['AWS::DocDBElastic::Cluster', 'SubnetIds', ['subnet-0a1b'], 'AWS::EC2::Subnet', 'subnet-0a1b'],
     ['AWS::DocDBElastic::Cluster', 'VpcSecurityGroupIds', ['sg-0a1b'], 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
@@ -326,6 +359,123 @@ describe('delete a retained reference before its target (#8260)', () => {
     expect(retainedReferences({ ...holder, properties: { [key]: value } })).toEqual(new Set());
     for (const invalid of ['invalid/id', 7, null, { Other: 'x' }, { VpcId: 'invalid/id', SubnetIds: ['x'] }]) {
       expect(retainedReferences({ ...holder, observedProperties: { [key]: invalid } })).toEqual(new Set());
+    }
+  });
+
+  it('classifies every measured kept name, group, key or network setting that could name another resource (go-to-k/cdkd#9325)', () => {
+    // An account or service setting, a value outside the stack, or a target AWS deletes while it is named.
+    const notReferences = new Set([
+      'AWS::ApiGatewayV2::ApiMapping.ApiMappingKey',
+      'AWS::ApiGatewayV2::Deployment.StageName',
+      'AWS::ApiGatewayV2::Route.OperationName',
+      'AWS::APIPortal::Portal.RumAppMonitorName',
+      'AWS::Amplify::Branch.PullRequestEnvironmentName',
+      'AWS::AppStream::Fleet.ImageName',
+      'AWS::Chatbot::CustomAction.AliasName',
+      'AWS::CloudFormation::StackSet.ExecutionRoleName',
+      'AWS::Cognito::IdentityPool.DeveloperProviderName',
+      'AWS::Cognito::UserPoolIdentityProvider.IdpIdentifiers',
+      'AWS::DMS::Endpoint.DatabaseName',
+      'AWS::DMS::Endpoint.ServerName',
+      'AWS::DMS::InstanceProfile.NetworkType',
+      'AWS::DMS::ReplicationInstance.NetworkType',
+      'AWS::DRS::ReplicationConfigurationTemplate.AssociateDefaultSecurityGroup',
+      'AWS::DataSync::LocationFSxWindows.Domain',
+      'AWS::DataSync::LocationObjectStorage.AccessKey',
+      'AWS::DataSync::LocationSMB.Domain',
+      'AWS::DocDB::DBCluster.NetworkType',
+      'AWS::DocDB::DBInstance.CACertificateIdentifier',
+      'AWS::EC2::VerifiedAccessInstance.CidrEndpointsCustomSubDomain',
+      'AWS::EKS::Cluster.KubernetesNetworkConfig',
+      'AWS::EMR::Studio.IdpRelayStateParameterName',
+      'AWS::ElastiCache::ReplicationGroup.ReplicasPerNodeGroup',
+      'AWS::FSx::ClusterPeer.PeerClusterName',
+      'AWS::FSx::SnapmirrorPolicy.NetworkCompressionEnabled',
+      'AWS::GameLift::ContainerFleet.MetricGroups',
+      'AWS::GameLift::Fleet.MetricGroups',
+      'AWS::Glue::Crawler.DatabaseName',
+      'AWS::Grafana::Workspace.OrganizationRoleName',
+      'AWS::Grafana::Workspace.StackSetName',
+      'AWS::InternetMonitor::Monitor.MaxCityNetworksToMonitor',
+      'AWS::IoT::Authorizer.TokenKeyName',
+      'AWS::KinesisVideo::Stream.DeviceName',
+      'AWS::Lightsail::Database.CaCertificateIdentifier',
+      'AWS::Lightsail::Instance.KeyPairName',
+      'AWS::Lightsail::Instance.Networking',
+      'AWS::Lightsail::LoadBalancer.TlsPolicyName',
+      'AWS::Neptune::DBCluster.NetworkType',
+      'AWS::RDS::DBCluster.NetworkType',
+      'AWS::RDS::DBCluster.ReplicationSourceIdentifier',
+      'AWS::RDS::DBInstance.CACertificateIdentifier',
+      'AWS::RDS::DBInstance.DBClusterSnapshotIdentifier',
+      'AWS::RDS::DBInstance.DomainIAMRoleName',
+      'AWS::RDS::DBInstance.NetworkType',
+      'AWS::RUM::AppMonitor.Domain',
+      'AWS::Redshift::Cluster.EnhancedVpcRouting',
+      'AWS::RedshiftServerless::Namespace.DbName',
+      'AWS::RedshiftServerless::Workgroup.EnhancedVpcRouting',
+      'AWS::RedshiftServerless::Workgroup.TrackName',
+      'AWS::RolesAnywhere::Profile.AcceptRoleSessionName',
+      'AWS::Route53::HostedZone.VPCs',
+      'AWS::Route53GlobalResolver::FirewallRule.BlockOverrideDomain',
+      'AWS::Route53RecoveryControl::Cluster.NetworkType',
+      'AWS::SSM::Association.AutomationTargetParameterName',
+      'AWS::SSM::Document.VersionName',
+      'AWS::SageMaker::Domain.AppNetworkAccessType',
+      'AWS::Timestream::InfluxDBCluster.DbParameterGroupIdentifier',
+      'AWS::Transfer::Connector.SecurityPolicyName',
+      'AWS::Transfer::Server.SecurityPolicyName',
+      'AWS::VpcLattice::AccessLogSubscription.ServiceNetworkLogType',
+      'AWS::VpcLattice::ResourceConfiguration.AllowAssociationToSharableServiceNetwork',
+    ]);
+    const tables = [RETAINED_ARN_PATHS, RETAINED_ID_LISTS, RETAINED_ID_MEMBERS, RETAINED_NAMES];
+    const unclassified: string[] = [];
+    let read = 0;
+    for (const [type, rows] of CC_TOP_LEVEL_REMOVALS) {
+      for (const [key, row] of Object.entries(rows)) {
+        if (!keepsRemovedValue(row) || /(?:arn(?:s|list)?|ids?)$/i.test(key)) continue;
+        if (!/(?:Names?|Groups?|Identifiers?|Key|Cluster|Domain|Queue|Topic|Bucket)$|Vpc|VPC|Network/.test(key)) continue;
+        if (tables.some((table) => table.get(type)?.has(key)) || RETAINED_OTHER_KEYS.get(type) === key) {
+          read++;
+          continue;
+        }
+        // The resource's own name: `Name`, `DisplayName`, or the end of its type plus Name / Identifier.
+        const stem = /^(.*?)(?:Display)?(?:Name|Identifier)$/.exec(key)?.[1];
+        if (stem === '' ? type !== 'AWS::SSM::Association' : stem !== undefined && type.endsWith(stem)) continue;
+        if (!notReferences.delete(`${type}.${key}`)) unclassified.push(`${type}.${key}`);
+      }
+    }
+    expect(unclassified).toEqual([]);
+    expect([...notReferences]).toEqual([]);
+    expect(read).toBeGreaterThanOrEqual(25);
+  });
+
+  it('orders a flow source before the interface it names, only on the same flow (go-to-k/cdkd#9325)', () => {
+    const flow = arnOf('mediaconnect', 'flow:1:f');
+    const target = { resourceType: 'AWS::MediaConnect::FlowVpcInterface', physicalId: `${flow}|if-1`, properties: {} };
+    expect(computeImplicitDeleteEdges(stack({
+      Holder: {
+        resourceType: 'AWS::MediaConnect::FlowSource', physicalId: 'source', properties: { FlowArn: flow },
+        observedProperties: { VpcInterfaceName: 'if-1' },
+      },
+      Target: target,
+      OtherFlow: { ...target, physicalId: `${flow}2|if-1` },
+    }).resources)).toEqual([{ before: 'Holder', after: 'Target' }]);
+  });
+
+  it('matches a name the service stores in lower case, and only that one, in either case (go-to-k/cdkd#9325)', () => {
+    const keepsCase = new Set([
+      'AWS::CodeDeploy::DeploymentConfig', 'AWS::DataBrew::Dataset', 'AWS::DataBrew::Project', 'AWS::SSM::Document',
+    ]);
+    for (const [holder, keys] of RETAINED_NAMES) {
+      for (const [key, [type]] of keys) {
+        if (key === 'Domain' || key === 'SnapshotCopyGrantName') continue;
+        const edges = computeImplicitDeleteEdges(stack({
+          Holder: { resourceType: holder, physicalId: 'holder', properties: {}, observedProperties: { [key]: 'mygroup' } },
+          Target: { resourceType: type, physicalId: 'MyGroup', properties: {} },
+        }).resources);
+        expect(edges.length, `${holder}.${key}`).toBe(keepsCase.has(type) ? 0 : 1);
+      }
     }
   });
 
