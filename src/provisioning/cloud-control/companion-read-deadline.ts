@@ -13,7 +13,6 @@ export async function withReadDeadline<T>(
           () => reject(new Error(`the read did not answer within ${timeoutMs / 1000}s`)),
           timeoutMs
         );
-        (timer as { unref?: () => void }).unref?.();
       }),
     ]);
   } finally {

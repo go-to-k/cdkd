@@ -48,6 +48,11 @@
    main before #9134: the loop re-sent an in-use refusal only, so one throttle
    left the old copy to the next deploy with its budget and time unspent.
 
+   go-to-k/cdkd#9247: a wait the run awaits has to keep the process alive.
+   WaitHolds = FALSE is main before #9247: the backoff of a guard read AWS
+   throttled ran on an unref'd timer, so with nothing else in flight Node's
+   event loop drained and the process ended there, the lock still held.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/retry.ts
      src/cli/commands/destroy-runner/delete-resource.ts
@@ -57,6 +62,7 @@
      src/deployment/own-delete-deadline.ts
      src/deployment/rollback-executor/replay-retry.ts
      src/deployment/deploy-engine/superseded-retry.ts
+     src/deployment/guard-read-retry.ts
    Code map:
      Late      `deadlineAllowsRetryAfter(delay)` turns false: the next attempt
                could not start before the deadline.
@@ -82,23 +88,27 @@
      CopyStep     one refused send of that delete's loop (`retryWhileInUse`):
                   in use, or throttled (`isThrottleRefusal`).
      CopyEnd      the delete succeeds, or its loop spent its budget.
+     GuardThrottled  a guard read is throttled and backs off (`backoffSleep`).
+     GuardWake    the backoff ends and the read is sent again.
+     GuardAnswer  the read answers.
+     LoopDrains   the process exits: no request or ref'd timer is pending.
    Fix = FALSE is main before #8836. SharedFinal = FALSE is #8836's first
    cut: the loop stopped on the deadline while the compensation's answer read
    the budget alone. *)
 EXTENDS Naturals
 
 CONSTANTS Fix, SharedFinal, MaxRetries, SleepStops, KeepGoing, RestoreKeepGoing,
-          OwnScope, RetryThrottle
+          OwnScope, RetryThrottle, WaitHolds
 
 VARIABLES phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped,
           poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair,
-          copy, copyBudget, copyPastLimit, copySendsPastLimit
+          copy, copyBudget, copyPastLimit, copySendsPastLimit, guard
 
 vars == <<phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped,
           poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair,
-          copy, copyBudget, copyPastLimit, copySendsPastLimit>>
+          copy, copyBudget, copyPastLimit, copySendsPastLimit, guard>>
 
-copyVars == <<copy, copyBudget, copyPastLimit, copySendsPastLimit>>
+copyVars == <<copy, copyBudget, copyPastLimit, copySendsPastLimit, guard>>
 
 loopVars == <<poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair, copyVars>>
 
@@ -120,6 +130,7 @@ TypeOK ==
   /\ copyBudget \in 0..MaxRetries
   /\ copyPastLimit \in BOOLEAN
   /\ copySendsPastLimit \in 0..MaxRetries
+  /\ guard \in {"reading", "backingOff", "answered", "cutOff"}
 
 Init ==
   /\ phase = "running"
@@ -144,6 +155,8 @@ Init ==
   /\ copyBudget = MaxRetries
   /\ copyPastLimit = FALSE
   /\ copySendsPastLimit = 0
+  \* A guard read (before a revert, a name check) is in flight.
+  /\ guard = "reading"
 
 \* What the loop itself decides on, asked at the decision.
 LoopStops == budget = 0 \/ (Fix /\ late)
@@ -268,7 +281,7 @@ CopyLimit ==
   /\ copy = "deleting"
   /\ ~copyPastLimit
   /\ copyPastLimit' = TRUE
-  /\ UNCHANGED <<rowVars, copy, copyBudget, copySendsPastLimit>>
+  /\ UNCHANGED <<rowVars, copy, copyBudget, copySendsPastLimit, guard>>
 
 \* The loop already stops on an enclosing deadline (Fix); OwnScope is whether
 \* there is one.
@@ -283,16 +296,43 @@ CopyStep ==
                  IF copyPastLimit THEN copySendsPastLimit + 1 ELSE copySendsPastLimit
             /\ \E throttled \in BOOLEAN :
                  copy' = IF throttled /\ ~RetryThrottle THEN "throttledOut" ELSE "deleting"
-  /\ UNCHANGED <<rowVars, copyPastLimit>>
+  /\ UNCHANGED <<rowVars, copyPastLimit, guard>>
 
 CopyEnd ==
   /\ copy = "deleting"
   /\ copy' = "ended"
-  /\ UNCHANGED <<rowVars, copyBudget, copyPastLimit, copySendsPastLimit>>
+  /\ UNCHANGED <<rowVars, copyBudget, copyPastLimit, copySendsPastLimit, guard>>
+
+guardRest == <<rowVars, copy, copyBudget, copyPastLimit, copySendsPastLimit>>
+
+GuardThrottled ==
+  /\ guard = "reading"
+  /\ guard' = "backingOff"
+  /\ UNCHANGED guardRest
+
+GuardWake ==
+  /\ guard = "backingOff"
+  /\ guard' = "reading"
+  /\ UNCHANGED guardRest
+
+GuardAnswer ==
+  /\ guard = "reading"
+  /\ guard' = "answered"
+  /\ UNCHANGED guardRest
+
+\* Every other loop of the run has ended, so only the backoff's timer is left.
+LoopDrains ==
+  /\ guard = "backingOff"
+  /\ ~WaitHolds
+  /\ phase = "done"
+  /\ poll # "sleeping" /\ cleanup # "running" /\ copy # "deleting"
+  /\ guard' = "cutOff"
+  /\ UNCHANGED guardRest
 
 Next == Late \/ Fire \/ Fail \/ Succeed \/ Retry \/ GiveUp \/ PollStep \/ PollEnd \/ CleanupStep
           \/ PairChange \/ PairRestore
           \/ CopyLimit \/ CopyStep \/ CopyEnd
+          \/ GuardThrottled \/ GuardWake \/ GuardAnswer \/ LoopDrains
 
 Spec == Init /\ [][Next]_vars
 
@@ -320,4 +360,7 @@ NoCopySendPastLimit == copySendsPastLimit = 0
 
 \* go-to-k/cdkd#9134: a throttle does not end that delete while it may re-send.
 NoCopyLeftOverThrottle == copy # "throttledOut"
+
+\* go-to-k/cdkd#9247: the process never ends inside a wait the run awaits.
+NoRunCutOff == guard # "cutOff"
 ==============================================================================

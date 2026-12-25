@@ -1,7 +1,8 @@
 /**
  * Masking, comparison and capture pair a read with the record's `properties` by path, so a read and
- * a stored snapshot must spell each key as the record declares it. Must stay a LEAF.
+ * a stored snapshot must spell each key as the record declares it. Imports leaves only.
  */
+import { withCurrentVersionSnapshot } from './cloud-control/versioned-read-members.js';
 
 type Bag = Record<string, unknown>;
 
@@ -84,7 +85,7 @@ function repointed(coordinates: unknown, from: string, to: string): unknown {
 /** Tolerates any shape a stored record can hold. */
 export function withSnapshotUnderDeclaredKeys<T>(record: T): T {
   if (!isBag(record)) return record;
-  let next: Bag = record;
+  let next: Bag = withCurrentVersionSnapshot(record);
   for (const [name, other] of spellingsDeclared(record['resourceType'], record['properties'])) {
     const snapshot = next['observedProperties'];
     if (isBag(snapshot) && Object.hasOwn(snapshot, other)) {

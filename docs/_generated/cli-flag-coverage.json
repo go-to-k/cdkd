@@ -1084,6 +1084,7 @@
         "sns-subscription-filter",
         "stack-copy-create-tokens",
         "stream-delete-redeploy",
+        "tags-propagation",
         "type-change-replacement",
         "vpc-nat-gateway",
         "vpclattice-vpc-association-sg"
@@ -5420,6 +5421,7 @@
     "--state-machine-alias-arn",
     "--state-machine-arn",
     "--statement-id",
+    "--states",
     "--statistic",
     "--status",
     "--status-code",
