@@ -444,6 +444,18 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a readback that holds a reference of its own is masked, not spelled (go-to-k/cdkd#9221); a wider check hides MORE, never less',
   },
+  'src/deployment/secret-redaction/rendered-definition.ts#strayTextTest#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a place that holds only the mask shows no secret, so it is accounted for (go-to-k/cdkd#9221)',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#isStray#isMaskLeaf(text)': {
+    count: 1,
+    why: 'a text that is only the mask shows no secret (go-to-k/cdkd#9221)',
+  },
+  'src/deployment/secret-redaction/off-template-echo.ts#maskOffTemplateEchoes#isMaskLeaf(leaf)': {
+    count: 1,
+    why: 'a definition leaf masked already is not named as an echo by a derived value alone, which only sets the cause drift gives (go-to-k/cdkd#9221)',
+  },
   'src/deployment/secret-redaction/rendered-definition.ts#maskRenderedDefinition#isMaskLeaf(bag[key])': {
     count: 1,
     why: 'a definition masked whole already stays as it is (go-to-k/cdkd#9221)',
