@@ -221,10 +221,8 @@ drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
 drift-nested-unset-members	2026-12-24T06:43:51Z	PASS	380	verify.sh	#9068: rc ok, orph clean
-drift-no-snapshot-spellings	2026-12-25T04:06:37Z	PASS	828	verify.sh	PR 9261: rc ok, orph clean
-drift-revert	2026-12-25T08:49:23Z	PASS	985	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
 drift-no-snapshot-spellings	2026-12-25T06:13:30Z	PASS	737	verify.sh	PR 9272 with 9261 merged: rc ok, orph clean
-drift-revert	2026-12-24T14:36:59Z	PASS	992	verify.sh	us-east-1, PR #9158 3b4745e93; rc ok, orph clean
+drift-revert	2026-12-25T08:49:23Z	PASS	985	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
 drift-revert-arrays	2026-12-23T20:59:44Z	PASS	311	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
