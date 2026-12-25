@@ -1,7 +1,8 @@
-import { displaySafe as safe, safeMsg } from '../../utils/display-safe.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import type { ResourceState } from '../../types/state.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { deepEqual } from './plan/classify.js';
+import { safe } from './messages.js';
 import { type FailedOperation } from './types.js';
 
 type Bag = Readonly<Record<string, unknown>>;

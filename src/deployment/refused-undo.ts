@@ -3,7 +3,9 @@ import { sgRuleKey } from '../provisioning/providers/ec2/sg-support.js';
 import { sgCidrKey, sgProtocolKey } from '../provisioning/sg-rule-identity.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { identityKeysOf, sharesIdentity } from './resent-updates.js';
+import { throwIfDeadlineExpired } from './resource-deadline.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import {
   isRetryableTransientError,
@@ -163,10 +165,11 @@ async function undoneInPlace<T>(
   refusal: unknown
 ): Promise<T> {
   for (const key of [...args.keys].sort()) {
+    throwIfDeadlineExpired(refusal);
     try {
       const result = await send({ ...args.previous, [key]: args.asRecorded[key] });
       args.warn(
-        safeMsg`${args.logicalId} (${args.resourceType}): AWS may still hold what an earlier failed update sent in ${key}, and it cannot be undone in place, so cdkd left it there. Check it with cdkd drift.`
+        safeMsg`${args.logicalId} (${args.resourceType}): AWS may still hold what an earlier failed update sent in ${key}, and it cannot be undone in place, so cdkd left it there. Check it with ${proseQuoted(cdkdRemedy('cdkd drift'))}.`
       );
       return result;
     } catch (error) {
@@ -222,6 +225,7 @@ export async function undoSent<T>(
     const unsure = held.unsure.filter(
       (key) => live[key] !== undefined || refusal !== 'absent' || unread.includes(key)
     );
+    throwIfDeadlineExpired(error);
     const result = await send(held.previous);
     if (unsure.length > 0) {
       args.warn(
@@ -230,7 +234,7 @@ export async function undoSent<T>(
       throw error;
     }
     args.warn(
-      safeMsg`${args.logicalId} (${args.resourceType}): AWS refused to undo all that an earlier failed update sent, so cdkd undid what it read there. Check ${names(args.keys)} with cdkd drift.`
+      safeMsg`${args.logicalId} (${args.resourceType}): AWS refused to undo all that an earlier failed update sent, so cdkd undid what it read there. Check ${names(args.keys)} with ${proseQuoted(cdkdRemedy('cdkd drift'))}.`
     );
     return result;
   }

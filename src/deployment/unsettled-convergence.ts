@@ -167,7 +167,7 @@ export async function settleUnsettledPrevious(
   );
   if (provider.unsettledReadHides !== undefined && sent.length === 0 && nested.length > 0) {
     args.warn?.(
-      safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update left ${nested.sort().join(', ')} unsettled, and cdkd no longer has what it sent. A setting it added there that the template does not declare may still be in AWS: check for one and remove it, because cdkd drift does not show it.`
+      safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update left ${nested.sort().join(', ')} unsettled, and cdkd no longer has what it sent. A setting it added there that the template does not declare may still be in AWS: check for one and remove it, because drift detection does not show it.`
     );
   }
   if (provider.unsettledReadHides !== undefined) {
@@ -193,7 +193,7 @@ export async function settleUnsettledPrevious(
     const { foreign } = own;
     if (foreign.length > 0) {
       args.warn?.(
-        safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update set ${foreign.join(', ')}, and AWS holds another value there, so cdkd left it as it is. If it should not be there, remove it in AWS: cdkd drift does not show it.`
+        safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update set ${foreign.join(', ')}, and AWS holds another value there, so cdkd left it as it is. If it should not be there, remove it in AWS, because drift detection does not show it.`
       );
     }
   }

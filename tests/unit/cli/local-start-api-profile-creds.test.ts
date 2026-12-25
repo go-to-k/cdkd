@@ -7,7 +7,7 @@ import {
 } from '../../../src/utils/aws-client-defaults.js';
 
 // awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler), logger: expect.anything() };
 
 // Issue #654: `--profile <p>` should resolve to a concrete credential set
 // for forwarding to Lambda containers. The helper drives the SDK's default

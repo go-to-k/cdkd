@@ -7,7 +7,7 @@ import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 import { substituteAgainstState } from '../../../src/local/state-resolver.js';
 import { getLogger } from '../../../src/utils/logger.js';
 
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler), logger: expect.anything() };
 
 const stsMock = vi.hoisted(() => ({
   send: vi.fn(async () => ({ Account: '123456789012' }) as unknown),
