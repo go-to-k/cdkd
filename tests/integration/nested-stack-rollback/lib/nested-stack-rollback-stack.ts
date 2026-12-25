@@ -31,6 +31,8 @@ class GrandNestedStack extends cdk.NestedStack {
     const param = new ssm.CfnParameter(this, 'GrandParam', {
       type: 'String',
       value: `vt-${process.env.CHILD_VT ?? '30'}`,
+      // AWS refuses the update: the value does not match.
+      ...(process.env.GRAND_REFUSED === 'true' && { allowedPattern: '^y$' }),
     });
     if (process.env.GRAND_FAIL === 'true') {
       const doomed = new ssm.CfnParameter(this, 'GrandDoomed', {

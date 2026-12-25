@@ -7,6 +7,7 @@ import {
   supersededJournalSegmentsOf,
 } from '../types/state/superseded-journal-segments.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { pasteableCommand } from '../utils/pasteable-command.js';
 import { nestedChildStackName, NESTED_PENDING_PARENT_REASON } from './nested-child-journal.js';
 import {
   appliedNothing,
@@ -15,7 +16,7 @@ import {
 import type { FailedOperation } from './rollback-executor.js';
 import { deepEqual } from './rollback-executor/plan/classify.js';
 
-export const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
+const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 const MAX_DEPTH = 32;
 
 export type JournalReader = (stackName: string, region: string) => Promise<RollbackJournal | null>;
@@ -172,9 +173,14 @@ async function segmentLeftUnfinished(
   // The child finished, but the parent's record of it was never saved.
   if (segment.reason === NESTED_PENDING_PARENT_REASON) return runs !== 'any';
   if (splitImportedOps(segment.operations, segment).replay.length > 0) return true;
+  // The rollback put back everything else, and reverted a failed update its provider marked.
+  const reverted = segment.reason === 'auto-rollback-clean';
   for (const op of splitImportedOps(segment.failedOperations ?? [], segment).replay) {
     if (!mayHaveChangedARecord(op)) continue;
-    if (op.resourceType !== NESTED_STACK_TYPE || op.changeType !== 'UPDATE') return true;
+    if (op.resourceType !== NESTED_STACK_TYPE || op.changeType !== 'UPDATE') {
+      if (reverted && op.changeType !== 'CREATE') continue;
+      return true;
+    }
     const below = segment.runId === undefined ? 'any' : new Set([segment.runId]);
     const grandchild = nestedChildStackName(child, op.logicalId);
     if (await childLeftUnfinished(grandchild, region, below, loadJournal, true, depth + 1)) {
@@ -185,7 +191,7 @@ async function segmentLeftUnfinished(
 }
 
 /** A failed create no record names is settled by the journal, not by a deploy of its stack. */
-export function mayHaveChangedARecord(op: FailedOperation): boolean {
+function mayHaveChangedARecord(op: FailedOperation): boolean {
   if (op.changeType !== 'CREATE') return !appliedNothing(op);
   return !revertSkipsFailedCreate(op) && op.physicalIdRecoveredFromError === undefined;
 }
@@ -238,5 +244,20 @@ export function unfinishedChildNote(logicalId: string): string {
   return (
     safeMsg`Nested stack ${logicalId}: an earlier deploy left its update unfinished, so it is ` +
     `deployed again even if its template and parameters did not change`
+  );
+}
+
+/** For a nested stack that cannot run: cdkd holds no value to pass to it. */
+export function unfinishedChildSkippedWarning(stackName: string, logicalId: string): string {
+  return (
+    safeMsg`${logicalId}: an earlier deploy left the update of this nested stack unfinished, and ` +
+    `this deploy does not run it again, because its Parameters read a value cdkd stores masked. ` +
+    `Its resources may still hold the earlier deploy's values. Compare them with: ` +
+    pasteableCommand(
+      'cdkd diff',
+      [{ value: stackName.split('~')[0]!, hole: 'stack' }],
+      ['--recursive']
+    ).command +
+    `. To deploy it again, change the nested stack and the resource that value comes from in one deploy.`
   );
 }

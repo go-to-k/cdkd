@@ -87,6 +87,33 @@ fail_in_grandchild() { # leaves both depths at 60 and a journal at all three lev
   done
 }
 
+refuse_in_grandchild() { # the automatic rollback leaves both depths at 45 and keeps the refused update journaled
+  local rc=0 kept
+  CHILD_VT=60 WITH_GRAND=true GRAND_REFUSED=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    > "${LOG_DIR}/grand-refused.log" 2>&1 || rc=$?
+  if [ "${rc}" -eq 0 ]; then
+    echo "[verify] FAIL: the GRAND_REFUSED deploy unexpectedly SUCCEEDED"
+    exit 1
+  fi
+  assert_nested "after the automatic rollback of a refused grandchild update" 45
+  kept="$(read_state "${GRAND_JOURNAL_KEY}" | jq -r '.segments[-1] | select(.reason == "auto-rollback-clean")
+    | .failedOperations[] | select(.changeType == "UPDATE" and .attemptedProperties != null) | .logicalId')"
+  if [ "${kept}" != "GrandParam" ]; then
+    sed 's/^/  /' "${LOG_DIR}/grand-refused.log"
+    echo "[verify] FAIL: premise: the grandchild's journal does not keep the refused update (got '${kept}')"
+    exit 1
+  fi
+}
+
+assert_nothing_to_deploy() { # usage: assert_nothing_to_deploy <log name>
+  deploy_grand "$1"
+  if ! grep -q "No changes detected" "${LOG_DIR}/$1.log" || grep -q "${UNFINISHED}" "${LOG_DIR}/$1.log"; then
+    sed 's/^/  /' "${LOG_DIR}/$1.log"
+    echo "[verify] FAIL: the $1 deploy found something to do"
+    exit 1
+  fi
+}
+
 deploy_grand() { # usage: deploy_grand <log name>: the previous template
   local rc=0
   CHILD_VT=45 WITH_GRAND=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -329,6 +356,33 @@ deploy_grand grand-after-rollback
 assert_nested "after the deploy that follows the rollback" 45
 assert_no_journals "after the deploy that follows the rollback"
 echo "[verify] step 3f ok: --revert-failed reverted both nested depths"
+
+echo "[verify] step 3g: AWS refuses an update two levels down, the automatic rollback, then each next command"
+refuse_in_grandchild
+CHILD_VT=45 WITH_GRAND=true ${CLI} diff "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/diff-refused.log" 2>&1
+if grep -q "${UNFINISHED}" "${LOG_DIR}/diff-refused.log"; then
+  sed 's/^/  /' "${LOG_DIR}/diff-refused.log"
+  echo "[verify] FAIL: cdkd diff calls a nested stack unfinished that the automatic rollback reverted"
+  exit 1
+fi
+assert_nothing_to_deploy refused-previous
+assert_no_journals "after the previous template"
+refuse_in_grandchild
+set +e
+${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/rollback-refused.log" 2>&1
+RC3G=$?
+set -e
+if [ "${RC3G}" -ne 0 ]; then
+  sed 's/^/  /' "${LOG_DIR}/rollback-refused.log"
+  echo "[verify] FAIL: a plain cdkd rollback after a clean automatic rollback exited ${RC3G}"
+  exit 1
+fi
+assert_nested "after the plain rollback" 45
+assert_gone "after the plain rollback: ${PARENT_JOURNAL_KEY} survived" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PARENT_JOURNAL_KEY}"
+assert_nothing_to_deploy refused-after-rollback
+assert_no_journals "after the deploy that follows the plain rollback"
+echo "[verify] step 3g ok: a reverted nested failure leaves nothing to do"
 
 echo "[verify] step 4: destroy"
 set +e

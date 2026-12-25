@@ -103,7 +103,7 @@ import {
   ledgerForStack,
   withCreateTokenLedger,
 } from '../provisioning/providers/create-token-ledger.js';
-import { nestedChildFailedOps } from './nested-child-failed-ops.js';
+import { childFailedOpLeftWarning, nestedChildFailedOps } from './nested-child-failed-ops.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
 import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
 
@@ -725,7 +725,7 @@ async function revertNestedChildScoped(args: {
     saver.begin();
     await snapshotSegmentSurvivors(execCtx, segments);
     holdStartedRotations(completedOps, true);
-    const failedOps = nestedChildFailedOps(segments);
+    const failedOps = nestedChildFailedOps(segments, stateResources);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
@@ -737,15 +737,31 @@ async function revertNestedChildScoped(args: {
             withCreateTokenLedger(childLedger, () =>
               withReplaySegmentStart(segment.timestamp, () =>
                 withNestedRevertRun(runId, async (inner) => {
-                  const failedRows = failedOps.rows.get(segment);
+                  const failed = failedOps.replay.get(segment);
+                  const options = {
+                    afterOp: save,
+                    onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
+                    onRolledBackCreate: (create: RolledBackCreate) =>
+                      rolledBackCreates.push(create),
+                    inlinePolicyWriters,
+                    ...segmentCleanupOptions(
+                      failed !== undefined && split.replay.length > 0,
+                      supersededHost,
+                      base
+                    ),
+                  };
                   const below =
-                    failedRows &&
-                    (await replayFailedOperations(
-                      failedRows,
-                      stateResources,
-                      childStackName,
-                      execCtx,
-                      { afterOp: save }
+                    failed &&
+                    (await withPrintingSecrets(
+                      journaledOrphanPrintingBag(failed, stateResources),
+                      () =>
+                        replayFailedOperations(
+                          failed,
+                          stateResources,
+                          childStackName,
+                          execCtx,
+                          options
+                        )
                     ));
                   const replayed = await withPrintingSecrets(
                     journaledOrphanPrintingBag(
@@ -754,12 +770,8 @@ async function revertNestedChildScoped(args: {
                     ),
                     () =>
                       replayRollback(split.replay, stateResources, childStackName, execCtx, {
-                        afterOp: save,
-                        onOrphan: (record) => mintedOrphans.push(record),
-                        onRolledBackCreate: (create) => rolledBackCreates.push(create),
-                        inlinePolicyWriters,
+                        ...options,
                         failedOperations: segment.failedOperations,
-                        ...segmentCleanupOptions(false, supersededHost, base),
                       })
                   );
                   for (const [id, below] of inner.settled) settledBelow.set(id, below);
@@ -785,6 +797,8 @@ async function revertNestedChildScoped(args: {
         );
       }
     }
+    warnings += failedOps.left.length;
+    for (const op of failedOps.left) logger.warn(childFailedOpLeftWarning(op, childStackName));
     restoring = failures === 0;
     noteFailures(failures);
     if (restoring) {
@@ -847,12 +861,6 @@ async function revertNestedChildScoped(args: {
     }
     if (failures > 0) {
       refuse(`${failures} of its operation(s) failed to revert (see the warnings above).`);
-    }
-    if (failedOps.left.length > 0) {
-      refuse(
-        `the update of this nested stack failed on ${failedOps.left.map((op) => displayIdent(op.logicalId)).join(', ')}, ` +
-          `which this revert does not undo; the operations it had completed were reverted.`
-      );
     }
     if (warnings > 0) run.warnings += warnings;
     else run.settled.set(logicalId, settledBelow);

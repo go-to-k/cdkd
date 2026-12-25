@@ -261,7 +261,6 @@ export async function buildDiffTree(args: {
   for (const row of nestedSsmCheck?.forcedRows ?? []) logger.info(nestedSsmNameRowNote(row));
   for (const row of nestedSsmCheck?.deferredRows ?? []) logger.info(nestedSsmNameDeferredNote(row));
   const unfinishedChildren = await unfinishedRead;
-  for (const row of unfinishedChildren ?? []) logger.info(unfinishedChildNote(row));
   const ownSecretNames = taintedNamesOf(template, inheritedMixedSecretParameters);
   const passedSecretNames = crossStackPreview?.anyTainted()
     ? subtreeTaintedNames(
@@ -357,6 +356,9 @@ export async function buildDiffTree(args: {
     settledConditions,
     trust,
   } = stackDiff;
+  for (const row of unfinishedChildren ?? []) {
+    if (changes.get(row)?.nestedChildUnfinished === true) logger.info(unfinishedChildNote(row));
+  }
   const stateAfterAdoption =
     Object.keys(adoptedRecords).length > 0
       ? { ...state, resources: { ...state.resources, ...adoptedRecords } }

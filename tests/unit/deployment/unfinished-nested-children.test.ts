@@ -182,22 +182,74 @@ describe.each(ROWS)('a nested $failure failure at depth $depth, changed through 
     expect(world.journals()).toEqual(held(row));
   });
 
-  it('--revert-failed reverts what completed, and names and keeps what it does not revert', async () => {
-    const reverted = rollback({ revertFailed: true });
-    if (row.failure === 'create') {
-      await reverted;
-      expect(world.journals()).not.toContain(PARENT);
-    } else {
-      await expect(reverted).rejects.toThrow();
-      expect(printed.join('\n')).toMatch(/failed on X, which this revert does not undo/);
-      expect(printed.join('\n')).toMatch(/\(left as-is\) X /);
-      expect(world.journals()).toContain(PARENT);
-    }
-    expect(live()['/a']).toBe('one');
+  it('--revert-failed, which the refusal names, puts every value back and ends the state', async () => {
+    await rollback({ revertFailed: true });
+    expect(live()).toEqual({ '/a': 'one', ...x('one') });
+    expect(world.journals()).not.toContain(PARENT);
+    const wrote = world.writes.length;
+    await world.deploy(before(row));
+    expect(world.writes).toHaveLength(wrote);
+    expect(world.journals()).toEqual([]);
+  });
+
+  it('--revert-failed also reverts the older failed deploy below a newer one', async () => {
+    world.fault = faultOf(row.failure);
+    await expect(world.deploy({ ...broken(row), value: 'three' }, { noRollback: true })).rejects.toThrow();
+    world.fault = undefined;
+    expect(live()['/a'], 'premise').toBe('three');
+    await rollback({ revertFailed: true });
+    expect(live()).toEqual({ '/a': 'one', ...x('one') });
+    expect(world.journals()).not.toContain(PARENT);
+  });
+
+  it('a revert AWS refuses keeps the journals, and the command it names finishes it', async () => {
+    vi.mocked(world.leaf.update).mockRejectedValueOnce(new Error('not now'));
+    await expect(rollback({ revertFailed: true })).rejects.toThrow(/cdkd rollback Parent.*--revert-failed/s);
+    expect(world.journals()).toContain(PARENT);
+    await rollback({ revertFailed: true });
+    expect(live()).toEqual({ '/a': 'one', ...x('one') });
+    expect(world.journals()).not.toContain(PARENT);
+  });
+
+  it('a revert AWS refuses every time does not stop a deploy', async () => {
+    vi.mocked(world.leaf.update).mockRejectedValueOnce(new Error('not now'));
+    await expect(rollback({ revertFailed: true })).rejects.toThrow();
+    expect(printed.join('\n')).toContain('re-deploy the parent to converge');
     await world.deploy(before(row));
     expect(live()).toEqual({ '/a': 'one', ...x('one') });
     expect(world.journals()).toEqual([]);
   });
+});
+
+it('names the nested stack to roll back for a create that did not end, and that command ends it', async () => {
+  const create = ROWS.find((r) => r.failure === 'create' && r.depth === 1)!;
+  await failPartway(create);
+  const key = [...world.s3.objects.keys()].find((k) => k.includes('~Child/') && k.endsWith('/rollback-journal.json'))!;
+  const stored = world.s3.objects.get(key)!;
+  const journal = JSON.parse(stored.body);
+  const [op] = journal.segments[0].failedOperations;
+  op.pendingCloudControlRequest = { requestToken: 'token-1', abandonedAt: 1 };
+  world.s3.objects.set(key, { ...stored, body: JSON.stringify(journal) });
+  Object.assign(world.registry, {
+    getCloudControlProvider: () => ({
+      resumeAbandonedRequest: () => Promise.resolve({ status: 'failed' }),
+      buildResumeCommand: () => Promise.resolve(''),
+    }),
+  });
+  await expect(rollback({ revertFailed: true })).rejects.toThrow(/skipped/);
+  expect(live()).toEqual({ '/a': 'one' });
+  const command = `cdkd rollback '${PARENT}~Child' --revert-failed`;
+  expect(printed.join('\n')).toContain(command);
+  // Exit 2: it says to check by hand for what the create may have made.
+  const own = rollbackCommand(`${PARENT}~Child`, {
+    statePrefix: 'cdkd',
+    verbose: false,
+    force: true,
+    revertFailed: true,
+  } as never);
+  await expect(own).rejects.toThrow(/skipped/);
+  expect(live()).toEqual({ '/a': 'one' });
+  expect(world.journals()).toEqual([]);
 });
 
 it('a plain rollback refuses over a nested update that failed first but reached AWS', async () => {
@@ -211,39 +263,63 @@ it('a plain rollback refuses over a nested update that failed first but reached 
   expect(live()).toEqual({ '/a': 'one', '/x': 'one' });
 });
 
-describe.each(ROWS)('an automatic rollback after a nested $failure failure at depth $depth, $through', (row) => {
-  it('leaves nothing for the previous template to do', async () => {
-    await world.deploy(before(row));
-    world.fault = faultOf(row.failure);
-    await expect(world.deploy(broken(row))).rejects.toThrow();
+describe('an unfinished nested stack that reads a value cdkd stores masked', () => {
+  const shape: Shape = { depth: 1, through: 'template', value: 'one', x: 'one', secret: 'first' };
+
+  it.each([false, true])('does not stop the deploy, and says how to finish (--no-rollback %s)', async (noRollback) => {
+    await world.deploy(shape);
+    world.fault = 'refused';
+    await expect(
+      world.deploy({ ...shape, value: 'two', x: 'bad', secret: 'second' }, { noRollback: true })
+    ).rejects.toThrow();
     world.fault = undefined;
-    expect(live()['/a']).toBe('one');
-    const wrote = world.writes.length;
     printed.length = 0;
-    await world.deploy(before(row));
-    expect(live()).toEqual({ '/a': 'one', ...(row.failure !== 'create' && { '/x': 'one' }) });
-    expect(world.journals()).toEqual([]);
-    if (row.failure === 'create') {
-      expect(world.writes).toHaveLength(wrote);
-      expect(printed.join('\n')).not.toContain('left its update unfinished');
-    }
+    // `/s` landed on `second`, so this deploy changes nothing the nested stack reads.
+    const unchanged = { ...shape, secret: 'second' };
+    await world.deploy(unchanged, { noRollback });
+    const said = printed.join('\n');
+    expect(said).toContain('Child: an earlier deploy left the update of this nested stack unfinished');
+    expect(said).toContain('cdkd diff Parent --recursive');
+    expect(live()['/a']).toBe('two');
+    const { parent, nested } = world.app(unchanged);
+    const node = await buildDiffTree({
+      stackName: PARENT,
+      displayName: PARENT,
+      region: 'us-east-1',
+      template: parent,
+      nestedTemplates: nested,
+      recursive: true,
+      stateBackend: world.backend,
+      diffCalculator: new DiffCalculator(),
+      isNestedChild: false,
+    });
+    expect(diffTreeToJson(node.children[0]!).changes.map((c) => c.logicalId)).toEqual(['A']);
+    expect(said).toContain('change the nested stack and the resource that value comes from in one deploy');
+    await world.deploy({ ...shape, value: 'three', secret: 'third' });
+    expect(live()).toEqual({ '/a': 'three', '/x': 'one', '/s': 'third' });
+    expect(printed.join('\n')).not.toContain('hidden-');
   });
 });
 
-it('fails, and keeps the journals, when the unfinished nested stack reads a value cdkd stores masked', async () => {
-  const shape: Shape = { depth: 1, through: 'template', value: 'one', x: 'one', secret: 'first' };
-  await world.deploy(shape);
-  world.fault = 'refused';
-  await expect(
-    world.deploy({ ...shape, value: 'two', x: 'bad', secret: 'second' }, { noRollback: true })
-  ).rejects.toThrow();
-  world.fault = undefined;
-  expect(live()['/a'], 'premise').toBe('two');
-  await expect(world.deploy({ ...shape, secret: 'second' }, { noRollback: true })).rejects.toThrow();
-  expect(world.journals()).toContain(`${PARENT}~Child`);
-  expect(printed.join('\n')).not.toContain('hidden-');
-  await world.deploy({ ...shape, secret: 'third' });
-  expect(live()).toEqual({ '/a': 'one', '/x': 'one', '/s': 'third' });
+it('diff says nothing about an unfinished nested stack the deploy deletes for its Condition', async () => {
+  const at = ROWS.find((r) => r.failure === 'update' && r.depth === 1 && r.through === 'template')!;
+  await failPartway(at);
+  const { parent, nested } = world.app(before(at));
+  parent.Conditions = { Never: { 'Fn::Equals': ['a', 'b'] } } as never;
+  (parent.Resources['Child'] as unknown as Record<string, unknown>)['Condition'] = 'Never';
+  const node = await buildDiffTree({
+    stackName: PARENT,
+    displayName: PARENT,
+    region: 'us-east-1',
+    template: parent,
+    nestedTemplates: nested,
+    recursive: true,
+    stateBackend: world.backend,
+    diffCalculator: new DiffCalculator(),
+    isNestedChild: false,
+  });
+  expect(node.changes.get('Child')?.changeType).toBe('DELETE');
+  expect(printed.join('\n')).not.toContain('deployed again');
 });
 
 it('a deploy with no journal reads the journals below the root only to settle them', async () => {
@@ -301,6 +377,15 @@ describe('unfinishedNestedChildren', () => {
     ['a failed create whose orphan the journal settles', { parent: failedParent, child: [seg({ failedOperations: [op({ changeType: 'CREATE', physicalId: 'x', physicalIdRecoveredFromError: true })] })], unfinished: false }],
     ['a failed create left recorded', { parent: failedParent, child: [seg({ failedOperations: [op({ changeType: 'CREATE', physicalId: 'x' })] })], unfinished: true }],
     ['a clean automatic rollback', { parent: failedParent, child: [seg({ reason: 'auto-rollback-clean' })], unfinished: false }],
+    ['an automatic rollback that kept a refused update', { parent: failedParent, child: [seg({ reason: 'auto-rollback-clean', failedOperations: [op()] })], unfinished: false }],
+    ['an automatic rollback that kept a failed delete', { parent: failedParent, child: [seg({ reason: 'auto-rollback-clean', failedOperations: [op({ changeType: 'DELETE' })] })], unfinished: false }],
+    ['an automatic rollback that kept a recorded create', { parent: failedParent, child: [seg({ reason: 'auto-rollback-clean', failedOperations: [op({ changeType: 'CREATE', physicalId: 'x' })] })], unfinished: true }],
+    ['an automatic rollback over a grandchild that is unfinished', { parent: failedParent, child: [seg({ reason: 'auto-rollback-clean', failedOperations: [row({ logicalId: 'Grand' })] })], grand: [seg({ operations: [op()] })], unfinished: true, reads: 2 }],
+    ['a failed grandchild with no journal', { parent: failedParent, child: [seg({ failedOperations: [row({ logicalId: 'Grand' })] })], unfinished: true, reads: 2 }],
+    ['a parent segment that names no run, over any journal of the child', { parent: [seg({ runId: undefined, failedOperations: [row()] })], child: [seg({ runId: 'r9', operations: [op()] })], unfinished: true }],
+    ['a parent segment that names no run, over a child that reverted itself', { parent: [seg({ runId: undefined, failedOperations: [row()] })], child: [seg({ runId: 'r9', reason: 'auto-rollback-clean' })], unfinished: false }],
+    ['a segment a later success superseded for this row', { parent: [seg({ failedOperations: [row()], supersededLogicalIds: ['Child'] })], child: [seg({ operations: [op()] })], unfinished: false, reads: 0 }],
+    ['a segment that names no run, superseded for this row', { parent: [seg({ runId: undefined, failedOperations: [row()], supersededLogicalIds: ['Child'] })], child: [seg({ operations: [op()] })], unfinished: false, reads: 0 }],
     ['a child that finished before its parent failed', { parent: failedParent, child: [seg({ reason: 'nested-pending-parent' })], unfinished: true }],
     ['a child journal of another run only', { parent: failedParent, child: [seg({ runId: 'r0' })], unfinished: true }],
     ['no child journal', { parent: failedParent, child: [], unfinished: true }],
@@ -357,15 +442,34 @@ describe('unfinishedNestedChildren', () => {
 });
 
 describe('nestedChildFailedOps', () => {
+  const found = (segments: unknown[]) => {
+    const { replay, left } = nestedChildFailedOps(segments as never, {});
+    return {
+      replay: [...replay].map(([s, ops]) => [segments.indexOf(s), ops.map((o) => o.logicalId)]),
+      left: left.map((o) => o.logicalId),
+    };
+  };
+
   it('reads the newest attempt of a run, and nothing older than one that finished', () => {
-    const older = seg({ failedOperations: [op({ logicalId: 'Older' }), op({ logicalId: 'A' })] });
-    const finished = seg({ reason: 'nested-pending-parent' });
-    const first = seg({ failedOperations: [op({ logicalId: 'A' }), op({ logicalId: 'B' }), row({ logicalId: 'Grand' })] });
-    const last = seg({ operations: [op({ logicalId: 'A' })], failedOperations: [row({ logicalId: 'Grand' })] });
-    const found = nestedChildFailedOps([older, finished, first, last] as never);
-    expect(found.left.map((o) => o.logicalId)).toEqual(['B']);
-    expect([...found.rows].map(([s, ops]) => [s === (last as never), ops.map((o) => o.logicalId)])).toEqual([
-      [true, ['Grand']],
-    ]);
+    expect(
+      found([
+        seg({ failedOperations: [op({ logicalId: 'Older' }), op({ logicalId: 'A' })] }),
+        seg({ reason: 'nested-pending-parent' }),
+        seg({ failedOperations: [op({ logicalId: 'A' }), op({ logicalId: 'B' }), row({ logicalId: 'Grand' })] }),
+        seg({ operations: [op({ logicalId: 'A' })], failedOperations: [row({ logicalId: 'Grand' })] }),
+      ])
+    ).toEqual({ replay: [[3, ['Grand']], [2, ['B']]], left: [] });
+  });
+
+  it('leaves out what an automatic rollback already put back, but not an older attempt', () => {
+    expect(
+      found([
+        seg({ failedOperations: [op()] }),
+        seg({
+          reason: 'auto-rollback-clean',
+          failedOperations: [op(), row({ logicalId: 'Grand' }), op({ logicalId: 'Made', changeType: 'CREATE', physicalId: 'm' })],
+        }),
+      ])
+    ).toEqual({ replay: [[1, ['Grand', 'Made']], [0, ['A']]], left: [] });
   });
 });

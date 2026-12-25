@@ -20,8 +20,11 @@ export const PARENT = 'Parent';
 export const REGION = 'us-east-1';
 const NESTED = 'AWS::CloudFormation::Stack';
 
-/** A write of the value `bad` fails before it reaches AWS, or after, which the provider marks. A create never does the latter. */
-export type Fault = 'refused' | 'applied';
+/**
+ * A write of the value `bad` fails before it reaches AWS, or after, which the provider marks. A
+ * create never does the latter. Or a delete fails.
+ */
+export type Fault = 'refused' | 'applied' | 'delete';
 /** What a nested stack's value travels through. */
 export type Through = 'parameter' | 'template';
 
@@ -92,6 +95,8 @@ export class World {
       }
     ),
     delete: vi.fn((_id: string, physicalId: string) => {
+      this.writes.push(`-${physicalId}`);
+      if (this.fault === 'delete') return Promise.reject(new Error(`refused to delete ${physicalId}`));
       this.aws.delete(physicalId);
       return Promise.resolve(undefined);
     }),
@@ -106,7 +111,7 @@ export class World {
 
   private write(name: string, value: string, fault: Fault | undefined): void {
     this.writes.push(`${name}=${value}`);
-    const fails = value === 'bad' && this.fault !== undefined;
+    const fails = value === 'bad' && this.fault !== undefined && this.fault !== 'delete';
     if (!fails || fault === 'applied') this.aws.set(name, value);
     if (fails) throw new Error(`refused ${name}`);
   }
@@ -199,13 +204,19 @@ export class World {
     return path;
   }
 
-  async deploy(shape: Shape, options: Record<string, unknown> = {}) {
+  /** What a deploy of the shape hands the engine. */
+  app(shape: Shape): { parent: CloudFormationTemplate; nested: Record<string, string> } {
     const { parent, nested } = this.templates(shape);
     if (shape.secret !== undefined) {
       const child = parent.Resources['Child']!;
       parent.Resources = { S: parameter('/s', shape.secret), Child: child };
       child.Properties!['Parameters'] = { Secret: { 'Fn::GetAtt': ['S', 'Secret'] } };
     }
+    return { parent, nested };
+  }
+
+  async deploy(shape: Shape, options: Record<string, unknown> = {}) {
+    const { parent, nested } = this.app(shape);
     const dagBuilder = new DagBuilder();
     const diffCalculator = new DiffCalculator();
     const all = {
