@@ -828,6 +828,8 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     readonly secretTexts?: readonly string[] | undefined;
     readonly isEditable?: boolean;
     readonly moved?: OffTemplateEchoInput['moved'];
+    /** Told the properties left as recorded. */
+    readonly onKept?: (keys: readonly string[]) => void;
   },
   publicTokens?: ReadonlySet<string>,
   earlier: readonly PriorSecretRecord[] = [],
@@ -852,7 +854,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     else delete next.observedMaskedLeaves;
     return next;
   }
-  const { bag, leaves, isDefinitionProven, isDefinitionAsSent } = maskOffTemplateEchoes({
+  const { bag, leaves, kept, isDefinitionProven, isDefinitionAsSent } = maskOffTemplateEchoes({
     bag: observed,
     ...(raw.readback !== undefined && { readback: raw.readback }),
     properties: record.properties ?? {},
@@ -869,6 +871,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     prior,
     unsent,
   });
+  if (kept.length > 0) raw.onKept?.(kept);
   const previous = JSON.stringify(observedMaskedLeavesOf(record) ?? []);
   // This pass hid each document it could not vouch for.
   const proof = isDefinitionProven

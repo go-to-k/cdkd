@@ -11,6 +11,7 @@ import {
   resourcesWithoutRedactedSiblingMembers,
 } from '../../../deployment/sibling-redacted-baselines.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
+import { keptPropertiesNote } from '../../../deployment/secret-redaction/moved-secret.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import {
   withDefinitionsMasked,
@@ -349,7 +350,7 @@ export async function runAccept(
             getAtPath(storable, changeAddress(change)),
             getAtPath(existing.observedProperties, changeAddress(change))
           );
-        let recordedChanges = 0;
+        const recordedChanges: PropertyDrift[] = [];
         for (const change of accepted) {
           if (storesNothing(change)) {
             onlySiblingMembers = true;
@@ -361,7 +362,7 @@ export async function runAccept(
           if (
             deepEqualUnordered(getAtPath(redactedBaseline, changeAddress(change)), written.value)
           ) {
-            recordedChanges++;
+            recordedChanges.push(change);
             continue;
           }
           logger.warn(
@@ -372,7 +373,6 @@ export async function runAccept(
               `is wrong); a readback value cdkd cannot compare is never called recorded.`
           );
         }
-        if (recordedChanges > 0) acceptedResourceCount++;
         const stillReported = await stillReportedAfterAccept(
           regionScope(report.region).registry.getProviderFor({
             resourceType: outcome.resourceType,
@@ -425,6 +425,7 @@ export async function runAccept(
               provisionedBy: existing.provisionedBy,
             }).provider
         );
+        const kept = new Set((outcome.recordedInstead ?? []).map(([key]) => key));
         const acceptedRecord = withOffTemplateEchoesMasked(
           { ...settled, observedProperties: written },
           {
@@ -444,9 +445,19 @@ export async function runAccept(
               ),
               maskedLeaves: existing.observedMaskedLeaves,
             },
+            onKept: (keys) => keys.forEach((key) => kept.add(key)),
           },
           new Set([report.region, report.stackName])
         );
+        if (kept.size > 0) {
+          logger.warn(
+            safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
+              safeMsg`${keptPropertiesNote([...kept])}`
+          );
+        }
+        const isSaved = (change: PropertyDrift): boolean =>
+          !kept.has(String(segmentsOf(changeAddress(change))[0]));
+        if (recordedChanges.some(isSaved)) acceptedResourceCount++;
         listAcceptedRemovals(acceptedRecord, existing.observedProperties);
         stampAcceptedLateReadPaths(
           acceptedRecord,
@@ -460,7 +471,7 @@ export async function runAccept(
         if (existing.observedProperties === undefined) {
           settleUnreadKeysAtCapture(acceptedRecord, new Set(outcome.unreadKeys));
         }
-        withoutAcceptedNotes(acceptedRecord, outcome.changes, accepted);
+        withoutAcceptedNotes(acceptedRecord, outcome.changes, accepted.filter(isSaved));
         const stored = recordWithoutRedactedSiblingMembers(acceptedRecord, siblings);
         if (stored !== acceptedRecord) {
           logger.warn(

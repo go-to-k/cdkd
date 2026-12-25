@@ -955,6 +955,62 @@ describe('a secret that left its key in AWS', () => {
       }
     });
 
+    const steps = (
+      [
+        ['unnamed', 'one added last'],
+        ['unnamed', 'the secret one duplicated'],
+        ['texts', 'the public one edited'],
+      ] as const
+    ).flatMap(([list, name]) =>
+      ['accept', ...SAVERS].flatMap((saver) =>
+        [true, false].filter((capture) => !capture || (saver !== 'accept' && list !== 'texts')).map((capture) => [list, name, saver, capture] as const)
+      )
+    );
+    it.each(steps)('%s, %s, %s, snapshot %s: names the steps that end the report', async (...row) => {
+      const [listName, name, saver, capture] = row;
+      const list = AGAIN[listName]!;
+      const { value } = KINDS['NoEcho parameter']!;
+      const h = await movedReadbackHarness(PLAIN_ROUTE);
+      const declared = { Origins: list.items(value), Comment: 'as-is' };
+      await h.deploy({ Own: declared }, { capture, extra: EXTRA });
+      const before = structuredClone(h.live);
+      edit(h, (live) => void (live['Own'].Origins = FIRST[name]!(live['Own'].Origins, list)));
+      let saved = h.states.get(STACK)!;
+      if (saver === 'accept') {
+        saved.resources['R']!.ccRemovalShownKeys = ['Own'];
+        await drift(h, saved, ['--accept', '--yes']);
+        expect(log.lines.filter((line) => /accepted drift on|was recorded/.test(line))).toEqual([]);
+        saved = mockSaveState.mock.calls.at(-1)![2];
+        expect(saved.resources['R']!.ccRemovalShownKeys).toEqual(['Own']);
+      } else saved = await savedBy(saver as (typeof SAVERS)[number], h, saved);
+      const notes = log.lines.filter((line) => line.includes('Own left as recorded'));
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toContain('until you undo the change in AWS, or deploy a template that declares it');
+      expect((await verdictOf(h, saved)).exit).toBe(1);
+      const edited = structuredClone(h.live);
+
+      h.live = before;
+      expect((await verdictOf(h, saved)).exit, 'undone in AWS').toBe(0);
+
+      h.live = edited;
+      h.states.set(STACK, structuredClone(saved));
+      await h.deploy({ Own: { ...declared, Origins: FIRST[name]!(list.items(value), list) } }, { extra: EXTRA });
+      expect((await verdictOf(h, h.states.get(STACK)!)).exit, 'declared and deployed').toBe(0);
+    });
+
+    it.each(['the public one edited', 'none'])('says nothing after an accept that saved each property: %s', async (name) => {
+      const list = AGAIN['unnamed']!;
+      const h = await movedReadbackHarness(PLAIN_ROUTE);
+      await h.deploy({ Own: { Origins: list.items(KINDS['NoEcho parameter']!.value), Comment: 'as-is' } }, { capture: false, extra: EXTRA });
+      edit(h, (live) => {
+        live['Own'].Origins = FIRST[name]!(live['Own'].Origins, list);
+        live['Own'].Comment = 'comment by hand';
+      });
+      await drift(h, h.states.get(STACK)!, ['--accept', '--yes']);
+      expect(log.lines.filter((line) => line.includes('left as recorded'))).toEqual([]);
+      expect(log.lines.filter((line) => line.includes('accepted drift on 1'))).toHaveLength(1);
+    });
+
     const plain = Object.keys(AGAIN).flatMap((list) =>
       [true, false].flatMap((capture) => Object.keys(FIRST).map((name) => [list, capture, name] as const))
     );
@@ -1028,14 +1084,27 @@ describe('a secret that left its key in AWS', () => {
     expect({ exit, leaks: shows(output, secret) }).toEqual({ exit: 1, leaks: false });
   });
 
-  it('says that a re-read left a property as recorded', async () => {
+  it.each([true, false])('snapshot %s: says that a command left a property as recorded', async (capture) => {
     const h = await movedReadbackHarness(PLAIN_ROUTE);
-    await h.deploy({ Own: { TOKEN: { Ref: 'Pw' } } }, { extra: EXTRA });
+    await h.deploy({ Own: { TOKEN: { Ref: 'Pw' } } }, { capture, extra: EXTRA });
     edit(h, (live) => void (live['Own'] = { NEW: live['Own'].TOKEN }));
     for (const saver of SAVERS) {
       await savedBy(saver, h, h.states.get(STACK)!);
       expect(log.lines.filter((line) => line.includes('Own left as recorded')), saver).toHaveLength(1);
     }
+    await drift(h, h.states.get(STACK)!, ['--accept', '--yes']);
+    // Against a snapshot an accept names each change it declines.
+    const said = capture ? "not accepting 'Own.TOKEN'" : 'Own left as recorded';
+    expect(log.lines.filter((line) => line.includes(said)), 'accept').toHaveLength(1);
+    const saved = mockSaveState.mock.calls.at(-1)![2];
+    expect((await verdictOf(h, saved)).exit).toBe(1);
+    const edited = structuredClone(h.live);
+    edit(h, (live) => void (live['Own'] = { TOKEN: live['Own'].NEW }));
+    expect((await verdictOf(h, saved)).exit, 'undone in AWS').toBe(0);
+    h.live = edited;
+    h.states.set(STACK, structuredClone(saved));
+    await h.deploy({ Own: { NEW: { Ref: 'Pw' } } }, { extra: EXTRA });
+    expect((await verdictOf(h, h.states.get(STACK)!)).exit, 'declared and deployed').toBe(0);
   });
 
   it.each(ROWS)('%s, %s: an edit beside it is still shown', async (...row) => {

@@ -510,6 +510,7 @@ export function recordedProperty(
 export function keptPropertiesNote(keys: readonly string[]): string {
   return (
     `${keys.join(', ')} left as recorded — AWS shows a text there that may be the value of a ` +
-    `secret under another key, so it was not saved. 'cdkd drift' goes on reporting the difference.`
+    `secret at another place, so it was not saved. 'cdkd drift' goes on reporting the difference ` +
+    `until you undo the change in AWS, or deploy a template that declares it.`
   );
 }
