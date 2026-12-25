@@ -136,6 +136,18 @@ export class DriftSdkUnsetKeysStack extends cdk.Stack {
       authorizerId: authorizer.ref,
       integration: { type: 'MOCK' },
     });
+    const httpApi = new apigwv2.CfnApi(this, 'HttpApi', {
+      name: `${this.stackName}-http`,
+      protocolType: 'HTTP',
+    });
+    new apigwv2.CfnAuthorizer(this, 'HttpAuthorizer', {
+      apiId: httpApi.ref,
+      name: 'request',
+      authorizerType: 'REQUEST',
+      identitySource: ['$request.header.Authorization'],
+      authorizerPayloadFormatVersion: '2.0',
+      authorizerUri: `arn:${this.partition}:apigateway:${this.region}:lambda:path/2015-03-31/functions/${consumer.attrArn}/invocations`,
+    });
     const deployment = new apigateway.CfnDeployment(this, 'RestDeployment', { restApiId: api.ref });
     deployment.addDependency(method);
     new apigateway.CfnStage(this, 'RestStage', {

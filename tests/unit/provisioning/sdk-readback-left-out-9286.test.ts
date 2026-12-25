@@ -55,16 +55,12 @@ const ALWAYS_READ: Readonly<Record<string, readonly string[]>> = {
 
 /** No read returns the key: an input AWS does not keep, or one the read reports under another key. */
 const NOT_READ: Readonly<Record<string, readonly string[]>> = {
-  'AWS::ApiGatewayV2::Stage': ['DeploymentId'],
   'AWS::AutoScaling::AutoScalingGroup': ['DefaultCooldown', 'SkipZonalShiftValidation'],
   'AWS::BedrockAgentCore::Runtime': ['ClientToken'],
   'AWS::CloudFormation::WaitCondition': ['Count', 'Handle', 'Timeout'],
   'AWS::DynamoDB::GlobalTable': ['TableClass'],
-  'AWS::EC2::Instance': ['InstanceInitiatedShutdownBehavior'],
   'AWS::EFS::FileSystem': ['BypassPolicyLockoutSafetyCheck'],
   'AWS::Events::EventBus': ['EventSourceName'],
-  'AWS::Glue::Crawler': ['LineageConfiguration'],
-  'AWS::Glue::Job': ['SourceControlDetails'],
   'AWS::Glue::Trigger': ['StartOnCreation'],
   'AWS::Route53::RecordSet': ['Comment'],
   'AWS::Route53::RecordSetGroup': ['Comment', 'RecordSets'],
@@ -77,16 +73,18 @@ const NOT_READ: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * Read, or read only while declared, and left out on purpose: another resource or service may write
- * it, it names what the resource is, or a sibling key that is named changes with it.
+ * it, it names what the resource is, a sibling key that is named changes with it, or it is no
+ * CloudFormation property (the two Glue rows).
  */
 const LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
+  'AWS::ApiGatewayV2::Stage': ['DeploymentId'],
   'AWS::CodeCommit::Repository': ['Triggers'],
   'AWS::DLM::LifecyclePolicy': ['DefaultPolicy'],
   'AWS::DynamoDB::GlobalTable': [
     'ReadOnDemandThroughputSettings',
     'ReadProvisionedThroughputSettings',
   ],
-  'AWS::EC2::Instance': ['SsmAssociations', 'UserData'],
+  'AWS::EC2::Instance': ['InstanceInitiatedShutdownBehavior', 'SsmAssociations', 'UserData'],
   'AWS::EC2::NatGateway': [
     'AvailabilityZoneAddresses',
     'SecondaryAllocationIds',
@@ -105,6 +103,8 @@ const LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
     'OpenZFSConfiguration',
     'WindowsConfiguration',
   ],
+  'AWS::Glue::Crawler': ['LineageConfiguration'],
+  'AWS::Glue::Job': ['SourceControlDetails'],
   'AWS::IAM::ManagedPolicy': ['Tags'],
   'AWS::IAM::Policy': ['Groups', 'Roles', 'Users'],
   'AWS::IAM::Role': ['MaxSigninSessionDuration'],

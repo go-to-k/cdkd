@@ -722,6 +722,7 @@
       "integs": [
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-sdk-unset-keys",
         "export-common-shapes",
         "local-start-api-user-pool-authorizer",
         "serverless-api"
@@ -733,6 +734,9 @@
         "cc-to-sdk-reroute-common-types-8": [
           "l1",
           "literal"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "export-common-shapes": [
           "literal"

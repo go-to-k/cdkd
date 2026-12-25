@@ -36,6 +36,10 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
+import {
+  declaredEmptyProperties,
+  declaredSetProperties,
+} from '../../../src/cli/commands/drift/baseline-keys.js';
 import { SSMParameterProvider } from '../../../src/provisioning/providers/ssm-parameter-provider.js';
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../../src/types/resource.js';
 /** Narrow a `readCurrentState` result to its property bag; fails on `RESOURCE_NOT_FOUND`. */
@@ -290,6 +294,30 @@ describe('a revert to no policies clears the live ones (go-to-k/cdkd#4884)', () 
       await sentPolicies({ ...base, Policies: [] }, { ...base, Policies: [expiration] }, true)
     ).toBe('[{}]');
   });
+
+  it.each([undefined, [], '[]', ''])(
+    'drift --revert: a template holding Policies %j clears a live policy (#9286)',
+    async (Policies) => {
+      const template = { ...base, ...(Policies !== undefined && { Policies }) };
+      mockSend.mockResolvedValue({});
+      await new SSMParameterProvider().update(
+        'P',
+        PARAM_NAME,
+        RESOURCE_TYPE,
+        { ...base, Policies: [] },
+        { ...base, Policies: [expiration] },
+        {
+          desiredFromAwsReadback: true,
+          declaredSetProperties: declaredSetProperties(template),
+          declaredEmptyProperties: declaredEmptyProperties(template),
+        }
+      );
+      const put = mockSend.mock.calls
+        .map((c) => c[0] as unknown)
+        .find((c): c is PutParameterCommand => c instanceof PutParameterCommand)!;
+      expect(put.input.Policies).toBe('[{}]');
+    }
+  );
 
   it.each([
     // The baseline's `[]` can be an old capture's placeholder for a failed

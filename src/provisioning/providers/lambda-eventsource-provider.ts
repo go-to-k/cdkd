@@ -10,6 +10,7 @@ import {
 import type { DeleteContext } from '../region-check.js';
 import type {
   CreateContext,
+  ReadCurrentStateContext,
   ResourceProvider,
   ResourceCreateResult,
   ResourceUpdateResult,
@@ -306,9 +307,10 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
     physicalId: string,
     logicalId: string,
     resourceType: string,
-    properties?: Record<string, unknown>
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, logicalId, resourceType, properties);
+    return readCurrentState.call(this, physicalId, logicalId, resourceType, properties, context);
   }
 
   canonicalizeDriftPair(

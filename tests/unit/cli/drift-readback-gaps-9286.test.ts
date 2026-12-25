@@ -14,7 +14,11 @@ const client = vi.hoisted(() => ({
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => new Proxy({}, { get: () => client }),
 }));
-// These two providers build their own client.
+// These three providers build their own client.
+vi.mock('@aws-sdk/client-apigatewayv2', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  ApiGatewayV2Client: vi.fn(() => client),
+}));
 vi.mock('@aws-sdk/client-cognito-identity-provider', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   CognitoIdentityProviderClient: vi.fn(() => client),
@@ -30,6 +34,7 @@ import {
   unsetKeysForRead,
 } from '../../../src/provisioning/cc-unset-at-capture.js';
 import { ApiGatewayProvider } from '../../../src/provisioning/providers/apigateway-provider.js';
+import { ApiGatewayV2Provider } from '../../../src/provisioning/providers/apigatewayv2-provider.js';
 import { CognitoUserPoolProvider } from '../../../src/provisioning/providers/cognito-provider.js';
 import { LambdaEventSourceMappingProvider } from '../../../src/provisioning/providers/lambda-eventsource-provider.js';
 import { PipesPipeProvider } from '../../../src/provisioning/providers/pipes-provider.js';
@@ -164,6 +169,26 @@ const CASES: Case[] = [
     },
   },
 ];
+
+CASES.push(
+  ...(
+    [
+      ['AuthorizerCredentialsArn', 'role'],
+      ['AuthorizerResultTtlInSeconds', 60],
+      ['EnableSimpleResponses', true],
+    ] as const
+  ).map(([key, value]): Case => {
+    const authorizer = { AuthorizerType: 'REQUEST', Name: 'a', AuthorizerUri: 'uri' };
+    return {
+      type: 'AWS::ApiGatewayV2::Authorizer',
+      key,
+      provider: () => new ApiGatewayV2Provider(),
+      properties: { ApiId: 'api', Name: 'a', AuthorizerType: 'REQUEST', AuthorizerUri: 'uri' },
+      unset: { GetAuthorizerCommand: authorizer },
+      set: { GetAuthorizerCommand: { ...authorizer, [key]: value } },
+    };
+  })
+);
 
 const PHYSICAL_ID: Readonly<Record<string, string>> = {
   'AWS::ApiGateway::Method': 'api|res|GET',
