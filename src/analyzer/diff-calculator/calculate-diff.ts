@@ -390,6 +390,7 @@ export async function calculateDiff(
       // Called only by a rule that reads it: a malformed name generation must not fail every diff.
       const identity = {
         physicalId: currentResource.physicalId,
+        observed: currentResource.observedProperties,
         generatedName: () =>
           withStackScope(
             nameScopeOf(
