@@ -2392,6 +2392,11 @@
       "scenarios": []
     },
     {
+      "name": "immutable-type-planned-replacement",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "import-attribute-readback",
       "annotated": true,
       "scenarios": [
@@ -5703,6 +5708,7 @@
     "iam-sibling-managed-policy-drift",
     "iam-user-group-fix-forward-orphan",
     "imagebuilder-infra-update",
+    "immutable-type-planned-replacement",
     "import-noecho-parameter",
     "import-pending-change",
     "import-reimport-masked-attrs",

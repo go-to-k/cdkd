@@ -114,8 +114,10 @@ versions of the AWS CDK CLI read `allowChange` too.
 
 ### What the checks do not stop
 
-`cdkd diff` cannot list a replacement cdkd falls back to when AWS rejects an
-update; `requireApproval` stops before it. Neither stops a [few replacements](cli-deploy-safety-ci-flags.md#a-question-during-the-deploy)
+`cdkd diff` lists the replacement of a resource Cloud Control manages whose type AWS cannot
+update at all. It cannot
+list one that cdkd learns of only when AWS rejects an update; `requireApproval`
+stops before it. Neither stops a [few replacements](cli-deploy-safety-ci-flags.md#a-question-during-the-deploy)
 made inside one update, such as a custom resource whose handler returns a new
 ID. `RemovalPolicy.RETAIN` keeps the old resource through a replacement,
 except one made inside such an update: an SNS subscription or a Route 53 record
@@ -139,8 +141,8 @@ already exists. Additions and in-place updates are not.
 
 | Impact | When |
 | --- | --- |
-| `will be replaced` | A create-only property changes, or the resource's `Type` changes. |
-| `may be replaced` | A create-only property reads a value only the deploy can resolve. |
+| `will be replaced` | A create-only property changes, the resource's `Type` changes, or Cloud Control manages the resource and AWS cannot update its type at all. |
+| `may be replaced` | Whether the resource is replaced depends on a value only the deploy can resolve. |
 | `will be destroyed` | The resource leaves the template. |
 | `will be orphaned` | The resource leaves the template with `DeletionPolicy: Retain` or `RetainExceptOnCreate`. |
 

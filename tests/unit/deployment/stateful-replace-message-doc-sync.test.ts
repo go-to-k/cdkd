@@ -124,6 +124,7 @@ describe('the stateful-replace refusal and its documented example stay in sync',
     expect(readers.length).toBeGreaterThanOrEqual(5);
     expect(readers.map((f) => f.slice(repoRoot.length + 1)).sort()).toEqual([
       'src/cli/commands/recreate-confirm-prompt.ts',
+      'src/deployment/deploy-engine/deploy-flow/plan-checks.ts',
       'src/deployment/deploy-engine/update-in-place/replace-fallback.ts',
       'src/deployment/deploy-engine/update-in-place/update-failure-remedy.ts',
       'src/deployment/deploy-engine/update-replace/preflight.ts',
@@ -139,6 +140,6 @@ describe('the stateful-replace refusal and its documented example stay in sync',
     const afterMarker = doc.slice(doc.indexOf(marker) + marker.length);
     const table = afterMarker.slice(0, afterMarker.indexOf('\n#'));
     const rows = table.split('\n').filter((line) => line.startsWith('| ') && line.includes(' | '));
-    expect(rows).toHaveLength(2 + 9);
+    expect(rows).toHaveLength(2 + 10);
   });
 });
