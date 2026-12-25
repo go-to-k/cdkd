@@ -48,6 +48,26 @@ describe('lockHolderLiveness', () => {
   });
 });
 
+describe('lockHolderLiveness probe errors', () => {
+  it('reads EPERM as running and any other probe error as unknown', () => {
+    for (const [code, expected] of [
+      ['EPERM', { state: 'running', pid: 4242 }],
+      ['EINVAL', { state: 'unknown' }],
+      [undefined, { state: 'unknown' }],
+    ] as const) {
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+        throw Object.assign(new Error('probe'), { code });
+      });
+      try {
+        expect(lockHolderLiveness(`u@${host}:4242`), String(code)).toEqual(expected);
+        expect(kill).toHaveBeenCalledWith(4242, 0);
+      } finally {
+        kill.mockRestore();
+      }
+    }
+  });
+});
+
 describe('every holder-liveness claim agrees with lockHolderLiveness', () => {
   function lockManagerWith(owner: string): LockManager {
     return {
@@ -114,6 +134,16 @@ describe('every holder-liveness claim agrees with lockHolderLiveness', () => {
     expect(await contention(`u@${host}:${dead}`)).toMatch(
       /probably killed or crashed\. If no other cdkd process is working on the stack, run: cdkd force-unlock MyStack --stack-region us-east-1$/
     );
+    for (const owner of [`u@${host}:${process.pid}`, `u@${host}:${dead}`, `u@x-${host}:${dead}`]) {
+      const message = await buildLockContentionMessage({
+        lockManager: lockManagerWith(owner),
+        stackName: '--all',
+        region: 'us-east-1',
+      });
+      expect(message, owner).toContain('No recovery command can be shown');
+      expect(message, owner).toMatch(/[.—] No recovery command can be shown/);
+      expect(message, owner).not.toMatch(/(certain it is gone|working on the stack)\. No recovery/);
+    }
     expect(await contention(`u@elsewhere-${host}:${dead}`)).toContain(
       'If that run is still working, wait for it to finish. Only if you are certain it is gone, run: cdkd force-unlock'
     );
