@@ -89,11 +89,19 @@ export async function resolveGetAZs(
             Name: 'state',
             Values: ['available'],
           },
+          {
+            // Local and Wavelength Zones are returned for an opted-in account; Fn::GetAZs
+            // returns Availability Zones only.
+            Name: 'zone-type',
+            Values: ['availability-zone'],
+          },
         ],
       })
     );
 
     azNames = (response.AvailabilityZones || [])
+      // A mock or emulator may ignore the `zone-type` filter; an absent ZoneType is kept.
+      .filter((az) => az.ZoneType === undefined || az.ZoneType === 'availability-zone')
       .map((az) => az.ZoneName)
       .filter((name): name is string => name !== undefined)
       .sort();
