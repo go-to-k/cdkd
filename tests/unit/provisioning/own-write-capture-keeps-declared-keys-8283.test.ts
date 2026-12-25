@@ -68,6 +68,10 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
   'src/provisioning/providers/dynamodb-globaltable/replica-index-insights.ts': [
     'AWS::DynamoDB::GlobalTable',
   ],
+  // Shapes a member of `Replicas` too: dynamodb-globaltable-replica-read-limits-9263.
+  'src/provisioning/providers/dynamodb-globaltable/replica-read-limits.ts': [
+    'AWS::DynamoDB::GlobalTable',
+  ],
   'src/provisioning/providers/dynamodb-table/read-current-state.ts': ['AWS::DynamoDB::Table'],
   // Its other branch (the not-found re-read count) shapes no key.
   'src/provisioning/providers/ec2/drift.ts': EC2_TAGGED,
