@@ -3,12 +3,36 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import type { ResourceState } from '../../../types/state.js';
+import { failedUpdateResourceIsGone } from '../../deleted-outside-cdkd.js';
+import { deletedOutsideReadDeps } from '../rollback/deleted-outside-read.js';
 
 export function ranOwnUpdateMarks(
   engine: Pick<DeployEngine, 'unsettledMarks'>,
   logicalId: string
 ): boolean {
   return (engine.unsettledMarks.get(logicalId)?.size ?? 0) > 0;
+}
+
+/**
+ * SDK route only: a provider marks before it sends and never deletes the resource it updates, so a
+ * missing one was deleted outside cdkd. A Cloud Control handler may have deleted it itself.
+ */
+export async function dropMarksOfMissingResource(
+  engine: Pick<DeployEngine, 'unsettledMarks' | 'unsettledItemMarks' | 'rollbackDeps'>,
+  logicalId: string,
+  record: ResourceState
+): Promise<void> {
+  if (!ranOwnUpdateMarks(engine, logicalId)) return;
+  const gone = await failedUpdateResourceIsGone(deletedOutsideReadDeps(engine.rollbackDeps()), {
+    logicalId,
+    changeType: 'UPDATE',
+    resourceType: record.resourceType,
+    previousState: record,
+  });
+  if (!gone) return;
+  engine.unsettledMarks.delete(logicalId);
+  engine.unsettledItemMarks.delete(logicalId);
 }
 
 export function stampOwnUpdateMarks(

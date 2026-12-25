@@ -52,6 +52,10 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ] || [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
+  aws kinesis delete-stream --stream-name "${STACK}-stream" --region "${REGION}" >/dev/null 2>&1 || true
+  aws s3tables delete-table-bucket --region "${REGION}" --table-bucket-arn \
+    "arn:aws:s3tables:${REGION}:$(aws sts get-caller-identity --query Account --output text):bucket/cdkdupdatedeletedoutsideexample-$(aws sts get-caller-identity --query Account --output text)" \
+    >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "/cdkd-integ/${STACK}/pointer" --region "${REGION}" >/dev/null 2>&1 || true
   case "${STACK}" in
     CdkdUpdateDeletedOutside?*)
@@ -280,6 +284,61 @@ if [ "$(pointer_value)" != "${NEW_TARGET_URL}" ]; then
   exit 1
 fi
 echo "    OK: Pointer holds the new Target's queue URL"
+
+echo "==> Phase 5b: delete Stream and Bucket out of band, then update each (#9318)"
+STREAM_NAME="$(state_field Stream '.physicalId')"
+BUCKET_ARN="$(state_field Bucket '.physicalId')"
+if [ -z "${STREAM_NAME}" ] || [[ "${BUCKET_ARN}" != arn:*:bucket/* ]]; then
+  echo "FAIL: no recorded physicalId for Stream ('${STREAM_NAME}') or Bucket ('${BUCKET_ARN}')" >&2
+  exit 1
+fi
+aws kinesis delete-stream --stream-name "${STREAM_NAME}" --region "${REGION}"
+aws s3tables delete-table-bucket --table-bucket-arn "${BUCKET_ARN}" --region "${REGION}"
+aws kinesis wait stream-not-exists --stream-name "${STREAM_NAME}" --region "${REGION}"
+assert_gone "Bucket still answers after delete-table-bucket" \
+  aws s3tables get-table-bucket --table-bucket-arn "${BUCKET_ARN}" --region "${REGION}"
+check_marked_update() { # usage: check_marked_update <mode> <logicalId> <type>
+  local log="${LOG_DIR}/phase5b-$1.log" rc start took
+  start=$(date +%s)
+  set +e
+  CDKD_TEST_UPDATE="update,$1" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+    --resource-timeout "$3=5m" >"${log}" 2>&1
+  rc=$?
+  set -e
+  took=$(($(date +%s) - start))
+  cat "${log}"
+  if [ "${rc}" -eq 0 ] || ! grep -qF "Failed to update $2" "${log}"; then
+    echo "FAIL: the deploy did not fail on $2's update (rc=${rc})" >&2
+    exit 1
+  fi
+  if ! grep -qF "$2 ($3): AWS reports this resource no longer exists (deleted outside cdkd)" "${log}"; then
+    echo "FAIL (#9318): $2 was not named as deleted outside cdkd" >&2
+    exit 1
+  fi
+  if grep -qE 'to settle before reverting|re-creating|--revert-failed' "${log}"; then
+    echo "FAIL (#9318): the rollback waited for, re-created or offered to revert the deleted $2" >&2
+    exit 1
+  fi
+  if [ "${took}" -gt 240 ]; then
+    echo "FAIL (#9318): the failed deploy of $2 took ${took}s" >&2
+    exit 1
+  fi
+}
+check_marked_update stream Stream AWS::Kinesis::Stream
+check_marked_update bucket Bucket AWS::S3Tables::TableBucket
+assert_gone "(#9318) the rollback re-created the deleted Stream" \
+  aws kinesis describe-stream-summary --stream-name "${STREAM_NAME}" --region "${REGION}"
+assert_gone "(#9318) the rollback re-created the deleted Bucket" \
+  aws s3tables get-table-bucket --table-bucket-arn "${BUCKET_ARN}" --region "${REGION}"
+echo "    OK: both named as deleted outside cdkd, no wait, neither re-created"
+CDKD_TEST_UPDATE=update,marked-removed node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if [ -n "$(state_field Stream '.physicalId')$(state_field Bucket '.physicalId')" ]; then
+  echo "FAIL: the records of Stream and Bucket survived the deploy that removed them" >&2
+  exit 1
+fi
+echo "    OK: removing both from the app drops their records"
 
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \

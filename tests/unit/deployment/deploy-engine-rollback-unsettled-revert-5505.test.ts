@@ -96,7 +96,10 @@ async function deploy(opts: {
   read?: () => Promise<unknown>;
   /** The provider's `create` (a rollback re-create, go-to-k/cdkd#8642). */
   create?: (props: Record<string, unknown>) => Promise<unknown>;
+  /** Only a Cloud Control handler can remove the resource it updates. */
+  route?: 'sdk' | 'cc-api';
 }): Promise<Run> {
+  const route = opts.route ?? 'sdk';
   const calls: Call[] = [];
   const segments: Array<Record<string, unknown>> = [];
   let polls = 0;
@@ -149,6 +152,7 @@ async function deploy(opts: {
         properties: { DeliveryStreamName: 'stream' },
         attributes: {},
         dependencies: [],
+        ...(route === 'cc-api' && { provisionedBy: route }),
         ...opts.record,
       } as ResourceState,
     },
@@ -199,7 +203,7 @@ async function deploy(opts: {
     new DiffCalculator(),
     {
       getProvider: vi.fn().mockReturnValue(provider),
-      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
+      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: route }),
       getRegisteredTypes: vi.fn().mockReturnValue([]),
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
@@ -331,6 +335,7 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
   it('re-creates a resource its own failed update removed, never "deleted outside cdkd"', async () => {
     const created: Array<Record<string, unknown>> = [];
     const run = await deploy({
+      route: 'cc-api',
       template: encrypted,
       update: failsThen(async () => {
         throw failure('ResourceNotFoundException');
@@ -384,6 +389,7 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
   it('re-creates a resource whose update re-marked only an earlier deploy\'s name', async () => {
     const created: unknown[] = [];
     const run = await deploy({
+      route: 'cc-api',
       record: { unsettledProperties: [ENC] },
       template: encrypted,
       update: failsThen(async () => {
@@ -407,6 +413,7 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
   // for --revert-failed instead of being called "deleted outside cdkd".
   it('keeps a re-marked removal whose re-create failed, never "deleted outside cdkd"', async () => {
     const run = await deploy({
+      route: 'cc-api',
       record: { unsettledProperties: [ENC] },
       template: encrypted,
       update: failsThen(async () => {
@@ -425,6 +432,7 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
 
   it('keeps the op for --revert-failed when the re-create of a removed resource fails', async () => {
     const run = await deploy({
+      route: 'cc-api',
       template: encrypted,
       update: failsThen(async () => {
         throw failure('ResourceNotFoundException');
@@ -549,6 +557,88 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
     // A key the attempt sent but did not leave unsettled is not reverted.
     expect(run.calls[1]!.prev).not.toHaveProperty('Other');
     expect(run.calls[1]!.prev).toHaveProperty('DeliveryStreamName', 'stream');
+  });
+});
+
+describe('a resource deleted outside cdkd, updated on the SDK route (go-to-k/cdkd#9318)', () => {
+  const answers = {
+    'no transition hook': undefined,
+    'a hook that settles': (): string[] => [],
+    'a hook that never settles': (): string[] => [ENC],
+  };
+  const records: Record<string, Partial<ResourceState>> = {
+    'a clean record': {},
+    "an earlier deploy's unsettled name": { unsettledProperties: [ENC] },
+  };
+  for (const [hook, moving] of Object.entries(answers)) {
+    for (const [held, record] of Object.entries(records)) {
+      for (const noRollback of [false, true]) {
+        it(`${hook}, ${held}, ${noRollback ? '--no-rollback' : 'rollback'}: no wait, no re-create`, async () => {
+          const create = vi.fn(async () => ({ physicalId: 'stream', attributes: {} }));
+          const run = await deploy({
+            record,
+            template: encrypted,
+            // The provider marks right before the call AWS answers with not-found.
+            update: async (_call, context) => {
+              context?.markUnsettled?.(ENC);
+              throw failure('ResourceNotFoundException');
+            },
+            ...(moving !== undefined &&
+              // The pre-update check of an already unsettled record settles; later reads do not.
+              { moving: (poll: number) => (poll === 0 && held !== 'a clean record' ? [] : moving()) }),
+            live: () => ({}),
+            read: async () => RESOURCE_NOT_FOUND,
+            create,
+            options: { noRollback, unsettledRevertWait: { timeoutMs: 60_000, pollMs: 5 } },
+          });
+          expect(run.thrown).toBeDefined();
+          expect(run.calls).toHaveLength(1);
+          expect(create).not.toHaveBeenCalled();
+          expect(infoed('to settle before reverting')).toBe(false);
+          expect(run.segments.some((s) => JSON.stringify(s).includes('ownUpdateMarked'))).toBe(
+            false
+          );
+          expect(run.saved?.resources['S']?.unsettledProperties).toEqual(
+            record.unsettledProperties
+          );
+          if (!noRollback) {
+            expect(warned('AWS reports this resource no longer exists (deleted outside cdkd)')).toBe(
+              true
+            );
+            expect(keptForRevertFailed(run)).toBe(false);
+          }
+        });
+      }
+    }
+  }
+
+  it('keeps the marks when the read cannot say the resource is gone', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: failsThen(),
+      moving: () => [],
+      read: async () => {
+        throw new Error('AccessDenied');
+      },
+      options: { noRollback: true },
+    });
+    expect(run.saved?.resources['S']?.unsettledProperties).toEqual([ENC]);
+  });
+
+  it('refuses the next update of an unsettled record as deleted, not as still changing', async () => {
+    const run = await deploy({
+      record: { unsettledProperties: [ENC] },
+      template: encrypted,
+      update: async () => undefined,
+      moving: () => [ENC],
+      read: async () => RESOURCE_NOT_FOUND,
+      options: { noRollback: true },
+    });
+    expect(run.calls).toHaveLength(0);
+    const text = String((run.thrown as Error & { cause?: Error }).cause ?? run.thrown);
+    expect(text).toContain('AWS reports this resource no longer exists');
+    expect(text).toContain('remove it from the CDK app and deploy');
+    expect(text).not.toContain('once the resource has settled');
   });
 });
 
@@ -839,6 +929,7 @@ describe("the journal carries the failed update's own marks (go-to-k/cdkd#8662)"
   // record cannot tell, so the op itself says its update reached AWS.
   it('marks the re-marked op in every segment that keeps it', async () => {
     const run = await deploy({
+      route: 'cc-api',
       record: { unsettledProperties: [ENC] },
       template: encrypted,
       update: failsThen(async () => {
@@ -986,6 +1077,26 @@ describe('waitForUnsettledSettled (go-to-k/cdkd#5505)', () => {
       isInterrupted: () => false,
     });
     expect(verdict).toBe('moving');
+  });
+
+  it('ends the wait for a resource AWS reports gone, whatever the hook answers', async () => {
+    for (const unsettledInTransition of [
+      async () => new Set([ENC]),
+      async () => {
+        throw new Error('ResourceNotFoundException');
+      },
+    ]) {
+      const verdict = await waitForUnsettledSettled({
+        ...identity,
+        timeoutMs: 60_000,
+        provider: {
+          unsettledInTransition,
+          readCurrentState: async () => RESOURCE_NOT_FOUND,
+        } as never,
+        isInterrupted: () => false,
+      });
+      expect(verdict).toBe('settled');
+    }
   });
 
   it('stops on an interrupt', async () => {
