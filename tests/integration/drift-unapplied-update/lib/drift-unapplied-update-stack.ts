@@ -8,6 +8,7 @@ export class DriftUnappliedUpdateStack extends cdk.Stack {
     super(scope, id, props);
 
     const updated = process.env.CDKD_TEST_UPDATE === 'true';
+    const described = process.env.CDKD_TEST_DESC === 'true';
 
     cdk.Tags.of(this).add('Project', 'cdkd');
     cdk.Tags.of(this).add('Example', 'drift-unapplied-update');
@@ -20,6 +21,7 @@ export class DriftUnappliedUpdateStack extends cdk.Stack {
 
     new servicediscovery.CfnService(this, 'Service', {
       name: 'cdkd-drift-unapplied-svc',
+      ...(described && { description: 'cdkd desc' }),
       dnsConfig: {
         namespaceId: namespace.attrId,
         dnsRecords: [{ type: 'A', ttl: 60 }],

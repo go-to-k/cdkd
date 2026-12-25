@@ -200,6 +200,14 @@ export async function resolveGetStackOutput(
     ? undefined
     : context.crossStackPreview?.stackOutput(region, stackName, outputName);
   if (previewed) {
+    if (previewed.kind === 'removed') {
+      const reason =
+        `Fn::GetStackOutput: StackName=${loggedStackName}, OutputName=${loggedOutputName}: the stack, ` +
+        `which this run deploys first, removes this output, so \`cdkd deploy\` fails on this read. ` +
+        `Remove the read, or keep the output.`;
+      resolver.onRemovedRead?.(reason);
+      throw markNonRetryable(new IntrinsicResolutionRefusalError(reason));
+    }
     if (previewed.kind === 'unknown') {
       throw markNonRetryable(
         new IntrinsicResolutionRefusalError(

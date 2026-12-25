@@ -116,7 +116,7 @@ describe('every path that deletes a state record drops its exports-index entries
       }
       expect(each, file).toEqual(each.map(() => true));
     }
-    expect(calls).toBe(6);
+    expect(calls).toBe(7);
     const runner = 'src/cli/commands/destroy-runner/under-lock.ts';
     expect(settled('deleteStateAndReceiver', runner, read(runner))).toEqual([true]);
   });
@@ -136,6 +136,7 @@ describe('every path that deletes a state record drops its exports-index entries
       'src/cli/commands/export/per-stack-plan.ts': ['true'],
       'src/cli/commands/rollback/ledger-hold.ts': ['true'],
       'src/cli/commands/state/orphan.ts': ['true', 'true'],
+      'src/deployment/retained-nested-child.ts': ['true'],
     });
   });
 });

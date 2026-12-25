@@ -44,7 +44,9 @@
                    FALSE is main before #9169.
 
    Assumptions: a deploy of P never removes an export C imports
-   (refuseInUseExports), so imports => exports; a consumer deploy runs
+   (refuseInUseExports), so imports => exports; a scan observes imports
+   exactly or refuses, as a record it cannot read counts as an importer
+   (active-import-consumers.ts#refuseDestroyOfImportedProducer); a consumer deploy runs
    only while the destroy holds no lock on P (a consumer deploy racing the
    destroy after its lock is import-destroy-race/CdkdImportDestroyRace.tla); a deploy that changes P's
    resource rows is refused by the row comparison, which only removes
