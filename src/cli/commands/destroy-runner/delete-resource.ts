@@ -181,6 +181,9 @@ export async function deleteStackResource(
         });
         return;
       }
+      // Its child records moved: a kept row whose state survives this destroy would point at none.
+      delete remainingResources[logicalId];
+      persistStateAfterDelete(logicalId);
     }
     // Mask the physical id explicitly: the sink skips short needles, and a secret-derived name can
     // be one.

@@ -7,6 +7,7 @@ export class FakeDetachBackend {
   states = new Map<string, { state: StackState; etag: string }>();
   journals = new Map<string, RollbackJournal>();
   retained = new Map<string, RetainedResource[]>();
+  ledgers = new Map<string, { sent: Record<string, unknown> }>();
   calls: string[] = [];
   failOn: ((op: string, stackName: string) => boolean) | undefined;
   private n = 0;
@@ -58,8 +59,36 @@ export class FakeDetachBackend {
 
   async deleteState(stackName: string, region: string): Promise<void> {
     this.maybeFail('deleteState', stackName);
+    // As the real one: an access key the record names is kept in retained.json first.
+    const state = this.states.get(this.key(stackName, region))?.state;
+    const keys = Object.entries(state?.resources ?? {})
+      .filter(([, r]) => r.resourceType === 'AWS::IAM::AccessKey')
+      .map(([logicalId, r]) => ({ logicalId, resourceType: r.resourceType, physicalId: r.physicalId }));
+    if (keys.length > 0) {
+      const before = this.retained.get(this.key(stackName, region)) ?? [];
+      this.retained.set(this.key(stackName, region), [
+        ...before,
+        ...keys.filter((k) => !before.some((b) => b.physicalId === k.physicalId)),
+      ]);
+    }
     this.journals.delete(this.key(stackName, region));
+    this.ledgers.delete(this.key(stackName, region));
     this.states.delete(this.key(stackName, region));
+  }
+
+  async loadCreateTokenLedger(stackName: string, region: string): Promise<{ sent: Record<string, unknown> } | null> {
+    return this.ledgers.get(this.key(stackName, region)) ?? null;
+  }
+
+  setLedger(stackName: string, region: string, sent: Record<string, unknown>): void {
+    this.ledgers.set(this.key(stackName, region), { sent });
+  }
+
+  async listStacks(prefix = ''): Promise<Array<{ stackName: string; region: string }>> {
+    this.maybeFail('listStacks', prefix);
+    return [...this.states.values()]
+      .map((s) => ({ stackName: s.state.stackName, region: s.state.region! }))
+      .filter((r) => r.stackName.startsWith(prefix));
   }
 
   async loadRollbackJournal(stackName: string, region: string): Promise<RollbackJournal | null> {
@@ -86,7 +115,9 @@ export class FakeDetachBackend {
   ): Promise<void> {
     this.maybeFail('saveRetainedResources', stackName);
     const keys = (this.retained.get(this.key(stackName, region)) ?? []).filter(
-      (e) => e.resourceType === 'AWS::IAM::AccessKey' && !entries.includes(e)
+      (e) =>
+        e.resourceType === 'AWS::IAM::AccessKey' &&
+        !entries.some((n) => n.resourceType === e.resourceType && n.physicalId === e.physicalId)
     );
     this.retained.set(this.key(stackName, region), [...entries, ...keys]);
   }

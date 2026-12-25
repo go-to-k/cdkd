@@ -169,6 +169,11 @@ const SITES: Record<string, Site> = {
     why: 'copies a loaded record to its kept-stack name, only its parent fields rewritten',
     count: 1,
   },
+  ['src/deployment/retained-nested-child.ts#markComplete#{ ...read.state, detachedFrom: { ...from, complete: true } } as DetachedRecord']: {
+    kind: 'carry',
+    why: 'writes back the copy it read under If-Match, only its detachedFrom marked complete',
+    count: 1,
+  },
   ['src/cli/commands/refactor/apply.ts#applyStackRefactor#renamed']: {
     kind: 'carry',
     why: 'renames loaded records and rewrites references to the new logical ids',

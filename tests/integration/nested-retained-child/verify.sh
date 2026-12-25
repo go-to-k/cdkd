@@ -2,8 +2,9 @@
 # go-to-k/cdkd#9241: a nested stack row with DeletionPolicy: Retain keeps its child's resources
 # when the parent is destroyed. The child's records must move to a stack of their own, so a row
 # re-added under the same id starts an empty child, and that child's rollback deletes only what it
-# created. Interrupting the move itself is not reachable by a kill here (a few S3 calls); the unit
-# and property tests (nested-detach-pbt) cover every interrupt point.
+# created. Also: a child record a cdkd before the fix left refuses a re-added row, and a deploy's
+# removal keeps the row too. Interrupting the move itself is not reachable by a kill here (a few S3
+# calls); the unit and property tests (nested-detach-pbt) cover every interrupt point.
 set -euo pipefail
 
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
@@ -157,7 +158,8 @@ fi
 KEPT_BODY="$(read_state "cdkd/${KEPT_STACK}/${REGION}/state.json")"
 if [ "$(printf '%s' "${KEPT_BODY}" | jq -r '.resources.KeptQueue.physicalId // empty')" != "${KEPT_URL}" ] \
   || [ "$(printf '%s' "${KEPT_BODY}" | jq -r '.parentStack // "none"')" != "none" ] \
-  || [ "$(printf '%s' "${KEPT_BODY}" | jq -r '.detachedFrom.stackName // empty')" != "${CHILD_STACK}" ]; then
+  || [ "$(printf '%s' "${KEPT_BODY}" | jq -r '.detachedFrom.stackName // empty')" != "${CHILD_STACK}" ] \
+  || [ "$(printf '%s' "${KEPT_BODY}" | jq -r '.detachedFrom.complete // false')" != "true" ]; then
   echo "[verify] FAIL: the kept-stack record ${KEPT_STACK} is not the kept child as a top-level stack"
   printf '%s\n' "${KEPT_BODY}" | jq '{stackName, parentStack, detachedFrom, resources: (.resources | keys)}'
   exit 1
@@ -167,6 +169,38 @@ if [ "$(queue_url "${KEPT_QUEUE_NAME}")" != "${KEPT_URL}" ]; then
   exit 1
 fi
 echo "[verify] step 3 ok: kept as ${KEPT_STACK}"
+
+echo "[verify] step 3b: a kept child record left at ${CHILD_STACK} (as a cdkd before #9241 left it) refuses the re-added row"
+printf '%s' "${KEPT_BODY}" \
+  | jq --arg n "${CHILD_STACK}" --arg p "${STACK}" --arg r "${REGION}" \
+    '.stackName = $n | .parentStack = $p | .parentLogicalId = "Kept" | .parentRegion = $r | del(.detachedFrom)' \
+  > "${LOG_DIR}/planted.json"
+aws s3 cp "${LOG_DIR}/planted.json" "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" >/dev/null
+for attempt in 1 2; do
+  set +e
+  CHILD_QUEUE_NAME="${READD_QUEUE_NAME}" ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    > "${LOG_DIR}/deploy-planted-${attempt}.log" 2>&1
+  RCP=$?
+  set -e
+  sed 's/^/  /' "${LOG_DIR}/deploy-planted-${attempt}.log"
+  if [ "${RCP}" -eq 0 ]; then
+    echo "[verify] FAIL: #9241: deploy ${attempt} created the row over a kept child record"
+    exit 1
+  fi
+  if ! grep -qF "already holds resources" "${LOG_DIR}/deploy-planted-${attempt}.log"; then
+    echo "[verify] FAIL: deploy ${attempt} failed without the kept-child refusal"
+    exit 1
+  fi
+  assert_gone "the refused deploy ${attempt} created the re-added child's queue" \
+    aws sqs get-queue-url --queue-name "${READD_QUEUE_NAME}" --region "${REGION}"
+  if [ "$(read_state "${CHILD_STATE_KEY}" | jq -r '.resources.KeptQueue.physicalId // empty')" != "${KEPT_URL}" ]; then
+    echo "[verify] FAIL: the refused deploy ${attempt} changed the kept child record"
+    exit 1
+  fi
+done
+aws s3 rm "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" >/dev/null
+if state_present "${CHILD_STATE_KEY}"; then echo "[verify] FAIL: the planted record survived its removal"; exit 1; fi
+echo "[verify] step 3b ok: refused twice, nothing created"
 
 echo "[verify] step 4: re-add the row and fail the deploy after its child is created"
 set +e
@@ -178,6 +212,10 @@ sed 's/^/  /' "${LOG_DIR}/deploy2.log"
 if [ "${RC2}" -eq 0 ]; then echo "[verify] FAIL: premise: the INJECT_FAIL deploy succeeded"; exit 1; fi
 if ! grep -qF "Deploying nested stack ${CHILD_STACK}" "${LOG_DIR}/deploy2.log"; then
   echo "[verify] FAIL: premise: the re-added row's child never deployed"
+  exit 1
+fi
+if ! grep -qF "KeptQueue" "${LOG_DIR}/deploy2.log"; then
+  echo "[verify] FAIL: premise: the re-added child never reached its KeptQueue"
   exit 1
 fi
 if grep -qF "already holds resources" "${LOG_DIR}/deploy2.log"; then
@@ -221,14 +259,31 @@ if [ "$(queue_url "${READD_QUEUE_NAME}")" != "${NEW_URL}" ]; then
 fi
 echo "[verify] step 6 ok"
 
-echo "[verify] step 7: destroy the parent again: the second lifetime is kept under another name"
-${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/destroy2.log" 2>&1 \
-  || { sed 's/^/  /' "${LOG_DIR}/destroy2.log"; echo "[verify] FAIL: destroy 2"; exit 1; }
+echo "[verify] step 7: remove the row by deploy: the deploy's removal keeps the second lifetime under another name"
+REMOVE_ROW=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/deploy-remove.log" 2>&1 \
+  || { sed 's/^/  /' "${LOG_DIR}/deploy-remove.log"; echo "[verify] FAIL: deploy removing the row"; exit 1; }
+sed 's/^/  /' "${LOG_DIR}/deploy-remove.log"
+if ! grep -qF "Kept nested stack" "${LOG_DIR}/deploy-remove.log"; then
+  echo "[verify] FAIL: the removal printed no 'Kept nested stack' line"
+  exit 1
+fi
+if state_present "${CHILD_STATE_KEY}"; then echo "[verify] FAIL: the removal left ${CHILD_STATE_KEY}"; exit 1; fi
+if [ "$(read_state "${PARENT_STATE_KEY}" | jq -r '.resources.Kept // empty')" != "" ]; then
+  echo "[verify] FAIL: the parent still records the removed row"
+  exit 1
+fi
 KEPT_STACK_2="$(kept_stacks)"
 if [ "$(printf '%s\n' "${KEPT_STACK_2}" | grep -c .)" -ne 1 ] || [ "${KEPT_STACK_2}" = "${KEPT_STACK}" ]; then
   echo "[verify] FAIL: expected one new kept-stack record, got: '${KEPT_STACK_2}'"
   exit 1
 fi
+if [ "$(read_state "cdkd/${KEPT_STACK_2}/${REGION}/state.json" | jq -r '.resources.KeptQueue.physicalId // empty')" != "${NEW_URL}" ] \
+  || [ "$(queue_url "${READD_QUEUE_NAME}")" != "${NEW_URL}" ]; then
+  echo "[verify] FAIL: the second kept stack does not hold the live re-added queue"
+  exit 1
+fi
+${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/destroy2.log" 2>&1 \
+  || { sed 's/^/  /' "${LOG_DIR}/destroy2.log"; echo "[verify] FAIL: destroy 2"; exit 1; }
 ${CLI} state destroy "${KEPT_STACK_2}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes \
   > "${LOG_DIR}/destroy-kept2.log" 2>&1 || { sed 's/^/  /' "${LOG_DIR}/destroy-kept2.log"; echo "[verify] FAIL: state destroy ${KEPT_STACK_2}"; exit 1; }
 assert_gone "the second kept stack's destroy left its queue ${READD_QUEUE_NAME}" \

@@ -5,6 +5,7 @@
  *   KeptNamed -> at every point of a move a kill can stop, some record names the kept resources.
  *   NoDeleteInUse -> a destroy of the copy is refused while the kept child's own record lives.
  *   NoAdoption -> a re-added row's child load refuses a record that still holds them.
+ *   NoForeignDelete -> a copy whose source went another way (a Delete removal) is never destroyed.
  *
  * Replay a failure with the `{ seed, path, endOnFailure: true }` fast-check prints, pasted into
  * the `fc.assert` parameters below.
@@ -30,7 +31,11 @@ import {
 const ID = '0b9a1f4e-2c3d-4e5f-8a9b-0c1d2e3f4a5b';
 const WRITES = new Set(['saveState', 'deleteState', 'saveRetainedResources']);
 
-type Step = { kind: 'run'; killAt: number | undefined } | { kind: 'destroyCopy' } | { kind: 'reAdd' };
+type Step =
+  | { kind: 'run'; killAt: number | undefined }
+  | { kind: 'destroyCopy' }
+  | { kind: 'reAdd' }
+  | { kind: 'deleteOld' };
 
 const step: fc.Arbitrary<Step> = fc.oneof(
   fc.record({
@@ -38,7 +43,8 @@ const step: fc.Arbitrary<Step> = fc.oneof(
     killAt: fc.option(fc.integer({ min: 1, max: 8 }), { nil: undefined }),
   }),
   fc.constant({ kind: 'destroyCopy' as const }),
-  fc.constant({ kind: 'reAdd' as const })
+  fc.constant({ kind: 'reAdd' as const }),
+  fc.constant({ kind: 'deleteOld' as const })
 );
 
 function namesTable(b: FakeDetachBackend): string[] {
@@ -50,13 +56,14 @@ function namesTable(b: FakeDetachBackend): string[] {
 describe('nested-detach property (CdkdNestedDetach.tla)', () => {
   it('holds KeptNamed, NoDeleteInUse and NoAdoption over kills, re-runs and outside commands', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.boolean(), fc.array(step, { maxLength: 8 }), async (grand, steps) => {
+      fc.asyncProperty(fc.boolean(), fc.boolean(), fc.array(step, { maxLength: 8 }), async (grand, legacy, steps) => {
         const b = new FakeDetachBackend();
         const backend = b as unknown as S3StateBackend;
         b.put(childRecord('P~A', grand ? { ...TABLE, G: NESTED_ROW } : { ...TABLE }, { stackInstanceId: ID }));
         if (grand) b.put(childRecord('P~A~G', { ...TABLE }));
         const copy = retainedChildStackName('P', 'A', REGION, ID);
-        let rowDropped = false;
+        // Legacy: a cdkd before the fix dropped the row and left the child record in place.
+        let rowDropped = legacy;
         let keptLive = true;
         for (const s of steps) {
           if (s.kind === 'run' && !rowDropped) {
@@ -69,7 +76,14 @@ describe('nested-detach property (CdkdNestedDetach.tla)', () => {
               // A kill: the row stays, the command may be re-run.
             }
             b.failOn = undefined;
-          } else if (s.kind === 'destroyCopy' && keptLive) {
+          } else if (s.kind === 'deleteOld' && !rowDropped) {
+            // Instead of a re-run, the row is removed with a Delete policy: the nested delete
+            // destroys the source and every resource it names.
+            if (b.read('P~A', REGION) === undefined) continue;
+            for (const name of ['P~A~G', 'P~A']) await b.deleteState(name, REGION);
+            keptLive = false;
+            rowDropped = true;
+          } else if (s.kind === 'destroyCopy') {
             const read = b.read(copy, REGION);
             if (read === undefined) continue;
             try {
@@ -79,6 +93,9 @@ describe('nested-detach property (CdkdNestedDetach.tla)', () => {
             }
             // NoDeleteInUse: the kept child's own record no longer names them.
             expect(b.read('P~A', REGION)?.resources['T']).toBeUndefined();
+            // NoForeignDelete: a copy destroys only kept resources still live, never names a
+            // later lifetime may have reused.
+            expect(keptLive).toBe(true);
             for (const name of namesTable(b)) await b.deleteState(name, REGION);
             keptLive = false;
           } else if (s.kind === 'reAdd' && rowDropped) {
@@ -94,6 +111,7 @@ describe('nested-detach property (CdkdNestedDetach.tla)', () => {
             );
             // NoAdoption: a load the guard lets through holds none of the kept resources.
             if (!refused) expect(child?.resources['T']).toBeUndefined();
+            if (child?.resources['T'] !== undefined) expect(refused).toBe(true);
           }
           // KeptNamed.
           if (keptLive) expect(namesTable(b).length).toBeGreaterThan(0);

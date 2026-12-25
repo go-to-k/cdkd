@@ -148,6 +148,17 @@ describe('nested CREATE over an existing child record (go-to-k/cdkd#9241)', () =
     expect(deployMock).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses when only a failed UPDATE or DELETE of the row is journaled', async () => {
+    b.put(childRecord('P~A', { ...TABLE }));
+    for (const changeType of ['UPDATE', 'DELETE']) {
+      const j = failedCreateJournal();
+      j.segments[0]!.failedOperations![0]!.changeType = changeType as never;
+      b.setJournal('P', REGION, j);
+      expect((await create(b)) as Error).toBeInstanceOf(Error);
+    }
+    expect(deployMock).not.toHaveBeenCalled();
+  });
+
   it("refuses when the failed CREATE is another row's, or a later operation superseded it", async () => {
     b.put(childRecord('P~A', { ...TABLE }));
     const other = failedCreateJournal();
@@ -207,6 +218,11 @@ describe('nested delete of an inert detached copy (go-to-k/cdkd#9241)', () => {
     expect(((await del()) as Error).message).toMatch(/has not finished keeping/);
     expect(runDestroyMock).not.toHaveBeenCalled();
     await b.deleteState('P~A~G', REGION);
+    expect(((await del()) as Error).message).toMatch(/that record is gone/);
+    b.states.get(JSON.stringify(['N~G', REGION]))!.state = {
+      ...b.read('N~G', REGION)!,
+      detachedFrom: { stackName: 'P~A~G', region: REGION, complete: true },
+    } as never;
     runDestroyMock.mockResolvedValue({ errorCount: 0, skippedCount: 0, blockedCount: 0, interrupted: false, stateDeleted: true, journaledOrphanSkips: 0, retrySkippedCount: 0 });
     await del();
     expect(runDestroyMock).toHaveBeenCalledTimes(1);

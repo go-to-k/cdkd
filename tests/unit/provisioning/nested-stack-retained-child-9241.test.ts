@@ -15,6 +15,7 @@ import {
   type NestedStackProviderContext,
 } from '../../../src/provisioning/nested-stack-context.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { moveRetainedEntries } from '../../../src/deployment/retained-readoption.js';
 import {
   FakeDetachBackend,
   REGION,
@@ -71,7 +72,12 @@ describe('detachKeptNestedChild', () => {
     expect(top.parentStack).toBeUndefined();
     expect(top.parentLogicalId).toBeUndefined();
     expect(top.stackInstanceId).toBe(ID);
-    expect(detachedFromOf(top)).toEqual({ stackName: 'P~A', region: REGION });
+    expect(detachedFromOf(top)).toEqual({ stackName: 'P~A', region: REGION, complete: true });
+    expect(detachedFromOf(b.read(`${target}~G`, REGION))).toEqual({
+      stackName: 'P~A~G',
+      region: REGION,
+      complete: true,
+    });
     const grand = b.read(`${target}~G`, REGION)!;
     expect(grand.parentStack).toBe(target);
     expect(grand.parentLogicalId).toBe('G');
@@ -87,6 +93,8 @@ describe('detachKeptNestedChild', () => {
       `saveState ${target}~G`,
       'deleteState P~A~G',
       'deleteState P~A',
+      `saveState ${target}~G`,
+      `saveState ${target}`,
     ]);
   });
 
@@ -97,7 +105,14 @@ describe('detachKeptNestedChild', () => {
 
   // Every interrupt point of the move: a re-run of the same command ends in the same state, and
   // the kept resources are named by a record at every point.
-  const steps = ['saveState', 'saveState#2', 'deleteState', 'deleteState#2'] as const;
+  const steps = [
+    'saveState',
+    'saveState#2',
+    'deleteState',
+    'deleteState#2',
+    'saveState#3',
+    'saveState#4',
+  ] as const;
   for (const step of steps) {
     it(`converges when re-run after an interrupt at ${step}`, async () => {
       const target = seed(b, true);
@@ -115,8 +130,90 @@ describe('detachKeptNestedChild', () => {
       expect(b.read('P~A~G', REGION)).toBeUndefined();
       expect(b.read(target, REGION)!.resources['T']!.physicalId).toBe('kept-table');
       expect(b.read(`${target}~G`, REGION)!.resources['Q']!.physicalId).toBe('q');
+      // A re-run with no source left completes this row's pending copies.
+      expect(detachedFromOf(b.read(target, REGION))?.complete).toBe(true);
+      expect(detachedFromOf(b.read(`${target}~G`, REGION))?.complete).toBe(true);
     });
   }
+
+  it("a re-run with no source completes only this row's pending copies", async () => {
+    b.put(childRecord('P-A-retained-0123456789ab', { ...TABLE }, {
+      detachedFrom: { stackName: 'P~B', region: REGION },
+    } as never));
+    await detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION);
+    expect(detachedFromOf(b.read('P-A-retained-0123456789ab', REGION))?.complete).toBeUndefined();
+  });
+
+  it('carries a kept access key the source names into the copy', async () => {
+    const target = retainedChildStackName('P', 'A', REGION, ID);
+    b.put(
+      childRecord(
+        'P~A',
+        { K: { physicalId: 'AKIAKEPTEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} } },
+        { stackInstanceId: ID }
+      )
+    );
+    await detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION);
+    expect(
+      b.retained.get(JSON.stringify([target, REGION]))?.map((e) => e.physicalId)
+    ).toContain('AKIAKEPTEXAMPLE');
+  });
+
+  it('rewrites an own copy only under the etag it read, and refuses one of another lifetime', async () => {
+    const target = seed(b);
+    b.failOn = (op) => op === 'deleteState';
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow();
+    b.failOn = undefined;
+    const saves: unknown[] = [];
+    const save = b.saveState.bind(b);
+    b.saveState = async (n, r, st, o) => {
+      saves.push([n, o?.expectedEtag]);
+      return save(n, r, st, o);
+    };
+    const etag = b.states.get(JSON.stringify([target, REGION]))!.etag;
+    await detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION);
+    expect(saves[0]).toEqual([target, etag]);
+
+    const other = new FakeDetachBackend();
+    const t2 = seed(other);
+    other.put(
+      childRecord(t2, {}, {
+        stackInstanceId: 'another',
+        detachedFrom: { stackName: 'P~A', region: REGION },
+      } as never)
+    );
+    await expect(
+      detachKeptNestedChild(other as never, NO_EXPORTS, 'P', 'A', REGION)
+    ).rejects.toThrow(/not a copy of it/);
+  });
+
+  it('judges a record with no exportNames by the exports index', async () => {
+    b.put(childRecord('P~A', { ...TABLE }, { outputs: { X: 'v' }, exportNames: undefined, stackInstanceId: ID }));
+    const index = (producer: string | undefined) => ({
+      ...NO_EXPORTS,
+      readPersistedEntries: async () =>
+        new Map(
+          producer === undefined
+            ? []
+            : [['X', { value: 'v', producerStack: producer, producerRegion: REGION }]]
+        ),
+    });
+    await expect(detachKeptNestedChild(asBackend(b), index('P~A'), 'P', 'A', REGION)).rejects.toThrow(
+      /may export values/
+    );
+    await expect(
+      detachKeptNestedChild(asBackend(b), index(undefined), 'P', 'A', REGION)
+    ).resolves.toBeDefined();
+  });
+
+  it('refuses a child whose create-token ledger names unrecorded creates', async () => {
+    seed(b);
+    b.setLedger('P~A', REGION, { Q: { token: 't' } });
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
+      /create-token ledger/
+    );
+    expect(b.read('P~A', REGION)).toBeDefined();
+  });
 
   it('refuses, writing nothing, when the new name holds a record that is not its copy', async () => {
     const target = seed(b);
@@ -184,7 +281,7 @@ describe('keepRetainedNestedChild', () => {
 });
 
 describe('refuseInertDetachedCopy', () => {
-  it('refuses while the source of the same lifetime exists, and not after', async () => {
+  it('refuses a pending copy whatever its source, and passes a completed one', async () => {
     const b = new FakeDetachBackend();
     const target = seed(b);
     b.failOn = (op) => op === 'deleteState';
@@ -192,15 +289,44 @@ describe('refuseInertDetachedCopy', () => {
     b.failOn = undefined;
     const copy = b.read(target, REGION)!;
     await expect(refuseInertDetachedCopy(asBackend(b), target, copy)).rejects.toThrow(
-      /has not finished keeping/
+      /both name the same resources/
     );
-    // A re-added row's new child is another lifetime: the copy is the kept stack's record.
-    b.put(childRecord('P~A', {}, { stackInstanceId: '11111111-2222-4333-8444-555555555555' }));
-    await expect(refuseInertDetachedCopy(asBackend(b), target, copy)).resolves.toBeUndefined();
+    // The source went another way (a Delete removal), and a later lifetime may reuse its names.
     await b.deleteState('P~A', REGION);
-    await expect(refuseInertDetachedCopy(asBackend(b), target, copy)).resolves.toBeUndefined();
+    await expect(refuseInertDetachedCopy(asBackend(b), target, copy)).rejects.toThrow(
+      /that record is gone/
+    );
+    b.put(childRecord('P~A', {}, { stackInstanceId: '11111111-2222-4333-8444-555555555555' }));
+    await expect(refuseInertDetachedCopy(asBackend(b), target, copy)).rejects.toThrow(
+      /that record is gone/
+    );
+    const done = { ...copy, detachedFrom: { stackName: 'P~A', region: REGION, complete: true } };
+    await expect(refuseInertDetachedCopy(asBackend(b), target, done as never)).resolves.toBeUndefined();
     await expect(
       refuseInertDetachedCopy(asBackend(b), 'P', childRecord('P', {}))
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('moveRetainedEntries', () => {
+  it('moves each entry once however often it runs, and the source keeps its access keys', async () => {
+    const b = new FakeDetachBackend();
+    b.retained.set(JSON.stringify(['P~A', REGION]), [
+      { logicalId: 'Old', resourceType: 'AWS::S3::Bucket', physicalId: 'kept-bucket' },
+      { logicalId: 'K', resourceType: 'AWS::IAM::AccessKey', physicalId: 'AKIAKEPTEXAMPLE' },
+    ]);
+    await moveRetainedEntries(b, 'P~A', 'N', REGION);
+    b.retained.set(JSON.stringify(['P~A', REGION]), [
+      { logicalId: 'Old', resourceType: 'AWS::S3::Bucket', physicalId: 'kept-bucket' },
+      ...(b.retained.get(JSON.stringify(['P~A', REGION])) ?? []),
+    ]);
+    await moveRetainedEntries(b, 'P~A', 'N', REGION);
+    expect(b.retained.get(JSON.stringify(['N', REGION]))!.map((e) => e.physicalId).sort()).toEqual([
+      'AKIAKEPTEXAMPLE',
+      'kept-bucket',
+    ]);
+    expect(b.retained.get(JSON.stringify(['P~A', REGION]))!.map((e) => e.physicalId)).toEqual([
+      'AKIAKEPTEXAMPLE',
+    ]);
   });
 });

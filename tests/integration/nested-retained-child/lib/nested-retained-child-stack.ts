@@ -19,13 +19,15 @@ class KeptNestedStack extends cdk.NestedStack {
 }
 
 /**
- * FailingQueue depends on the nested row, so the re-added child is created before AWS rejects it
+ * REMOVE_ROW leaves the stack without the row. FailingQueue depends on the nested row, so the re-added child is created before AWS rejects it
  * and the rollback deletes that child.
  */
 export class NestedRetainedChildStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
+    // REMOVE_ROW drops the row from the template: the deploy's removal keeps it (Retain).
+    if (process.env.REMOVE_ROW === 'true') return;
     const kept = new KeptNestedStack(this, 'Kept');
 
     if (process.env.INJECT_FAIL === 'true') {

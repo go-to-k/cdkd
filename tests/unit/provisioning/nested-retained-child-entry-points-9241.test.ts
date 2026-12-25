@@ -73,11 +73,14 @@ const arms: Record<string, Arm> = {
         startRetainedEarlierRead: vi.fn(),
         failedStateTargets: new Set(),
         stateTargetFor: (id: string) => id,
+        remainingResources: resources,
+        persistStateAfterDelete: vi.fn(),
       } as never,
       logicalId,
       REGION
     );
-    delete resources[logicalId];
+    // A row of another type is retained in place: only its record's persisted drop is elsewhere.
+    if (resources[logicalId]?.resourceType !== NESTED) delete resources[logicalId];
   },
   'rollback of a CREATE (Retain)': async (b, resources, logicalId) => {
     await replayOrphanRetain(scopeOf(resources, logicalId) as never);
@@ -172,4 +175,54 @@ describe('Retain arms detach a nested row child (go-to-k/cdkd#9241)', () => {
       });
     }
   }
+});
+
+describe('destroy: a failed keep keeps the row (go-to-k/cdkd#9241)', () => {
+  it('counts an error, blocks dependents and leaves the row and the child record', async () => {
+    const b = new FakeDetachBackend();
+    b.put(childRecord('P~A', { ...TABLE }, { stackInstanceId: ID }));
+    b.failOn = (op) => op === 'saveState';
+    const resources: Record<string, ResourceState> = {
+      A: { physicalId: 'arn', resourceType: NESTED, properties: {}, deletionPolicy: 'Retain' },
+    };
+    const result = { errorCount: 0, retainedCount: 0 };
+    const blockDependenciesOf = vi.fn();
+    const persist = vi.fn();
+    const failed = new Set<string>();
+    const ctx = {
+      stateBackend: b,
+      parentStackName: 'P',
+      parentRegion: REGION,
+      exportIndexStore: NO_EXPORTS,
+    } as unknown as NestedStackProviderContext;
+    await withNestedStackContext(ctx, () =>
+      deleteStackResource(
+        {
+          lock: { interrupted: false },
+          state: { resources },
+          ctx: { stateBackend: b },
+          stackName: 'P',
+          logger: logger(),
+          result,
+          blockedBy: new Map(),
+          blockedIds: [],
+          blockDependenciesOf,
+          retainedForReadoption: [],
+          startRetainedEarlierRead: vi.fn(),
+          failedStateTargets: failed,
+          stateTargetFor: (id: string) => id,
+          remainingResources: resources,
+          persistStateAfterDelete: persist,
+        } as never,
+        'A',
+        REGION
+      )
+    );
+    expect(result).toEqual({ errorCount: 1, retainedCount: 0 });
+    expect(Object.hasOwn(resources, 'A')).toBe(true);
+    expect(failed.has('A')).toBe(true);
+    expect(blockDependenciesOf).toHaveBeenCalledWith('A', expect.stringContaining('keep failed'));
+    expect(persist).not.toHaveBeenCalled();
+    expect(b.read('P~A', REGION)).toBeDefined();
+  });
 });
