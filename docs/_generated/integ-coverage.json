@@ -9790,6 +9790,7 @@
         "asg-ecs-capacity-removal",
         "asg-update-policy",
         "asset-bucket-kms",
+        "asset-storage-ownership",
         "batch",
         "batch-jobdefinition-ref",
         "bedrock-agentcore",
@@ -10020,6 +10021,9 @@
         ],
         "asset-bucket-kms": [
           "l2",
+          "literal"
+        ],
+        "asset-storage-ownership": [
           "literal"
         ],
         "batch": [
@@ -11292,6 +11296,7 @@
         "asset-bootstrap",
         "asset-bucket-kms",
         "asset-migration",
+        "asset-storage-ownership",
         "bench-cdk-sample",
         "bootstrap-free-region",
         "cache-streaming",
@@ -11499,6 +11504,10 @@
         ],
         "asset-migration": [
           "l2"
+        ],
+        "asset-storage-ownership": [
+          "l2",
+          "literal"
         ],
         "bench-cdk-sample": [
           "l2"
