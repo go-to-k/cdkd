@@ -1,7 +1,12 @@
+import { isAccessDeniedError } from '../provisioning/name-lookup.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { sharesIdentity } from './resent-updates.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
+import {
+  isRetryableTransientError,
+  retryClassificationText,
+} from './retryable-errors/transient.js';
 import { deepEqualJsonValue } from './secret-redaction/redact-path/json-equality.js';
 import { readLive } from './unsettled-convergence.js';
 
@@ -10,19 +15,32 @@ type Bag = Record<string, unknown>;
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** AWS refused the request itself, so the same one would be refused again. */
-function refusedByAws(error: unknown): boolean {
-  if (isThrottlingError(error)) return false;
+/**
+ * How AWS refused the request itself, so the same one would be refused again. Not a denial, which
+ * says nothing about what AWS holds, nor a conflict that passes.
+ */
+function refusalOf(error: unknown): 'absent' | 'other' | undefined {
+  if (isThrottlingError(error)) return undefined;
   let link = error as
-    | { $metadata?: { httpStatusCode?: unknown }; cause?: unknown }
+    | { name?: unknown; $metadata?: { httpStatusCode?: unknown }; cause?: unknown }
     | null
     | undefined;
   for (let depth = 0; depth < 10 && typeof link === 'object' && link !== null; depth++) {
     const status = link.$metadata?.httpStatusCode;
-    if (typeof status === 'number') return status >= 400 && status < 500;
+    if (typeof status === 'number') {
+      if (status === 401 || isAccessDeniedError(link) || status < 400 || status >= 500) {
+        return undefined;
+      }
+      const name = String(link.name);
+      if (status === 404 || /NotFound|NoSuch/.test(name)) return 'absent';
+      const passing =
+        (status === 409 && !/AlreadyExists|Duplicate/.test(name)) ||
+        isRetryableTransientError(error, retryClassificationText(error));
+      return passing ? undefined : 'other';
+    }
     link = link.cause as typeof link;
   }
-  return false;
+  return undefined;
 }
 
 /** Whether AWS's entry says all that `entry` says; AWS may add members or spell a scalar as text. */
@@ -37,40 +55,70 @@ function saysAll(live: unknown, entry: unknown): boolean {
 }
 
 /**
+ * `before` with the values AWS shows. A member it does not show stays, as a read may leave it out
+ * (a password); one only AWS names belongs to someone else.
+ */
+function membersHeld(before: unknown, wanted: unknown, held: Bag): Bag {
+  const out: Bag = isBag(before) ? { ...before } : {};
+  for (const [name, value] of Object.entries(held)) {
+    const inWanted = isBag(wanted) ? wanted[name] : undefined;
+    if (out[name] === undefined && inWanted === undefined) continue;
+    if (isBag(value)) out[name] = membersHeld(out[name], inWanted, value);
+    else if (!Array.isArray(value) || out[name] === undefined) out[name] = value;
+  }
+  return out;
+}
+
+const matches = (live: unknown, entry: unknown): boolean =>
+  saysAll(live, entry) || sharesIdentity(live, entry);
+
+/**
  * The previous side with what AWS does not hold taken out. Entries only AWS names stay out: they
- * belong to a sibling resource or a person.
+ * belong to a sibling resource or a person. One of those may also be a sent entry AWS spells its
+ * own way, so where both exist the key is `unsure`, as is one the read does not return.
  */
 export function previousHeldByAws(
   previous: Bag,
   desired: Readonly<Bag>,
   live: Readonly<Bag>,
   keys: Iterable<string>
-): Bag {
+): { previous: Bag; unsure: string[] } {
   const out = { ...previous };
+  const unsure: string[] = [];
   for (const key of keys) {
     const held = live[key];
     const before = previous[key];
-    if (held === undefined) delete out[key];
-    else if (Array.isArray(held)) {
+    const wanted = desired[key];
+    if (held === undefined) {
+      delete out[key];
+      if (before !== undefined) unsure.push(key);
+    } else if (Array.isArray(held)) {
       const known = [
         ...(Array.isArray(before) ? (before as unknown[]) : []),
-        ...(Array.isArray(desired[key]) ? (desired[key] as unknown[]) : []),
+        ...(Array.isArray(wanted) ? (wanted as unknown[]) : []),
       ];
-      out[key] = known.filter(
+      const kept = known.filter((entry) => held.some((other) => matches(other, entry)));
+      if (
+        kept.length < known.length &&
+        held.some((other) => !known.some((entry) => matches(other, entry)))
+      ) {
+        unsure.push(key);
+      }
+      out[key] = kept.filter(
         (entry, i) =>
-          held.some((other) => saysAll(other, entry) || sharesIdentity(other, entry)) &&
-          !known
+          !kept
             .slice(0, i)
             .some((other) => deepEqualJsonValue(other, entry) || sharesIdentity(other, entry))
       );
-    } else out[key] = held;
+    } else out[key] = isBag(held) ? membersHeld(before, wanted, held) : held;
   }
-  return out;
+  return { previous: out, unsure };
 }
 
 /**
  * Undoes a failed update from what it sent. That update may have stopped before some of it, so when
- * AWS refuses, the resource is read once and only what AWS holds is undone.
+ * AWS refuses, the resource is read once and only what AWS holds is undone. The refusal still
+ * stands where that read cannot show that nothing is left.
  */
 export async function undoSent<T>(
   args: {
@@ -85,20 +133,50 @@ export async function undoSent<T>(
     /** Whether another send is still safe. */
     mayResend: () => boolean;
     warn: (message: string) => void;
+    /** The previous side without the undo, for a provider that cannot undo it in place. */
+    asRecorded?: Bag;
   },
   send: (previous: Bag) => Promise<T>
 ): Promise<T> {
   try {
     return await send(args.previous);
   } catch (error) {
-    if (args.keys.size === 0 || !refusedByAws(error) || !args.mayResend()) throw error;
-    const live = await readLive(args, args.keys).catch(() => undefined);
+    if (args.keys.size === 0 || !args.mayResend()) throw error;
+    const names = (keys: Iterable<string>): string => [...keys].sort().join(', ');
+    if (
+      args.asRecorded !== undefined &&
+      (error as { name?: unknown } | null)?.name === 'ResourceUpdateNotSupportedError'
+    ) {
+      const result = await send(args.asRecorded);
+      args.warn(
+        safeMsg`${args.logicalId} (${args.resourceType}): AWS may still hold what an earlier failed update sent in ${names(args.keys)}, and it cannot be undone in place, so cdkd left it there. Check it with cdkd drift.`
+      );
+      return result;
+    }
+    const refusal = refusalOf(error);
+    if (refusal === undefined) throw error;
+    // Some reads list only the entries they are given.
+    const recordedProperties = { ...args.recordedProperties };
+    for (const key of args.keys) {
+      if (args.previous[key] !== undefined) recordedProperties[key] = args.previous[key];
+    }
+    const live = await readLive({ ...args, recordedProperties }, args.keys).catch(() => undefined);
     if (live === undefined || live === 'unreadable') throw error;
     const held = previousHeldByAws(args.previous, args.desired, live, args.keys);
-    if (deepEqualJsonValue(held, args.previous)) throw error;
-    const result = await send(held);
+    if (deepEqualJsonValue(held.previous, args.previous)) throw error;
+    const unread = args.provider.getDriftUnknownPaths?.(args.resourceType, args.desired) ?? [];
+    const unsure = held.unsure.filter(
+      (key) => live[key] !== undefined || refusal !== 'absent' || unread.includes(key)
+    );
+    const result = await send(held.previous);
+    if (unsure.length > 0) {
+      args.warn(
+        safeMsg`${args.logicalId} (${args.resourceType}): AWS refused to undo all that an earlier failed update sent, and cdkd cannot tell whether AWS still holds some of it in ${names(unsure)}. Remove it in AWS if it does; a plain cdkd rollback of the stack then makes cdkd stop trying.`
+      );
+      throw error;
+    }
     args.warn(
-      safeMsg`${args.logicalId} (${args.resourceType}): AWS refused to undo all that an earlier failed update sent, so cdkd undid what it read there. Check ${[...args.keys].sort().join(', ')} with cdkd drift.`
+      safeMsg`${args.logicalId} (${args.resourceType}): AWS refused to undo all that an earlier failed update sent, so cdkd undid what it read there. Check ${names(args.keys)} with cdkd drift.`
     );
     return result;
   }

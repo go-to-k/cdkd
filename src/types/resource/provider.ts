@@ -146,9 +146,8 @@ export interface ResourceProvider {
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined>;
 
   /**
-   * `update()` calls `markUnsettled` before every write, so an unmarked key was never sent. Only
-   * for an API that refuses to write a value it already holds; otherwise leave it out, and a failed
-   * update's unmarked keys are undone too.
+   * `update()` calls `markUnsettled` before every write of a property, so an unmarked key was never
+   * sent. Without it, a failed update's unmarked keys are undone too.
    */
   marksEveryWrite?: true;
 

@@ -1318,7 +1318,7 @@ describe('an update that fails after AWS accepted a write, in a provider that ma
         if (call === 1)
           throw Object.assign(failure('bad is malformed'), { $metadata: { httpStatusCode: 400 } });
       },
-      read: async () => ({ Cidrs: ['a', 'open', 'someone else'] }),
+      read: async () => ({ Cidrs: ['a', 'open'] }),
     });
     expect(run.calls.map((c) => c.prev['Cidrs'])).toEqual([
       ['a'],
@@ -1327,6 +1327,21 @@ describe('an update that fails after AWS accepted a write, in a provider that ma
     ]);
     expect(keptForRevertFailed(run)).toBe(false);
     expect(warned('AWS refused to undo all')).toBe(true);
+  });
+
+  it('stays journaled when AWS denies the undo, whatever the read shows', async () => {
+    const run = await deploy({
+      record: { properties: { DeliveryStreamName: 'stream', Users: ['u1'] } },
+      template: templateOf({ DeliveryStreamName: 'stream', Users: ['u1', 'u2', 'missing'] }),
+      update: async (call) => {
+        accept('AddUserToGroupCommand');
+        if (call === 0) throw failure('missing not found');
+        throw Object.assign(failure('denied'), { $metadata: { httpStatusCode: 403 } });
+      },
+      read: async () => ({ Users: ['u1'] }),
+    });
+    expect(run.calls).toHaveLength(2);
+    expect(keptForRevertFailed(run)).toBe(true);
   });
 
   it('under --no-rollback goes to the journal, and the old template is then sent again', async () => {

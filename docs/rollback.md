@@ -102,8 +102,11 @@ unsettled. The rollback waits for them to stop changing, up to 30 minutes,
 before it sets them back. Every other property the failed update changed is
 set back by undoing what that update sent. An item it added, such as that
 index, is removed; an item only another resource or a person added stays.
-When AWS refuses to undo part of it, because the update never got that far,
-cdkd reads the resource and undoes what AWS holds.
+
+The update may have stopped before some of it. So when AWS rejects the undo,
+other than for missing permissions or a passing conflict, cdkd reads the
+resource and undoes what AWS holds. When that read cannot show that nothing is
+left, cdkd names the properties to check and counts the undo as failed.
 
 An update AWS refused outright changed nothing, so nothing is reverted. A
 custom resource's failed update is not reverted either: do that with
@@ -129,7 +132,8 @@ fails, cdkd warns. The next deploy sends the template's values again, even
 when they equal the recorded ones, or `cdkd rollback <stack> --revert-failed`
 retries the revert. The same holds after `--no-rollback`, which reverts
 nothing. A plain `cdkd rollback` does not revert the failed update, and it
-clears the journal the next deploy reads: use `--revert-failed` there. When
+clears the journal the next deploy reads: use `--revert-failed` there, also
+for a failed update inside a nested stack. When
 the template equals the record, `cdkd diff` lists only the properties recorded
 as unsettled, not the others the next deploy sends again.
 

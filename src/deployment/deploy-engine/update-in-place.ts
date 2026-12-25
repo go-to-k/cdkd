@@ -241,11 +241,9 @@ export async function updateInPlace(
       : undefined;
   const resent = engine.replacementRun.resentUpdates.get(logicalId);
   const maskedLeftovers = new Set<string>();
-  const previousForUpdate = previousAsSent(
-    reattached?.previous ?? previousWithSecretsDropped,
-    updateProps,
-    resent,
-    (key) => maskedLeftovers.add(key)
+  const previousAsRecorded = reattached?.previous ?? previousWithSecretsDropped;
+  const previousForUpdate = previousAsSent(previousAsRecorded, updateProps, resent, (key) =>
+    maskedLeftovers.add(key)
   );
   if (maskedLeftovers.size > 0) {
     const keys = [...maskedLeftovers].sort().join(', ');
@@ -379,6 +377,12 @@ export async function updateInPlace(
           previous: previousSettled,
           desired: updateProps,
           keys: resent?.keys ?? new Set<string>(),
+          asRecorded: {
+            ...previousSettled,
+            ...Object.fromEntries(
+              [...(resent?.keys ?? [])].map((key) => [key, previousAsRecorded[key]])
+            ),
+          },
           mayResend: () => !replacing,
           warn: (message: string) => engine.logger.warn(message),
         };

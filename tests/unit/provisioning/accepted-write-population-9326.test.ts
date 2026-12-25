@@ -36,7 +36,7 @@ describe('an accepted write of a failed update is noted for every SDK type (go-t
 });
 
 describe('a provider that marks its own keys (go-to-k/cdkd#9326)', () => {
-  // A new entry must mark before every write of its update, and its API must refuse a no-op write.
+  // A new entry must mark before every write of a property.
   it('is trusted to describe the whole update only when reviewed by name', () => {
     expect(
       types.filter((type) => realAws.getProvider(type).marksEveryWrite === true).sort()

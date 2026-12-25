@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { previousHeldByAws, undoSent } from '../../../src/deployment/refused-undo.js';
+import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 import { planResentUpdates,
   previousAsSent,
   updatesToResend,
@@ -212,7 +213,7 @@ describe('an undo AWS refuses (go-to-k/cdkd#9326)', () => {
   const run = async (
     live: unknown,
     error: unknown = refusal,
-    over: { mayResend?: () => boolean; keys?: Set<string> } = {}
+    over: { mayResend?: () => boolean; keys?: Set<string>; provider?: never } = {}
   ) => {
     const sent: unknown[] = [];
     const warn = vi.fn();
@@ -240,8 +241,7 @@ describe('an undo AWS refuses (go-to-k/cdkd#9326)', () => {
   };
 
   it('is sent once more with only what AWS holds, and says so', async () => {
-    // `sibling` belongs to someone else.
-    const { sent, outcome, warned } = await run({ P: ['a', 'open', 'sibling'] });
+    const { sent, outcome, warned } = await run({ P: ['a', 'open'] });
     expect(sent).toEqual([
       ['a', 'open', 'bad'],
       ['a', 'open'],
@@ -249,10 +249,55 @@ describe('an undo AWS refuses (go-to-k/cdkd#9326)', () => {
     expect([outcome, warned]).toEqual(['done', 1]);
   });
 
+  const named = (name: string, httpStatusCode = 400): Error =>
+    Object.assign(new Error('x'), { name, $metadata: { httpStatusCode } });
+
+  it.each<[string, Parameters<typeof run>, unknown]>([
+    // Either `bad` in AWS's own spelling or a rule someone else added.
+    ['an entry cdkd cannot explain', [{ P: ['a', 'open', 'x'] }], ['a', 'open']],
+    ['no value for the property', [{ Q: 1 }], undefined],
+    [
+      'nothing, for a property its reader never returns',
+      [
+        { Q: 1 },
+        named('NoSuchEntity', 404),
+        {
+          provider: {
+            readCurrentState: async () => ({ Q: 1 }),
+            getDriftUnknownPaths: () => ['P'],
+          } as never,
+        },
+      ],
+      undefined,
+    ],
+  ])('still fails after undoing the rest when the read shows %s', async (_title, args, second) => {
+    const { sent, outcome, warned } = await run(...args);
+    expect(sent).toEqual([['a', 'open', 'bad'], second]);
+    expect([outcome, warned]).toEqual(['wrapped', 1]);
+  });
+
+  it('succeeds when AWS says it is not there and the read agrees', async () => {
+    const { sent, outcome } = await run({ Q: 1 }, named('NoSuchEntityException', 404));
+    expect([sent.length, outcome]).toEqual([2, 'done']);
+  });
+
+  it('asks a reader that lists only what it is given for what was sent', async () => {
+    const lists = async (_p: string, _l: string, _t: string, given?: Record<string, unknown>) => ({
+      P: (given?.['P'] as string[]).filter((entry) => entry !== 'bad'),
+    });
+    const provider = { readCurrentState: lists } as never;
+    const { sent, outcome } = await run(undefined, refusal, { provider });
+    expect([sent[1], outcome]).toEqual([['a', 'open'], 'done']);
+  });
+
   it.each<[string, Parameters<typeof run>]>([
     ['AWS holds all of it', [{ P: ['a', 'open', 'bad'] }]],
     ['the resource cannot be read', [undefined]],
     ['AWS was throttling', [{ P: [] }, Object.assign(new Error('x'), { name: 'ThrottlingException', $metadata: { httpStatusCode: 400 } })]],
+    ['AWS denied it', [{ P: [] }, named('AccessDeniedException')]],
+    ['AWS denied it with a 403', [{ P: [] }, named('X', 403)]],
+    ['a conflict may pass', [{ P: [] }, named('EntityTemporarilyUnmodifiable', 409)]],
+    ['AWS did not know the caller', [{ P: [] }, named('X', 401)]],
     ['AWS failed', [{ P: [] }, Object.assign(new Error('x'), { $metadata: { httpStatusCode: 500 } })]],
     ['the error is not from AWS', [{ P: [] }, new Error('x')]],
     ['a replacement has begun', [{ P: [] }, refusal, { mayResend: () => false }]],
@@ -272,6 +317,52 @@ describe('an undo AWS refuses (go-to-k/cdkd#9326)', () => {
         { P: [{ ...rule, FromPort: '22', Description: 'd' }], Login: { Reset: true } },
         ['P', 'Login', 'Boundary']
       )
-    ).toEqual({ P: [rule], Login: { Reset: true } });
+    ).toEqual({ previous: { P: [rule], Login: {} }, unsure: ['Boundary'] });
+  });
+
+  it('keeps a member the read never returns, so a password is still sent', () => {
+    const held = previousHeldByAws(
+      { Login: { Password: 'p2', Reset: true } },
+      { Login: { Password: 'p1', Reset: true } },
+      { Login: { Reset: false } },
+      ['Login']
+    );
+    expect(held.previous).toEqual({ Login: { Password: 'p2', Reset: false } });
+  });
+
+  it('goes on from the record when the provider cannot undo it in place', async () => {
+    const unsupported = new ResourceUpdateNotSupportedError('T', 'R', 'removed attribute');
+    const sent: unknown[] = [];
+    const send = async (side: Record<string, unknown>): Promise<void> => {
+      sent.push(side['P']);
+      if (side['P'] === 2) throw unsupported;
+    };
+    const args = {
+      provider: {} as never,
+      logicalId: 'R',
+      physicalId: 'r',
+      resourceType: 'T',
+      recordedProperties: {},
+      previous: { P: 2 },
+      desired: { P: 1 },
+      keys: new Set(['P']),
+      mayResend: () => true,
+      warn: vi.fn(),
+    };
+    await undoSent({ ...args, asRecorded: { P: 1 } }, send);
+    expect(sent).toEqual([2, 1]);
+    expect(args.warn).toHaveBeenCalledTimes(1);
+    await expect(undoSent(args, send)).rejects.toBe(unsupported);
+  });
+
+  it("leaves a map's entries only AWS names out", () => {
+    expect(
+      previousHeldByAws(
+        { M: { a: '1', failed: '2' } },
+        { M: { a: '1' } },
+        { M: { a: '1', failed: '2', person: '3' } },
+        ['M']
+      )
+    ).toEqual({ previous: { M: { a: '1', failed: '2' } }, unsure: [] });
   });
 });
