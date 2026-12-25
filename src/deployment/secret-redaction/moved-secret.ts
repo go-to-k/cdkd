@@ -540,16 +540,16 @@ export function undeclaredListTexts(
   const lists = new Set<string>();
   const members = new Set<string>();
   const declared = new Set<string>();
-  const learn = (path: Path): void => {
+  const addPlace = (path: Path): void => {
     const list = listOf(path);
     if (list === undefined) return;
     lists.add(list);
     members.add(memberOf(path));
   };
-  maskedLeaves.forEach(learn);
+  maskedLeaves.forEach(addPlace);
   eachText(properties, (text, path, isKey) => {
     if (isKey) return;
-    if (isSecretText(text)) learn(path);
+    if (isSecretText(text)) addPlace(path);
     else declared.add(JSON.stringify([listOf(path), text]));
   });
   const found: (string | number)[][] = [];
@@ -581,12 +581,7 @@ export function clearSecretsIn(
   const isRecorded = new Set(
     [
       ...maskedLeaves,
-      ...undeclaredListTexts(
-        snapshot,
-        { ...rest, properties, maskedLeaves },
-        isSecretReference,
-        false
-      ),
+      ...undeclaredListTexts(snapshot, { ...rest, properties }, isSecretReference, false),
     ].map((path) => JSON.stringify(path))
   );
   const isReference = (text: string): boolean =>

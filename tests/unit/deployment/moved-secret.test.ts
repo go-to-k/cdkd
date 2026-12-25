@@ -369,6 +369,10 @@ describe('movedSecretTest', () => {
         undeclaredListTexts(snapshot, { properties, placed: new Set(['Placed']) }, secretReferenceTest(), isEach);
       expect(find(false)).toEqual([['L', 0, 'S']]);
       expect(find(true)).toEqual([['L', 0, 'S'], ['L', 1, 'N']]);
+      // A place an earlier version found by its value says nothing of the texts beside it.
+      const listed = { properties: { P: [{ N: 'a' }] }, maskedLeaves: [['P', 0, 'C']] };
+      const beside = { P: [{ N: 'a', C: '***' }, { N: 'b', C: 'public' }] };
+      expect(clearSecretsIn(beside, listed, secretReferenceTest())).toEqual([]);
     });
 
     it('names a property only where a changed list has several candidates', () => {
