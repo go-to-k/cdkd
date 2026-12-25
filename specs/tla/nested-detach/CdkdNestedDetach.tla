@@ -51,7 +51,7 @@
    the row already dropped, the child record still at <parent>~<id>.
 
    KillWindow = FALSE assumes no kill between the last removing mark and the
-   first source delete (two S3 requests in one run). With it TRUE, a Delete
+   top source's delete (the deepest-first source removals of one run). With it TRUE, a Delete
    removal there, a re-added row failing before its child record, and a later
    lifetime re-creating the names let a copy delete them: the recorded
    residual (N-kill-window).
