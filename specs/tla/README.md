@@ -291,7 +291,7 @@ the model changed so that an invariant that held on main no longer does.
 | `owed-readers/W` | every constant TRUE, `Runs = 4` (main) | NeverSilent, RollbackLeavesNothing | holds (CI) — #9176 fixed |
 | `owed-readers/W-prefix` | `Mark = FALSE` (main before #9176) | NeverSilent | **violated: #9176**, pre-fix witness |
 | `owed-readers/W-earlier-prefix` | `KeepEarlier = FALSE` (a rollback removes the mark of an earlier run too) | NeverSilent | **violated**, design witness |
-| `owed-readers/W-clear-prefix` | `Clear = FALSE` (a rollback leaves the mark, so the old template is refused) | RollbackLeavesNothing | **violated**, design witness |
+| `owed-readers/W-clear-prefix` | `Clear = FALSE` (a rollback leaves the mark, so the next deploy of the old template sends or names the reader again) | RollbackLeavesNothing | **violated**, design witness |
 | `owed-readers/W-held-prefix` | `HeldMoved = FALSE` (a producer AWS applied, whose update was reported failed or not saved, is skipped with its readers) | NeverSilent | **violated**, design witness |
 | `owed-readers/W-masks-prefix` | `RestoreProof = FALSE` (two equal masks count as a producer put back) | NeverSilent | **violated**, design witness |
 | `owed-readers/W-unreverted-prefix` | `Unreverted = FALSE` (a reader the rollback could not put back carries no mark) | NeverSilent | **violated**, design witness |

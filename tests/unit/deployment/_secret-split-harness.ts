@@ -63,6 +63,8 @@ export interface Harness {
   appliedThenFailed: Set<string>;
   /** The run is killed once AWS applied the update of this one: nothing is sent or saved after. */
   killedAfter?: string;
+  /** The run is killed at this write to the bucket, counted from 1: that write is lost too. */
+  killedAtWrite?: number;
   /** Lets a deploy read a resource back from AWS. */
   readsBack: boolean;
   /** Attributes repeat the properties sent, as an SSM parameter's `Value` does. */
@@ -124,6 +126,12 @@ export function secretSplitHarness(): Harness {
       throw new Error('the run was killed');
     }
     if (h.appliedThenFailed.has(id)) throw new Error('timed out waiting for the resource');
+  };
+  let writes = 0;
+  const written = (): void => {
+    writes += 1;
+    if (h.killedAtWrite === writes) killed = true;
+    if (killed) throw new Error('the run was killed');
   };
   const attributesOf = (properties: Record<string, unknown>): Record<string, unknown> =>
     structuredClone(h.echo?.(properties) ?? (h.repeats ? properties : {}));
@@ -234,7 +242,7 @@ export function secretSplitHarness(): Harness {
     },
     listStacks: async () => [...h.states.keys()].map((stackName) => ({ stackName, region: REGION })),
     saveState: async (name: string, _r: string, next: StackState) => {
-      if (killed) throw new Error('the run was killed');
+      written();
       h.states.set(name, JSON.parse(JSON.stringify(next)) as StackState);
       h.saves += 1;
       return 'etag';
@@ -255,7 +263,7 @@ export function secretSplitHarness(): Harness {
     ),
     appendRollbackJournalSegment: async (name: string, region: string, ...rest: unknown[]) => {
       h.journal.push(structuredClone(rest[0]));
-      if (killed) throw new Error('the run was killed');
+      written();
       await (
         journals.appendRollbackJournalSegment as unknown as (...args: unknown[]) => Promise<void>
       ).call(backend, name, region, ...rest);
@@ -269,11 +277,11 @@ export function secretSplitHarness(): Harness {
       return h.journals.get(key) ?? null;
     },
     putRawObject: async (key: string, body: string) => {
-      if (killed) throw new Error('the run was killed');
+      written();
       h.journals.set(key, body);
     },
     deleteRollbackJournal: async (name: string) => {
-      if (killed) throw new Error('the run was killed');
+      written();
       h.journals.delete(name);
     },
   };
@@ -301,6 +309,7 @@ export function secretSplitHarness(): Harness {
       startProcess();
       h.sent.length = 0;
       killed = false;
+      writes = 0;
       h.journal.length = 0;
       h.plan.clear();
       const nested = new NestedStackProvider();
@@ -370,6 +379,7 @@ export function secretSplitHarness(): Harness {
       startProcess();
       h.sent.length = 0;
       killed = false;
+      writes = 0;
       const nested = new NestedStackProvider();
       const pick = (type: string): never =>
         (type === 'AWS::CloudFormation::Stack' ? nested : leaf) as never;

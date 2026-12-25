@@ -1,4 +1,5 @@
 import { withCreateTokens } from '../create-token-scope.js';
+import { runAgainForOwed } from '../secret-resends.js';
 import { warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { markCreateNameTaken } from './execute/name-taken-create.js';
 import { noteFailureToDiagnose } from '../diagnosis/target.js';
@@ -256,6 +257,8 @@ export async function provisionResource(
       )
     );
     // Count only: the child already logged each survivor and recorded its RESOURCE_SKIPPED.
+    const row = stateResources[logicalId];
+    if (nestedChildUnaddressed?.owing && row) stateResources[logicalId] = runAgainForOwed(row);
     if (counts && nestedChildUnaddressed) {
       counts.deleteSkipped += nestedChildUnaddressed.deleteSkipped;
       counts.updatePartial += nestedChildUnaddressed.updatePartial;

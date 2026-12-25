@@ -575,7 +575,6 @@ export async function calculateDiff(
           value: desiredMasked[pc.path],
           template: takenFnIfArms(rawDesiredProps[pc.path], scalarConversion?.conditions ?? {}),
           inputFingerprint: await maskedFingerprinter?.(pc.path),
-          recordedAttributesOf: (id) => currentResources[id]?.attributes,
         });
         if (unchanged) noteOwedRow(pc);
       }

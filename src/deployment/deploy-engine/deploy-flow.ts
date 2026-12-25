@@ -1,3 +1,4 @@
+import { owesSecret } from '../secret-resends.js';
 import { outputGenerationsOf } from './output-generations.js';
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
@@ -696,6 +697,7 @@ export async function doDeployWithPrefetch(
     ) {
       newState.nestedSsmNamesChecked = true;
     }
+    engine.secretsRun.owing = owesSecret(newState.resources);
     recordNestedStackTags(newState, expectedChildTags);
     stampSupersededJournalSegments(newState, engine.journalSegmentsAtStart);
 

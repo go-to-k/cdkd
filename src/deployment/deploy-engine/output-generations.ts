@@ -337,13 +337,17 @@ export function outputsOfChild(
   child: DeployEngine,
   template: CloudFormationTemplate
 ):
-  | Pick<NestedChildUnaddressed, 'outputGenerations' | 'outputsInDoubt' | 'outputsOfParameters'>
+  | Pick<
+      NestedChildUnaddressed,
+      'outputGenerations' | 'outputsInDoubt' | 'outputsOfParameters' | 'owing'
+    >
   | undefined {
   return (
     child.secretsRun && {
       outputGenerations: withOutputTexts(child.secretsRun.outputGenerations, template),
       outputsInDoubt: outputsInDoubt(child, template),
       outputsOfParameters: outputsOfParameters(child, template),
+      ...(child.secretsRun.owing && { owing: true as const }),
     }
   );
 }

@@ -1,4 +1,5 @@
 import type { DeployEngine } from '../../deploy-engine.js';
+import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../../../types/state.js';
 import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { isOwedOnly } from '../../create-only-credential-reads.js';
@@ -9,16 +10,21 @@ import { eachAttributeRead } from '../../nested-output-reads.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
 import { secretResendOf, withSecretResends } from '../../secret-resends.js';
 import type { SecretResend } from '../../../types/state/resource-state.js';
-import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
+import { isCreateOnlyCredentialAttribute } from '../../../provisioning/create-only-credential-attributes.js';
+import type { RedactedAttributeRead } from '../../intrinsic-resolver/context/refusals.js';
+import { supplyAgain } from '../owed-readers.js';
 import type { SecretMove } from '../sent-verdicts.js';
 
 /**
- * Whether an update that only a possible move asks for reads nothing but credentials AWS returned
- * once and this run did not create. Nothing can send those, so it is left, and named unless every
- * one is proven the one AWS holds. A refusal would stop each deploy of the stack until the
- * credential is rotated.
+ * Leaves an update that reads a value nothing can read again, where main's deploy goes on: only a
+ * mark asks to send it, or an older cdkd held the value in the clear. It stays marked and is named
+ * at each deploy. False where every deploy refuses such a read.
  */
-export async function leavesCredentialReads(
+export async function leavesUnresolvedReads(
   engine: DeployEngine,
   update: {
     stackName: string;
@@ -28,6 +34,8 @@ export async function leavesCredentialReads(
     unsettledNames: ReadonlySet<string>;
     conditions: Record<string, boolean> | undefined;
     readMoveOf: (key: string) => SecretMove;
+    /** Whether each `NoEcho` parameter the property reads is proven to be the one AWS holds. */
+    parametersHeld: (key: string) => boolean;
     stateResources: Record<string, ResourceState>;
   }
 ): Promise<boolean> {
@@ -38,63 +46,107 @@ export async function leavesCredentialReads(
     reads.length === 0 ||
     resolved.typeChanged ||
     resolved.lostChild !== undefined ||
-    update.unsettledNames.size > 0 ||
     recreateDirectionFor(engine.options, update.stackName, logicalId) !== undefined
   ) {
     return false;
   }
-  const rows = change.propertyChanges ?? [];
-  const asRecorded = async (pc: PropertyChange): Promise<boolean> =>
-    publicPartsUnchanged(record, pc.path, {
-      recorded: record.properties?.[pc.path],
-      value: resolved.resolvedProps[pc.path],
-      template: takenFnIfArms(desired[pc.path], update.conditions ?? {}),
-      inputFingerprint: await resolved.inputFingerprintOf?.(pc.path),
-      recordedAttributesOf: (id) => update.stateResources[id]?.attributes,
-    });
-  for (const pc of rows) {
-    const owedOnly =
-      pc.inPlacePropagated === true ? await asRecorded(pc) : isOwedOnly(pc, record, desired);
-    if (!owedOnly) return false;
-  }
-  const isCredential = async (target: string | undefined, name: string | undefined) => {
-    if (target === undefined || name === undefined) return false;
-    return (await engine.secretsRun.nestedOutputSupply?.isCredential?.(target, name)) === true;
-  };
-  for (const read of reads) {
-    if (read.kind !== 'attribute' || !(await isCredential(read.logicalId, read.key))) return false;
-  }
+  const taken = (key: string): unknown => takenFnIfArms(desired[key], update.conditions ?? {});
+  const owedOnly = async (pc: PropertyChange): Promise<boolean> =>
+    update.parametersHeld(pc.path) &&
+    (await resolved.sameReferences(pc.path)) &&
+    (pc.inPlacePropagated === true
+      ? publicPartsUnchanged(record, pc.path, {
+          recorded: record.properties?.[pc.path],
+          value: resolved.resolvedProps[pc.path],
+          template: taken(pc.path),
+          inputFingerprint: await resolved.inputFingerprintOf?.(pc.path),
+        })
+      : isOwedOnly(pc, record, desired));
+  let edited = update.unsettledNames.size > 0;
+  for (const pc of change.propertyChanges ?? []) edited ||= !(await owedOnly(pc));
+  if (edited && reads.some((read) => alwaysMasked(read, context.resources))) return false;
+
   const redacted = new Set(reads.map((read) => JSON.stringify([read.logicalId, read.key])));
   const left: Array<[string, SecretResend]> = [];
-  const read = new Set<string>();
-  for (const [key, value] of Object.entries(desired)) {
-    let here = false;
-    eachAttributeRead(takenFnIfArms(value, update.conditions ?? {}), (target, name) => {
+  const shown = new Set<string>();
+  const producers = new Set<string>();
+  for (const key of Object.keys(desired)) {
+    const here: string[] = [];
+    eachAttributeRead(taken(key), (target, name) => {
       if (!redacted.has(JSON.stringify([target, name]))) return;
-      here = true;
+      here.push(safeMsg`${displayIdent(target)}.${name ?? ''}`);
+      producers.add(target);
     });
-    if (!here) continue;
-    if (!holdsMaskLeaf(record.properties?.[key])) return false;
+    if (here.length === 0) continue;
     const now = readMoveOf(key);
     const owed = secretResendOf(record, key);
-    if (now === 'same' && owed === undefined) continue;
+    if (now === 'same' && owed === undefined && !edited) continue;
     left.push([key, owed ?? { move: now === 'moved' ? 'moved' : 'unknown' }]);
-    eachAttributeRead(value, (target, name) => {
-      if (redacted.has(JSON.stringify([target, name]))) read.add(`${displayIdent(target)}.${name}`);
-    });
+    for (const read of here) shown.add(read);
   }
-  if (left.length === 0) return true;
+  if (left.length === 0) return !edited;
   update.stateResources[logicalId] = withSecretResends(
     update.stateResources[logicalId] ?? record,
-    left.filter(([key]) => secretResendOf(record, key) === undefined)
+    left.filter(([key]) => {
+      const recorded = record.properties?.[key];
+      return (
+        secretResendOf(record, key) === undefined &&
+        (holdsMaskLeaf(recorded) || valueMentionsDynamicReference(recorded))
+      );
+    })
   );
-  warnOfUnsentCredential(
-    engine,
-    logicalId,
-    left.map(([key]) => key),
-    [...read]
+  const keys = left.map(([key]) => key);
+  const { nestedOutputSupply } = engine.secretsRun;
+  let credentials = nestedOutputSupply?.isCredential !== undefined;
+  for (const { kind, logicalId: target, key } of reads) {
+    credentials &&=
+      kind === 'attribute' &&
+      target !== undefined &&
+      key !== undefined &&
+      (await nestedOutputSupply!.isCredential!(target, key));
+  }
+  if (credentials) {
+    warnOfUnsentCredential(engine, logicalId, keys, [...shown]);
+    return true;
+  }
+  engine.logger.warn(
+    safeMsg`${displayIdent(logicalId)}: ${keys.map((key) => displayIdent(key)).join(', ')} was not sent: cdkd cannot read ${[...shown].join(', ')} again, and AWS may hold an earlier value there. ` +
+      readersBehind(logicalId, context) +
+      (edited ? safeMsg`No other change of ${displayIdent(logicalId)} was sent either. ` : '') +
+      `To send it, ${supplyAgain(producers, context)}. Each deploy until then says this again.`
   );
   return true;
+}
+
+/** Names what reads a masked value of `logicalId`, directly or not: it stays behind as well. */
+function readersBehind(
+  logicalId: string,
+  { template, resources }: { template: CloudFormationTemplate; resources: Resources }
+): string {
+  const behind = new Set([logicalId]);
+  for (const id of behind) {
+    for (const [reader, { Properties }] of Object.entries(template.Resources ?? {})) {
+      if (!holdsMaskLeaf(resources[reader]?.properties)) continue;
+      eachAttributeRead(Properties, (target, name) => {
+        if (target === id && name !== undefined) behind.add(reader);
+      });
+    }
+  }
+  behind.delete(logicalId);
+  if (behind.size === 0) return '';
+  const names = [...behind].map((id) => displayIdent(id)).join(', ');
+  return safeMsg`What reads ${displayIdent(logicalId)} may be behind too: ${names}. `;
+}
+
+type Resources = Readonly<Record<string, ResourceState>>;
+
+/** Whether no cdkd ever recorded the value `read` serves. */
+function alwaysMasked(read: RedactedAttributeRead, resources: Resources): boolean {
+  return (
+    read.kind !== 'attribute' ||
+    read.declaredNoEcho === true ||
+    isCreateOnlyCredentialAttribute(resources[read.logicalId ?? '']?.resourceType, read.key ?? '')
+  );
 }
 
 /** `reads`: each credential as `Producer.Attribute`. */

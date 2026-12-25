@@ -86,13 +86,13 @@ names the options that apply the value (`--recreate-via-cc-api` and
 `--recreate-via-sdk-provider`). This happens where a secret was rotated and moved in the same deploy, or where an older
 cdkd wrote the record.
 
-If a deploy fails after it sent a piece to a reader, its automatic rollback
-restores the reader's other properties and sends the piece again. After a
-rotation that is today's value, and the rollback says so. It refuses the reader
-when the deploy changed the property that holds the piece, or when the piece is
-shorter than 4 characters, because the record holds the earlier value only as
-`***`. A later `cdkd rollback` is refused for every such reader. In each case
-`cdkd deploy` of the earlier template sends the value again.
+If a deploy fails after it changed such a reader, the automatic rollback and
+`cdkd rollback` restore the reader's other properties. The record holds the
+earlier value only as `***`, so that part is sent as AWS holds it now. If the
+deploy had changed it, the rollback warns, names the property, and
+`cdkd deploy` of the earlier template sends the earlier value. Where AWS does
+not return the property, `cdkd rollback` leaves the whole reader as it is, names
+it and exits `2`.
 
 > [!WARNING]
 > Versions of cdkd without this rule stored these values in plain text. The

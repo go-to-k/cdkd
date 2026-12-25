@@ -1,10 +1,7 @@
 import type { PropertyChange, ResourceState } from '../types/state.js';
-import { eachAttributeRead } from './nested-output-reads.js';
 import { maskedPropertyInputFingerprintsOf } from './masked-property-fingerprints.js';
 import { splitInputFingerprint } from './masked-property-fingerprints/core.js';
 import { intrinsicKey, isPlainObject } from './masked-property-fingerprints/input-walk.js';
-import { propertyNamedBy } from './secret-redaction/repeated-property.js';
-import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { maskedLeafCoordinatesOf, valueAtCoordinate } from './secret-redaction/noecho-leaves.js';
 import { SECRET_MASK } from './secret-redaction/pairs.js';
 
@@ -17,8 +14,8 @@ export const noteOwedRow = (pc: PropertyChange): void => void owedRows.add(pc);
 export const dropOwedRow = (pc: PropertyChange): void => void owedRows.delete(pc);
 
 /**
- * Whether everything in a masked property that is no secret is what the record holds. False where
- * that cannot be told: a text joined of a secret and an attribute that is none.
+ * Whether everything in a masked property that is no secret is what the record holds, as far as
+ * the property alone tells: a producer this deploy sends may still move a part (`dropOwedRow`).
  */
 export function publicPartsUnchanged(
   record: ResourceState,
@@ -29,7 +26,6 @@ export function publicPartsUnchanged(
     /** The template value, with the arms not taken left out. */
     template: unknown;
     inputFingerprint: string | undefined;
-    recordedAttributesOf: (logicalId: string) => Readonly<Record<string, unknown>> | undefined;
   }
 ): boolean {
   const { recorded } = read;
@@ -40,23 +36,11 @@ export function publicPartsUnchanged(
     .filter((node) => !isDirectRead(node));
   if (composed.length === 0) return true;
   const was = maskedPropertyInputFingerprintsOf(record).get(key);
-  if (
-    was === undefined ||
-    read.inputFingerprint === undefined ||
-    splitInputFingerprint(was).input !== splitInputFingerprint(read.inputFingerprint).input
-  ) {
-    return false;
-  }
-  let secretsOnly = true;
-  eachAttributeRead(composed, (target, attribute) => {
-    const attributes = read.recordedAttributesOf(target);
-    const held =
-      attribute !== undefined && attributes && Object.hasOwn(attributes, attribute)
-        ? attributes[attribute]
-        : attribute && propertyNamedBy(attributes, attribute)?.value;
-    if (!holdsMaskLeaf(held)) secretsOnly = false;
-  });
-  return secretsOnly;
+  return (
+    was !== undefined &&
+    read.inputFingerprint !== undefined &&
+    splitInputFingerprint(was).input === splitInputFingerprint(read.inputFingerprint).input
+  );
 }
 
 function isDirectRead(node: unknown): boolean {

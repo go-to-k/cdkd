@@ -69,6 +69,7 @@ import {
   substituteMarkedNoEchoLeaves,
 } from './replay-noecho.js';
 import { markedReplayDelete, replayReplaceHooks } from './replay-delete-marks.js';
+import { markLeftAsHeld } from './restored-producers.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import {
@@ -755,9 +756,15 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ]);
     if (leftAsHeld.size > 0) (s.result.leftAsHeld ??= new Map()).set(op.logicalId, leftAsHeld);
     else (s.result.putBack ??= new Set()).add(op.logicalId);
-    logger.info(
-      `  Rollback: ${safe(op.logicalId)} restored successfully${sentNowNote(sentNow, noEcho.substituted)}`
-    );
+    const left = markLeftAsHeld(op, stateResources[op.logicalId]!, leftAsHeld, s.result.putBack);
+    const behind = left !== stateResources[op.logicalId];
+    stateResources[op.logicalId] = left;
+    const note = sentNowNote(sentNow, noEcho.substituted);
+    if (behind) {
+      logger.warn(
+        `  Rollback: ${safe(op.logicalId)} restored except for a secret${note}. The next deploy sends the earlier one, or says where it cannot`
+      );
+    } else logger.info(`  Rollback: ${safe(op.logicalId)} restored successfully${note}`);
   }
   await afterOp?.(op.logicalId);
   ctx.recordEvent?.({

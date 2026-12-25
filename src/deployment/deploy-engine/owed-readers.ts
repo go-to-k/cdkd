@@ -215,6 +215,26 @@ export function suppliesSentReader(
   return false;
 }
 
+/** What makes the deploy that sends their readers have the values of `producers` again. */
+export function supplyAgain(
+  producers: Iterable<string>,
+  context: Parameters<typeof suppliersOf>[1]
+): string {
+  const isStack = (id: string): boolean =>
+    context.resources[id]?.resourceType === 'AWS::CloudFormation::Stack';
+  const ids = [...producers];
+  const change = [
+    ...suppliersOf(
+      ids.filter((id) => !isStack(id)),
+      context
+    ).map((id) => displayIdent(id)),
+    ...ids
+      .filter(isStack)
+      .map((id) => safeMsg`the resource inside ${displayIdent(id)} that supplies the value`),
+  ].join(', ');
+  return safeMsg`change a property of ${change} in that deploy (for a custom resource, a nonce; for an access key, its Serial)`;
+}
+
 /** Says which readers this deploy left behind: the plan ran before their producer was sent. */
 export function warnOfOwedReaders(
   engine: Pick<DeployEngine, 'secretsRun' | 'logger' | 'options'>,
@@ -232,25 +252,12 @@ export function warnOfOwedReaders(
   for (const [reader, { keys, producers }] of left) {
     const shown = (ids: Iterable<string>): string =>
       [...ids].map((id) => displayIdent(id)).join(', ');
-    const stacks = [...producers].filter(
-      (id) => context.resources[id]?.resourceType === 'AWS::CloudFormation::Stack'
-    );
-    const change = [
-      ...suppliersOf(
-        [...producers].filter((id) => !stacks.includes(id)),
-        context
-      ).map((id) => displayIdent(id)),
-      ...stacks.map(
-        (id) => safeMsg`the resource inside ${displayIdent(id)} that supplies the value`
-      ),
-    ].join(', ');
     engine.logger.warn(
       safeMsg`${displayIdent(reader)}: ${shown(keys)} was not sent: it reads ${shown(producers)}, which this deploy updated, and the secret there may have changed. ` +
         (engine.options.parentStackInfo !== undefined
           ? 'A later deploy runs this nested stack only if something in it or its parameters changes. To send the value, '
-          : 'The next deploy sends it, or refuses where it cannot read the value again. To be sure, ') +
-        safeMsg`change a property of ${change} in that deploy (for a custom resource, a nonce; for an ` +
-        `access key, its Serial).`
+          : 'The next deploy sends it, or says so again where it cannot read the value. To be sure, ') +
+        `${supplyAgain(producers, context)}.`
     );
   }
 }

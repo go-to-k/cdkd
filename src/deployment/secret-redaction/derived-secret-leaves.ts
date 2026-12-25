@@ -192,7 +192,10 @@ export function recordDerivedSecretText(
     ...publicInputs(),
   ];
   // The author hid this value, so the same text elsewhere in the template does not make it public.
-  const hidden = readsNoEcho(node) ? [...noEcho.values()].flat() : [];
+  const hidden = [
+    ...(readsNoEcho(node) ? [...noEcho.values()].flat() : []),
+    ...(echo?.derived ?? []),
+  ];
   const isPublicText = (text: string): boolean =>
     (hidden.some((secret) => secret.includes(text)) ? own : literals).some((literal) =>
       literal.includes(text)

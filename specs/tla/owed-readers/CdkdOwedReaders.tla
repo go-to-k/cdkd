@@ -10,6 +10,7 @@
      src/deployment/deploy-engine/noecho-macs.ts
      src/deployment/deploy-engine/sent-verdicts.ts
      src/deployment/deploy-engine/update/provision-update.ts
+     src/deployment/deploy-engine/update/unsent-credential-reads.ts
      src/deployment/secret-resends.ts
      src/deployment/rollback-executor/restored-producers.ts
      src/deployment/deploy-engine/execute/provision-node.ts
@@ -37,7 +38,11 @@
                       sent-verdicts.ts#secretMoveOf, which
                       update/provision-update.ts asks before it skips or sends;
                       a send drops the reader's own mark.
-     Refuse(n)        the value cannot be read again: refused, naming the reader.
+     Leave(n)         the value cannot be read again: the reader is named and not
+                      sent, and its mark stays, so each later run names it too:
+                      update/unsent-credential-reads.ts#leavesUnresolvedReads.
+                      The mark alone never fails the run; with another change
+                      to send, a value given only once does.
      Rollback(back)   `cdkd rollback`, or the automatic one, of the failed
                       deploy. `back` is whether C got its earlier value: where
                       state holds it as `***`, only the value AWS holds now can
@@ -101,7 +106,7 @@ Deploy(n, stop) ==
   /\ silent' = (stop = "no" /\ (r' # cr' \/ z' # r'))
   /\ undone' = FALSE
 
-Refuse(n) ==
+Leave(n) ==
   /\ runs < Runs /\ runs' = runs + 1
   /\ n = cr /\ SendsZ(n)
   /\ failed' = "no" /\ silent' = FALSE /\ undone' = FALSE
@@ -119,12 +124,12 @@ Rollback(back) ==
 Stops == {"no", "R", "Rlost", "Z"} \cup Lost
 Next ==
   \/ \E n \in Values, stop \in Stops : Deploy(n, stop)
-  \/ \E n \in Values : Refuse(n)
+  \/ \E n \in Values : Leave(n)
   \/ \E back \in BOOLEAN : Rollback(back)
 Spec == Init /\ [][Next]_vars
 
 \* No deploy ends in success while a reader holds another value than its producer's record.
 NeverSilent == ~silent
-\* A failed first deploy that was put back leaves the old template nothing to send or refuse.
+\* A failed first deploy that was put back leaves the old template nothing to send or name.
 RollbackLeavesNothing == runs = 1 /\ undone => mr = "none" /\ mz = "none"
 ===============================================================================

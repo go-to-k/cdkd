@@ -2190,8 +2190,9 @@ may not hold: their update failed after AWS may have taken it, or a resource the
 read was sent another secret and they were not. Each entry holds a `move`
 (`moved`: the secret is proven another one; `unknown`: nothing proves it equal)
 and optionally `producers`, the resources that were sent. The next deploy sends
-such a property, or refuses the resource by name where the value cannot be read
-again. A create-only property is replaced only on `moved`; on `unknown` it is
+such a property. Where the value cannot be read again, the entry alone never
+fails a deploy: the resource is not sent, a warning names it, and the entry
+stays. A create-only property is replaced only on `moved`; on `unknown` it is
 kept and warned of. A send removes the entry. A rollback that restores every
 resource in `producers` removes it too; without `producers` only a send does.
 A nested stack whose rollback leaves such an entry gets `TemplateURL` in the

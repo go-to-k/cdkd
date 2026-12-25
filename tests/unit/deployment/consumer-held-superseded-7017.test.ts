@@ -63,6 +63,7 @@ function engineOver(stacks: Record<string, StackState | Error>, listFails = fals
   });
   const engine = {
     stackRegion: 'us-east-1',
+    replacementRun: { owedReadersAbove: [] },
     stateBackend: { listStacks, getState },
     logger: { info, debug: vi.fn(), warn: vi.fn() },
   } as unknown as DeployEngine;

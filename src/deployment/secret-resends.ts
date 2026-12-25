@@ -62,9 +62,7 @@ export function owesSecret(resources: Readonly<Record<string, ResourceState>>): 
 
 /** The row of a nested stack that owes a secret: the next deploy runs it, for this or its own mark. */
 export function runAgainForOwed(record: ResourceState): ResourceState {
-  return record.secretResends === undefined
-    ? withUnsettledProperties(record, [RUN_AGAIN_KEY])
-    : record;
+  return withUnsettledProperties(record, [RUN_AGAIN_KEY]);
 }
 
 /** `record` without the marks `drop` names. */

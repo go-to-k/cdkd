@@ -53,7 +53,7 @@ import { resolveUpdateInputs } from './resolve-inputs.js';
 import { markRepairedRecord } from './repeated-secret-repair.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
-import { leavesCredentialReads } from './unsent-credential-reads.js';
+import { leavesUnresolvedReads } from './unsent-credential-reads.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
 import {
   askGrantsBeyondPlan,
@@ -250,14 +250,35 @@ export async function provisionUpdate(
     return;
   }
 
+  const macInputs = {
+    record: currentResource,
+    templateProperties: desiredProps,
+    sources: noEchoSources,
+    pendingParameterLeaves,
+    parameterCoordinates,
+    staleCoordinates,
+    movedAsWritten,
+    unsettledNames,
+    current: engine.noEchoRun.noEchoMacs?.settled(),
+    inputBindings: engine.noEchoRun.noEchoMacInputBindings.get(logicalId),
+  };
+  const parametersHeld = (key: string): boolean => {
+    if (!pendingParameterLeaves.has(key)) return true;
+    const { confirmed, readsOther } = noEchoMacVerdicts({
+      ...macInputs,
+      candidates: new Set([key]),
+    });
+    return confirmed.has(key) || readsOther.has(key);
+  };
   if (
-    await leavesCredentialReads(engine, {
+    await leavesUnresolvedReads(engine, {
       stackName,
       logicalId,
       change,
       resolved,
       unsettledNames,
       readMoveOf,
+      parametersHeld,
       conditions,
       stateResources,
     })
@@ -671,18 +692,6 @@ export async function provisionUpdate(
     }
   }
 
-  const macInputs = {
-    record: currentResource,
-    templateProperties: desiredProps,
-    sources: noEchoSources,
-    pendingParameterLeaves,
-    parameterCoordinates,
-    staleCoordinates,
-    movedAsWritten,
-    unsettledNames,
-    current: engine.noEchoRun.noEchoMacs?.settled(),
-    inputBindings: engine.noEchoRun.noEchoMacInputBindings.get(logicalId),
-  };
   const {
     confirmed: macConfirmedPaths,
     changed: macChangedPaths,

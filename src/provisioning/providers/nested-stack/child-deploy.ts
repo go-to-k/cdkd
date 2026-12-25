@@ -118,7 +118,7 @@ export function noteChildRun(
   result: DeployResult,
   outputs?: Pick<
     NestedChildUnaddressed,
-    'outputGenerations' | 'outputsInDoubt' | 'outputsOfParameters'
+    'outputGenerations' | 'outputsInDoubt' | 'outputsOfParameters' | 'owing'
   >
 ): void {
   const slot = parentCtx.childUnaddressed;

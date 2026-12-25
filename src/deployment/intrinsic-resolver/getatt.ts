@@ -57,6 +57,7 @@ import {
 import { isOwnershipKey } from '../../provisioning/providers/lakeformation-data-lake-settings/settings-merge.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
 import { recordProducerCredentialNeedles } from './cross-stack/producer-credentials.js';
+import { withoutConsumptionStamps } from '../secret-redaction/consumed-references.js';
 import { mayCarryUnjudgedCredential } from '../../provisioning/nested-output-credentials.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { lookupResourceRecord } from './refs.js';
@@ -309,26 +310,30 @@ export async function resolveGetAtt(
           context.recordedSecretValues === undefined || carriesSecretMask(flatValue)
             ? undefined
             : recordedTokenRoutes(flatValue, resource);
-        if (routes !== undefined) {
-          return await reresolveByRecordedRoutes(
-            resolver,
-            flatValue,
-            logicalId,
-            context,
-            nestedOrigin,
-            nestedSourceKey,
-            routes,
-            { region: childRegion }
-          );
-        }
-        return await reresolveCrossStackValue(
-          resolver,
-          flatValue,
-          childRegion,
-          context,
-          nestedOrigin,
-          nestedSourceKey
-        );
+        const read = (): Promise<unknown> =>
+          routes !== undefined
+            ? reresolveByRecordedRoutes(
+                resolver,
+                flatValue,
+                logicalId,
+                context,
+                nestedOrigin,
+                nestedSourceKey,
+                routes,
+                { region: childRegion }
+              )
+            : reresolveCrossStackValue(
+                resolver,
+                flatValue,
+                childRegion,
+                context,
+                nestedOrigin,
+                nestedSourceKey
+              );
+        // Which text of the output is the secret is known, as for any other attribute.
+        const served = await withoutConsumptionStamps(read);
+        noteServedReferences(flatValue, context);
+        return served;
       }
       return await servedFromRecord(
         attributeName,

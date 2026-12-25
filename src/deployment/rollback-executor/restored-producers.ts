@@ -75,6 +75,7 @@ export function markUnrevertedReaders(
   leftAsHeld: ReadonlyMap<string, ReadonlySet<string>> = new Map()
 ): void {
   const updated = new Set(ops.flatMap((op) => (op.changeType === 'UPDATE' ? [op.logicalId] : [])));
+  const back = new Set([...restored, ...alreadyBack(ops, before)]);
   for (const op of ops) {
     const { logicalId } = op;
     const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
@@ -84,7 +85,7 @@ export function markUnrevertedReaders(
       record === before[logicalId]
         ? () => false
         : (key: string) => !leftAsHeld.get(logicalId)?.has(key);
-    const anyRestored = reads.some((id) => restored.has(id));
+    const anyRestored = reads.some((id) => back.has(id));
     const kept = reads.filter((id) => updated.has(id) && !restored.has(id)).sort();
     resources[logicalId] = withSecretResends(
       record,
@@ -101,6 +102,40 @@ export function markUnrevertedReaders(
       })
     );
   }
+}
+
+/** The producers an earlier rollback that was cut short had put back. */
+function alreadyBack(
+  ops: readonly CompletedOperation[],
+  before: Readonly<Record<string, ResourceState>>
+): string[] {
+  return ops.flatMap(({ logicalId, changeType, previousState, secretMoves }) =>
+    changeType === 'UPDATE' &&
+    previousState !== undefined &&
+    Object.keys(secretMoves ?? {}).length === 0 &&
+    keyOrderFreeJson(before[logicalId]?.properties) === keyOrderFreeJson(previousState.properties)
+      ? [logicalId]
+      : []
+  );
+}
+
+/**
+ * Marks what this step left as AWS held it, in the save of the step itself: a run killed after
+ * that save has no later one, and the record already shows the earlier text.
+ */
+export function markLeftAsHeld(
+  op: CompletedOperation,
+  record: ResourceState,
+  left: ReadonlySet<string>,
+  putBack: ReadonlySet<string> = new Set()
+): ResourceState {
+  const reads = (record.dependencies ?? []).some((id) => putBack.has(id));
+  return withSecretResends(
+    record,
+    movesOf(op, undefined).flatMap(([key, how]): Array<[string, SecretResend]> =>
+      left.has(key) && (how === 'written' || reads) ? [[key, { move: 'unknown' }]] : []
+    )
+  );
 }
 
 /** The journal of an older cdkd names no moved property; the saved records then tell. */

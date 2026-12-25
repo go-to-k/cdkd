@@ -124,7 +124,7 @@ covers the optional-trailing-field grammar.
      another parameter's `Fn::GetAtt`. No object version (state, journal,
      events), exports index, log or diff holds the secret, an unchanged
      redeploy sends nothing, an edited reader gets the real value, a failed
-     deploy rolls a whole read back and refuses a piece, and a seeded old record is repaired by `cdkd scrub` and by a deploy.
+     deploy and a separate `cdkd rollback` put the readers back, and a seeded old record is repaired by `cdkd scrub` and by a deploy.
 2. Read the consumer Lambda's env vars via `GetFunctionConfiguration`.
 3. For each env var: it is **not** still a literal `{{resolve:...}}` token, AND
    it equals the known expected value. A wrong-or-literal value FAILS with

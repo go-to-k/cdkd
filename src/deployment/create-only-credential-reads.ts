@@ -544,6 +544,9 @@ export async function findMaskedCrossStackReads(input: {
     }
     const definition = Object.hasOwn(definitions, consumer) ? definitions[consumer] : undefined;
     if (definition === undefined) continue;
+    const rows = change.changeType === 'UPDATE' ? (change.propertyChanges ?? []) : [];
+    // Only marks ask for it: the update goes without the read and warns.
+    if (rows.length > 0 && rows.every(isOwedRow) && !input.recreateTargets?.has(consumer)) continue;
     for (const { node, path } of crossStackReadNodes(definition.Properties, input.conditions)) {
       const reads: RedactedAttributeRead[] = [];
       let value: unknown;

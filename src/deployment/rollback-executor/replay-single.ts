@@ -128,7 +128,7 @@ export async function replaySingle(
         const kept = current === undefined ? [] : movesHiddenByMasks(op, current);
         if (kept.length > 0) {
           logger.warn(
-            safeMsg`  Rollback: ${op.logicalId} was not sent${sentNowNote(new Set(kept), [])}`
+            safeMsg`  Rollback: ${safe(op.logicalId)} was not sent${sentNowNote(new Set(kept), [])}`
           );
         } else logger.debug(`  Rollback: ${safe(op.logicalId)} already reverted, skipping`);
         return;

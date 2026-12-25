@@ -397,6 +397,9 @@ export async function resolveUpdateInputs(
     /** Whether the value is written from the same references and public text as the one sent. */
     sameText: async (key: string): Promise<boolean> =>
       (await valueTextVerdict(currentResource, key, fingerprints)) === 'same',
+    /** The same, with the values of `NoEcho` parameters and other resources left to their own checks. */
+    sameReferences: async (key: string): Promise<boolean> =>
+      ['same', 'unmoved-text'].includes(await valueTextVerdict(currentResource, key, fingerprints)),
     /** The same for a value whose only open inputs are those of the resources it reads. */
     sameTextOverProducers: async (key: string): Promise<boolean> => {
       const text = await valueTextVerdict(currentResource, key, fingerprints);

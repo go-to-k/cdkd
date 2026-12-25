@@ -1713,14 +1713,18 @@ if [ "$(piece_live Version)" = "${PIECE_VERSION}" ]; then
   exit 1
 fi
 if [ "$(piece_live Value)" != "${PIECE_TAIL_VALUE}" ]; then
-  if grep -qE 'PieceReader restored' <<<"${PIECE_OUT}" ||
-    ! grep -qF 'Cannot roll PieceReader back: the deploy changed Value' <<<"${PIECE_OUT}"; then
+  if ! grep -qF 'PieceReader restored except for a secret; Value keeps the value AWS holds now' <<<"${PIECE_OUT}"; then
     echo "FAIL: AWS holds the new value, and the rollback does not say so (issue #9160)" >&2
     diag_output "${PIECE_OUT}"
     exit 1
   fi
+  PIECE_MARK="$(aws s3 cp "s3://${STATE_BUCKET}/${PARENT_KEY}" - | jq -c '.resources.PieceReader.secretResends.Value // empty')"
+  if [ -z "${PIECE_MARK}" ]; then
+    echo "FAIL: AWS holds the new value, and the record of PieceReader does not say so (issue #9160)" >&2
+    exit 1
+  fi
 fi
-deploy_2d "${PIECE_BASE_MODE},piece-edit" "the earlier template after the refused rollback"
+deploy_2d "${PIECE_BASE_MODE},piece-edit" "the earlier template after the rollback that left the new value"
 piece_assert "after deploying the earlier template again" "edited"
 
 echo "==> Phase 3: destroy"

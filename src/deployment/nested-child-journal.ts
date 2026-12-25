@@ -867,13 +867,15 @@ async function revertNestedChildScoped(args: {
                       })
                   );
                   for (const [id, below] of inner.settled) settledBelow.set(id, below);
+                  const hidden = leavesHiddenMoves(split.replay, replayed.putBack);
+                  if (hidden) run.owing.add(logicalId);
                   left +=
                     replayed.failures +
                     replayed.warnings +
                     inner.warnings +
                     (below?.warnings ?? 0) +
                     (below?.remainingFailedOps ?? []).filter(leavesSecretInDoubt).length +
-                    Number(leavesHiddenMoves(split.replay, replayed.putBack));
+                    Number(hidden);
                   return {
                     ...replayed,
                     failures: replayed.failures + (below?.failures ?? 0),
