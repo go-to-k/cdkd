@@ -1,4 +1,5 @@
-import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
+import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
+import { keptPropertiesNote } from '../../../deployment/secret-redaction/moved-secret.js';
 import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
@@ -227,7 +228,8 @@ export async function captureObservedForImportedResources(
               physicalId: resource.physicalId,
               moved: {
                 snapshot: (prior ?? resource).observedProperties,
-                neverRead: getSettledWriteOnlyPropertyPaths(resource.resourceType),
+                neverRead: neverReadPathsOf(provider, resource.resourceType, resource.properties),
+                maskedLeaves: (prior ?? resource).observedMaskedLeaves,
               },
               ...(prior
                 ? {
@@ -243,6 +245,11 @@ export async function captureObservedForImportedResources(
                 )
               ),
             });
+            if (echoes.kept.length > 0) {
+              logger.warn(
+                safeMsg`${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}): ${keptPropertiesNote(echoes.kept)}`
+              );
+            }
             const read = redactForState(echoes.bag, {
               provenance: 'state-baseline',
               secrets: NO_RECORDED_SECRETS,

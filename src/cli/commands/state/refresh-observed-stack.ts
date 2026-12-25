@@ -1,4 +1,4 @@
-import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
+import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import {
@@ -39,6 +39,7 @@ import {
   leavesInOrderOf,
 } from '../../../deployment/secret-redaction.js';
 import { PublicSsmProver } from '../../../deployment/public-ssm-proof.js';
+import { keptPropertiesNote } from '../../../deployment/secret-redaction/moved-secret.js';
 import { provenPublicValue } from '../../../deployment/secret-redaction/mask-only.js';
 import { secretNamePrintingBags } from '../../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
@@ -358,9 +359,16 @@ export async function refreshObservedForStack(
               provenPublic: (token) => provenPublicValue(publicSsmProof, token),
               moved: {
                 snapshot: resource.observedProperties,
-                neverRead: getSettledWriteOnlyPropertyPaths(resource.resourceType),
+                neverRead: neverReadPathsOf(provider, resource.resourceType, resource.properties),
+                maskedLeaves: resource.observedMaskedLeaves,
               },
             });
+            if (echoes.kept.length > 0) {
+              logger.warn(
+                safeMsg`  ! ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
+                  safeMsg`(${displayIdent(resource.resourceType)}): ${keptPropertiesNote(echoes.kept)}`
+              );
+            }
             const previous = resource.observedProperties;
             resource.observedProperties = redactForState(echoes.bag, {
               provenance: 'state-baseline',

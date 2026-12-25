@@ -16,14 +16,17 @@ type Path = readonly (string | number)[];
 /** Fewer characters stand in any text, so they tell a secret only as the whole of one. */
 const MIN_PART_LENGTH = 4;
 
+/** Values that many settings share, so an equal one elsewhere is no copy. */
+const COMMON_VALUE = /^(?:true|false|\d{1,3})$/i;
+
 export interface MovedSecretRecord {
   /** What drift compares: the snapshot, or without one the template's properties. */
   readonly baseline: Bag;
   /** `baseline` with its references resolved, where that is known. */
   readonly resolved?: Bag;
   readonly properties: Bag;
-  /** Paths AWS never returns, so their absence tells nothing. */
-  readonly neverRead?: ReadonlyArray<readonly string[]>;
+  /** Paths a read never returns, `*` for each item of a list: their absence tells nothing. */
+  readonly neverRead?: ReadonlyArray<readonly string[]> | undefined;
   /** Texts that are public even where a secret has the same value, such as the Region. */
   readonly publicTokens?: ReadonlySet<string> | undefined;
   /** Properties whose secrets another pass finds by their place. */
@@ -37,6 +40,8 @@ export interface MovedSecretTest {
   name(key: string, name: string): boolean;
   /** Whether a secret of the record belongs at `path`, where the other passes find it. */
   isPlace(path: Path): boolean;
+  /** Whether a secret of the property `key` is missing from its place. */
+  isLost(key: string): boolean;
 }
 
 function childAt(value: unknown, segment: string | number): unknown {
@@ -61,6 +66,37 @@ function eachText(
       eachText(child, visit, [...path, key]);
     }
   } else visit(String(value as string | number | boolean), path, false);
+}
+
+function isNeverRead(path: Path, neverRead: ReadonlyArray<readonly string[]>): boolean {
+  return neverRead.some((own) => {
+    let at = 0;
+    for (const segment of own) {
+      // Some lists of paths leave the `*` of a list out.
+      while (segment !== '*' && typeof path[at] === 'number') at++;
+      if (at >= path.length) return false;
+      if (segment === '*' ? typeof path[at] !== 'number' : segment !== path[at]) return false;
+      at++;
+    }
+    return own.length > 0;
+  });
+}
+
+function withoutNeverRead(
+  value: unknown,
+  path: Path,
+  neverRead: ReadonlyArray<readonly string[]>
+): unknown {
+  if (neverRead.length === 0) return value;
+  if (Array.isArray(value)) {
+    return value.map((item, i) => withoutNeverRead(item, [...path, i], neverRead));
+  }
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !isNeverRead([...path, key], neverRead))
+      .map(([key, child]) => [key, withoutNeverRead(child, [...path, key], neverRead)])
+  );
 }
 
 /** Whether `own` may be `item`, in which the mask stands for any value. */
@@ -129,7 +165,7 @@ export function movedSecretTest(
     if (typeof held === 'object') return isKnown;
     const text = String(held as string | number | boolean);
     if (text === '' || textsOf(key).has(text)) return false;
-    if (publicTokens?.has(text) === true) return true;
+    if (publicTokens?.has(text) === true || COMMON_VALUE.test(text)) return true;
     (isKnown ? known : needles).add(text);
     return true;
   };
@@ -141,26 +177,32 @@ export function movedSecretTest(
     });
     return leaves;
   };
-  for (const [key, held] of Object.entries(baseline)) {
-    if (live[key] === undefined || live[key] === null) continue;
+  const resolvedAt = (key: string, path: Path): string | undefined => {
+    const value = valueAt(resolved[key], path);
+    return typeof value === 'string' && value !== '' && !isSecretText(value) ? value : undefined;
+  };
+  /** By property, the known values that are missing from their places. */
+  const gone = new Map<string, string[]>();
+  const miss = (key: string, path: Path, leaf: unknown): void => {
+    const value = mentionsMask(String(leaf)) ? undefined : resolvedAt(key, path);
+    if (value === undefined) lost.add(key);
+    else if (!COMMON_VALUE.test(value)) gone.set(key, [...(gone.get(key) ?? []), value]);
+  };
+  for (const [key, stored] of Object.entries(baseline)) {
+    if (live[key] === undefined || live[key] === null || isNeverRead([key], neverRead)) continue;
+    const held = withoutNeverRead(stored, [key], neverRead);
     const lists = new Set<string>();
     for (const path of secretLeavesOf(held)) {
       const leaf = valueAt(held, path);
       recorded.add(String(leaf));
-      const value = valueAt(resolved[key], path);
-      if (
-        typeof value === 'string' &&
-        value !== '' &&
-        !isSecretText(value) &&
-        publicTokens?.has(value) !== true
-      ) {
+      const value = resolvedAt(key, path);
+      if (value !== undefined && publicTokens?.has(value) !== true && !COMMON_VALUE.test(value)) {
         (mentionsMask(String(leaf)) ? needles : known).add(value);
       }
       const listed = path.findIndex((segment) => typeof segment === 'number');
       if (listed < 0) {
-        const isUnread = neverRead.some((own) => isDeepStrictEqual([key, ...path], own));
         places.add(JSON.stringify([key, ...path]));
-        if (!learn(key, valueAt(live[key], path), leaf) && !isUnread) lost.add(key);
+        if (!learn(key, valueAt(live[key], path), leaf)) miss(key, path, leaf);
         continue;
       }
       const listPath = path.slice(0, listed);
@@ -168,8 +210,9 @@ export function movedSecretTest(
       if (lists.has(id)) continue;
       lists.add(id);
       const now = valueAt(live[key], listPath);
-      const items = (valueAt(held, listPath) as unknown[]).map((item) => ({
+      const items = (valueAt(held, listPath) as unknown[]).map((item, at) => ({
         stored: item,
+        at,
         item: replaceAtCoordinates(
           { item },
           secretLeavesOf(item).map((leaf) => ({
@@ -201,11 +244,14 @@ export function movedSecretTest(
         if (at >= 0 && same(own) !== undefined) secretItems.splice(at, 1);
       }
       const found = secretItems.map(({ item }) => same(item));
-      for (const [i, { leaves, stored }] of secretItems.entries()) {
+      for (const [i, { leaves, stored, at: index }] of secretItems.entries()) {
         const pair =
           found[i] ?? take((own) => leaves.every((leaf) => valueAt(own, leaf) !== undefined));
-        if (!leaves.every((at) => learn(key, valueAt(pair?.own, at), valueAt(stored, at)))) {
-          lost.add(key);
+        for (const at of leaves) {
+          const leaf = valueAt(stored, at);
+          if (!learn(key, valueAt(pair?.own, at), leaf)) {
+            miss(key, [...listPath, index, ...at], leaf);
+          }
         }
       }
     }
@@ -220,6 +266,7 @@ export function movedSecretTest(
     !recorded.has(own) &&
     !textsOf(key).has(own) &&
     (lost.has(key) ||
+      gone.get(key)?.some((value) => own.includes(value)) === true ||
       needles.has(own) ||
       (!isOwn && known.has(own)) ||
       parts.some((part) => own.includes(part)) ||
@@ -227,6 +274,7 @@ export function movedSecretTest(
   return {
     name: (key, own) => isStray(key, own, true),
     isPlace,
+    isLost: (key) => lost.has(key) && placed?.has(key) !== true,
     value: (path, value) => {
       const key = String(path[0]);
       const isOwn = isPlace(path);
@@ -237,30 +285,33 @@ export function movedSecretTest(
   };
 }
 
-/** Masks what may be such a secret: a text, or the object around a key name that shows one. */
-export function withMovedSecretsMasked(
-  bag: Bag,
-  test: MovedSecretTest,
-  onHidden: (path: (string | number)[]) => void
-): Bag {
-  let isChanged = false;
-  const masked = (key: string, value: unknown, path: (string | number)[]): unknown => {
-    if (Array.isArray(value)) return value.map((item, i) => masked(key, item, [...path, i]));
-    const isHidden = isPlainObject(value)
-      ? Object.keys(value).some((own) => test.name(key, own))
-      : !test.isPlace(path) && test.value(path, value);
-    if (isHidden) {
-      isChanged = true;
-      onHidden(path);
-      return SECRET_MASK;
-    }
-    if (!isPlainObject(value)) return value;
-    return Object.fromEntries(
-      Object.entries(value).map(([own, child]) => [own, masked(key, child, [...path, own])])
+/** The top-level properties of `bag` that show what may be such a secret. */
+export function propertiesWithMovedSecrets(bag: Bag, test: MovedSecretTest): string[] {
+  const isShown = (key: string, value: unknown, path: Path): boolean => {
+    if (Array.isArray(value)) return value.some((item, i) => isShown(key, item, [...path, i]));
+    if (!isPlainObject(value)) return !test.isPlace(path) && test.value(path, value);
+    return Object.entries(value).some(
+      ([own, child]) => test.name(key, own) || isShown(key, child, [...path, own])
     );
   };
-  const out = Object.fromEntries(
-    Object.entries(bag).map(([key, value]) => [key, masked(key, value, [key])])
+  return Object.entries(bag)
+    .filter(([key, value]) => isShown(key, value, [key]))
+    .map(([key]) => key);
+}
+
+/** The property as the record had it, so that drift goes on comparing it with AWS. */
+export function recordedProperty(
+  key: string,
+  { baseline, neverRead = [] }: Pick<MovedSecretRecord, 'baseline' | 'neverRead'>
+): unknown {
+  return Object.hasOwn(baseline, key)
+    ? withoutNeverRead(structuredClone(baseline[key]), [key], neverRead)
+    : undefined;
+}
+
+export function keptPropertiesNote(keys: readonly string[]): string {
+  return (
+    `${keys.join(', ')} left as recorded — AWS shows a text there that may be the value of a ` +
+    `secret under another key, so it was not saved. 'cdkd drift' goes on reporting the difference.`
   );
-  return isChanged ? out : bag;
 }

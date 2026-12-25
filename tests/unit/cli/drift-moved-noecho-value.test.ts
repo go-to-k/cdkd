@@ -83,7 +83,8 @@ const mockRegistryGetProviderFor = vi.fn<(input: { resourceType: string }) => un
     provider: mockRegistryGetProvider(input.resourceType),
     provisionedBy: 'sdk',
   }));
-vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+vi.mock('../../../src/provisioning/provider-registry.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   ProviderRegistry: vi.fn(() => ({
     getProvider: mockRegistryGetProvider,
     getProviderFor: mockRegistryGetProviderFor,
@@ -92,11 +93,15 @@ vi.mock('../../../src/provisioning/provider-registry.js', () => ({
   })),
 }));
 
-vi.mock('../../../src/provisioning/register-providers.js', () => ({
+vi.mock('../../../src/provisioning/register-providers.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   loadProviderClasses: vi.fn(async () => ({})),
   registerAllProviders: vi.fn(),
 }));
 
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { neverReadPathsOf } from '../../../src/provisioning/never-read-paths.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import { ObservedBaselineRefusals } from '../../../src/cli/commands/import/types.js';
 import { captureObservedForImportedResources } from '../../../src/cli/commands/import/observed-capture.js';
 import { refreshObservedForStack } from '../../../src/cli/commands/state/refresh-observed-stack.js';
@@ -272,6 +277,12 @@ function edit(h: MovedHarness, change: (live: Bag) => void): void {
   change(live);
   h.live.definition = JSON.stringify(live.Content);
 }
+/** A public edit, made after a command saved the record, in the property that held the secret. */
+function later(live: Bag): void {
+  const [key] = Object.keys(live).filter((own) => ['Environment', 'Own', 'Content', 'Repeated'].includes(own));
+  const block = live[key!];
+  (block.Variables ?? block.parameters ?? block.Own ?? block)['LATER'] = 'put by hand later';
+}
 /** An edit cdkd cannot tell from another: the secret still stands at its place. */
 const isUnseen = (move: string, kind: string): boolean =>
   kind.startsWith('short') && ['copied into another property', 'copied into a key name'].includes(move);
@@ -429,7 +440,7 @@ describe('a secret that left its key in AWS', () => {
             expect(exitSpy.mock.calls[0]?.[0], at).toBe(1);
           }
           if (log.lines.some((line) => shows(line, kind.secret))) leaks.push(`${at}: log`);
-          if (mockSaveState.mock.calls.some((call) => shows(call, kind.secret))) {
+          if (mockSaveState.mock.calls.some((call) => shows(call[2].resources, kind.secret))) {
             leaks.push(`${at}: state`);
           }
         }
@@ -456,9 +467,15 @@ describe('a secret that left its key in AWS', () => {
           const at = `capture ${capture}: ${name}, ${saver}`;
           if (shows(saved.resources['R'], kind.secret)) wrong.push(`${at}: state`);
           if (log.lines.some((line) => shows(line, kind.secret))) wrong.push(`${at}: log`);
-          const { exit, isDrifted } = await verdictOf(h, saved);
-          // After a swap, another value stands where the template puts a reference.
-          if (!name.startsWith('swapped') && (exit === 1 || isDrifted)) wrong.push(`${at}: drift`);
+          if (name === 'unchanged') {
+            const { exit, isDrifted } = await verdictOf(h, saved);
+            if (exit === 1 || isDrifted) wrong.push(`${at}: drift`);
+            continue;
+          }
+          edit(h, (own) => void later(own));
+          const { exit, isDrifted, output } = await verdictOf(h, saved);
+          if (exit !== 1 || !isDrifted) wrong.push(`${at}: a later edit is silent`);
+          if (shows(output, kind.secret)) wrong.push(`${at}: output after a later edit`);
         }
       }
     }
@@ -482,6 +499,109 @@ describe('a secret that left its key in AWS', () => {
     const saved = await savedBy('refresh-observed', h, state);
     expect(saved.resources['R']!.observedProperties).toMatchObject({
       ServiceAccountCredentials: { AccountName: 'put by hand' },
+    });
+  });
+
+  describe('beside a value AWS never returns', async () => {
+    const { ProviderRegistry } = await vi.importActual<
+      typeof import('../../../src/provisioning/provider-registry.js')
+    >('../../../src/provisioning/provider-registry.js');
+    const { loadProviderClasses, registerAllProviders } = await vi.importActual<
+      typeof import('../../../src/provisioning/register-providers.js')
+    >('../../../src/provisioning/register-providers.js');
+    const registry = new ProviderRegistry();
+    registerAllProviders(registry, await loadProviderClasses());
+    const providerOf = (type: string): Bag =>
+      registry.getProviderType(type) === 'sdk'
+        ? (registry.getProvider(type) as unknown as Bag)
+        : new CloudControlProvider();
+    const BESIDE = 'PublicOne';
+    const nested = ([segment, ...rest]: string[], held: Bag): any =>
+      segment === undefined
+        ? held
+        : segment === '*'
+          ? [nested(rest, held)]
+          : { [segment]: nested(rest, held) };
+    const declaring = (path: string[]): Bag =>
+      nested(path.slice(0, -1), { [path.at(-1)!]: '***', [BESIDE]: 'as-is' }) as Bag;
+    /** The members under a property: beside a top-level one there is nothing to hide. */
+    const membersOf = (type: string): string[] => {
+      const provider = providerOf(type) as never;
+      const named = neverReadPathsOf(provider, type, {})
+        .filter((path) => path.length > 1 && path.at(-1) !== '*')
+        .map((path) => path.join('.'));
+      // Some are unread only while the template leaves them out.
+      return [...new Set(named)].filter((member) =>
+        neverReadPathsOf(provider, type, declaring(member.split('.'))).some(
+          (path) => path.join('.') === member
+        )
+      );
+    };
+    const types = [...new Set([...registry.getRegisteredTypes(), ...WRITE_ONLY_PATHS_SNAPSHOT.keys()])]
+      .filter((type) => membersOf(type).length > 0)
+      .sort();
+
+    it('covers the providers and the schemas', () => {
+      expect(types).toEqual(
+        expect.arrayContaining([
+          'AWS::FSx::FileSystem',
+          'AWS::ElasticLoadBalancingV2::Listener',
+          'AWS::ElasticLoadBalancingV2::ListenerRule',
+          'AWS::AppStream::DirectoryConfig',
+        ])
+      );
+    });
+
+    it.each(types)('%s: an edit is shown, and shown again after each command that saves', async (type) => {
+      const wrong: string[] = [];
+      const own = providerOf(type);
+      for (const member of membersOf(type)) {
+        const path = member.split('.');
+        const parent = path.slice(0, -1);
+        const properties = declaring(path);
+        const h = {
+          live: { model: {} as Bag },
+          provider: {
+            readCurrentState: async () => structuredClone(h.live.model),
+            ...(own['getDriftUnknownPaths'] && {
+              getDriftUnknownPaths: (...args: unknown[]) => own['getDriftUnknownPaths'](...args),
+            }),
+          },
+        };
+        const holds = (text: string): void => {
+          h.live.model = nested(parent, { [BESIDE]: text, FilledByAws: 'default' }) as Bag;
+        };
+        const state = {
+          version: 19,
+          stackName: STACK,
+          region: 'us-east-1',
+          resources: { R: { physicalId: 'id-1', resourceType: type, properties, attributes: {}, dependencies: [] } },
+          outputs: {},
+          lastModified: 0,
+        } as unknown as StackState;
+        const shown = async (at: string, from: StackState): Promise<void> => {
+          const { output, exit } = await verdictOf(h as never, from);
+          // A list that holds a masked member is drift of the whole list, and withheld as one.
+          const isShown = path.includes('*') || output.includes('put by hand');
+          if (exit !== 1 || !isShown) wrong.push(`${member}: ${at}: exit ${exit}`);
+        };
+        holds('put by hand');
+        await shown('drift', state);
+        await drift(h as never, state, ['--accept', '--yes']);
+        const accepted = mockSaveState.mock.calls.at(-1)?.[2] ?? state;
+        holds('as-is');
+        const saves: [string, StackState][] = [['accept', accepted]];
+        for (const saver of SAVERS) saves.push([saver, await savedBy(saver, h as never, state)]);
+        for (const [saver, saved] of saves) {
+          const { observedProperties } = saved.resources['R']!;
+          const text = JSON.stringify(observedProperties);
+          if (!text?.includes(BESIDE) || !text.includes('FilledByAws')) wrong.push(`${member}: ${saver} saved ${text}`);
+          holds(saver === 'accept' ? 'then put by hand' : 'put by hand');
+          await shown(saver, saved);
+          holds('as-is');
+        }
+      }
+      expect(wrong).toEqual([]);
     });
   });
 

@@ -33,7 +33,7 @@ import {
   removedKeyOf,
   type PriorSecretRecord,
 } from './removed-secret-keys.js';
-import { movedSecretTest, withMovedSecretsMasked, type MovedSecretTest } from './moved-secret.js';
+import { movedSecretTest, propertiesWithMovedSecrets, recordedProperty } from './moved-secret.js';
 import { RENDERED_DEFINITION_KEYS } from './redact-path/definition.js';
 import {
   isRenderedElsewhere,
@@ -222,6 +222,7 @@ export interface OffTemplateEchoInput {
   readonly moved?: {
     readonly snapshot: Record<string, unknown> | undefined;
     readonly neverRead: ReadonlyArray<readonly string[]>;
+    readonly maskedLeaves?: unknown;
   };
   /** An import: AWS may still hold what the template replaced or dropped. */
   readonly unsent?: boolean;
@@ -296,6 +297,8 @@ function mayBeUnsent(
 export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   bag: Record<string, unknown>;
   leaves: (string | number)[][];
+  /** The properties left as recorded, as they may show a secret that left its place. */
+  kept: string[];
   isDefinitionProven: boolean;
   isDefinitionAsSent: boolean;
 } {
@@ -318,15 +321,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   const documents = withDocumentsMasked(input.bag, properties, evidence, (path) =>
     hiddenDocuments.push(path)
   );
-  const moved = movedTestOf(input, isSecretReference);
-  const movedPaths: (string | number)[][] = [];
-  const definition = maskRenderedDefinition(
-    moved === undefined
-      ? documents
-      : withMovedSecretsMasked(documents, moved, (path) => movedPaths.push(path)),
-    properties,
-    evidence
-  );
+  const definition = maskRenderedDefinition(documents, properties, evidence);
   const { bag } = definition;
   const needles = new Set<string>();
   const exact = new Set<string>();
@@ -564,7 +559,6 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     ...removedHits.filter((coordinate) => valueAtCoordinate(bag, coordinate) !== undefined),
     ...definition.hidden,
     ...hiddenDocuments,
-    ...movedPaths,
   ];
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
   // Recorded entries never lapse on a changed leaf: nothing proves AWS dropped the secret, and its
@@ -600,31 +594,71 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     masked,
     kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate))
   );
+  const recorded = recordedInstead(remasked, input, isSecretReference);
+  const isListed = (at: NoEchoCoordinate): boolean => at.some((own) => typeof own === 'number');
+  const isRead = (at: NoEchoCoordinate): boolean => !recorded.has(String(at[0]));
   return {
-    bag: remasked,
-    leaves: canonicalCoordinates([...kept, ...hits]),
+    bag: withPropertiesReplaced(remasked, recorded),
+    leaves: canonicalCoordinates([
+      // A list left as recorded has the order of the record.
+      ...[...kept, ...hits].filter((at) => isRead(at) || !isListed(at)),
+      ...(observedMaskedLeavesOf({ observedMaskedLeaves: input.moved?.maskedLeaves }) ?? []).filter(
+        (at) => !isRead(at) && isFromSnapshot(input, String(at[0]))
+      ),
+    ]),
+    kept: [...recorded.keys()],
     isDefinitionProven: definition.isProven,
     isDefinitionAsSent: definition.isAsSent,
   };
 }
 
-/** Finds what may be a secret that left its place, if a caller asks for it. */
-function movedTestOf(
-  { bag, readback = bag, properties, moved, publicTokens }: OffTemplateEchoInput,
+/**
+ * The properties of `bag` in which some text may be a secret that left its place, each with its
+ * recorded value. A mask there would hide every later edit.
+ */
+function recordedInstead(
+  bag: Record<string, unknown>,
+  input: OffTemplateEchoInput,
   isSecretReference: SecretReferenceTest
-): MovedSecretTest | undefined {
-  if (moved === undefined) return undefined;
+): ReadonlyMap<string, unknown> {
+  const { readback = input.bag, properties, moved, publicTokens } = input;
+  if (moved === undefined) return new Map();
   const { snapshot, neverRead } = moved;
-  return movedSecretTest(
+  const test = movedSecretTest(
     {
       baseline: snapshot ?? properties,
       properties,
-      ...(snapshot === undefined && { neverRead }),
+      neverRead,
       publicTokens,
-      placed: new Set([...(isRenderedElsewhere(properties) ? RENDERED_DEFINITION_KEYS : [])]),
+      placed: new Set(isRenderedElsewhere(properties) ? RENDERED_DEFINITION_KEYS : []),
     },
     readback,
     isSecretReference
+  );
+  return new Map(
+    propertiesWithMovedSecrets(bag, test).map((key) => [
+      key,
+      isFromSnapshot(input, key)
+        ? snapshot![key]
+        : recordedProperty(key, { baseline: properties, neverRead }),
+    ])
+  );
+}
+
+/** An import may have another template than the snapshot, which can hold a new secret in clear. */
+const isFromSnapshot = ({ moved, unsent, properties }: OffTemplateEchoInput, key: string) =>
+  moved?.snapshot !== undefined && !(unsent && Object.hasOwn(properties, key));
+
+/** `bag` with other values for some of its properties, `undefined` for none. */
+export function withPropertiesReplaced(
+  bag: Record<string, unknown>,
+  values: ReadonlyMap<string, unknown>
+): Record<string, unknown> {
+  if (values.size === 0) return bag;
+  return Object.fromEntries(
+    Object.entries({ ...bag, ...Object.fromEntries(values) }).filter(
+      ([key, value]) => value !== undefined || !values.has(key)
+    )
   );
 }
 

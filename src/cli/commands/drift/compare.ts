@@ -19,7 +19,11 @@ import {
   treesOfTexts,
   secretReferenceTest,
 } from '../../../deployment/secret-redaction/off-template-echo.js';
-import { movedSecretTest } from '../../../deployment/secret-redaction/moved-secret.js';
+import {
+  movedSecretTest,
+  propertiesWithMovedSecrets,
+  recordedProperty,
+} from '../../../deployment/secret-redaction/moved-secret.js';
 import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
 import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
 import {
@@ -59,6 +63,7 @@ import {
   withUnreadFromBaseline,
 } from '../../../provisioning/unread-keys.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
+import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import { withholdUnexplained } from './withheld-members.js';
 
@@ -260,17 +265,20 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   );
   const keysOf = (change: PropertyDrift): readonly string[] =>
     change.keys ?? change.path.split('.');
-  const moved = movedSecretTest(
-    {
-      baseline,
-      resolved: comparisonBaseline,
-      properties: resource.properties ?? {},
-      publicTokens: new Set([region, ...(stackName === undefined ? [] : [stackName])]),
-      ...(!useObserved && { neverRead: getSettledWriteOnlyPropertyPaths(resource.resourceType) }),
-    },
-    aws,
-    secretReferenceTest()
-  );
+  const movedRecord = {
+    baseline,
+    resolved: comparisonBaseline,
+    properties: resource.properties ?? {},
+    publicTokens: new Set([region, ...(stackName === undefined ? [] : [stackName])]),
+    neverRead: neverReadPathsOf(provider, resource.resourceType, resource.properties),
+  };
+  const moved = movedSecretTest(movedRecord, aws, secretReferenceTest());
+  // Without a snapshot, an accept starts one from all that AWS returned.
+  const recordedInstead = useObserved
+    ? []
+    : propertiesWithMovedSecrets(aws, moved)
+        .filter((key) => moved.isLost(key) && !strayTests.has(key))
+        .map((key) => [key, recordedProperty(key, movedRecord)] as const);
   const isStray = (change: PropertyDrift): boolean => {
     const key = keysOf(change)[0]!;
     const inDefinition = strayTests.get(key);
@@ -398,6 +406,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       resourceType: resource.resourceType,
       ...reported,
       ...(withheld && { withheld }),
+      ...(recordedInstead.length > 0 && { recordedInstead }),
       withoutStrayKeys: (path) => {
         const keys = path.split('.');
         const at = keys.findIndex((key, i) => i > 0 && isStrayName(keys[0]!, key));

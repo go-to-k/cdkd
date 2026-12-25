@@ -1,4 +1,4 @@
-import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
+import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import type { RecordedProvenanceFields } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { isDeepStrictEqual } from 'node:util';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
@@ -260,6 +260,10 @@ export async function runAccept(
           existing.observedProperties === undefined
             ? structuredClone(outcome.awsProperties)
             : (JSON.parse(JSON.stringify(existing.observedProperties)) as Record<string, unknown>);
+        for (const [key, value] of outcome.recordedInstead ?? []) {
+          if (value === undefined) delete newBaseline[key];
+          else newBaseline[key] = structuredClone(value);
+        }
         const accepted: PropertyDrift[] = [];
         for (const change of outcome.changes) {
           const withheld = withheldAcceptRefusal(change, outcome.withheld);
@@ -427,7 +431,15 @@ export async function runAccept(
             isEditable: existing.observedProperties === undefined,
             moved: {
               snapshot: existing.observedProperties,
-              neverRead: getSettledWriteOnlyPropertyPaths(outcome.resourceType),
+              neverRead: neverReadPathsOf(
+                regionScope(report.region).registry.getProviderFor({
+                  resourceType: outcome.resourceType,
+                  provisionedBy: existing.provisionedBy,
+                }).provider,
+                outcome.resourceType,
+                existing.properties
+              ),
+              maskedLeaves: existing.observedMaskedLeaves,
             },
           },
           new Set([report.region, report.stackName])
