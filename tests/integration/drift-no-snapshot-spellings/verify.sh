@@ -174,8 +174,8 @@ ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 JOB_ARN="arn:aws:glue:${REGION}:${ACCOUNT_ID}:job/$(physical_id Job)"
 aws glue tag-resource --region "${REGION}" --resource-arn "${JOB_ARN}" --tags-to-add team=changed
 
-WEB_ACL="$(physical_id WebAcl)" # Name|Id|Scope
-IFS='|' read -r WEB_ACL_NAME WEB_ACL_ID _ <<<"${WEB_ACL}"
+WEB_ACL="$(physical_id WebAcl)" # arn:...:regional/webacl/<name>/<id>
+IFS='/' read -r _ _ WEB_ACL_NAME WEB_ACL_ID <<<"${WEB_ACL}"
 aws wafv2 get-web-acl --region "${REGION}" --scope REGIONAL --name "${WEB_ACL_NAME}" --id "${WEB_ACL_ID}" \
   --output json >"${WORK_DIR}/acl.json"
 FRAGMENT='.Statement.ByteMatchStatement.FieldToMatch.UriFragment.FallbackBehavior'
