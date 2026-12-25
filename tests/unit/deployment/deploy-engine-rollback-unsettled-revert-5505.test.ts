@@ -42,6 +42,7 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { noteAcceptedCall } from '../../../src/utils/accepted-writes.js';
+import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 import { acceptedWriteNoter } from '../../../src/deployment/deploy-engine/update-in-place/unsettled-marks.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
@@ -90,7 +91,9 @@ async function deploy(opts: {
   /** `unsettledInTransition`'s answer per poll; absent = no hook. */
   moving?: (poll: number) => string[];
   /** What AWS holds now, per read (`readUnsettled`). */
-  live?: (call: number) => Record<string, unknown>;
+  live?: (call: number, asked: Record<string, unknown>) => Record<string, unknown>;
+  /** `unsettledReadHides`: the paths a read leaves out unless asked. */
+  hides?: string[];
   options?: Record<string, unknown>;
   /** Set the user's Ctrl-C (`userInterrupted`) when this answers true for a poll. */
   interruptAt?: (poll: number) => boolean;
@@ -140,7 +143,12 @@ async function deploy(opts: {
   if (opts.read !== undefined) provider['readCurrentState'] = vi.fn(opts.read);
   if (opts.live !== undefined) {
     const live = opts.live;
-    provider['readUnsettled'] = vi.fn(async () => live(calls.length));
+    provider['readUnsettled'] = vi.fn(async (...args: unknown[]) =>
+      live(calls.length, args[4] as Record<string, unknown>)
+    );
+  }
+  if (opts.hides !== undefined) {
+    provider['unsettledReadHides'] = (path: string) => opts.hides!.includes(path);
   }
   const state: StackState = {
     version: 15,
@@ -1504,6 +1512,80 @@ describe('an update that fails after AWS accepted a write, in a provider that ma
     const run = await partlyMarked({ noRollback: true });
     expect(run.saved?.resources['S']?.unsettledProperties).toEqual([ENC]);
     expect(failedOps(run)[0]).toMatchObject({ ownUpdateMarked: true, acceptedWrite: true });
+  });
+});
+
+describe('a member the read hides (go-to-k/cdkd#9327)', () => {
+  const recorded = { DeliveryStreamName: 'stream', [ENC]: { KeyType: 'A' } };
+  const failing = templateOf({ DeliveryStreamName: 'stream', [ENC]: { KeyType: 'B', Hidden: 'sent' } });
+  const hiding = (Hidden: string) => ({
+    hides: [`${ENC}.Hidden`],
+    live: (_call: number, asked: Record<string, unknown>) => {
+      const shown = 'Hidden' in (asked[ENC] as object);
+      return { [ENC]: { KeyType: 'B', ...(shown && { Hidden }) } };
+    },
+  });
+  const laterDeploy = async (Hidden: string): Promise<Run> => {
+    const first = await deploy({
+      record: { properties: recorded },
+      template: failing,
+      update: failsThen(),
+      options: { noRollback: true },
+    });
+    return deploy({
+      record: first.saved!.resources['S']!,
+      template: templateOf(recorded),
+      journal: first.segments,
+      update: async () => undefined,
+      ...hiding(Hidden),
+    });
+  };
+
+  it('is undone by the automatic rollback', async () => {
+    const run = await deploy({
+      record: { properties: recorded },
+      template: failing,
+      update: failsThen(),
+      ...hiding('sent'),
+    });
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls[1]!.prev[ENC]).toEqual({ KeyType: 'B', Hidden: 'sent' });
+  });
+
+  it('is undone by the next deploy after --no-rollback', async () => {
+    const run = await laterDeploy('sent');
+    expect(run.calls.map((call) => call.prev[ENC])).toEqual([{ KeyType: 'B', Hidden: 'sent' }]);
+  });
+
+  it('is left alone, with a warning, when AWS holds another value', async () => {
+    const run = await laterDeploy('theirs');
+    expect(run.calls.map((call) => call.prev[ENC])).toEqual([{ KeyType: 'B' }]);
+    expect(warned(`${ENC}.Hidden`)).toBe(true);
+  });
+});
+
+describe('a key the next deploy cannot set back in place (go-to-k/cdkd#9326)', () => {
+  it('is sent from the record the second time, so the rest of the update goes on', async () => {
+    const first = await deploy({
+      record: { properties: { K: 1 } },
+      template: templateOf({ K: 2 }),
+      update: async () => {
+        accept('UpdateServiceCommand');
+        throw failure('did not reach steady state');
+      },
+      options: { noRollback: true },
+    });
+    const run = await deploy({
+      record: { properties: { K: 1 } },
+      template: templateOf({ K: 1 }),
+      journal: first.segments,
+      update: async (call) => {
+        if (call === 0) throw new ResourceUpdateNotSupportedError(TYPE, 'S', 'K cannot change');
+      },
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls.map((call) => call.prev['K'])).toEqual([2, 1]);
+    expect(warned('K')).toBe(true);
   });
 });
 
