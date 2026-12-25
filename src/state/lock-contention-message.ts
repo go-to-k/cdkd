@@ -14,6 +14,7 @@ import {
 export { commandHole, shellQuote };
 import { DEFAULT_STATE_PREFIX } from './state-prefix.js';
 import type { LockManager } from './lock-manager.js';
+import { lockHolderLiveness, type LockHolderLiveness } from './lock-holder-liveness.js';
 
 export interface LockRecoveryContext {
   profile?: string | undefined;
@@ -191,7 +192,7 @@ export async function buildLockContentionMessage(args: LockContentionArgs): Prom
   const { lockManager, stackName, region, subject = 'stack', recovery, heldClause, suffix } = args;
 
   let held = heldClause ?? 'another cdkd process holds it';
-  let sawHolder = false;
+  let liveness: LockHolderLiveness | undefined;
   try {
     const info = await lockManager.getLockInfo(stackName, region);
     if (info) {
@@ -203,16 +204,32 @@ export async function buildLockContentionMessage(args: LockContentionArgs): Prom
         : `held by an unnamed holder`;
       held = `${heldClause ? `${heldClause} — ` : ''}${holder}, ${expires}`;
       // Set last, and only for a named holder: setting it earlier can pair the degraded fallback
-      // wording with the confident "still running" advice.
-      if (owner) sawHolder = true;
+      // wording with a verdict about the holder.
+      if (owner) liveness = lockHolderLiveness(info.owner);
     }
   } catch {
     // Best-effort: a read error must not mask the contention.
   }
 
-  const advice = sawHolder
-    ? `That process is still running — wait for it to finish. Only if you are certain it is gone`
-    : `Wait for it to finish, or if you are certain no other process is active`;
+  // `verdict` must read whole on its own: the no-command branch below drops `beforeCommand`.
+  const [verdict, beforeCommand] =
+    liveness === undefined
+      ? ['Wait for it to finish.', 'If you are certain no other process is active']
+      : liveness.state === 'running'
+        ? [
+            'That process is still running — wait for it to finish.',
+            'Only if you are certain it is gone',
+          ]
+        : liveness.state === 'gone'
+          ? [
+              `No process ${liveness.pid} is running on this machine, so that run was probably ` +
+                `killed or crashed.`,
+              'If no other cdkd process is working on the stack',
+            ]
+          : [
+              'If that run is still working, wait for it to finish.',
+              'Only if you are certain it is gone',
+            ];
 
   // The command goes last and unwrapped: wrapping it in quotes collides with shellQuote and breaks
   // pasting.
@@ -227,7 +244,7 @@ export async function buildLockContentionMessage(args: LockContentionArgs): Prom
 
   if (!recoveryCommand) {
     return (
-      `${head} ${advice}. ` +
+      `${head} ${verdict} ` +
       `No recovery command can be shown: ${UNREPRODUCIBLE_LOCK_VALUES} recorded ` +
       `for this lock cannot be reproduced safely on a command line (changed by ` +
       `sanitizing, unrenderable, empty, too long, not a plain identifier, beginning with ` +
@@ -239,5 +256,5 @@ export async function buildLockContentionMessage(args: LockContentionArgs): Prom
     );
   }
 
-  return `${head} ${advice}, run: ${recoveryCommand}`;
+  return `${head} ${verdict} ${beforeCommand}, run: ${recoveryCommand}`;
 }
