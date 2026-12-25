@@ -155,18 +155,20 @@ export function withDocumentsMasked(
 ): Record<string, unknown> {
   const { isSecretReference, sent, source, secretTexts, isEditable, isStored, proof } = evidence;
   const readback = evidence.readback ?? bag;
+  const isSaved = sent !== undefined || isStored === true;
   const isProven =
     proof !== undefined && proof === documentProofOf(properties, bag, isSecretReference);
   let out = bag;
   const put = (at: readonly (string | number)[], next: unknown): void => {
     const held = valueAtCoordinate(out, at);
     if (next === held) return;
-    // Unsent, a mask below the property would read as drift, not as an incomplete snapshot.
-    const isWhole = sent === undefined && isMaskLeaf(next);
+    // Read by drift, a mask below the property would be an edit, not an incomplete snapshot. A save
+    // lists its place, and a rollback restores from what stands beside it.
+    const isWhole = !isSaved && isMaskLeaf(next);
     out = replaceAtCoordinates(out, [
       { coordinate: isWhole ? at.slice(0, 1) : [...at], value: next },
     ]);
-    if (sent !== undefined) newlyMasked(held, next, at).forEach(onHidden);
+    if (isSaved) newlyMasked(held, next, at).forEach(onHidden);
   };
   /** The place of the text or number that holds a declared object, if one does. */
   const textAbove = (coordinate: NoEchoCoordinate): (string | number)[] | undefined => {
@@ -263,7 +265,7 @@ export function withDocumentsMasked(
         if (!isUnresolved && !isDocumentText(held)) continue;
       }
       out = replaceAtCoordinates(out, [{ coordinate: place, value: SECRET_MASK }]);
-      if (sent !== undefined) onHidden(place);
+      if (isSaved) onHidden(place);
     }
     const trees = places.filter((place) => {
       const held = valueAtCoordinate(out, place);
