@@ -71,5 +71,28 @@ changes and the table stays missing. `CDKD_INTEG_REPLACE_STOP_MODES` (`kill`,
 `CDKD_INTEG_DESTROY_STOP_MODES=none CDKD_INTEG_REMOVAL_STOP_MODES=none CDKD_INTEG_REPLACE_STOP_MODES=kill`
 runs the replacement kill arm by itself.
 
+Then an automatic-rollback arm (issue
+[#9242](https://github.com/go-to-k/cdkd/issues/9242)) deploys with
+`CDKD_TEST_ROLLBACK=true`: it adds a Kinesis stream `RbStream`, sets the
+queue's `VisibilityTimeout` to 60 (the queue now depends on `RbStream`) and
+adds a queue `RbBad` whose `MessageRetentionPeriod` AWS refuses. The automatic
+rollback reverts the queue, then deletes `RbStream`; the arm waits for
+`Rollback: Deleting created resource RbStream` and for AWS to report the
+stream no longer `ACTIVE`, then stops the deploy with `kill -KILL` (exit
+`137`). The log must show the queue `restored successfully` before the stop.
+`state.json` must keep `RbStream`'s record named by a `destroyUnsettled`
+marker with `by: "deploy"`, and the queue's record must already be reverted.
+After the delete settles, a fix-forward deploy (`CDKD_TEST_ROLLBACK_FIXED=true`
+makes `RbBad` valid) must print exactly one
+`was deleted by an earlier cdkd deploy; re-creating it.` line, `RbStream` must
+be `ACTIVE`, the queue's `VisibilityTimeout` must read 60 in AWS, and
+`state.json` must carry no marker. The marker verdict is checked after that,
+so a pre-fix run fails on its symptom: the deploy reports `RbStream` and the
+queue unchanged, the stream stays missing and the queue keeps 30. A deploy of
+the base template then removes the arm's resources.
+`CDKD_INTEG_ROLLBACK_STOP_MODES` (`kill`, `none`) selects it, so
+`CDKD_INTEG_DESTROY_STOP_MODES=none CDKD_INTEG_REMOVAL_STOP_MODES=none CDKD_INTEG_REPLACE_STOP_MODES=none`
+runs the rollback arm by itself.
+
 Finally a destroy runs to completion and every resource and `state.json` are
 asserted gone.

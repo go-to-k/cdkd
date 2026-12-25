@@ -35,12 +35,14 @@ import {
 import { updatePartialMessage, updatePartialReason } from '../update-outcome.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import { restoreHeldInlinePolicies } from './replay-inline-policy-restore.js';
+import { markedReplayDelete, replayReplaceHooks } from './replay-delete-marks.js';
 import type { RollbackExecutorContext, FailedOperation, FailedOpReplayResult } from './types.js';
 import { ReplayResolvers, redactRollbackRecord } from './replay-secrets.js';
 import {
   deepEqual,
   classifyFailedOp,
   failedOpOwnRecord,
+  keptAccessKeyRecord,
   recordUnderIdIsNotOwn,
   recheckMismatchedFailedCreate,
 } from './plan.js';
@@ -507,12 +509,14 @@ export async function replayFailedOperationsUnbound(
               )
             );
           const sendFailedCreateDelete = (): ReturnType<typeof provider.delete> =>
-            deleteWithRollbackRetry(provider, deleteFailedCreate, op.logicalId, {
-              logger,
-              isInterrupted: options.isInterrupted,
-              mask,
-              removeProtection,
-            });
+            markedReplayDelete(failedCreateRecord && ctx.deleteMarks, op.logicalId, () =>
+              deleteWithRollbackRetry(provider, deleteFailedCreate, op.logicalId, {
+                logger,
+                isInterrupted: options.isInterrupted,
+                mask,
+                removeProtection,
+              })
+            );
           const failedCreateDelete = await (options.ownDeadline === true
             ? withOwnDeleteDeadline(
                 {
@@ -756,6 +760,7 @@ export async function replayFailedOperationsUnbound(
                     replayingState: true,
                     ...(attemptedBag !== undefined && { previousIsAttempted: ownMarksLost(op, current) ? ('marks-lost' as const) : (true as const) }), // prettier-ignore
                     markAttempted: owed.markAttempted,
+                    ...replayReplaceHooks(ctx.deleteMarks, op.logicalId),
                     recordedAttributes: current.attributes,
                     recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                     ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
@@ -985,15 +990,4 @@ export async function replayFailedOperationsUnbound(
   result.remainingFailedOps = journaled.filter((op) => pending.has(op));
   result.newCopyOf = (op) => newCopies.of(op);
   return result;
-}
-
-function keptAccessKeyRecord(op: FailedOperation): ResourceState | undefined {
-  if (op.resourceType !== 'AWS::IAM::AccessKey') return undefined;
-  if (typeof op.physicalId !== 'string' || op.physicalId === '') return undefined;
-  return {
-    physicalId: op.physicalId,
-    resourceType: op.resourceType,
-    properties: {},
-    ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
-  };
 }

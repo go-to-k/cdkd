@@ -63,6 +63,7 @@ import {
   recordAfterRollbackUpdate,
 } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
+import { markedReplayDelete, replayReplaceHooks } from './replay-delete-marks.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import {
@@ -337,11 +338,8 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           }
         )
       );
-    const readoptDelete = await deleteWithRollbackRetry(
-      newDeleteProvider,
-      sendReadoptDelete,
-      op.logicalId,
-      s
+    const readoptDelete = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
+      deleteWithRollbackRetry(newDeleteProvider, sendReadoptDelete, op.logicalId, s)
     ).catch((error: unknown) => {
       throw markRethrownDeleteFailure(error, current.physicalId);
     });
@@ -593,6 +591,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
             expectedRegion: ctx.region,
             replayingState: true,
             markAttempted: owed.markAttempted,
+            ...replayReplaceHooks(ctx.deleteMarks, op.logicalId),
             ...restoredObservedContext(restored),
             ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
             recordedAttributes: current.attributes,

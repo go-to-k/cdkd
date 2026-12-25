@@ -1,12 +1,16 @@
 ----------------------- MODULE CdkdDestroyInterrupt ------------------------
-(* go-to-k/cdkd#9194, #9207, #9227. `cdkd destroy`, and a deploy's cleanup pass
+(* go-to-k/cdkd#9194, #9207, #9227, #9242. `cdkd destroy`, and a deploy's cleanup pass
    deleting the resources removed from its template, drop a resource's record
    only after its delete returns; a deploy replacing a resource by deleting the
    old one before its successor's record is saved (Op = "replace") rewrites the
    record only after the successor exists. A force-quit (the second Ctrl-C) or a kill
    while a delete is in flight leaves the record of a resource AWS already
    deleted; the next `cdkd deploy`, whose template declares it (a removal added
-   back), must not read that record as a live, unchanged resource.
+   back), must not read that record as a live, unchanged resource. A failed
+   deploy's automatic rollback (Op = "rollback") deletes what the deploy
+   created and reverts what it updated; the next deploy goes forward again
+   with the failed deploy's template, so a record a kill left at the failed
+   deploy's values must not read as unchanged either.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/cli/commands/destroy-runner/under-lock.ts
@@ -18,6 +22,9 @@
      src/deployment/deploy-engine/execute/removal-marker.ts
      src/deployment/deploy-engine/replacement/delete-marker.ts
      src/deployment/deploy-engine/execute/provision-node.ts
+     src/deployment/rollback-executor/replay-delete-marks.ts
+     src/deployment/rollback-executor/revert-write-marks.ts
+     src/deployment/deploy-engine/rollback/step-saves.ts
 
    Code map (destroy; the removal pass's twin after each "/"):
      MarkAll       write A: the save of `destroyUnsettled` (every record
@@ -62,6 +69,25 @@
      Kill          as above; a force-quit's flush saves the same marker, so it is
                    the same step here.
 
+   Rollback map (Op = "rollback"; odd r: a created resource the rollback
+   deletes, even r: an in-place update it reverts):
+     BeginB        the save before the first step naming every in-place
+                   revert's keys `unsettledProperties` (revert-write-marks.ts#RevertWriteMarks,
+                   step-saves.ts#rollbackStepHooks begin).
+     MarkB(r)      the marker save naming r before its delete
+                   (replay-delete-marks.ts#markedReplayDelete).
+     SendB(r)      the delete sent (replay-orphan-delete.ts and the other
+                   marked arms); the in-memory record leaves.
+     RevertB(r)    the revert's update sent; AWS holds the old values; the
+                   in-memory record is rebuilt from them.
+     SaveB(r)      the step's save (`afterOp`): the record as rebuilt, its mark
+                   and its unsettled keys dropped in one body.
+     FinishB       the save after the rollback, when every step ran.
+     Kill          as above; nothing more is written.
+     Deploy        a record AWS reports gone is dropped and created; a record
+                   whose values differ from the template, or that names a key
+                   unsettled, is updated to it; any other is left as it is.
+
    Assumptions: the template declares every resource; an existence read is
    conclusive (an unreadable one refuses the deploy, which changes nothing);
    a resource a delete was sent for is gone at once, never "still deleting".
@@ -71,7 +97,9 @@
    Mode = "none" is main before #9194 for a destroy, before #9207 for a
    removal pass and before #9227 for a replacement (no marker); "flushOnly" writes B but not A, which a kill
    defeats; "finishClears" clears the marker at Finish over an abandoned
-   delete. *)
+   delete. For Op = "rollback", "none" is main before #9242 (one save after the
+   whole rollback); "stepOnly" saves after each step but marks nothing, which a
+   kill between a send and its save defeats. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS N, Mode, Op
@@ -79,8 +107,16 @@ CONSTANTS N, Mode, Op
 Res == 1..N
 
 \* recNew[r]: the record names the replacement's successor; copy[r]: it exists.
-VARIABLES aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew
-vars == <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
+\* Op = "rollback": done[r] the step ran, saved[r] its save landed; val[r] the
+\* values AWS holds, recVal[r] the saved record's; unsettled: records naming
+\* their keys unsettled.
+VARIABLES aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew,
+          done, saved, val, recVal, unsettled
+rbVars == <<done, saved, val, recVal, unsettled>>
+vars == <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew, rbVars>>
+
+Del == {r \in Res : r % 2 = 1}
+Rev == Res \ Del
 
 Init ==
   /\ aws = [r \in Res |-> "live"]
@@ -89,9 +125,16 @@ Init ==
   /\ notGone = {}
   /\ marked = FALSE
   /\ suspect = {}
-  /\ phase = IF Op = "destroy" THEN "start" ELSE "replacing"
+  /\ phase = CASE Op = "destroy" -> "start"
+              [] Op = "replace" -> "replacing"
+              [] OTHER -> "rbStart"
   /\ copy = [r \in Res |-> FALSE]
   /\ recNew = [r \in Res |-> FALSE]
+  /\ done = [r \in Res |-> FALSE]
+  /\ saved = [r \in Res |-> FALSE]
+  /\ val = [r \in Res |-> "new"]
+  /\ recVal = [r \in Res |-> "new"]
+  /\ unsettled = {}
 
 MarkAll ==
   /\ phase = "start"
@@ -100,6 +143,7 @@ MarkAll ==
        THEN /\ marked' = TRUE /\ suspect' = Res
        ELSE UNCHANGED <<marked, suspect>>
   /\ UNCHANGED <<aws, rec, inFlight, notGone, copy, recNew>>
+  /\ UNCHANGED rbVars
 
 Send(r) ==
   /\ phase = "destroying"
@@ -107,6 +151,7 @@ Send(r) ==
   /\ inFlight' = inFlight \cup {r}
   /\ aws' = [aws EXCEPT ![r] = "gone"]
   /\ UNCHANGED <<rec, notGone, marked, suspect, phase, copy, recNew>>
+  /\ UNCHANGED rbVars
 
 Settle(r) ==
   /\ phase = "destroying"
@@ -114,6 +159,7 @@ Settle(r) ==
   /\ inFlight' = inFlight \ {r}
   /\ rec' = [rec EXCEPT ![r] = FALSE]
   /\ UNCHANGED <<aws, notGone, marked, suspect, phase, copy, recNew>>
+  /\ UNCHANGED rbVars
 
 Abandon(r) ==
   /\ phase = "destroying"
@@ -121,11 +167,12 @@ Abandon(r) ==
   /\ inFlight' = inFlight \ {r}
   /\ notGone' = notGone \cup {r}
   /\ UNCHANGED <<aws, rec, marked, suspect, phase, copy, recNew>>
+  /\ UNCHANGED rbVars
 
 Kill ==
-  /\ phase \in {"start", "destroying", "replacing"}
+  /\ phase \in {"start", "destroying", "replacing", "rbStart", "rollingBack"}
   /\ phase' = "stopped"
-  /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, copy, recNew>>
+  /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, copy, recNew, rbVars>>
 
 ForceQuit ==
   /\ phase = "destroying"
@@ -136,6 +183,7 @@ ForceQuit ==
             \/ UNCHANGED <<marked, suspect>>
        ELSE UNCHANGED <<marked, suspect>>
   /\ UNCHANGED <<aws, rec, inFlight, notGone, copy, recNew>>
+  /\ UNCHANGED rbVars
 
 Finish ==
   /\ phase = "destroying"
@@ -145,6 +193,7 @@ Finish ==
        THEN /\ marked' = (notGone # {}) /\ suspect' = notGone
        ELSE /\ marked' = FALSE /\ suspect' = {}
   /\ UNCHANGED <<aws, rec, inFlight, notGone, copy, recNew>>
+  /\ UNCHANGED rbVars
 
 MarkR(r) ==
   /\ phase = "replacing" /\ Mode = "fixed"
@@ -152,6 +201,7 @@ MarkR(r) ==
   /\ marked' = TRUE
   /\ suspect' = suspect \cup {r}
   /\ UNCHANGED <<aws, rec, inFlight, notGone, phase, copy, recNew>>
+  /\ UNCHANGED rbVars
 
 SendR(r) ==
   /\ phase = "replacing"
@@ -159,12 +209,14 @@ SendR(r) ==
   /\ Mode = "fixed" => r \in suspect
   /\ aws' = [aws EXCEPT ![r] = "gone"]
   /\ UNCHANGED <<rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
+  /\ UNCHANGED rbVars
 
 CreateR(r) ==
   /\ phase = "replacing"
   /\ aws[r] = "gone" /\ ~copy[r]
   /\ copy' = [copy EXCEPT ![r] = TRUE]
   /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, phase, recNew>>
+  /\ UNCHANGED rbVars
 
 SaveR(r) ==
   /\ phase = "replacing"
@@ -173,15 +225,72 @@ SaveR(r) ==
   /\ suspect' = suspect \ {r}
   /\ marked' = (suspect \ {r} # {})
   /\ UNCHANGED <<aws, rec, inFlight, notGone, phase, copy>>
+  /\ UNCHANGED rbVars
 
 FinishR ==
   /\ phase = "replacing"
   /\ \A r \in Res : recNew[r]
   /\ phase' = "stopped"
   /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, copy, recNew>>
+  /\ UNCHANGED rbVars
+
+BeginB ==
+  /\ phase = "rbStart"
+  /\ phase' = "rollingBack"
+  /\ unsettled' = IF Mode = "fixed" THEN Rev ELSE {}
+  /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, copy, recNew>>
+  /\ UNCHANGED <<done, saved, val, recVal>>
+
+MarkB(r) ==
+  /\ phase = "rollingBack" /\ Mode = "fixed"
+  /\ r \in Del /\ ~done[r] /\ r \notin suspect
+  /\ marked' = TRUE
+  /\ suspect' = suspect \cup {r}
+  /\ UNCHANGED <<aws, rec, inFlight, notGone, phase, copy, recNew, rbVars>>
+
+SendB(r) ==
+  /\ phase = "rollingBack"
+  /\ r \in Del /\ ~done[r]
+  /\ Mode = "fixed" => r \in suspect
+  /\ aws' = [aws EXCEPT ![r] = "gone"]
+  /\ done' = [done EXCEPT ![r] = TRUE]
+  /\ UNCHANGED <<rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
+  /\ UNCHANGED <<saved, val, recVal, unsettled>>
+
+RevertB(r) ==
+  /\ phase = "rollingBack"
+  /\ r \in Rev /\ ~done[r]
+  /\ val' = [val EXCEPT ![r] = "old"]
+  /\ done' = [done EXCEPT ![r] = TRUE]
+  /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
+  /\ UNCHANGED <<saved, recVal, unsettled>>
+
+SaveB(r) ==
+  /\ phase = "rollingBack" /\ Mode \in {"fixed", "stepOnly"}
+  /\ done[r] /\ ~saved[r]
+  /\ saved' = [saved EXCEPT ![r] = TRUE]
+  /\ rec' = IF r \in Del THEN [rec EXCEPT ![r] = FALSE] ELSE rec
+  /\ recVal' = IF r \in Rev THEN [recVal EXCEPT ![r] = "old"] ELSE recVal
+  /\ suspect' = suspect \ {r}
+  /\ marked' = (suspect \ {r} # {})
+  /\ unsettled' = unsettled \ {r}
+  /\ UNCHANGED <<aws, inFlight, notGone, phase, copy, recNew, done, val>>
+
+FinishB ==
+  /\ phase = "rollingBack"
+  /\ \A r \in Res : done[r]
+  /\ phase' = "stopped"
+  /\ rec' = [r \in Res |-> r \notin Del]
+  /\ recVal' = [r \in Res |-> IF r \in Rev THEN "old" ELSE recVal[r]]
+  /\ saved' = [r \in Res |-> TRUE]
+  /\ marked' = FALSE
+  /\ suspect' = {}
+  /\ unsettled' = {}
+  /\ UNCHANGED <<aws, inFlight, notGone, copy, recNew, done, val>>
 
 \* The template reverts any replacement; a record naming the successor is
-\* replaced back, so it ends live as any re-created record does.
+\* replaced back, so it ends live as any re-created record does. Every
+\* resource the next deploy creates or updates holds the template's values.
 Deploy ==
   /\ phase = "stopped"
   /\ LET dropped == IF marked
@@ -190,6 +299,9 @@ Deploy ==
          kept == {r \in Res : rec[r] /\ ~recNew[r] /\ r \notin dropped}
      IN /\ aws' = [r \in Res |-> IF r \in kept THEN aws[r] ELSE "live"]
         /\ rec' = [r \in Res |-> TRUE]
+        /\ val' = [r \in Res |->
+                     IF r \notin kept \/ recVal[r] # "new" \/ r \in unsettled
+                       THEN "new" ELSE val[r]]
   /\ inFlight' = {}
   /\ notGone' = {}
   /\ marked' = FALSE
@@ -197,6 +309,7 @@ Deploy ==
   /\ phase' = "deployed"
   /\ copy' = [r \in Res |-> FALSE]
   /\ recNew' = [r \in Res |-> FALSE]
+  /\ UNCHANGED <<done, saved, recVal, unsettled>>
 
 Done ==
   /\ phase = "deployed"
@@ -206,6 +319,8 @@ Next ==
   \/ MarkAll \/ Kill \/ ForceQuit \/ Finish \/ FinishR \/ Deploy \/ Done
   \/ \E r \in Res : Send(r) \/ Settle(r) \/ Abandon(r)
   \/ \E r \in Res : MarkR(r) \/ SendR(r) \/ CreateR(r) \/ SaveR(r)
+  \/ BeginB \/ FinishB
+  \/ \E r \in Res : MarkB(r) \/ SendB(r) \/ RevertB(r) \/ SaveB(r)
 
 Spec == Init /\ [][Next]_vars
 
@@ -216,9 +331,14 @@ TypeOK ==
   /\ notGone \subseteq Res
   /\ marked \in BOOLEAN
   /\ suspect \subseteq Res
-  /\ phase \in {"start", "destroying", "replacing", "stopped", "deployed"}
+  /\ phase \in {"start", "destroying", "replacing", "rbStart", "rollingBack", "stopped", "deployed"}
   /\ copy \in [Res -> BOOLEAN]
   /\ recNew \in [Res -> BOOLEAN]
+  /\ done \in [Res -> BOOLEAN]
+  /\ saved \in [Res -> BOOLEAN]
+  /\ val \in [Res -> {"new", "old"}]
+  /\ recVal \in [Res -> {"new", "old"}]
+  /\ unsettled \subseteq Res
 
 \* A record naming a gone resource is always a suspect while the run is
 \* stopped: the deploy can find it.
@@ -226,7 +346,8 @@ GoneRecordSuspect ==
   phase = "stopped" =>
     \A r \in Res : (rec[r] /\ ~recNew[r] /\ aws[r] = "gone") => (marked /\ r \in suspect)
 
-\* After the deploy every resource its state records exists in AWS.
+\* After the deploy every resource its state records exists in AWS and holds
+\* the template's values.
 DeployConverges ==
-  phase = "deployed" => \A r \in Res : rec[r] => aws[r] = "live"
+  phase = "deployed" => \A r \in Res : rec[r] => (aws[r] = "live" /\ val[r] = "new")
 ===========================================================================

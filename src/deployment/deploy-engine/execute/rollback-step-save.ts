@@ -1,0 +1,114 @@
+import { crossStackReadsForPartialSave } from '../../deploy-engine.js';
+import { supersededAfterRollback, withoutSuperseded } from '../../superseded-resources.js';
+import {
+  STATE_SCHEMA_VERSION_CURRENT,
+  type ResourceState,
+  type StackOrphanRecord,
+  type StackState,
+  type SupersededResourceRecord,
+  exportNamesCarriedFrom,
+  stackInstanceIdCarriedFrom,
+  orphansAfterRollback,
+  skippedOutputsCarriedFrom,
+} from '../../../types/state.js';
+import { retiredAfterRollback, type RolledBackCreate } from '../../../state/name-generation.js';
+import { movedOutputs } from '../../rollback-executor/revision-readers.js';
+import { RevertWriteMarks } from '../../rollback-executor/revert-write-marks.js';
+import type { CompletedOperation } from '../../rollback-executor.js';
+import { displacedKeyRecorder } from '../../retained-readoption.js';
+import { retryStateSaveOverOwnWrite } from '../../../state/state-save-conflict.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
+import type { RollbackStepSaves } from '../rollback/step-saves.js';
+import type { DeployRun } from './run.js';
+
+export interface RolledBackParts {
+  orphans: readonly StackOrphanRecord[];
+  creates: readonly RolledBackCreate[];
+  superseded: readonly SupersededResourceRecord[];
+  revisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
+}
+
+/** The body every save of the automatic rollback writes, a step's or the last. */
+export function postRollbackStateOf(
+  engine: DeployRun['engine'],
+  stackName: string,
+  currentState: StackState,
+  resources: Record<string, ResourceState>,
+  parts: RolledBackParts
+): StackState {
+  return {
+    version: STATE_SCHEMA_VERSION_CURRENT,
+    region: engine.stackRegion,
+    stackName: currentState.stackName,
+    resources,
+    outputs: movedOutputs(currentState, parts.revisionMoves, stackName, engine.logger, 'rollback'),
+    ...exportNamesCarriedFrom(currentState),
+    ...skippedOutputsCarriedFrom(currentState),
+    ...orphansAfterRollback(currentState, [...parts.orphans]),
+    ...stackInstanceIdCarriedFrom(withoutSuperseded(currentState)),
+    ...supersededAfterRollback(
+      currentState,
+      { supersededResources: [...parts.superseded] },
+      resources
+    ),
+    ...retiredAfterRollback(currentState, [...parts.orphans], [...parts.creates]),
+    ...crossStackReadsForPartialSave(
+      currentState,
+      engine.recordedImports,
+      engine.recordedOutputReads,
+      engine.crossStackReadKeyNormalizer()
+    ),
+    lastModified: Date.now(),
+  };
+}
+
+/** Saves after each step of the automatic rollback, so a kill leaves the steps it took recorded. */
+export function rollbackStepSaves(
+  engine: DeployRun['engine'],
+  stackName: string,
+  currentState: StackState,
+  newResources: Record<string, ResourceState>,
+  completedOperations: readonly CompletedOperation[],
+  etag: { current: string | undefined }
+): RollbackStepSaves {
+  const keepDisplacedKeys = displacedKeyRecorder(stackName, engine.logger);
+  const reverts = new RevertWriteMarks(completedOperations, newResources);
+  return {
+    host: currentState,
+    stackName,
+    reverts,
+    save: async (progress) => {
+      if (!(await keepDisplacedKeys(currentState, progress.orphaned))) return false;
+      const body = engine.withParentInfo(
+        postRollbackStateOf(engine, stackName, currentState, reverts.overlay(newResources), {
+          orphans: progress.orphaned,
+          creates: progress.rolledBackCreates,
+          superseded: progress.superseded,
+          revisionMoves: progress.revisionMoves,
+        })
+      );
+      try {
+        etag.current = await engine.stateBackend.saveState(stackName, engine.stackRegion, body, {
+          ...(etag.current !== undefined && { expectedEtag: etag.current }),
+        });
+        return true;
+      } catch {
+        try {
+          etag.current = await retryStateSaveOverOwnWrite(
+            engine.stateBackend,
+            stackName,
+            engine.stackRegion,
+            body
+          );
+          return true;
+        } catch (retryError) {
+          engine.logger.warn(
+            safeMsg`Failed to save state after a rollback step: ${asIsMessage(describeAwsFailure(retryError).detail)}`
+          );
+          return false;
+        }
+      }
+    },
+  };
+}

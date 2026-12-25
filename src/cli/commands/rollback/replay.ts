@@ -95,6 +95,11 @@ import { snapshotSegmentSurvivors } from '../../../deployment/rollback-executor/
 import { withoutUnheldVersions } from '../../../deployment/same-content-versions.js';
 import { segmentCleanupOptions } from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
+  replayDeleteMarks,
+  settlingAfterOp,
+} from '../../../deployment/rollback-executor/replay-delete-marks.js';
+import { RevertWriteMarks } from '../../../deployment/rollback-executor/revert-write-marks.js';
+import {
   STATE_SCHEMA_VERSION_CURRENT,
   type ResourceState,
   type StackState,
@@ -501,6 +506,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const keepDisplacedKeys = displacedKeyRecorder(stackName, logger);
     let started = false;
     let stateSaved = true;
+    let reverts: RevertWriteMarks | undefined;
     const saveState = async (): Promise<void> => {
       stateSaved = false;
       if (declinedRewrite) return;
@@ -521,7 +527,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         ),
         version: STATE_SCHEMA_VERSION_CURRENT,
         region,
-        resources: { ...stateResources },
+        resources: { ...(reverts?.overlay(stateResources) ?? stateResources) },
         outputs: movedOutputs(baseState, revisionMoves, stackName, logger, 'rollback'),
         ...orphansAfterRollback(baseState, mintedOrphans),
         ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
@@ -583,6 +589,19 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
     };
 
+    ctx.deleteMarks = replayDeleteMarks(
+      baseState,
+      async (onStart) => {
+        onStart();
+        await saveState();
+        if (!stateSaved || displacedUnsaved) throw new Error('the state was not saved');
+      },
+      stackName
+    );
+    const saveAfterStep = settlingAfterOp(ctx.deleteMarks, async (logicalId) => {
+      reverts?.done(logicalId);
+      await saveState();
+    });
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
     let totalFailures = 0;
     let totalWarnings = 0;
@@ -630,6 +649,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
+        reverts = new RevertWriteMarks(completedOps, stateResources);
+        if (reverts.size > 0) await saveState();
         const cleanup = segmentCleanupOptions(completedOps.length > 0, supersededHost, baseState);
         const displaced = [
           ...completedSplit.displaced,
@@ -710,7 +731,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     journal,
                   };
                   const failedOpOptions = {
-                    afterOp: saveState,
+                    afterOp: saveAfterStep,
                     isInterrupted: () => interrupted,
                     ...cleanup,
                     onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),

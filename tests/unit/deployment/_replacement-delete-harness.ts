@@ -40,7 +40,11 @@ export interface Harness {
   /** `trace` length when the automatic rollback journaled its start. */
   rollbackStartedAt: number | undefined;
   /** The stored body and what AWS holds after each delete, create and save: what a kill leaves. */
-  trace: Array<{ body: StackState; live: Set<string> }>;
+  trace: Array<{
+    body: StackState;
+    live: Set<string>;
+    values: Record<string, Record<string, unknown>>;
+  }>;
   /** The stored body each time a delete of the named physical id was sent. */
   atDelete: Map<string, StackState>;
   failSaveWhen: (state: StackState) => boolean;
@@ -68,6 +72,10 @@ export interface Harness {
     noRollback?: boolean;
     marker?: StackState['destroyUnsettled'];
     concurrency?: number;
+    /** Resources the deploy creates (`<id>-b`). */
+    creates?: string[];
+    /** Resources the deploy updates in place, `Tag` v1 to v2. */
+    inPlace?: string[];
   }): Promise<{ state: StackState; completedOperations: CompletedOperation[] }>;
 }
 
@@ -78,7 +86,7 @@ export function replacementHarness(): Harness {
     store: { state: undefined },
     saves: [] as StackState[],
     atDelete: new Map<string, StackState>(),
-    trace: [] as Array<{ body: StackState; live: Set<string> }>,
+    trace: [] as Harness['trace'],
     failSaveWhen: (_state: StackState) => false,
     deleteFails: new Map<string, () => Error>(),
     createFails: false,
@@ -91,8 +99,13 @@ export function replacementHarness(): Harness {
     journals: [],
   } as unknown as Harness;
   let entry: Entry = 'delete-first-type';
+  let replacedIds = new Set<string>();
   const snap = (): void => {
-    h.trace.push({ body: structuredClone(h.store.state!), live: new Set(h.live.keys()) });
+    h.trace.push({
+      body: structuredClone(h.store.state!),
+      live: new Set(h.live.keys()),
+      values: structuredClone(Object.fromEntries(h.live)),
+    });
   };
 
   const create = async (logicalId: string, _type: string, props: Record<string, unknown>) => {
@@ -145,18 +158,18 @@ export function replacementHarness(): Harness {
         if (h.otherFailsAfter && logicalId === 'Other') {
           throw new Error('ValidationException: the update was refused');
         }
-        if (entry === 'update-unsupported-fallback' && logicalId !== 'Other') {
+        if (entry === 'update-unsupported-fallback' && replacedIds.has(logicalId)) {
           const error = new Error('the type does not support updates');
           error.name = 'UnsupportedActionException';
           throw error;
         }
-        if (entry === 'provider-delete-first' && logicalId !== 'Other') {
+        if (entry === 'provider-delete-first' && replacedIds.has(logicalId)) {
           await context?.beforeReplace?.('delete-first');
           await del(logicalId, physicalId);
           const made = await create(logicalId, _type, props);
           return { ...made, wasReplaced: true, oldDeletedBeforeCreate: true as const };
         }
-        if (entry === 'provider-create-first' && logicalId !== 'Other') {
+        if (entry === 'provider-create-first' && replacedIds.has(logicalId)) {
           await context?.beforeReplace?.('create-first');
           const made = await create(logicalId, _type, props);
           try {
@@ -173,6 +186,10 @@ export function replacementHarness(): Harness {
           }
           return { ...made, wasReplaced: true };
         }
+        if (h.live.has(physicalId)) {
+          h.live.set(physicalId, { ...props });
+          snap();
+        }
         return { physicalId, wasReplaced: false, attributes: {} };
       }
     ),
@@ -187,6 +204,9 @@ export function replacementHarness(): Harness {
   h.deploy = async (opts = {}) => {
     entry = opts.entry ?? 'delete-first-type';
     const ids = opts.ids ?? ['Link'];
+    const creates = opts.creates ?? [];
+    const inPlace = opts.inPlace ?? [];
+    replacedIds = new Set(ids);
     const type =
       entry === 'delete-first-type'
         ? DELETE_FIRST_TYPE
@@ -233,7 +253,7 @@ export function replacementHarness(): Harness {
       } as unknown as never,
       {
         getDirectDependencies: (_dag: unknown, id: string) =>
-          h.otherFailsAfter && id === 'Other' ? ids : [],
+          h.otherFailsAfter && id === 'Other' ? [...ids, ...creates, ...inPlace] : [],
       } as unknown as never,
       {} as unknown as never,
       registry as unknown as never,
@@ -308,6 +328,37 @@ export function replacementHarness(): Harness {
         ],
       } as unknown as ResourceChange);
     }
+    for (const id of creates) {
+      templateResources[id] = { Type: PLAIN_TYPE, Properties: { Side: 'b' } };
+      changes.set(id, {
+        logicalId: id,
+        changeType: 'CREATE',
+        resourceType: PLAIN_TYPE,
+        desiredProperties: { Side: 'b' },
+      } as unknown as ResourceChange);
+    }
+    for (const id of inPlace) {
+      resources[id] = {
+        physicalId: `${id}-1`,
+        resourceType: PLAIN_TYPE,
+        properties: { Tag: 'v1' },
+        attributes: {},
+        dependencies: [],
+        provisionedBy: 'sdk',
+      } as ResourceState;
+      h.live.set(`${id}-1`, { Tag: 'v1' });
+      templateResources[id] = { Type: PLAIN_TYPE, Properties: { Tag: 'v2' } };
+      changes.set(id, {
+        logicalId: id,
+        changeType: 'UPDATE',
+        resourceType: PLAIN_TYPE,
+        currentProperties: { Tag: 'v1' },
+        desiredProperties: { Tag: 'v2' },
+        propertyChanges: [
+          { path: 'Tag', oldValue: 'v1', newValue: 'v2', requiresReplacement: false },
+        ],
+      } as unknown as ResourceChange);
+    }
     const template = { Resources: templateResources } as unknown as CloudFormationTemplate;
     const currentState = {
       version: 13,
@@ -325,7 +376,9 @@ export function replacementHarness(): Harness {
       currentState,
       changes,
       {} as never,
-      h.otherFailsAfter ? [ids, ['Other']] : [['Other', ...ids]],
+      h.otherFailsAfter
+        ? [[...ids, ...creates, ...inPlace], ['Other']]
+        : [['Other', ...ids, ...creates, ...inPlace]],
       'MyStack',
       template,
       undefined,

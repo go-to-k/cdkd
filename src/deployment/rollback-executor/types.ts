@@ -14,6 +14,7 @@ import type { SurvivorIdentityRead } from '../../types/resource.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import { type PreDeleteSnapshotClients } from '../../provisioning/final-snapshot.js';
 import { type RecordedSecretValues } from '../secret-redaction.js';
+import type { ReplayDeleteMarks } from './replay-delete-marks.js';
 
 export interface CompletedOperation {
   logicalId: string;
@@ -146,6 +147,7 @@ export interface RollbackExecutorContext {
    * deploy's own rollback: a journal replayed later cannot name what a newer deploy sent.
    */
   ownsEveryAttempt?: ((logicalId: string) => boolean) | undefined;
+  deleteMarks?: ReplayDeleteMarks | undefined;
   /** Set ONLY on an explicit --remove-protection flag, never by a deploy's automatic rollback. */
   removeProtection?: boolean | undefined;
   removeProtectionCommand?: 'destroy' | 'rollback' | undefined;

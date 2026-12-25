@@ -29,7 +29,26 @@ export class DestroyForceQuitInflightStack extends cdk.Stack {
         removalPolicy: cdk.RemovalPolicy.DESTROY,
       });
     }
-    const queue = new sqs.Queue(this, 'Q', { queueName: `${this.stackName}-queue` });
+    // CDKD_TEST_ROLLBACK=true adds a stream, changes the queue in place and adds a queue AWS refuses
+    // (the automatic-rollback arm); CDKD_TEST_ROLLBACK_FIXED=true makes that queue valid.
+    const rollbackArm = process.env.CDKD_TEST_ROLLBACK === 'true';
+    const queue = new sqs.Queue(this, 'Q', {
+      queueName: `${this.stackName}-queue`,
+      ...(rollbackArm && { visibilityTimeout: cdk.Duration.seconds(60) }),
+    });
+    if (rollbackArm) {
+      const rbStream = new kinesis.CfnStream(this, 'RbStream', {
+        name: `${this.stackName}-rb-stream`,
+        shardCount: 1,
+      });
+      rbStream.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      queue.node.addDependency(rbStream);
+      const bad = new sqs.CfnQueue(this, 'RbBad', {
+        queueName: `${this.stackName}-rb-bad`,
+        messageRetentionPeriod: process.env.CDKD_TEST_ROLLBACK_FIXED === 'true' ? 345600 : 9999999,
+      });
+      bad.addDependency(queue.node.defaultChild as cdk.CfnResource);
+    }
     const role = new iam.Role(this, 'SchedRole', {
       roleName: `${this.stackName}-role`,
       assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com'),
