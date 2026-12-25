@@ -485,7 +485,8 @@ export async function settleMovedGrants(
         const recorded = ownValue(input.records, id)?.attributes?.[attribute];
         if (left.has(key) && (await namesSameResource({ id, attribute, recorded }, stack))) {
           sameResource.add(key);
-          if (typeof recorded !== 'string' || isNameLike(recorded)) onlyRenamed.add(key);
+          if (attribute === REF_READ || (typeof recorded === 'string' && isNameLike(recorded)))
+            onlyRenamed.add(key);
         }
       }
       const namesOwnResource = (value: unknown): boolean =>

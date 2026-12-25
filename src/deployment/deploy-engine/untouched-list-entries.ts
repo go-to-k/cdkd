@@ -1,0 +1,125 @@
+/**
+ * List members whose update applies only the difference between the previous and the new template:
+ * an entry in neither (added outside cdkd, or kept with `drift --accept`) is never written.
+ */
+import { sgRemovalRuleKey, sgRulesAreDeclared } from '../../provisioning/sg-own-write-rules.js';
+import {
+  declaredInlinePolicies,
+  declaredStringList,
+  inlinePoliciesAreDeclared,
+  stringListIsDeclared,
+} from '../../provisioning/settle-own-write-members.js';
+import { declaresEgressRules } from '../../provisioning/sg-rule-identity.js';
+import {
+  DEFAULT_EGRESS_FAMILIES,
+  defaultEgressRule,
+} from '../../provisioning/sg-egress-holders.js';
+
+type EntryKey = (entry: unknown) => string | undefined;
+
+const principalName: EntryKey = (entry) =>
+  typeof entry === 'string' ? entry.toLowerCase() : undefined;
+
+const inlinePolicyName: EntryKey = (entry) => {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return undefined;
+  const name = (entry as Record<string, unknown>)['PolicyName'];
+  return typeof name === 'string' && name !== '' ? name.toLowerCase() : undefined;
+};
+
+const sgRule =
+  (direction: 'ingress' | 'egress'): EntryKey =>
+  (entry) =>
+    typeof entry === 'object' && entry !== null && !Array.isArray(entry)
+      ? sgRemovalRuleKey(entry as Record<string, unknown>, direction)
+      : undefined;
+
+const DIFF_APPLIED_LISTS: ReadonlyMap<string, Readonly<Record<string, EntryKey>>> = new Map(
+  Object.entries<Readonly<Record<string, EntryKey>>>({
+    'AWS::IAM::Role': { ManagedPolicyArns: principalName, Policies: inlinePolicyName },
+    'AWS::IAM::User': {
+      ManagedPolicyArns: principalName,
+      Groups: principalName,
+      Policies: inlinePolicyName,
+    },
+    'AWS::IAM::Group': { ManagedPolicyArns: principalName, Policies: inlinePolicyName },
+    'AWS::IAM::ManagedPolicy': {
+      Roles: principalName,
+      Users: principalName,
+      Groups: principalName,
+    },
+    'AWS::IAM::InstanceProfile': { Roles: principalName },
+    'AWS::EC2::SecurityGroup': {
+      SecurityGroupIngress: sgRule('ingress'),
+      SecurityGroupEgress: sgRule('egress'),
+    },
+  })
+);
+
+export function diffAppliedListKeys(resourceType: string): readonly string[] {
+  return Object.keys(DIFF_APPLIED_LISTS.get(resourceType) ?? {});
+}
+
+/** The baseline holds exactly the template's entries, so a revert sends what the deploy did. */
+export function baselineIsTemplateList(
+  resourceType: string,
+  key: string,
+  baseline: Record<string, unknown> | undefined,
+  properties: Record<string, unknown> | undefined
+): boolean {
+  if (baseline === undefined || properties === undefined) return false;
+  if (!diffAppliedListKeys(resourceType).includes(key)) return false;
+  if (key === 'SecurityGroupIngress' || key === 'SecurityGroupEgress') {
+    return sgRulesAreDeclared(
+      baseline[key],
+      properties[key],
+      key === 'SecurityGroupIngress' ? 'ingress' : 'egress'
+    );
+  }
+  if (key === 'Policies') {
+    const declared = declaredInlinePolicies(properties[key]);
+    return declared !== undefined && inlinePoliciesAreDeclared(baseline[key], declared);
+  }
+  const declared = declaredStringList(properties[key]);
+  return declared !== undefined && stringListIsDeclared(baseline[key], declared);
+}
+
+/**
+ * The read with `key`'s entries that neither template names left out. Unchanged when an entry of
+ * either template has no identity, since the read may spell it under another one.
+ */
+export function withoutUntouchedListEntries(
+  resourceType: string,
+  key: string,
+  read: Record<string, unknown>,
+  previous: Record<string, unknown>,
+  current: Record<string, unknown>
+): Record<string, unknown> {
+  const keyOf = DIFF_APPLIED_LISTS.get(resourceType)?.[key];
+  const live = read[key];
+  if (keyOf === undefined || !Array.isArray(live)) return read;
+  const written: unknown[] = [];
+  for (const side of [previous[key], current[key]]) {
+    if (side === undefined || side === null) continue;
+    if (!Array.isArray(side)) return read;
+    written.push(...(side as unknown[]));
+  }
+  // Declaring egress for the first time revokes AWS's default allow-all rules.
+  if (
+    key === 'SecurityGroupEgress' &&
+    declaresEgressRules(current[key]) &&
+    !declaresEgressRules(previous[key])
+  ) {
+    written.push(...DEFAULT_EGRESS_FAMILIES.map(defaultEgressRule));
+  }
+  const touched = new Set<string>();
+  for (const entry of written) {
+    const id = keyOf(entry);
+    if (id === undefined) return read;
+    touched.add(id);
+  }
+  const kept = (live as unknown[]).filter((entry) => {
+    const id = keyOf(entry);
+    return id === undefined || touched.has(id);
+  });
+  return kept.length === live.length ? read : { ...read, [key]: kept };
+}
