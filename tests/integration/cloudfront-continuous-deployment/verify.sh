@@ -68,10 +68,10 @@ expect_eq() { # usage: expect_eq <got> <want> <what>
   [ "$1" = "$2" ] || fail "$3 is '$1', want '$2'"
   echo "    ok: $3 = $2"
 }
-run_rc() { # usage: run_rc <want rc> <what> <cdkd args...>; output in OUT, colours stripped
+run_rc() { # usage: run_rc <want rc> <what> <cli.js> <cdkd args...>; output in OUT, colours stripped
   local want="$1" what="$2" rc=0
   shift 2
-  node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${OUT}.raw" 2>&1 || rc=$?
+  node "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${OUT}.raw" 2>&1 || rc=$?
   sed $'s/\x1b\\[[0-9;]*m//g' "${OUT}.raw" >"${OUT}"
   sed 's/^/    | /' "${OUT}"
   [ "${rc}" = "${want}" ] || fail "${what}: exited ${rc}, want ${want}"
@@ -97,7 +97,7 @@ echo "==> Pre-run cleanup"
 cleanup
 
 echo "==> Phase 1: deploy the primary alone"
-CDKD_TEST_REMOVAL=true run_rc 0 "Phase 1" deploy "${STACK}" --yes
+CDKD_TEST_REMOVAL=true run_rc 0 "Phase 1" "${LOCAL_DIST}" deploy "${STACK}" --yes
 PRIMARY="$(physical_id Primary)"
 [ -n "${PRIMARY}" ] || fail "Phase 1: no primary distribution in the state"
 
@@ -107,8 +107,8 @@ aws cloudfront update-distribution --id "${PRIMARY}" --if-match "$(jq -r .ETag <
   --distribution-config "$(jq -c '.DistributionConfig | .CacheTagConfig = {HeaderName: "x-cdkd-old"}' <<<"${RAW}")" >/dev/null
 GOT="$(dist_field "${PRIMARY}" CacheTagConfig.HeaderName)"
 expect_eq "${GOT}" "x-cdkd-old" "premise: the header set outside the template"
-run_rc 0 "Phase 1b refresh" state refresh-observed "${STACK}" --yes
-CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true run_rc 1 "Phase 1b" deploy "${STACK}" --yes
+run_rc 0 "Phase 1b refresh" "${LOCAL_DIST}" state refresh-observed "${STACK}" --yes
+CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true run_rc 1 "Phase 1b" "${LOCAL_DIST}" deploy "${STACK}" --yes
 grep -qE 'Primary \(AWS::CloudFront::Distribution\) updated' "${OUT}" \
   || fail "premise: the failed deploy did not update the primary first"
 GOT="$(dist_field "${PRIMARY}" CacheTagConfig.HeaderName)"
@@ -117,10 +117,10 @@ expect_eq "${GOT}" "x-cdkd-old" "Phase 1b: the header after the rollback"
 RAW="$(aws cloudfront get-distribution-config --id "${PRIMARY}" --output json)"
 aws cloudfront update-distribution --id "${PRIMARY}" --if-match "$(jq -r .ETag <<<"${RAW}")" \
   --distribution-config "$(jq -c '.DistributionConfig | del(.CacheTagConfig)' <<<"${RAW}")" >/dev/null
-run_rc 0 "Phase 1b second refresh" state refresh-observed "${STACK}" --yes
+run_rc 0 "Phase 1b second refresh" "${LOCAL_DIST}" state refresh-observed "${STACK}" --yes
 
 echo "==> Phase 2: add the staging distribution and its policy"
-run_rc 0 "Phase 2" deploy "${STACK}" --yes
+run_rc 0 "Phase 2" "${LOCAL_DIST}" deploy "${STACK}" --yes
 STAGING="$(physical_id Staging)"
 POLICY="$(physical_id Policy)"
 [ -n "${STAGING}" ] && [ -n "${POLICY}" ] || fail "Phase 2: the state lacks the staging distribution or its policy"
@@ -130,12 +130,12 @@ GOT="$(policy_id_of "${STAGING}")"
 expect_eq "${GOT}" "${POLICY}" "premise: the id CloudFront writes onto the staging distribution"
 
 echo "==> Phase 3: a clean stack has no drift"
-run_rc 0 "Phase 3" drift "${STACK}"
+run_rc 0 "Phase 3" "${LOCAL_DIST}" drift "${STACK}"
 
 echo "==> Phase 4: remove both while the staging distribution still propagates"
 GOT="$(aws cloudfront get-distribution --id "${STAGING}" --query Distribution.Status --output text)"
 expect_eq "${GOT}" "InProgress" "premise: the staging distribution"
-CDKD_TEST_REMOVAL=true run_rc 0 "Phase 4" deploy "${STACK}" --yes
+CDKD_TEST_REMOVAL=true run_rc 0 "Phase 4" "${LOCAL_DIST}" deploy "${STACK}" --yes
 grep -qF 'CloudFront is still deploying its staging distribution' "${OUT}" \
   || echo "    note: CloudFront did not refuse the policy's delete in this run"
 GOT="$(policy_id_of "${PRIMARY}")"
@@ -144,10 +144,10 @@ GOT="$(physical_id Policy)"
 expect_eq "${GOT}" "" "Phase 4: the policy's record"
 assert_gone "policy ${POLICY} leaked" aws cloudfront get-continuous-deployment-policy --id "${POLICY}"
 assert_gone "staging distribution ${STAGING} leaked" aws cloudfront get-distribution --id "${STAGING}"
-CDKD_TEST_REMOVAL=true run_rc 0 "Phase 4 drift" drift "${STACK}"
+CDKD_TEST_REMOVAL=true run_rc 0 "Phase 4 drift" "${LOCAL_DIST}" drift "${STACK}"
 
 echo "==> Phase 5: add both again"
-run_rc 0 "Phase 5 deploy" deploy "${STACK}" --yes
+run_rc 0 "Phase 5 deploy" "${LOCAL_DIST}" deploy "${STACK}" --yes
 GOT="$(physical_id Primary)"
 expect_eq "${GOT}" "${PRIMARY}" "Phase 5: the primary was kept"
 STAGING="$(physical_id Staging)"
@@ -159,17 +159,17 @@ aws cloudfront wait distribution-deployed --id "${STAGING}"
 RAW="$(aws cloudfront get-distribution-config --id "${STAGING}" --output json)"
 aws cloudfront update-distribution --id "${STAGING}" --if-match "$(jq -r .ETag <<<"${RAW}")" \
   --distribution-config "$(jq -c '.DistributionConfig | .Comment = "out of band"' <<<"${RAW}")" >/dev/null
-run_rc 1 "Phase 6 drift" drift "${STACK}"
+run_rc 1 "Phase 6 drift" "${LOCAL_DIST}" drift "${STACK}"
 grep -qF 'DistributionConfig.Comment' "${OUT}" || fail "Phase 6: the comment's drift is not reported"
 if grep -qF 'ContinuousDeploymentPolicyId' "${OUT}"; then fail "Phase 6: the id CloudFront owns is reported as drift"; fi
-run_rc 0 "Phase 6 revert" drift "${STACK}" --revert -y
+run_rc 0 "Phase 6 revert" "${LOCAL_DIST}" drift "${STACK}" --revert -y
 GOT="$(dist_field "${STAGING}" Comment)"
 expect_eq "${GOT}" "${STAGING_COMMENT}" "Phase 6: the staging comment"
 GOT="$(policy_id_of "${STAGING}")"
 expect_eq "${GOT}" "${POLICY}" "Phase 6: the staging policy id"
 
 echo "==> Phase 7: destroy all three"
-run_rc 0 "Phase 7 destroy" destroy "${STACK}" --force
+run_rc 0 "Phase 7 destroy" "${LOCAL_DIST}" destroy "${STACK}" --force
 assert_gone "primary distribution ${PRIMARY} leaked" aws cloudfront get-distribution --id "${PRIMARY}"
 assert_gone "policy ${POLICY} leaked" aws cloudfront get-continuous-deployment-policy --id "${POLICY}"
 assert_gone "staging distribution ${STAGING} leaked" aws cloudfront get-distribution --id "${STAGING}"
