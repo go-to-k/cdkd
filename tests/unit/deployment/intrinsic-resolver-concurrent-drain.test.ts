@@ -1880,7 +1880,7 @@ describe('the engine Export.Name copy sees a concurrent sibling record (issue #2
     };
     const engine = new DeployEngine(
       stateBackend as never,
-      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn().mockResolvedValue(undefined) } as never,
+      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn().mockResolvedValue(undefined), listRetiringExports: vi.fn(async () => undefined) } as never,
       {
         buildGraph: vi.fn().mockReturnValue({}),
         getExecutionLevels: vi.fn().mockReturnValue([['Res']]),
@@ -2150,7 +2150,7 @@ describe('a record the drain cap stopped waiting for still reaches the engine re
     };
     const engine = new DeployEngine(
       stateBackend as never,
-      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn().mockResolvedValue(undefined) } as never,
+      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn().mockResolvedValue(undefined), listRetiringExports: vi.fn(async () => undefined) } as never,
       {
         buildGraph: vi.fn().mockReturnValue({}),
         getExecutionLevels: vi.fn().mockReturnValue([['Res']]),

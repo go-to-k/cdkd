@@ -193,6 +193,7 @@ describe('DeployEngine - redactOutputs takes the TEMPLATE_SOURCED rules (issue #
     };
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

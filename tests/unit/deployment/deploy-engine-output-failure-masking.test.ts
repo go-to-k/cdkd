@@ -224,6 +224,7 @@ describe('DeployEngine - an output resolution failure is reported MASKED (issue 
     };
     const mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     const mockDagBuilder = {

@@ -527,6 +527,7 @@ function nested(
       } as unknown as S3StateBackend,
       lockManager: {
         async acquireLockWithRetry() {},
+        async listRetiringExports() {},
         releaseLock: vi.fn(async () => undefined),
       } as unknown as LockManager,
       uploadOpts: { stateBucket: 'b' },

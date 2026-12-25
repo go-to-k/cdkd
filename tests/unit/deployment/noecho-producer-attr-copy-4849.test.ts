@@ -122,6 +122,7 @@ describe('DeployEngine - a NoEcho-named resource keeps copies of its own id (go-
       stateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       new DagBuilder(),

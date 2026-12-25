@@ -540,6 +540,7 @@ describe('DeployEngine - nested children checked once (go-to-k/cdkd#6282)', () =
       stateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       new DagBuilder(),

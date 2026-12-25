@@ -1,7 +1,8 @@
 /**
  * go-to-k/cdkd#9203, generated over the input space of `ImportProducerRecheck`: where the import
  * came from (`recordImport`'s cdkd or CloudFormation answer, in either order), the producer's
- * region, lock and record, and a nested producer's top-level lock.
+ * region, lock and record, and a nested producer's top-level lock. A producer deploy's lock naming
+ * the exports it retires is go-to-k/cdkd#9308.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { ImportProducerRecheck } from '../../../src/deployment/deploy-engine/import-producer-recheck.js';
@@ -13,7 +14,18 @@ import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 const REGION = 'us-east-1';
 const SOURCES = ['cdkd', 'cloudformation', 'cloudformation-then-cdkd', 'cdkd-then-cloudformation'] as const;
 const PRODUCER_REGIONS = [REGION, 'eu-west-1'] as const;
-const LOCKS = ['none', 'destroy', 'deploy', 'expired-destroy', 'no-operation', 'throws'] as const;
+const LOCKS = [
+  'none',
+  'destroy',
+  'deploy',
+  'expired-destroy',
+  'no-operation',
+  'throws',
+  'deploy-retiring',
+  'deploy-retiring-other',
+  'expired-deploy-retiring',
+  'deploy-retiring-malformed',
+] as const;
 const RECORDS = ['exporting', 'not-exporting', 'gone', 'throws'] as const;
 const PRODUCERS = ['Prod', 'Prod~Child'] as const;
 const LOCK_ON = ['own', 'top-level'] as const;
@@ -54,6 +66,14 @@ const lockOf = (kind: Case['lock']): LockInfo | null => {
       return base;
     case 'throws':
       return null;
+    case 'deploy-retiring':
+      return { ...base, operation: 'deploy', retiringExports: ['Other', 'Shared'] };
+    case 'deploy-retiring-other':
+      return { ...base, operation: 'deploy', retiringExports: ['Other'] };
+    case 'expired-deploy-retiring':
+      return { ...base, expiresAt: Date.now() - 1, operation: 'deploy', retiringExports: ['Shared'] };
+    case 'deploy-retiring-malformed':
+      return { ...base, operation: 'deploy', retiringExports: 'Shared' as never };
   }
 };
 
@@ -67,12 +87,30 @@ const stack = (over: Partial<StackState>): StackState => ({
   ...over,
 });
 
-function expected(c: Case): { checked: boolean; refused: boolean; recordRead: boolean } {
+type Reason = 'destroying' | 'export-retiring' | 'gone' | 'export-removed' | 'unreadable';
+
+function expected(c: Case): {
+  checked: boolean;
+  refused: boolean;
+  recordRead: boolean;
+  reason?: Reason;
+} {
   const checked = c.source !== 'cloudformation';
   if (!checked) return { checked, refused: false, recordRead: false };
-  const lockRefuses = c.lock === 'destroy' || c.lock === 'throws';
-  if (lockRefuses) return { checked, refused: true, recordRead: false };
-  return { checked, refused: c.record !== 'exporting', recordRead: true };
+  if (c.lock === 'destroy') return { checked, refused: true, recordRead: false, reason: 'destroying' };
+  if (c.lock === 'throws') return { checked, refused: true, recordRead: false, reason: 'unreadable' };
+  if (c.lock === 'deploy-retiring' || c.lock === 'deploy-retiring-malformed') {
+    return { checked, refused: true, recordRead: false, reason: 'export-retiring' };
+  }
+  const reason: Reason | undefined =
+    c.record === 'throws'
+      ? 'unreadable'
+      : c.record === 'gone'
+        ? 'gone'
+        : c.record === 'not-exporting'
+          ? 'export-removed'
+          : undefined;
+  return { checked, refused: reason !== undefined, recordRead: true, ...(reason && { reason }) };
 }
 
 async function run(c: Case) {
@@ -126,14 +164,161 @@ describe('ImportProducerRecheck over its input space (#9203)', () => {
     expect(verdicts.filter((v) => !v.checked).length).toBeGreaterThan(0);
     expect(verdicts.filter((v) => v.refused).length).toBeGreaterThan(0);
     expect(verdicts.filter((v) => v.checked && !v.refused).length).toBeGreaterThan(0);
+    for (const reason of ['destroying', 'export-retiring', 'gone', 'export-removed', 'unreadable']) {
+      expect(verdicts.filter((v) => v.reason === reason).length, reason).toBeGreaterThan(0);
+    }
+  });
+
+  it('refuses only the imports a deploy lock lists, and reads the record for the rest (#9308)', async () => {
+    const reads: string[] = [];
+    const recheck = new ImportProducerRecheck({
+      stackRegion: REGION,
+      lockManager: {
+        getLockInfo: async (n: string) => (
+          reads.push(`lock:${n}`),
+          { owner: 'o', timestamp: 0, expiresAt: Date.now() + 60_000, operation: 'deploy', retiringExports: ['A'] }
+        ),
+        isLockExpired: (l: LockInfo) => l.expiresAt < Date.now(),
+      },
+      stateBackend: {
+        getState: (async () => (
+          reads.push('state'),
+          { state: stack({ outputs: { A: 'v', B: 'v' }, exportNames: ['A', 'B'] }), etag: 'e' }
+        )) as never,
+      },
+    });
+    recheck.afterSave(
+      [
+        { exportName: 'A', sourceStack: 'P', sourceRegion: REGION },
+        { exportName: 'B', sourceStack: 'P', sourceRegion: REGION },
+        { exportName: 'C', sourceStack: 'P', sourceRegion: REGION },
+      ],
+      (n) => n
+    );
+    const error = (await recheck.settle('Consumer', true).catch((e: unknown) => e)) as ImportedProducerRetiredError;
+    expect(error.imports.map((i) => [i.exportName, i.reason])).toEqual([
+      ['A', 'export-retiring'],
+      ['C', 'export-removed'],
+    ]);
+    expect(reads).toEqual(['lock:P', 'state']);
+    expect(error.message).toContain('a cdkd deploy of that stack is removing or changing this export (its lock lists it)');
+    expect(error.message).toContain("Once the producer's destroy or deploy has finished, re-run this deploy");
+  });
+
+  it.each([
+    ['throws', 'unreadable'],
+    ['gone', 'gone'],
+  ] as const)(
+    'refuses a listed import once, and the rest by the record read that %s (#9308)',
+    async (record, reason) => {
+      const recheck = new ImportProducerRecheck({
+        stackRegion: REGION,
+        lockManager: {
+          getLockInfo: async () => ({
+            owner: 'o',
+            timestamp: 0,
+            expiresAt: Date.now() + 60_000,
+            operation: 'deploy',
+            retiringExports: ['A'],
+          }),
+          isLockExpired: () => false,
+        },
+        stateBackend: {
+          getState: (async () => {
+            if (record === 'throws') throw new Error('state read failed');
+            return null;
+          }) as never,
+        },
+      });
+      recheck.afterSave(
+        [
+          { exportName: 'A', sourceStack: 'P', sourceRegion: REGION },
+          { exportName: 'B', sourceStack: 'P', sourceRegion: REGION },
+        ],
+        (n) => n
+      );
+      const error = (await recheck.settle('Consumer', false).catch((e: unknown) => e)) as ImportedProducerRetiredError;
+      expect(error.imports.map((i) => [i.exportName, i.reason])).toEqual([
+        ['A', 'export-retiring'],
+        ['B', reason],
+      ]);
+    }
+  );
+
+  it('names the listing lock, its expiry and how to clear it (#9308)', async () => {
+    const recheck = new ImportProducerRecheck({
+      stackRegion: REGION,
+      lockManager: {
+        getLockInfo: async (name: string) =>
+          name === 'Prod'
+            ? { owner: 'o', timestamp: 0, expiresAt: Date.now() + 600_000, operation: 'deploy', retiringExports: ['A'] }
+            : null,
+        isLockExpired: () => false,
+      },
+      stateBackend: { getState: (async () => null) as never },
+    });
+    recheck.afterSave([{ exportName: 'A', sourceStack: 'Prod~Child', sourceRegion: 'eu-west-1' }], (n) => n);
+    const error = (await recheck.settle('Consumer', false).catch((e: unknown) => e)) as ImportedProducerRetiredError;
+    expect(error.imports[0]!.detail).toMatch(/^its lock expires in (9m\d+s|10m0s); if no cdkd deploy of that stack is running, clear it with: cdkd force-unlock .*Prod\b.*eu-west-1/);
+    expect(error.message).toContain('(its lock lists it) (its lock expires in');
+  });
+
+  it.each([
+    ['the bucket and prefix the deploy used', 'Prod', /clear it with: cdkd force-unlock Prod --stack-region eu-west-1 .*--state-bucket my-bucket/],
+    ['no command for a name a shell cannot carry', '-Prod', /if no cdkd deploy of that stack is running, inspect the lock object directly/],
+  ] as const)('the force-unlock remedy names %s (#9308)', async (_label, producer, expected) => {
+    const recheck = new ImportProducerRecheck({
+      stackRegion: REGION,
+      options: { refusalRecovery: { stateBucket: 'my-bucket', statePrefix: 'team' } },
+      lockManager: {
+        getLockInfo: async () => ({
+          owner: 'o',
+          timestamp: 0,
+          expiresAt: Date.now() + 600_000,
+          operation: 'deploy',
+          retiringExports: ['A'],
+        }),
+        isLockExpired: () => false,
+      },
+      stateBackend: { getState: (async () => null) as never },
+    });
+    recheck.afterSave([{ exportName: 'A', sourceStack: producer, sourceRegion: 'eu-west-1' }], (n) => n);
+    const error = (await recheck.settle('Consumer', false).catch((e: unknown) => e)) as ImportedProducerRetiredError;
+    expect(error.imports[0]!.detail).toMatch(expected);
+  });
+
+  it('compares the name as resolved and shows it as the record stores it (#9308)', async () => {
+    const recheck = new ImportProducerRecheck({
+      stackRegion: REGION,
+      lockManager: {
+        getLockInfo: async () => ({
+          owner: 'o',
+          timestamp: 0,
+          expiresAt: Date.now() + 60_000,
+          operation: 'deploy',
+          retiringExports: ['exp-secret'],
+        }),
+        isLockExpired: () => false,
+      },
+      stateBackend: { getState: (async () => { throw new Error('the record must not be read'); }) as never },
+    });
+    recheck.afterSave(
+      [{ exportName: 'exp-secret', sourceStack: 'P', sourceRegion: REGION }],
+      (n) => n.replace('secret', '***')
+    );
+    const error = (await recheck.settle('Consumer', false).catch((e: unknown) => e)) as ImportedProducerRetiredError;
+    expect(error.imports.map((i) => [i.exportName, i.reason])).toEqual([['exp-***', 'export-retiring']]);
+    expect(error.message).not.toContain('exp-secret');
   });
 
   it.each(all.map((c) => [JSON.stringify(c), c] as const))('%s', async (_name, c) => {
     const want = expected(c);
     const { log, error, refusedFlag } = await run(c);
     expect(refusedFlag).toBe(want.refused);
-    if (want.refused) expect(error).toBeInstanceOf(ImportedProducerRetiredError);
-    else expect(error).toBeUndefined();
+    if (want.refused) {
+      expect(error).toBeInstanceOf(ImportedProducerRetiredError);
+      expect((error as ImportedProducerRetiredError).imports.map((i) => i.reason)).toEqual([want.reason]);
+    } else expect(error).toBeUndefined();
     if (!want.checked) {
       expect(log).toEqual([]);
       return;
