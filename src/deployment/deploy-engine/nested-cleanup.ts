@@ -17,6 +17,7 @@ import {
 } from '../nested-cleanup-scope.js';
 import {
   isSupersededHeld,
+  isSupersededHeldBySameType,
   sameSupersededEntry,
   isSupersededResourceRecord,
   supersededResourcesOf,
@@ -410,7 +411,8 @@ async function runQueuedNestedCleanup(
       const persisted = supersededResourcesOf(fresh.state);
       const stillOwed = (entry: SupersededResourceRecord): boolean =>
         persisted.some((row) => sameSuperseded(row, entry)) &&
-        !isSupersededHeld(entry, read.state.resources);
+        // Only a record of the same resource takes the copy back; another type shares the id.
+        !isSupersededHeldBySameType(entry, read.state.resources);
       const run = engine.replacementRun;
       for (const [logicalId, entry] of run.deferredReplacedDeletes ?? []) {
         const recorded = run.supersededEntries.get(logicalId);

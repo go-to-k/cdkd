@@ -13171,6 +13171,7 @@
         "destroy-data-guard",
         "destroy-failed-delete-keeps-dependencies",
         "diff-intrinsic-target-change",
+        "diff-superseded-old-copy",
         "drift-cc-unset-keys",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
@@ -13342,6 +13343,9 @@
           "literal"
         ],
         "diff-intrinsic-target-change": [
+          "l2"
+        ],
+        "diff-superseded-old-copy": [
           "l2"
         ],
         "drift-cc-unset-keys": [
