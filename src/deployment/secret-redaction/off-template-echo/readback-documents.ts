@@ -126,6 +126,26 @@ export function documentProofOf(
 const hidesOrSpells = (held: string, tokens: readonly string[]): boolean =>
   mentionsMask(held) || spellsEach(tokens, held);
 
+/** Whether `held` has, in order, every text the template puts around `tokens`, and one at least. */
+function fitsAround(text: string, tokens: readonly string[], held: string): boolean {
+  let rest = text;
+  const around = tokens.map((token) => {
+    const at = rest.indexOf(token);
+    const before = rest.slice(0, at);
+    rest = rest.slice(at + token.length);
+    return before;
+  });
+  if (rest === '' && around.every((part) => part === '')) return false;
+  if (!held.startsWith(around[0]!) || !held.endsWith(rest)) return false;
+  let from = 0;
+  for (const part of around) {
+    const at = held.indexOf(part, from);
+    if (at < 0) return false;
+    from = at + part.length;
+  }
+  return from + rest.length <= held.length;
+}
+
 /** Returns its first argument, with a mask or a recorded reference where a document holds a secret. */
 export function withDocumentsMasked(
   bag: Record<string, unknown>,
@@ -134,6 +154,7 @@ export function withDocumentsMasked(
   onHidden: (path: readonly (string | number)[]) => void = () => undefined
 ): Record<string, unknown> {
   const { isSecretReference, sent, source, secretTexts, isEditable, isStored, proof } = evidence;
+  const readback = evidence.readback ?? bag;
   const isProven =
     proof !== undefined && proof === documentProofOf(properties, bag, isSecretReference);
   let out = bag;
@@ -156,6 +177,9 @@ export function withDocumentsMasked(
     }
     return undefined;
   };
+  /** Whether the template spells `held` in the property `key`, so that the text is public. */
+  const isDeclared = (key: string | number, held: unknown): boolean =>
+    maskedStringLeaves(properties[key], (text) => text === held).length > 0;
   const isDefinitionKey = ([key]: NoEchoCoordinate): boolean =>
     isRenderedKey([key!]) && isRenderedElsewhere(properties);
   const references = secretReferenceLeaves(properties, isSecretReference);
@@ -193,18 +217,25 @@ export function withDocumentsMasked(
         put(place, placedDocument(text, held, own));
       }
     }
-    // The walks by value leave a text of a list alone when this run did not resolve it.
-    const isListed = coordinate.some((segment) => typeof segment === 'number');
-    if (!isListed || own.sent !== undefined) continue;
+    if (!coordinate.some((segment) => typeof segment === 'number')) continue;
+    // The walks by value find no short text, and mask one they cannot place.
+    if (own.sent !== undefined) {
+      for (const place of places) {
+        if (valueAtCoordinate(readback, place) === own.sent) put(place, text);
+      }
+      continue;
+    }
+    // They leave a text of a list alone when this run did not resolve it.
     const tokens = dynamicReferenceTokens(text).filter(isSecretReference);
     const texts = places.flatMap((place) => {
       const held = valueAtCoordinate(out, place);
       return typeof held === 'string' ? [{ place, held }] : [];
     });
     if (texts.some(({ held }) => hidesOrSpells(held, tokens))) continue;
-    const declared = JSON.stringify(properties[coordinate[0]!]);
     for (const { place, held } of texts) {
-      if (!declared.includes(JSON.stringify(held))) put(place, SECRET_MASK);
+      if (fitsAround(text, tokens, held) && !isDeclared(coordinate[0]!, held)) {
+        put(place, SECRET_MASK);
+      }
     }
   }
   for (const coordinate of maskedStringLeaves(properties, isMaskLeaf)) {
@@ -227,6 +258,7 @@ export function withDocumentsMasked(
       if (!isScalar(held)) continue;
       if (typeof held === 'string') {
         if (isSent || mentionsMask(held)) continue;
+        if (at === undefined && isDeclared(coordinate[0]!, held)) continue;
         // The walks by value mask a text whose secret this run resolved.
         if (!isUnresolved && !isDocumentText(held)) continue;
       }

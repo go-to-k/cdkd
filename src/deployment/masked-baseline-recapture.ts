@@ -1,3 +1,10 @@
+import { replaceAtCoordinates, valueAtCoordinate } from './secret-redaction/noecho-leaves.js';
+import {
+  readbackPathOf,
+  secretReferenceLeaves,
+  secretReferenceTest,
+} from './secret-redaction/off-template-echo/pairing.js';
+import { SECRET_MASK } from './secret-redaction/pairs.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
@@ -129,6 +136,26 @@ function reproducesBaseline(
   return walk(JSON.parse(JSON.stringify(ordinary)), JSON.parse(JSON.stringify(previous)));
 }
 
+/** Where AWS returned exactly what a recorded text resolves to: no walk places a short value. */
+function resolvedTextsIn(
+  readback: Record<string, unknown>,
+  properties: Record<string, unknown>,
+  secrets: RecordedSecretValues
+): { coordinate: (string | number)[]; text: string }[] {
+  const isSecretReference = secretReferenceTest();
+  return secretReferenceLeaves(properties, isSecretReference).flatMap(({ coordinate, text }) => {
+    const at = readbackPathOf(readback, properties, coordinate, isSecretReference);
+    if (at === undefined) return [];
+    let resolved = text;
+    for (const [plaintext, expression] of secrets) {
+      resolved = resolved.split(expression).join(plaintext);
+    }
+    return resolved !== text && valueAtCoordinate(readback, at) === resolved
+      ? [{ coordinate: at, text }]
+      : [];
+  });
+}
+
 export function recaptureMaskedBaseline(args: {
   previous: Record<string, unknown>;
   readback: Record<string, unknown>;
@@ -140,23 +167,33 @@ export function recaptureMaskedBaseline(args: {
   for (const leaf of wholeStringLeavesOf(properties)) {
     if (mentionsDynamicReference(leaf)) admissible.add(leaf);
   }
+  const placed = resolvedTextsIn(readback, properties, secrets);
+  const withPlaced = (bag: unknown, valueOf: (text: string) => string): Record<string, unknown> =>
+    replaceAtCoordinates(
+      bag as Record<string, unknown>,
+      placed.map(({ coordinate, text }) => ({ coordinate, value: valueOf(text) }))
+    );
   const scanned = redactForState(readback, {
     provenance: 'state-baseline',
     secrets: new Map(),
     source: properties,
   });
+  const hidden = (bag: unknown): unknown => withPlaced(bag, () => SECRET_MASK);
   const ordinary = keepRecordedLiteralLeaves(readback, scanned, properties);
   if (
-    !reproducesBaseline(ordinary, previous, admissible) &&
-    (ordinary === scanned || !reproducesBaseline(scanned, previous, admissible))
+    !reproducesBaseline(hidden(ordinary), previous, admissible) &&
+    (ordinary === scanned || !reproducesBaseline(hidden(scanned), previous, admissible))
   ) {
     return undefined;
   }
-  const certified = redactForState(readback, {
-    provenance: 'state-baseline',
-    secrets: secrets,
-    source: properties,
-  });
+  const certified = withPlaced(
+    redactForState(readback, {
+      provenance: 'state-baseline',
+      secrets: secrets,
+      source: properties,
+    }),
+    (text) => text
+  );
   let changed = false;
   const overlay = (old: unknown, fresh: unknown): unknown => {
     if (isMaskLeaf(old)) {

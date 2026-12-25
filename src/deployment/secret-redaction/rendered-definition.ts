@@ -47,6 +47,8 @@ export interface DefinitionEvidence {
   /** The properties as sent, and the template they were resolved from. */
   readonly sent?: Bag | undefined;
   readonly source?: Bag | undefined;
+  /** What AWS returned, before any walk masked it. */
+  readonly readback?: Bag | undefined;
   /** Every plaintext, or part of one, this resource's resolution handled. */
   readonly secretTexts?: readonly string[] | undefined;
   /** The record's `provenDefinitionHash`. */

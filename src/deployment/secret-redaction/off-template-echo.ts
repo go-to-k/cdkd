@@ -301,6 +301,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     isSecretReference,
     sent: input.resolvedProperties,
     source: input.sourceProperties,
+    readback: input.readback,
     secretTexts: input.secretTexts,
     proof: input.provenDefinitionHash,
     isEditable: input.isEditable,
