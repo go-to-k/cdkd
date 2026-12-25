@@ -132,3 +132,37 @@ export async function dropHandledChildFailedOps(args: {
     );
   }
 }
+
+/**
+ * What ends a rollback whose nested stack was rolled back on its own first: its journal is gone, so
+ * reverting the parent's failed row finds nothing. A plain rollback passes over a failed row, not
+ * over a completed one. Names the stack right above: one further up still sees that failed row.
+ */
+export async function rolledBackOnItsOwnHint(args: {
+  stateBackend: Pick<S3StateBackend, 'loadRollbackJournal'>;
+  parentStackName: string;
+  logicalId: string;
+  childStackName: string;
+  region: string;
+  runId: string;
+}): Promise<string> {
+  const { parentStackName, logicalId, childStackName, region, runId } = args;
+  const names = (op: { logicalId: string }): boolean => op.logicalId === logicalId;
+  const journal = await args.stateBackend
+    .loadRollbackJournal(parentStackName, region)
+    .catch(() => null);
+  const own = (journal?.segments ?? []).filter((segment) => segment.runId === runId);
+  if (
+    !own.some((segment) => segment.failedOperations?.some(names)) ||
+    own.some((segment) => segment.operations.some(names))
+  ) {
+    return '';
+  }
+  const plain = pasteableCommand('cdkd rollback', [
+    { value: parentStackName, hole: 'stack' },
+  ]).command;
+  return (
+    safeMsg` If ${displayStackName(childStackName)} was already rolled back on its own, finish ` +
+    `without --revert-failed: ${plain} (it leaves any other failed operation as it is).`
+  );
+}

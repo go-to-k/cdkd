@@ -272,6 +272,60 @@ describe.each(ROWS.filter((r) => r.failure !== 'create'))(
       expect(live()).toEqual({ '/a': 'one', '/x': 'mine' });
     });
 
+    it('names the plain rollback that ends it once the nested stack was rolled back on its own', async () => {
+      await rollbackCommand(child, {
+        statePrefix: 'cdkd',
+        verbose: false,
+        force: true,
+        revertFailed: true,
+      } as never);
+      // Each run names the next stack up, until the top-level one is done.
+      for (const [above, below] of held(row).slice(0, -1).map((s, at) => [s, held(row)[at + 1]!]).reverse()) {
+        printed.length = 0;
+        await expect(revertFailed()).rejects.toThrow();
+        expect(printed.join('\n')).toContain(`If ${below} was already rolled back on its own`);
+        const named = /finish without --revert-failed: cdkd rollback '?([^\s']+)'? \(/.exec(printed.join('\n'))![1]!;
+        expect(named).toBe(above);
+        await rollbackCommand(named, { statePrefix: 'cdkd', verbose: false, force: true } as never);
+      }
+      expect(live()).toEqual({ '/a': 'one', '/x': 'one' });
+      expect(world.journals()).not.toContain(PARENT);
+    });
+
+    const failStateSaves = (times: number) => {
+      const save = world.backend.saveState.bind(world.backend);
+      let left = times;
+      return vi.spyOn(world.backend, 'saveState').mockImplementation(async (...args) => {
+        if (args[0] === child && live()['/x'] === 'one' && left-- > 0) throw new Error('no access');
+        return save(...args);
+      });
+    };
+    const entriesOfX = async (): Promise<number> =>
+      ((await world.backend.loadRollbackJournal(child, 'us-east-1'))?.segments ?? []).flatMap(
+        (s) => s.failedOperations ?? []
+      ).length;
+
+    it('keeps the entry while the state of the nested stack cannot be saved', async () => {
+      world.refuse = '/a';
+      const saves = failStateSaves(Infinity);
+      const strip = vi.spyOn(world.backend, 'dropRollbackJournalFailedOperations');
+      await expect(revertFailed()).rejects.toThrow();
+      expect(live()['/x'], 'premise').toBe('one');
+      expect(strip).not.toHaveBeenCalled();
+      expect(await entriesOfX()).toBe(1);
+      saves.mockRestore();
+      strip.mockRestore();
+    });
+
+    it('saves the state again before it drops the entry', async () => {
+      world.refuse = '/a';
+      // The save after the revert, and its one retry.
+      const saves = failStateSaves(2);
+      await expect(revertFailed()).rejects.toThrow();
+      expect(await entriesOfX()).toBe(0);
+      saves.mockRestore();
+    });
+
     // The order is: revert, save the state, strip the journal.
     const savedX = (key: string): boolean =>
       key.includes(`/${child}/`) && key.endsWith('/state.json') && live()['/x'] === 'one';

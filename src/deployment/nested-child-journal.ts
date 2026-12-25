@@ -107,6 +107,7 @@ import {
   childFailedOpLeftWarning,
   dropHandledChildFailedOps,
   nestedChildFailedOps,
+  rolledBackOnItsOwnHint,
 } from './nested-child-failed-ops.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
 import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
@@ -581,7 +582,15 @@ async function revertNestedChildScoped(args: {
     if (segments.length === 0) {
       refuse(
         'its rollback journal holds no segment for this deploy run, so there is no record of ' +
-          'what it held before.'
+          'what it held before.' +
+          (await rolledBackOnItsOwnHint({
+            stateBackend: ctx.stateBackend,
+            parentStackName: ctx.parentStackName,
+            logicalId,
+            childStackName,
+            region,
+            runId: runId!,
+          }))
       );
     }
 
