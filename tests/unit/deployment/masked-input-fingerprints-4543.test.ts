@@ -108,7 +108,7 @@ describe('parameterInputsFor', () => {
     expect(parameterInput('Plain')).toEqual({ kind: 'value', value: 'd' });
     expect(parameterInput('Hidden')).toEqual({ kind: 'secret' });
     expect(parameterInput('HiddenString')).toEqual({ kind: 'secret' });
-    expect(parameterInput('Token')).toEqual({ kind: 'secret' });
+    expect(parameterInput('Token')).toEqual({ kind: 'secret', heldReference: true });
     expect(parameterInput('Masked')).toEqual({ kind: 'secret' });
     // Only a WHOLE leaf is the mask: a cron or glob holding `***` is a value.
     expect(parameterInput('Starry')).toEqual({ kind: 'value', value: '0 * * * ***' });
