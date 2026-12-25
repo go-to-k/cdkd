@@ -1,6 +1,6 @@
 import { getLogger } from '../../../utils/logger.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
-import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
+import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import type { DeployResult } from '../../../deployment/deploy-engine.js';
 import { promptYesNo } from '../confirm-prompt.js';
@@ -12,6 +12,7 @@ import {
   type StartedForceQuitFlush,
   startForceQuitFlushes,
 } from '../../../deployment/force-quit-journal.js';
+import { writeStderr } from '../../../utils/terminal-write.js';
 
 export function forceQuitReleaseCommand(): string {
   return pasteableCommand('cdkd force-unlock', [
@@ -55,8 +56,8 @@ export async function confirmAutoAssetStorageCreate(args: {
     return true;
   }
   return promptYesNo(
-    `Region '${assetRegion}' has no cdkd asset storage yet. Create it now ` +
-      `(S3 bucket cdkd-assets-${accountId}-${assetRegion} + container-asset ECR repo, ` +
+    `Region ${displayIdent(assetRegion)} has no cdkd asset storage yet. Create it now ` +
+      `(S3 bucket ${displayIdent(`cdkd-assets-${accountId}-${assetRegion}`)} + container-asset ECR repo, ` +
       `out of 'cdk gc' reach)?`
   );
 }
@@ -145,7 +146,7 @@ export const SIGHUP_EXIT_CODE = 129;
 export function createDeploySigintHandler(
   options: DeploySigintHandlerOptions
 ): DeploySignalHandler {
-  const write = options.write ?? ((text: string) => void process.stderr.write(text));
+  const write = options.write ?? ((text: string) => writeStderr(text));
   const exit = options.exit ?? ((code: number) => process.exit(code));
   let signals = 0;
   let forceQuitting: number | undefined;

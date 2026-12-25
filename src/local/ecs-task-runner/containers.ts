@@ -10,6 +10,7 @@ import {
 } from '../docker-runner.js';
 import type { ResolvedEcsContainer } from '../ecs-task-resolver.js';
 import { EcsTaskRunnerError } from './types.js';
+import { displaySafe } from '../../utils/display-safe.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -180,7 +181,7 @@ export function streamContainerLogs(
   containerName: string,
   containerId: string
 ): ContainerLogStream {
-  const prefix = `[${containerName}] `;
+  const prefix = `[${displaySafe(containerName)}] `;
   let stdoutBuf = '';
   let stderrBuf = '';
   const flushPartialLines = (): void => {

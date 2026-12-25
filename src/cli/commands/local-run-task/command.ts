@@ -85,6 +85,7 @@ import {
   resolveTaskCredentialChannels,
 } from './credentials.js';
 import { buildRunTaskImageOverride, selectRunTaskImageOverride } from './image-override.js';
+import { writeStderr } from '../../../utils/terminal-write.js';
 
 export async function localRunTaskCommand(
   target: string,
@@ -303,7 +304,7 @@ async function runTask(
         // `process.exit` skips cleanup; use `credsHostPath`, since `channels` is unset while the
         // file is still being written.
         const stranded = strandedProfileCredentialsNotice(credsHostPath);
-        process.stderr.write(
+        writeStderr(
           `${forceExitLead(signal, firstSignal)}; container cleanup skipped.` +
             `${stranded ? ` ${stranded}` : ''}\n`
         );
