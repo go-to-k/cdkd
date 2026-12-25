@@ -41,11 +41,14 @@ export function unassumedRolesIn(newestFirst: readonly string[]): UnassumedRole[
   return [...found.values()];
 }
 
-/** Without the account id: the message can reach a CI log. */
+/**
+ * Without the account id: the message can reach a CI log. No wording that the retry rules read as
+ * a refused request.
+ */
 export function unassumedRolesText(roles: readonly UnassumedRole[]): string {
   if (roles.length === 0) return '';
   const names = [...new Set(roles.map((role) => role.roleArn.split('/').pop()!))];
-  return ` ECS was not able to assume the IAM role ${names.join(', ')}.`;
+  return ` The IAM role that ECS did not assume: ${names.join(', ')}.`;
 }
 
 /**

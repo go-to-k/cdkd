@@ -572,7 +572,7 @@ async function updateServiceInPlace(
           log
         );
         if (unassumed.length > 0 && waitError instanceof Error) {
-          markLateRoleRefusal(waitError, { roles: unassumed, acceptedAtMs });
+          markLateRoleRefusal(waitError, { roles: unassumed, acceptedAtMs, resendable: true });
           this.servicesToRollOutAgain.add(physicalId);
         }
         throw this.wrapSteadyStateError(

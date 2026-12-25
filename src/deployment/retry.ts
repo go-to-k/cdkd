@@ -210,7 +210,7 @@ export async function withRetry<T>(
       const shapeRefused = isRequestShapeRefusal(error);
       const lateRole = lateRoleRefusalOf(error);
       const lateRoleRetry =
-        lateRole !== undefined &&
+        lateRole?.resendable === true &&
         lateRoleRetries < LATE_ROLE_REFUSAL_MAX_RETRIES &&
         !hasCreatedBeforeFailure(error) &&
         !isAuxiliaryFailure(error) &&

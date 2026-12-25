@@ -312,6 +312,7 @@ export async function createService(
       const clusterArg = cleanupCluster ? aws` --cluster ${cleanupCluster}` : aws``;
       const listStopped = aws`aws ecs list-tasks${clusterArg} --desired-status STOPPED`;
       const deleteCommand = aws`aws ecs delete-service${clusterArg} --service ${service.serviceArn} --force`;
+      let deleted = false;
       if (heldBefore !== 'free') {
         log.warn(
           skippedCleanupText(
@@ -332,10 +333,7 @@ export async function createService(
               })
             );
             retractCreatedResource(logicalId, resourceType, serviceArnNow);
-            if (unassumed.length > 0 && waitError instanceof Error) {
-              markLateRoleRefusal(waitError, { roles: unassumed, acceptedAtMs });
-              this.servicesToCreateAgain.add(serviceArnNow);
-            }
+            deleted = true;
             log.warn(
               `Deleted partially-created ECS service ${logicalId} (${serviceArnNow}) after the steady-state wait failed, so the next deploy's CreateService does not collide on the name. Its stopped tasks remain inspectable for about an hour: ${listStopped.render()}`
             );
@@ -349,6 +347,10 @@ export async function createService(
             `${cleanupHead}${cleanupFailure.redacted ? `${cleanupFailure.summary} ` : `${cleanupFailure.detail}. `}Manual deletion may be required before the next deploy: ${deleteCommand.render()}`
           );
         }
+      }
+      if (unassumed.length > 0 && waitError instanceof Error) {
+        markLateRoleRefusal(waitError, { roles: unassumed, acceptedAtMs, resendable: deleted });
+        if (deleted) this.servicesToCreateAgain.add(service.serviceArn);
       }
       throw this.wrapSteadyStateError(
         logicalId,

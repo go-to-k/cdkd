@@ -17,11 +17,13 @@ export interface LateRoleRefusal {
   readonly roles: readonly UnassumedRole[];
   /** When AWS accepted the request: the verdict can come minutes later. */
   readonly acceptedAtMs: number;
+  /** False when sending the request again could adopt or duplicate what this attempt left. */
+  readonly resendable: boolean;
 }
 
 /**
- * AWS accepted the request, then reported that it could not assume these roles. Set only when the
- * same request can be sent again without a second resource.
+ * AWS accepted the request, then reported that it could not assume these roles. Mark every such
+ * error that names the role: its wording would otherwise read as a refused request.
  */
 export function markLateRoleRefusal<E extends Error>(error: E, refusal: LateRoleRefusal): E {
   if (refusal.roles.length === 0 || !Object.isExtensible(error)) return error;
