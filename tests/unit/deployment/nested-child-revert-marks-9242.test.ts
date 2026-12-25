@@ -3,7 +3,7 @@
  * before a replay delete of the resource it names, and names an in-place revert's keys unsettled
  * in every child save until the step's own.
  */
-import { describe, it, expect, vi } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 
@@ -136,6 +136,14 @@ async function revertChild(): Promise<void> {
 }
 
 describe("a nested child's revert leaves a kill inside a step a record the deploy checks (#9242)", () => {
+  beforeEach(() => {
+    saved.length = 0;
+    refuse.unsettled = false;
+    seen.atDelete = undefined;
+    seen.atUpdate = undefined;
+    seen.revertRefused = false;
+  });
+
   it('marks the record before the delete and the revert keys before the update', async () => {
     await revertChild();
     expect(seen.revertRefused).toBe(false);
@@ -152,7 +160,6 @@ describe("a nested child's revert leaves a kill inside a step a record the deplo
   });
 
   it('sends no revert whose keys could not be saved unsettled', async () => {
-    saved.length = 0;
     refuse.unsettled = true;
     await revertChild();
     expect(seen.revertRefused).toBe(true);

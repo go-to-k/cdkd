@@ -147,4 +147,11 @@ describe('cdkd diff over a marked record, through the command (#9242)', () => {
     );
     expect(readCurrentState).toHaveBeenCalled();
   }, 30_000);
+
+  it('CONTROL: a record AWS still holds is not created', async () => {
+    readCurrentState.mockImplementation(async () => ({ QueueName: 'q' }));
+    const out = await runDiff(['S', '--state-bucket', 'b', '--json']);
+    const nodes = JSON.parse(out) as Array<{ changes: Array<{ logicalId: string; changeType: string }> }>;
+    expect(nodes.flatMap((n) => n.changes).filter((c) => c.logicalId === 'Q')).toEqual([]);
+  }, 30_000);
 });
