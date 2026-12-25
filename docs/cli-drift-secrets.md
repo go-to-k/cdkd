@@ -59,9 +59,13 @@ cdkd does not compare what it hides, and names the resource as not compared:
 - State holds some secrets only as `***`: a `NoEcho` value, or a part of a
   secret. For a definition filled by `DefinitionSubstitutions`, state keeps the
   text around each placeholder, so an edit of that text is reported as `***`
-  with exit code `1`. A replaced value is not seen.
+  with exit code `1`. `--accept` and `--revert` both refuse the masked value, so
+  the exit code can stay `1` until you put the text back or deploy a change. The
+  edit is only named where AWS adds members to the definition. A replaced value
+  is not seen.
 - Where state does not keep that text, an edit of the string that holds such a
-  secret is not seen, and the exit code is `0`. This is a `DefinitionString`
+  secret is not seen. The exit code is `0`, or `2` where the comparison was
+  already incomplete. This is a `DefinitionString`
   that holds the value itself, and an S3 body. On a state machine that Cloud
   Control manages, the whole definition is one string, so with an S3 body no
   edit of it is seen, and with `DefinitionSubstitutions` a copied state is not.
@@ -70,13 +74,22 @@ cdkd does not compare what it hides, and names the resource as not compared:
   shows `***` for the new text or key name, and `--accept` does not write it.
   State cannot check a value it holds only as `***`, so a state that someone
   adds to such a definition is shown and refused in the same way.
-- A definition whose secret ends its own JSON text is hidden whole, so no edit
-  of it is seen and the exit code is `0`.
+- A definition whose secret ends its own JSON text is hidden whole, so an edit
+  of it is not seen. The exit code is `0`, or `2` where the comparison was
+  already incomplete. A flow with an object `Definition` still reports an edit,
+  because AWS leaves its placeholders unfilled.
 - A snapshot from an earlier version can hold such a secret in the clear, and
   nothing in it tells where. Drift hides that definition whole, with the cause
   `uncertifiedBaseline` and exit code `2`. Deploy a change to the resource to
   record a new snapshot. A snapshot this version wrote does not get this cause
   for what this rule hides.
+
+The same applies to any property declared as JSON or YAML text that AWS reads
+back as an object, such as `Content` of `AWS::SSM::Document` or a policy
+document. A secret reference in it is found at its place, and an edit beside it
+is reported. The document is hidden whole when the secret ends its own text, or
+when AWS returns the document as text in another spelling and a secret in it is
+under 4 characters or is held only as `***`.
 
 Two moves of a value that state holds only as `***` are not detected, and the
 report prints it:

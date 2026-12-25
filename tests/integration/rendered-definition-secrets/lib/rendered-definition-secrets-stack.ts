@@ -2,11 +2,12 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as bedrock from 'aws-cdk-lib/aws-bedrock';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as stepfunctions from 'aws-cdk-lib/aws-stepfunctions';
 
 /**
  * verify.sh creates the two secrets, so that no resource of this stack declares their values.
- * covers: AWS::StepFunctions::StateMachine, AWS::Bedrock::Flow, AWS::IAM::Role
+ * covers: AWS::StepFunctions::StateMachine, AWS::Bedrock::Flow, AWS::IAM::Role, AWS::SSM::Document
  */
 export class RenderedDefinitionSecretsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -37,6 +38,22 @@ export class RenderedDefinitionSecretsStack extends cdk.Stack {
       definitionString: body({ piece: 'x-${Piece}-y', pin: 'x-${Pin}-y' }),
       definitionSubstitutions: { Piece: piece, Pin: pin },
     });
+
+    // cdkd reads this text back parsed. The L1 refuses a text that needs no intrinsic.
+    const doc = new ssm.CfnDocument(this, 'Doc', {
+      documentType: 'Command',
+      documentFormat: 'YAML',
+      content: {},
+    });
+    doc.addPropertyOverride(
+      'Content',
+      cdk.Fn.join('', [
+        'schemaVersion: "2.2"\ndescription: as-is\nmainSteps:\n- action: aws:runShellScript\n' +
+          '  name: s\n  inputs:\n    runCommand: ["echo x-',
+        pin,
+        '-y"]\n',
+      ])
+    );
 
     const flowRole = new iam.Role(this, 'FlowRole', {
       assumedBy: new iam.ServicePrincipal('bedrock.amazonaws.com'),
@@ -77,7 +94,7 @@ export class RenderedDefinitionSecretsStack extends cdk.Stack {
           {
             Name: 'Out',
             Type: 'Output',
-            Configuration: { Output: {} },
+            // Without its Configuration, which AWS adds.
             Inputs: [{ Name: 'document', Type: 'String', Expression: '$.data' }],
           },
         ],

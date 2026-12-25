@@ -870,6 +870,8 @@ describe('a secret in a definition the service reads back rendered', () => {
       type,
       provisionedBy: 'cc-api',
       render: (sent) => {
+        // The harness deploys a parameter of its own beside the resource.
+        if (sent[key] === undefined) return sent;
         const read = JSON.parse(sent[key]);
         return { ...sent, [key]: Array.isArray(read) || !held ? read : held(read) };
       },
