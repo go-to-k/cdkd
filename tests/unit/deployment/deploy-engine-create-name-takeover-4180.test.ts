@@ -237,6 +237,7 @@ describe('DeployEngine — a plain CREATE onto a name another resource holds (#4
         attributes: {},
         dependencies: [],
       };
+      engine.deployStateResources = { Old: { ...state, physicalId: 'newer-copy' } };
       engine.replacementRun.supersededHost = {
         resources: {},
         supersededResources:
@@ -255,6 +256,29 @@ describe('DeployEngine — a plain CREATE onto a name another resource holds (#4
       expect(h.provider.create).not.toHaveBeenCalled();
     }
   );
+
+  it('names the command that keeps an old copy whose own record is gone (#9266)', async () => {
+    h.importResult = { physicalId: THEIRS };
+    const engine = makeEngine(h);
+    const state = {
+      physicalId: THEIRS,
+      resourceType: QUEUE,
+      properties: { QueueName: 'their-queue' },
+      attributes: {},
+      dependencies: [],
+    };
+    engine.deployStateResources = {};
+    engine.replacementRun.supersededHost = {
+      resources: {},
+      supersededResources: [{ logicalId: 'Old', supersededAt: 1, state }],
+    } as never;
+
+    const err = await create(engine, QUEUE, { QueueName: 'their-queue' });
+
+    expect(err!.message).toMatch(/cdkd state orphan \S+ --resource Old/);
+    expect(err!.message).not.toContain('cdkd rollback');
+    expect(h.provider.create).not.toHaveBeenCalled();
+  });
 
   it('creates when no resource holds the name (negative control)', async () => {
     h.importResult = null;

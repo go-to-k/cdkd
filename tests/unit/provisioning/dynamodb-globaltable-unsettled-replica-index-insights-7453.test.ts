@@ -1,7 +1,7 @@
 /**
  * go-to-k/cdkd#7453: a replica index's `ContributorInsightsSpecification` is
  * read when `Replicas` is unsettled, so the proof after a failed update settles
- * once AWS holds the declared value, and never reads it otherwise.
+ * once AWS holds the declared value, and is not read for another name.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
@@ -186,7 +186,7 @@ describe('GlobalTable replica index insights on the unsettled proof (#7453)', ()
   it('keeps Replicas unsettled when a replica index is not found', async () => {
     serve({ 'us-east-1/byG': 'ENABLED', 'eu-west-1/byG': 'missing' });
 
-    expect(await stillUnsettled(['Replicas'])).toEqual(['Replicas']);
+    expect(await stillUnsettled(['Replicas', 'TimeToLiveSpecification'])).toEqual(['Replicas']);
   });
 
   it('keeps every name when an index read fails for another reason', async () => {
@@ -212,19 +212,11 @@ describe('GlobalTable replica index insights on the unsettled proof (#7453)', ()
     expect(indexInsightReads()).toEqual([]);
   });
 
-  it('leaves the ordinary read without index insights', async () => {
+  it('asks once per index, though the read below it asks for declared indexes too', async () => {
     serve({ 'us-east-1/byG': 'ENABLED', 'eu-west-1/byG': 'ENABLED' });
 
-    const live = await new DynamoDBGlobalTableProvider().readCurrentState(TABLE, 'T', TYPE, desired());
+    await stillUnsettled(['Replicas', 'TimeToLiveSpecification']);
 
-    expect(indexInsightReads()).toEqual([]);
-    const replicas = (live as Record<string, unknown>)['Replicas'] as Array<Record<string, unknown>>;
-    const indexBlocks = replicas.flatMap((r) =>
-      ((r['GlobalSecondaryIndexes'] as Array<Record<string, unknown>> | undefined) ?? []).filter(
-        (index) => 'ContributorInsightsSpecification' in index
-      )
-    );
-    expect(replicas.length).toBe(2);
-    expect(indexBlocks).toEqual([]);
+    expect(indexInsightReads()).toEqual(['eu-west-1/byG', 'us-east-1/byG']);
   });
 });

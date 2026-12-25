@@ -17,8 +17,8 @@ function holdsBlock(key: string, declared: unknown, provisioned: boolean, live: 
   const unit = onDemand ? 'MaxReadRequestUnits' : 'ReadCapacityUnits';
   const value = sent?.[unit] === undefined ? NO_LIMIT : coerceCfnInteger(sent[unit]);
   if (value === undefined) return false;
-  if (value === NO_LIMIT) return live === undefined;
   const now = asRecord(live);
+  if (value === NO_LIMIT) return live === undefined || now?.[unit] === NO_LIMIT;
   return now !== undefined && Object.keys(now).length === 1 && now[unit] === value;
 }
 

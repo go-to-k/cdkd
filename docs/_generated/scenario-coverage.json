@@ -3394,6 +3394,11 @@
       "scenarios": []
     },
     {
+      "name": "orphan-replaced-resource",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "orphan-resource",
       "annotated": true,
       "scenarios": []
@@ -5807,6 +5812,7 @@
     "opensearch-domain-aiml",
     "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
+    "orphan-replaced-resource",
     "partial-create-handback",
     "pcs-cluster-serial-create",
     "perf-cross-backend-check",

@@ -42,6 +42,8 @@ const MEASURED: ReadonlyArray<readonly [string, string]> = [
   ['AWS::ECS::Service', 'Tags'],
   ['AWS::ECS::Cluster', 'Tags'],
   ['AWS::ECS::TaskDefinition', 'Tags'],
+  // Also left out while Lambda cannot decrypt it, which the read notes as unread (#9286).
+  ['AWS::Lambda::EventSourceMapping', 'FilterCriteria'],
 ];
 
 describe('measured omitted-while-unset keys are declared (#8234)', () => {
@@ -62,7 +64,6 @@ const MUST_NOT_DECLARE: ReadonlyArray<readonly [string, string]> = [
   ['AWS::ElastiCache::CacheCluster', 'Port'],
   ['AWS::Lambda::Function', 'RecursiveLoop'],
   ['AWS::Lambda::Function', 'RuntimeManagementConfig'],
-  ['AWS::Lambda::EventSourceMapping', 'FilterCriteria'],
   ['AWS::DynamoDB::Table', 'PointInTimeRecoverySpecification'],
   ['AWS::EC2::SecurityGroupIngress', 'SourceSecurityGroupOwnerId'],
   ['AWS::KinesisFirehose::DeliveryStream', 'S3DestinationConfiguration'],

@@ -1094,7 +1094,8 @@ describe('DynamoDBGlobalTable GSI throughput translation (issue #1387)', () => {
         .map((c) => c[0])
         .find(
           (c): c is UpdateTableCommand =>
-            c instanceof UpdateTableCommand && c.input.ReplicaUpdates !== undefined
+            c instanceof UpdateTableCommand &&
+            c.input.ReplicaUpdates?.[0]?.Update?.RegionName === 'eu-west-1'
         );
       expect(replicaUpdate?.input.ReplicaUpdates?.[0]?.Update?.GlobalSecondaryIndexes).toEqual([
         { IndexName: 'gsi2', OnDemandThroughputOverride: { MaxReadRequestUnits: 35 } },

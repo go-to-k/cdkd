@@ -398,6 +398,15 @@ export async function canonicalizeDriftPair(
   return { baseline: { ...baseline, [bagKey]: kept }, aws };
 }
 
+/** AWS computes the status; old snapshots hold it and no template can declare it. */
+function withoutTrustStoreStatus(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || !('TrustStoreAssociationStatus' in value)) {
+    return value;
+  }
+  const { TrustStoreAssociationStatus: _computed, ...settable } = value;
+  return settable;
+}
+
 export async function readListener(
   this: ELBv2Provider,
   physicalId: string
@@ -432,7 +441,7 @@ export async function readListener(
     (a) => withoutOidcClientSecret(a) as unknown as Record<string, unknown>
   );
   result['AlpnPolicy'] = listener.AlpnPolicy ?? [];
-  result['MutualAuthentication'] = listener.MutualAuthentication ?? {};
+  result['MutualAuthentication'] = withoutTrustStoreStatus(listener.MutualAuthentication ?? {});
 
   try {
     const attrsResp = await this.getClient().send(
@@ -477,6 +486,9 @@ export function canonicalizeDriftProperties(
   properties: Record<string, unknown>
 ): Record<string, unknown> {
   if (resourceType !== 'AWS::ElasticLoadBalancingV2::Listener') return properties;
+  const recorded = properties['MutualAuthentication'];
+  const mutualAuth = withoutTrustStoreStatus(recorded);
+  if (mutualAuth !== recorded) properties = { ...properties, MutualAuthentication: mutualAuth };
   if (!awsEndpointOverrideActive()) return properties;
   const actions = properties['DefaultActions'];
   if (!Array.isArray(actions)) return properties;

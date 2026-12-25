@@ -27,6 +27,8 @@ and it is no §8-d proof (#4618).
 Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
 (§8-d says when it follows instead) → rebase (#5475) → FULL suite (rx before the push, else
 the PR's CI), whose file-reading fences (the 1000-line cap) `--changed` skips (#7481) → integ → marker.
+An integ whose ledger row this PR commits need not wait for that CI: the row's
+push re-runs it, so wait once, on that head.
 A UNIT-test-only fix round may overlap an integ in the integ's tree; a `src/**`
 one, even unpushed, takes ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427).
 Brief the lane: no build, `/check` or `/verify-pr` there (a build rewrites the

@@ -67,6 +67,21 @@ Other resources in the stack may refer to the resource you orphan, through
 references in state, so that the next deploy does not try to create the
 orphaned resource again.
 
+### When an earlier deploy replaced the resource
+
+A deploy that replaced the resource and then failed leaves two copies in AWS:
+the new one, and the original with its data. Both `orphan` commands let go of
+both copies and print the name of the old one. No later deploy, rollback or
+destroy deletes either copy, so delete the one you do not need yourself.
+
+cdkd 0.388.0 and earlier kept the old copy listed for deletion. If you orphaned
+such a resource with one of them, upgrade and run
+`cdkd state orphan <stack> --resource <logicalId>` before the next deploy, to
+let go of the old copy.
+
+An IAM access key that cdkd keeps because a resource may still use it is the
+exception: `cdkd destroy` still deletes that old key.
+
 ### When the resource is no longer in your CDK code
 
 `cdkd orphan` finds the resource through the synthesized app, so it cannot

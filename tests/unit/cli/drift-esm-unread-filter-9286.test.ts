@@ -96,6 +96,8 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
 }));
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
+import { stampCcUnsetKeysAtCapture } from '../../../src/provisioning/cc-unset-at-capture.js';
+import { settleUnreadKeysAtCapture } from '../../../src/provisioning/unread-keys.js';
 import { LambdaEventSourceMappingProvider } from '../../../src/provisioning/providers/lambda-eventsource-provider.js';
 
 type Bag = Record<string, unknown>;
@@ -204,4 +206,36 @@ it('sends the filter when it was read and changed', async () => {
   live['FilterCriteria'] = { Filters: [{ Pattern: '{"body":["b"]}' }] };
   await runDrift('--revert', '--yes');
   expect(updates()[0]).toMatchObject({ FilterCriteria: FILTER });
+});
+
+it.each([
+  ['unreadable at capture: not reported once it can be read', true, false],
+  ['unset at capture: an added filter is reported', false, true],
+])('an undeclared filter %s', async (_label, unreadable, reported) => {
+  if (unreadable) undecryptable();
+  else delete live['FilterCriteria'];
+  const { state } = (await mockGetState())!;
+  const { FilterCriteria: _declared, ...properties } = declared;
+  const provider = registry.provider as LambdaEventSourceMappingProvider;
+  const unread = new Set<string>();
+  const resource: ResourceState = {
+    ...state.resources['M']!,
+    properties,
+    observedProperties: (await provider.readCurrentState(
+      UUID,
+      'M',
+      'AWS::Lambda::EventSourceMapping',
+      properties,
+      { unreadKeys: unread }
+    )) as Bag,
+  };
+  stampCcUnsetKeysAtCapture(resource, provider);
+  settleUnreadKeysAtCapture(resource, unread);
+  state.resources['M'] = resource;
+  mockGetState.mockResolvedValue({ state, etag: '"etag-1"' });
+  delete live['FilterCriteriaError'];
+  live['FilterCriteria'] = FILTER;
+  await runDrift();
+  const out = logged.lines.join('\n');
+  expect(/FilterCriteria: \{/.test(out)).toBe(reported);
 });
