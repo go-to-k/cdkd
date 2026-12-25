@@ -58,17 +58,6 @@ export function revertStartLine(
   return `  Rollback: reverting what the failed UPDATE of ${row} left unsettled (${[...own.names].map((name) => safe(name)).join(', ')}) ${back}`;
 }
 
-export function keptAccessKeyRecord(op: FailedOperation): ResourceState | undefined {
-  if (op.resourceType !== 'AWS::IAM::AccessKey') return undefined;
-  if (typeof op.physicalId !== 'string' || op.physicalId === '') return undefined;
-  return {
-    physicalId: op.physicalId,
-    resourceType: op.resourceType,
-    properties: {},
-    ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
-  };
-}
-
 export function leftUnsettledLine(op: FailedOperation, keys: readonly string[]): string {
   const [was, it] = keys.length === 1 ? ['was', 'it'] : ['were', 'them'];
   return safeMsg`  Rollback: ${safe(op.logicalId)} (${safe(op.resourceType)}): ${keys.map((key) => safe(key)).join(', ')} ${was} left unsettled by an earlier failed deploy, so this revert leaves ${it} as AWS holds ${it}; the next deploy converges ${it}.`;

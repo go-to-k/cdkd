@@ -86,10 +86,12 @@ describe('which completed operations a failed custom resource waits for (go-to-k
 /** Deploys a bucket, optionally a change of the handler or its policy, and a custom resource whose handler fails. */
 async function deploy(
   changed: 'Fn' | 'Policy' | undefined
-): Promise<{ calls: string[]; kept: boolean }> {
+): Promise<{ calls: string[]; kept: boolean; savedBefore: unknown }> {
   const segments: Array<{ reason?: string; failedOperations?: Array<{ logicalId: string }> }> = [];
   const valueOf = (id: string): string => (changed === id ? 'new' : 'old');
   const calls: string[] = [];
+  let saved: StackState | undefined;
+  let savedBefore: unknown;
   const provider = {
     create: async (id: string) => {
       calls.push(`create ${id}`);
@@ -105,6 +107,7 @@ async function deploy(
     },
     delete: async (id: string) => {
       calls.push(`delete ${id}`);
+      savedBefore = saved?.resources['Cr']?.properties?.['Value'];
     },
     getAttribute: vi.fn(),
   };
@@ -134,7 +137,10 @@ async function deploy(
   const engine = new DeployEngine(
     {
       getState: async () => ({ state, etag: 'e0' }),
-      saveState: async () => 'etag',
+      saveState: async (_s: string, _r: string, body: StackState) => {
+        saved = JSON.parse(JSON.stringify(body));
+        return 'etag';
+      },
       getStateIfExists: async () => ({ state, etag: 'e0' }),
       loadRollbackJournal: async () => null,
       purgeRollbackJournalVersions: async () => undefined,
@@ -171,7 +177,7 @@ async function deploy(
       segment.reason === 'auto-rollback-clean' &&
       segment.failedOperations?.some((op) => op.logicalId === 'Cr') === true
   );
-  return { calls: calls.slice(calls.indexOf('update Cr new') + 1), kept };
+  return { calls: calls.slice(calls.indexOf('update Cr new') + 1), kept, savedBefore };
 }
 
 describe('the automatic rollback of a failed custom resource (go-to-k/cdkd#9329)', () => {
@@ -181,6 +187,6 @@ describe('the automatic rollback of a failed custom resource (go-to-k/cdkd#9329)
     ["its handler's policy", 'Policy', ['update Policy old', 'update Cr old', 'delete Bucket']],
     ['nothing of its handler', undefined, ['update Cr old', 'delete Bucket']],
   ] as const)('restores %s, calls it, and only then deletes', async (_label, changed, calls) => {
-    expect(await deploy(changed)).toEqual({ calls, kept: false });
+    expect(await deploy(changed)).toEqual({ calls, kept: false, savedBefore: 'old' });
   });
 });

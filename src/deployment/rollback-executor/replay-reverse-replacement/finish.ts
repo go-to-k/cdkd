@@ -43,6 +43,7 @@ import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '..
 import { withRegeneratedVersions } from '../replay-props.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
+import { markedReplayDelete } from '../replay-delete-marks.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import type { HeldCredentialReaders, SupersededResourceRecord } from '../../../types/state.js';
 import {
@@ -366,11 +367,14 @@ export async function finishReverseReplacement(
               }
             )
           );
-        const deleteNewAfterRecreate = await deleteWithRollbackRetry(
-          deleteNewAfterRecreateRoute.provider,
-          sendDeleteNewAfterRecreate,
-          op.logicalId,
-          s
+        // The step's save above may not have landed: the marker names the record first.
+        const deleteNewAfterRecreate = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
+          deleteWithRollbackRetry(
+            deleteNewAfterRecreateRoute.provider,
+            sendDeleteNewAfterRecreate,
+            op.logicalId,
+            s
+          )
         );
         throwIfDeleteSkipped(
           deleteNewAfterRecreate,
@@ -379,6 +383,9 @@ export async function finishReverseReplacement(
           'while deleting the new resource after re-creating the old one',
           newDeleteGuardScope(deleteNewAfterRecreateRoute.provisionedBy)
         );
+        ctx.deleteMarks?.settle(op.logicalId);
+        // A recorded superseded row settles below with a save that carries this; otherwise save it.
+        if (!recordSuperseded) await afterOp?.(op.logicalId);
       } catch (deleteError) {
         const goneCause = oldCopyGoneCause(deleteError, op.resourceType);
         if (goneCause !== undefined) {

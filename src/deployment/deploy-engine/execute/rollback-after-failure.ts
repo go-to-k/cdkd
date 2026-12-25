@@ -11,18 +11,12 @@ import { secretNameBagFor } from '../masking.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { unionOfSecretBags } from '../../secret-redaction.js';
 import { orphanRecordsPrintingBag } from '../../secret-name-needles.js';
-import { supersededAfterRollback, withoutSuperseded } from '../../superseded-resources.js';
-import { InterruptedError, crossStackReadsForPartialSave } from '../../deploy-engine.js';
+import { InterruptedError } from '../../deploy-engine.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
-import {
-  STATE_SCHEMA_VERSION_CURRENT,
-  type StackOrphanRecord,
-  type StackState,
-  type SupersededResourceRecord,
-  exportNamesCarriedFrom,
-  stackInstanceIdCarriedFrom,
-  orphansAfterRollback,
-  skippedOutputsCarriedFrom,
+import type {
+  StackOrphanRecord,
+  StackState,
+  SupersededResourceRecord,
 } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
@@ -30,7 +24,7 @@ import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { deleteKeptKeyCommand } from '../../stack-access-keys.js';
 import type { SettledNestedRows } from '../../nested-child-journal.js';
 import type { FailedOperation } from '../../rollback-executor.js';
-import { retiredAfterRollback, type RolledBackCreate } from '../../../state/name-generation.js';
+import type { RolledBackCreate } from '../../../state/name-generation.js';
 import { dropUnsettledMarks, recordUnsettledMarks } from './helpers.js';
 import {
   journalOwnUpdateMarks,
@@ -51,7 +45,8 @@ import { deletedOutsideReadDeps } from '../rollback/deleted-outside-read.js';
 import { settleOwnPendingCreates } from '../rollback/own-pending-creates.js';
 import type { DeployRun } from './run.js';
 import { diagnoseBeforeRollback } from './diagnose-failure.js';
-import { movedOutputs } from '../../rollback-executor/revision-readers.js';
+import { postRollbackStateOf, rollbackStepSaves } from './rollback-step-save.js';
+import type { RollbackStepSaves } from '../rollback/step-saves.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { forgetRevertRefusals } from '../../rollback-executor/invalid-refusals.js';
 import {
@@ -128,8 +123,20 @@ export async function rollbackFailedDeploy(
   let rollbackRemainingFailedOps: FailedOperation[] = failedOperations;
   let rollbackRevisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
   let rollbackRegeneratedSecrets: ReadonlySet<string> | undefined;
-  const rollbackOutputs = (state: StackState): StackState['outputs'] =>
-    movedOutputs(state, rollbackRevisionMoves, stackName, engine.logger, 'rollback');
+  let rollbackSteps: RollbackStepSaves | undefined;
+  const postRollbackState = (): StackState =>
+    postRollbackStateOf(
+      engine,
+      stackName,
+      currentState,
+      rollbackSteps?.reverts.overlay(newResources) ?? newResources,
+      {
+        orphans: rollbackOrphans,
+        creates: rollbackCreates,
+        superseded: rollbackSuperseded,
+        revisionMoves: rollbackRevisionMoves,
+      }
+    );
 
   /** A clean rollback that left no failed operation also left no journal. */
   const keepFirstDeployProof = async (): Promise<void> => {
@@ -227,6 +234,16 @@ export async function rollbackFailedDeploy(
           failedOperations
         )
       : failedOperations;
+    const etag = { current: currentEtag };
+    rollbackSteps = rollbackStepSaves(
+      engine,
+      stackName,
+      currentState,
+      newResources,
+      completedOperations,
+      holds,
+      etag
+    );
     const rollbackResult = await performRollback(
       engine.rollbackDeps(),
       completedOperations,
@@ -248,8 +265,10 @@ export async function rollbackFailedDeploy(
           engine.replacementRun.acceptedWrites.delete(logicalId);
         },
       },
-      autoRollbackJournaled
+      autoRollbackJournaled,
+      rollbackSteps
     );
+    currentEtag = etag.current;
     replayedClean =
       rollbackResult.failures === 0 && rollbackResult.skipped === 0 && !rollbackResult.interrupted;
     // A skipped op was not reverted, so its journal segment must be kept.
@@ -355,34 +374,10 @@ export async function rollbackFailedDeploy(
     return;
   }
   try {
-    const postRollbackState: StackState = {
-      version: STATE_SCHEMA_VERSION_CURRENT,
-      region: engine.stackRegion,
-      stackName: currentState.stackName,
-      resources: newResources,
-      outputs: rollbackOutputs(currentState),
-      ...exportNamesCarriedFrom(currentState),
-      ...skippedOutputsCarriedFrom(currentState),
-      ...orphansAfterRollback(currentState, rollbackOrphans),
-      ...stackInstanceIdCarriedFrom(withoutSuperseded(currentState)),
-      ...supersededAfterRollback(
-        currentState,
-        { supersededResources: rollbackSuperseded },
-        newResources
-      ),
-      ...retiredAfterRollback(currentState, rollbackOrphans, rollbackCreates),
-      ...crossStackReadsForPartialSave(
-        currentState,
-        engine.recordedImports,
-        engine.recordedOutputReads,
-        engine.crossStackReadKeyNormalizer()
-      ),
-      lastModified: Date.now(),
-    };
     await engine.stateBackend.saveState(
       stackName,
       engine.stackRegion,
-      engine.withParentInfo(postRollbackState),
+      engine.withParentInfo(postRollbackState()),
       {
         ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
       }
@@ -412,35 +407,11 @@ export async function rollbackFailedDeploy(
     );
     try {
       recordUnsettledMarks(engine, newResources);
-      const postRollbackState: StackState = {
-        version: STATE_SCHEMA_VERSION_CURRENT,
-        region: engine.stackRegion,
-        stackName: currentState.stackName,
-        resources: newResources,
-        outputs: rollbackOutputs(currentState),
-        ...exportNamesCarriedFrom(currentState),
-        ...skippedOutputsCarriedFrom(currentState),
-        ...orphansAfterRollback(currentState, rollbackOrphans),
-        ...stackInstanceIdCarriedFrom(withoutSuperseded(currentState)),
-        ...supersededAfterRollback(
-          currentState,
-          { supersededResources: rollbackSuperseded },
-          newResources
-        ),
-        ...retiredAfterRollback(currentState, rollbackOrphans, rollbackCreates),
-        ...crossStackReadsForPartialSave(
-          currentState,
-          engine.recordedImports,
-          engine.recordedOutputReads,
-          engine.crossStackReadKeyNormalizer()
-        ),
-        lastModified: Date.now(),
-      };
       await retryStateSaveOverOwnWrite(
         engine.stateBackend,
         stackName,
         engine.stackRegion,
-        engine.withParentInfo(postRollbackState)
+        engine.withParentInfo(postRollbackState())
       );
       engine.logger.debug('State saved after deployment failure (retry succeeded)');
       if (autoRollbackClean) {
