@@ -134,6 +134,8 @@ const DIFF_RECURSIVE_ORDER = [
   'run-written-ssm.ts',
   'binding-refusals.ts',
   'orphan-splice.ts',
+  'moved-outputs.ts',
+  'moved-permissions.ts',
   'outputs-failure.ts',
   'noecho-macs.ts',
   'preview-record-heals.ts',
