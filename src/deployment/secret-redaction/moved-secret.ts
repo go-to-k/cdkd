@@ -118,7 +118,7 @@ function textsAt(value: unknown, [first, ...rest]: Path): string[] {
 }
 
 /**
- * Pairs the items of two lists: by name, else the highest score first and then the same index.
+ * Pairs the items of two lists: by name, else the highest score first.
  * `scoreOf` gives no score for two items that cannot be the same.
  */
 function pairsOf(
@@ -145,8 +145,7 @@ function pairsOf(
       if (own !== undefined) options.push({ index, at, score: own });
     }
   }
-  const isMoved = ({ index, at }: (typeof options)[number]): number => (index === at ? 0 : 1);
-  options.sort((a, b) => b.score - a.score || isMoved(a) - isMoved(b));
+  options.sort((a, b) => b.score - a.score);
   for (const { index, at } of options) {
     if (!pairs.has(index) && open.delete(at)) pairs.set(index, at);
   }

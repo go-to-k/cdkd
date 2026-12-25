@@ -245,6 +245,12 @@ that property as state had it and say so, and drift goes on reporting it. To
 clear the report, put the value back under its key, or deploy a changed
 template. A place that AWS never returns does not count as empty.
 
+`cdkd import`, `cdkd state refresh-observed` and an `--accept` that starts a
+snapshot do the same with a list in which several items can hold the value and
+no name tells them apart, for example after someone adds an item by hand to a
+list of plain texts. A mask over a public item would hide its later edits.
+Items with a `Name`, `Key` or `Id` are told apart by it.
+
 While every masked value stands at its place, a key someone adds beside it is
 shown as it is. cdkd reads the value AWS holds there, so a copy of it is
 withheld too, also in another property. Drift resolves a `{{resolve:...}}`

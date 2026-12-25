@@ -6,7 +6,10 @@ import {
   recordedProperty,
   type MovedSecretRecord,
 } from '../../../src/deployment/secret-redaction/moved-secret.js';
-import { secretReferenceTest } from '../../../src/deployment/secret-redaction/off-template-echo.js';
+import {
+  maskOffTemplateEchoes,
+  secretReferenceTest,
+} from '../../../src/deployment/secret-redaction/off-template-echo.js';
 
 type Bag = Record<string, unknown>;
 const REF = '{{resolve:secretsmanager:app:SecretString:k}}';
@@ -226,7 +229,36 @@ describe('movedSecretTest', () => {
       expect(masked(live('v', 'x-v'), own, bag)).toEqual(added.map((it) => ({ ...it, value: 'x-v' })));
       expect(masked(live('long', 'x-long'), own, bag)).toEqual([]);
       expect(masked(live(undefined, 'new'), own, bag)).toEqual([]);
+      // Such a value is no proof of a copy, but its own place still holds the secret.
+      expect(masked(live('true', 'new'), own, bag)).toEqual(added);
       expect(masked({ L: ['v', 'new'] }, { L: ['***'] }, { L: ['***', '***'] })).toEqual([]);
+    });
+
+    it('takes no other item for a named one whose members changed', () => {
+      const own = { L: [{ Id: 'a', P: 'p', Q: 'q', S: '***' }] };
+      const live = { L: [{ Id: 'a', P: 'x', Q: 'y', S: 'v' }, { Id: 'n', P: 'p', Q: 'q', S: 'z' }] };
+      expect(testOf(own, live).value(['M'], 'v')).toBe(true);
+      expect(testOf(own, live).value(['M'], 'z')).toBe(false);
+    });
+
+    it('drops the recorded place of a text it gives back, and keeps one it cannot prove public', () => {
+      const saved = (properties: Bag, readback: Bag, bag: Bag, previous: (string | number)[][]) =>
+        maskOffTemplateEchoes({
+          bag,
+          readback,
+          properties,
+          previous,
+          moved: { snapshot: undefined, neverRead: [] },
+        });
+      const texts = { L: ['***', '***'] };
+      const given = saved({ L: ['b', '***'] }, { L: ['b', 'v'] }, texts, [['L', 0]]);
+      expect(given.bag).toEqual({ L: ['b', '***'] });
+      expect(given.leaves).not.toContainEqual(['L', 0]);
+      const own = { L: [{ Id: 'a', S: '***' }] };
+      const live = { L: [{ Id: 'a', S: 'v' }, { Id: 'n', S: 'old' }] };
+      const items = { L: [{ Id: 'a', S: '***' }, { Id: 'n', S: '***' }] };
+      expect(saved(own, live, items, []).bag).toEqual({ L: [items.L[0], live.L[1]] });
+      expect(saved(own, live, items, [['L', 1, 'S']]).bag).toEqual(items);
     });
 
     it('names a property only where a changed list has several candidates', () => {
