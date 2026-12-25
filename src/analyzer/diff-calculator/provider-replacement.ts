@@ -87,6 +87,7 @@ export function dropSupersededProviderReplacements(changes: Map<string, Resource
     if (change.providerReplacement === undefined) continue;
     if ((change.propertyChanges ?? []).some(isCertainReplacement)) {
       delete change.providerReplacement;
+      delete change.updateUnsupported;
     }
   }
 }
