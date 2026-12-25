@@ -30,8 +30,6 @@ export interface MovedSecretRecord {
   readonly placed?: ReadonlySet<string>;
   /** Places of `baseline` that state records as secret, where the template may declare none. */
   readonly maskedLeaves?: ReadonlyArray<Path> | undefined;
-  /** Whether `baseline` is the template, which lacks what AWS adds. */
-  readonly isTemplate?: boolean;
 }
 
 export interface MovedSecretTest {
@@ -141,12 +139,6 @@ function byMember<T extends { path: Path }>(leaves: readonly T[]): Map<string, T
 const memberAndText = ({ path, text }: { path: Path; text: string }): string =>
   JSON.stringify([memberOf(path), text]);
 
-/** Whether a member below `path` or `path` itself is one of `members`. */
-function hasMember(members: ReadonlyMap<string, unknown>, path: Path): boolean {
-  const own = memberOf(path).slice(0, -1);
-  return [...members.keys()].some((member) => member === `${own}]` || member.startsWith(`${own},`));
-}
-
 export function movedSecretTest(
   record: MovedSecretRecord,
   live: Bag,
@@ -160,7 +152,6 @@ export function movedSecretTest(
     publicTokens,
     placed,
     maskedLeaves = [],
-    isTemplate = false,
   } = record;
   const holdsReference = (text: string): boolean =>
     dynamicReferenceSpans(text).some(({ start, end }) => isSecretReference(text.slice(start, end)));
@@ -348,8 +339,7 @@ export function movedSecretTest(
     const liveMembers = byMember(live.filter(({ isKey }) => !isKey));
     const hasGrown = (member: string): boolean =>
       (liveMembers.get(member)?.length ?? 0) > (heldMembers.get(member)?.length ?? 0);
-    const isAdded = (member: string): boolean => isTemplate && !templateMembers.has(member);
-    let isSure = names.every(({ path }) => isTemplate && !hasMember(templateMembers, path));
+    let isSure = names.length === 0;
     for (const [member, count] of secrets) {
       const found = values.get(member) ?? [];
       if (found.length < Math.min(count, masksAt(member))) {
@@ -373,7 +363,7 @@ export function movedSecretTest(
     for (const [member, leaves] of values) {
       if (secrets.has(member)) continue;
       const isMasked = !hasGrown(member) && leaves.length <= masksAt(member);
-      if (!isAdded(member) && !isMasked) isSure = false;
+      if (!isMasked) isSure = false;
       else {
         leaves.forEach(({ path }) => foundInLists.add(JSON.stringify([key, ...at, ...path])));
         filled.add(key);

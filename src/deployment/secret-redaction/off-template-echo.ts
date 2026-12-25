@@ -711,7 +711,6 @@ function movedTestOf(
       publicTokens,
       placed: placedKeysOf(properties),
       maskedLeaves: observedMaskedLeavesOf({ observedMaskedLeaves: moved.maskedLeaves }),
-      isTemplate: moved.snapshot === undefined,
     },
     readback,
     isSecretReference

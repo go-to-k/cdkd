@@ -892,7 +892,9 @@ describe('a secret that left its key in AWS', () => {
         } else {
           items[at].Value = text;
           const other = items[pick(items.length)];
-          if (pick(2) === 0) other.Comment = moved;
+          const to = pick(3);
+          if (to === 0) other.Comment = moved;
+          else if (to === 1) other[`k-${moved}`] = 5;
           else if (other !== items[at]) other.Value = moved;
         }
         HAND_SLOTS.add(text);
@@ -951,14 +953,18 @@ describe('a secret that left its key in AWS', () => {
       own.h.live = structuredClone(own.live);
       return own;
     };
-    it.each(['Id', 'Key', 'HeaderName', 'unnamed', 'texts', 'nested'])('%s: an unchanged list is saved, and is no drift after it', async (list) => {
+    it.each(['Id', 'Key', 'HeaderName', 'unnamed', 'texts', 'nested'])('%s: an unchanged list is saved, unless a first snapshot finds members AWS added', async (list) => {
       for (const kind of kinds) for (const snapshot of ['own', 'none', 'in clear']) for (const isAdding of [true, false]) {
         const { h, state } = await deployList(list, kind, 2, 1, snapshot, true, isAdding);
         for (const saver of SAVERS) {
           const saved = await savedBy(saver, h, state);
           const name = [kind, snapshot, isAdding, saver].join(', ');
-          expect(log.lines.filter((line) => line.includes('left as recorded')), name).toEqual([]);
-          expect((await verdictOf(h, saved)).exit, name).not.toBe(1);
+          // Nothing tells a member AWS added from one added by hand, so a first snapshot is not taken.
+          const isKept = snapshot === 'none' && isAdding && list !== 'texts';
+          expect(log.lines.filter((line) => line.includes('left as recorded')), name).toHaveLength(isKept ? 1 : 0);
+          const { exit } = await verdictOf(h, saved);
+          if (isKept) expect(exit, name).toBe(1);
+          else expect(exit, name).not.toBe(1);
         }
       }
     });
@@ -1050,6 +1056,70 @@ describe('a secret that left its key in AWS', () => {
       );
     }, 36_000_000);
 
+    const ROTATIONS: Record<string, (items: any[], secret: string) => void> = {
+      'the item renamed, a new one under its name': (items, secret) => {
+        items[1].HeaderName = 'item1-old';
+        items.push({ HeaderName: 'item1', Value: 'rotated-by-hand', Timeout: 5 });
+        expect(items[1].Value).toBe(secret);
+      },
+      'moved to a public item': (items, secret) => {
+        items[0].Value = secret;
+        items[1].Value = 'rotated-by-hand';
+      },
+      'moved to a new member': (items, secret) => {
+        items[0].Comment = secret;
+        items[1].Value = 'rotated-by-hand';
+      },
+      'moved into a key name': (items, secret) => {
+        items[0][`k-${secret}`] = 5;
+        items[1].Value = 'rotated-by-hand';
+      },
+      'its number and a public text edited': (items) => {
+        items[1].Timeout = 6;
+        items[0].Value = 'put by hand';
+      },
+    };
+    const rotations = Object.keys(ROTATIONS).flatMap((name) =>
+      ['HeaderName', 'Id', 'Key', 'unnamed'].flatMap((list) =>
+        ['own', 'none', 'in clear'].map((snapshot) => [name, list, snapshot] as const)
+      )
+    );
+    it.each(rotations)('%s, %s, snapshot %s: neither shows nor saves the secret', async (name, list, snapshot) => {
+      for (const kind of ['NoEcho parameter', 'piece', 'base64']) {
+        const { secret } = KINDS[kind]!;
+        const { h, state } = await deployList(list, kind, 1, 1, snapshot, false, false);
+        ROTATIONS[name]!(editedList(h.live.model), secret);
+        const edited = structuredClone(h.live);
+        // A list whose snapshot masks every item reports no text there.
+        const isMasked = editedList(state.resources['R']!.observedProperties).filter((item) => item.Value === '***').length > 1;
+        for (const mode of MODES) {
+          h.live = structuredClone(edited);
+          const output = await drift(h, state, mode);
+          const written = mockSaveState.mock.calls.at(-1)?.[2]?.resources['R'];
+          expect(shows([output, log.lines, written], secret), `${kind} ${mode.join(' ')}`).toBe(false);
+        }
+        h.live = edited;
+        for (const saver of SAVERS) {
+          const saved = await savedBy(saver, h, state);
+          expect(shows([log.lines, saved.resources['R']], secret), `${kind} ${saver}`).toBe(false);
+          expect(log.lines.filter((line) => line.includes('Own left as recorded')), `${kind} ${saver}`).toHaveLength(1);
+          if (!isMasked) expect((await verdictOf(h, saved)).exit, `${kind} ${saver}`).toBe(1);
+        }
+      }
+    });
+
+    it('misses an edit of a public item where the snapshot masks every item, and says so when it reads AWS again', async () => {
+      const { h, state } = await deployList('unnamed', 'NoEcho parameter', 1, 1, 'own', false, false);
+      const masked = structuredClone(state);
+      for (const item of editedList(masked.resources['R']!.observedProperties)) item.Value = '***';
+      editedList(h.live.model)[0].Value = 'put by hand';
+      expect((await verdictOf(h, masked)).exit).not.toBe(1);
+      for (const saver of SAVERS) {
+        await savedBy(saver, h, masked);
+        expect(log.lines.filter((line) => line.includes('Own left as recorded')), saver).toHaveLength(1);
+      }
+    });
+
     const steps = (
       [
         ['unnamed', 'one added last'],
@@ -1135,6 +1205,35 @@ describe('a secret that left its key in AWS', () => {
         expect(shows(observedProperties, secret), saver).toBe(false);
       }
     });
+  });
+
+  it.each(['gone', 'null', 'changed'])('a recorded place beside a declared one that is %s: a rename is neither shown nor saved', async (declared) => {
+    for (const kind of ['NoEcho parameter', 'piece', 'base64']) {
+      const { value, secret } = KINDS[kind]!;
+      const h = await movedReadbackHarness(REPEATING);
+      await h.deploy({ Declared: value }, { extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      expect(shows(h.live, secret)).toBe(true);
+      edit(h, (live) => {
+        const { TOKEN, ...rest } = live['Repeated'].Own;
+        live['Repeated'].Own = { ...rest, NEW: TOKEN };
+        if (declared === 'gone') delete live['Declared'];
+        else live['Declared'] = declared === 'null' ? null : 'rotated-by-hand';
+      });
+      const edited = structuredClone(h.live);
+      for (const mode of MODES) {
+        h.live = structuredClone(edited);
+        const output = await drift(h, state, mode);
+        const written = mockSaveState.mock.calls.at(-1)?.[2]?.resources['R'];
+        expect(shows([output, log.lines, written], secret), `${kind} ${mode.join(' ')}`).toBe(false);
+      }
+      h.live = edited;
+      for (const saver of SAVERS) {
+        const saved = await savedBy(saver, h, state);
+        expect(shows([log.lines, saved.resources['R']], secret), `${kind} ${saver}`).toBe(false);
+        expect((await verdictOf(h, saved)).exit, `${kind} ${saver}`).toBe(1);
+      }
+    }
   });
 
   it.each([true, false])('snapshot %s: withholds a renamed value that an old record holds itself', async (capture) => {

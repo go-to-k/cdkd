@@ -241,15 +241,23 @@ When that place is empty in AWS, for example because someone renamed an
 environment variable, any new text or key name in the same top-level property
 can be the value. Drift reports those as `***` with exit code `1`, and
 `--accept` declines them. `cdkd import` and `cdkd state refresh-observed` leave
-that property as state had it and say so, and drift goes on reporting it. To
-clear the report, put the value back under its key, or deploy a changed
-template. A place that AWS never returns does not count as empty.
+that property as state had it and say so, and drift goes on reporting it. So
+does an `--accept` that starts a snapshot. To clear the report, undo the change
+in AWS, or deploy a template that declares it. A place that AWS never returns
+does not count as empty.
 
-`cdkd import`, `cdkd state refresh-observed` and an `--accept` that starts a
-snapshot do the same with a list in which several items can hold the value and
-no name tells them apart, for example after someone adds an item by hand to a
-list of plain texts. A mask over a public item would hide its later edits.
-Items with a `Name`, `Key` or `Id` are told apart by it.
+**In a list**, a name or an index does not tell which item holds the value: a
+person can rename the item and give its old name to another one. So cdkd takes
+the value as known only while nothing else in the list changed. After an edit of
+any other text there, a new or a copied item, a new name, or a removed item,
+drift shows the new texts as `***`, and the commands above leave the property as
+state had it. New numbers under 4 digits, `true` and `false` are shown and saved.
+A `{{resolve:...}}` reference that drift can resolve is told by its value, so
+drift shows the other texts beside it.
+
+When the first snapshot of a resource starts, AWS may return members in such a
+list that the template does not declare. A text there is saved as `***`, the
+command says so, and drift lists it as not compared.
 
 While every masked value stands at its place, a key someone adds beside it is
 shown as it is. cdkd reads the value AWS holds there, so a copy of it is
@@ -260,16 +268,21 @@ falls back to the rule above when it cannot resolve the reference.
 These cases are not detected, and the report prints the value:
 
 - A value that left its place for another top-level property, or whose old
-  place holds a new value.
+  place, outside a list, holds a new value.
 - A value under 4 characters that was copied into a longer text or key name.
 - `true`, `false` or a number under 4 digits that was copied elsewhere while
   its own place still holds it.
 - A secret that was rotated after the deploy, where the old value of its
   reference moved.
 
+One edit is not reported at all: where the snapshot holds `***` for every item
+of a list, because AWS returned it in a form cdkd could not pair with the
+template, an edit of a public item there stays silent until the next deploy that
+changes the resource.
+
 `cdkd import` and `cdkd state refresh-observed` do not resolve references. They
 save the value of a reference that left for another top-level property, or whose
-old place holds a new value, although drift withholds it. Rotate the secret in
+old place, outside a list, holds a new value, although drift withholds it. Rotate the secret in
 that case.
 
 ## A masked position cdkd could not certify

@@ -282,7 +282,6 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const maskedLeaves = useObserved ? observedMaskedLeavesOf(resource) : undefined;
   const movedRecord = {
     baseline: useObserved ? baseline : declared,
-    isTemplate: !useObserved,
     maskedLeaves,
     resolved: comparisonBaseline,
     properties: declared,
