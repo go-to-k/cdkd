@@ -164,6 +164,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`appconfig`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/appconfig/)
 - [`appconfig-environment-delete-protection`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/appconfig-environment-delete-protection/)
 - [`appsync-schema-update-drift`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/appsync-schema-update-drift/)
+- [`aps-workspace-late-default`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/aps-workspace-late-default/)
 - [`asg-destroy-running-instances`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asg-destroy-running-instances/)
 - [`asg-ecs-capacity-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asg-ecs-capacity-removal/)
 - [`asg-rolling-signals`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asg-rolling-signals/)
