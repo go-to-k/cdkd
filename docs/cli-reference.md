@@ -70,10 +70,6 @@ These pages cover behaviour shared across commands:
 
 ## Options every command takes
 
-`cdkd local list-tasks [--json]` and `cdkd local stop-task <task-id-or-target>`
-work with local records and Docker. Their only flag besides help is `--json` on
-`list-tasks`. See [List and stop retained tasks](local-run-task.md#list-and-stop-retained-tasks).
-
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--profile <profile>` | default credential chain | AWS profile for your credentials and config settings. |
@@ -84,6 +80,11 @@ work with local records and Docker. Their only flag besides help is `--json` on
 | `--verbose` | `false` | Debug-level logging. |
 | `-V`, `--version` | | Print the cdkd version (top level only). |
 | `-h`, `--help` | | Print help for the command. |
+
+`cdkd local list-tasks [--json]` and `cdkd local stop-task <task-id-or-target>`
+are the exception: they work with local records and Docker, and their only flag
+besides help is `--json` on `list-tasks`. See
+[List and stop retained tasks](local-run-task.md#list-and-stop-retained-tasks).
 
 Commands that read a CDK app also take the flags below. Those commands are
 `deploy`, `diff`, `synth`, `list`, `publish-assets` and the others that
