@@ -239,7 +239,7 @@ drift-revert-storage-lens	2026-12-18T01:45:04Z	PASS	70	verify.sh	rc ok
 drift-revert-vpc	2026-12-25T08:49:23Z	PASS	457	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-s3-fresh-bucket-baseline	2026-12-22T22:19:02Z	PASS	133	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
-drift-sdk-unset-keys	2026-12-25T14:38:39Z	PASS	1036	verify.sh	PR 9292 at c04ad7cf4f; rc ok, orph clean
+drift-sdk-unset-keys	2026-12-25T14:38:39Z	PASS	1032	verify.sh	PR 9292 at c04ad7cf4f; rc ok, orph clean
 drift-sg-sibling-rules	2026-12-24T06:36:43Z	PASS	858	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 drift-sibling-query-logging-archive-rule	2026-12-24T06:28:05Z	PASS	337	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
