@@ -7,6 +7,8 @@ import {
   parseEcrRegistryHost,
 } from '../../utils/ecr-uri.js';
 import { getLogger } from '../../utils/logger.js';
+import { displayIdent } from '../../utils/display-safe.js';
+import { IMAGE_OPERAND_RULE, isDockerImageOperand } from '../../utils/docker-cmd.js';
 import {
   formatSameStackRepoGap,
   substituteImagePlaceholders,
@@ -44,6 +46,26 @@ function isCdkAssetImageUri(uri: string, cdkAssetContainerRepo?: string): boolea
 
 /** Never throws on an unresolvable image: it is deferred so `--image-override` can replace it. */
 export function parseContainerImage(
+  raw: unknown,
+  containerName: string,
+  taskLogicalId: string,
+  resources: Record<string, TemplateResource>,
+  stack: StackInfo,
+  baseContext?: EcsImageResolutionContext
+): ResolvedEcsImage {
+  const image = parseImage(raw, containerName, taskLogicalId, resources, stack, baseContext);
+  if ((image.kind === 'public' || image.kind === 'ecr') && !isDockerImageOperand(image.uri)) {
+    return unresolvedImage(
+      // cdkd-raw-beside-safe: `IMAGE_OPERAND_RULE` is a module constant.
+      `Container ${displayIdent(containerName)} in task ${displayIdent(taskLogicalId)} has the Image ${displayIdent(image.uri)}, ` +
+        `which is not a valid image reference: ${IMAGE_OPERAND_RULE}. ` +
+        'Fix the Image in the CDK app and re-synthesize, or pass --image-override <dockerfile> to build the image from local source.'
+    );
+  }
+  return image;
+}
+
+function parseImage(
   raw: unknown,
   containerName: string,
   taskLogicalId: string,

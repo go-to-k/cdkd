@@ -78,8 +78,9 @@ deploy's rollback does not restore what AWS held for it beyond its recorded
 properties. That covers the SNS subscription, the Route 53 record set whose
 name changes, and the `--recreate-via-*` flags (in the approval prompt; a
 target whose replacement takes another name is created first, so its note
-says "unless"). The others are decided during the deploy, so the plan cannot
-name them: an update AWS rejects, a new resource that turns out to hold the
+says "unless"), and a resource Cloud Control manages whose type AWS cannot
+update at all. The others are decided during the deploy, so the plan cannot
+name them: any other update AWS rejects, a new resource that turns out to hold the
 old one's physical ID and type, and `--replace` after a name collision. A
 Route 53 record set whose type changes is shown as an update, as CloudFormation
 shows it, so it gets no note, although the record gets a new ID and the

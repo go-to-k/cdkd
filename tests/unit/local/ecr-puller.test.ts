@@ -84,6 +84,7 @@ import {
   pullEcrImage,
 } from '../../../src/local/ecr-puller.js';
 import { formatError, LocalInvokeBuildError } from '../../../src/utils/error-handler.js';
+import { DockerImageReferenceError } from '../../../src/utils/docker-cmd.js';
 import { AwsClients, resetAwsClients, setAwsClients } from '../../../src/utils/aws-clients.js';
 import {
   resetAwsClientDefaults,
@@ -1431,6 +1432,20 @@ describe('pullEcrImage', () => {
     expect(inspectCall).toBeDefined();
     expect((inspectCall![0] as string[])[2]).toBe('111111111111.dkr.ecr.us-east-1.amazonaws.com/r:t');
     expect(result).toBe('111111111111.dkr.ecr.us-east-1.amazonaws.com/r:t');
+  });
+
+  it('--no-pull: a malformed reference is refused as such, not reported as a cache miss', async () => {
+    runDockerMock.mockResolvedValue(undefined);
+    const err = await pullEcrImage('111111111111.dkr.ecr.us-east-1.amazonaws.com/r:bad tag', {
+      skipPull: true,
+    }).then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+    expect(err).toBeInstanceOf(DockerImageReferenceError);
+    expect(err?.message).toContain('not a valid image reference');
+    expect(err?.message).not.toContain('not in the local docker cache');
+    expect(runDockerMock).not.toHaveBeenCalled();
   });
 
   // Issue #1817: the two user-facing failure messages name the image, and

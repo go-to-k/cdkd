@@ -1,6 +1,6 @@
 ---
 title: Assembly paths in local execution
-description: "Which directories and files named by a cloud assembly cdkd local refuses to mount, build or serve, and which it accepts with a warning."
+description: "Which directories, files and image references named by a cloud assembly cdkd local refuses to mount, build, serve or run, and which it accepts with a warning."
 ---
 
 # Assembly paths in local execution
@@ -62,6 +62,19 @@ cdkd local invoke MyStage/MyStack/Handler -a cdk.out
 
 The deploy path follows the same rule; see
 [Deploy safety](cli-deploy-safety.md).
+
+### Image references
+
+cdkd passes a container image to `docker run`, `docker pull` and the other
+image commands as a bare argument, so it refuses an image reference that
+docker would read as an option. The reference must start with a letter or a
+digit, or `[` for an IPv6 registry host, and it must not contain whitespace or
+control characters. The check applies to `run-task`, `invoke`, `start-api` and
+`invoke-agentcore`, and to the image tags `cdkd deploy` pushes. The other
+`cdkd local` commands, such as `start-service` and `start-alb`, start their
+containers through the `cdk-local` package and do not run this check. `run-task`
+names the container and task it refuses; pass `--image-override` to build that
+container from a local Dockerfile instead.
 
 ## Paths that are accepted with a warning
 
