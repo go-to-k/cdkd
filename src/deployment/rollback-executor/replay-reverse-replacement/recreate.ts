@@ -50,6 +50,7 @@ import {
   preflightWithRollbackRetry,
 } from '../replay-retry.js';
 import type { ReplayOpScope } from '../replay-scope.js';
+import { markedReplayDelete } from '../replay-delete-marks.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
 import { recreatedAsContext } from '../../../provisioning/inline-parent-holders.js';
@@ -138,11 +139,8 @@ export async function recreateOldResource(
           }
         )
       );
-    const deleteNewFirst = await deleteWithRollbackRetry(
-      deleteNewFirstRoute.provider,
-      sendDeleteNewFirst,
-      op.logicalId,
-      s
+    const deleteNewFirst = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
+      deleteWithRollbackRetry(deleteNewFirstRoute.provider, sendDeleteNewFirst, op.logicalId, s)
     ).catch((error: unknown) => {
       throw markRethrownDeleteFailure(error, current.physicalId);
     });

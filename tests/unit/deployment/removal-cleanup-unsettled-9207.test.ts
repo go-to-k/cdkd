@@ -131,7 +131,7 @@ describe('a deploy killed or force-quit in its removal cleanup (go-to-k/cdkd#920
     expect(killed!.resources['Gone']).toBeUndefined();
     expect(Object.hasOwn(killed!, 'destroyUnsettled')).toBe(false);
     expect(printed.info.join('\n')).toContain(
-      `Gone (${TYPE}) was deleted by an earlier cdkd deploy; re-creating it.`
+      `Gone (${TYPE}) was deleted by an earlier cdkd deploy or rollback; re-creating it.`
     );
   });
 
@@ -318,7 +318,7 @@ describe("the next deploy's read of a deploy's marker (go-to-k/cdkd#9207)", () =
     expect(state.resources['Hook']).toBeDefined();
     expect(state.destroyUnsettled).toMatchObject({ inFlight: ['Hook'], by: 'deploy' });
     expect(printed.warn.join('\n')).toContain(
-      '1 resource(s) an earlier cdkd deploy of MyStack may still be deleting were not confirmed gone from AWS'
+      '1 resource(s) an earlier cdkd deploy or rollback of MyStack may still be deleting were not confirmed gone from AWS'
     );
   });
 
@@ -336,7 +336,7 @@ describe("the next deploy's read of a deploy's marker (go-to-k/cdkd#9207)", () =
 
     await expect(refusal).rejects.toMatchObject({ code: 'DEPLOY_DESTROY_UNSETTLED_UNREADABLE' });
     const message = String(((await refusal.catch((e: unknown) => e)) as Error).message);
-    expect(message).toContain('The last cdkd deploy of MyStack did not confirm deleting the resources it removed');
+    expect(message).toContain('The last cdkd deploy or rollback of MyStack did not confirm deleting the resources it removed');
     expect(message).not.toContain('cdkd destroy');
   });
 
@@ -347,12 +347,12 @@ describe("the next deploy's read of a deploy's marker (go-to-k/cdkd#9207)", () =
     await nextDeployRead(h, state, ['Kept']);
 
     expect(state.resources['Hook']).toBeUndefined();
-    expect(printed.info.join('\n')).toContain('was deleted by an earlier cdkd deploy; dropping its record.');
+    expect(printed.info.join('\n')).toContain('was deleted by an earlier cdkd deploy or rollback; dropping its record.');
   });
 
   it("a refactor refuses with the deploy's wording", () => {
     expect(() => refuseDestroyUnsettledForRefactor(stopped(), 'MyStack')).toThrow(
-      /The last cdkd deploy of MyStack did not confirm deleting the resources it removed from its template or replaced, so its state may name resources that it deleted/
+      /The last cdkd deploy or rollback of MyStack did not confirm deleting the resources it removed from its template, replaced or rolled back, so its state may name resources that it deleted/
     );
     expect(() => refuseDestroyUnsettledForRefactor(stopped(), 'MyStack')).not.toThrow(/cdkd destroy/);
   });

@@ -142,7 +142,7 @@ describe('a replacement deleting its old resource marks it first (go-to-k/cdkd#9
       expect(killed.resources['Link']).toBeUndefined();
       expect(killed.resources['Other']).toBeDefined();
       expect(printed.info).toContain(
-        `Link (${typeOf(entry)}) was deleted by an earlier cdkd deploy; re-creating it.`
+        `Link (${typeOf(entry)}) was deleted by an earlier cdkd deploy or rollback; re-creating it.`
       );
       expect(killed.destroyUnsettled).toBeUndefined();
     }

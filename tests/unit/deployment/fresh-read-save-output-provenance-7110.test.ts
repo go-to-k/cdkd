@@ -76,9 +76,14 @@ const SITES: Record<string, Site & { count: number }> = {
     outputs: 'deploy-state',
     count: 1,
   },
-  // `postRollbackState`: `currentState.outputs`; the fresh read is for its ETag.
-  'src/deployment/deploy-engine/execute/rollback-after-failure.ts#rollbackFailedDeploy#postRollbackState':
+  // `postRollbackState()` and each step's save: `postRollbackStateOf`'s
+  // `currentState.outputs`; the final save's fresh read is for its ETag.
+  'src/deployment/deploy-engine/execute/rollback-after-failure.ts#rollbackFailedDeploy#postRollbackState()':
     { outputs: 'deploy-state', count: 2 },
+  'src/deployment/deploy-engine/execute/rollback-step-save.ts#save#stepState': {
+    outputs: 'deploy-state',
+    count: 2,
+  },
   // `persistDropped`: the fresh read, written back without the dropped rows.
   'src/deployment/deploy-engine/nested-cleanup.ts#persistDropped#next': {
     outputs: 'written-back-read',

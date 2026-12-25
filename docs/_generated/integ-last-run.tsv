@@ -76,7 +76,7 @@ cc-exclusive-filled-member	2026-12-24T22:52:30Z	PASS	191	verify.sh	PR 9192: rc o
 cc-failed-update-revert	2026-12-25T16:08:14Z	PASS	362	verify.sh	us-east-1, PR 9321 2cf79d47e; rc ok, orph clean
 cc-final-snapshot-handlers	2026-12-20T13:52:32Z	PASS	1353	verify.sh	rc ok, orph clean, 0 surviving state versions
 cc-flink-emr-settle	2026-12-25T10:27:45Z	PASS	266	verify.sh	us-east-1, PR #9306 at 0bc816815e; rc ok, orph clean
-cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-getatt-readback	2026-12-25T18:10:14Z	PASS	190	verify.sh	rc ok, orph clean; #9334 access point rename replaces on a plain deploy
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clean
 cc-kept-removal-omission	2026-12-24T14:34:39Z	PASS	513	verify.sh	PR 9116 (#9131, #9134): rc ok, orph clean
@@ -198,7 +198,7 @@ deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#748
 destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 destroy-data-guard	2026-12-23T15:21:40Z	PASS	105	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 destroy-failed-delete-keeps-dependencies	2026-12-01T18:59:05Z	PASS	80	verify.sh	rc ok, orph clean; #7540 DAG no-dispatch-after-failure
-destroy-force-quit-inflight	2026-12-25T05:22:44Z	PASS	436	verify.sh	rc ok, orph clean, destroy+removal+replace kill/force-quit arms
+destroy-force-quit-inflight	2026-12-25T18:40:26Z	PASS	557	verify.sh	rc ok, orph clean, destroy+removal+replace+rollback kill arms, per-run stream name (#9242)
 destroy-interrupt	2026-12-25T05:11:00Z	PASS	1519	verify.sh	PR 9272: rc ok, orph clean; AWS held the Lambda ENIs ~19 min
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-nested-cross-region	2026-12-24T20:42:51Z	PASS	260	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
