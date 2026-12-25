@@ -591,6 +591,17 @@ echo "    the retargeted parameter was sent once; an older record was warned of,
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
+# A force delete is asynchronous: poll up to 60 s, stopping at the first "gone".
+await_secret_gone() {
+  for _ in $(seq 1 12); do
+    if gone_probe aws secretsmanager describe-secret --secret-id "$1" --region "${REGION}"; then
+      return 0
+    fi
+    sleep 5
+  done
+  assert_gone "$2" aws secretsmanager describe-secret --secret-id "$1" --region "${REGION}"
+}
+
 # A destroyed secret may only be scheduled for deletion (DeletedDate set), so force-delete it.
 if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_ID}" --region "${REGION}"; then
   DELETED_DATE="GONE"
@@ -607,10 +618,10 @@ fi
 echo "    secret deleted (state: ${DELETED_DATE})"
 if [ "${DELETED_DATE}" != "GONE" ]; then
   aws secretsmanager delete-secret --secret-id "${SECRET_ID}" --force-delete-without-recovery --region "${REGION}" >/dev/null
-  assert_gone "secret ${SECRET_ID} still exists after force delete" aws secretsmanager describe-secret --secret-id "${SECRET_ID}" --region "${REGION}"
+  await_secret_gone "${SECRET_ID}" "secret ${SECRET_ID} still exists after force delete"
 fi
 aws secretsmanager delete-secret --secret-id "${POINTED_SECRET}" --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
-assert_gone "secret ${POINTED_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${POINTED_SECRET}" --region "${REGION}"
+await_secret_gone "${POINTED_SECRET}" "secret ${POINTED_SECRET} still exists after destroy"
 assert_gone "SSM parameter ${POINTED_NAMED_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${POINTED_NAMED_PARAM_NAME}" --region "${REGION}"
 assert_gone "SSM parameter ${POINTED_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${POINTED_PARAM_NAME}" --region "${REGION}"
 assert_gone "SSM parameter ${PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}"
