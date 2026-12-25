@@ -75,6 +75,9 @@ BUG_CONFIGS="$BUG_CONFIGS table-tags/T-prefix:FinishTagChanges"
 # late-default/CdkdLateDefault.tla (#9273).
 CI_CONFIGS="$CI_CONFIGS late-default/LD"
 BUG_CONFIGS="$BUG_CONFIGS late-default/LD-prefix:NoPhantomDrift"
+# late-role-refusal/CdkdLateRoleRefusal.tla (#9346; L-unforced: why a repeated update can be forced).
+CI_CONFIGS="$CI_CONFIGS late-role-refusal/L"
+BUG_CONFIGS="$BUG_CONFIGS late-role-refusal/L-prefix:NoPropagationFailureSurfaced late-role-refusal/L-unforced:NoPropagationFailureSurfaced"
 # late-approval/CdkdLateApproval.tla (#9171).
 CI_CONFIGS="$CI_CONFIGS late-approval/A"
 BUG_CONFIGS="$BUG_CONFIGS late-approval/A-prefix:ReplacedOnlyAfterYes"
@@ -293,6 +296,7 @@ module_for() {
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
     late-default) echo CdkdLateDefault.tla ;;
+    late-role-refusal) echo CdkdLateRoleRefusal.tla ;;
     late-approval) echo CdkdLateApproval.tla ;;
     nat-clear) echo CdkdNatClear.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
