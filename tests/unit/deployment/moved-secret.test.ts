@@ -83,6 +83,16 @@ describe('movedSecretTest', () => {
     expect(testOf({ A: '***' }, { A: '8080' }).value(['B'], '8080')).toBe(true);
   });
 
+  it('withholds a common value once it left its place', () => {
+    for (const value of ['739', 'true']) {
+      const resolved = { Env: { A: value } };
+      const moved = testOf({ Env: { A: REF } }, { Env: { B: `w ${value}` } }, { resolved });
+      expect(moved.name('Env', `k-${value}`), value).toBe(true);
+      expect(moved.value(['Env', 'B'], `w ${value}`), value).toBe(true);
+      expect(moved.name('Env', 'public'), value).toBe(false);
+    }
+  });
+
   it('withholds only the value of a resolved reference that left its place', () => {
     const baseline = { Env: { A: REF }, L: [{ S: REF }] };
     const resolved = { Env: { A: 'q7Z' }, L: [{ S: 'q7Z' }] };

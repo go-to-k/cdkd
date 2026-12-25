@@ -16,7 +16,7 @@ type Path = readonly (string | number)[];
 /** Fewer characters stand in any text, so they tell a secret only as the whole of one. */
 const MIN_PART_LENGTH = 4;
 
-/** Values that many settings share, so an equal one elsewhere is no copy. */
+/** Values that many settings share, so while one stands at its place an equal one is no copy. */
 const COMMON_VALUE = /^(?:true|false|\d{1,3})$/i;
 
 export interface MovedSecretRecord {
@@ -186,7 +186,7 @@ export function movedSecretTest(
   const miss = (key: string, path: Path, leaf: unknown): void => {
     const value = mentionsMask(String(leaf)) ? undefined : resolvedAt(key, path);
     if (value === undefined) lost.add(key);
-    else if (!COMMON_VALUE.test(value)) gone.set(key, [...(gone.get(key) ?? []), value]);
+    else gone.set(key, [...(gone.get(key) ?? []), value]);
   };
   for (const [key, stored] of Object.entries(baseline)) {
     if (live[key] === undefined || live[key] === null || isNeverRead([key], neverRead)) continue;

@@ -5,7 +5,7 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 const log = vi.hoisted(() => ({ lines: [] as string[] }));
 const VALUES = vi.hoisted(
   () =>
-    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531', shortpiece: 'someuser-w6V', breaker: 'q","leak":"tail9999' }) as Record<string, string>
+    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531', shortpiece: 'someuser-w6V', breaker: 'q","leak":"tail9999', number: '739', flag: 'true', numberpiece: 'user-739', flagpiece: 'user-true' }) as Record<string, string>
 );
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -698,6 +698,48 @@ describe('a secret that left its key in AWS', () => {
     const { observedProperties } = mockSaveState.mock.calls.at(-1)![2].resources['R']!;
     expect(observedProperties).toMatchObject({ Other: 'put by hand', DefinitionString: '***' });
     expect(shows(observedProperties, 'noechopw-4242')).toBe(false);
+  });
+
+  const COMMON = ['739', 'true'].flatMap((secret) => {
+    const name = secret === 'true' ? 'flag' : 'number';
+    return Object.entries({
+      reference: ref(name),
+      'NoEcho parameter': { Ref: 'Common' },
+      piece: piece(ref(`${name}piece`)),
+    }).flatMap(([kind, value]) =>
+      ['map', 'map of texts around the value', 'map in a list', 'list'].flatMap((shape) =>
+        [true, false].map((capture) => [secret, kind, shape, capture, value] as const)
+      )
+    );
+  });
+  it.each(COMMON)('%s as a %s, %s, snapshot %s: is withheld once it left its place', async (...row) => {
+    const [secret, , shapeName, capture, value] = row;
+    const shape = SHAPES[shapeName]!;
+    const h = await movedReadbackHarness(PLAIN_ROUTE);
+    const extra = { Parameters: { Common: { Type: 'String', NoEcho: true, Default: secret } } };
+    await h.deploy(shape.declare(value), { capture, extra });
+    const state = h.states.get(STACK)!;
+    const live = structuredClone(h.live);
+    const wrong: string[] = [];
+    const moves = Object.keys(MOVES).filter((name) => /^(renamed|moved into)/.test(name));
+    expect(moves).toHaveLength(5);
+    for (const name of moves) {
+      h.live = structuredClone(live);
+      edit(h, (own) => MOVES[name]!(shape, own, secret));
+      const { output, exit } = await verdictOf(h, state);
+      const report = JSON.parse(output) as Bag | Bag[];
+      const { drifted = [] } = (Array.isArray(report) ? report[0] : report) as Bag;
+      const own = (drifted as Bag[]).find(({ logicalId }) => logicalId === 'R');
+      if (exit !== 1 || own === undefined) wrong.push(`${name}: exit ${exit}`);
+      if (shows(own?.['changes'], secret)) wrong.push(`${name}: output`);
+      await drift(h, state, ['--accept', '--yes']);
+      const saves = [mockSaveState.mock.calls.at(-1)?.[2] ?? state];
+      for (const saver of SAVERS) saves.push(await savedBy(saver, h, state));
+      if (saves.some(({ resources }) => shows(resources['R']!.observedProperties, secret))) {
+        wrong.push(`${name}: state`);
+      }
+    }
+    expect(wrong).toEqual([]);
   });
 
   it('says that a re-read left a property as recorded', async () => {

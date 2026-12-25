@@ -256,7 +256,8 @@ These cases are not detected, and the report prints the value:
 - A value that left its place for another top-level property, or whose old
   place holds a new value.
 - A value under 4 characters that was copied into a longer text or key name.
-- `true`, `false` or a number under 4 digits that was copied elsewhere.
+- `true`, `false` or a number under 4 digits that was copied elsewhere while
+  its own place still holds it.
 - A secret that was rotated after the deploy, where the old value of its
   reference moved.
 
