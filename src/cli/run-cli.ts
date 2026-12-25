@@ -4,6 +4,9 @@
  */
 
 import { pasteableCommand } from '../utils/pasteable-command.js';
+import { inspect } from 'node:util';
+import { terminalSafe } from '../utils/display-safe.js';
+import { writeStderr } from '../utils/terminal-write.js';
 
 export const UNSETTLED_COMMAND_EXIT_CODE = 70;
 
@@ -47,10 +50,17 @@ export function runCli(main: () => Promise<void>): void {
         typeof usage.message === 'string' &&
         typeof usage.exitCode === 'number'
       ) {
-        process.stderr.write(`${usage.message}\n`);
+        writeStderr(`${usage.message}\n`);
         process.exit(usage.exitCode);
       }
-      console.error('Fatal error:', error);
+      console.error(
+        'Fatal error:',
+        terminalSafe(
+          typeof error === 'string'
+            ? error
+            : inspect(error, { colors: process.stderr.hasColors?.() === true })
+        )
+      );
       process.exit(1);
     }
   );

@@ -59,6 +59,7 @@ import {
 } from './refs.js';
 import type { StateSetup } from './setup.js';
 import { setupStateBackend, stackRegionOption, warnOnLiveForeignLock } from './setup.js';
+import { writeStdout } from '../../../utils/terminal-write.js';
 
 interface StateOrphanOptions {
   force: boolean;
@@ -285,7 +286,7 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
           bannerAccount,
           'the command below prints'
         ).trimEnd();
-        process.stdout.write(
+        writeStdout(
           `\nWARNING: This removes cdkd's state record for [${targetList}] only. ` +
             `AWS resources will NOT be deleted.` +
             (targets.some(refIsDescribed) ? ` ${stateListPointer()}` : '') +
@@ -511,7 +512,7 @@ async function stateOrphanResources(
 
       const idList = logicalIds.map((id) => displayIdent(id)).join(', ');
       if (!options.yes && !options.force) {
-        process.stdout.write(
+        writeStdout(
           `\nWARNING: This removes cdkd's state record of ${logicalIds.length} resource(s) ` +
             `[${idList}] from ${describedStackRef(ref)} only. AWS resources will NOT be deleted, ` +
             `and cdkd stops managing them. The stack's other records are kept.` +

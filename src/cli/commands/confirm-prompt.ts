@@ -1,5 +1,6 @@
 // Keep the namespace import: command tests mock node:readline/promises without a default export.
 import * as readline from 'node:readline/promises';
+import { terminalSafe } from '../../utils/display-safe.js';
 import { CdkdError } from '../../utils/error-handler.js';
 
 let promptQueue: Promise<unknown> = Promise.resolve();
@@ -15,7 +16,7 @@ export function serializePrompt<T>(ask: () => Promise<T>): Promise<T> {
 export async function promptYesNo(prompt: string): Promise<boolean> {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const ans = await rl.question(`${prompt} [Y/n] `);
+    const ans = await rl.question(terminalSafe(`${prompt} [Y/n] `));
     return /^(y(es)?)?$/i.test(ans.trim());
   } finally {
     rl.close();
@@ -47,7 +48,9 @@ export async function confirmOrRefuse(
     output: options.output ?? process.stdout,
   });
   try {
-    const ans = await rl.question(`${prompt}${options.suffix ?? DEFAULT_CONFIRM_SUFFIX}`);
+    const ans = await rl.question(
+      terminalSafe(`${prompt}${options.suffix ?? DEFAULT_CONFIRM_SUFFIX}`)
+    );
     return /^y(es)?$/i.test(ans.trim());
   } finally {
     rl.close();
