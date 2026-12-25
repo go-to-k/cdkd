@@ -41,7 +41,7 @@
 
    Assumptions: a rejected resolution removes its own directory (the writer's
    `onDirRemoved`), so only the success path is modelled; one signal (the
-   second one's force-exit names the file and is out of scope); the body's
+   second one's force-exit is local-creds-guard's Force); the body's
    awaits before `Begin` (the task-role assume, state reads) are one step. *)
 EXTENDS Naturals
 

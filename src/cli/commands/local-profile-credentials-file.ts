@@ -1,8 +1,10 @@
+import { rmSync, writeSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
 import { displayIdent } from '../../utils/display-safe.js';
+import { shutdownSignalExitCode, type ShutdownSignal } from '../../utils/shutdown-signals.js';
 
 export const CONTAINER_AWS_CREDENTIALS_PATH = '/cdkd-aws/credentials';
 
@@ -11,6 +13,62 @@ export interface ProfileCredentialsFile {
   containerPath: string;
   profileName: string;
   dispose: () => Promise<void>;
+  /** Hands the file to an owner that outlives this process: exit and signals no longer remove it. */
+  release: () => void;
+}
+
+const SHUTDOWN_SIGNALS: readonly ShutdownSignal[] = ['SIGINT', 'SIGTERM'];
+const guardSignalListeners = new Set<unknown>();
+
+/**
+ * Armed from `mkdtemp` until dispose or release. Node's default SIGINT / SIGTERM exit runs no
+ * `finally`, and a signal listener suppresses that default, so a guard that is the only listener
+ * exits itself.
+ */
+function armRemovalGuard(dir: string, hostPath: string): { disarm: () => void } {
+  let armed = true;
+  const removeNow = (): void => {
+    if (!armed) return;
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      disarm();
+    } catch {
+      /** stays armed: the exit listener retries and reports */
+    }
+  };
+  const onExit = (): void => {
+    removeNow();
+    if (!armed) return;
+    disarm();
+    try {
+      writeSync(2, `${strandedProfileCredentialsNotice(hostPath)}\n`);
+    } catch {
+      /** nothing left to report through */
+    }
+  };
+  const onSignal = (signal: ShutdownSignal): void => {
+    const owned = process.listeners(signal).some((l) => !guardSignalListeners.has(l));
+    removeNow();
+    if (!owned) process.exit(shutdownSignalExitCode(signal));
+  };
+  const signalListeners = SHUTDOWN_SIGNALS.map((signal) => {
+    const listener = function cdkdProfileCredentialsGuard(): void {
+      onSignal(signal);
+    };
+    guardSignalListeners.add(listener);
+    process.on(signal, listener);
+    return { signal, listener };
+  });
+  process.on('exit', onExit);
+  function disarm(): void {
+    armed = false;
+    process.removeListener('exit', onExit);
+    for (const { signal, listener } of signalListeners) {
+      process.removeListener(signal, listener);
+      guardSignalListeners.delete(listener);
+    }
+  }
+  return { disarm };
 }
 
 export async function writeProfileCredentialsFile(
@@ -41,6 +99,7 @@ export async function writeProfileCredentialsFile(
   const prefix = opts?.taskId ? `cdkd-profile-creds-${opts.taskId}-` : 'cdkd-profile-creds-';
   const dir = await mkdtemp(path.join(tmpdir(), prefix));
   const hostPath = path.join(dir, 'credentials');
+  const guard = armRemovalGuard(dir, hostPath);
   opts?.onDirCreated?.(hostPath);
   // cdkd-local-env-identity: this writer chooses NO identity — it renders the
   // credential set its caller hands it, so the verdict belongs at the four call
@@ -73,6 +132,7 @@ export async function writeProfileCredentialsFile(
       removed = false;
     });
     if (removed) {
+      guard.disarm();
       try {
         opts?.onDirRemoved?.(hostPath);
       } catch {
@@ -87,7 +147,9 @@ export async function writeProfileCredentialsFile(
     profileName,
     dispose: async () => {
       await rm(dir, { recursive: true, force: true });
+      guard.disarm();
     },
+    release: guard.disarm,
   };
 }
 

@@ -172,8 +172,7 @@ async function runTask(
           }
         };
         try {
-          // Dispose credentials before the log drain: a second ^C there force-exits and would
-          // strand them.
+          // Dispose credentials before the log drain, which a second ^C cuts short.
           await cleanupEcsRun(state, {
             keepRunning: options.keepRunning && !options.detach,
             retainTask: () => {
@@ -300,13 +299,8 @@ async function runTask(
     const onShutdownSignal = (signal: ShutdownSignal): void => {
       signalCount += 1;
       if (signalCount >= 2) {
-        // `process.exit` skips cleanup; use `credsHostPath`, since `channels` is unset while the
-        // file is still being written.
-        const stranded = strandedProfileCredentialsNotice(credsHostPath);
-        process.stderr.write(
-          `${forceExitLead(signal, firstSignal)}; container cleanup skipped.` +
-            `${stranded ? ` ${stranded}` : ''}\n`
-        );
+        // The credentials file needs no notice: its exit listener removes it, or names it.
+        process.stderr.write(`${forceExitLead(signal, firstSignal)}; container cleanup skipped.\n`);
         process.exit(shutdownSignalExitCode(signal));
       }
       firstSignal = signal;
@@ -485,6 +479,7 @@ async function runTask(
       if (identity)
         recordTaskKeepingWiring(identity, result.state, channels.profileCredsFile?.hostPath);
       detachedSuccessfully = true;
+      channels.profileCredsFile?.release();
       if (identity) announce(identity);
       if (!identity) {
         if (channels.profileCredsFile)
