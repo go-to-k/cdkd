@@ -229,14 +229,14 @@ cdkd state orphan MyStack --stack-region us-east-1 --state-prefix team-a
 
 Then run the destroy again.
 
-A successful destroy removes the marker with the record. A resource the
-destroy keeps (`RemovalPolicy.RETAIN`) is printed with the physical id it is
-left in AWS as, and listed in `retained.json` beside the record's key. The next
-deploy starts a new lifetime of the stack, whose generated names differ, so it
-creates new resources beside the kept ones without a warning, as CloudFormation
-does. To manage a kept resource again, adopt it with
-[`cdkd import`](import.md) before that deploy. `cdkd state orphan` empties
-that list.
+A successful destroy removes the marker with the record. A resource the destroy
+keeps (`RemovalPolicy.RETAIN`) is printed with the physical id it is left in
+AWS as. It is also listed in `retained.json` beside the record's key, unless
+its template sets its name. The next deploy starts a new lifetime of the stack,
+whose generated names differ, so it creates new resources beside the kept ones
+without a warning, as CloudFormation does. To manage a kept resource again,
+adopt it with [`cdkd import`](import.md) before that deploy.
+`cdkd state orphan` empties that list.
 
 A destroy that keeps nothing still leaves a `retained.json`: when the stack
 had none, it writes one holding an empty list

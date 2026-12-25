@@ -1498,6 +1498,7 @@
         "bench-cdk-sample",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-update-read-back-defaults",
+        "cloudfront-continuous-deployment",
         "cloudfront-function-url",
         "drift-revert-cloudfront-dependents",
         "local-engine-role-identity",
@@ -1517,6 +1518,9 @@
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
+        ],
+        "cloudfront-continuous-deployment": [
+          "l1"
         ],
         "cloudfront-function-url": [
           "l2"
@@ -14323,6 +14327,7 @@
         "cc-write-only-create-only",
         "cc-write-only-secret-version",
         "cfn-managed-dependency",
+        "cloudfront-continuous-deployment",
         "cloudwatch-anomaly-detector",
         "cloudwatch-metric-stream-default-name",
         "codedeploy-lambda-deployment-group",
@@ -14551,6 +14556,9 @@
         ],
         "cfn-managed-dependency": [
           "l2"
+        ],
+        "cloudfront-continuous-deployment": [
+          "l1"
         ],
         "cloudwatch-anomaly-detector": [
           "l2"
@@ -16512,6 +16520,7 @@
     "AWS::CloudFormation::HookTypeConfig",
     "AWS::CloudFormation::StackSet",
     "AWS::CloudFront::CachePolicy",
+    "AWS::CloudFront::ContinuousDeploymentPolicy",
     "AWS::CloudFront::Function",
     "AWS::CloudFront::KeyValueStore",
     "AWS::CloudFront::OriginRequestPolicy",

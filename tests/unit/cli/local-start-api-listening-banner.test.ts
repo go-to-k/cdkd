@@ -31,6 +31,23 @@ describe('formatServerListeningBanner', () => {
       'Server listening on https://127.0.0.1:3000  (MyApi)\n'
     );
   });
+
+  it('renders a template-supplied label and path suffix without their control characters', () => {
+    const ESC = String.fromCharCode(0x1b);
+    const banner = formatServerListeningBanner(
+      'ws',
+      '127.0.0.1',
+      3001,
+      `/prod${ESC}[2K`,
+      `Stack/Api${ESC}]0;title\u0007\r\nServer listening on http://evil`
+    );
+    expect(banner.split('\n')).toHaveLength(2);
+    expect(banner).not.toContain(ESC);
+    expect(banner).not.toContain('\r');
+    expect(banner).not.toContain('\u0007');
+    expect(banner.startsWith('Server listening on ws://127.0.0.1:3001/prod')).toBe(true);
+    expect(banner).toContain('Stack/Api');
+  });
 });
 
 describe('printPerServerRouteTables', () => {
