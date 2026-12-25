@@ -334,7 +334,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // deleted.
     const actual = scanPopulation();
     expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(49);
-    expect(Object.keys(EXPECTED)).toHaveLength(31);
+    expect(Object.keys(EXPECTED)).toHaveLength(32);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {
