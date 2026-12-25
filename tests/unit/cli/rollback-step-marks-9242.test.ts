@@ -91,6 +91,7 @@ const rec = (physicalId: string, properties: Record<string, unknown> = {}) => ({
 
 let saved: StackState[];
 let atCall: Array<{ call: string; body: StackState | undefined }>;
+let refuseSave: (state: StackState) => boolean;
 
 function install(): void {
   const record: StackState = {
@@ -138,6 +139,7 @@ function install(): void {
       ],
     }),
     saveState: vi.fn(async (_stack: string, _region: string, state: StackState) => {
+      if (refuseSave(state)) throw new Error('AccessDenied: cannot write the state');
       saved.push(structuredClone(state));
       return `etag-${saved.length + 1}`;
     }),
@@ -171,6 +173,7 @@ describe('cdkd rollback leaves a kill inside a step a record the next deploy che
     vi.clearAllMocks();
     saved = [];
     atCall = [];
+    refuseSave = () => false;
     provider.delete.mockImplementation(async (logicalId: string, physicalId: string) => {
       atCall.push({ call: `delete ${logicalId} ${physicalId}`, body: saved.at(-1) });
     });
@@ -194,5 +197,13 @@ describe('cdkd rollback leaves a kill inside a step a record the next deploy che
     expect(last.resources['U']?.properties).toEqual({ Tag: 'v1' });
     expect(last.resources['U']).not.toHaveProperty('unsettledProperties');
     expect(last).not.toHaveProperty('destroyUnsettled');
+  });
+
+  it('sends no revert whose keys could not be saved unsettled', async () => {
+    install();
+    refuseSave = (state) => state.resources['U']?.unsettledProperties !== undefined;
+    await rollbackCommand(STACK, opts()).catch(() => undefined);
+    expect(atCall.map((c) => c.call)).not.toContain('update U u-1');
+    expect(saved.every((s) => s.resources['U']?.properties?.['Tag'] === 'v2')).toBe(true);
   });
 });

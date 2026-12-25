@@ -7,8 +7,13 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 
-const seen = vi.hoisted(() => ({ atDelete: undefined as unknown, atUpdate: undefined as unknown }));
+const seen = vi.hoisted(() => ({
+  atDelete: undefined as unknown,
+  atUpdate: undefined as unknown,
+  revertRefused: false,
+}));
 const saved = vi.hoisted(() => [] as unknown[]);
+const refuse = vi.hoisted(() => ({ unsettled: false }));
 
 vi.mock('../../../src/deployment/rollback-executor.js', () => ({
   replayFailedOperations: vi.fn(async () => ({
@@ -28,10 +33,14 @@ vi.mock('../../../src/deployment/rollback-executor.js', () => ({
       },
       options: { afterOp?: (logicalId: string) => Promise<void> }
     ) => {
-      await ctx.beforeRevert?.('U');
-      seen.atUpdate = structuredClone(saved.at(-1));
-      stateResources['U'] = { ...(stateResources['U'] as object), properties: { Tag: 'v1' } };
-      await options.afterOp?.('U');
+      try {
+        await ctx.beforeRevert?.('U');
+        seen.atUpdate = structuredClone(saved.at(-1));
+        stateResources['U'] = { ...(stateResources['U'] as object), properties: { Tag: 'v1' } };
+        await options.afterOp?.('U');
+      } catch {
+        seen.revertRefused = true;
+      }
       await ctx.deleteMarks?.beforeDelete('C');
       seen.atDelete = structuredClone(saved.at(-1));
       delete stateResources['C'];
@@ -54,8 +63,7 @@ const REGION = 'us-east-1';
 const CHILD = 'Parent~Child';
 const TYPE = 'AWS::SQS::Queue';
 
-describe("a nested child's revert leaves a kill inside a step a record the deploy checks (#9242)", () => {
-  it('marks the record before the delete and the revert keys before the update', async () => {
+async function revertChild(): Promise<void> {
     const state: StackState = {
       version: 10,
       stackName: CHILD,
@@ -87,6 +95,8 @@ describe("a nested child's revert leaves a kill inside a step a record the deplo
       getState: vi.fn().mockResolvedValue({ state, etag: 'e1' }),
       loadRollbackJournal: vi.fn().mockResolvedValue({ segments: [segment] }),
       saveState: vi.fn(async (_stack: string, _region: string, body: unknown) => {
+        const u = (body as StackState).resources['U'];
+        if (refuse.unsettled && u?.unsettledProperties !== undefined) throw new Error('AccessDenied');
         saved.push(structuredClone(body));
         return `e${saved.length + 1}`;
       }),
@@ -122,7 +132,13 @@ describe("a nested child's revert leaves a kill inside a step a record the deplo
       region: REGION,
       run,
       logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
-    });
+    }).catch(() => undefined);
+}
+
+describe("a nested child's revert leaves a kill inside a step a record the deploy checks (#9242)", () => {
+  it('marks the record before the delete and the revert keys before the update', async () => {
+    await revertChild();
+    expect(seen.revertRefused).toBe(false);
     const atUpdate = seen.atUpdate as StackState;
     expect(atUpdate.resources['U']?.properties).toEqual({ Tag: 'v2' });
     expect(atUpdate.resources['U']?.unsettledProperties).toEqual(['Tag']);
@@ -133,5 +149,13 @@ describe("a nested child's revert leaves a kill inside a step a record the deplo
     expect(last.resources).not.toHaveProperty('C');
     expect(last.resources['U']).not.toHaveProperty('unsettledProperties');
     expect(last).not.toHaveProperty('destroyUnsettled');
+  });
+
+  it('sends no revert whose keys could not be saved unsettled', async () => {
+    saved.length = 0;
+    refuse.unsettled = true;
+    await revertChild();
+    expect(seen.revertRefused).toBe(true);
+    expect(saved.every((b) => (b as StackState).resources['U']?.properties?.['Tag'] === 'v2')).toBe(true);
   });
 });

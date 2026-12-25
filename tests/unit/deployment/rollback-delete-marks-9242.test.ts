@@ -63,7 +63,7 @@ interface Saved {
 function driver(
   state: Record<string, ResourceState>,
   provider: Record<string, unknown>,
-  opts: { failMarkerSave?: boolean; unmarked?: boolean } = {}
+  opts: { failMarkerSave?: boolean; unmarked?: boolean; lostStepSaves?: boolean } = {}
 ) {
   const host: Pick<StackState, 'destroyUnsettled'> = {};
   const read = (): Saved => {
@@ -85,6 +85,7 @@ function driver(
     'S'
   );
   const afterOp = settlingAfterOp(marks, () => {
+    if (opts.lostStepSaves === true) return;
     store.saved = read();
     store.saves++;
   });
@@ -225,6 +226,17 @@ describe('every replay delete leaves no unmarked saved record of what it deletes
     expect(windows).toBe(SITES.length - 1);
   });
 
+  it("marks the finish arm's delete, whose step save before it may not have landed", async () => {
+    const finish = SITES.find((x) => x.name.includes('finish'))!;
+    for (const unmarked of [false, true]) {
+      const state = finish.state();
+      const d = driver(state, finish.provider(), { lostStepSaves: true, unmarked });
+      await finish.run(d, state);
+      const sent = d.deletes.find((x) => x.physicalId === 'new-b')!;
+      expect(sent.unmarked, `unmarked driver: ${unmarked}`).toEqual(unmarked ? ['B'] : []);
+    }
+  });
+
   it('a marker that cannot be saved sends no delete and keeps the record', async () => {
     const state = { B: res('phys-B') };
     const d = driver(state, {}, { failMarkerSave: true });
@@ -268,6 +280,7 @@ describe('every replay delete leaves no unmarked saved record of what it deletes
     expect(named()).toEqual(['A', 'B']);
     marks.settle('B');
     expect(named()).toEqual(['A']);
+    // The forward marks settle only after a clean replay, when no rollback mark is pending.
     forward.settle('A');
     expect(destroySuspectsOf(host)).toBeUndefined();
   });
