@@ -62,7 +62,7 @@ export function inFlightOperationsAsFailed(
             oldDeletedBeforeCreate: true,
           }),
         ...(change.changeType === 'UPDATE' &&
-          run.engine.replacementRun.replacementAttemptField(logicalId)),
+          run.engine.replacementRun.updateAttemptFields(logicalId)),
       });
     }
   }

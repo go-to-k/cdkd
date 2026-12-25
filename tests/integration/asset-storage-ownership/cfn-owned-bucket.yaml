@@ -1,0 +1,12 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: A CDK-bootstrap-shaped bucket that CloudFormation owns (cdkd asset-storage-ownership integ).
+Parameters:
+  BucketName:
+    Type: String
+Resources:
+  OwnedBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketName: !Ref BucketName

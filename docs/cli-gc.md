@@ -30,8 +30,12 @@ cdkd gc --older-than 7d
 Assets pile up because `cdkd destroy` never deletes them. Another stack, or a
 later rollback, may reference the same content hash.
 
-`cdkd gc` never touches CDK bootstrap storage (`cdk-hnb659fds-*`). That stays
-the job of `cdk gc`, which in turn cannot reach cdkd-owned storage.
+`cdkd gc` collects only the storage the region's marker names. It refuses a
+marker that names the state bucket, or CDK-shaped storage
+(`cdk-<qualifier>-assets-*`, `cdk-<qualifier>-container-assets-*`,
+`cdk-hnb659fds-*`, `cdktoolkit-stagingbucket-*`) that a CloudFormation stack
+owns, so it does not touch CDK bootstrap storage. That stays the job of `cdk gc`, which in turn cannot reach cdkd-owned
+storage. See [Guards](#guards) for the ownership check.
 
 ## Options
 
@@ -116,6 +120,17 @@ gc deletes data, so it stops or keeps the item whenever something is unclear.
 - **The bucket belongs to someone else.** Every S3 call names the expected
   bucket owner. gc refuses a bucket that this account does not own, and never
   empties it.
+- **cdkd may not own the storage.** Before it lists anything, gc refuses a
+  marker that names the state bucket (`ASSET_STORAGE_NOT_OWNED`). For a
+  CDK-shaped name it asks CloudFormation (`cloudformation:DescribeStackResources`,
+  and the bucket's `aws:cloudformation:*` tags) and refuses only when a stack
+  owns the storage, or with `ASSET_STORAGE_OWNERSHIP_UNREAD` when it cannot ask. When the marker records cdkd's
+  `cdkd:asset-storage` tag (storage bootstrapped by this version), gc reads the
+  tag and refuses if it is missing, or `ASSET_STORAGE_OWNERSHIP_UNREAD` if
+  `s3:GetBucketTagging` / `ecr:DescribeRepositories` /
+  `ecr:ListTagsForResource` is denied. A marker from an
+  earlier cdkd is trusted and needs no extra permission. See
+  [Existing storage and ownership](cli-bootstrap.md#existing-storage-and-ownership).
 
 ### Edge cases
 
@@ -349,6 +364,7 @@ checks the locks again after reading the state files.
 | `GC_CONCURRENT_RUN` | Another `cdkd gc` or `cdkd bootstrap --destroy` is deleting from this region's asset storage. Run gc again once it finished. |
 | `GC_STATE_UNREADABLE` | A state file or rollback journal is not valid JSON, or a wait condition sweep cannot walk it, so its references cannot be read. Repair or remove it, then run again. |
 | `ASSET_STORAGE_FOREIGN_BUCKET` | The asset bucket exists but is not owned by this account, or access is denied. Nothing is touched. |
+| `ASSET_STORAGE_NOT_OWNED` / `ASSET_STORAGE_OWNERSHIP_UNREAD` | cdkd cannot show it owns the storage the marker names (see [Guards](#guards)). Nothing is listed or deleted. |
 | `GC_DELETE_FAILED` | One or more objects or images could not be deleted. |
 | `NON_INTERACTIVE_CONFIRM` | The confirmation prompt was reached without a terminal. Pass `-y` / `--yes`, or `--dry-run` to report only. |
 | Corrupt bootstrap marker | The region's marker exists but does not parse, or names an invalid bucket or repository. The error names the remedy. |

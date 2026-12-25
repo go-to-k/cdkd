@@ -111,6 +111,11 @@ export interface FailedOperation {
   nameHeldBy?: string | undefined;
   ownUpdateMarked?: true | undefined;
   /**
+   * An SDK provider made the UPDATE, which never removes its resource, so a missing one was deleted
+   * outside cdkd. `provisionedBy` is the record's route, not always the update's. Absent: unknown.
+   */
+  updatedViaSdk?: true | undefined;
+  /**
    * Resolved desired properties; without them a Cloud Control revert patch (previous-vs-attempted)
    * is empty.
    */

@@ -365,6 +365,13 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
       refuseMalformed(shownStack, `${where}.ownUpdateMarked is only valid on an UPDATE.`);
     }
   }
+  const viaSdk: unknown = o['updatedViaSdk'];
+  if (viaSdk !== undefined) {
+    if (viaSdk !== true) fail('updatedViaSdk', viaSdk, 'true when present');
+    if (o['changeType'] !== 'UPDATE') {
+      refuseMalformed(shownStack, `${where}.updatedViaSdk is only valid on an UPDATE.`);
+    }
+  }
   if (heldBy !== undefined) {
     if (typeof heldBy !== 'string' || heldBy === '') {
       fail('nameHeldBy', heldBy, 'a non-empty string when present');
