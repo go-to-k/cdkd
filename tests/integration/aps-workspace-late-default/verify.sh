@@ -55,9 +55,9 @@ if [ ! -d node_modules ]; then pnpm install --ignore-workspace --prefer-offline;
 state_json() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors
 }
-live_windows() { # "<out-of-order window> <rule query offset>" as AWS holds them
+live_windows() { # "<out-of-order window> <rule query offset> <status>" as AWS holds them
   aws amp describe-workspace-configuration --workspace-id "${WS_ID}" --region "${REGION}" --output text \
-    --query 'join(`" "`, [to_string(workspaceConfiguration.outOfOrderTimeWindowInSeconds), to_string(workspaceConfiguration.ruleQueryOffsetInSeconds)])'
+    --query 'join(`" "`, [to_string(workspaceConfiguration.outOfOrderTimeWindowInSeconds), to_string(workspaceConfiguration.ruleQueryOffsetInSeconds), workspaceConfiguration.status.statusCode])'
 }
 drift_line() { # "<drifted logical ids>|<1 if Ws compared clean>|<exit code>"
   local report rc=0
@@ -75,7 +75,7 @@ expect_clean() { # label
   [ "${got}" = "|1|0" ] || { echo "FAIL: $1: drift reported '${got}', expected '|1|0' (drifted|workspace clean|rc)" >&2; exit 1; }
   echo "    OK: $1"
 }
-wait_windows() { # expected "<a> <b>", label
+wait_windows() { # expected "<a> <b> <status>", label
   local i got=""
   for i in $(seq 1 24); do
     got=$(live_windows) || return 1
@@ -101,18 +101,18 @@ CAPTURED=$(state_json | jq -r --arg id "${WS}" '.resources[$id].observedProperti
   { echo "FAIL: the baseline recorded '${CAPTURED}', not '0 0'; AWS applied its defaults before the capture and the #9273 arm exercises nothing" >&2; exit 1; }
 
 echo "==> AWS applies its defaults after the create: drift stays clean (#9273)"
-wait_windows "60 60" "AWS default after the create"
+wait_windows "60 60 ACTIVE" "AWS default after the create"
 expect_clean "drift clean once AWS applied 60"
 
 echo "==> Change the out-of-order window out of band: drift reports it, --revert restores AWS default"
 aws amp update-workspace-configuration --workspace-id "${WS_ID}" --out-of-order-time-window-in-seconds 120 \
   --region "${REGION}" >/dev/null
-wait_windows "120 60" "the out-of-band change"
+wait_windows "120 60 ACTIVE" "the out-of-band change"
 got=$(drift_line)
 [ "${got%%|*}" = "${WS}" ] || { echo "FAIL: drift reported '${got}', expected ${WS} drifted" >&2; exit 1; }
 echo "    OK: drift reports the out-of-band change"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
-wait_windows "60 60" "drift --revert (#9273: sent the create's interim 0 back)"
+wait_windows "60 60 ACTIVE" "drift --revert (#9273: sent the create's interim 0 back)"
 echo "    OK: drift --revert restored 60"
 expect_clean "drift clean after --revert"
 

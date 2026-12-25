@@ -1,8 +1,10 @@
 ------------------------ MODULE CdkdLateDefault ------------------------
 (* #9273. AWS changes a member the template never declared some time after
    the create, from an interim value to its own default, with no status to
-   wait on. The create's capture may read either value. Drift compares the
+   wait on. The create's capture reads the interim value. Drift compares the
    baseline with a later read; --revert writes the baseline's value back.
+   AWS is modelled settling only before any user write: what it does to a
+   value written first is unmeasured.
 
    Cited files:
      src/provisioning/cloud-control/late-service-defaults.ts
