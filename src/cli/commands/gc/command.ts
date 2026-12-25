@@ -1,5 +1,6 @@
 import { S3Client } from '@aws-sdk/client-s3';
 import { ECRClient } from '@aws-sdk/client-ecr';
+import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -16,6 +17,7 @@ import {
 } from '../../region-options.js';
 import { getDefaultStateBucketName } from '../../config-loader.js';
 import {
+  assertAssetStorageOwned,
   getBootstrapMarkerKey,
   parseBootstrapMarker,
   readBootstrapMarkerBody,
@@ -165,6 +167,25 @@ export async function gcCommand(options: GcOptions): Promise<void> {
     // List signal objects BEFORE reading state files, to avoid a race.
     const agedSignals = await listAgedSignalObjects(stateBackend, cutoffMs, logger);
     const marker = markerBody === null ? null : parseBootstrapMarker(markerBody, resolvedMarkerKey);
+    // Before the scan and the plan, so nothing is listed for deletion in storage cdkd does not own.
+    const ownership =
+      marker === null
+        ? null
+        : await assertAssetStorageOwned({
+            marker,
+            markerKey: resolvedMarkerKey,
+            stateBucket: bucketName,
+            accountId,
+            s3: awsClients.s3,
+            ecr: ecrClient,
+            cloudFormation: () =>
+              new CloudFormationClient({
+                ...awsClientDefaults({ profile: options.profile }),
+                region,
+                ...(options.profile && { profile: options.profile }),
+              }),
+            command: 'cdkd gc',
+          });
 
     const referencedSignals = new Set<string>();
     let refs: AssetReferences | null = null;
@@ -207,21 +228,19 @@ export async function gcCommand(options: GcOptions): Promise<void> {
     let s3Candidates: S3Candidate[] = [];
     let ecrCandidates: EcrCandidate[] = [];
     if (marker !== null && refs !== null) {
-      s3Candidates = await listS3Candidates(
-        awsClients.s3,
-        marker.assetBucket,
-        accountId,
-        refs,
-        cutoffMs,
-        logger
-      );
-      ecrCandidates = await listEcrCandidates(
-        ecrClient,
-        marker.containerRepo,
-        refs,
-        cutoffMs,
-        logger
-      );
+      s3Candidates = ownership?.bucketAbsent
+        ? []
+        : await listS3Candidates(
+            awsClients.s3,
+            marker.assetBucket,
+            accountId,
+            refs,
+            cutoffMs,
+            logger
+          );
+      ecrCandidates = ownership?.repoAbsent
+        ? []
+        : await listEcrCandidates(ecrClient, marker.containerRepo, refs, cutoffMs, logger);
     }
 
     if (

@@ -1769,6 +1769,16 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-12-15',
   },
   {
+    type: 'AWS::KinesisAnalyticsV2::Application',
+    probe:
+      'ApplicationConfiguration.ApplicationSnapshotConfiguration.SnapshotsEnabled (UpdateApplication)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 9304,
+    measured: '2026-12-25',
+    note: 'the read-back spells out the values beside ConfigurationType: DEFAULT, which AWS refuses in an update; the same patch without them succeeds',
+  },
+  {
     type: 'AWS::KinesisFirehose::DeliveryStream',
     probe: 'Tags beside the legacy S3DestinationConfiguration (UpdateDestination)',
     result: 'refuses',

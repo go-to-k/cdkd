@@ -10,3 +10,7 @@ export function getCdkdAssetBucketName(accountId: string, region: string): strin
 export function getCdkdContainerRepoName(accountId: string, region: string): string {
   return `cdkd-container-assets-${accountId}-${region}`;
 }
+
+/** On the bucket and repo cdkd created or was told to adopt; gc and destroy check it. */
+export const ASSET_STORAGE_OWNERSHIP_TAG_KEY = 'cdkd:asset-storage';
+export const ASSET_STORAGE_OWNERSHIP_TAG_VALUE = 'true';

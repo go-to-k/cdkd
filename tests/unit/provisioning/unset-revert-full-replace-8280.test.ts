@@ -217,6 +217,29 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     kind: 'partial',
     why: 'UpdateRestApi patches /policy alone',
   },
+  'AWS::ApiGateway::Method.AuthorizationScopes': {
+    kind: 'partial',
+    why: 'UpdateMethod patches the scopes alone',
+  },
+  'AWS::ApiGateway::Stage.MethodSettings': {
+    kind: 'partial',
+    why: 'UpdateStage patches one method setting at a time',
+  },
+  'AWS::Cognito::UserPool.EnabledMfas': {
+    kind: 'full-replace',
+    pkg: '@aws-sdk/client-cognito-identity-provider',
+    input: 'UpdateUserPoolRequest',
+    // PoolName is the read's UserPoolName.
+    identity: ['UserPoolId', 'PoolName'],
+  },
+  'AWS::Lambda::EventSourceMapping.FilterCriteria': {
+    kind: 'partial',
+    why: 'UpdateEventSourceMapping keeps what it is not sent',
+  },
+  'AWS::SSM::Parameter.Policies': {
+    kind: 'partial',
+    why: 'the read returns every setting PutParameter takes for a String or StringList',
+  },
   'AWS::DynamoDB::Table.ResourcePolicy': {
     kind: 'partial',
     why: 'DeleteResourcePolicy removes the policy alone',

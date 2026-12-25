@@ -188,6 +188,28 @@ export function methodSettingKey(setting: CfnStageMethodSetting): string {
   return `${escaped}/${httpMethod}`;
 }
 
+/** API Gateway keys a path with `~1` for each `/`; a template may spell it either way. */
+export function sameMethodSettingKey(key: string): string {
+  return key.replace(/~1/g, '/').replace(/^\/+/, '');
+}
+
+/** The entry `methodSettingKey` maps back to `key`. */
+export function methodSettingOf(
+  key: string,
+  live: Readonly<Record<string, unknown>>
+): CfnStageMethodSetting {
+  const cut = key.lastIndexOf('/');
+  const path = key.slice(0, cut);
+  const entry: Record<string, unknown> = {
+    ResourcePath: path === '~1' ? '/' : `/${path}`,
+    HttpMethod: key.slice(cut + 1),
+  };
+  for (const { cfnKey, responseKey } of METHOD_SETTING_PATCH_FIELDS) {
+    if (live[responseKey] !== undefined) entry[cfnKey] = live[responseKey];
+  }
+  return entry as CfnStageMethodSetting;
+}
+
 /**
  * With `keepDroppedFields`, send nothing for a dropped field, as CFn does. Otherwise remove the
  * whole key, then re-set fields: field-level `remove` is rejected.

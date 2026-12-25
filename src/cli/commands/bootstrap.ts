@@ -2,6 +2,7 @@ import { Command, Option } from 'commander';
 import { S3Client, HeadBucketCommand } from '@aws-sdk/client-s3';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { ECRClient } from '@aws-sdk/client-ecr';
+import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { KMSClient } from '@aws-sdk/client-kms';
 import { commonOptions } from '../options.js';
 import { getLogger } from '../../utils/logger.js';
@@ -27,6 +28,7 @@ import {
   parseBootstrapMarker,
   validateAssetBucketName,
   validateContainerRepoName,
+  ADOPT_EXISTING_ASSET_STORAGE_FLAG,
   type BootstrapMarker,
 } from '../../assets/asset-storage.js';
 import { S3StateBackend } from '../../state/s3-state-backend.js';
@@ -49,6 +51,7 @@ async function bootstrapCommand(options: {
   assets: boolean;
   assetBucket?: string;
   containerRepo?: string;
+  adoptExistingAssetStorage?: boolean;
   stateKmsKeyId?: string;
   bootstrapKmsKeyId?: string;
   verbose: boolean;
@@ -325,6 +328,14 @@ async function bootstrapCommand(options: {
           force: options.force,
           ...(options.assetBucket && { assetBucketName: options.assetBucket }),
           ...(options.containerRepo && { containerRepoName: options.containerRepo }),
+          ...(options.adoptExistingAssetStorage === true && { adoptExisting: true }),
+          stateBucketName: bucketName,
+          cloudFormation: () =>
+            new CloudFormationClient({
+              ...awsClientDefaults({ profile: options.profile }),
+              region,
+              ...(options.profile && { profile: options.profile }),
+            }),
           ...(assetKmsKeyArn !== undefined && {
             kms: { keyArn: assetKmsKeyArn, stateBucketName: bucketName },
           }),
@@ -431,6 +442,7 @@ interface BootstrapCommandOptions {
   assets: boolean;
   assetBucket?: string;
   containerRepo?: string;
+  adoptExistingAssetStorage?: boolean;
   stateKmsKeyId?: string;
   bootstrapKmsKeyId?: string;
   destroy: boolean;
@@ -473,6 +485,13 @@ export function createBootstrapCommand(): Command {
       'Custom name for the container-asset ECR repository ' +
         '(default: cdkd-container-assets-{accountId}-{region}). Written into the ' +
         'bootstrap marker; re-bootstrapping a region with a different name is refused'
+    )
+    .option(
+      ADOPT_EXISTING_ASSET_STORAGE_FLAG,
+      'Adopt an existing asset bucket / container repo that cdkd did not create (no ' +
+        'cdkd:asset-storage tag, no marker naming it) and tag it as cdkd-owned. Without it such ' +
+        'storage is refused, because gc and --destroy delete what cdkd owns',
+      false
     )
     .option(
       '--state-kms-key-id <key>',
@@ -525,9 +544,13 @@ export function createBootstrapCommand(): Command {
               'INVALID_OPTIONS'
             );
           }
-          if (options.assetBucket !== undefined || options.containerRepo !== undefined) {
+          if (
+            options.assetBucket !== undefined ||
+            options.containerRepo !== undefined ||
+            options.adoptExistingAssetStorage === true
+          ) {
             throw new CdkdError(
-              '--asset-bucket / --container-repo cannot be combined with --destroy. ' +
+              `--asset-bucket / --container-repo / ${ADOPT_EXISTING_ASSET_STORAGE_FLAG} cannot be combined with --destroy. ` +
                 "The teardown reads the region's asset storage names from the " +
                 'bootstrap marker.',
               'INVALID_OPTIONS'
@@ -564,10 +587,12 @@ export function createBootstrapCommand(): Command {
         }
         if (
           !options.assets &&
-          (options.assetBucket !== undefined || options.containerRepo !== undefined)
+          (options.assetBucket !== undefined ||
+            options.containerRepo !== undefined ||
+            options.adoptExistingAssetStorage === true)
         ) {
           throw new CdkdError(
-            '--asset-bucket / --container-repo cannot be combined with --no-assets ' +
+            `--asset-bucket / --container-repo / ${ADOPT_EXISTING_ASSET_STORAGE_FLAG} cannot be combined with --no-assets ` +
               '(the flags name the asset storage that --no-assets skips).',
             'INVALID_OPTIONS'
           );
@@ -586,6 +611,8 @@ export function createBootstrapCommand(): Command {
         if (options.containerRepo !== undefined) {
           validateContainerRepoName(options.containerRepo);
         }
+        // CDK-shaped --asset-bucket / --container-repo are refused by ensureAssetStorage, which
+        // knows whether the region's marker already names them.
         if (options.stateKmsKeyId !== undefined && options.stateKmsKeyId.trim() === '') {
           throw new CdkdError(
             '--state-kms-key-id needs a KMS key id, ARN or alias.',

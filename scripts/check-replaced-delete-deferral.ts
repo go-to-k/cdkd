@@ -182,11 +182,11 @@ export const EXCEPTIONS: readonly Exception[] = [
   },
   {
     shape: 'deferral-exit',
-    key: `${DELETE_REPLACED}:recordSupersededForDeferral: oldIdHeldByAnotherRecord(deps, logicalId, oldResource)`,
+    key: `${DELETE_REPLACED}:recordSupersededForDeferral: oldCopyNamedByAnotherRecord(deps, logicalId, oldResource)`,
     count: 1,
     kind: 'cleanup-phase',
     reason:
-      '`deferToCleanupPhase` already returned true for a held id (#6712): the delete waits in memory only',
+      '`deferToCleanupPhase` returns true for a held id (#6712, #9244): a copy another record of its type names waits in memory only',
   },
   {
     shape: 'deferral-exit',

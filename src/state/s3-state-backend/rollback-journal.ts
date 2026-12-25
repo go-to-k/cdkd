@@ -189,13 +189,22 @@ export async function dropRollbackJournalFailedOperations(
   this: S3StateBackend,
   stackName: string,
   region: string,
-  drop: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
+  drop: (op: FailedOperation, segment: RollbackJournalSegment) => boolean,
+  regeneratedSecrets: Iterable<string> = []
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
   const held = keysBefore(journal);
+  const before = journal.segments.map((segment) => segment.failedOperations?.length);
   const removed = dropFailedOperations(journal, drop);
   if (removed === 0) return 0;
+  const regenerated = [...regeneratedSecrets];
+  journal.segments.forEach((segment, i) => {
+    if (regenerated.length === 0 || segment.failedOperations?.length === before[i]) return;
+    segment.regeneratedSecrets = [
+      ...new Set([...(segment.regeneratedSecrets ?? []), ...regenerated]),
+    ];
+  });
   await keepLeavingKeys(this, stackName, region, held, journal);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),

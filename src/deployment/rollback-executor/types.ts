@@ -136,6 +136,11 @@ export interface RollbackExecutorContext {
   captureObservedState?: boolean | undefined;
   otherStacks?: OtherStackMembers | undefined;
   liveRecordsInMemory?: true | undefined;
+  /**
+   * Whether this run made every attempt on the resource that is not settled yet. Set only by a
+   * deploy's own rollback: a journal replayed later cannot name what a newer deploy sent.
+   */
+  ownsEveryAttempt?: ((logicalId: string) => boolean) | undefined;
   /** Set ONLY on an explicit --remove-protection flag, never by a deploy's automatic rollback. */
   removeProtection?: boolean | undefined;
   removeProtectionCommand?: 'destroy' | 'rollback' | undefined;

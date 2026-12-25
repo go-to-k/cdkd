@@ -545,6 +545,11 @@
       "scenarios": []
     },
     {
+      "name": "aps-workspace-late-default",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "asg-destroy-running-instances",
       "annotated": false,
       "scenarios": []
@@ -596,6 +601,14 @@
       "scenarios": [
         "cdkd-asset-storage",
         "cdkd-asset-storage-import"
+      ]
+    },
+    {
+      "name": "asset-storage-ownership",
+      "annotated": true,
+      "scenarios": [
+        "cdkd-asset-storage",
+        "cdkd-gc"
       ]
     },
     {
@@ -770,6 +783,11 @@
     },
     {
       "name": "cc-final-snapshot-handlers",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "cc-flink-emr-settle",
       "annotated": false,
       "scenarios": []
     },
@@ -3312,6 +3330,11 @@
       "scenarios": []
     },
     {
+      "name": "nlb-eip-destroy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nlb-private-link-enforcement-drift",
       "annotated": false,
       "scenarios": []
@@ -4695,6 +4718,7 @@
         "asset-bootstrap",
         "asset-bucket-kms",
         "asset-migration",
+        "asset-storage-ownership",
         "gc-custom-asset-names"
       ]
     },
@@ -4709,6 +4733,7 @@
       "scenario": "cdkd-gc",
       "description": "`cdkd gc` garbage-collection precision against real AWS: whole-bucket state-file reference scan keeps every referenced asset, an unreferenced seeded object plus an unreferenced seeded ECR image are the only deletion candidates, `--dry-run` deletes nothing, `--older-than` age guard honored (issue #1012). Since issues #1792 / #1793 the ECR half is DISCRIMINATING rather than a re-run of the plain path: two live images are referenced only through WIDENED host forms — an UPPER-cased host carrying an UPPER-cased digest (collected yet unmatchable against ECR lower-case digests before the insert-time fold, so the live image was deleted) and the dual-stack FIPS `<acct>.dkr-ecr-fips.<region>.on.aws` form the grammar had missed entirely — and both must SURVIVE the run, since a missed reference deletes irreversibly.",
       "fixtures": [
+        "asset-storage-ownership",
         "gc-custom-asset-names"
       ]
     },
@@ -5479,6 +5504,7 @@
     "appconfig",
     "appconfig-environment-delete-protection",
     "appsync-schema-update-drift",
+    "aps-workspace-late-default",
     "asg-destroy-running-instances",
     "asg-ecs-capacity-removal",
     "asg-rolling-signals",
@@ -5508,6 +5534,7 @@
     "cc-exclusive-filled-member",
     "cc-failed-update-revert",
     "cc-final-snapshot-handlers",
+    "cc-flink-emr-settle",
     "cc-glue-catalog-encryption",
     "cc-handler-default-name",
     "cc-kept-removal-omission",
@@ -5818,6 +5845,7 @@
     "nested-stack-transform",
     "network-firewall-keep-nat-gateways",
     "networkmanager-nat-gateway-removal",
+    "nlb-eip-destroy",
     "nlb-private-link-enforcement-drift",
     "nlb-quic-server-id",
     "no-wait-agentcore-runtime-endpoint",
