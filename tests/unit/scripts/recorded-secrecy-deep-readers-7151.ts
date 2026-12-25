@@ -444,6 +444,30 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a readback that holds a reference of its own is masked, not spelled (go-to-k/cdkd#9221); a wider check hides MORE, never less',
   },
+'src/deployment/secret-redaction/off-template-echo.ts#maskReadbackDocuments#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a text masked whole already needs no second mask (go-to-k/cdkd#9237); a wrong yes keeps the mask',
+  },
+  'src/deployment/secret-redaction/off-template-echo.ts#put#isMaskLeaf(next)': {
+    count: 1,
+    why: 'a mask this pass made without the sent values goes on the whole property, so drift names the snapshot as incomplete (go-to-k/cdkd#9237)',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#newlyMasked#isMaskLeaf(next)': {
+    count: 1,
+    why: 'names the leaves this pass masked (go-to-k/cdkd#9221); it reads its own result',
+  },
+  'src/deployment/secret-redaction/reshaped-document.ts#placedDocument#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a document masked whole holds nothing more to hide (go-to-k/cdkd#9237)',
+  },
+  'src/deployment/secret-redaction/reshaped-document.ts#placedDocument#isMaskLeaf(leaf)': {
+    count: 1,
+    why: 'an earlier pass masked the place of a secret, so it is hidden there (go-to-k/cdkd#9237)',
+  },
+  'src/deployment/secret-redaction/reshaped-document.ts#placedDocument#isMaskLeaf(next)': {
+    count: 1,
+    why: 'returns the mask this pass made (go-to-k/cdkd#9237)',
+  },
   'src/deployment/secret-redaction/rendered-definition.ts#mayBe#isMaskLeaf(held)': {
     count: 1,
     why: 'a leaf an earlier pass masked at the place of a secret is as sent (go-to-k/cdkd#9221); it only decides whether drift reports an edit it hides',

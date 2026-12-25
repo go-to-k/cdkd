@@ -410,7 +410,10 @@ export async function runAccept(
         );
         const acceptedRecord = withOffTemplateEchoesMasked(
           { ...settled, observedProperties: written },
-          { readback: outcome.awsProperties },
+          {
+            readback: outcome.awsProperties,
+            isEditable: existing.observedProperties === undefined,
+          },
           new Set([report.region, report.stackName])
         );
         listAcceptedRemovals(acceptedRecord, existing.observedProperties);

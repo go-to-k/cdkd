@@ -15,7 +15,10 @@ import {
   recordLogOnlyValue,
   unionOfSecretBags,
 } from '../../../deployment/secret-redaction.js';
-import { secretReferenceTest } from '../../../deployment/secret-redaction/off-template-echo.js';
+import {
+  treesOfTexts,
+  secretReferenceTest,
+} from '../../../deployment/secret-redaction/off-template-echo.js';
 import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
 import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
 import {
@@ -234,7 +237,10 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   // Partition masks, then redact, before deciding clean/drifted: redaction masks AWS values and
   // can drop changes.
   const strayTests = new Map(
-    [...RENDERED_DEFINITION_KEYS].map((key) => [
+    [
+      ...RENDERED_DEFINITION_KEYS,
+      ...treesOfTexts(resource.properties ?? {}, aws, secretReferenceTest()),
+    ].map((key) => [
       key,
       strayDefinitionTextTest(
         key,

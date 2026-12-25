@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -226,6 +227,61 @@ const s3Filled = (route: Route): Shape => ({
     DefinitionSubstitutions: { T: value },
   }),
 });
+/** A document of another type, by how its reader gives it back. */
+const reread = (read: (content: any) => unknown): Route => ({
+  type: 'AWS::Bedrock::Prompt',
+  provisionedBy: 'cc-api',
+  render: ({ Content, ...rest }) => ({ ...rest, Content: read(Content) }),
+});
+const inObject = (value: unknown): unknown =>
+  JSON.parse(asl('@'), (_key, item) =>
+    item === '@' ? { 'Fn::Join': ['', ['x-', value, '-y']] } : item
+  );
+const YAML_BODY = stringifyYaml(JSON.parse(asl('x-@-y')));
+const DOCUMENTS: Record<string, Shape> = {
+  'SSM document, JSON': {
+    route: ROUTES.document,
+    declare: (value) => ({ Content: folded(value) }),
+  },
+  'SSM document, JSON with Fn::Join': {
+    route: ROUTES.document,
+    declare: (value) => ({ Content: joined(value), DocumentFormat: 'JSON' }),
+  },
+  'SSM document, YAML': {
+    route: ROUTES.document,
+    declare: (value) => ({
+      Content:
+        typeof value === 'string' ? YAML_BODY.replace('@', value) : joined(value, YAML_BODY),
+      DocumentFormat: 'YAML',
+    }),
+  },
+  'SSM document, object': {
+    route: ROUTES.document,
+    declare: (value) => ({ Content: inObject(value) }),
+  },
+  'SSM document, text': {
+    route: ROUTES.document,
+    declare: (value) => ({ Content: folded(value), DocumentFormat: 'TEXT' }),
+  },
+  'document spelled anew': {
+    route: reread((content) => JSON.stringify(JSON.parse(content), null, 2)),
+    declare: (value) => ({ Content: folded(value) }),
+  },
+  'object read back as text': {
+    route: reread((content) => JSON.stringify(content)),
+    declare: (value) => ({ Content: inObject(value) }),
+  },
+  'documents in a named list': {
+    route: reread((content) =>
+      content.map((item: Bag) => ({ ...item, Doc: JSON.parse(item['Doc']) }))
+    ),
+    declare: (value) => ({ Content: [{ Name: 'p', Doc: folded(value) }] }),
+  },
+  'documents in a list without names': {
+    route: reread((content) => content.map((item: Bag) => ({ Doc: JSON.parse(item['Doc']) }))),
+    declare: (value) => ({ Content: [{ Doc: asl('other') }, { Doc: folded(value) }] }),
+  },
+};
 const SHAPES: Record<string, Shape> = {
   'state machine, S3 body and substitutions': s3Filled(ROUTES.sfn),
   'flow, S3 body and substitutions': s3Filled(ROUTES.flow),
@@ -279,7 +335,7 @@ const move =
   (change: (body: Bag) => void) =>
   (h: MovedHarness): void => {
     const edit = (body: string): string => {
-      const parsed = JSON.parse(body) as Bag;
+      const parsed = parseYaml(body) as Bag;
       change(parsed);
       return JSON.stringify(parsed);
     };
@@ -288,6 +344,8 @@ const move =
     if (typeof model?.['DefinitionString'] === 'string') {
       model['DefinitionString'] = edit(model['DefinitionString']);
     } else if (model?.['Definition'] !== undefined) change(model['Definition'] as Bag);
+    else if (typeof model?.['Content'] === 'string') model['Content'] = edit(model['Content']);
+    else if (Array.isArray(model?.['Content'])) change(model['Content'].at(-1).Doc);
   };
 const MOVES: Record<string, (h: MovedHarness, secret: string) => void> = {
   'state renamed': move(({ States }) => {
@@ -357,8 +415,11 @@ const MOVES: Record<string, (h: MovedHarness, secret: string) => void> = {
   }),
 };
 
+/** A time may spell the digits of a secret by chance. */
+const withoutTimes = (key: string, value: unknown): unknown =>
+  key === 'lastModified' || key === 'provenDefinitionHash' ? undefined : value;
 const shows = (value: unknown, secret: string): boolean =>
-  (typeof value === 'string' ? value : (JSON.stringify(value) ?? '')).includes(secret);
+  (typeof value === 'string' ? value : (JSON.stringify(value, withoutTimes) ?? '')).includes(secret);
 
 describe('a secret in a definition the service reads back rendered', () => {
   let exitSpy: ReturnType<typeof vi.spyOn>;
@@ -437,6 +498,9 @@ describe('a secret in a definition the service reads back rendered', () => {
     return leaks;
   };
 
+  const DOCUMENT_ROWS = Object.entries(DOCUMENTS).flatMap(([shapeName, shape]) =>
+    Object.entries(KINDS).map(([kindName, kind]) => [shapeName, kindName, shape, kind] as const)
+  );
   const ROWS = Object.entries(SHAPES).flatMap(([shapeName, shape]) =>
     Object.entries(KINDS)
       // A value of under four characters is searched for in a definition only.
@@ -444,7 +508,7 @@ describe('a secret in a definition the service reads back rendered', () => {
       .map(([kindName, kind]) => [shapeName, kindName, shape, kind] as const)
   );
 
-  it.each(ROWS)('%s, %s: a deploy saves no secret and drift prints none', async (...row) => {
+  it.each([...ROWS, ...DOCUMENT_ROWS])('%s, %s: a deploy saves no secret and drift prints none', async (...row) => {
     const [, , shape, kind] = row;
     log.lines.length = 0;
     const h = await movedReadbackHarness(shape.route);
@@ -461,7 +525,9 @@ describe('a secret in a definition the service reads back rendered', () => {
   });
 
   const SHOWN = ROWS.filter(([, , shape]) => shape.route !== ROUTES.echo);
-  it.each(SHOWN)('%s, %s: drift prints none that moved in AWS', async (...row) => {
+  // The others are lists and maps as any property is.
+  const TEXT_IN_STATE = DOCUMENT_ROWS.filter(([name]) => !/object$|without names/.test(name));
+  it.each([...SHOWN, ...TEXT_IN_STATE])('%s, %s: drift prints none that moved in AWS', async (...row) => {
     const [, , shape, kind] = row;
     const leaks: string[] = [];
     for (const capture of [true, false]) {
@@ -535,7 +601,7 @@ describe('a secret in a definition the service reads back rendered', () => {
       'NoEcho value that ends its text',
     ],
   };
-  it.each(SHOWN)('%s, %s: an unchanged stack keeps its exit code', async (...row) => {
+  it.each([...SHOWN, ...DOCUMENT_ROWS])('%s, %s: an unchanged stack keeps its exit code', async (...row) => {
     const [shapeName, kindName, shape, kind] = row;
     const h = await movedReadbackHarness(shape.route);
     const exit = INCOMPLETE[shapeName]?.includes(kindName) ? 2 : 0;
@@ -723,7 +789,7 @@ describe('a secret in a definition the service reads back rendered', () => {
     };
   };
 
-  it.each(ROWS)('%s, %s: an edit is shown, or named as not compared', async (...row) => {
+  it.each([...ROWS, ...DOCUMENT_ROWS])('%s, %s: an edit is shown, or named as not compared', async (...row) => {
     const [, , shape, kind] = row;
     const h = await movedReadbackHarness(shape.route);
     await h.deploy(shape.declare(kind.value), { extra: EXTRA });
@@ -736,6 +802,92 @@ describe('a secret in a definition the service reads back rendered', () => {
       const { isDrifted, cause } = await verdictOf(h, shape.route, h.states.get(STACK)!);
       expect(isDrifted || cause !== undefined, name).toBe(true);
     }
+  });
+
+  it.each(DOCUMENT_ROWS.filter(([, , { route }, { value }]) => route === ROUTES.document && typeof value === 'string'))(
+    '%s, %s: an edit beside a reference is drift',
+    async (...row) => {
+      const [, kindName, shape, kind] = row;
+      const h = await movedReadbackHarness(shape.route);
+      await h.deploy(shape.declare(kind.value), { extra: EXTRA });
+      const shownBefore = kindName !== 'value that ends its text' || !JSON.stringify(shape.declare('v')).includes('{');
+      EDITS['public text edited in AWS']!(h, kind.secret);
+      const { isDrifted, cause } = await verdictOf(h, shape.route, h.states.get(STACK)!);
+      expect(shownBefore ? isDrifted : isDrifted || cause !== undefined).toBe(true);
+    }
+  );
+
+  // Every version masked a part or an encoding in a text it was declared in.
+  const SAVED_IN_CLEAR = DOCUMENT_ROWS.filter(
+    ([name, , , { value }]) => typeof value === 'string' || name === 'object read back as text'
+  );
+  it.each(SAVED_IN_CLEAR)(
+    '%s, %s: a snapshot an earlier version saved is not printed, and the next save masks it',
+    async (...row) => {
+      const [, , shape, kind] = row;
+      const h = await movedReadbackHarness(shape.route);
+      await h.deploy(shape.declare(kind.value), { extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      const record = state.resources['R']!;
+      const read = await (h.provider as ResourceProvider).readCurrentState!('d', 'R', shape.route.type);
+      record.observedProperties = structuredClone(read) as Bag;
+      delete record.observedMaskedLeaves;
+      expect(await leaksOfDrift(h, shape, kind, state)).toEqual([]);
+      await h.deploy(shape.declare(kind.value), { extra: EXTRA, other: 'two' });
+      expect(shows(h.states.get(STACK), kind.secret)).toBe(false);
+    }
+  );
+
+  /** The other properties a provider reads back parsed, where a template may give a text. */
+  const PARSED: [string, string, ((read: unknown) => unknown)?][] = [
+    ['AWS::Events::Archive', 'EventPattern'],
+    ['AWS::Events::Rule', 'EventPattern'],
+    ['AWS::Events::EventBus', 'Policy'],
+    ['AWS::SNS::Subscription', 'FilterPolicy'],
+    ['AWS::SNS::Subscription', 'DeliveryPolicy'],
+    ['AWS::SNS::Subscription', 'RedrivePolicy'],
+    ['AWS::SNS::Topic', 'DataProtectionPolicy'],
+    ['AWS::SNS::Topic', 'ArchivePolicy'],
+    ['AWS::SNS::TopicPolicy', 'PolicyDocument'],
+    ['AWS::SQS::Queue', 'RedrivePolicy'],
+    ['AWS::SQS::Queue', 'RedriveAllowPolicy'],
+    ['AWS::SQS::QueuePolicy', 'PolicyDocument'],
+    ['AWS::S3::BucketPolicy', 'PolicyDocument'],
+    ['AWS::KMS::Key', 'KeyPolicy'],
+    ['AWS::ECR::Repository', 'RepositoryPolicyText'],
+    ['AWS::EFS::FileSystem', 'FileSystemPolicy'],
+    ['AWS::EC2::VPCEndpoint', 'PolicyDocument'],
+    ['AWS::Logs::LogGroup', 'DataProtectionPolicy'],
+    ['AWS::Logs::DeliveryDestination', 'DeliveryDestinationPolicy'],
+    ['AWS::SecretsManager::ResourcePolicy', 'ResourcePolicy'],
+    ['AWS::ApiGateway::RestApi', 'Policy'],
+    ['AWS::IAM::Role', 'AssumeRolePolicyDocument'],
+    ['AWS::IAM::ManagedPolicy', 'PolicyDocument'],
+    ['AWS::SSM::Parameter', 'Policies', (read) => [read]],
+  ];
+  it.each(PARSED)('%s: a secret in a text %s is not saved', async (type, key, held) => {
+    const route: Route = {
+      type,
+      provisionedBy: 'cc-api',
+      render: (sent) => {
+        const read = JSON.parse(sent[key]);
+        return { ...sent, [key]: Array.isArray(read) || !held ? read : held(read) };
+      },
+    };
+    const leaks: string[] = [];
+    for (const [name, kind] of Object.entries(KINDS)) {
+      const h = await movedReadbackHarness(route);
+      const body = held ? `[${asl('x-@-y')}]` : asl('x-@-y');
+      const declared =
+        typeof kind.value === 'string' ? body.replace('@', kind.value) : joined(kind.value, body);
+      for (const other of ['one', 'two']) {
+        await h.deploy({ [key]: declared }, { extra: EXTRA, other });
+        const state = h.states.get(STACK)!;
+        expect(state.resources['R']!.observedProperties?.[key], name).toBeDefined();
+        if (shows(state, kind.secret)) leaks.push(`${name} ${other}`);
+      }
+    }
+    expect(leaks).toEqual([]);
   });
 
   const isTextOnCloudControl = (shape: Shape): boolean => shape.route === ROUTES.sfnCc;
@@ -985,7 +1137,7 @@ describe('a secret in a definition the service reads back rendered', () => {
     ]);
   });
 
-  it.each(ROWS)('%s, %s: drift prints none without a snapshot', async (...row) => {
+  it.each([...ROWS, ...DOCUMENT_ROWS])('%s, %s: drift prints none without a snapshot', async (...row) => {
     const [, , shape, kind] = row;
     const h = await movedReadbackHarness(shape.route);
     await h.deploy(shape.declare(kind.value), { capture: false, extra: EXTRA });

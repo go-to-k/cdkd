@@ -1068,6 +1068,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'a body stored as the mask names no path, as the baseline holds the mask at each place (go-to-k/cdkd#9221), which `redactDriftChanges` reads itself',
   },
+  'src/deployment/secret-redaction/off-template-echo.ts#treesOfTexts#isMaskLeaf(properties[key])': {
+    count: 1,
+    why: 'a declared text held as the mask and read back as a tree (go-to-k/cdkd#9237); a wrong yes withholds more from the drift report',
+  },
   'src/deployment/secret-redaction/off-template-echo.ts#plaintextFor#mentionsMask(readback)': {
     count: 1,
     why: 'a readback leaf already holding the mask teaches no needle (go-to-k/cdkd#7158); a wider `masked` would learn fewer needles and mask LESS',

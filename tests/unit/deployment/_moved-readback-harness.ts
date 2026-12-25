@@ -9,6 +9,8 @@ import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { StepFunctionsProvider } from '../../../src/provisioning/providers/stepfunctions-provider.js';
+import { SSMDocumentProvider } from '../../../src/provisioning/providers/ssm-document-provider.js';
+import { documentContent } from '../../../src/provisioning/providers/ssm-document/shape.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 
@@ -61,6 +63,8 @@ export const ROUTES = {
       ),
     }),
   },
+  /** Stores the text as sent; the provider parses what it reads. */
+  document: { type: 'AWS::SSM::Document', provisionedBy: 'sdk' },
   /** A service that repeats a declared value inside another property. */
   echo: {
     type: 'AWS::Bedrock::Prompt',
@@ -99,7 +103,34 @@ export async function movedReadbackHarness(route: Route): Promise<MovedHarness> 
   const refuse = (): void => {
     if (h.refuse) throw Object.assign(new Error('refused'), { name: 'ValidationException' });
   };
-  if (route.provisionedBy === 'sdk') {
+  if (route.type === 'AWS::SSM::Document' && route.provisionedBy === 'sdk') {
+    const provider = new SSMDocumentProvider() as unknown as Bag;
+    let format = 'JSON';
+    Object.defineProperty(provider, 'ssmClient', {
+      value: {
+        config: { region: async () => 'us-east-1' },
+        send: async (command: { constructor: { name: string } }) =>
+          command.constructor.name === 'GetDocumentCommand'
+            ? { Content: h.live.definition, DocumentFormat: format }
+            : { Document: { Name: 'd', DocumentType: 'Command', DocumentFormat: format, Tags: [] } },
+      },
+    });
+    const write = (properties: Bag): void => {
+      refuse();
+      h.sent.push(properties);
+      format = properties['DocumentFormat'] ?? 'JSON';
+      h.live.definition = documentContent(properties['Content'], format);
+    };
+    provider['create'] = async (_id: string, _type: string, properties: Bag) => {
+      write(properties);
+      return { physicalId: 'd', attributes: {} };
+    };
+    provider['update'] = async (_id: string, physicalId: string, _t: string, properties: Bag) => {
+      write(properties);
+      return { physicalId, wasReplaced: false, attributes: {} };
+    };
+    h.provider = provider;
+  } else if (route.provisionedBy === 'sdk') {
     const provider = new StepFunctionsProvider();
     vi.spyOn(provider, 'getClient').mockReturnValue({
       config: { region: async () => 'us-east-1' },
@@ -226,7 +257,9 @@ export async function movedReadbackHarness(route: Route): Promise<MovedHarness> 
     const own =
       route.type === 'AWS::StepFunctions::StateMachine'
         ? { StateMachineName: 'sm', RoleArn: ROLE }
-        : { Name: 'n' };
+        : route.type === 'AWS::SSM::Document'
+          ? { Name: 'd', DocumentType: 'Command' }
+          : { Name: 'n' };
     const template = {
       ...extra,
       Resources: {

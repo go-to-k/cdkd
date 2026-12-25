@@ -44,8 +44,11 @@ import {
 import type { ResourceState } from '../../../types/state.js';
 import { derivedSecretLeavesOf } from '../../../deployment/secret-redaction/derived-secret-leaves.js';
 import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
-import { maskRenderedDefinition } from '../../../deployment/secret-redaction/rendered-definition.js';
-import { secretReferenceTest } from '../../../deployment/secret-redaction/off-template-echo.js';
+import {
+  documentKeysOf,
+  maskReadbackDocuments,
+  secretReferenceTest,
+} from '../../../deployment/secret-redaction/off-template-echo.js';
 import type { SecretPathSet } from './secret-resolution.js';
 
 export { recordedLiteralsAt, restoreRecordedLiterals };
@@ -260,8 +263,11 @@ export function partitionHiddenDefinitionChanges(
   record: ResourceState
 ): { kept: PropertyDrift[]; hiddenPaths: string[] } {
   const observed = record.observedProperties ?? {};
+  const documents = documentKeysOf(record.properties ?? {}, secretReferenceTest());
   const isHidden = ({ path, stateValue, awsValue }: PropertyDrift): boolean =>
-    RENDERED_DEFINITION_KEYS.has(path) &&
+    (RENDERED_DEFINITION_KEYS.has(path) ||
+      documents.has(path) ||
+      (typeof observed[path] === 'string' && typeof record.properties?.[path] === 'object')) &&
     isMaskLeaf(stateValue) &&
     observed[path] !== undefined &&
     observed[path] !== stateValue &&
@@ -483,7 +489,7 @@ function withDeclaredForUnread(record: ResourceState): Record<string, unknown> {
  */
 export function driftBaselineOf(record: ResourceState): Record<string, unknown> {
   if (record.observedProperties === undefined) return record.properties ?? {};
-  const { bag: observed } = maskRenderedDefinition(
+  const { bag: observed } = maskReadbackDocuments(
     withDeclaredForUnread(record),
     record.properties ?? {},
     { isSecretReference: secretReferenceTest(), proof: record.provenDefinitionHash }

@@ -11,7 +11,7 @@ import { escapeRegExp, isPlainObject } from './rules.js';
  * path of the template names where its secrets stand.
  */
 
-const MARK = '\u{E002}';
+export const MARK = '\u{E002}';
 const MARKS = new RegExp(`${MARK}(\\d+)${MARK}`, 'gu');
 
 type Bag = Record<string, unknown>;
@@ -30,7 +30,7 @@ interface MarkedSecret {
   readonly inString: boolean;
 }
 
-interface MarkedDefinition {
+export interface MarkedDefinition {
   /** The rendered body with a mark for each secret. */
   readonly text: string;
   /** `text` parsed; undefined when it is no JSON. */
@@ -47,6 +47,8 @@ export interface DefinitionEvidence {
   readonly secretTexts?: readonly string[] | undefined;
   /** The record's `provenDefinitionHash`. */
   readonly proof?: string | undefined;
+  /** Whether the readback is a live one that no write of the record made. */
+  readonly isEditable?: boolean | undefined;
 }
 
 function declaredBodyKey(properties: Bag): 'DefinitionString' | 'Definition' | undefined {
@@ -174,7 +176,10 @@ function spansOfSent(body: string, source: unknown, texts: readonly string[]): S
   }));
 }
 
-function spansOfRecorded(body: string, isSecretReference: (token: string) => boolean): Span[] {
+export function spansOfRecorded(
+  body: string,
+  isSecretReference: (token: string) => boolean
+): Span[] {
   const spans: Span[] = dynamicReferenceSpans(body)
     .map(({ start, end }) => ({ start, end, text: body.slice(start, end) }))
     .filter(({ text }) => isSecretReference(text));
@@ -219,7 +224,7 @@ function filledText(substitutions: unknown, name: string): string | undefined {
     : undefined;
 }
 
-function parsedJson(text: string): unknown {
+export function parsedJson(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
   } catch {
@@ -228,7 +233,7 @@ function parsedJson(text: string): unknown {
 }
 
 /** Fills the placeholders as the service does, with a mark for each secret. */
-function render(
+export function render(
   body: string,
   spans: readonly Span[],
   substitutions: unknown,
@@ -323,7 +328,7 @@ function isSentInFull(
   );
 }
 
-function hasSameShape(marked: unknown, sent: unknown): boolean {
+export function hasSameShape(marked: unknown, sent: unknown): boolean {
   if (typeof marked === 'string' && marked.includes(MARK)) return true;
   if (Array.isArray(marked)) {
     return (
@@ -508,7 +513,7 @@ function isAddedList(key: string, value: unknown): boolean {
 }
 
 /** Whether `held` holds nothing at a place `marked` does not have. */
-function hasOnlyPlacesOf(marked: unknown, held: unknown): boolean {
+export function hasOnlyPlacesOf(marked: unknown, held: unknown): boolean {
   if (typeof marked === 'string' && marked.includes(MARK)) return true;
   if (Array.isArray(held)) {
     return (
@@ -548,7 +553,7 @@ function childAt(value: unknown, segment: string | number): unknown {
   return isPlainObject(value) && Object.hasOwn(value, segment) ? value[segment] : undefined;
 }
 
-const valueAt = (value: unknown, path: Path): unknown => path.reduce(childAt, value);
+export const valueAt = (value: unknown, path: Path): unknown => path.reduce(childAt, value);
 
 /** Calls `visit` with each text, number and boolean, and each key as a text of its own. */
 function eachText(
@@ -582,7 +587,7 @@ export interface MayShowASecret {
   key(text: string): boolean;
 }
 
-function strayTextTest(
+export function strayTextTest(
   places: readonly SecretPlace[],
   isPublic: (text: string) => boolean,
   live: unknown
@@ -639,7 +644,7 @@ function strayTextTest(
 }
 
 /** The secret places of a marked definition, and whether a text is one of its public ones. */
-function placesOfMarked(
+export function placesOfMarked(
   marked: MarkedDefinition,
   expected?: unknown
 ): { places: SecretPlace[]; texts: Set<string> } {
@@ -716,7 +721,7 @@ export function strayDefinitionTextTest(
   return strayTextTest(places, (text) => texts.has(text), live[key]);
 }
 
-interface Placing {
+export interface Placing {
   readonly secrets: readonly MarkedSecret[];
   readonly secretTexts: readonly string[] | undefined;
   /** Whether every value was seen to end where its text does. */
@@ -725,7 +730,7 @@ interface Placing {
 }
 
 /** Returns `held` itself where it holds nothing to hide. */
-function placed(marked: unknown, held: unknown, placing: Placing): Placed {
+export function placed(marked: unknown, held: unknown, placing: Placing): Placed {
   if (!isMarked(marked) || isMaskLeaf(held)) return { value: held, sure: true };
   if (typeof marked === 'string') {
     return placedLeaf(marked, held, placing.secrets, placing.secretTexts);
@@ -947,7 +952,7 @@ export interface MaskedDefinition {
 }
 
 /** The leaves `next` masks and `held` does not. */
-function newlyMasked(held: unknown, next: unknown, path: Path): Path[] {
+export function newlyMasked(held: unknown, next: unknown, path: Path): Path[] {
   if (next === held) return [];
   if (isMaskLeaf(next)) return [path];
   if (Array.isArray(next)) {
