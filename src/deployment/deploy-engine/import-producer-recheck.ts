@@ -1,7 +1,6 @@
 import { isCloudFormationImport } from '../intrinsic-resolver/cross-stack/import-value.js';
 import { injectiveKey } from '../../state/record-keys.js';
-import type { LockManager } from '../../state/lock-manager.js';
-import { lockRetiresExport } from '../../state/lock-manager/shared.js';
+import { lockRetiresExport, type LockManager } from '../../state/lock-manager.js';
 import {
   UNREPRODUCIBLE_LOCK_CLAUSE,
   buildForceUnlockCommand,

@@ -37,6 +37,7 @@ import {
 export {
   abandonedRunHorizon,
   isLockInfoExpired,
+  lockRetiresExport,
   RELEASED_LOCK_REACQUIRE_LIMIT,
 } from './lock-manager/shared.js';
 
