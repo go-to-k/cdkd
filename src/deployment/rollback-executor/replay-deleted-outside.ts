@@ -101,7 +101,10 @@ async function goneUnderRecord(
     return undefined;
   }
   const own = s.options.previousFromRecord?.get(op.logicalId);
-  const ownRemoval = own !== undefined ? own.names.size > 0 : removedByOwnUpdate(op, current);
+  const ownRemoval =
+    own !== undefined
+      ? own.names.size > 0 && op.updatedViaSdk !== true
+      : removedByOwnUpdate(op, current);
   if (!ownRemoval) return 'outside';
   return s.options.forDestroy === true ? 'own-update-destroy' : 'own-update';
 }

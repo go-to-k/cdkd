@@ -85,6 +85,14 @@
                     resource and a nested stack, which note nothing, and
                     the read and second send after AWS refuses the undo
                     (refused-undo.ts#undoSent, pinned by unit tests).
+                    A provider that marks its own keys marks before it sends, so
+                    `notfound` kept the marks until MissingMarksNothing
+                    (main, #9318): own-update-marks.ts#dropMarksOfMissingResource
+                    drops them when AWS reports the resource gone.  Not
+                    modelled (pinned by unit tests): the wait for a marked
+                    name to settle, which a missing resource never does, and
+                    a resource deleted outside cdkd only after Fail, which
+                    the op's updatedViaSdk keeps from being re-created.
 
      ReportApplied  the handler made the whole change and reported a failure;
                     the read does not show it yet (`lag`).
@@ -171,7 +179,7 @@ EXTENDS Naturals
 
 CONSTANTS MarkSent, RecreateOwn, TruthfulClaim, OwnMarksOnly, JournalOwnMarks,
           RestartFailedStop, RefusalMarksNothing, DropKeptUnchanged, SettleSecondCall,
-          WholeOnRefusal, SdkRoute, MarkAccepted
+          WholeOnRefusal, SdkRoute, MarkAccepted, MissingMarksNothing
 
 VARIABLES exists, val, uns, stale, remarked, phase, outside, verdict, ok, stopped,
           refused, staleRefused, nextOk, whole, lag, respelled
@@ -197,7 +205,7 @@ Fail(k) ==
   /\ val' = IF k = "partial" THEN "new" ELSE val
   /\ exists' = (exists /\ k # "delete")
   /\ uns' = IF SdkRoute THEN MarkAccepted /\ k \in {"partial", "delete"}
-            ELSE MarkSent /\ k # "notfound" /\ ~(RefusalMarksNothing /\ k = "notupdatable")
+            ELSE MarkSent /\ (k = "notfound" => ~MissingMarksNothing) /\ ~(RefusalMarksNothing /\ k = "notupdatable")
   /\ refused' = (k = "notupdatable")
   /\ remarked' \in (IF stale /\ uns' THEN BOOLEAN ELSE {FALSE})
   \* Stop: the handler may have stopped the (live) instance before failing.

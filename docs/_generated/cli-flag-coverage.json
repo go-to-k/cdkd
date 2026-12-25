@@ -1024,6 +1024,7 @@
         "dynamodb-globaltable-unsettled-index-insights",
         "dynamodb-globaltable-unsettled-replica-capacity",
         "dynamodb-gsi-update",
+        "dynamodb-table-policy-baseline",
         "ec2-association-replace",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -2826,6 +2827,7 @@
         "resource-timeout-stops-retries",
         "schema-v14-to-v15-migration",
         "stream-delete-redeploy",
+        "update-deleted-outside",
         "verified-access-endpoint-policy"
       ]
     },

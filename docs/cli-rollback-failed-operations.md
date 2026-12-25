@@ -68,13 +68,14 @@ deploy says it was deleted outside cdkd and keeps no entry for it, since
 forcing old properties onto a missing resource fails the same way. The warning
 gives the remedy `cdkd drift` gives: remove the resource from the app and
 deploy, then restore it and deploy again. A read that fails, or a type with no
-read, keeps the entry. A resource whose failed update left properties
-unsettled is not treated this way: that update reached AWS and did not
-finish, so it removed the resource, and the rollback creates it again from
-its recorded properties. Properties an earlier deploy left unsettled count
-only when the failed update sent them again: the rollback journal records that
-the update reached AWS, so `cdkd rollback --revert-failed` decides as the
-automatic rollback did. The entry is also kept when the update was a
+read, keeps the entry. A resource whose failed Cloud Control update left
+properties unsettled is not treated this way: that update reached AWS and did
+not finish, so its handler removed the resource, and the rollback creates it
+again from its recorded properties. An SDK provider's update never removes its
+resource, so a missing one was deleted outside cdkd. Properties an earlier
+deploy left unsettled count only when the failed update sent them again: the
+rollback journal records that the update reached AWS, so
+`cdkd rollback --revert-failed` decides as the automatic rollback did. The entry is also kept when the update was a
 replacement that had sent the delete of the old resource: the resource is gone
 because of cdkd, and `cdkd rollback --revert-failed` creates it again.
 

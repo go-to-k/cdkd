@@ -131,7 +131,7 @@ export const HANDLER_TIMEOUT_MINUTES: ReadonlyMap<
   ['AWS::MPA::ApprovalTeam', { create: 2160, update: 2160, delete: 2160 }],
   ['AWS::MSK::Cluster', { create: 180, update: 2160, delete: 30 }],
   ['AWS::MSK::ServerlessCluster', { create: 120, delete: 75 }],
-  ['AWS::MSK::Topic', { create: 5, update: 5, delete: 5 }],
+  ['AWS::MSK::Topic', { create: 60, update: 60, delete: 60 }],
   ['AWS::MWAA::Environment', { create: 180, update: 900 }],
   ['AWS::Neptune::DBCluster', { create: 2160, update: 2160, delete: 2160 }],
   ['AWS::Neptune::DBClusterParameterGroup', { create: 180, update: 180 }],

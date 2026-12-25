@@ -35,7 +35,7 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
       replacementRun: {
         acceptedWrites: new Set(),
         oldDeletedBeforeCreate: new Set(),
-        replacementAttemptField: () => ({}),
+        updateAttemptFields: () => ({}),
       },
       unsettledMarks: new Map(),
     },

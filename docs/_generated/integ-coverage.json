@@ -11080,7 +11080,8 @@
         "secret-derived-immutable-names",
         "secrets-dynamic-ref",
         "stream-delete-redeploy",
-        "tags-propagation"
+        "tags-propagation",
+        "update-deleted-outside"
       ],
       "signals": {
         "cache-streaming": [
@@ -11154,6 +11155,9 @@
         ],
         "tags-propagation": [
           "l1"
+        ],
+        "update-deleted-outside": [
+          "literal"
         ]
       }
     },
@@ -13800,7 +13804,8 @@
         "force-delete-options",
         "getatt-appsync-s3express-s3tables",
         "ref-shape-vector-namespace-attachment",
-        "s3-tables"
+        "s3-tables",
+        "update-deleted-outside"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-6": [
@@ -13821,6 +13826,9 @@
         ],
         "s3-tables": [
           "l1"
+        ],
+        "update-deleted-outside": [
+          "literal"
         ]
       }
     },

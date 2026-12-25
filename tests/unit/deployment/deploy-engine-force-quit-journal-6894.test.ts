@@ -586,7 +586,7 @@ describe('inFlightOperationsAsFailed', () => {
       {
         engine: {
           attemptedResolvedProps: new Map([['Changed', attempted]]),
-          replacementRun: { oldDeletedBeforeCreate: new Set(['Changed']), replacementAttemptField: () => ({ replacementAttempt: 'old-delete-sent' }) },
+          replacementRun: { oldDeletedBeforeCreate: new Set(['Changed']), updateAttemptFields: () => ({ replacementAttempt: 'old-delete-sent' }) },
         } as never,
         currentState: {
           resources: {

@@ -67,11 +67,11 @@ table_id() {
 check_failed_update_gone() { # label
   local index
   index=$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
-    --query 'Table.GlobalSecondaryIndexes[0].OnDemandThroughput.MaxReadRequestUnits' --output text)
+    --query 'Table.GlobalSecondaryIndexes[0].OnDemandThroughput.MaxReadRequestUnits' --output text) || return 1
   case "${index}" in None | -1) ;; *) echo "FAIL: $1 left the index limit at ${index}" >&2; exit 1 ;; esac
   check_live_policy present dynamodb:Scan
   STREAM_ARN=$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
-    --query 'Table.LatestStreamArn' --output text)
+    --query 'Table.LatestStreamArn' --output text) || return 1
   TABLE_ARN="${STREAM_ARN}" check_live_policy absent
   await_stream_tag 0 "$1"
 }

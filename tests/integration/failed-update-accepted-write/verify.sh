@@ -73,8 +73,8 @@ expect_policies() { # usage: expect_policies <when> <AWS managed policy>...
   shift
   want="$(printf '%s\n' "$@" SIBLING | LC_ALL=C sort | tr '\n' ' ')"
   have="$(aws iam list-attached-role-policies --role-name "${ROLE}" --query 'AttachedPolicies[].PolicyArn' --output text |
-    tr '\t' '\n' | sed -e 's#^arn:aws:iam::aws:policy/##' -e 's#^arn:.*#SIBLING#' | LC_ALL=C sort | tr '\n' ' ')"
-  inline="$(aws iam list-role-policies --role-name "${ROLE}" --query 'PolicyNames' --output text)"
+    tr '\t' '\n' | sed -e 's#^arn:aws:iam::aws:policy/##' -e 's#^arn:.*#SIBLING#' | LC_ALL=C sort | tr '\n' ' ')" || return 1
+  inline="$(aws iam list-role-policies --role-name "${ROLE}" --query 'PolicyNames' --output text)" || return 1
   if [ "${have}" != "${want}" ] || [ "${inline}" != "SiblingInline" ]; then
     echo "FAIL: ${when}, the role has [${have}] and inline [${inline}], expected [${want}] and [SiblingInline]" >&2
     exit 1
@@ -87,7 +87,7 @@ expect_ports() { # usage: expect_ports <when> <port>...
   shift
   want="$(printf '%s\n' "$@" | sort -n | tr '\n' ' ')"
   have="$(aws ec2 describe-security-groups --region "${REGION}" --group-ids "${GROUP}" \
-    --query 'SecurityGroups[0].IpPermissions[].FromPort' --output text | tr '\t' '\n' | sort -n | tr '\n' ' ')"
+    --query 'SecurityGroups[0].IpPermissions[].FromPort' --output text | tr '\t' '\n' | sort -n | tr '\n' ' ')" || return 1
   [ "${have}" = "${want}" ] || { echo "FAIL: ${when}, ports [${have}] are open, expected [${want}]" >&2; exit 1; }
   echo "    ${when}: ports ${have}"
 }
