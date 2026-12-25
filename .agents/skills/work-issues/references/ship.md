@@ -227,9 +227,7 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   as `git push origin <branch>` (`--force-with-lease` only after a flatten; a branch rebuilt with
   `switch -C <b> origin/main` tracks `origin/main`; a bare push never
   reaches the PR), and confirm `gh pr view <n> --json headRefOid` equals the
-  local `HEAD` before arming auto-merge or reading CI (#6871), and that
-  `gh run list --branch <b> --json headSha` lists that head within minutes:
-  none means the push started no workflow, so rebase and push again (#9208).
+  local `HEAD` before arming auto-merge or reading CI (#6871).
 - **A bot can push onto the PR's own branch mid-merge** (#5123): merge with
   `--match-head-commit <the sha you verified>` (all 40 hex), take a head you did not author
   by the MERGE ARM, never a force-push, and approve its runs —
