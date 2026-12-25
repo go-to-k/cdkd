@@ -470,7 +470,8 @@ bucket stays refused. Delete the marker object (the refusal prints the
 command), bootstrap cdkd storage under another name, and empty and delete the
 retained bucket yourself if you no longer need it. `--adopt-existing-asset-storage`
 does not take a bucket or repository carrying `aws:cloudformation:*` tags
-either; it reads them from the tag listing it already makes.
+either; it reads them from the tag listing it already makes, and refuses when
+that listing is denied (grant `s3:GetBucketTagging` / `ecr:ListTagsForResource`).
 
 `cdkd gc` and `cdkd bootstrap --destroy` check ownership before they list or
 delete anything. A marker written by this cdkd records whether the tag is on

@@ -485,13 +485,27 @@ describe('an existing bucket / repository nobody vouches for is refused', () => 
     expect(marker().assetBucketTagged).toBe(true);
   });
 
-  it('with the flag, adopts a bucket whose tags cannot be read', async () => {
+  it('even with the flag, refuses a bucket whose tags cannot be read (they may name a stack)', async () => {
     script({ bucketExists: true, repoExists: false, bucketTags: awsError('AccessDenied', 403), repoTags: [] });
-    const { promise, marker } = run({ assetBucketName: CUSTOM_BUCKET, adoptExisting: true });
-    await promise;
-    // The merge cannot read the existing tags either, so nothing is written over them.
-    expect(writes()).not.toContain('PutBucketTagging');
-    expect(marker().assetBucketTagged).toBeUndefined();
+    const { promise, putRawObject } = run({ assetBucketName: CUSTOM_BUCKET, adoptExisting: true });
+    await expect(promise).rejects.toMatchObject({
+      code: 'ASSET_STORAGE_NOT_OWNED',
+      message: expect.stringMatching(/grant s3:GetBucketTagging and re-run/),
+    });
+    expect(writes()).toEqual([]);
+    expect(putRawObject).not.toHaveBeenCalled();
+  });
+
+  it('even with the flag, refuses a repository whose tags cannot be read', async () => {
+    script({
+      bucketExists: false,
+      repoExists: true,
+      bucketTags: [],
+      repoTags: awsError('AccessDeniedException', 400),
+    });
+    const { promise } = run({ containerRepoName: CUSTOM_REPO, adoptExisting: true });
+    await expect(promise).rejects.toMatchObject({ code: 'ASSET_STORAGE_NOT_OWNED' });
+    expect(writes()).toEqual([]);
   });
 
   it('refuses on the BucketAlreadyOwnedByYou race too', async () => {

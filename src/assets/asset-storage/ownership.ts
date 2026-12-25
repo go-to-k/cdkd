@@ -223,10 +223,13 @@ export function notOwnedAtBootstrapError(
       : `${gcCommand()} deletes every image in it that no cdkd stack references, and ` +
         `${destroyCommand()} deletes the whole repository`;
   return new CdkdError(
-    `${subject} ${why} Refusing to adopt it: ${consequence}. Use a name nothing uses yet` +
-      (cause === 'unreadable' ? `, grant ${permission}` : '') +
-      `, or, if it holds only cdkd assets, re-run with ${ADOPT_EXISTING_ASSET_STORAGE_FLAG} ` +
-      `(cdkd then tags it as its own; with --force its policy and public access block are replaced).`,
+    `${subject} ${why} Refusing to adopt it: ${consequence}. ` +
+      (cause === 'unreadable'
+        ? `Use a name nothing uses yet, or grant ${permission} and re-run (${ADOPT_EXISTING_ASSET_STORAGE_FLAG} ` +
+          `needs the tags too, to rule out a CloudFormation-managed resource).`
+        : `Use a name nothing uses yet, or, if it holds only cdkd assets, re-run with ` +
+          `${ADOPT_EXISTING_ASSET_STORAGE_FLAG} (cdkd then tags it as its own; with --force its ` +
+          `policy and public access block are replaced).`),
     'ASSET_STORAGE_NOT_OWNED',
     error
   );
@@ -258,7 +261,7 @@ export async function adoptionBasis(args: {
         operation: args.kind === 'bucket' ? 'GetBucketTagging' : 'ListTagsForResource',
       });
     }
-    if (args.adopt) return 'flag';
+    // Even with the flag: unread tags cannot rule out a CloudFormation-managed resource.
     throw notOwnedAtBootstrapError(args.kind, args.name, 'unreadable', error as Error);
   }
   if (read.status === 'tagged') return 'tagged';
