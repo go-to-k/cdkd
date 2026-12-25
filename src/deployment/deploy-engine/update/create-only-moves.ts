@@ -141,6 +141,63 @@ export async function withoutUnmovedCreateOnly(
   return out;
 }
 
+/**
+ * Adds a row for each create-only key that holds the same reference or mask as before, but reads a
+ * producer this run sent another secret: no plan sees that. Returns the check to run once those
+ * rows are judged; it asks before a replacement the plan did not name.
+ */
+export async function addUnplannedSecretMoves(
+  inputs: ResolvedCreateOnlyInputs,
+  change: ResourceChange,
+  readsMove: (key: string) => boolean,
+  approve: (
+    rows: readonly PropertyChange[],
+    alsoReplaced: () => Promise<readonly ResourceChange[]>
+  ) => Promise<boolean>,
+  declinedError: (paths: string) => Error
+): Promise<() => Promise<void>> {
+  const { engine, logicalId, resourceType, current, desired } = inputs;
+  const listed = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
+  const rules = rulesOf(engine);
+  const added: PropertyChange[] = [];
+  for (const key of Object.keys(desired)) {
+    if (listed.has(key) || !Object.hasOwn(current, key)) continue;
+    if (!mentionsMask(desired[key]) && !valueMentionsDynamicReference(desired[key])) continue;
+    if (!readsMove(key)) continue;
+    const classified = rules.isClassified(resourceType, key);
+    const paths = classified
+      ? []
+      : (await getCreateOnlyPropertyPaths(resourceType)).filter((path) => path[0] === key);
+    const replaces = classified
+      ? rules.requiresReplacement(resourceType, key, current[key], SECRET_THAT_MOVED)
+      : paths.length > 0;
+    if (!replaces) continue;
+    added.push({
+      path: key,
+      oldValue: current[key],
+      newValue: desired[key],
+      requiresReplacement: true,
+      inPlacePropagated: true,
+      ...(!classified &&
+        paths.every((path) => path.length > 1) && { nestedCreateOnlyCeiling: true as const }),
+    });
+  }
+  if (added.length === 0) return () => Promise.resolve();
+  change.propertyChanges = [...(change.propertyChanges ?? []), ...added];
+  const keys = new Set(added.map((pc) => pc.path));
+  return async () => {
+    const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
+    const rows = replacing.filter((pc) => keys.has(pc.path));
+    if (rows.length === 0 || rows.length < replacing.length) return;
+    if (!(await approve(rows, () => readersReplacedWith(inputs, change, rows)))) {
+      throw declinedError(rows.map((pc) => pc.path).join(', '));
+    }
+    engine.replacementRun.replacedFromInPlaceRow.add(logicalId);
+  };
+}
+
+const SECRET_THAT_MOVED = '<another secret>';
+
 export async function readersReplacedWith(
   inputs: ResolvedCreateOnlyInputs,
   change: ResourceChange,

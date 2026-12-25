@@ -744,6 +744,12 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       mask(`  Rollback: ${safe(op.logicalId)} restored, ${updatePartialMessage(rollbackPartial)}`)
     );
   } else {
+    if (noEcho.substituted.length > 0) {
+      (s.result.leftAsHeld ??= new Map()).set(
+        op.logicalId,
+        new Set(noEcho.substituted.map(({ coordinate }) => String(coordinate[0])))
+      );
+    }
     if (sentNow.size === 0 && noEcho.substituted.length === 0) {
       (s.result.putBack ??= new Set()).add(op.logicalId);
     }

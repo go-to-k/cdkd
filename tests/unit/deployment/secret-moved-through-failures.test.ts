@@ -10,12 +10,13 @@ const VALUES: Record<string, string> = vi.hoisted(() => ({}));
 const KMS = vi.hoisted(() => ({ down: false }));
 const ROTATED = vi.hoisted(() => 'deltadelta-deltaone');
 
+const WARNED = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
     setLevel: vi.fn(),
     debug: vi.fn(),
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: (text: string) => void WARNED.push(text),
     error: vi.fn(),
     child: () => fns,
   };
@@ -516,3 +517,92 @@ it.each(cross(FACTS, each('attribute', ['Value', 'Alias'])))(
     }
   }
 );
+
+describe('a credential AWS returns only when it creates the key K', () => {
+  const PLACES = ['in one stack', 'from a nested stack', 'into a nested stack'];
+  const FAILURES = ['none', 'X refused', 'Rd refused', 'K refused', 'U refused', 'Rd lost', 'K lost', 'Rd killed', 'K killed'];
+  const EVENTS = { 'a rotation': [2, '/a/'], 'a rotation beside another update': [2, '/b/'], 'another update': [1, '/b/'] } as const;
+  const ROWS = cross(
+    cross(each('place', PLACES), each('reader', ['whole', 'joined', 'parameter'])),
+    cross(cross(each('event', Object.keys(EVENTS)), each('failure', FAILURES)), cross(each('rollback', [true, false]), each('readsBack', [true, false])))
+  );
+  const build = (place: string, reader: string, serial: number, path: string): [object, object?] => {
+    const U = { Type: 'AWS::IAM::User', Properties: { UserName: 'u', Path: path } };
+    const K = { Type: 'AWS::IAM::AccessKey', DependsOn: ['U'], Properties: { UserName: 'u', Serial: serial } };
+    const rd = (value: unknown): object =>
+      reader === 'parameter'
+        ? ssm(value)
+        : {
+            Type: 'AWS::SecretsManager::Secret',
+            Properties: { SecretString: reader === 'whole' ? value : { 'Fn::Join': ['', ['{"k":"', value, '"}']] } },
+          };
+    const X = (on: string): object => ({ ...ssm(`${serial}${path}`), DependsOn: [on] });
+    const child = (rest: object): object => ({
+      Type: 'AWS::CloudFormation::Stack',
+      Properties: { TemplateURL: `https://s3.amazonaws.com/b/${serial}${path.replaceAll('/', '')}.json`, ...rest },
+    });
+    const secret = attr('K', 'SecretAccessKey');
+    if (place === PLACES[0]) return [{ Resources: { U, K, Rd: rd(secret), X: X('Rd') } }];
+    if (place === PLACES[1]) {
+      return [
+        { Resources: { Child: child({}), Rd: rd(attr('Child', 'Outputs.O')), X: X('Rd') } },
+        { Resources: { U, K }, Outputs: { O: { Value: secret } } },
+      ];
+    }
+    return [
+      { Resources: { U, K, Child: child({ Parameters: { In: secret } }), X: X('Child') } },
+      { Parameters: { In: { Type: 'String', NoEcho: true } }, Resources: { Rd: rd({ Ref: 'In' }) } },
+    ];
+  };
+  for (const place of PLACES) {
+    it(`never blocks a retry, and names a reader it may have left behind: ${place}`, async () => {
+      let named = 0;
+      for (const row of ROWS.filter((at) => at.place === place)) {
+        const title = JSON.stringify(row);
+        const h = started({ kms: true, readsBack: row.readsBack });
+        let minted = 0;
+        h.echo = (p) => ('Serial' in p ? { ...p, SecretAccessKey: `alphaalpha-key${(minted += 1)}` } : p);
+        const copyOf = (id: string): Record<string, unknown> => {
+          const record = [...h.states.values()].map((at) => at.resources[id]).find((at) => at)!;
+          return h.copies.get(record.physicalId)!;
+        };
+        const deploy = async (at: readonly [object, object?], options: object = {}): Promise<string> => {
+          WARNED.length = 0;
+          const result = await run(h, at[0], at[1], options);
+          expectNoSecret(h);
+          return result;
+        };
+        const current = (): boolean => {
+          const rd = copyOf('Rd');
+          return String(rd['SecretString'] ?? rd['Value']).includes(String(copyOf('K')['SecretAccessKey']));
+        };
+        const [serial, path] = EVENTS[row.event as keyof typeof EVENTS];
+        expect(await deploy(build(row.place, row.reader, 1, '/a/')), title).toBe('');
+        const target = build(row.place, row.reader, serial, path);
+        const [at, how] = row.failure.split(' ');
+        if (how === 'refused') h.refused.add(at!);
+        else if (how === 'lost') h.appliedThenFailed.add(at!);
+        else if (how === 'killed') h.killedAfter = at!;
+        await deploy(target, { noRollback: !row.rollback });
+        h.refused.clear();
+        h.appliedThenFailed.clear();
+        delete h.killedAfter;
+        for (let i = 0; i < 2; i += 1) {
+          const result = await deploy(target);
+          // A nested stack that has to run needs each of its parameters.
+          if (place === PLACES[2] && /Child reads K\.SecretAccessKey/.test(result)) continue;
+          expect(result, title).toBe('');
+          const told = WARNED.some((text) => /^(Rd|Child): \w+ was not sent: .* change its Serial property/.test(text));
+          expect(told || current(), title).toBe(true);
+          if (told) named += 1;
+          if (i > 0) expect(h.sent, title).toEqual([]);
+        }
+        // What the warning says to do.
+        expect(await deploy(build(row.place, row.reader, 3, path)), title).toBe('');
+        expect(current(), title).toBe(true);
+        expect(WARNED.filter((text) => text.includes('was not sent')), title).toEqual([]);
+      }
+      expect(named > 0).toBe(place !== PLACES[2]);
+    }, 60_000);
+  }
+});

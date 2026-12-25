@@ -1,7 +1,9 @@
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 import { canonicalJson } from './noecho-leaves.js';
+import { SECRET_MASK } from './pairs.js';
 import {
   holdsMaskLeaf,
+  isMaskLeaf,
   mentionsDynamicReferenceTo,
   mentionsMask,
   valueMentionsDynamicReference,
@@ -177,9 +179,49 @@ export function withRepeatedPropertiesMasked<
       masked ??= { ...bag };
       masked[name] = stored.value;
     }
+    for (const [name, value] of Object.entries(masked ?? bag)) {
+      if (value === raw.physicalId) continue;
+      const stored = propertyNamedBy(scrubbed.properties, name);
+      const hidden = stored && withOtherSecretsMasked(value, stored.value);
+      if (hidden === undefined || hidden === value) continue;
+      masked ??= { ...bag };
+      masked[name] = hidden;
+    }
     if (masked !== undefined) next = { ...next, [field]: masked };
   }
   return next;
+}
+
+/**
+ * AWS may hold another secret than the one sent, such as the one before a rotation, and no needle of
+ * this run finds that: position decides.
+ */
+function withOtherSecretsMasked(held: unknown, stored: unknown): unknown {
+  if (typeof stored === 'string') {
+    return typeof held === 'string' &&
+      held !== '' &&
+      (isMaskLeaf(stored) || namesSecretService(stored)) &&
+      !mentionsMask(held) &&
+      !valueMentionsDynamicReference(held)
+      ? SECRET_MASK
+      : held;
+  }
+  if (stored === null || typeof stored !== 'object') return held;
+  if (held === null || typeof held !== 'object') return held;
+  if (Array.isArray(stored)) {
+    if (!Array.isArray(held) || held.length !== stored.length) return held;
+    const items = held.map((item, i) => withOtherSecretsMasked(item, stored[i]));
+    return items.some((item, i) => item !== held[i]) ? items : held;
+  }
+  let out: Record<string, unknown> | undefined;
+  for (const [key, child] of Object.entries(held)) {
+    if (!Object.hasOwn(stored, key)) continue;
+    const next = withOtherSecretsMasked(child, (stored as Record<string, unknown>)[key]);
+    if (next === child) continue;
+    out ??= { ...(held as Record<string, unknown>) };
+    out[key] = next;
+  }
+  return out ?? held;
 }
 
 /**

@@ -87,7 +87,7 @@ export async function replayRollback(
             const before = { ...records };
             const result = await replayRollbackUnbound(...args);
             const restored = restoredProducers(ops, before, records, result.putBack);
-            markUnrevertedReaders(ops, before, records, restored);
+            markUnrevertedReaders(ops, before, records, restored, result.leftAsHeld);
             for (const [id, record] of restored.size > 0 ? Object.entries(records) : []) {
               records[id] = withoutRestoredResends(record, restored);
             }

@@ -258,6 +258,8 @@ export interface RollbackReplayResult {
   rolledBackCreates: RolledBackCreate[];
   /** Updates whose restore sent every earlier value, a secret included. */
   putBack?: Set<string>;
+  /** Per resource, the properties a revert left with what AWS held, the value the deploy sent. */
+  leftAsHeld?: Map<string, ReadonlySet<string>>;
   /** Addresses of secrets whose regenerating restore failed. */
   unrestoredSecrets?: ReadonlySet<string>;
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;

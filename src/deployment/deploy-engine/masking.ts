@@ -52,6 +52,7 @@ import {
   storedSecretNameNeedles,
 } from '../secret-name-needles.js';
 import { declaresNoEcho } from '../noecho-declared.js';
+import type { NestedOutputSupply } from '../nested-output-supply.js';
 import type { OwedReaders } from './owed-readers.js';
 import { maskOutputsByPosition, type NoEchoDeps } from './noecho.js';
 import { hasRepeatedMaskStamp } from '../secret-redaction/consumed-references.js';
@@ -90,8 +91,9 @@ export class SecretsRunState {
   childOutputGenerations = new Map<string, OutputGenerations>();
   /** What a nested stack's output resolves from while that stack does not run. */
   nestedOutputText: ((row: string, attribute: string) => unknown) | undefined;
+  nestedOutputSupply: NestedOutputSupply | undefined;
   owedReaders: OwedReaders = new Map();
-  /** Per resource, the masked keys a rollback of this run could not put back. */
+  /** Per resource, the masked keys whose mark every save of this run writes: not put back, or not sent. */
   unrevertedReaders = new Map<string, ReadonlyMap<string, SecretResend>>();
   /** Nested stacks whose run changed nothing. */
   unchangedChildRuns = new Set<string>();

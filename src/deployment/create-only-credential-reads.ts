@@ -6,9 +6,11 @@ import {
   getCreateOnlyPropertyPaths,
 } from '../provisioning/create-only-properties.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
-import type { ResourceChange, ResourceState } from '../types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
+import { secretResendOf } from './secret-resends.js';
 import { displayIdent } from '../utils/display-safe.js';
 import {
+  maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
   maskedPropertyInputFingerprintsOf,
 } from './masked-property-fingerprints.js';
@@ -113,6 +115,10 @@ export async function findCreateOnlyCredentialReads(input: {
     if (masked.length === 0) continue;
     const record = Object.hasOwn(input.resources, consumer) ? input.resources[consumer] : undefined;
     const unsentKey = UNSENT_WHEN_UNCHANGED[change.resourceType];
+    // Nothing but a mark asks to send these: the update leaves them and warns.
+    const own =
+      recreated || record === undefined ? change : withoutOwedRows(change, record, definition);
+    if (own !== change && own.propertyChanges?.length === 0) continue;
     const allowed =
       change.changeType === 'UPDATE' &&
       !recreated &&
@@ -120,7 +126,7 @@ export async function findCreateOnlyCredentialReads(input: {
       unsentKey !== undefined &&
       readerUpdateLeavesUnsent({
         consumer,
-        change,
+        change: own,
         record,
         unsentKey,
         templateValue: isPlainRecord(definition.Properties)
@@ -137,6 +143,32 @@ export async function findCreateOnlyCredentialReads(input: {
     for (const site of masked) pushOnce(findings.unavailable, readOf(site));
   }
   return findings;
+}
+
+function withoutOwedRows(
+  change: ResourceChange,
+  record: ResourceState,
+  definition: { Properties?: Record<string, unknown> }
+): ResourceChange {
+  if (change.changeType !== 'UPDATE' || change.providerReplacement !== undefined) return change;
+  const rows = change.propertyChanges ?? [];
+  const left = rows.filter((pc) => !isOwedOnly(pc, record, definition.Properties));
+  return left.length === rows.length ? change : { ...change, propertyChanges: left };
+}
+
+/** Whether only a mark says that `pc` may have to be sent: its text is the recorded one. */
+export function isOwedOnly(
+  pc: PropertyChange,
+  record: ResourceState,
+  properties: Readonly<Record<string, unknown>> | undefined
+): boolean {
+  return (
+    !pc.requiresReplacement &&
+    holdsMaskLeaf(pc.oldValue) &&
+    secretResendOf(record, pc.path) !== undefined &&
+    maskedPropertyFingerprintsOf(record).get(pc.path) ===
+      maskedPropertyFingerprint(properties?.[pc.path])
+  );
 }
 
 async function defaultCreateOnlyPaths(

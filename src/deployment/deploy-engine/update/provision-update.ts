@@ -37,11 +37,9 @@ import {
   keyOrderFreeJson,
   liveHoldsFreshLeaves,
 } from '../../deploy-value-equality.js';
-import { noEchoLeavesOf, valueAtCoordinate } from '../../secret-redaction.js';
 import {
   maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
-  withRebaselinedFingerprints,
 } from '../../masked-property-fingerprints.js';
 import { holdsNoSecretText } from '../../secret-redaction/consumed-references.js';
 import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redaction-masks.js';
@@ -49,6 +47,7 @@ import { readsOnlyReferenceParameters } from '../producer-moves.js';
 import {
   noteSentVerdict,
   secretMoveReadBy,
+  secretMovesOf,
   unsentProducers,
   worstMove,
   type SecretMove,
@@ -56,13 +55,13 @@ import {
 import { takenFnIfArms } from '../../recreate-target-readers.js';
 import { readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
 import { hasMaskedReader, suppliesSentReader } from '../owed-readers.js';
-import { secretResendOf, withoutSecretResends } from '../../secret-resends.js';
-import { withRefreshedReadVersions } from '../read-provenance-moved.js';
-import { readsProducerReplacedThisRun, setAtCoordinate } from './helpers.js';
+import { secretResendOf } from '../../secret-resends.js';
+import { readsProducerReplacedThisRun } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
 import { markRepairedRecord } from './repeated-secret-repair.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
+import { leavesCredentialReads } from './unsent-credential-reads.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
 import { askUnaskedReplacement, lateReplacementApproval } from './late-approval.js';
 import {
@@ -72,13 +71,14 @@ import {
   isUnreadableInPlaceCeiling,
   nestedCeilingMoved,
   raiseResolvedCreateOnlyReplacements,
+  addUnplannedSecretMoves,
   readersReplacedWith,
   withoutUnmovedCreateOnly,
 } from './create-only-moves.js';
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
-import { macWriteOnlyKeys, noEchoMacVerdicts } from './noecho-macs.js';
+import { macWriteOnlyKeys, noEchoMacVerdicts, withStaleHeldValues } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
-import { withSplitTextRecorded } from './settle-split-pieces.js';
+import { recordUnsentUpdate } from './record-unsent.js';
 import { updatePolicyReplacementRefusal } from '../update-policy.js';
 import {
   generatedNameInScope,
@@ -176,6 +176,8 @@ export async function provisionUpdate(
     template,
     counts,
   });
+  const readMoveOf = (key: string): SecretMove =>
+    secretMoveReadBy(engine, desiredProps[key], conditions) ?? 'same';
   const approveReplacementOf = late.approve;
   // The migration deploy must take the echo readback before the no-change skip below can return.
   if (
@@ -211,27 +213,12 @@ export async function provisionUpdate(
       safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
     );
   }
-  const recordUnsent = (): void => {
-    if (currentResource.secretResends !== undefined) {
-      stateResources[logicalId] = withoutSecretResends(
-        stateResources[logicalId] ?? currentResource
-      );
-    }
-    if (provenanceUnchanged.length > 0) {
-      stateResources[logicalId] = withRefreshedReadVersions(
-        stateResources[logicalId] ?? currentResource,
-        provenanceUnchanged
-      );
-    }
-    if (splitPieces.judged.size > 0) {
-      stateResources[logicalId] = withSplitTextRecorded(
-        stateResources[logicalId] ?? currentResource,
-        splitPieces.judged,
-        desiredProps,
-        engine.secretsRun.perResourceInputFingerprints.get(logicalId)
-      );
-    }
-  };
+  const recordUnsent = (): void =>
+    recordUnsentUpdate(engine, logicalId, currentResource, stateResources, {
+      provenanceUnchanged,
+      judgedSplits: splitPieces.judged,
+      desiredProps,
+    });
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
     if (repairedRepeats) markRepairedRecord(currentResource);
     recordUnsent();
@@ -247,8 +234,32 @@ export async function provisionUpdate(
     return;
   }
 
+  if (
+    await leavesCredentialReads(engine, {
+      stackName,
+      logicalId,
+      change,
+      resolved,
+      unsettledNames,
+      readMoveOf,
+      conditions,
+      stateResources,
+    })
+  ) {
+    noteSentVerdict(engine, logicalId, new Map(), false);
+    if (counts) counts.skipped++;
+    return;
+  }
+
   // Never send the mask; must stay AFTER the no-change skip.
-  refuseUpdateRedactedReads(engine, stackName, logicalId, change, resolved, compared);
+  const markedUnsent = refuseUpdateRedactedReads(
+    engine,
+    stackName,
+    logicalId,
+    change,
+    resolved,
+    compared
+  );
 
   // Keep below the no-change skip and above every arm that hands the record to a provider. Nested
   // stacks address by name unless on Cloud Control.
@@ -342,8 +353,18 @@ export async function provisionUpdate(
       sameTextAsRecorded(key)
     );
   };
+  const askUnplanned =
+    typeChanged || recreateDirectionFor(engine.options, stackName, logicalId) !== undefined
+      ? undefined
+      : await addUnplannedSecretMoves(
+          createOnlyInputs,
+          change,
+          (key) => readMoveOf(key) !== 'same' || secretResendOf(currentResource, key) !== undefined,
+          approveReplacementOf,
+          late.declinedError
+        );
   /** Create-only keys left with what AWS holds: no reader sees them move. */
-  const keptKeys = new Set<string>();
+  const keptKeys = new Set(markedUnsent);
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
@@ -416,6 +437,19 @@ export async function provisionUpdate(
         lowered.push(pc);
         continue;
       }
+      const hidden =
+        freshLeaves.length === 0 && !nested && !typeChanged && readMoveOf(pc.path) !== 'same'
+          ? versionMoveOf(pc.path)
+          : 'same';
+      if (hidden === 'moved') {
+        lowered.push(pc);
+        continue;
+      }
+      if (hidden === 'unknown') {
+        engine.logger.warn(unprovenProducerWarning(logicalId, pc.path));
+        keptKeys.add(pc.path);
+        noEchoHeldPaths.add(pc.path);
+      }
       if (freshLeaves.length > 0 && !nested) {
         // A Type change replaces anyway, and the record's provider describes the OLD type: no
         // read.
@@ -464,7 +498,7 @@ export async function provisionUpdate(
           lowered.push({ ...pc, requiresReplacement: false });
           continue;
         }
-        if (unread && owed?.move !== 'moved' && (await resolved.sameText(pc.path))) {
+        if (unread && move !== 'moved' && (await resolved.sameText(pc.path))) {
           engine.logger.warn(
             safeMsg`${logicalId}.${pc.path} is a create-only property written from the same secret as before, and AWS could not confirm its value (${verdict}). It is not replaced: if the secret was rotated, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId} to apply the new value.`
           );
@@ -490,6 +524,7 @@ export async function provisionUpdate(
     }
     change.propertyChanges = lowered;
   }
+  await askUnplanned?.();
   if (!typeChanged && !forced) {
     for (const pc of change.propertyChanges ?? []) {
       if (
@@ -697,23 +732,19 @@ export async function provisionUpdate(
   for (const key of fedByParameters.readsOther) {
     if (await resolved.inputsUnmoved(key)) provenSame.add(key);
   }
-  const secretMoves = new Map<string, SecretMove>(
-    secretKeys.map((key) => {
-      if (keptKeys.has(key)) return [key, 'same'];
-      const owed = secretResendOf(currentResource, key)?.move;
-      if (!unprovenKeys.has(key) || (provenSame.has(key) && owed === undefined)) {
-        return [key, versionMoveOf(key)];
-      }
-      const moved =
-        owed === 'moved' ||
-        (movedAsWritten(key) && !(owed === 'unknown' && sameTextAsRecorded(key))) ||
-        fedByParameters.changed.has(key) ||
-        readBackOther.has(key) ||
-        producerReplaced(key) ||
-        secretMoveReadBy(engine, desiredProps[key], conditions) === 'moved';
-      return [key, moved ? 'moved' : 'unknown'];
-    })
-  );
+  const secretMoves = secretMovesOf(secretKeys, currentResource, {
+    kept: keptKeys,
+    unproven: unprovenKeys,
+    provenSame,
+    versionMoveOf,
+    movedAsWritten,
+    sameTextAsRecorded,
+    provenMoved: (key) =>
+      fedByParameters.changed.has(key) ||
+      readBackOther.has(key) ||
+      producerReplaced(key) ||
+      readMoveOf(key) === 'moved',
+  });
   noteSentVerdict(engine, logicalId, secretMoves, true);
   for (const key of parameterHeldKeys) engine.noEchoRun.noEchoMacKept.get(logicalId)?.delete(key);
   // AWS holds what this deploy would send. Its readers may still hold what it held before.
@@ -739,43 +770,17 @@ export async function provisionUpdate(
     engine.logger.debug(
       safeMsg`Skipping ${logicalId}: AWS already holds every NoEcho value it carries, and nothing else changed`
     );
-    // Keys in `staleUnprovableKeys` keep stale leaves, or every later deploy reads them as moved
-    // and refuses.
-    const staleHeld = staleCoordinates.filter(
-      (coordinate) =>
-        typeof coordinate[0] === 'string' &&
-        parameterHeldKeys.has(coordinate[0]) &&
-        !staleUnprovableKeys.has(coordinate[0])
-    );
-    if (staleHeld.length > 0) {
-      let properties = currentResource.properties;
-      for (const coordinate of staleHeld) {
-        properties = setAtCoordinate(
-          properties,
-          coordinate,
-          valueAtCoordinate(resolvedProps, coordinate)
-        );
-      }
-      const remaining = (noEchoLeavesOf(currentResource) ?? []).filter(
-        (coordinate) =>
-          !staleHeld.some((stale) => keyOrderFreeJson(stale) === keyOrderFreeJson(coordinate))
-      );
-      const { noEchoLeaves: _dropped, ...rest } = currentResource;
-      const today = engine.secretsRun.perResourceInputFingerprints.get(logicalId) ?? {};
-      const restamped = Object.fromEntries(
-        [...staleUnmovedKeys]
-          .filter((key) => parameterHeldKeys.has(key) && Object.hasOwn(today, key))
-          .map((key) => [key, today[key]!])
-      );
-      stateResources[logicalId] = withRebaselinedFingerprints(
-        {
-          ...rest,
-          properties,
-          ...(remaining.length > 0 && { noEchoLeaves: remaining.map((c) => [...c]) }),
-        },
-        restamped
-      );
-    }
+    const held = withStaleHeldValues(currentResource, resolvedProps, {
+      // Keys in `staleUnprovableKeys` keep stale leaves, or every later deploy reads them as moved
+      // and refuses.
+      coordinates: staleCoordinates.filter(
+        ([key]) =>
+          typeof key === 'string' && parameterHeldKeys.has(key) && !staleUnprovableKeys.has(key)
+      ),
+      unmovedKeys: [...staleUnmovedKeys].filter((key) => parameterHeldKeys.has(key)),
+      inputs: engine.secretsRun.perResourceInputFingerprints.get(logicalId) ?? {},
+    });
+    if (held !== undefined) stateResources[logicalId] = held;
     recordUnsent();
     // AWS holds these values, so its answer serves a reader of this resource.
     const positioned = engine.noEchoRun.noEchoPositionedValues;

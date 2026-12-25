@@ -3107,9 +3107,14 @@ describe('a piece of a secret an attribute returns', () => {
           let supply = 'b';
           if (e.sent.get(refused)!['Value'] !== real(MOVED)) {
             supply = 'c';
-            expect(String(retried)).toMatch(new RegExp(`ERR .*(Cannot resolve .* for ${refused}|needs a credential)`));
-            // Said again until the producer supplies the value.
-            expect(String(await run(template('b')))).toMatch(/^ERR/);
+            // Nothing supplies a credential AWS returned once: a refusal would stop every deploy.
+            const named = kindName === 'accessKey' ? new RegExp(`^${refused}: Value was not sent: .* change its Serial`) : undefined;
+            for (const again of [false, true]) {
+              const result = again ? ((H.lines.length = 0), await run(template('b'))) : retried;
+              if (named === undefined) expect(String(result)).toMatch(new RegExp(`ERR .*Cannot resolve .* for ${refused}`));
+              else expect(String(result)).not.toMatch(/^ERR/);
+              if (named !== undefined) expect(H.lines.some((text) => named.test(text))).toBe(true);
+            }
             const supplied = await run(template('c'));
             expect(String(supplied)).not.toMatch(/^ERR/);
           }

@@ -403,7 +403,12 @@ export async function movedMaskedProperties(
   };
   for (const [key, fingerprint] of recorded) {
     if (!Object.hasOwn(templateProps, key) || !Object.hasOwn(properties, key)) continue;
-    if (!holdsMaskLeaf((properties as Record<string, unknown>)[key])) continue;
+    if (
+      !holdsMaskLeaf((properties as Record<string, unknown>)[key]) &&
+      secretResendOf(record, key) === undefined
+    ) {
+      continue;
+    }
     const text = await valueTextVerdict(record, key, fingerprinter);
     const passed = fingerprinter && (await passedSecretVerdictOf(fingerprinter, key, record));
     if (passed === 'changed') {

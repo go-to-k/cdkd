@@ -6,10 +6,13 @@ import { vi } from 'vite-plus/test';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
+import { clearRecoverableMaskedOutputs } from '../../../src/deployment/secret-redaction.js';
+import { resetCreateOnlyCredentialNeedles } from '../../../src/deployment/secret-redaction/create-only-credential-copies.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { buildDiffTree } from '../../../src/cli/commands/diff-recursive/build-tree.js';
 import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js';
 import type { DiffTreeNode } from '../../../src/cli/commands/diff-recursive/types.js';
+import * as journals from '../../../src/state/s3-state-backend/rollback-journal.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import {
   withNestedStackContext,
@@ -64,6 +67,8 @@ export interface Harness {
   noEchoData?: (properties: Record<string, unknown>) => Record<string, unknown>;
   /** The rollback journal segments the last deploy wrote. */
   journal: unknown[];
+  /** The rollback journal of each stack, as the bucket holds it. */
+  journals: Map<string, string>;
 }
 
 export const GRANDCHILD_PATH = 'grandchild.nested.template.json';
@@ -79,11 +84,19 @@ function templateFile(
   return { path, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+/** Each command is a process of its own. */
+function startProcess(): void {
+  clearRecordedSecretExpressions();
+  clearRecoverableMaskedOutputs();
+  resetCreateOnlyCredentialNeedles();
+}
+
 export function secretSplitHarness(): Harness {
   let created = 0;
   const live = new Map<string, Record<string, unknown>>();
   const copies = new Map<string, Record<string, unknown>>();
   let killed = false;
+  let runs = 0;
   const refuse = (id: string): void => {
     if (killed) throw new Error('the run was killed');
     if (h.refused.has(id)) {
@@ -99,12 +112,31 @@ export function secretSplitHarness(): Harness {
   };
   const attributesOf = (properties: Record<string, unknown>): Record<string, unknown> =>
     structuredClone(h.echo?.(properties) ?? (h.repeats ? properties : {}));
-  const returned = (type: string, properties: Record<string, unknown>): object =>
+  const returned = (
+    type: string,
+    properties: Record<string, unknown>
+  ): {
+    attributes: Record<string, unknown>;
+    noEchoAttributeNames?: string[];
+    noEchoAttributes?: boolean;
+  } =>
     type === 'AWS::IAM::AccessKey'
       ? { attributes: attributesOf(properties), noEchoAttributeNames: ['SecretAccessKey'] }
       : type.startsWith('Custom::') && h.noEchoData !== undefined
         ? { attributes: h.noEchoData(properties), noEchoAttributes: true }
         : { attributes: attributesOf(properties) };
+  /** AWS returns the secret of an access key only when it creates the key. */
+  const withKeySecret = (copy: Record<string, unknown> | undefined): object =>
+    copy && 'SecretAccessKey' in copy ? { SecretAccessKey: copy['SecretAccessKey'] } : {};
+  const readable = (copy: Record<string, unknown>): Record<string, unknown> => {
+    const { SecretAccessKey: _secret, ...rest } = copy;
+    return rest;
+  };
+  const withoutKeySecret = <T extends { attributes: Record<string, unknown> }>(
+    type: string,
+    result: T
+  ): T =>
+    type === 'AWS::IAM::AccessKey' ? { ...result, attributes: readable(result.attributes) } : result;
   const leaf = {
     create: async (id: string, type: string, properties: Record<string, unknown>) => {
       refuse(id);
@@ -112,19 +144,33 @@ export function secretSplitHarness(): Harness {
       live.set(id, structuredClone(properties));
       applied(id);
       created += 1;
-      copies.set(`p-${created}`, structuredClone(properties));
-      return { physicalId: `p-${created}`, ...returned(type, properties) };
+      const result = returned(type, properties);
+      copies.set(`p-${created}`, {
+        ...structuredClone(properties),
+        ...(type === 'AWS::IAM::AccessKey' && result.attributes),
+      });
+      return { physicalId: `p-${created}`, ...result };
     },
     update: async (id: string, physicalId: string, type: string, properties: Record<string, unknown>) => {
       refuse(id);
       h.sent.push(`update ${id}`);
-      live.set(id, structuredClone(properties));
-      copies.set(physicalId, structuredClone(properties));
+      const now = structuredClone(properties);
+      const earlier = copies.get(physicalId);
+      // AWS changes no create-only property in place.
+      if (type === 'AWS::SNS::Subscription' && earlier && 'Endpoint' in now) {
+        now['Endpoint'] = earlier['Endpoint'];
+      }
+      // `UpdateSecret` keeps a value that is not sent.
+      if (type === 'AWS::SecretsManager::Secret' && earlier && now['SecretString'] === '***') {
+        now['SecretString'] = earlier['SecretString'];
+      }
+      live.set(id, now);
+      copies.set(physicalId, { ...withKeySecret(earlier), ...structuredClone(now) });
       applied(id);
       return {
         physicalId,
         wasReplaced: false,
-        ...returned(type, properties),
+        ...withoutKeySecret(type, returned(type, properties)),
       };
     },
     delete: async (id: string, physicalId: string) => {
@@ -138,14 +184,19 @@ export function secretSplitHarness(): Harness {
             live.has(input.logicalId)
               ? {
                   physicalId: input.knownPhysicalId!,
-                  attributes: attributesOf(live.get(input.logicalId)!),
+                  attributes: readable(
+                    attributesOf(
+                      readable(copies.get(input.knownPhysicalId!) ?? live.get(input.logicalId)!)
+                    )
+                  ),
                 }
               : null
         : undefined;
     },
     get readCurrentState() {
       return h.readsBack
-        ? async (_physicalId: string, id: string) => structuredClone(live.get(id))
+        ? async (physicalId: string, id: string) =>
+            structuredClone(readable(copies.get(physicalId) ?? live.get(id) ?? {}))
         : undefined;
     },
   };
@@ -170,8 +221,10 @@ export function secretSplitHarness(): Harness {
       h.saves += 1;
       return 'etag';
     },
-    loadRollbackJournal: vi.fn().mockResolvedValue(null),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
+    saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
+    readOwnStateWrite: async () => ({ kind: 'own', etag: 'e' }),
+    stackRef: (name: string) => name,
     purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
     rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
     // A custom resource is given the stack's id.
@@ -179,11 +232,29 @@ export function secretSplitHarness(): Harness {
       h.noEchoData && '11111111-2222-4333-8444-555555555555',
     warmConnections: vi.fn().mockResolvedValue(undefined),
     saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
-    appendRollbackJournalSegment: async (_s: string, _r: string, segment: unknown) => {
-      h.journal.push(structuredClone(segment));
+    ...Object.fromEntries(
+      Object.entries(journals).filter(([, member]) => typeof member === 'function')
+    ),
+    appendRollbackJournalSegment: async (name: string, region: string, ...rest: unknown[]) => {
+      h.journal.push(structuredClone(rest[0]));
+      if (killed) throw new Error('the run was killed');
+      await (
+        journals.appendRollbackJournalSegment as unknown as (...args: unknown[]) => Promise<void>
+      ).call(backend, name, region, ...rest);
     },
-    popRollbackJournalSegment: vi.fn(),
-    deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
+    journalTouches: new Map<string, number>(),
+    journalsReadAbsent: new Set<string>(),
+    rollbackJournalKey: (name: string) => name,
+    getRollbackJournalKey: (name: string) => name,
+    readStackFile: async (key: string) => h.journals.get(key) ?? null,
+    putRawObject: async (key: string, body: string) => {
+      if (killed) throw new Error('the run was killed');
+      h.journals.set(key, body);
+    },
+    deleteRollbackJournal: async (name: string) => {
+      if (killed) throw new Error('the run was killed');
+      h.journals.delete(name);
+    },
   };
   const exportIndexStore = {
     updateForStack: vi.fn().mockResolvedValue(undefined),
@@ -203,8 +274,9 @@ export function secretSplitHarness(): Harness {
     readsBack: false,
     repeats: false,
     journal: [],
+    journals: new Map(),
     deploy: async (template, extra = {}, child, grandchild) => {
-      clearRecordedSecretExpressions();
+      startProcess();
       h.sent.length = 0;
       killed = false;
       h.journal.length = 0;
@@ -229,7 +301,14 @@ export function secretSplitHarness(): Harness {
       };
       const dagBuilder = new DagBuilder();
       const diffCalculator = new RecordingDiff();
-      const options = { captureObservedState: false, concurrency: 1, ...extra };
+      runs += 1;
+      const options = {
+        captureObservedState: false,
+        concurrency: 1,
+        // A nested stack reverts by the journal segments of the run.
+        eventRecorder: { runId: `run-${runs}`, record: vi.fn() },
+        ...extra,
+      };
       const engine = new DeployEngine(
         backend as never,
         lockManager as never,
@@ -265,7 +344,7 @@ export function secretSplitHarness(): Harness {
       }
     },
     diff: async (template, child) => {
-      clearRecordedSecretExpressions();
+      startProcess();
       const file = child && templateFile(child);
       try {
         const node = await buildDiffTree({

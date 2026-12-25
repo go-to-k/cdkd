@@ -6,6 +6,7 @@ import type { NestedChildUnaddressed } from '../../provisioning/nested-stack-con
 import { eachAttributeRead } from '../nested-output-reads.js';
 import { NESTED_OUTPUT_PREFIX, isPlainObject } from '../masked-property-fingerprints/input-walk.js';
 import { takenFnIfArms } from '../recreate-target-readers.js';
+import { maskedPropertyFingerprint } from '../masked-property-fingerprints/core.js';
 import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
 import { noteSentVerdict, secretMoveOf, worstMove, type SecretMove } from './sent-verdicts.js';
 
@@ -44,6 +45,38 @@ function followsItsResources(value: unknown, parameters: ReadonlySet<string>): b
 }
 
 const UNPROVEN = 'unproven:';
+const TEXT = '#';
+
+const readsMapping = (value: unknown): boolean =>
+  Array.isArray(value)
+    ? value.some(readsMapping)
+    : isPlainObject(value) &&
+      (Object.hasOwn(value, 'Fn::FindInMap') || Object.values(value).some(readsMapping));
+
+/** `generations` with what each output is built from, for a parent that runs another template. */
+export function withOutputTexts(
+  generations: OutputGenerations,
+  template: CloudFormationTemplate
+): OutputGenerations {
+  return Object.fromEntries(
+    Object.entries(generations).map(([name, generation]) => {
+      const value = (template.Outputs?.[name] as { Value?: unknown } | undefined)?.Value;
+      return [
+        name,
+        value === undefined || readsMapping(value)
+          ? generation
+          : `${generation}${TEXT}${maskedPropertyFingerprint(value)}`,
+      ];
+    })
+  );
+}
+
+const partsOf = (generation: string): [string, string | undefined] => {
+  const at = generation.indexOf(TEXT);
+  return at < 0
+    ? [generation, undefined]
+    : [generation.slice(0, at), generation.slice(at + TEXT.length)];
+};
 
 /** A move that this run has proven of the output stays proven. */
 function unprovenGeneration(now: string | undefined, started: string | undefined): string {
@@ -60,13 +93,16 @@ export function noteMovedOutputs(
   logicalId: string,
   template: CloudFormationTemplate,
   conditions: Record<string, boolean> | undefined,
-  moveOf: (attribute: string | undefined) => SecretMove
+  moveOf: (attribute: string | undefined) => SecretMove,
+  /** Only the outputs that hold a secret from another resource. */
+  onlyKnown = false
 ): void {
   if (engine.options.parentStackInfo === undefined) return;
   const parameters = new Set(Object.keys(template.Parameters ?? {}));
   const { outputGenerations, startedOutputGenerations: started } = engine.secretsRun;
   const next: Record<string, string> = { ...outputGenerations };
   for (const [name, output] of Object.entries(template.Outputs ?? {})) {
+    if (onlyKnown && next[name] === undefined) continue;
     const value = (output as { Value?: unknown } | null)?.Value;
     const moves: SecretMove[] = [];
     eachAttributeRead(takenFnIfArms(value, conditions ?? {}), (target, attribute) => {
@@ -129,8 +165,11 @@ export function noteChildOutputs(
     const [was, is] = [generation(before, name), generation(now, name)];
     if (inDoubt.has(keyOf(name)) || was === undefined || is === undefined)
       keys.set(name, 'unknown');
-    else if (was === is) keys.set(name, sameTemplate ? 'same' : 'unknown');
-    else keys.set(name, is.startsWith(UNPROVEN) ? 'unknown' : 'moved');
+    else if (partsOf(was)[0] === partsOf(is)[0]) {
+      const text = partsOf(is)[1];
+      const sameText = sameTemplate || (text !== undefined && text === partsOf(was)[1]);
+      keys.set(name, sameText ? 'same' : 'unknown');
+    } else keys.set(name, is.startsWith(UNPROVEN) ? 'unknown' : 'moved');
   }
   const settled =
     ran?.changedNothing === true &&

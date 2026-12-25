@@ -39,7 +39,8 @@ export function markUnrevertedReaders(
   ops: readonly CompletedOperation[],
   before: Readonly<Record<string, ResourceState>>,
   resources: Record<string, ResourceState>,
-  restored: ReadonlySet<string>
+  restored: ReadonlySet<string>,
+  leftAsHeld: ReadonlyMap<string, ReadonlySet<string>> = new Map()
 ): void {
   const updated = new Set(ops.flatMap((op) => (op.changeType === 'UPDATE' ? [op.logicalId] : [])));
   for (const op of ops) {
@@ -47,19 +48,20 @@ export function markUnrevertedReaders(
     const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
     if (record === undefined) continue;
     const reads = record.dependencies ?? [];
-    if (record === before[logicalId]) {
-      if (!reads.some((id) => restored.has(id))) continue;
-      resources[logicalId] = withSecretResends(record, unrevertedMoves(op));
-      continue;
-    }
+    const revertedKeys =
+      record === before[logicalId]
+        ? () => false
+        : (key: string) => !leftAsHeld.get(logicalId)?.has(key);
+    const anyRestored = reads.some((id) => restored.has(id));
     const kept = reads.filter((id) => updated.has(id) && !restored.has(id)).sort();
-    if (kept.length === 0) continue;
     resources[logicalId] = withSecretResends(
       record,
-      hiddenMovesOf(op).map(([key, how]) => [
-        key,
-        { move: how === 'producer' ? 'moved' : 'unknown', producers: kept },
-      ])
+      hiddenMovesOf(op).flatMap(([key, how]): Array<[string, SecretResend]> => {
+        if (!revertedKeys(key)) return anyRestored ? [[key, { move: 'unknown' }]] : [];
+        return kept.length === 0
+          ? []
+          : [[key, { move: how === 'producer' ? 'moved' : 'unknown', producers: kept }]];
+      })
     );
   }
 }

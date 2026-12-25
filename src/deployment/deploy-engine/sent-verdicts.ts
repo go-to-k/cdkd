@@ -1,4 +1,6 @@
 import type { DeployEngine } from '../deploy-engine.js';
+import type { ResourceState } from '../../types/state.js';
+import { secretResendOf } from '../secret-resends.js';
 import { eachAttributeRead } from '../nested-output-reads.js';
 import { takenFnIfArms } from '../recreate-target-readers.js';
 import { isCustomResourceType } from '../secret-redaction/secret-attribute-keys.js';
@@ -106,5 +108,37 @@ export function unsentProducers(
 ): string[] {
   return [...engine.secretsRun.sentVerdicts].flatMap(([id, verdict]) =>
     !verdict.sent && move(verdict.rest) ? [id] : []
+  );
+}
+
+/** How each of `keys` of an update moves, from what its record and AWS prove. */
+export function secretMovesOf(
+  keys: readonly string[],
+  record: ResourceState,
+  proofs: {
+    /** Left with what AWS holds. */
+    kept: ReadonlySet<string>;
+    /** Those that two equal masks do not prove unchanged. */
+    unproven: ReadonlySet<string>;
+    provenSame: ReadonlySet<string>;
+    versionMoveOf: (key: string) => SecretMove;
+    movedAsWritten: (key: string) => boolean;
+    sameTextAsRecorded: (key: string) => boolean;
+    provenMoved: (key: string) => boolean;
+  }
+): Map<string, SecretMove> {
+  return new Map(
+    keys.map((key): [string, SecretMove] => {
+      if (proofs.kept.has(key)) return [key, 'same'];
+      const owed = secretResendOf(record, key)?.move;
+      if (!proofs.unproven.has(key) || (proofs.provenSame.has(key) && owed === undefined)) {
+        return [key, proofs.versionMoveOf(key)];
+      }
+      const moved =
+        owed === 'moved' ||
+        (proofs.movedAsWritten(key) && !(owed === 'unknown' && proofs.sameTextAsRecorded(key))) ||
+        proofs.provenMoved(key);
+      return [key, moved ? 'moved' : 'unknown'];
+    })
   );
 }

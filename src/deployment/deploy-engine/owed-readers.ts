@@ -8,7 +8,11 @@ import { takenFnIfArms } from '../recreate-target-readers.js';
 import type { SecretResend } from '../../types/state/resource-state.js';
 import { noteMovedOutputs } from './output-generations.js';
 import { secretMoveOf, worstMove, type SecretMove } from './sent-verdicts.js';
-import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../secret-redaction/recorded-secrecy.js';
+import { isCreateOnlyCredentialAttribute } from '../../provisioning/create-only-credential-attributes.js';
 import { suppliersOf } from './masking/noecho-attributes.js';
 import { displayIdent, safeMsg } from '../../utils/display-safe.js';
 import { isCustomResourceType } from '../secret-redaction/secret-attribute-keys.js';
@@ -35,7 +39,20 @@ export function noteOwedReaders(
   // A new resource, or a handler that ran, may return another value for the same properties.
   const anew = replaced || isCustomResourceType(change.resourceType);
   const verdict = run.sentVerdicts.get(logicalId);
-  if (verdict?.sent === false || (!anew && verdict === undefined)) return;
+  if (verdict?.sent === false) return;
+  if (!anew && verdict === undefined) {
+    // It holds no secret, but an output may join its value to one.
+    noteMovedOutputs(
+      engine,
+      logicalId,
+      template,
+      conditions,
+      (attribute) =>
+        isCreateOnlyCredentialAttribute(change.resourceType, attribute ?? '') ? 'same' : 'unknown',
+      true
+    );
+    return;
+  }
   const sentMoveOf: MoveOf = (attribute) => secretMoveOf(engine, logicalId, attribute) ?? 'same';
   const moveOf: MoveOf = (attribute) =>
     worstMove([anew ? 'unknown' : 'same', sentMoveOf(attribute)]);
@@ -157,7 +174,9 @@ export function withOwedReadsMarked(
   const marks = new Map<string, SecretResend & { producers: string[] }>();
   for (const [producer, readers] of owedReaders) {
     for (const [key, move] of readers.get(logicalId) ?? []) {
-      if (!holdsMaskLeaf(record.properties?.[key])) continue;
+      const recorded = record.properties?.[key];
+      // Plain text differs from the secret by itself.
+      if (!holdsMaskLeaf(recorded) && !valueMentionsDynamicReference(recorded)) continue;
       const mark = marks.get(key) ?? { move, producers: [] };
       marks.set(key, {
         move: mark.move === 'moved' ? 'moved' : move,

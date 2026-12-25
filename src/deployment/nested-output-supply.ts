@@ -19,7 +19,13 @@ import { propertyNamedBy } from './secret-redaction/repeated-property.js';
  * Whether running the nested stack `row` again gives the value its record holds as `***`. `'text'`:
  * it cannot run, but the references the output is built of give the value.
  */
-export type NestedOutputSupply = (row: string, attribute: string) => Promise<boolean | 'text'>;
+export interface NestedOutputSupply {
+  (row: string, attribute: string): Promise<boolean | 'text'>;
+  /** Whether what no run gives of any resource is a credential AWS returns only once. */
+  readonly isCredential?: (target: string, attribute: string) => Promise<boolean>;
+}
+
+type Supplied = true | 'credential' | 'other';
 
 interface Level {
   stackName: string;
@@ -106,7 +112,7 @@ export function nestedOutputSupply(args: {
   /** What an output of an unchanged nested stack resolves from without a run of it. */
   referenceText?: ((row: string, attribute: string) => unknown) | undefined;
 }): NestedOutputSupply {
-  const answers = new Map<string, Promise<boolean>>();
+  const answers = new Map<string, Promise<Supplied>>();
   const children = new Map<string, Promise<Level | undefined>>();
 
   const childOf = (row: string, level: Level): Promise<Level | undefined> => {
@@ -135,18 +141,19 @@ export function nestedOutputSupply(args: {
     return child;
   };
 
-  const expression = async (written: unknown, level: Level): Promise<boolean> => {
+  const expression = async (written: unknown, level: Level): Promise<Supplied> => {
     const value = takenFnIfArms(written, level.conditions ?? {});
     for (const node of crossStackReadsOf(value)) {
-      if (args.crossStack === undefined) return false;
+      if (args.crossStack === undefined) return 'other';
       // Only the nested stack itself can tell which export such a name means.
       if (level.chain.length > 0 && readsItsOwnStack(node)) continue;
-      if (!(await args.crossStack(node))) return false;
+      if (!(await args.crossStack(node))) return 'other';
     }
     const reads: Array<[string, string | undefined]> = [];
     eachAttributeRead(value, (target, attribute) => reads.push([target, attribute]));
     for (const [target, attribute] of reads) {
-      if (!(await read(target, attribute, level))) return false;
+      const supplied = await read(target, attribute, level);
+      if (supplied !== true) return supplied;
     }
     return true;
   };
@@ -155,12 +162,12 @@ export function nestedOutputSupply(args: {
     target: string,
     attribute: string | undefined,
     level: Level
-  ): Promise<boolean> => {
+  ): Promise<Supplied> => {
     const record = Object.hasOwn(level.resources, target) ? level.resources[target] : undefined;
     const change = level.changes?.get(target);
     if (record === undefined || change?.changeType === 'CREATE') return true;
-    if (attribute === undefined) return !holdsMaskLeaf(record.attributes);
-    if (isCreateOnlyCredentialAttribute(record.resourceType, attribute)) return false;
+    if (attribute === undefined) return holdsMaskLeaf(record.attributes) ? 'other' : true;
+    if (isCreateOnlyCredentialAttribute(record.resourceType, attribute)) return 'credential';
     if (!holdsMaskLeaf(recordedAttribute(record, attribute))) return true;
     if (record.resourceType === NESTED_STACK_TYPE) return output(target, attribute, level);
     if (change?.changeType === 'UPDATE' && (change.propertyChanges?.length ?? 0) > 0) return true;
@@ -168,28 +175,29 @@ export function nestedOutputSupply(args: {
       record.resourceType === 'AWS::CloudFormation::CustomResource' ||
       record.resourceType.startsWith('Custom::')
     ) {
-      return false;
+      return 'other';
     }
     const property = propertyNamedBy(level.template.Resources?.[target]?.Properties, attribute);
-    return property !== undefined && expression(property.value, level);
+    return property === undefined ? 'other' : expression(property.value, level);
   };
 
-  const output = (row: string, attribute: string, level: Level): Promise<boolean> => {
+  const output = (row: string, attribute: string, level: Level): Promise<Supplied> => {
     const key = JSON.stringify([level.stackName, row, attribute]);
     let answer = answers.get(key);
     if (answer === undefined) {
-      answer = (async () => {
-        if (!attribute.startsWith(NESTED_OUTPUT_PREFIX)) return false;
+      answer = (async (): Promise<Supplied> => {
+        if (!attribute.startsWith(NESTED_OUTPUT_PREFIX)) return 'other';
         const parameters = level.template.Resources?.[row]?.Properties?.['Parameters'];
-        if (!(await expression(parameters, level))) return false;
+        const given = await expression(parameters, level);
+        if (given !== true) return given;
         const child = await childOf(row, level);
         const outputs: unknown = child?.template.Outputs;
         const name = attribute.slice(NESTED_OUTPUT_PREFIX.length);
         if (child === undefined || !isPlainObject(outputs) || !Object.hasOwn(outputs, name)) {
-          return false;
+          return 'other';
         }
         const declared = outputs[name];
-        return isPlainObject(declared) && expression(declared['Value'], child);
+        return isPlainObject(declared) ? expression(declared['Value'], child) : 'other';
       })();
       answers.set(key, answer);
     }
@@ -197,10 +205,14 @@ export function nestedOutputSupply(args: {
   };
 
   const top: Level = { ...args, chain: [] };
-  return async (row, attribute) => {
-    if (await output(row, attribute, top)) return true;
+  const supply = async (row: string, attribute: string): Promise<boolean | 'text'> => {
+    if ((await output(row, attribute, top)) === true) return true;
     const change = args.changes?.get(row);
     const unchanged = change === undefined || change.changeType === 'NO_CHANGE';
     return unchanged && args.referenceText?.(row, attribute) !== undefined ? 'text' : false;
   };
+  return Object.assign(supply, {
+    isCredential: async (target: string, attribute: string) =>
+      (await read(target, attribute, top)) === 'credential',
+  });
 }

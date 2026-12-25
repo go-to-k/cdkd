@@ -457,6 +457,7 @@ export async function doDeployWithPrefetch(
       ),
       readRecord: async (name, region) => (await engine.stateBackend.getState(name, region))?.state,
     });
+    engine.secretsRun.nestedOutputSupply = outputSupply;
     const { deferredExports, lateExports } = await refuseUnsafePlan(engine, {
       stackName,
       ssmNameHeals,

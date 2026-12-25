@@ -1,4 +1,7 @@
-import { outputsInDoubt } from '../../../deployment/deploy-engine/output-generations.js';
+import {
+  outputsInDoubt,
+  withOutputTexts,
+} from '../../../deployment/deploy-engine/output-generations.js';
 import type { NestedStackProvider } from '../nested-stack-provider.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { DeployEngine, type DeployResult } from '../../../deployment/deploy-engine.js';
@@ -104,7 +107,7 @@ export async function runChildDeploy(
     parentCtx,
     childResult,
     childEngine.secretsRun && {
-      outputGenerations: childEngine.secretsRun.outputGenerations,
+      outputGenerations: withOutputTexts(childEngine.secretsRun.outputGenerations, childTemplate),
       outputsInDoubt: outputsInDoubt(childEngine, childTemplate),
     }
   );
