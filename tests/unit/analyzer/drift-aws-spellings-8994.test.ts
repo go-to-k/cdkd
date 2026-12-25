@@ -91,7 +91,10 @@ describe('members AWS fills in list elements', () => {
       list.filter((row) => row.derived !== undefined).map((row) => `${type} ${row.path.at(-1)}`)
     );
     expect(derived.sort()).toEqual([
+      'AWS::CodeBuild::Project Name',
       'AWS::ECS::TaskDefinition HostPort',
+      'AWS::EFS::FileSystem Region',
+      'AWS::EMR::InstanceGroupConfig Dimensions',
       'AWS::ElasticLoadBalancing::LoadBalancer InstanceProtocol',
       'AWS::ElasticLoadBalancingV2::Listener ForwardConfig',
       'AWS::ElasticLoadBalancingV2::Listener TargetGroupArn',
@@ -122,6 +125,45 @@ describe('members AWS fills in list elements', () => {
       ContainerDefinitions: [{ PortMappings: [{ ContainerPort: 80, ...mapping }] }],
     });
     expect(drift('AWS::ECS::TaskDefinition', wrap(sent), wrap(read)).length === 0).toBe(clean);
+  });
+});
+
+describe('list-element values that follow another property (#9186)', () => {
+  it.each([
+    ['project', true],
+    ['other', false],
+  ])('an unnamed CodeBuild artifact read as %s: clean is %s', (name, clean) => {
+    const project = (artifact: object) => ({ Name: 'project', SecondaryArtifacts: [artifact] });
+    const sent = { Type: 'S3', ArtifactIdentifier: 'a' };
+    const found = drift('AWS::CodeBuild::Project', project(sent), project({ ...sent, Name: name }));
+    expect(found.length === 0).toBe(clean);
+  });
+
+  it.each([
+    [{ AvailabilityZoneName: 'us-west-2a' }, { Region: 'us-west-2' }, true],
+    [{ AvailabilityZoneName: 'us-west-2a' }, { Region: 'us-east-2' }, false],
+    [{ Region: 'us-west-2' }, { Region: 'us-east-2' }, false],
+  ])('an EFS replica sent as %j and read as %j: clean is %s', (sent, read, clean) => {
+    const state = (item: object) => ({ ReplicationConfiguration: { Destinations: [item] } });
+    const live = state({ FileSystemId: 'fs-1', ...read });
+    const found = calculateResourceDrift(state({ ...sent, AvailabilityZoneName: undefined }), live, {
+      resourceType: 'AWS::EFS::FileSystem',
+      declaredProperties: state(sent),
+    });
+    expect(found.length === 0).toBe(clean);
+  });
+
+  it.each([
+    [[{ Key: 'JobFlowId', Value: 'j-1' }], true],
+    [[{ Key: 'JobFlowId', Value: 'j-2' }], false],
+  ])('an EMR alarm read with dimensions %j: clean is %s', (Dimensions, clean) => {
+    const group = (alarm: object) => ({
+      JobFlowId: 'j-1',
+      AutoScalingPolicy: { Rules: [{ Trigger: { CloudWatchAlarmDefinition: alarm } }] },
+    });
+    const sent = { MetricName: 'm' };
+    const found = drift('AWS::EMR::InstanceGroupConfig', group(sent), group({ ...sent, Dimensions }));
+    expect(found.length === 0).toBe(clean);
   });
 });
 
@@ -301,7 +343,7 @@ describe('a name and the ARN of the same resource', () => {
   });
 
   it.each([
-    ['fam', 'fam:7', false],
+    ['fam', 'fam:7', true],
     ['fam:7', 'fam:7', true],
     ['fam:7', 'fam:8', false],
     ['fam', 'fam-2:7', false],

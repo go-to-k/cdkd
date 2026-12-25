@@ -8,12 +8,45 @@ import { parseJsonDocument } from './drift-json-document.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { POLICY_TEXT_KEYS, samePolicyText } from './drift-verbatim-paths.js';
 
+const EMR_FLEET_ENUMS: readonly (readonly string[])[] = [
+  ['LaunchSpecifications', 'OnDemandSpecification', 'AllocationStrategy'],
+  [
+    'LaunchSpecifications',
+    'OnDemandSpecification',
+    'CapacityReservationOptions',
+    'CapacityReservationPreference',
+  ],
+  ['LaunchSpecifications', 'OnDemandSpecification', 'CapacityReservationOptions', 'UsageStrategy'],
+  ['LaunchSpecifications', 'SpotSpecification', 'AllocationStrategy'],
+  ['LaunchSpecifications', 'SpotSpecification', 'TimeoutAction'],
+  ['ResizeSpecifications', 'OnDemandResizeSpecification', 'AllocationStrategy'],
+  [
+    'ResizeSpecifications',
+    'OnDemandResizeSpecification',
+    'CapacityReservationOptions',
+    'CapacityReservationPreference',
+  ],
+  [
+    'ResizeSpecifications',
+    'OnDemandResizeSpecification',
+    'CapacityReservationOptions',
+    'UsageStrategy',
+  ],
+  ['ResizeSpecifications', 'SpotResizeSpecification', 'AllocationStrategy'],
+];
+
 /**
  * Enum members AWS returns in its own letter case. Add a row only from a measurement; a trailing
- * `*` covers the elements of a list.
+ * `*` covers the elements of a list, and one before a member pairs its elements by position.
  */
 export const ENUM_CASE_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
   'AWS::Batch::ComputeEnvironment': [['Type'], ['State'], ['ComputeResources', 'Type']],
+  'AWS::EMR::Cluster': [
+    ['Instances', 'MasterInstanceFleet'],
+    ['Instances', 'CoreInstanceFleet'],
+    ['Instances', 'TaskInstanceFleets', '*'],
+  ].flatMap((fleet) => EMR_FLEET_ENUMS.map((member) => [...fleet, ...member])),
+  'AWS::EMR::InstanceFleetConfig': EMR_FLEET_ENUMS,
   'AWS::SES::ConfigurationSetEventDestination': [['EventDestination', 'MatchingEventTypes', '*']],
 };
 
@@ -54,13 +87,29 @@ const EMPTY_CONTAINER_MEMBERS: readonly (readonly string[])[] = [
  */
 export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
   'AWS::CertificateManager::AcmeEndpoint': [['CertificateAuthority']],
+  'AWS::DynamoDB::GlobalTable': [
+    ['GlobalSecondaryIndexes', '*', 'ReadOnDemandThroughputSettings'],
+    ['GlobalSecondaryIndexes', '*', 'WriteOnDemandThroughputSettings'],
+    ['GlobalSecondaryIndexes', '*', 'ReadProvisionedThroughputSettings'],
+    ['Replicas', '*', 'ReadOnDemandThroughputSettings'],
+    ['Replicas', '*', 'GlobalSecondaryIndexes', '*', 'ReadOnDemandThroughputSettings'],
+  ],
+  'AWS::DynamoDB::Table': [['GlobalSecondaryIndexes', '*', 'OnDemandThroughput']],
+  'AWS::ECS::Service': [
+    ['GatewayConnectors', '*', 'DeregistrationDelay'],
+    ['ServiceConnectConfiguration', 'Services', '*', 'Timeout'],
+  ],
   'AWS::ECS::TaskDefinition': EMPTY_CONTAINER_MEMBERS.map((path) => [
     'ContainerDefinitions',
     '*',
     ...path,
   ]),
+  'AWS::Glue::Trigger': [['Actions', '*', 'NotificationProperty']],
   'AWS::Lambda::Function': [['DeadLetterConfig']],
-  'AWS::S3::Bucket': [['AnalyticsConfigurations', '*', 'StorageClassAnalysis']],
+  'AWS::S3::Bucket': [
+    ['AnalyticsConfigurations', '*', 'StorageClassAnalysis'],
+    ['ReplicationConfiguration', 'Rules', '*', 'Filter'],
+  ],
   'AWS::Scheduler::Schedule': [['Target', 'SqsParameters']],
 };
 
@@ -183,6 +232,25 @@ interface FilledOnRead {
  * compared. Add a row only from a measurement.
  */
 export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> = {
+  // AWS answers with the launch template's id and its name, whichever one was sent.
+  'AWS::AutoScaling::AutoScalingGroup': [
+    {
+      path: [
+        'MixedInstancesPolicy',
+        'LaunchTemplate',
+        'Overrides',
+        '*',
+        'LaunchTemplateSpecification',
+      ],
+      members: { LaunchTemplateId: ANY_VALUE, LaunchTemplateName: ANY_VALUE },
+    },
+  ],
+  'AWS::EFS::FileSystem': [
+    {
+      path: ['ReplicationConfiguration', 'Destinations', '*'],
+      members: { FileSystemId: ANY_VALUE },
+    },
+  ],
   'AWS::ElasticLoadBalancingV2::TargetGroup': [
     { path: ['Targets', '*'], members: { AvailabilityZone: ANY_VALUE }, by: 'Id' },
   ],
@@ -191,6 +259,13 @@ export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> =
       path: ['PolicyDetails', 'Schedules', '*', 'CreateRule'],
       members: { Times: ANY_VALUE },
       by: 'Name',
+    },
+  ],
+  'AWS::EMR::InstanceFleetConfig': [
+    {
+      path: ['InstanceTypeConfigs', '*'],
+      members: { EbsConfiguration: ANY_VALUE },
+      by: 'InstanceType',
     },
   ],
   'AWS::Lightsail::Instance': [
@@ -205,6 +280,10 @@ export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> =
       path: ['BucketEncryption', 'ServerSideEncryptionConfiguration', '*'],
       members: { BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] } },
     },
+    { path: ['ReplicationConfiguration', 'Rules', '*'], members: { Id: ANY_VALUE } },
+  ],
+  'AWS::S3Express::DirectoryBucket': [
+    { path: ['LifecycleConfiguration', 'Rules', '*'], members: { Id: ANY_VALUE } },
   ],
 };
 
@@ -284,7 +363,8 @@ export function alignAwsSpellings(
     const read = out[key];
     if (typeof sent !== 'string' || typeof read !== 'string') continue;
     const own = LOCAL_ONLY_TYPES.has(resourceType) ? undefined : ownArns;
-    if (sameResource(sent, read, prefixes, own)) out = { ...out, [key]: sent };
+    if (sameResource(sent, unversioned(sent, read, resourceType, key), prefixes, own))
+      out = { ...out, [key]: sent };
   }
   for (const path of ENUM_CASE_PATHS[resourceType] ?? []) {
     out = alignSpelling(baseline, out, path, sameEnum) as Record<string, unknown>;
@@ -321,6 +401,13 @@ export function alignAwsSpellings(
     if (sameAppTemplate(sent, out['AppTemplateBody'])) out = { ...out, AppTemplateBody: sent };
   }
   return resourceType === USER_POOL ? alignUserPoolSchema(baseline, out) : out;
+}
+
+/** A task definition named by family alone runs whichever revision was the latest at the write. */
+function unversioned(sent: string, read: string, resourceType: string, key: string): string {
+  return resourceType === 'AWS::ECS::Service' && key === 'TaskDefinition' && !sent.includes(':')
+    ? read.replace(/:\d+$/, '')
+    : read;
 }
 
 /** Resilience Hub adds the component it keeps for every app and writes the version as a number. */
@@ -535,6 +622,9 @@ function alignSpelling(
   }
   if (segment === '*') {
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
+    if (rest.length > 0) {
+      return mapChanged(aws, (item, i) => alignSpelling(baseline[i], item, rest, same));
+    }
     return mapChanged(aws, (item) =>
       typeof item === 'string'
         ? (matchingSpelling(baseline, aws, item, (sent) => same(sent, item)) ?? item)

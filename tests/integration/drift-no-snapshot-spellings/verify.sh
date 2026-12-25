@@ -35,7 +35,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
 # Each is changed out of band in Phase 3, and nothing else may drift there.
-CHANGED="Addresses AliasBuild BackupPlan Bucket Build EventDestination Job KeyAlias Parameters PatchBaseline ResourceServer TargetGroup User"
+CHANGED="Addresses AliasBuild BackupPlan Bucket Build EventDestination Job KeyAlias Parameters PatchBaseline ResourceServer TargetGroup User WebAcl"
 
 run_drift() { # usage: run_drift <json file>
   local rc
@@ -61,7 +61,7 @@ assert_clean() { # usage: assert_clean "<phase>" <json file>
     exit 1
   fi
   compared="$(jq '[.[] | .clean[]?] | length' "$2")"
-  if [ "${compared}" -lt 85 ]; then
+  if [ "${compared}" -lt 90 ]; then
     echo "FAIL: $1: only ${compared} resources were compared" >&2
     exit 1
   fi
@@ -116,7 +116,7 @@ fi
 echo "==> Phase 2: drift on an untouched stack reports nothing"
 assert_clean "Phase 2" "${WORK_DIR}/drift2.json"
 
-echo "==> Phase 3: change thirteen resources out of band; drift names exactly those"
+echo "==> Phase 3: change fourteen resources out of band; drift names exactly those"
 BUCKET="$(physical_id Bucket)"
 KEY_ARN="$(jq -er '.resources.Bucket.properties.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.KMSMasterKeyID' "${WORK_DIR}/state.json")"
 aws s3api put-bucket-encryption --region "${REGION}" --bucket "${BUCKET}" \
@@ -173,6 +173,18 @@ ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 JOB_ARN="arn:aws:glue:${REGION}:${ACCOUNT_ID}:job/$(physical_id Job)"
 aws glue tag-resource --region "${REGION}" --resource-arn "${JOB_ARN}" --tags-to-add team=changed
 
+WEB_ACL="$(physical_id WebAcl)" # Name|Id|Scope
+IFS='|' read -r WEB_ACL_NAME WEB_ACL_ID _ <<<"${WEB_ACL}"
+aws wafv2 get-web-acl --region "${REGION}" --scope REGIONAL --name "${WEB_ACL_NAME}" --id "${WEB_ACL_ID}" \
+  --output json >"${WORK_DIR}/acl.json"
+FRAGMENT='.Statement.ByteMatchStatement.FieldToMatch.UriFragment.FallbackBehavior'
+jq --arg name "${WEB_ACL_NAME}" --arg id "${WEB_ACL_ID}" \
+  "{Name: \$name, Id: \$id, Scope: \"REGIONAL\", LockToken, DefaultAction: .WebACL.DefaultAction,
+    VisibilityConfig: .WebACL.VisibilityConfig,
+    Rules: (.WebACL.Rules | map(if .Name == \"own\" then ${FRAGMENT} = \"NO_MATCH\" else . end))}" \
+  "${WORK_DIR}/acl.json" >"${WORK_DIR}/acl-new.json"
+aws wafv2 update-web-acl --region "${REGION}" --cli-input-json "file://${WORK_DIR}/acl-new.json" >/dev/null
+
 RC="$(run_drift "${WORK_DIR}/drift3.json")"
 DRIFTED="$(jq -r '[.[] | .drifted[]? | .logicalId] | sort | join(" ")' "${WORK_DIR}/drift3.json")"
 if [ "${RC}" != "1" ] || [ "${DRIFTED}" != "${CHANGED}" ]; then
@@ -180,9 +192,9 @@ if [ "${RC}" != "1" ] || [ "${DRIFTED}" != "${CHANGED}" ]; then
   cat "${WORK_DIR}/drift3.json.err" >&2
   exit 1
 fi
-echo "    drift exit 1, exactly the thirteen changed resources"
+echo "    drift exit 1, exactly the fourteen changed resources"
 
-echo "==> Phase 4: --revert puts all thirteen back"
+echo "==> Phase 4: --revert puts all fourteen back"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 WINDOW="$(aws backup get-backup-plan --region "${REGION}" --backup-plan-id "${PLAN_ID}" \
   --query "BackupPlan.Rules[?RuleName=='defaults'].StartWindowMinutes | [0]" --output text)"
@@ -197,6 +209,12 @@ ADDRESSES="$(aws wafv2 get-ip-set --region "${REGION}" --scope REGIONAL --name "
   --id "${IP_SET_ID}" --query 'length(IPSet.Addresses)' --output text)"
 if [ "${FORCE_SSL}" != "1" ] || [ "${TEAM}" != "a" ] || [ "${ADDRESSES}" != "3" ]; then
   echo "FAIL: Phase 4: AWS holds rds.force_ssl '${FORCE_SSL}' (want 1), tag team '${TEAM}' (want a) and ${ADDRESSES} addresses (want 3)" >&2
+  exit 1
+fi
+FALLBACK="$(aws wafv2 get-web-acl --region "${REGION}" --scope REGIONAL --name "${WEB_ACL_NAME}" \
+  --id "${WEB_ACL_ID}" --output json | jq -r ".WebACL.Rules[] | select(.Name == \"own\") | ${FRAGMENT}")"
+if [ "${FALLBACK}" != "MATCH" ]; then
+  echo "FAIL: Phase 4: the web ACL rule falls back to '${FALLBACK}' (want MATCH)" >&2
   exit 1
 fi
 VARIABLE_TYPE="$(aws codebuild batch-get-projects --region "${REGION}" --names "$(physical_id AliasBuild)" \
@@ -214,7 +232,7 @@ assert_clean "Phase 4" "${WORK_DIR}/drift4.json"
 echo "==> Phase 5: an ordinary deploy records snapshots that hold no false drift"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SNAPSHOTS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq '[.resources[] | select(has("observedProperties"))] | length')"
-if [ "${SNAPSHOTS}" -lt 85 ]; then
+if [ "${SNAPSHOTS}" -lt 90 ]; then
   echo "FAIL: Phase 5 premise: only ${SNAPSHOTS} records hold a snapshot" >&2
   exit 1
 fi
@@ -239,6 +257,7 @@ assert_gone "configuration set still exists after destroy" aws sesv2 get-configu
 assert_gone "user pool ${POOL_ID} still exists after destroy" aws cognito-idp describe-user-pool --region "${REGION}" --user-pool-id "${POOL_ID}"
 assert_gone "parameter group ${PARAMETERS} still exists after destroy" aws rds describe-db-parameter-groups --region "${REGION}" --db-parameter-group-name "${PARAMETERS}"
 assert_gone "IP set ${IP_SET_NAME} still exists after destroy" aws wafv2 get-ip-set --region "${REGION}" --scope REGIONAL --name "${IP_SET_NAME}" --id "${IP_SET_ID}"
+assert_gone "web ACL ${WEB_ACL_NAME} still exists after destroy" aws wafv2 get-web-acl --region "${REGION}" --scope REGIONAL --name "${WEB_ACL_NAME}" --id "${WEB_ACL_ID}"
 assert_gone "patch baseline ${BASELINE_ID} still exists after destroy" aws ssm get-patch-baseline --region "${REGION}" --baseline-id "${BASELINE_ID}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    resources and state gone"
@@ -247,4 +266,4 @@ trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "drift-no-snapshot-spellings state teardown"
-echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, thirteen real changes are named and reverted (issues #8993, #8994, #8997, #9183), all 6 phases passed"
+echo "[verify] PASS — drift without a snapshot: AWS's spellings and filled members read as no drift, fourteen real changes are named and reverted (issues #8993, #8994, #8997, #9183, #9186), all 6 phases passed"

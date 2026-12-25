@@ -11,7 +11,8 @@ interface FilledElementDefault {
   readonly derived?: (
     value: unknown,
     parent: Record<string, unknown>,
-    declared: unknown
+    declared: unknown,
+    bag: Record<string, unknown>
   ) => boolean;
   readonly holds?: (container: Record<string, unknown>) => boolean;
 }
@@ -82,6 +83,58 @@ const DISTRIBUTIONS = ['Distributions', '*'] as const;
 const LIGHTSAIL_DISKS = ['Hardware', 'Disks', '*'] as const;
 const LIGHTSAIL_PORTS = ['Networking', 'Ports', '*'] as const;
 const HLS_MANIFESTS = ['HlsPackage', 'HlsManifests', '*'] as const;
+const DLM_SCHEDULES = ['PolicyDetails', 'Schedules', '*'] as const;
+const DLM_SCRIPTS = [...DLM_SCHEDULES, 'CreateRule', 'Scripts', '*'] as const;
+const LIFECYCLE_HOOKS = ['DeploymentConfiguration', 'LifecycleHooks', '*'] as const;
+const CAPACITY_PROVIDER_DEFAULTS = { Base: 0, Weight: 0 };
+
+/** The read leaves out the replica's Availability Zone; a file system has one destination. */
+const isRegionOfZone: FilledElementDefault['derived'] = (value, _destination, declared) => {
+  const replication = isPlainObject(declared) ? declared['ReplicationConfiguration'] : undefined;
+  const list = isPlainObject(replication) ? replication['Destinations'] : undefined;
+  const sent: unknown = Array.isArray(list) ? list[0] : undefined;
+  const zone = isPlainObject(sent) ? sent['AvailabilityZoneName'] : undefined;
+  return typeof zone === 'string' && typeof value === 'string' && zone.slice(0, -1) === value;
+};
+
+const EMR_BLOCK_DEVICES = ['EbsConfiguration', 'EbsBlockDeviceConfigs', '*'] as const;
+const EMR_SCALING_RULES = ['AutoScalingPolicy', 'Rules', '*'] as const;
+const EMR_SCALING_ALARM = [...EMR_SCALING_RULES, 'Trigger', 'CloudWatchAlarmDefinition'] as const;
+const EMR_GROUPS: readonly (readonly string[])[] = [
+  ['Instances', 'MasterInstanceGroup'],
+  ['Instances', 'CoreInstanceGroup'],
+  ['Instances', 'TaskInstanceGroups', '*'],
+];
+const EMR_FLEETS: readonly (readonly string[])[] = [
+  ['Instances', 'MasterInstanceFleet'],
+  ['Instances', 'CoreInstanceFleet'],
+  ['Instances', 'TaskInstanceFleets', '*'],
+];
+
+const WAF_STATEMENT = ['Rules', '*', 'Statement'] as const;
+/** A rule's own statement, and those one level below it. */
+const WAF_STATEMENTS: readonly (readonly string[])[] = [
+  WAF_STATEMENT,
+  [...WAF_STATEMENT, 'NotStatement', 'Statement'],
+  [...WAF_STATEMENT, 'AndStatement', 'Statements', '*'],
+  [...WAF_STATEMENT, 'OrStatement', 'Statements', '*'],
+  [...WAF_STATEMENT, 'RateBasedStatement', 'ScopeDownStatement'],
+  [...WAF_STATEMENT, 'ManagedRuleGroupStatement', 'ScopeDownStatement'],
+];
+const WAF_FIELD_STATEMENTS = [
+  'ByteMatchStatement',
+  'RegexMatchStatement',
+  'RegexPatternSetReferenceStatement',
+  'SizeConstraintStatement',
+  'SqliMatchStatement',
+  'XssMatchStatement',
+];
+const WAF_MANAGED_CONFIGS = [
+  ...WAF_STATEMENT,
+  'ManagedRuleGroupStatement',
+  'ManagedRuleGroupConfigs',
+  '*',
+] as const;
 
 function filled(
   container: readonly string[],
@@ -167,10 +220,15 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     { path: ['ApprovalRules', 'PatchRules', '*', 'EnableNonSecurity'], values: [false] },
     { path: ['ApprovalRules', 'PatchRules', '*', 'ComplianceLevel'], values: ['UNSPECIFIED'] },
   ],
-  'AWS::AppSync::GraphQLApi': filled(
-    ['AdditionalAuthenticationProviders', '*', 'OpenIDConnectConfig'],
-    { AuthTTL: 0, IatTTL: 0 }
-  ),
+  'AWS::AppSync::GraphQLApi': [
+    ...filled(['AdditionalAuthenticationProviders', '*', 'OpenIDConnectConfig'], {
+      AuthTTL: 0,
+      IatTTL: 0,
+    }),
+    ...filled(['AdditionalAuthenticationProviders', '*', 'LambdaAuthorizerConfig'], {
+      AuthorizerResultTtlInSeconds: 0,
+    }),
+  ],
   'AWS::AutoScaling::AutoScalingGroup': filled(['LifecycleHookSpecificationList', '*'], {
     DefaultResult: 'ABANDON',
     HeartbeatTimeout: 3600,
@@ -191,14 +249,56 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       NamespaceType: 'NONE',
       Packaging: 'NONE',
     }),
+    {
+      path: ['SecondaryArtifacts', '*', 'Name'],
+      derived: (value, _artifact, _declared, project) =>
+        typeof value === 'string' && value === project['Name'],
+    },
+    ...filled(['FileSystemLocations', '*'], {
+      MountOptions: 'nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2',
+    }),
   ],
-  'AWS::ECS::Cluster': filled(['DefaultCapacityProviderStrategy', '*'], { Base: 0, Weight: 0 }),
-  'AWS::ECS::Service': filled(['CapacityProviderStrategy', '*'], { Base: 0, Weight: 0 }),
-  'AWS::Events::Rule': filled(['Targets', '*', 'EcsParameters'], {
-    TaskCount: 1,
-    EnableECSManagedTags: false,
-    EnableExecuteCommand: false,
+  'AWS::DynamoDB::GlobalTable': filled(['Replicas', '*', 'PointInTimeRecoverySpecification'], {
+    PointInTimeRecoveryEnabled: false,
+    RecoveryPeriodInDays: 35,
   }),
+  'AWS::ECS::Cluster': filled(['DefaultCapacityProviderStrategy', '*'], CAPACITY_PROVIDER_DEFAULTS),
+  'AWS::ECS::Service': [
+    ...filled(['CapacityProviderStrategy', '*'], CAPACITY_PROVIDER_DEFAULTS),
+    ...filled(LIFECYCLE_HOOKS, { TargetType: 'AWS_LAMBDA' }),
+    ...filled([...LIFECYCLE_HOOKS, 'TimeoutConfiguration'], {
+      Action: 'ROLLBACK',
+      TimeoutInMinutes: 1440,
+    }),
+    ...filled(['GatewayConnectors', '*', 'HealthCheck'], { HealthCheckPath: '/' }),
+    ...filled(['VolumeConfigurations', '*', 'ManagedEBSVolume', 'TagSpecifications', '*'], {
+      Tags: [],
+    }),
+  ],
+  'AWS::Events::Rule': [
+    ...filled(['Targets', '*', 'EcsParameters'], {
+      TaskCount: 1,
+      EnableECSManagedTags: false,
+      EnableExecuteCommand: false,
+    }),
+    ...filled(
+      ['Targets', '*', 'EcsParameters', 'CapacityProviderStrategy', '*'],
+      CAPACITY_PROVIDER_DEFAULTS
+    ),
+    ...filled(['Targets', '*', 'RedshiftDataParameters'], { WithEvent: false }),
+  ],
+  'AWS::Pipes::Pipe': filled(
+    ['TargetParameters', 'EcsTaskParameters', 'CapacityProviderStrategy', '*'],
+    CAPACITY_PROVIDER_DEFAULTS
+  ),
+  'AWS::Scheduler::Schedule': filled(
+    ['Target', 'EcsParameters', 'CapacityProviderStrategy', '*'],
+    CAPACITY_PROVIDER_DEFAULTS
+  ),
+  'AWS::S3Express::DirectoryBucket': filled(
+    ['BucketEncryption', 'ServerSideEncryptionConfiguration', '*'],
+    { BucketKeyEnabled: true }
+  ),
   'AWS::SecretsManager::Secret': filled(['ReplicaRegions', '*'], {
     KmsKeyId: 'alias/aws/secretsmanager',
   }),
@@ -206,6 +306,8 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     ...filled([...CONTAINERS, 'HealthCheck'], { Interval: 30, Retries: 3, Timeout: 5 }),
     ...filled(['Volumes', '*'], { Host: {} }),
     ...filled(['Volumes', '*', 'DockerVolumeConfiguration'], { Driver: 'local', Scope: 'task' }),
+    ...filled(['Volumes', '*', 'EFSVolumeConfiguration'], { RootDirectory: '/' }),
+    ...filled(['Volumes', '*', 'S3FilesVolumeConfiguration'], { RootDirectory: '/' }),
     { path: [...CONTAINERS, 'Essential'], values: [true] },
     { path: [...CONTAINERS, 'PortMappings', '*', 'Protocol'], values: ['tcp'] },
     {
@@ -242,7 +344,22 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       FieldLevelEncryptionId: '',
       GrpcConfig: { Enabled: false },
     }),
-    ...filled(['DistributionConfig', 'CustomErrorResponses', '*'], { ErrorCachingMinTTL: 300 }),
+    // Only a behavior without a cache policy holds these.
+    ...filled(BEHAVIORS, { MinTTL: 0, DefaultTTL: 86400, MaxTTL: 31536000 }),
+    ...filled([...BEHAVIORS, 'ForwardedValues'], {
+      Cookies: { Forward: 'none' },
+      Headers: { Quantity: 0 },
+      QueryStringCacheKeys: { Quantity: 0 },
+    }),
+    ...filled([...BEHAVIORS, 'LambdaFunctionAssociations', '*'], { IncludeBody: false }),
+    ...filled(['DistributionConfig', 'DefaultCacheBehavior', 'LambdaFunctionAssociations', '*'], {
+      IncludeBody: false,
+    }),
+    ...filled(['DistributionConfig', 'CustomErrorResponses', '*'], {
+      ErrorCachingMinTTL: 300,
+      ResponseCode: '',
+      ResponsePagePath: '',
+    }),
     ...filled(['DistributionConfig', 'OriginGroups', 'Items', '*'], {
       SelectionCriteria: 'default',
     }),
@@ -262,6 +379,10 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       OriginSSLProtocols: ['TLSv1', 'TLSv1.1', 'TLSv1.2'],
     }),
     ...filled([...ORIGINS, 'S3OriginConfig'], { OriginReadTimeout: 30, OriginAccessIdentity: '' }),
+    ...filled([...ORIGINS, 'VpcOriginConfig'], {
+      OriginReadTimeout: 30,
+      OriginKeepaliveTimeout: 5,
+    }),
   ],
   'AWS::CloudWatch::MetricStream': [
     ...filled(['IncludeFilters', '*'], { MetricNames: [] }),
@@ -287,18 +408,75 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
   'AWS::Cognito::IdentityPool': filled(['CognitoIdentityProviders', '*'], {
     ServerSideTokenCheck: false,
   }),
-  'AWS::DLM::LifecyclePolicy': filled(
-    ['PolicyDetails', 'Schedules', '*', 'CrossRegionCopyRules', '*'],
-    { CopyTags: true, RetainRule: { Interval: 7, IntervalUnit: 'DAYS' } }
-  ),
-  'AWS::EMR::InstanceFleetConfig': filled(['InstanceTypeConfigs', '*'], {
-    BidPriceAsPercentageOfOnDemandPrice: 100,
-    EbsConfiguration: {
-      EbsBlockDeviceConfigs: [
-        { VolumeSpecification: { VolumeType: 'gp2', SizeInGB: 32 }, VolumesPerInstance: 2 },
-      ],
+  'AWS::DLM::LifecyclePolicy': [
+    ...filled([...DLM_SCHEDULES, 'CrossRegionCopyRules', '*'], {
+      CopyTags: true,
+      RetainRule: { Interval: 7, IntervalUnit: 'DAYS' },
+    }),
+    ...filled(['PolicyDetails', 'Actions', '*', 'CrossRegionCopy', '*'], {
+      RetainRule: { Interval: 7, IntervalUnit: 'DAYS' },
+    }),
+    // What a rule by age reads back; the provider leaves out the interval of a rule by count.
+    ...[
+      ['RetainRule'],
+      ['DeprecateRule'],
+      ['FastRestoreRule'],
+      ['ArchiveRule', 'RetainRule', 'RetentionArchiveTier'],
+    ].flatMap((rule) => filled([...DLM_SCHEDULES, ...rule], { Count: 0 })),
+    ...filled([...DLM_SCHEDULES, 'ShareRules', '*'], { UnshareInterval: 0 }),
+    ...filled(DLM_SCRIPTS, {
+      ExecuteOperationOnScriptFailure: true,
+      MaximumRetryCount: 0,
+      ExecutionHandlerService: 'AWS_SYSTEMS_MANAGER',
+      ExecutionTimeout: 10,
+      Stages: ['POST', 'PRE'],
+    }),
+  ],
+  'AWS::EFS::FileSystem': [
+    { path: ['ReplicationConfiguration', 'Destinations', '*', 'Region'], derived: isRegionOfZone },
+  ],
+  // The provider completes the other members of a cluster's groups and fleets.
+  'AWS::EMR::Cluster': [
+    ...[
+      ...EMR_GROUPS,
+      ...EMR_FLEETS.map((fleet) => [...fleet, 'InstanceTypeConfigs', '*']),
+    ].flatMap((at) => filled([...at, ...EMR_BLOCK_DEVICES], { VolumesPerInstance: 1 })),
+    ...EMR_GROUPS.slice(1).flatMap((group) =>
+      filled([...group, ...EMR_SCALING_ALARM], { Unit: 'NONE' })
+    ),
+  ],
+  'AWS::EMR::InstanceFleetConfig': [
+    ...filled(['InstanceTypeConfigs', '*'], {
+      BidPriceAsPercentageOfOnDemandPrice: 100,
+      WeightedCapacity: 1,
+      EbsConfiguration: {
+        EbsBlockDeviceConfigs: [
+          { VolumeSpecification: { VolumeType: 'gp2', SizeInGB: 32 }, VolumesPerInstance: 2 },
+        ],
+      },
+    }),
+    ...filled(['InstanceTypeConfigs', '*', ...EMR_BLOCK_DEVICES], { VolumesPerInstance: 1 }),
+  ],
+  'AWS::EMR::InstanceGroupConfig': [
+    ...filled(EMR_BLOCK_DEVICES, { VolumesPerInstance: 1 }),
+    ...filled([...EMR_SCALING_RULES, 'Action', 'SimpleScalingPolicyConfiguration'], {
+      AdjustmentType: 'CHANGE_IN_CAPACITY',
+      CoolDown: 0,
+    }),
+    ...filled(EMR_SCALING_ALARM, {
+      EvaluationPeriods: 1,
+      Namespace: 'AWS/ElasticMapReduce',
+      Statistic: 'AVERAGE',
+      Unit: 'NONE',
+    }),
+    {
+      path: [...EMR_SCALING_ALARM, 'Dimensions'],
+      derived: (value, _alarm, declared) =>
+        isPlainObject(declared) &&
+        typeof declared['JobFlowId'] === 'string' &&
+        sameFilledValue(value, [{ Key: 'JobFlowId', Value: declared['JobFlowId'] }]),
     },
-  }),
+  ],
   'AWS::ElasticLoadBalancing::LoadBalancer': [
     ...filled(['Listeners', '*'], { PolicyNames: [] }),
     {
@@ -307,7 +485,20 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
         typeof listener['Protocol'] === 'string' && value === listener['Protocol'].toUpperCase(),
     },
   ],
-  'AWS::Glue::Crawler': filled(['Targets', 'S3Targets', '*'], { Exclusions: [] }),
+  'AWS::Glue::Crawler': [
+    ...filled(['Targets', 'S3Targets', '*'], { Exclusions: [] }),
+    ...filled(['Targets', 'DeltaTargets', '*'], {
+      CreateNativeDeltaTable: false,
+      WriteManifest: false,
+    }),
+    ...filled(['Targets', 'HudiTargets', '*'], { Exclusions: [], MaximumTraversalDepth: 10 }),
+    ...filled(['Targets', 'IcebergTargets', '*'], { Exclusions: [], MaximumTraversalDepth: 10 }),
+    ...filled(['Targets', 'JdbcTargets', '*'], {
+      Exclusions: [],
+      EnableAdditionalMetadata: [],
+      Path: '%',
+    }),
+  ],
   'AWS::Glue::Database': filled(['DatabaseInput', 'CreateTableDefaultPermissions', '*'], {
     __type: 'PrincipalPermissions',
   }),
@@ -383,9 +574,16 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     RepeatExtXKey: false,
     IncludeIframeOnlyStream: false,
   }),
-  'AWS::RDS::DBProxy': filled(['Auth', '*'], {
-    ClientPasswordAuthType: 'MYSQL_CACHING_SHA2_PASSWORD',
-  }),
+  'AWS::RDS::DBProxy': [
+    ...filled(['Auth', '*'], { AuthScheme: 'SECRETS', IAMAuth: 'DISABLED' }),
+    {
+      path: ['Auth', '*', 'ClientPasswordAuthType'],
+      values: ['MYSQL_CACHING_SHA2_PASSWORD', 'POSTGRES_SCRAM_SHA_256'],
+    },
+    ...filled(['Tags', '*'], { Value: '' }),
+  ],
+  'AWS::RDS::DBProxyEndpoint': filled(['Tags', '*'], { Value: '' }),
+  'AWS::RDS::DBProxyTargetGroup': filled(['Tags', '*'], { Value: '' }),
   'AWS::RDS::OptionGroup': filled(['OptionConfigurations', '*'], {
     VpcSecurityGroupMemberships: [],
     DBSecurityGroupMemberships: [],
@@ -394,9 +592,19 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     Type: 'CLOUD_FORMATION_TEMPLATE',
   }),
   'AWS::WAFv2::RuleGroup': filled(['Rules', '*'], { RuleLabels: [] }),
-  'AWS::WAFv2::WebACL': filled(['Rules', '*', 'Statement', 'RateBasedStatement'], {
-    EvaluationWindowSec: 300,
-  }),
+  'AWS::WAFv2::WebACL': [
+    ...filled([...WAF_STATEMENT, 'RateBasedStatement'], { EvaluationWindowSec: 300 }),
+    ...WAF_STATEMENTS.flatMap((at) =>
+      WAF_FIELD_STATEMENTS.flatMap((statement) =>
+        filled([...at, statement, 'FieldToMatch', 'UriFragment'], { FallbackBehavior: 'MATCH' })
+      )
+    ),
+    ...filled([...WAF_MANAGED_CONFIGS, 'AWSManagedRulesACFPRuleSet'], { EnableRegexInPath: false }),
+    ...filled([...WAF_MANAGED_CONFIGS, 'AWSManagedRulesATPRuleSet'], { EnableRegexInPath: false }),
+    ...filled([...WAF_MANAGED_CONFIGS, 'AWSManagedRulesBotControlRuleSet'], {
+      EnableMachineLearning: true,
+    }),
+  ],
   'AWS::ElasticLoadBalancingV2::Listener': elbv2ActionFilledDefaults('DefaultActions'),
   'AWS::ElasticLoadBalancingV2::ListenerRule': elbv2ActionFilledDefaults('Actions'),
 };
@@ -425,7 +633,7 @@ export function stripArrayElementMembers(
       0,
       (value, parent) =>
         (values ?? []).some((d) => sameJsonOrScalarText(value, d)) ||
-        (derived !== undefined && derived(value, parent, declared))
+        (derived !== undefined && derived(value, parent, declared, bag))
     ) as Record<string, unknown>;
   }
   return out;

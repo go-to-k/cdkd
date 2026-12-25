@@ -4,20 +4,24 @@ import { ARRAY_ELEMENT_FILLED_DEFAULTS } from '../../../src/analyzer/drift-array
 import { FILLED_ON_READ } from '../../../src/analyzer/drift-aws-spellings.js';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { NESTED_REQUIRED } from '../../../src/provisioning/nested-required.generated.js';
+import { READ_ONLY_ELEMENT_PATHS } from '../../../src/provisioning/read-only-element-paths.generated.js';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
 
 /**
  * go-to-k/cdkd#9183: every optional scalar member of a list element, of each type with an SDK
- * provider, is one of: filled in by AWS (a row in `src`), measured to stay absent when a template
- * omits it (`clean`), or listed as not measured yet (`unmeasured`), a list that only shrinks.
+ * provider, is one of: filled in by AWS and reported without a row (a row in `src`), or, measured on
+ * AWS with a template that omits it,
+ * - `clean`: an untouched resource is no drift (absent, not compared, or completed by the provider);
+ * - `refused`: AWS, or cdkd before it, does not take the element without it;
+ * - `reported`: the value depends on the element's own name or key, and the report stays;
+ * - `unmeasured`: AWS needs a third-party credential to take the element.
  *
  * To settle a member: deploy a template that omits it with `--no-capture-observed-state` and run
- * `cdkd drift` on the untouched stack. A report is a row in `drift-array-element-members.ts`;
- * none is an entry in `clean`.
+ * `cdkd drift` on the untouched stack. A report is a row in `drift-array-element-members.ts`.
  */
 const ledger = JSON.parse(
   readFileSync(new URL('../../fixtures/drift-omitted-list-members-9183.json', import.meta.url), 'utf8')
-) as { clean: Record<string, string[]>; unmeasured: Record<string, string[]> };
+) as Record<'clean' | 'refused' | 'reported' | 'unmeasured', Record<string, string[]>>;
 
 const sdkTypes = new Set(
   [
@@ -30,8 +34,12 @@ const sdkTypes = new Set(
 
 type Tree = string | { [key: string]: Tree };
 
+const plain = (path: readonly string[]): string => path.filter((key) => key !== '*').join('.');
+
+/** The members a template may set; no comparison takes the read-only ones. */
 function optionalElementMembers(type: string): string[] {
   const required = NESTED_REQUIRED.get(type);
+  const readOnly = new Set((READ_ONLY_ELEMENT_PATHS.get(type) ?? []).map(plain));
   const found: string[] = [];
   const walk = (node: Tree, path: string[], inList: boolean): void => {
     if (typeof node === 'string') return;
@@ -42,7 +50,8 @@ function optionalElementMembers(type: string): string[] {
       }
       const container = path.join('.');
       if (inList && typeof child === 'string' && !required?.get(container)?.includes(key)) {
-        found.push([...path, key].join('.'));
+        const member = [...path, key].join('.');
+        if (!readOnly.has(member)) found.push(member);
       }
       walk(child, [...path, key], inList);
     }
@@ -50,8 +59,6 @@ function optionalElementMembers(type: string): string[] {
   walk(JSON.parse(PROPERTY_SCALAR_TYPES.get(type)!) as Tree, [], false);
   return found;
 }
-
-const plain = (path: readonly string[]): string => path.filter((key) => key !== '*').join('.');
 
 /** Every scalar member the rows of `type` fill in, those inside an object or list value included. */
 function filledMembers(type: string): Set<string> {
@@ -84,16 +91,23 @@ describe('list-element members a template may omit', () => {
   });
 
   it.each(population)('$type: every member is settled or listed as not measured', ({ type, members }) => {
-    const settled = new Set([...filledMembers(type), ...(ledger.clean[type] ?? [])]);
+    const settled = new Set([
+      ...filledMembers(type),
+      ...(ledger.clean[type] ?? []),
+      ...(ledger.refused[type] ?? []),
+      ...(ledger.reported[type] ?? []),
+    ]);
     expect(members.filter((member) => !settled.has(member)).sort()).toEqual(ledger.unmeasured[type] ?? []);
   });
 
   it('lists only members of the population, and none twice', () => {
     const known = new Map(population.map((p) => [p.type, new Set(p.members)]));
-    for (const [type, clean] of Object.entries(ledger.clean)) {
+    const measured = [ledger.clean, ledger.refused, ledger.reported];
+    for (const type of new Set(measured.flatMap((list) => Object.keys(list)))) {
+      const listed = measured.flatMap((list) => list[type] ?? []);
       const filled = filledMembers(type);
-      expect(clean.filter((m) => !known.get(type)?.has(m) || filled.has(m)), type).toEqual([]);
-      expect(new Set(clean).size, type).toBe(clean.length);
+      expect(listed.filter((m) => !known.get(type)?.has(m) || filled.has(m)), type).toEqual([]);
+      expect(new Set(listed).size, type).toBe(listed.length);
     }
     expect(Object.keys(ledger.unmeasured).filter((type) => !known.has(type))).toEqual([]);
   });

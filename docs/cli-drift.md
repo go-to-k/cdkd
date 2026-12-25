@@ -182,7 +182,8 @@ drift either, with or without a snapshot:
   `BucketKeyEnabled: false` on a bucket encryption rule, `Essential: true` on
   an ECS container or `Type: PLAINTEXT` on a CodeBuild environment variable
 - a value AWS picks for a list element that leaves it out: the start time of a
-  DLM schedule and the Availability Zone of a load balancer target. With a
+  DLM schedule, the Availability Zone of a load balancer target, the id of an
+  S3 replication rule and the file system an EFS replication creates. With a
   snapshot, a later change of it is reported
 - a list AWS returns in its own order, such as the scopes of a Cognito app
   client or the headers of a CloudFront cache policy
@@ -204,6 +205,8 @@ drift either, with or without a snapshot:
   ECS service, the function of a Lambda alias or function URL, the encryption
   key of a CodeBuild project, the target of a KMS alias, the instance profile
   of an EC2 instance and the role of a Glue crawler
+- the revision an ECS service runs when its `TaskDefinition` names only the
+  family
 
 An ARN in another account or Region is reported, and so is a filled-in member
 that no longer holds the default. For the buckets and log groups of a Security
