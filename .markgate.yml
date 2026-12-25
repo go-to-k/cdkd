@@ -313,6 +313,7 @@ gates:
       - "src/deployment/deploy-engine/observed-capture.ts"
       - "src/deployment/deploy-engine/observed-capture-unapplied.ts"
       - "src/cli/commands/drift/revert-unapplied-mark.ts"
+      - "src/cli/commands/drift/revert-deploy-sent.ts"
       - "src/cli/commands/drift/report-json.ts"
       - "src/state/unsettled-properties.ts"
       - "src/deployment/observed-capture-missed.ts"

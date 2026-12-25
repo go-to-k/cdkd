@@ -127,6 +127,14 @@ over one you took with `--accept`. For a resource deployed through Cloud Control
 the deploy warns that AWS has not applied the value yet. If drift reports your own
 deploy, use `--accept`, not `--revert`.
 
+`--revert` refuses a property while AWS holds the value your app declares for it,
+since that drift is the deploy itself: it names the property, exits 2, and still
+tries the other drifted properties. It refuses a property your app no longer
+declares only on a resource deployed through Cloud Control, when the deploy's read
+still showed the property and AWS no longer holds it. A property whose value is
+masked, or that AWS holds in another spelling (a KMS alias read back as its key
+ARN), is not refused this way.
+
 A deploy or a rollback that changes a list of managed policies, inline policies,
 groups or security group rules sends only its own changes, so a member added
 outside cdkd is still attached afterwards. Such a member stays out of the
