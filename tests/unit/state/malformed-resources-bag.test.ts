@@ -5661,6 +5661,13 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
         'no `.`, and never a key anything is stored under',
     ],
     [
+      'src/analyzer/replacement-rules/declared-defaults.ts',
+      1,
+      '`${resourceType}#${key}`, a lookup in the closed, read-only DECLARED_DEFAULTS table ' +
+        '(go-to-k/cdkd#9339); a type name holds no `#`, so it is injective, and it is never ' +
+        'a state record key',
+    ],
+    [
       'src/deployment/same-content-versions.ts',
       2,
       '`${logicalId}.${attribute}`, the dotted `Fn::GetAtt` spelling as the key of a map built ' +

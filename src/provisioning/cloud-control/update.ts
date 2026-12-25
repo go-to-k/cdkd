@@ -1,4 +1,3 @@
-import { namesSameCreateTimeValue } from '../../analyzer/replacement-rules/declared-defaults.js';
 import { appendSettingsUpdater } from './shared-data-lake-settings.js';
 import {
   CLASSIC_ELB_STICKINESS_SENT_PATH,
@@ -59,10 +58,8 @@ import {
   isApiGatewayV2Import,
   splitApiGatewayV2ImportPatch,
 } from '../apigwv2-body-import-patch.js';
-import {
-  onlySecretReferencesDiffer,
-  unchangedBehindSecretReference,
-} from '../secret-reference-immutable.js';
+import { onlySecretReferencesDiffer } from '../secret-reference-immutable.js';
+import { adoptUnchangedCreateOnly } from './unchanged-create-only.js';
 import { maskDeep, maskerOrIdentity } from '../masked-retry-logger.js';
 import {
   getTopLevelKeysHoldingUnreadableCreateOnly,
@@ -320,35 +317,12 @@ export async function applyUpdateInIdLogScope(
       normalizeRemovedPrivateAddresses(cleanPreviousProperties, cleanProperties, context);
     }
 
-    // Cloud Control refuses to remove a create-only key even where its value is the AWS default.
-    for (const key of Object.keys({ ...cleanPreviousProperties, ...cleanProperties })) {
-      const desired = cleanProperties[key];
-      if (!namesSameCreateTimeValue(resourceType, key, cleanPreviousProperties[key], desired)) {
-        continue;
-      }
-      if (desired === undefined) delete cleanPreviousProperties[key];
-      else cleanPreviousProperties[key] = desired;
-    }
-
-    // State keeps `{{resolve:}}` refs, `properties` the values: if a create-only key differs only
-    // by that, use desired as previous, or CC refuses the op.
-    for (const key of Object.keys(cleanPreviousProperties)) {
-      if (!Object.prototype.hasOwnProperty.call(cleanProperties, key)) continue;
-      const previous = cleanPreviousProperties[key];
-      const desired = cleanProperties[key];
-      if (previous === desired) continue;
-      if (
-        await unchangedBehindSecretReference({
-          resourceType,
-          key,
-          desired,
-          previous,
-          maskSecrets: context?.maskSecrets,
-        })
-      ) {
-        cleanPreviousProperties[key] = desired;
-      }
-    }
+    await adoptUnchangedCreateOnly(
+      resourceType,
+      cleanPreviousProperties,
+      cleanProperties,
+      context?.maskSecrets
+    );
     const resend = objectResendOf(idLog, resourceType);
     const gen = resender(this.patchGenerator, cleanProperties, context, ...resend);
 
