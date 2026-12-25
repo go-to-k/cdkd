@@ -56,6 +56,7 @@
      src/deployment/deploy-engine/update-in-place/unsettled-marks.ts
      src/utils/accepted-writes.ts
      src/deployment/resent-updates.ts
+     src/deployment/refused-undo.ts
 
    Code map:
      DeleteOutside  someone deletes the resource before the deploy.

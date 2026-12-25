@@ -30,7 +30,7 @@ import {
   withoutKeptHeldBefore,
   withStickinessReadUnderPolicies,
 } from '../provisioning/cloud-control/elb-classic-held-before.js';
-import { withSentMembers } from './resent-updates.js';
+import { withoutForeignMembers, withSentMembers } from './sent-members.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import { deadlineSleep } from './resource-deadline.js';
 
@@ -109,10 +109,12 @@ export async function settleUnsettledPrevious(
     previous: Record<string, unknown>;
     desired?: Record<string, unknown>;
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
+    warn?: (message: string) => void;
   }
 ): Promise<Record<string, unknown>> {
   const { names, previous, provider } = args;
   if (names.size === 0) return previous;
+  const sent = provider.unsettledReadHidesUndeclared === true ? (args.sent ?? []) : [];
   if (provider.unsettledInTransition !== undefined) {
     const inTransition = provider.unsettledInTransition.bind(provider);
     const moving = await withGuardReadRetry(
@@ -139,11 +141,7 @@ export async function settleUnsettledPrevious(
   if (substituted.size === 0 && !mergeNeedsLive) return previous;
   let live: Awaited<ReturnType<typeof readLive>>;
   try {
-    // Cloud Control reads the whole model whatever the record declares.
-    const recordedProperties =
-      provider instanceof CloudControlProvider
-        ? args.recordedProperties
-        : withSentMembers(args.recordedProperties, args.sent ?? [], substituted);
+    const recordedProperties = withSentMembers(args.recordedProperties, sent, substituted);
     live = await readLive(
       { ...args, recordedProperties },
       substituted.size > 0 ? substituted : new Set(['Tags'])
@@ -159,6 +157,15 @@ export async function settleUnsettledPrevious(
   if (live === 'unreadable') {
     if (substituted.size === 0) return previous;
     throw refusal(args, substituted, 'the resource could not be read to converge it');
+  }
+  if (sent.length > 0) {
+    const foreign: string[] = [];
+    live = withoutForeignMembers(live, args.recordedProperties, sent, substituted, foreign);
+    if (foreign.length > 0) {
+      args.warn?.(
+        safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update set ${foreign.join(', ')}, and AWS holds another value there, so cdkd left it as it is. Check it with cdkd drift.`
+      );
+    }
   }
   let out = { ...previous };
   for (const name of substituted) {

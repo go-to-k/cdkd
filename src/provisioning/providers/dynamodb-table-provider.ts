@@ -165,6 +165,7 @@ const TABLE_KEYS: readonly string[] = [
 
 export class DynamoDBTableProvider implements ResourceProvider {
   readonly marksEveryWrite = true;
+  readonly unsettledReadHidesUndeclared = true;
   dynamoDBClient: DynamoDBClient;
   private createClient: Promise<DynamoDBClient> | undefined;
   private readonly credentialConfig: CredentialConfig;

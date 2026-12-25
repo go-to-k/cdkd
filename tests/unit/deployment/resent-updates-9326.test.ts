@@ -1,15 +1,16 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { previousHeldByAws, undoSent } from '../../../src/deployment/refused-undo.js';
+import { withoutForeignMembers, withSentMembers } from '../../../src/deployment/sent-members.js';
 import {
   deployedBaseline,
   restoredBaseline,
+  settleUnsettledPrevious,
 } from '../../../src/deployment/unsettled-convergence.js';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 import { planResentUpdates,
   previousAsSent,
   sentByFailedUpdates,
   updatesToResend,
-  withSentMembers,
 } from '../../../src/deployment/resent-updates.js';
 
 const bagOf = (value: unknown): Record<string, unknown> => (value === undefined ? {} : { P: value });
@@ -507,6 +508,87 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       Added: undefined,
     });
     expect(withSentMembers(recorded, [newest], ['R'])).toEqual(recorded);
+  });
+
+  it('leaves what AWS holds at another value, and takes back what it holds as sent', () => {
+    const policy = (AWS: string) => ({
+      PolicyDocument: { Statement: [{ Effect: 'Allow', Principal: { AWS }, Action: 'a:b' }] },
+    });
+    const account = '1'.repeat(12);
+    const recorded = {
+      S: { View: 'NEW' },
+      I: [{ IndexName: 'a' }],
+      R: [{ Region: 'r', I: [{ IndexName: 'a' }] }],
+    };
+    const older = { I: [{ IndexName: 'a', C: { Max: 5 } }] };
+    const newest = {
+      S: { View: 'NEW', Policy: policy(account) },
+      I: [{ IndexName: 'a', C: { Max: 10 } }],
+      R: [{ Region: 'r', I: [{ IndexName: 'b', On: true }] }],
+    };
+    const read = (S: unknown, Max: number, On: boolean) => {
+      const foreign: string[] = [];
+      const live = {
+        S: { View: 'NEW', Policy: S },
+        I: [{ IndexName: 'a', C: { Max, W: -1 } }, { IndexName: 'theirs' }],
+        R: [{ Region: 'r', I: [{ IndexName: 'b', On }] }],
+      };
+      const left = withoutForeignMembers(live, recorded, [newest, older], ['S', 'I', 'R'], foreign);
+      return { same: JSON.stringify(left) === JSON.stringify(live), left, foreign };
+    };
+    const root = policy(`arn:aws:iam::${account}:root`);
+    expect(read(root, 10, true)).toMatchObject({ same: true, foreign: [] });
+    expect(read(root, 5, true)).toMatchObject({ same: true, foreign: [] });
+    expect(read(policy('2'.repeat(12)), 7, false)).toMatchObject({
+      left: {
+        S: { View: 'NEW' },
+        I: [{ IndexName: 'a' }, { IndexName: 'theirs' }],
+        R: [{ Region: 'r', I: [] }],
+      },
+      foreign: ['S.Policy', 'I[IndexName=a].C', 'R[Region=r].I[IndexName=b]'],
+    });
+  });
+
+  it('tells only a provider whose reads hide them, and names what it leaves', async () => {
+    const planned = { A: { Used: true, Planned: true } };
+    const converge = async (hides: boolean, live: Record<string, unknown>) => {
+      const asked: unknown[] = [];
+      const warn = vi.fn();
+      const previous = await settleUnsettledPrevious({
+        provider: {
+          ...(hides && { unsettledReadHidesUndeclared: true }),
+          readUnsettled: async (...args: unknown[]) => {
+            asked.push(args.find((arg) => typeof arg === 'object' && arg !== null && 'A' in arg));
+            return { A: live };
+          },
+        } as never,
+        logicalId: 'R',
+        physicalId: 'r',
+        resourceType: 'T',
+        recordedProperties: { A: { Used: true } },
+        names: new Set(['A']),
+        previous: { A: { Used: true } },
+        sent: [planned],
+        warn,
+      });
+      return { asked: asked[0], previous, warnings: warn.mock.calls.length };
+    };
+    const theirs = { Used: true, Planned: 'theirs' };
+    expect(await converge(false, theirs)).toEqual({
+      asked: { A: { Used: true } },
+      previous: { A: theirs },
+      warnings: 0,
+    });
+    expect(await converge(true, planned.A)).toEqual({
+      asked: planned,
+      previous: planned,
+      warnings: 0,
+    });
+    expect(await converge(true, theirs)).toEqual({
+      asked: planned,
+      previous: { A: { Used: true } },
+      warnings: 1,
+    });
   });
 
   it('collects them only for a record with unsettled keys', () => {

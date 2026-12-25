@@ -2,6 +2,14 @@ import { noteRegeneratedNow } from './regenerated-scope.js';
 import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
 import { deleteMinTimeoutMs, withOwnDeleteDeadline } from '../own-delete-deadline.js';
 import { undoSent } from '../refused-undo.js';
+import {
+  excludedAsEarlier,
+  keptAccessKeyRecord,
+  keysUndoneAsSent,
+  leftUnsettledLine,
+  revertStartLine,
+  unsettledOf,
+} from './replay-failed-undo.js';
 import { createMayReturnTokenHolder } from './orphan-identity.js';
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
 import { getStackRecords } from '../stack-records-scope.js';
@@ -620,34 +628,11 @@ export async function replayFailedOperationsUnbound(
               ? takePreWriteAttachments(ctx.region, op.physicalId)
               : undefined;
           const revertUnsettled = fromRecord
-            ? own.names.size === 0
-              ? {}
-              : {
-                  unsettledProperties: own.names,
-                  ...(own.items.size > 0 && { unsettledItems: own.items }),
-                  ...classicElbForwardValues(op, own, preWrite),
-                }
+            ? { ...unsettledOf(own), ...classicElbForwardValues(op, own, preWrite) }
             : asSent
-              ? sentOwn.names.size === 0
-                ? {}
-                : {
-                    unsettledProperties: sentOwn.names,
-                    ...(sentOwn.items.size > 0 && { unsettledItems: sentOwn.items }),
-                  }
+              ? unsettledOf(sentOwn)
               : unsettledContextOf(current, prev);
-          logger.info(
-            asSent
-              ? `  Rollback: reverting the failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}), ` +
-                  `which AWS had accepted in part or in full, to its pre-deploy properties`
-              : !fromRecord
-                ? `  Rollback: force-reverting failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
-                  `to its pre-deploy properties (--revert-failed; remote state is unknown)`
-                : own.lateSuccess
-                  ? `  Rollback: reverting the failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}), ` +
-                    `whose call completed after the deploy gave up on it, to its pre-deploy properties`
-                  : `  Rollback: reverting what the failed UPDATE of ${safe(op.logicalId)} (${safe(op.resourceType)}) ` +
-                    `left unsettled (${[...own.names].map(safe).join(', ')}) to its pre-deploy properties`
-          );
+          logger.info(revertStartLine(op, own, asSent));
           const { provider, provisionedBy: revertVia } = ctx.providerRegistry.getProviderFor({
             resourceType: op.resourceType,
             provisionedBy: op.provisionedBy ?? current.provisionedBy,
@@ -666,7 +651,7 @@ export async function replayFailedOperationsUnbound(
             keptWarnings.push(message);
           });
           prev = withoutValues(sending, earlier);
-          const converge = withForwardRemovals(revertUnsettled, prev, attemptedBag ?? current.properties, revertVia); // prettier-ignore
+          const converge = withForwardRemovals(revertUnsettled, prev, attemptedBag ?? current.properties, revertVia, () => ctx.ownsEveryAttempt?.(op.logicalId) === true && op.attemptedProperties !== undefined && !ownMarksLost(op, current)); // prettier-ignore
           // The provider's previous side is the ATTEMPTED properties, not `prev`, so a patch-based
           // provider generates ops that undo what was partially applied.
           const noEcho = await substituteMarkedNoEchoLeaves({
@@ -700,19 +685,13 @@ export async function replayFailedOperationsUnbound(
           );
           // Keys an earlier failed deploy left unsettled are excluded on both sides, so this
           // revert undoes nothing of that deploy's.
-          const excludedKeys =
-            own?.lateSuccess === true || asSent
-              ? [...unsettledPropertiesOf(prev)].filter((name) => !sentOwn?.names.has(name))
-              : [];
+          const excludedKeys = excludedAsEarlier(prev, sentOwn, own?.lateSuccess === true);
           const attemptedProps =
             excludedKeys.length === 0 || resolvedPrevious === undefined
               ? resolvedPrevious
               : withKeysFrom(resolvedPrevious, resolvedProps, excludedKeys);
           if (excludedKeys.length > 0) {
-            const one = excludedKeys.length === 1;
-            logger.warn(
-              safeMsg`  Rollback: ${safe(op.logicalId)} (${safe(op.resourceType)}): ${excludedKeys.map(safe).join(', ')} ${one ? 'was' : 'were'} left unsettled by an earlier failed deploy, so this revert leaves ${one ? 'it' : 'them'} as AWS holds ${one ? 'it' : 'them'}; the next deploy converges ${one ? 'it' : 'them'}.`
-            );
+            logger.warn(leftUnsettledLine(op, excludedKeys));
           }
           recordNestedStackParameterExpressions(
             secrets,
@@ -755,15 +734,7 @@ export async function replayFailedOperationsUnbound(
             false
           );
           const owed = owedMarks();
-          const undone = new Set(
-            op.acceptedWrite === true || asSent
-              ? [...Object.keys(attemptedProps ?? {}), ...Object.keys(resolvedProps ?? {})].filter(
-                  (key) =>
-                    sentOwn?.names.has(key) !== true &&
-                    !deepEqual(attemptedProps?.[key], resolvedProps?.[key])
-                )
-              : []
-          );
+          const undone = keysUndoneAsSent(op, sentOwn, attemptedProps, resolvedProps);
           const sendRevert = (desired: Record<string, unknown>) =>
             inOriginalPrefix(() =>
               undoSent(
@@ -1026,15 +997,4 @@ export async function replayFailedOperationsUnbound(
   result.remainingFailedOps = journaled.filter((op) => pending.has(op));
   result.newCopyOf = (op) => newCopies.of(op);
   return result;
-}
-
-function keptAccessKeyRecord(op: FailedOperation): ResourceState | undefined {
-  if (op.resourceType !== 'AWS::IAM::AccessKey') return undefined;
-  if (typeof op.physicalId !== 'string' || op.physicalId === '') return undefined;
-  return {
-    physicalId: op.physicalId,
-    resourceType: op.resourceType,
-    properties: {},
-    ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
-  };
 }

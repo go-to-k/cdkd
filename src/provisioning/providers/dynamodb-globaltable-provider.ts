@@ -217,6 +217,7 @@ const GLOBAL_TABLE_READBACK_KEYS = [
 
 export class DynamoDBGlobalTableProvider implements ResourceProvider {
   readonly marksEveryWrite = true;
+  readonly unsettledReadHidesUndeclared = true;
   dynamoDBClient: DynamoDBClient;
 
   createClient: Promise<DynamoDBClient> | undefined;

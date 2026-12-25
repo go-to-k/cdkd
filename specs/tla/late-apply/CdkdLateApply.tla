@@ -136,6 +136,13 @@
          way, and compares its siblings as P (#9108 residue).  A
          spelling a provider's pair canonicalizer folds, and an ELBv2
          attribute compared per attribute, are `Respell`'s "fold".
+     A10 AWS can apply P: a property its service has no update API for
+         (cloud-control/never-applied-updates.ts, #9302) is announced and
+         recorded settled at the template's value, outside RecordTruthful.
+     A11 "Shows d" is equality here.  The confirmation also takes a list whose
+         only surplus is scalars AWS filled in as d, where no update since
+         AWS last held the record's value named them (attemptsKnown, #9303;
+         cloud-control/filled-list-members.ts, tested over its input space).
 
    FORWARD REMOVAL ON THE CLOUD CONTROL ROUTE (#8493).  A forward removal
    whose read-back lags is recorded applied (A6); the rollback's re-add was a

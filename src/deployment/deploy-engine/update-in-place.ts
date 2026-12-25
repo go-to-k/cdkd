@@ -301,6 +301,7 @@ export async function updateInPlace(
     previous: previousForUpdate,
     desired: updateProps,
     attemptedItems: unsettledItems,
+    warn: (message) => engine.logger.warn(message),
   });
   if (unsettled.has('Tags')) {
     engine.logger.warn(

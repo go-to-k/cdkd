@@ -151,6 +151,12 @@ export interface ResourceProvider {
    */
   marksEveryWrite?: true;
 
+  /**
+   * `readUnsettled` leaves out nested members the given record does not declare, so a caller adds
+   * those a failed update sent.
+   */
+  readonly unsettledReadHidesUndeclared?: true;
+
   /** Must throw, not omit the key, when a read fails. */
   readUnsettled?(
     physicalId: string,

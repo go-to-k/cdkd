@@ -113,6 +113,7 @@ export async function updateWithRollbackRetry(
     previous: recordedPrevious,
     desired,
     ...(context?.unsettledItems !== undefined && { attemptedItems: context.unsettledItems }),
+    warn: (message) => logger.warn(mask(message)),
   });
   const removal = prepareRemovalForUpdate(provider, resourceType, desired, previous);
   refuseConvergedReadOnlyRemovals(provider, args[0], resourceType, previous, removal.properties, context?.unsettledProperties); // prettier-ignore
