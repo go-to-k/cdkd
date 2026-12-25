@@ -419,8 +419,9 @@ async function ecrLogin(
 }
 
 async function verifyImageInLocalCache(imageUri: string): Promise<void> {
+  const inspectArgs = ['image', 'inspect', dockerImageOperand(imageUri)];
   try {
-    await runDockerStreaming(['image', 'inspect', dockerImageOperand(imageUri)]);
+    await runDockerStreaming(inspectArgs);
   } catch {
     throw new LocalInvokeBuildError(
       `Image '${imageUri}' is not in the local docker cache and --no-pull was set. ` +
