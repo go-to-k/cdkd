@@ -77,7 +77,7 @@ describe('cleanupEcsRun with an unconvertible failure (#3361)', () => {
 
     await expect(
       cleanupEcsRun(state, {
-        keepRunning: true,
+        keepRunning: false,
         afterContainersStopped: async () => {
           throw unconvertible();
         },
@@ -141,7 +141,8 @@ describe('cleanupEcsRun with an unconvertible failure (#3361)', () => {
       })
     ).resolves.toBeUndefined();
 
-    expect(hookRan).toBe(true);
+    // A retained task's containers keep running, so nothing that follows their stop runs.
+    expect(hookRan).toBe(false);
     expect(removedVolume()).toBe(true);
     expect(debugs()).toContainEqual(
       expect.stringContaining(`log stream stop failed: ${PLACEHOLDER}`)

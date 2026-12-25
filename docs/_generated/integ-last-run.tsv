@@ -190,7 +190,7 @@ deletion-policy-snapshot	2026-11-28T19:04:50Z	PASS	281	verify.sh	us-west-2 lane 
 deletion-policy-snapshot-heavy	2026-12-23T11:34:58Z	PASS	1077	verify.sh	PR 9009 at 809cd23f1e; rc ok, orph clean; own bucket; new another-cluster arm
 depends-on-flip	2026-11-29T12:47:23Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 deploy-first-force-quit	2026-12-23T03:37:51Z	PASS	165	verify.sh	rc ok, orph clean, #8971
-deploy-force-quit-rollback	2026-12-24T19:40:29Z	PASS	225	verify.sh	#9195: rc ok, orph clean
+deploy-force-quit-rollback	2026-12-25T05:36:32Z	PASS	231	verify.sh	#9279: rc ok, orph clean
 deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#7481)
 destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 destroy-data-guard	2026-12-23T15:21:40Z	PASS	105	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
@@ -457,7 +457,7 @@ listener-cert-vgw-propagation	2026-12-22T09:54:21Z	PASS	455	verify.sh	us-east-1,
 local-aws-emulator	2026-12-21T17:33:32Z	PASS	176	verify.sh	367184c94; image built from AWS official Dockerfile; rc ok, orph clean, docker sweep clean
 local-ecs-service-connect	2026-12-23T06:57:43Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-engine-role-identity	2026-12-23T07:11:20Z	PASS	86	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
-local-invoke	2026-12-23T06:58:15Z	PASS	24	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
+local-invoke	2026-12-25T03:20:56Z	PASS	35	verify.sh	rc ok, docker+creds clean (#9252)
 local-invoke-agentcore	2026-11-13T05:08:51Z	PASS	105	verify.sh	rc ok, #6160
 local-invoke-agentcore-from-state	2026-11-29T13:00:21Z	PASS	358	verify.sh	rc ok, orph clean; #7208 full sweep
 local-invoke-aws-emulator-mixed-cfn	2026-12-16T08:27:30Z	PASS	352	verify.sh	rc ok, orph clean, docker clean; step F F1+F2 #8406 #8417 at c8f93e92f (probe red at APP_JOINED)
@@ -478,7 +478,7 @@ local-run-task	2026-12-25T04:42:30Z	PASS	56	verify.sh	rc ok, docker sweep clean,
 local-run-task-awsvpc	2026-12-14T09:23:30Z	PASS	17	verify.sh	rc ok, Docker clean, awsvpc warning and bridge fallback verified
 local-run-task-cdkd-assets	2026-12-14T09:24:12Z	PASS	14	verify.sh	rc ok, Docker clean, local custom-qualifier asset built and run
 local-run-task-from-state	2026-12-16T16:12:42Z	PASS	276	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; 10c/10d at 9cb515827
-local-run-task-multi-container	2026-12-14T09:39:34Z	PASS	24	verify.sh	rc ok, Docker clean, active Docker context and volumes and failed handoff cleanup
+local-run-task-multi-container	2026-12-25T03:20:56Z	PASS	30	verify.sh	rc ok, docker+creds clean (#9252)
 local-run-task-wait	2026-12-16T06:58:07Z	PASS	110	verify.sh	rc ok, Docker clean, five arms at rebased head 5660fcadb
 local-start-agentcore	2026-12-16T08:13:59Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
 local-start-alb	2026-12-23T07:13:15Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
