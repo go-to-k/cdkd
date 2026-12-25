@@ -42,6 +42,7 @@ import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
 import type { QueuedRemovalMode, RemovalCleanup } from './execute/cleanup-removals.js';
 import { withPendingChildDeletesSettled } from '../../provisioning/providers/nested-stack/shared.js';
 import { heldKeyUserNames } from './credential-held-superseded.js';
+import { RemovalMarking } from './execute/removal-marker.js';
 
 export async function runCleanupPhase(
   engine: DeployEngine,
@@ -375,7 +376,37 @@ async function runQueuedNestedCleanup(
         );
         return passCouldNotRun(engine, removals);
       }
-      const read = fresh;
+      let read = fresh;
+      const marking = removals === undefined ? undefined : new RemovalMarking(removals);
+      const marker: Pick<StackState, 'destroyUnsettled'> = {
+        ...(fresh.state.destroyUnsettled !== undefined && {
+          destroyUnsettled: fresh.state.destroyUnsettled,
+        }),
+      };
+      const unmarked =
+        marking === undefined
+          ? 0
+          : await marking.start(
+              marker,
+              (logicalId, record) => sameRecord(fresh.state.resources, logicalId, record),
+              async () => {
+                const written = await persistDropped(
+                  engine,
+                  stackName,
+                  fresh,
+                  [],
+                  [],
+                  [],
+                  new Map(),
+                  () => marker.destroyUnsettled
+                );
+                if (written.saved === undefined)
+                  throw written.failure ?? new Error('nothing was saved');
+                read = written.saved;
+              },
+              engine.logger,
+              stackName
+            );
       const persisted = supersededResourcesOf(fresh.state);
       const stillOwed = (entry: SupersededResourceRecord): boolean =>
         persisted.some((row) => sameSuperseded(row, entry)) &&
@@ -413,7 +444,7 @@ async function runQueuedNestedCleanup(
         updated: seeded,
         deleted: 0,
         skipped: 0,
-        deleteSkipped: 0,
+        deleteSkipped: unmarked,
         updatePartial: 0,
         nestedUpdatePartial: 0,
       };
@@ -447,7 +478,8 @@ async function runQueuedNestedCleanup(
         dropped.length > 0 ||
         replaced.length > 0 ||
         queued.deleted.length > 0 ||
-        rowsSettled.size > 0
+        rowsSettled.size > 0 ||
+        marking?.started === true
           ? await persistDropped(
               engine,
               stackName,
@@ -455,7 +487,8 @@ async function runQueuedNestedCleanup(
               dropped,
               replaced,
               queued.deleted,
-              rowsSettled
+              rowsSettled,
+              marking?.started === true ? (resources) => marking.markerNow(resources) : undefined
             )
           : { superseded: 0, removals: 0 };
       const listedAfter = unrecorded.superseded > 0 ? before : after;
@@ -516,8 +549,14 @@ async function persistDropped(
   dropped: readonly SupersededResourceRecord[],
   replaced: readonly SupersededResourceRecord[] = [],
   removed: ReadonlyArray<{ logicalId: string; record: ResourceState }> = [],
-  rowsSettled: ReadonlyMap<string, number> = new Map()
-): Promise<{ superseded: number; removals: number }> {
+  rowsSettled: ReadonlyMap<string, number> = new Map(),
+  markerAfter?: (resources: Record<string, ResourceState>) => StackState['destroyUnsettled']
+): Promise<{
+  superseded: number;
+  removals: number;
+  saved?: { state: StackState; etag: string };
+  failure?: unknown;
+}> {
   const region = engine.stackRegion;
   let current = fresh;
   for (let attempt = 1; ; attempt++) {
@@ -564,7 +603,11 @@ async function persistDropped(
       rowsChanged = true;
     }
     const rowsDropped = kept !== undefined && kept.length !== (rows as unknown[]).length;
-    if (!rowsDropped && !changed && leaving.length === 0 && !rowsChanged) {
+    const marker = markerAfter?.(resources);
+    const markerChanged =
+      markerAfter !== undefined &&
+      JSON.stringify(marker) !== JSON.stringify(current.state.destroyUnsettled);
+    if (!rowsDropped && !changed && leaving.length === 0 && !rowsChanged && !markerChanged) {
       return { superseded: 0, removals: 0 };
     }
     const { supersededResources: _rows, ...rest } = current.state;
@@ -578,13 +621,20 @@ async function persistDropped(
         : kept.length > 0 && { supersededResources: kept }),
       lastModified: Date.now(),
     };
+    if (markerAfter !== undefined) {
+      if (marker === undefined) delete next.destroyUnsettled;
+      else next.destroyUnsettled = marker;
+    }
     let failure: unknown;
     carryReadOutputs(current.state);
     try {
-      await engine.stateBackend.saveState(stackName, region, engine.withParentInfo(next), {
-        expectedEtag: current.etag,
-      });
-      return { superseded: 0, removals: 0 };
+      const etag = await engine.stateBackend.saveState(
+        stackName,
+        region,
+        engine.withParentInfo(next),
+        { expectedEtag: current.etag }
+      );
+      return { superseded: 0, removals: 0, saved: { state: next, etag } };
     } catch (error) {
       failure = error;
     }
@@ -615,7 +665,7 @@ async function persistDropped(
           safeMsg`  ⚠ Could not record in the state of ${kind} ${displayStackName(stackName)} (region ${region}) that its nested stacks' removed resources were deleted: ${why}. Its next deploy re-runs those nested stacks once`
         );
       }
-      return { superseded: dropped.length, removals: leaving.length };
+      return { superseded: dropped.length, removals: leaving.length, failure };
     }
     current = again;
   }

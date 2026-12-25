@@ -268,6 +268,109 @@ redeploy_and_assert() { # usage: redeploy_and_assert kill|force-quit
   assert_all_live "$1" || { echo "FAIL: $1: an AWS read failed while checking the resources" >&2; exit 1; }
 }
 
+# A deploy removing the stream, stopped once AWS reports the stream DELETING while the deploy's
+# cleanup still waits on that delete (#9207).
+run_interrupted_removal() { # usage: run_interrupted_removal kill|force-quit
+  local mode="$1" log="${LOG_DIR}/removal-$1.log" rc waited=0 status
+  CDKD_TEST_DROP_STREAM=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes >"${log}" 2>&1 &
+  DESTROY_PID=$!
+  while true; do
+    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
+      echo "FAIL: removal-${mode}: the deploy exited before the stream's delete could be interrupted" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    if grep -qF 'Deleting 1 resource(s)' <<<"$(strip_ansi "${log}")"; then
+      status="gone"
+      if ! gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}"; then
+        status="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" \
+          --query StreamDescriptionSummary.StreamStatus --output text)" || return 1
+      fi
+      [ "${status}" = "ACTIVE" ] || break
+    fi
+    if [ "${waited}" -ge 600 ]; then
+      echo "FAIL: removal-${mode}: the stream's delete did not start within 300 s" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    sleep 0.5
+    waited=$((waited + 1))
+  done
+  if [ "${mode}" = "kill" ]; then
+    kill -KILL "${DESTROY_PID}"
+  else
+    kill -INT "${DESTROY_PID}"
+    sleep 0.2
+    kill -INT "${DESTROY_PID}"
+  fi
+  rc=0
+  wait "${DESTROY_PID}" || rc=$?
+  DESTROY_PID=""
+  echo "    deploy output (rc ${rc}, stream ${status} at the stop):"
+  sed 's/^/      | /' "${log}"
+  if [ "${mode}" = "kill" ] && [ "${rc}" -ne 137 ]; then
+    echo "FAIL: removal-kill: the deploy exited ${rc}, expected 137" >&2
+    exit 1
+  fi
+  if [ "${mode}" = "force-quit" ] && [ "${rc}" -ne 130 ]; then
+    echo "FAIL: removal-force-quit: the deploy exited ${rc}, expected 130" >&2
+    exit 1
+  fi
+}
+
+# Before the redeploy clears it: the stream's record kept, named by a deploy marker. Prints the
+# verdict line; the arm fails on it after the symptom check, so a pre-fix run reaches the symptom.
+removal_marker_verdict() { # usage: removal_marker_verdict kill|force-quit
+  local body id
+  body="$(state_body)" || { echo "FAIL: removal-$1: no state.json after the interrupted deploy"; return 0; }
+  id="$(jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::Kinesis::Stream") | .key] | .[0] // ""' <<<"${body}")" \
+    || { echo "FAIL: removal-$1: state.json is not readable JSON"; return 0; }
+  if [ -z "${id}" ]; then
+    echo "FAIL: removal-$1: the stream's record left state before the stop, so nothing was interrupted"
+    return 0
+  fi
+  if ! jq -e --arg id "${id}" '.destroyUnsettled.by == "deploy" and ((.destroyUnsettled.inFlight // []) | index($id)) != null' <<<"${body}" >/dev/null; then
+    echo "FAIL: removal-$1: state.json keeps ${id} with no deploy marker naming it: $(jq -c '.destroyUnsettled // null' <<<"${body}")"
+    return 0
+  fi
+  if [ "$1" = "force-quit" ] && ! jq -e --arg id "${id}" '.destroyUnsettled.inFlight == [$id]' <<<"${body}" >/dev/null; then
+    echo "FAIL: removal-force-quit: the force-quit did not narrow the marker to ${id}: $(jq -c '.destroyUnsettled' <<<"${body}")"
+    return 0
+  fi
+  echo "OK: removal-$1: state.json keeps ${id}, marked $(jq -c '.destroyUnsettled | del(.since)' <<<"${body}")"
+}
+
+redeploy_after_removal() { # usage: redeploy_after_removal kill|force-quit
+  local log="${LOG_DIR}/readd-$1.log" n
+  if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}" >/dev/null 2>&1; then
+    node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
+      --stack-region "${REGION}" --yes
+  fi
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes >"${log}" 2>&1 || {
+    echo "FAIL: removal-$1: the deploy adding the stream back failed:" >&2
+    cat "${log}" >&2
+    exit 1
+  }
+  sed 's/^/      | /' "${log}"
+  if gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}"; then
+    echo "FAIL: removal-$1: the deploy adding the stream back left it missing from AWS" >&2
+    exit 1
+  fi
+  n="$(grep -cF 'was deleted by an earlier cdkd deploy; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
+  if [ "${n}" -ne 1 ]; then
+    echo "FAIL: removal-$1: expected 1 re-created line naming the interrupted deploy, got ${n}" >&2
+    exit 1
+  fi
+  echo "    OK: removal-$1: the deploy re-created the stream the interrupted deploy deleted"
+  assert_all_live "removal-$1" || { echo "FAIL: removal-$1: an AWS read failed while checking the resources" >&2; exit 1; }
+  if jq -e 'has("destroyUnsettled")' <<<"$(state_body)" >/dev/null; then
+    echo "FAIL: removal-$1: state.json still carries a marker after the deploy settled it" >&2
+    exit 1
+  fi
+}
+
 if [ -z "${STATE_BUCKET:-}" ]; then
   echo "FAIL: STATE_BUCKET env var is required" >&2
   exit 1
@@ -290,8 +393,10 @@ echo "==> Phase 1: deploy"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_all_live "initial deploy" || { echo "FAIL: initial deploy: an AWS read failed while checking the resources" >&2; exit 1; }
 
-# CDKD_INTEG_DESTROY_STOP_MODES runs one arm alone (a pre-fix probe reaches the second arm this way).
+# CDKD_INTEG_DESTROY_STOP_MODES runs one arm alone (a pre-fix probe reaches the second arm this way);
+# `none` runs none of them.
 for mode in ${CDKD_INTEG_DESTROY_STOP_MODES:-kill force-quit}; do
+  [ "${mode}" = "none" ] && continue
   case "${mode}" in kill|force-quit) ;; *) echo "FAIL: unknown stop mode '${mode}'" >&2; exit 1 ;; esac
   echo "==> Phase: destroy interrupted by ${mode} after the first deleted line"
   run_interrupted_destroy "${mode}"
@@ -299,6 +404,20 @@ for mode in ${CDKD_INTEG_DESTROY_STOP_MODES:-kill force-quit}; do
   wait_deletes_settle
   echo "==> Phase: deploy after the ${mode}"
   redeploy_and_assert "${mode}"
+done
+
+# CDKD_INTEG_REMOVAL_STOP_MODES likewise for the removal-cleanup arms (#9207).
+for mode in ${CDKD_INTEG_REMOVAL_STOP_MODES:-force-quit kill}; do
+  [ "${mode}" = "none" ] && continue
+  case "${mode}" in kill|force-quit) ;; *) echo "FAIL: unknown removal stop mode '${mode}'" >&2; exit 1 ;; esac
+  echo "==> Phase: deploy removing the stream, interrupted by ${mode} while AWS deletes it"
+  run_interrupted_removal "${mode}"
+  verdict="$(removal_marker_verdict "${mode}")"
+  echo "    ${verdict}"
+  wait_deletes_settle
+  echo "==> Phase: deploy adding the stream back after the ${mode}"
+  redeploy_after_removal "${mode}"
+  case "${verdict}" in FAIL:*) echo "${verdict}" >&2; exit 1 ;; esac
 done
 
 echo "==> Final: destroy to completion"

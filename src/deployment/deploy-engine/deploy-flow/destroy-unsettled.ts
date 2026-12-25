@@ -1,4 +1,8 @@
-import { destroySuspectsOf, destroyUnsettledMarker } from '../../../state/destroy-unsettled.js';
+import {
+  destroySuspectsOf,
+  destroyUnsettledMarker,
+  unsettledByDeploy,
+} from '../../../state/destroy-unsettled.js';
 import { nestedChildStackName } from '../../nested-child-journal.js';
 import { DELETED_OUTSIDE_READ_TIMEOUT_MS } from '../../deleted-outside-cdkd.js';
 import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
@@ -125,16 +129,18 @@ function suspectRecords(state: StackState): Array<[string, ResourceState]> {
 }
 
 /**
- * An interrupted destroy may have deleted resources whose records it kept: drop each one AWS
- * reports gone so the diff re-creates it. One AWS still reports may still be deleting, so it stays
- * suspect until the window since the destroy has passed.
+ * Drops each suspect record AWS reports gone so the diff re-creates it; one still reported stays
+ * suspect inside the window. An unreadable one outside `declared` is planned as a delete: no refusal.
  */
 export async function reconcileDestroyUnsettled(
   deps: DestroyUnsettledDeps,
   stackName: string,
-  state: StackState
+  state: StackState,
+  declared?: ReadonlySet<string>
 ): Promise<number> {
   if (destroySuspectsOf(state) === undefined) return 0;
+  const by = unsettledByDeploy(state) ? 'an earlier cdkd deploy' : 'an interrupted cdkd destroy';
+  const byDeploy = unsettledByDeploy(state);
   const suspects = suspectRecords(state);
   const verdicts = new Map<string, SuspectVerdict>();
   let next = 0;
@@ -148,14 +154,16 @@ export async function reconcileDestroyUnsettled(
     Array.from({ length: Math.min(READ_CONCURRENCY, suspects.length) }, () => worker())
   );
 
-  const unreadable = suspects.filter(([id]) => verdicts.get(id) === 'unreadable');
-  if (unreadable.length > 0) throw destroyUnsettledRefusal(stackName, unreadable);
+  const refused = suspects.filter(
+    ([id]) => verdicts.get(id) === 'unreadable' && (declared === undefined || declared.has(id))
+  );
+  if (refused.length > 0) throw destroyUnsettledRefusal(stackName, refused, byDeploy);
 
   const gone = suspects.filter(([id]) => verdicts.get(id) === 'gone');
   for (const [logicalId, record] of gone) {
-    deps.logger.info(
-      safeMsg`${logicalId} (${record.resourceType}) was deleted by an interrupted cdkd destroy; re-creating it.`
-    );
+    const next =
+      declared === undefined || declared.has(logicalId) ? 're-creating it' : 'dropping its record';
+    deps.logger.info(safeMsg`${logicalId} (${record.resourceType}) was deleted by ${by}; ${next}.`);
     delete state.resources[logicalId];
   }
   // The re-create takes the next name generation, as for any record that leaves.
@@ -166,14 +174,17 @@ export async function reconcileDestroyUnsettled(
       gone.map(([logicalId, record]) => ({ logicalId, record }))
     )
   );
-  const present = suspects.filter(([id]) => verdicts.get(id) === 'present').map(([id]) => id);
+  const present = suspects.filter(([id]) => verdicts.get(id) !== 'gone').map(([id]) => id);
   const now = (deps.now ?? Date.now)();
   const since = markerSince(state) ?? now;
   if (present.length > 0 && now - since < DESTROY_SETTLE_WINDOW_MS) {
-    state.destroyUnsettled = destroyUnsettledMarker(since, present, now);
+    state.destroyUnsettled = destroyUnsettledMarker(since, present, now, byDeploy);
+    const how = present.every((id) => verdicts.get(id) === 'present')
+      ? 'still exist in AWS'
+      : 'were not confirmed gone from AWS';
     deps.logger.warn(
-      safeMsg`${present.length} resource(s) an interrupted cdkd destroy of ${stackName} may still be ` +
-        'deleting still exist in AWS: their records are kept, and the next deploy checks them again.'
+      safeMsg`${present.length} resource(s) ${by} of ${stackName} may still be ` +
+        safeMsg`deleting ${how}: their records are kept, and the next deploy checks them again.`
     );
   } else {
     delete state.destroyUnsettled;
@@ -188,7 +199,8 @@ function markerSince(state: StackState): number | undefined {
 
 function destroyUnsettledRefusal(
   stackName: string,
-  unreadable: ReadonlyArray<[string, ResourceState]>
+  unreadable: ReadonlyArray<[string, ResourceState]>,
+  byDeploy: boolean
 ): CdkdError {
   const named = unreadable
     .map(([id, record]) => `${displaySafe(id)} (${displaySafe(record.resourceType)})`)
@@ -201,6 +213,17 @@ function destroyUnsettledRefusal(
   const custom = unreadable.some(([, record]) => isCustomResourceType(record.resourceType))
     ? ' (a custom resource cannot be checked)'
     : '';
+  if (byDeploy) {
+    return new CdkdError(
+      safeMsg`The last cdkd deploy of ${stackName} did not confirm deleting the resources removed ` +
+        `from its template, and cdkd could not read whether these resources it may have deleted ` +
+        `still exist${custom}: ${named}. Deploying now could leave the stack without them while its ` +
+        `state names them, so nothing was deployed. For a resource you confirmed is gone from AWS, ` +
+        `drop its record so the next deploy re-creates it:\n  ${orphan}\nor remove it from the ` +
+        `template again: a deploy without it deletes it and checks nothing.`,
+      'DEPLOY_DESTROY_UNSETTLED_UNREADABLE'
+    );
+  }
   return new CdkdError(
     safeMsg`The last cdkd destroy of ${stackName} was interrupted, and cdkd could not read whether ` +
       `these resources it may have deleted still exist${custom}: ${named}. Deploying now could leave the ` +

@@ -273,6 +273,8 @@ gates:
       - "src/cli/commands/destroy-runner/unsettled-marker.ts"
       - "src/cli/commands/stack-lock-guard.ts"
       - "src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts"
+      - "src/deployment/deploy-engine/execute/cleanup-removals.ts"
+      - "src/deployment/deploy-engine/execute/removal-marker.ts"
       - "src/cli/commands/rollback/replay.ts"
       - "src/cli/commands/rollback/ledger-hold.ts"
       - "src/cli/commands/rollback/superseded-segments.ts"
