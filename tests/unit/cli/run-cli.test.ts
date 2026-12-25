@@ -148,6 +148,13 @@ describe('runCli (issue #3939)', () => {
     expect(result.stderr).not.toContain(unsettledCommandMessage());
   }, SPAWN_TIMEOUT_MS + 5_000);
 
+  it('a string rejection prints bare, with its control characters stripped', () => {
+    const result = runMain("throw 'boom\\x1b[2J';");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Fatal error: boom\n');
+    expect(result.stderr).not.toContain('\x1b');
+  }, SPAWN_TIMEOUT_MS + 5_000);
+
   // go-to-k/cdkd#6251: an option-value usage error prints its message only.
   it('a CliUsageError prints its message and exits with its code, with no Fatal error or stack', () => {
     const result = runMain(

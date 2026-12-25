@@ -215,12 +215,12 @@ function destroyUnsettledRefusal(
     : '';
   if (byDeploy) {
     return new CdkdError(
-      safeMsg`The last cdkd deploy of ${stackName} did not confirm deleting the resources removed ` +
-        `from its template, and cdkd could not read whether these resources it may have deleted ` +
+      safeMsg`The last cdkd deploy of ${stackName} did not confirm deleting the resources it removed ` +
+        `from its template or replaced, and cdkd could not read whether these resources it may have deleted ` +
         `still exist${custom}: ${named}. Deploying now could leave the stack without them while its ` +
         `state names them, so nothing was deployed. For a resource you confirmed is gone from AWS, ` +
         `drop its record so the next deploy re-creates it:\n  ${orphan}\nor remove it from the ` +
-        `template again: a deploy without it deletes it and checks nothing.`,
+        `template: a deploy without it deletes it and checks nothing.`,
       'DEPLOY_DESTROY_UNSETTLED_UNREADABLE'
     );
   }

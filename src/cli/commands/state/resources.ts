@@ -33,6 +33,7 @@ import {
   repairRenderedContainers,
 } from './show-containers.js';
 import { borrowedSecretSegments } from './borrowed-secret-segments.js';
+import { writeStdout } from '../../../utils/terminal-write.js';
 
 async function stateResourcesCommand(
   stackName: string,
@@ -157,7 +158,7 @@ export async function printStackResources(
     if (lines[lines.length - 1] === '') {
       lines.pop();
     }
-    process.stdout.write(`${lines.join('\n')}\n`);
+    writeStdout(`${lines.join('\n')}\n`);
     return;
   }
 
@@ -169,7 +170,7 @@ export async function printStackResources(
   const idWidth = Math.max(...rows.map((r) => r.logicalId.length));
   const typeWidth = Math.max(...rows.map((r) => r.resourceType.length));
   for (const row of rows) {
-    process.stdout.write(
+    writeStdout(
       `${row.logicalId.padEnd(idWidth)}  ${row.resourceType.padEnd(typeWidth)}  ${displayPhysicalId(row.resourceType, row.physicalId)}\n`
     );
   }

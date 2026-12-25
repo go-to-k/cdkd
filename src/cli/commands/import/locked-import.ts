@@ -457,7 +457,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     const breakdown =
       preservedCount > 0 ? ` (${importedCount} new/overwritten + ${preservedCount} preserved)` : '';
     const ok = await confirmPrompt(
-      `Write state for ${stackInfo.stackName} (${targetRegion}) ` +
+      `Write state for ${displaySafe(stackInfo.stackName)} (${displaySafe(targetRegion, { asciiOnly: true })}) ` +
         `with ${totalAfter} resource(s)${breakdown}?`
     );
     if (!ok) {

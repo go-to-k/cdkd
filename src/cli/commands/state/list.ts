@@ -24,6 +24,7 @@ import {
   formatStackRefSafe,
 } from './refs.js';
 import { setupStateBackend, sortRefs } from './setup.js';
+import { writeStdout } from '../../../utils/terminal-write.js';
 
 async function stateListCommand(options: {
   long: boolean;
@@ -56,7 +57,7 @@ async function stateListCommand(options: {
     // read` script.
     if (!options.long && !options.json) {
       for (const ref of refs) {
-        process.stdout.write(`${formatStackRefSafe(ref)}\n`);
+        writeStdout(`${formatStackRefSafe(ref)}\n`);
       }
       return;
     }
@@ -152,7 +153,7 @@ async function stateListCommand(options: {
       if (lines[lines.length - 1] === '') {
         lines.pop();
       }
-      process.stdout.write(`${lines.join('\n')}\n`);
+      writeStdout(`${lines.join('\n')}\n`);
     }
   } finally {
     setup.dispose();
@@ -209,7 +210,7 @@ async function renderTreeMode(
       ...(node.region ? { region: node.region } : {}),
     })
   );
-  process.stdout.write(`${rendered}\n`);
+  writeStdout(`${rendered}\n`);
 }
 
 export function createStateListCommand(): Command {

@@ -1,3 +1,4 @@
+import { displayIdent, displaySafe } from '../../../utils/display-safe.js';
 import { getLogger } from '../../../utils/logger.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import type { DiscoveredRoute } from '../../../local/route-discovery.js';
@@ -26,37 +27,43 @@ import {
   servedLambdaKeyFor,
   groupStackName,
 } from './served-lambdas.js';
+import { writeStdout } from '../../../utils/terminal-write.js';
 
 function printRouteTable(routes: readonly RouteWithAuth[]): void {
-  const flat = routes.map((r) => r.route);
-  const sorted = [...flat].sort((a, b) => {
-    if (a.pathPattern !== b.pathPattern) return a.pathPattern.localeCompare(b.pathPattern);
-    return a.method.localeCompare(b.method);
-  });
-  const methodWidth = Math.max(...sorted.map((r) => r.method.length), 6);
-  const pathWidth = Math.max(...sorted.map((r) => r.pathPattern.length), 8);
-  process.stdout.write('Discovered routes:\n');
-  for (const r of sorted) {
-    const sourceLabel =
-      r.source === 'http-api'
-        ? 'HTTP API'
-        : r.source === 'rest-v1'
-          ? `REST v1, stage '${r.stage}'`
-          : 'Function URL';
-    const target = r.mockCors
-      ? '[MOCK CORS preflight]'
-      : r.unsupported
-        ? '[501 Not Implemented]'
-        : r.serviceIntegration
-          ? `[${r.serviceIntegration.subtype}]`
-          : r.restV1Integration
-            ? formatRestV1IntegrationLabel(r.restV1Integration)
-            : r.lambdaLogicalId;
-    process.stdout.write(
-      `  ${r.method.padEnd(methodWidth)}  ${r.pathPattern.padEnd(pathWidth)}  to ${target}  (${sourceLabel})\n`
+  // Template values (PathPart, RouteKey, Uri, hierarchical ids): sanitize before measuring widths.
+  const rows = routes
+    .map(({ route: r }) => ({
+      method: displaySafe(r.method),
+      path: displaySafe(r.pathPattern),
+      target: routeTargetLabel(r),
+      source:
+        r.source === 'http-api'
+          ? 'HTTP API'
+          : r.source === 'rest-v1'
+            ? `REST v1, stage ${displayIdent(r.stage)}`
+            : 'Function URL',
+    }))
+    .sort((a, b) => {
+      if (a.path !== b.path) return a.path.localeCompare(b.path);
+      return a.method.localeCompare(b.method);
+    });
+  const methodWidth = Math.max(...rows.map((r) => r.method.length), 6);
+  const pathWidth = Math.max(...rows.map((r) => r.path.length), 8);
+  writeStdout('Discovered routes:\n');
+  for (const r of rows) {
+    writeStdout(
+      `  ${r.method.padEnd(methodWidth)}  ${r.path.padEnd(pathWidth)}  to ${r.target}  (${r.source})\n`
     );
   }
-  process.stdout.write('\n');
+  writeStdout('\n');
+}
+
+function routeTargetLabel(r: DiscoveredRoute): string {
+  if (r.mockCors) return '[MOCK CORS preflight]';
+  if (r.unsupported) return '[501 Not Implemented]';
+  if (r.serviceIntegration) return `[${displaySafe(r.serviceIntegration.subtype)}]`;
+  if (r.restV1Integration) return formatRestV1IntegrationLabel(r.restV1Integration);
+  return displaySafe(r.lambdaLogicalId);
 }
 
 function formatRestV1IntegrationLabel(
@@ -66,11 +73,11 @@ function formatRestV1IntegrationLabel(
     case 'mock':
       return '[MOCK]';
     case 'http-proxy':
-      return `[HTTP_PROXY ${integration.uri}]`;
+      return `[HTTP_PROXY ${displaySafe(integration.uri)}]`;
     case 'http':
-      return `[HTTP ${integration.uri}]`;
+      return `[HTTP ${displaySafe(integration.uri)}]`;
     case 'aws-lambda':
-      return `${integration.lambdaLogicalId} [AWS]`;
+      return `${displaySafe(integration.lambdaLogicalId)} [AWS]`;
   }
 }
 
@@ -234,8 +241,9 @@ export function corsConfigForGroup(
 
 export function printPerServerRouteTables(servers: readonly BootedApiServer[]): void {
   for (const { group, server } of servers) {
-    process.stdout.write(
-      `\n${group.displayName}  (http://${formatAuthority(server.host, server.port)})\n`
+    writeStdout(
+      // cdkd-raw-beside-safe: the authority is the operator's --host and the bound port
+      `\n${displaySafe(group.displayName)}  (http://${formatAuthority(server.host, server.port)})\n`
     );
     printRouteTable(group.routes);
   }

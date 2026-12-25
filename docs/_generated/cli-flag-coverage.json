@@ -843,6 +843,7 @@
         "create-only-resolved-move",
         "cross-stack-replace-consumer-rollback",
         "deletion-policy-snapshot",
+        "destroy-force-quit-inflight",
         "diff-fail-on-destructive",
         "drift-cc-unset-keys",
         "drift-revert",
@@ -2726,6 +2727,7 @@
       "integs": [
         "cc-late-apply-rollback",
         "cognito-domain-replace-revert",
+        "destroy-force-quit-inflight",
         "elasticache-replicationgroup-getatt",
         "elbv2-same-name-replacement",
         "eventbridge-pipes",
