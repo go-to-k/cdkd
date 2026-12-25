@@ -1458,6 +1458,42 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     '(a) Policy declares access on the separate access point MrapName.',
   ],
   [
+    'AWS::S3::AccessPoint',
+    '(b) Bucket names a separate bucket. Name, Policy and network settings define the entry point; the objects stay in the bucket.',
+  ],
+  [
+    'AWS::S3Express::AccessPoint',
+    '(b) Bucket names a separate directory bucket. Name, Policy and Scope define the entry point; the objects stay in the bucket.',
+  ],
+  [
+    'AWS::S3Outposts::AccessPoint',
+    '(b) Bucket names a separate Outposts bucket. Name, Policy and VpcConfiguration define the entry point.',
+  ],
+  [
+    'AWS::S3::MultiRegionAccessPoint',
+    '(b) Regions names separate buckets. Replication between them is configured on the buckets.',
+  ],
+  [
+    'AWS::S3::AccessGrant',
+    '(a) Grantee, Permission and the location configuration declare the grant on a separate location.',
+  ],
+  [
+    'AWS::S3::AccessGrantsLocation',
+    '(a) LocationScope and IamRoleArn declare the location. The data under the scope stays in S3.',
+  ],
+  [
+    'AWS::S3Files::FileSystemPolicy',
+    '(a) Policy declares access on a separate FileSystemId.',
+  ],
+  [
+    'AWS::S3Outposts::BucketPolicy',
+    '(a) PolicyDocument declares access on a separate Bucket. The objects stay in it.',
+  ],
+  [
+    'AWS::S3Vectors::VectorBucketPolicy',
+    '(a) Policy declares access on a separate vector bucket. The vectors stay in it.',
+  ],
+  [
     'AWS::MSK::ClusterPolicy',
     '(a) Policy declares access on a separate ClusterArn. The topics stay in it.',
   ],
@@ -1879,7 +1915,7 @@ const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-le
 export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
 
 /** Ratchet ceiling: lower it when a baseline line leaves; never add a new type to the baseline. */
-export const MAX_UNREVIEWED_BASELINE = 1288;
+export const MAX_UNREVIEWED_BASELINE = 1279;
 
 export const MIN_REGISTRY_POPULATION = 1700;
 
