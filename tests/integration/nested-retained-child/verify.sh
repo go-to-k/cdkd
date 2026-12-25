@@ -49,6 +49,8 @@ RUN_ID="$(node -p "require('node:crypto').randomBytes(6).toString('hex')")"
 KEPT_QUEUE_NAME="${STACK}-k-${RUN_ID}"
 READD_QUEUE_NAME="${STACK}-r-${RUN_ID}"
 FAILED_QUEUE_NAME="${STACK}-f-${RUN_ID}"
+# SQS refuses a name deleted under 60 s ago: the row re-added for good takes a fresh one.
+NEW_QUEUE_NAME="${STACK}-n-${RUN_ID}"
 PARENT_STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CHILD_STATE_KEY="cdkd/${CHILD_STACK}/${REGION}/state.json"
 LOG_DIR="$(mktemp -d)"
@@ -96,7 +98,7 @@ cleanup() {
     echo "[verify] cleanup: cdkd state destroy ${name}"
     ${CLI} state destroy "${name}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes || true
   done
-  for q in "${KEPT_QUEUE_NAME}" "${READD_QUEUE_NAME}" "${FAILED_QUEUE_NAME}"; do
+  for q in "${KEPT_QUEUE_NAME}" "${READD_QUEUE_NAME}" "${FAILED_QUEUE_NAME}" "${NEW_QUEUE_NAME}"; do
     url="$(queue_url "${q}" 2>/dev/null)"
     [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${REGION}" >/dev/null 2>&1
   done
@@ -256,7 +258,12 @@ if [ "$(printf '%s\n' "${FAILED_STACK}" | grep -c .)" -ne 1 ]; then
   echo "[verify] FAIL: expected one more kept-stack record beside ${KEPT_STACK}, got: '${FAILED_STACK}'"
   exit 1
 fi
-FAILED_URL="$(queue_url "${FAILED_QUEUE_NAME}")"
+FAILED_URL="$(queue_url "${FAILED_QUEUE_NAME}" 2>"${LOG_DIR}/failed-queue.err" || true)"
+if [ -z "${FAILED_URL}" ]; then
+  echo "[verify] FAIL: the Retain rollback did not keep the rolled-back child's queue ${FAILED_QUEUE_NAME}"
+  cat "${LOG_DIR}/failed-queue.err" || true
+  exit 1
+fi
 if [ "$(read_state "cdkd/${FAILED_STACK}/${REGION}/state.json" | jq -r '.resources.KeptQueue.physicalId // empty')" != "${FAILED_URL}" ]; then
   echo "[verify] FAIL: the second kept stack does not hold the rolled-back child's live queue"
   exit 1
@@ -273,10 +280,10 @@ assert_gone "the second kept stack's destroy left its queue ${FAILED_QUEUE_NAME}
 echo "[verify] step 4b ok: kept as ${FAILED_STACK}, then destroyed"
 
 echo "[verify] step 5: re-add the row for good: a new, empty child"
-CHILD_QUEUE_NAME="${READD_QUEUE_NAME}" ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+CHILD_QUEUE_NAME="${NEW_QUEUE_NAME}" ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   > "${LOG_DIR}/deploy3.log" 2>&1 || { sed 's/^/  /' "${LOG_DIR}/deploy3.log"; echo "[verify] FAIL: deploy 3"; exit 1; }
 NEW_URL="$(read_state "${CHILD_STATE_KEY}" | jq -r '.resources.KeptQueue.physicalId // empty')"
-if [ -z "${NEW_URL}" ] || [ "${NEW_URL}" = "${KEPT_URL}" ] || [ "${NEW_URL}" != "$(queue_url "${READD_QUEUE_NAME}")" ]; then
+if [ -z "${NEW_URL}" ] || [ "${NEW_URL}" = "${KEPT_URL}" ] || [ "${NEW_URL}" != "$(queue_url "${NEW_QUEUE_NAME}")" ]; then
   echo "[verify] FAIL: the re-added row's child does not hold its own new queue (${NEW_URL:-none})"
   exit 1
 fi
@@ -291,7 +298,7 @@ if state_present "cdkd/${KEPT_STACK}/${REGION}/state.json"; then
   echo "[verify] FAIL: the kept stack's record survived its destroy"
   exit 1
 fi
-if [ "$(queue_url "${READD_QUEUE_NAME}")" != "${NEW_URL}" ]; then
+if [ "$(queue_url "${NEW_QUEUE_NAME}")" != "${NEW_URL}" ]; then
   echo "[verify] FAIL: destroying the kept stack touched the re-added row's queue"
   exit 1
 fi
@@ -316,7 +323,7 @@ if [ "$(printf '%s\n' "${KEPT_STACK_2}" | grep -c .)" -ne 1 ] || [ "${KEPT_STACK
   exit 1
 fi
 if [ "$(read_state "cdkd/${KEPT_STACK_2}/${REGION}/state.json" | jq -r '.resources.KeptQueue.physicalId // empty')" != "${NEW_URL}" ] \
-  || [ "$(queue_url "${READD_QUEUE_NAME}")" != "${NEW_URL}" ]; then
+  || [ "$(queue_url "${NEW_QUEUE_NAME}")" != "${NEW_URL}" ]; then
   echo "[verify] FAIL: the second kept stack does not hold the live re-added queue"
   exit 1
 fi
@@ -324,8 +331,8 @@ ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}
   || { sed 's/^/  /' "${LOG_DIR}/destroy2.log"; echo "[verify] FAIL: destroy 2"; exit 1; }
 ${CLI} state destroy "${KEPT_STACK_2}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes \
   > "${LOG_DIR}/destroy-kept2.log" 2>&1 || { sed 's/^/  /' "${LOG_DIR}/destroy-kept2.log"; echo "[verify] FAIL: state destroy ${KEPT_STACK_2}"; exit 1; }
-assert_gone "the second kept stack's destroy left its queue ${READD_QUEUE_NAME}" \
-  aws sqs get-queue-url --queue-name "${READD_QUEUE_NAME}" --region "${REGION}"
+assert_gone "the second kept stack's destroy left its queue ${NEW_QUEUE_NAME}" \
+  aws sqs get-queue-url --queue-name "${NEW_QUEUE_NAME}" --region "${REGION}"
 for key in "${PARENT_STATE_KEY}" "${CHILD_STATE_KEY}" "cdkd/${KEPT_STACK_2}/${REGION}/state.json"; do
   if state_present "${key}"; then echo "[verify] FAIL: ${key} survived"; exit 1; fi
 done
