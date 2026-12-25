@@ -1246,6 +1246,18 @@ describe('a secret that left its key in AWS', () => {
     }
   });
 
+  it('compares the value of a reference that an old snapshot holds in clear', async () => {
+    const { value, secret } = KINDS['reference']!;
+    const h = await movedReadbackHarness(PLAIN_ROUTE);
+    await h.deploy({ Own: { TOKEN: value, PLAIN: 'as-is' } }, { extra: EXTRA });
+    const state = h.states.get(STACK)!;
+    (state.resources['R']!.observedProperties!['Own'] as Bag)['TOKEN'] = secret;
+    expect((await verdictOf(h, state)).exit).toBe(0);
+    edit(h, (live) => void (live['Own'].TOKEN = 'rotated-by-hand'));
+    const { output, exit } = await verdictOf(h, state);
+    expect({ exit, leaks: shows(output, secret) }).toEqual({ exit: 1, leaks: false });
+  });
+
   it.each(['gone', 'null', 'changed'])('a recorded place beside a declared one that is %s: a rename is neither shown nor saved', async (declared) => {
     for (const kind of ['NoEcho parameter', 'piece', 'base64']) {
       const { value, secret } = KINDS[kind]!;
