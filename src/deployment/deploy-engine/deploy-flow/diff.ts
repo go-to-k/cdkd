@@ -1,3 +1,4 @@
+import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { settleStackTagChildRuns } from '../../nested-stack-tags.js';
 import { numberParameterText } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
@@ -36,6 +37,7 @@ export async function calculateDeployDiff(
     conditions,
     clock,
     forcedNestedChildRuns,
+    unfinishedChildren,
   }: {
     stackName: string;
     currentState: StackState;
@@ -44,6 +46,7 @@ export async function calculateDeployDiff(
     conditions: Record<string, boolean>;
     clock: PhaseClock;
     forcedNestedChildRuns?: ReadonlySet<string> | undefined;
+    unfinishedChildren?: ReadonlySet<string> | undefined;
   }
 ) {
   await healLegacyLiteralSpellings(engine, currentState, effectiveTemplate);
@@ -154,7 +157,7 @@ export async function calculateDeployDiff(
         engine.stateBackend
       ),
     },
-    forcedNestedChildRuns,
+    unionOfRows(forcedNestedChildRuns, unfinishedChildren),
     engine.options.updatePolicy === true,
     prefixRenameIdsForPlan(stackName, currentState),
     {
@@ -169,6 +172,7 @@ export async function calculateDeployDiff(
       ? engine.options.pinCcApi.logicalIds
       : undefined
   );
+  markUnfinishedChildRuns(changes, unfinishedChildren);
   const expectedChildTags = await settleStackTagChildRuns({
     changes,
     template: effectiveTemplate,

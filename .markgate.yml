@@ -508,6 +508,9 @@ gates:
       - "src/deployment/deploy-engine/unrecorded-creates.ts"
       - "src/cli/commands/destroy-runner/ledger-only-creates.ts"
       - "src/deployment/deploy-engine/name-collision.ts"
+      # unfinished-child/CdkdUnfinishedChild.tla (#9311).
+      - "src/deployment/unfinished-nested-children.ts"
+      - "src/deployment/nested-child-failed-ops.ts"
       # unsent-update/CdkdUnsentUpdate.tla (#9195).
       - "src/deployment/deploy-engine/replacement/run-state.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).

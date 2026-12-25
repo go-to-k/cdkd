@@ -599,3 +599,53 @@ describe('deleteOldIdAfterDeploy when the old properties cannot be prepared (#61
     expect([...printed.info, ...printed.warn].some((l) => l.includes('s3cret-leak'))).toBe(false);
   });
 });
+
+describe('deleteOldIdAfterDeploy when another record names the old id (go-to-k/cdkd#9244)', () => {
+  it('sends no Delete, drops the entry, and says the old id is no longer tracked', async () => {
+    printed.info.length = 0;
+    printed.warn.length = 0;
+    const run = new ReplacementRunState();
+    run.deferredReplacedDeletes = new Map();
+    const host: Pick<StackState, 'supersededResources'> = {};
+    run.supersededHost = host;
+    const oldResource = {
+      physicalId: 'name-1',
+      resourceType: CR,
+      properties: OLD_PROPS,
+      attributes: {},
+      dependencies: [],
+    } as unknown as ResourceState;
+    const resources: Record<string, ResourceState> = {
+      Res: { ...oldResource, physicalId: 'name-2' } as ResourceState,
+      Twin: { ...oldResource, resourceType: 'Custom::Other' } as ResourceState,
+    };
+    const deleteProvider = { delete: vi.fn() } as unknown as ResourceProvider;
+    await deleteOldIdAfterDeploy(
+      run,
+      { logger: getLogger(), options: {}, deployStateResources: () => resources } as unknown as ReplacementDeps,
+      {
+        logicalId: 'Res',
+        oldResource,
+        deleteProvider,
+        deleteProvisionedBy: 'sdk',
+        updateReplacePolicy: undefined,
+        secrets: new Map(),
+        noEchoDeleteValues: async () => undefined,
+      }
+    );
+    // A record of another type only shares the id: the old id is recorded until the cleanup pass.
+    expect(host.supersededResources?.map((e) => e.state.physicalId)).toEqual(['name-1']);
+
+    await run.deferredReplacedDeletes.get('Res')!.retry();
+
+    expect(deleteProvider.delete).not.toHaveBeenCalled();
+    expect(host.supersededResources).toBeUndefined();
+    expect(
+      printed.warn.some(
+        (l) =>
+          l.includes("Res's old physical id (name-1) is not sent a Delete: Twin records the same physical id") &&
+          l.includes('It is no longer tracked by cdkd')
+      )
+    ).toBe(true);
+  });
+});

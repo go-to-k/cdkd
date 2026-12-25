@@ -1,3 +1,7 @@
+import {
+  childFailedOpLeftWarning,
+  nestedChildFailedOps,
+} from '../../../deployment/nested-child-failed-ops.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import { plainOrDescribed } from '../../../utils/pasteable-command.js';
 import {
@@ -185,16 +189,33 @@ export async function previewNestedChildRevert(
     }
     const view: Record<string, ResourceState> = { ...childState.state.resources };
     const lines = [`      ${shown} replays its own journal:`];
+    const failed = nestedChildFailedOps(segments, childState.state.resources);
     for (let s = segments.length - 1; s >= 0; s--) {
       const childOps = splitImportedOps(segments[s]!.operations, segments[s]!);
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
+      const failedPlan = planFailedOps(failed.replay.get(segments[s]!) ?? [], view);
+      for (const item of failedPlan) {
+        lines.push(`    ${failedActionLabel(item, skipFinalSnapshot, failedPlan)}`);
+        if (item.action.startsWith('skip-') || revertedNestedRowIds([item.op]).length === 0) {
+          continue;
+        }
+        const below = nestedChildStackName(childStackName, item.op.logicalId);
+        lines.push(
+          ...(await previewNestedChildRevert(backend, below, region, runId, skipFinalSnapshot)).map(
+            (line) => `    ${line}`
+          )
+        );
+      }
+      applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
       const childPlan = planRollback(childOps.replay, view, new Set<string>(), undefined, {
         outputsPublished: true,
       });
       for (const item of childPlan) lines.push(`    ${actionLabel(item, skipFinalSnapshot)}`);
       applyPlanToPreview(childPlan, view, skipFinalSnapshot);
     }
+    for (const op of failed.left)
+      lines.push(`      - ${childFailedOpLeftWarning(op, childStackName)}`);
     if (lines.length === 1) lines.push('        (nothing to undo)');
     return withPointer(lines);
   } catch (error) {
