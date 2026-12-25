@@ -425,6 +425,11 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
     // An `--accept` recorded another client id: no template action matches.
     const accepted = observed();
     (accepted.DefaultActions[0]!.AuthenticateOidcConfig as Record<string, unknown>)['ClientId'] = 'accepted';
+    // AWS holds neither: a list holding the template's one is the deploy's own (go-to-k/cdkd#9108).
+    live.actions = readActions();
+    (live.actions[0] as { AuthenticateOidcConfig: Record<string, unknown> }).AuthenticateOidcConfig[
+      'ClientId'
+    ] = 'out-of-band';
     mockGetState.mockResolvedValue(
       stack({ properties: templateProps(LITERAL), observedProperties: accepted })
     );

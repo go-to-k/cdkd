@@ -416,6 +416,8 @@ describe('AWS::Glue::Connection authentication configuration (go-to-k/cdkd#8439)
   });
 
   it('a block added after a capture that read none: reported added; a revert is refused before any write, --accept clears it', async () => {
+    // Not the template's block: AWS holding that one is the deploy's own value (go-to-k/cdkd#9108).
+    (live.conn['AuthenticationConfiguration'] as Record<string, unknown>)['SecretArn'] = GLUE_SECRET;
     mockGetState.mockResolvedValue(conn(secretProps(), { observedProperties: observedOf(undefined), ...STAMP }));
     expect(driftedPaths(await runDrift(['--json']))).toEqual(['ConnectionInput.AuthenticationConfiguration']);
     await runDrift(['--revert', '--yes']);

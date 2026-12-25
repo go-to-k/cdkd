@@ -729,6 +729,7 @@ export interface RevertTally {
   totalSucceeded: number;
   totalUnresolvable: number;
   totalUnappliedRefused?: number;
+  totalDeploySentRefused?: number;
   totalDeletedRefRefused?: number;
   totalFeatureStatusUnread?: number;
   reverted: RevertedResource[];

@@ -289,7 +289,7 @@ describe('cdkd drift on a pool whose OFF readback carries the email-OTP leftover
     const baseline = await capturedBaseline();
     expect(baseline['EnabledMfas']).toEqual([EMAIL]);
     expect(baseline['EmailAuthenticationMessage']).toBe(EMAIL_BLOCK.Message);
-    const recorded = record(OFF_PROPERTIES, { ...baseline, UserPoolName: 'recorded-name' });
+    const recorded = record({ ...OFF_PROPERTIES, UserPoolName: 'recorded-name' }, { ...baseline, UserPoolName: 'recorded-name' });
 
     mockGetState.mockResolvedValue(makeState(recorded));
     const drift = await runDrift(['TestStack']);
@@ -331,7 +331,7 @@ describe('cdkd drift on a pool whose OFF readback carries the email-OTP leftover
       ...liveMfa,
       WebAuthnConfiguration: { RelyingPartyId: 'example.com', UserVerification: 'required' },
     };
-    const recorded = record(OFF_PROPERTIES, {
+    const recorded = record({ ...OFF_PROPERTIES, UserPoolName: 'recorded-name' }, {
       ...(await capturedBaseline()),
       UserPoolName: 'recorded-name',
     });
@@ -379,7 +379,7 @@ describe('cdkd drift on a pool whose OFF readback carries the email-OTP leftover
       WebAuthnRelyingPartyID: 'example.com',
       WebAuthnUserVerification: 'required',
     };
-    const recorded = record(properties, {
+    const recorded = record({ ...properties, UserPoolName: 'recorded-name' }, {
       ...(await capturedBaseline()),
       UserPoolName: 'recorded-name',
     });
@@ -430,7 +430,7 @@ describe('cdkd drift on a pool whose OFF readback carries the email-OTP leftover
       EmailAuthenticationMessage: EMAIL_BLOCK.Message,
       EmailAuthenticationSubject: EMAIL_BLOCK.Subject,
     };
-    const recorded = record(optional, {
+    const recorded = record({ ...optional, UserPoolName: 'recorded-name' }, {
       ...(await capturedBaseline()),
       UserPoolName: 'recorded-name',
     });
