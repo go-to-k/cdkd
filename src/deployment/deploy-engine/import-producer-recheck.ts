@@ -35,9 +35,10 @@ export class ImportProducerRecheck {
     return this.retiring.length > 0;
   }
 
-  /** Call only once the save that persisted `recorded` has succeeded. */
-  // Never skip an import the previous record already lists: a refused deploy leaves it listed, and
-  // the destroy that refused it may have scanned before that save.
+  /**
+   * Call only once the save that persisted `recorded` has succeeded. Never skip an import the
+   * previous record lists: a refused deploy leaves it listed, before a destroy's scan saw it.
+   */
   afterSave(recorded: readonly StateImportEntry[], normalizeName: (name: string) => string): void {
     const keyOf = crossStackImportKey(normalizeName);
     const byProducer = new Map<string, StateImportEntry[]>();
