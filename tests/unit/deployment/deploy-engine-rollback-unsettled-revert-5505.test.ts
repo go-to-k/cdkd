@@ -612,6 +612,40 @@ describe('a resource deleted outside cdkd, updated on the SDK route (go-to-k/cdk
     }
   }
 
+  // The read right after the failure finds the resource (still deleting) or cannot answer; it is
+  // gone only later, while the rollback waits.
+  for (const [first, answer] of [
+    ['finds the resource', async () => ({ DeliveryStreamName: 'stream' })],
+    [
+      'fails',
+      async () => {
+        throw new Error('ThrottlingException');
+      },
+    ],
+  ] as const) {
+    it(`never re-creates a resource that goes missing after a first read that ${first}`, async () => {
+      const create = vi.fn(async () => ({ physicalId: 'stream', attributes: {} }));
+      let reads = 0;
+      const run = await deploy({
+        template: encrypted,
+        update: async (_call, context) => {
+          context?.markUnsettled?.(ENC);
+          throw failure('ResourceInUseException');
+        },
+        moving: () => [ENC],
+        live: () => ({}),
+        read: async () => (++reads === 1 ? answer() : RESOURCE_NOT_FOUND),
+        create,
+        options: { unsettledRevertWait: { timeoutMs: 60_000, pollMs: 5 } },
+      });
+      expect(reads).toBeGreaterThan(1);
+      expect(create).not.toHaveBeenCalled();
+      expect(infoed('re-creating')).toBe(false);
+      expect(warned('AWS reports this resource no longer exists (deleted outside cdkd)')).toBe(true);
+      expect(keptForRevertFailed(run)).toBe(false);
+    });
+  }
+
   it('keeps the marks when the read cannot say the resource is gone', async () => {
     const run = await deploy({
       template: encrypted,
@@ -623,6 +657,19 @@ describe('a resource deleted outside cdkd, updated on the SDK route (go-to-k/cdk
       options: { noRollback: true },
     });
     expect(run.saved?.resources['S']?.unsettledProperties).toEqual([ENC]);
+  });
+
+  it.each(['sdk', 'cc-api'] as const)('journals which route made the update (%s)', async (route) => {
+    const run = await deploy({
+      route,
+      template: encrypted,
+      update: failsThen(),
+      options: { noRollback: true },
+    });
+    const ops = run.segments.flatMap((segment) => segment.failedOperations ?? []);
+    expect(ops.map((op) => (op as { updatedViaSdk?: true }).updatedViaSdk)).toEqual([
+      route === 'sdk' ? true : undefined,
+    ]);
   });
 
   it('refuses the next update of an unsettled record as deleted, not as still changing', async () => {

@@ -12,7 +12,8 @@ import {
   withoutUnreadWriteOnlyLeaves,
 } from '../cli/commands/drift/write-only-gaps.js';
 import { withoutServiceAddedEntries } from '../provisioning/cc-service-added-entries.js';
-import { RESOURCE_NOT_FOUND, type ResourceProvider } from '../types/resource.js';
+import type { ResourceProvider } from '../types/resource.js';
+import { readSaysGone } from './deleted-outside-cdkd.js';
 import { DELETED_RESOURCE_REMEDY } from './deleted-resource-remedy.js';
 import { ProvisioningError } from '../utils/error-handler.js';
 import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address.js';
@@ -88,14 +89,9 @@ async function readLive(
 async function isGone(args: Identity): Promise<boolean> {
   const { provider, physicalId, logicalId, resourceType, recordedProperties } = args;
   if (provider.readCurrentState === undefined) return false;
-  try {
-    return (
-      (await provider.readCurrentState(physicalId, logicalId, resourceType, recordedProperties)) ===
-      RESOURCE_NOT_FOUND
-    );
-  } catch {
-    return false;
-  }
+  return readSaysGone(async () =>
+    provider.readCurrentState!(physicalId, logicalId, resourceType, recordedProperties)
+  );
 }
 
 function goneRefusal(args: Identity): ProvisioningError {

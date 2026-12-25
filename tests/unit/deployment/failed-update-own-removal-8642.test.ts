@@ -80,6 +80,8 @@ interface Case {
   siblingHolds: boolean;
   /** The pre-deploy record already names an earlier deploy's unsettled key. */
   earlierUnsettled: boolean;
+  /** An SDK provider made the update; it never removes its resource (go-to-k/cdkd#9318). */
+  viaSdk: boolean;
 }
 
 const caseArb: fc.Arbitrary<Case> = fc.record({
@@ -95,6 +97,7 @@ const caseArb: fc.Arbitrary<Case> = fc.record({
   recreateFails: fc.boolean(),
   siblingHolds: fc.boolean(),
   earlierUnsettled: fc.boolean(),
+  viaSdk: fc.boolean(),
 });
 
 /** The unsettled names the current record carries: this run's and an earlier deploy's. */
@@ -112,6 +115,7 @@ const REMARKED_EXAMPLE: Case = {
   recreateFails: false,
   siblingHolds: false,
   earlierUnsettled: true,
+  viaSdk: false,
 };
 
 /** go-to-k/cdkd#8662: the same, re-created by a later `--revert-failed` that failed automatically. */
@@ -127,6 +131,7 @@ type Expected = 'recreated' | 'recreate-failed' | 'deleted-outside' | 'destroy-d
  * pre-deploy record did not (an earlier deploy's name is no evidence).
  */
 function ownUpdate(c: Case): boolean {
+  if (c.viaSdk) return false;
   // The automatic rollback knows this run's own marks, a name the earlier
   // deploy left and this update marked again included.
   // go-to-k/cdkd#8662: a later `--revert-failed` reads those marks from the journal.
@@ -200,6 +205,7 @@ function harness(c: Case) {
     // What the deploy engine journals from its run's marks (go-to-k/cdkd#8662).
     ...(c.entry === 'revert-failed-journaled' &&
       c.unsettled.length > 0 && { ownUpdateMarked: true as const }),
+    ...(c.viaSdk && { updatedViaSdk: true as const }),
   };
   return { events, warns, infos, update, create, readCurrentState, ctx, current, op };
 }

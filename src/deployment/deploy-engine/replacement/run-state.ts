@@ -1,5 +1,5 @@
 import { deleteChangedNothing } from '../../../provisioning/delete-started.js';
-import type { CompletedOperation } from '../../rollback-executor.js';
+import type { CompletedOperation, FailedOperation } from '../../rollback-executor.js';
 import type { ReplacementAttempt } from '../../../types/rollback-journal.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import { abandonedRequestOf } from '../../../provisioning/wait-abandoned.js';
@@ -101,11 +101,19 @@ export class ReplacementRunState {
     }
   }
 
-  replacementAttemptField(logicalId: string): { replacementAttempt?: ReplacementAttempt } {
+  /** Updates an SDK provider was asked to make: it never removes the resource it updates. */
+  readonly sdkUpdates = new Set<string>();
+
+  /** The journal fields saying what a failed UPDATE may have done to the recorded resource. */
+  updateAttemptFields(
+    logicalId: string
+  ): Pick<FailedOperation, 'replacementAttempt' | 'updatedViaSdk'> {
     const attempt = this.replacementAttempts.get(logicalId);
-    return attempt === undefined || this.oldDeletedBeforeCreate.has(logicalId)
-      ? {}
-      : { replacementAttempt: attempt };
+    return {
+      ...(attempt !== undefined &&
+        !this.oldDeletedBeforeCreate.has(logicalId) && { replacementAttempt: attempt }),
+      ...(this.sdkUpdates.has(logicalId) && { updatedViaSdk: true as const }),
+    };
   }
 
   abandonedReplacementCreates = new Map<string, string>();

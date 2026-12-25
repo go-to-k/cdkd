@@ -177,6 +177,7 @@ export async function updateInPlace(
     engine.logger.info(sdkMigrationNotice(logicalId, resourceType, idPreserved));
   }
   const updateProvider = updateDecision.provider;
+  if (updateDecision.provisionedBy === 'sdk') engine.replacementRun.sdkUpdates.add(logicalId);
   const updateProps =
     updateDecision.provisionedBy === 'cc-api'
       ? withoutGeneratedFallbackName(
@@ -536,9 +537,7 @@ export async function updateInPlace(
           })
         : '';
       const remedy = ccRouteRemedy + notUpdatable;
-      if (updateDecision.provisionedBy === 'sdk') {
-        await dropMarksOfMissingResource(engine, logicalId, currentResource);
-      }
+      await dropMarksOfMissingResource(engine, logicalId, currentResource);
       throw withUpdateFailureRemedy(engine, updateError, logicalId, remedy, updateSecrets);
     }
   }

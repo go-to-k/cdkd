@@ -19,16 +19,21 @@ export function ranOwnUpdateMarks(
  * missing one was deleted outside cdkd. A Cloud Control handler may have deleted it itself.
  */
 export async function dropMarksOfMissingResource(
-  engine: Pick<DeployEngine, 'unsettledMarks' | 'unsettledItemMarks' | 'rollbackDeps'>,
+  engine: Pick<
+    DeployEngine,
+    'unsettledMarks' | 'unsettledItemMarks' | 'rollbackDeps' | 'replacementRun'
+  >,
   logicalId: string,
   record: ResourceState
 ): Promise<void> {
-  if (!ranOwnUpdateMarks(engine, logicalId)) return;
+  if (!engine.replacementRun.sdkUpdates.has(logicalId) || !ranOwnUpdateMarks(engine, logicalId)) {
+    return;
+  }
   const gone = await failedUpdateResourceIsGone(deletedOutsideReadDeps(engine.rollbackDeps()), {
     logicalId,
     changeType: 'UPDATE',
     resourceType: record.resourceType,
-    previousState: record,
+    previousState: { ...record, provisionedBy: 'sdk' },
   });
   if (!gone) return;
   engine.unsettledMarks.delete(logicalId);

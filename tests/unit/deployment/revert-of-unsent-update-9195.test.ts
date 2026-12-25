@@ -627,7 +627,7 @@ it('a delete-first replacement that removed the old copy has its own field', () 
   const run = new ReplacementRunState();
   run.noteReplacementAttempt(ID);
   run.noteOldDeleteSent(ID);
-  expect(run.replacementAttemptField(ID)).toEqual({ replacementAttempt: 'old-delete-sent' });
+  expect(run.updateAttemptFields(ID)).toEqual({ replacementAttempt: 'old-delete-sent' });
   run.oldDeletedBeforeCreate.add(ID);
-  expect(run.replacementAttemptField(ID)).toEqual({});
+  expect(run.updateAttemptFields(ID)).toEqual({});
 });

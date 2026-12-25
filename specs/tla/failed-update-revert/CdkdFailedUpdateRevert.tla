@@ -67,8 +67,10 @@
                     `notfound` kept the marks until MissingMarksNothing
                     (main, #9318): own-update-marks.ts#dropMarksOfMissingResource
                     drops them when AWS reports the resource gone.  Not
-                    modelled: the wait for a marked name to settle, which a
-                    missing resource never does (pinned by unit tests).
+                    modelled (pinned by unit tests): the wait for a marked
+                    name to settle, which a missing resource never does, and
+                    a resource deleted outside cdkd only after Fail, which
+                    the op's updatedViaSdk keeps from being re-created.
 
      ReportApplied  the handler made the whole change and reported a failure;
                     the read does not show it yet (`lag`).
