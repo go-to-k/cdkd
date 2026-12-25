@@ -5,9 +5,12 @@
 import type { ResourceState } from '../../../types/state.js';
 import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import {
+  unsettledItemsField,
   unsettledPropertiesOf,
   unsettledReplacedKeysOf,
+  withoutUnsettledProperties,
   withUnsettledProperties,
+  withUnsettledReplacedKeysOf,
 } from '../../../state/unsettled-properties.js';
 import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -73,9 +76,24 @@ export function unappliedMarkRefusal(
 
 export function withUnappliedMarksKept<R extends ResourceState>(
   settled: R,
-  keys: readonly string[]
+  keys: readonly string[],
+  from: ResourceState
 ): R {
-  return keys.length === 0 ? settled : withUnsettledProperties(settled, keys);
+  return keys.length === 0
+    ? settled
+    : withUnsettledReplacedKeysOf(withUnsettledProperties(settled, keys), from);
+}
+
+/** `existing` carrying only the marks the revert left on `settled`. */
+export function withRevertMarks(existing: ResourceState, settled: ResourceState): ResourceState {
+  const left = unsettledPropertiesOf(settled);
+  return {
+    ...withUnsettledReplacedKeysOf(
+      withUnsettledProperties(withoutUnsettledProperties(existing), left),
+      settled
+    ),
+    ...unsettledItemsField(settled, left),
+  };
 }
 
 export async function refuseUnappliedMarkChanges(
