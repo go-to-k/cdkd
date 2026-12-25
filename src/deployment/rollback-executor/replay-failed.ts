@@ -738,6 +738,7 @@ export async function replayFailedOperationsUnbound(
           );
           const owed = owedMarks();
           const undone = keysUndoneAsSent(op, sentOwn, attemptedProps, resolvedProps);
+          let replacing = false;
           const sendRevert = (desired: Record<string, unknown>) =>
             inOriginalPrefix(() =>
               undoSent(
@@ -750,7 +751,7 @@ export async function replayFailedOperationsUnbound(
                   previous: attemptedProps ?? {},
                   desired,
                   keys: undone,
-                  mayResend: () => options.isInterrupted?.() !== true,
+                  mayResend: () => !replacing && options.isInterrupted?.() !== true,
                   warn: (message) => logger.warn(mask(message)),
                 },
                 (previousSide) =>
@@ -769,7 +770,11 @@ export async function replayFailedOperationsUnbound(
                         replayingState: true,
                         ...(attemptedBag !== undefined && { previousIsAttempted: ownMarksLost(op, current) ? ('marks-lost' as const) : (true as const) }), // prettier-ignore
                         markAttempted: owed.markAttempted,
-                        ...replayReplaceHooks(ctx.deleteMarks, op.logicalId),
+                        ...replayReplaceHooks(
+                          ctx.deleteMarks,
+                          op.logicalId,
+                          () => (replacing = true)
+                        ),
                         recordedAttributes: current.attributes,
                         recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                         ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),

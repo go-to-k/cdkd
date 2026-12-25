@@ -1534,6 +1534,24 @@ describe('an update that fails after AWS accepted a write, in a provider that ma
     expect(run.thrown === undefined).toBe(!replaces);
   });
 
+  it.each([
+    ['sends the revert again from what AWS holds', false, 3],
+    ['does not once the revert has begun a replacement', true, 2],
+  ])('%s', async (_title, replaces, calls) => {
+    const run = await deploy({
+      record: { properties: { DeliveryStreamName: 'stream', Cidrs: ['a'] } },
+      template: templateOf({ DeliveryStreamName: 'stream', Cidrs: ['a', 'open', 'bad'] }),
+      update: async (call, context) => {
+        accept('AuthorizeSecurityGroupIngressCommand');
+        if (call > 1) return;
+        if (call === 1 && replaces) await context?.beforeReplace?.('create-first');
+        throw rejected();
+      },
+      read: async () => ({ Cidrs: ['a', 'open'] }),
+    });
+    expect(run.calls).toHaveLength(calls);
+  });
+
   it('warns of an entry it cannot remove because it holds a secret', async () => {
     const record = { properties: { DeliveryStreamName: 'stream', Keys: ['a'] } };
     const first = await deploy({
