@@ -14,10 +14,6 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const ROOT = join(repoRoot, 'src', 'deployment', 'rollback-executor');
 
 const DELETE_EXEMPT: Record<string, { count: number; reason: string }> = {
-  'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts': {
-    count: 1,
-    reason: "the step's save re-pointed the record at the re-created old resource first",
-  },
   'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': {
     count: 1,
     reason: 'the id moved off; an id a record names is refused before the send',
@@ -43,6 +39,7 @@ function files(dir: string): string[] {
 }
 
 interface Sites {
+  providerDeletes: number;
   deletes: number;
   markedDeletes: number;
   updates: number;
@@ -73,9 +70,17 @@ function hooked(call: ts.CallExpression): boolean {
 
 function sitesOf(path: string): Sites {
   const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
-  const sites: Sites = { deletes: 0, markedDeletes: 0, updates: 0, hookedUpdates: 0 };
+  const sites: Sites = { providerDeletes: 0, deletes: 0, markedDeletes: 0, updates: 0, hookedUpdates: 0 };
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      if (
+        ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === 'delete' &&
+        /provider$/i.test(callee.expression.getText(source))
+      ) {
+        sites.providerDeletes++;
+      }
       const name = calleeName(node);
       if (name === 'deleteWithRollbackRetry') {
         sites.deletes++;
@@ -98,9 +103,16 @@ describe('every replay delete and revert update is marked or exempted (#9242)', 
   it('sees the sites it guards', () => {
     const sum = (pick: (s: Sites) => number): number => all.reduce((n, f) => n + pick(f.sites), 0);
     expect(sum((s) => s.deletes)).toBeGreaterThanOrEqual(7);
-    expect(sum((s) => s.markedDeletes)).toBeGreaterThanOrEqual(4);
+    expect(sum((s) => s.markedDeletes)).toBeGreaterThanOrEqual(5);
     expect(sum((s) => s.updates)).toBeGreaterThanOrEqual(3);
     expect(sum((s) => s.hookedUpdates)).toBeGreaterThanOrEqual(2);
+  });
+
+  it('every provider delete is sent through the retried send the fence counts', () => {
+    const sum = all.reduce((n, f) => n + f.sites.providerDeletes, 0);
+    expect(sum).toBeGreaterThanOrEqual(7);
+    const outside = all.filter((f) => f.sites.providerDeletes > f.sites.deletes).map((f) => f.path);
+    expect(outside).toEqual([]);
   });
 
   it('an unmarked delete is one an exemption counts', () => {

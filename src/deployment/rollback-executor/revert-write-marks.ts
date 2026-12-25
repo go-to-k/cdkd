@@ -37,6 +37,10 @@ export class RevertWriteMarks {
     return this.pending.size;
   }
 
+  has(logicalId: string): boolean {
+    return this.pending.has(logicalId);
+  }
+
   /** The step rewrote the record, or left it as the revert found it. */
   done(logicalId: string): void {
     this.pending.delete(logicalId);

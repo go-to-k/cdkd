@@ -121,8 +121,8 @@ export async function loadStateOrEmpty(
         stackName,
         unsettledRunHead(result.state, stackName) +
           ': its state may name resources ' +
-          `that ${unsettledByDeploy(result.state) ? 'it' : 'destroy'} deleted, which this preview shows unchanged. cdkd deploy checks each one ` +
-          'in AWS first, re-creates what is gone, and refuses when it cannot read one.'
+          `that ${unsettledByDeploy(result.state) ? 'it' : 'destroy'} deleted. This preview reads each one in AWS first, as cdkd deploy ` +
+          'does: one that is gone shows as a create, and one it cannot read makes the deploy refuse.'
       );
     }
     const newerVersion = readOnlyStateVersionOf(result.state);

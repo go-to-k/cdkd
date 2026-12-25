@@ -22,9 +22,13 @@ vi.mock('../../../src/deployment/rollback-executor.js', () => ({
       _ops: unknown[],
       stateResources: Record<string, unknown>,
       _stackName: string,
-      ctx: { deleteMarks?: { beforeDelete(id: string): Promise<void> } },
+      ctx: {
+        deleteMarks?: { beforeDelete(id: string): Promise<void> };
+        beforeRevert?: (id: string) => Promise<void>;
+      },
       options: { afterOp?: (logicalId: string) => Promise<void> }
     ) => {
+      await ctx.beforeRevert?.('U');
       seen.atUpdate = structuredClone(saved.at(-1));
       stateResources['U'] = { ...(stateResources['U'] as object), properties: { Tag: 'v1' } };
       await options.afterOp?.('U');

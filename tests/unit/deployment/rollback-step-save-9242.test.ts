@@ -30,7 +30,7 @@ function engineWith(saveState: (...args: unknown[]) => Promise<string>) {
     withParentInfo: (state: StackState) => state,
     stateBackend: {
       saveState: vi.fn(saveState),
-      readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'other' }),
+      readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'foreign' }),
       stackRef: (stack: string, region: string) => `${stack} (${region})`,
     },
   };
@@ -126,5 +126,8 @@ describe('a step save of the automatic rollback (#9242)', () => {
     expect(engine.logger.warn).toHaveBeenCalledWith(
       expect.stringContaining('Failed to save state after a rollback step')
     );
+    // A refused overwrite (another process wrote the record) stops every later step save.
+    expect(await steps.save(progress())).toBe(false);
+    expect(engine.stateBackend.saveState).toHaveBeenCalledTimes(1);
   });
 });

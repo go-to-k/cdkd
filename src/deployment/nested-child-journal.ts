@@ -111,7 +111,11 @@ import {
 } from './nested-child-failed-ops.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
 import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
-import { replayDeleteMarks, settlingAfterOp } from './rollback-executor/replay-delete-marks.js';
+import {
+  replayDeleteMarks,
+  revertGate,
+  settlingAfterOp,
+} from './rollback-executor/replay-delete-marks.js';
 import { RevertWriteMarks } from './rollback-executor/revert-write-marks.js';
 
 export const NESTED_PENDING_PARENT_REASON = 'nested-pending-parent' as const;
@@ -725,6 +729,14 @@ async function revertNestedChildScoped(args: {
       },
       childStackName
     );
+    execCtx.beforeRevert = revertGate(
+      () => reverts,
+      async () => {
+        await save();
+        return !displacedUnsaved && saver.persisted();
+      },
+      childStackName
+    );
     const saveAfterStep = settlingAfterOp(execCtx.deleteMarks, async (id) => {
       reverts?.done(id);
       await save();
@@ -761,7 +773,6 @@ async function revertNestedChildScoped(args: {
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
       reverts = new RevertWriteMarks(split.replay, stateResources);
-      if (reverts.size > 0) await save();
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>

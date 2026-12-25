@@ -46,6 +46,7 @@ Q_ID="Q63C6E3AB"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR=""
 DESTROY_PID=""
+DIFF_VERDICT=""
 
 sweep_unrecorded_leftovers() {
   (
@@ -576,7 +577,7 @@ rollback_marker_verdict() { # usage: rollback_marker_verdict kill
 
 # Fix forward: the same change with RbBad valid. RbStream is re-created and the queue updated.
 redeploy_fixed_forward() { # usage: redeploy_fixed_forward kill
-  local log="${LOG_DIR}/forward-$1.log" n status vt waited=0
+  local log="${LOG_DIR}/forward-$1.log" n status vt url planned waited=0
   while true; do
     status="$(rb_stream_status)" || return 1
     [ "${status}" = "DELETING" ] || break
@@ -591,6 +592,22 @@ redeploy_fixed_forward() { # usage: redeploy_fixed_forward kill
     node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
       --stack-region "${REGION}" --yes
   fi
+  # The preview must plan what the deploy does: RbStream created, the queue updated.
+  DIFF_VERDICT="OK"
+  if CDKD_TEST_ROLLBACK=true CDKD_TEST_ROLLBACK_FIXED=true node "${LOCAL_DIST}" diff "${STACK}" --json \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null \
+    >"${LOG_DIR}/diff-$1.json" 2>"${LOG_DIR}/diff-$1.err"; then
+    planned="$(node -e '
+      const nodes = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+      const of = (id) => nodes.flatMap((n) => n.changes).find((c) => c.logicalId === id)?.changeType ?? "NONE";
+      console.log(`RbStream=${of("RbStream")} ${process.argv[2]}=${of(process.argv[2])}`);
+    ' "${LOG_DIR}/diff-$1.json" "${Q_ID}")" || return 1
+    [ "${planned}" = "RbStream=CREATE ${Q_ID}=UPDATE" ] \
+      || DIFF_VERDICT="FAIL: rollback-$1: cdkd diff planned '${planned}', expected 'RbStream=CREATE ${Q_ID}=UPDATE'"
+  else
+    DIFF_VERDICT="FAIL: rollback-$1: cdkd diff failed: $(tail -5 "${LOG_DIR}/diff-$1.err")"
+  fi
+  echo "    diff: ${DIFF_VERDICT}"
   CDKD_TEST_ROLLBACK=true CDKD_TEST_ROLLBACK_FIXED=true node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${log}" 2>&1 || {
     echo "FAIL: rollback-$1: the fix-forward deploy failed:" >&2
@@ -600,8 +617,8 @@ redeploy_fixed_forward() { # usage: redeploy_fixed_forward kill
   sed 's/^/      | /' "${log}"
   status="$(rb_stream_status)" || return 1
   [ "${status}" = "ACTIVE" ] || { echo "FAIL: rollback-$1: the fix-forward deploy left RbStream ${status}" >&2; exit 1; }
-  vt="$(aws sqs get-queue-attributes --region "${REGION}" \
-    --queue-url "$(aws sqs get-queue-url --region "${REGION}" --queue-name "${QUEUE_NAME}" --query QueueUrl --output text)" \
+  url="$(aws sqs get-queue-url --region "${REGION}" --queue-name "${QUEUE_NAME}" --query QueueUrl --output text)" || return 1
+  vt="$(aws sqs get-queue-attributes --region "${REGION}" --queue-url "${url}" \
     --attribute-names VisibilityTimeout --query Attributes.VisibilityTimeout --output text)" || return 1
   [ "${vt}" = "60" ] || { echo "FAIL: rollback-$1: the queue's VisibilityTimeout is ${vt} after the fix-forward deploy, expected 60" >&2; exit 1; }
   n="$(grep -cF 'was deleted by an earlier cdkd deploy or rollback; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
@@ -699,6 +716,7 @@ for mode in ${CDKD_INTEG_ROLLBACK_STOP_MODES:-kill}; do
   echo "==> Phase: fix-forward deploy after the ${mode}"
   redeploy_fixed_forward "${mode}" || { echo "FAIL: rollback-${mode}: an AWS read failed" >&2; exit 1; }
   case "${verdict}" in FAIL:*) echo "${verdict}" >&2; exit 1 ;; esac
+  case "${DIFF_VERDICT}" in FAIL:*) echo "${DIFF_VERDICT}" >&2; exit 1 ;; esac
   echo "==> Phase: deploy the base template after the rollback arm"
   restore_after_rollback "${mode}"
 done

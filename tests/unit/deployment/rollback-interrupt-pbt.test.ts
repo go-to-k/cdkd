@@ -79,7 +79,7 @@ const sameValues = (recorded: Record<string, unknown>, live: Record<string, unkn
 
 describe('a killed automatic rollback leaves the next deploy true records (CdkdDestroyInterrupt, Op = "rollback")', () => {
   it('GoneRecordSuspect and DeployConverges at every point a kill can land', async () => {
-    const windows = { gone: 0, revert: 0 };
+    const windows = { created: 0, replaced: 0, revert: 0 };
     await fc.assert(
       fc.asyncProperty(world, async ({ entry, replaced, created, updated }) => {
         const h = replacementHarness();
@@ -98,7 +98,8 @@ describe('a killed automatic rollback leaves the next deploy true records (CdkdD
           // GoneRecordSuspect
           for (const [id, record] of Object.entries(stopped.resources)) {
             if (live.has(record.physicalId)) continue;
-            windows.gone++;
+            if (id.startsWith('C')) windows.created++;
+            if (id.startsWith('L')) windows.replaced++;
             expect(suspects === 'all' || suspects?.has(id), `${id} gone, not suspect`).toBe(true);
           }
           await reconcileDestroyUnsettled(
@@ -130,14 +131,21 @@ describe('a killed automatic rollback leaves the next deploy true records (CdkdD
             expect(sameValues(record.properties, held), `${id} recorded unlike AWS`).toBe(true);
           }
         }
+        // A clean rollback's last save leaves no mark and no unsettled key behind.
+        const last = h.saves.at(-1)!;
+        expect(last.destroyUnsettled, 'marker left after a clean rollback').toBeUndefined();
+        for (const [id, record] of Object.entries(last.resources)) {
+          expect(unsettledPropertiesOf(record).size, `${id} left unsettled`).toBe(0);
+        }
       }),
       {
         seed: Number(process.env['CDKD_PBT_SEED'] ?? 9242),
         numRuns: Number(process.env['CDKD_PBT_RUNS'] ?? 40),
       }
     );
-    // The kills reached a deleted resource's record and an in-flight revert.
-    expect(windows.gone).toBeGreaterThanOrEqual(2);
+    // The kills reached a deleted created resource, a deleted new copy and an in-flight revert.
+    expect(windows.created).toBeGreaterThanOrEqual(2);
+    expect(windows.replaced).toBeGreaterThanOrEqual(2);
     expect(windows.revert).toBeGreaterThanOrEqual(2);
   }, 120_000);
 });

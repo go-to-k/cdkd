@@ -96,6 +96,7 @@ import { withoutUnheldVersions } from '../../../deployment/same-content-versions
 import { segmentCleanupOptions } from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
   replayDeleteMarks,
+  revertGate,
   settlingAfterOp,
 } from '../../../deployment/rollback-executor/replay-delete-marks.js';
 import { RevertWriteMarks } from '../../../deployment/rollback-executor/revert-write-marks.js';
@@ -598,6 +599,14 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       },
       stackName
     );
+    ctx.beforeRevert = revertGate(
+      () => reverts,
+      async () => {
+        await saveState();
+        return stateSaved && !displacedUnsaved;
+      },
+      stackName
+    );
     const saveAfterStep = settlingAfterOp(ctx.deleteMarks, async (logicalId) => {
       reverts?.done(logicalId);
       await saveState();
@@ -650,7 +659,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
         reverts = new RevertWriteMarks(completedOps, stateResources);
-        if (reverts.size > 0) await saveState();
         const cleanup = segmentCleanupOptions(completedOps.length > 0, supersededHost, baseState);
         const displaced = [
           ...completedSplit.displaced,

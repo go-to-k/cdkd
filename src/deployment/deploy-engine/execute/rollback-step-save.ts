@@ -17,7 +17,10 @@ import { RevertWriteMarks } from '../../rollback-executor/revert-write-marks.js'
 import type { CompletedOperation } from '../../rollback-executor.js';
 import { displacedKeyRecorder } from '../../retained-readoption.js';
 import { withPendingHolds } from '../../pending-key-holds.js';
-import { retryStateSaveOverOwnWrite } from '../../../state/state-save-conflict.js';
+import {
+  retryStateSaveOverOwnWrite,
+  StateOverwriteRefusedError,
+} from '../../../state/state-save-conflict.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import type { RollbackStepSaves } from '../rollback/step-saves.js';
@@ -76,11 +79,14 @@ export function rollbackStepSaves(
 ): RollbackStepSaves {
   const keepDisplacedKeys = displacedKeyRecorder(stackName, engine.logger);
   const reverts = new RevertWriteMarks(completedOperations, newResources);
+  // Another process wrote the record: no later step writes over it.
+  let declined = false;
   return {
     host: currentState,
     stackName,
     reverts,
     save: async (progress) => {
+      if (declined) return false;
       if (!(await keepDisplacedKeys(currentState, progress.orphaned))) return false;
       // The holds saved before the first step stand until the rollback's last save.
       const body = engine.withParentInfo(
@@ -109,6 +115,7 @@ export function rollbackStepSaves(
           );
           return true;
         } catch (retryError) {
+          if (retryError instanceof StateOverwriteRefusedError) declined = true;
           engine.logger.warn(
             safeMsg`Failed to save state after a rollback step: ${asIsMessage(describeAwsFailure(retryError).detail)}`
           );

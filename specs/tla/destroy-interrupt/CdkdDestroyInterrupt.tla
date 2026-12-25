@@ -27,6 +27,7 @@
      src/deployment/deploy-engine/rollback/step-saves.ts
      src/deployment/deploy-engine/rollback/perform.ts
      src/deployment/deploy-engine/execute/rollback-step-save.ts
+     src/cli/commands/diff-recursive/unsettled-suspects.ts
 
    Code map (destroy; the removal pass's twin after each "/"):
      MarkAll       write A: the save of `destroyUnsettled` (every record
@@ -73,9 +74,11 @@
 
    Rollback map (Op = "rollback"; odd r: a created resource the rollback
    deletes, even r: an in-place update it reverts):
-     BeginB        the save before the first step naming every in-place
-                   revert's keys `unsettledProperties` (revert-write-marks.ts#RevertWriteMarks,
-                   step-saves.ts#rollbackStepHooks begin).
+     BeginB        the save naming every in-place revert's keys `unsettledProperties`,
+                   which lands before the first revert is sent or the revert is not
+                   sent (revert-write-marks.ts#RevertWriteMarks, replay-delete-marks.ts#revertGate).
+                   A deploy's `cdkd diff` reads the suspects the same way as Deploy
+                   below (diff-recursive/unsettled-suspects.ts).
      MarkB(r)      the marker save naming r before its delete
                    (replay-delete-marks.ts#markedReplayDelete).
      SendB(r)      the delete sent (replay-orphan-delete.ts and the other
@@ -102,7 +105,8 @@
    defeats; "finishClears" clears the marker at Finish over an abandoned
    delete. For Op = "rollback", "none" is main before #9242 (one save after the
    whole rollback); "stepOnly" saves after each step but marks nothing, which a
-   kill between a send and its save defeats. *)
+   kill between a send and its save defeats; "noOverlay" marks each delete but
+   names no revert's keys unsettled, which a kill inside a revert defeats. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS N, Mode, Op
@@ -245,7 +249,7 @@ BeginB ==
   /\ UNCHANGED <<done, saved, val, recVal>>
 
 MarkB(r) ==
-  /\ phase = "rollingBack" /\ Mode = "fixed"
+  /\ phase = "rollingBack" /\ Mode \in {"fixed", "noOverlay"}
   /\ r \in Del /\ ~done[r] /\ r \notin suspect
   /\ marked' = TRUE
   /\ suspect' = suspect \cup {r}
@@ -254,7 +258,7 @@ MarkB(r) ==
 SendB(r) ==
   /\ phase = "rollingBack"
   /\ r \in Del /\ ~done[r]
-  /\ Mode = "fixed" => r \in suspect
+  /\ Mode \in {"fixed", "noOverlay"} => r \in suspect
   /\ aws' = [aws EXCEPT ![r] = "gone"]
   /\ done' = [done EXCEPT ![r] = TRUE]
   /\ UNCHANGED <<rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
@@ -269,7 +273,7 @@ RevertB(r) ==
   /\ UNCHANGED <<saved, recVal, unsettled>>
 
 SaveB(r) ==
-  /\ phase = "rollingBack" /\ Mode \in {"fixed", "stepOnly"}
+  /\ phase = "rollingBack" /\ Mode \in {"fixed", "stepOnly", "noOverlay"}
   /\ done[r] /\ ~saved[r]
   /\ saved' = [saved EXCEPT ![r] = TRUE]
   /\ rec' = IF r \in Del THEN [rec EXCEPT ![r] = FALSE] ELSE rec

@@ -22,6 +22,8 @@ import {
 import { destroySuspectsOf } from '../../../src/state/destroy-unsettled.js';
 import { markDeleteChangedNothing } from '../../../src/provisioning/delete-started.js';
 import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import { ReplacementDeleteMarking } from '../../../src/deployment/deploy-engine/replacement/delete-marker.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
@@ -237,7 +239,12 @@ describe('every replay delete leaves no unmarked saved record of what it deletes
   it('a delete that changed nothing settles its mark; any other failure keeps it', async () => {
     for (const [error, kept] of [
       [markDeleteChangedNothing(markNonRetryable(new Error('refused before sending'))), false],
-      [markNonRetryable(new Error('InternalFailure: the delete failed')), true],
+      [
+        markNonRetryable(
+          new ProvisioningError('InternalFailure: the delete failed', TYPE, 'B', 'phys-B')
+        ),
+        true,
+      ],
     ] as const) {
       const state = { B: res('phys-B') };
       const d = driver(state, {});
@@ -248,6 +255,59 @@ describe('every replay delete leaves no unmarked saved record of what it deletes
       expect(state).toHaveProperty('B');
       expect(destroySuspectsOf(d.host) !== undefined, String(error)).toBe(kept);
     }
+  });
+
+  it("settles back to the forward deploy's mark still pending on the same host", async () => {
+    const host: Pick<StackState, 'destroyUnsettled'> = {};
+    const named = (): string[] => [...((destroySuspectsOf(host) as Set<string>) ?? [])].sort();
+    const forward = new ReplacementDeleteMarking();
+    forward.bind(host, async (onStart) => onStart(), 'S');
+    await forward.beforeOldDelete('A');
+    const marks = replayDeleteMarks(host, async (onStart) => onStart(), 'S');
+    await marks.beforeDelete('B');
+    expect(named()).toEqual(['A', 'B']);
+    marks.settle('B');
+    expect(named()).toEqual(['A']);
+    forward.settle('A');
+    expect(destroySuspectsOf(host)).toBeUndefined();
+  });
+
+  it("a failed update's revert whose update replaces the resource marks it first", async () => {
+    const state = { B: res('phys-B', { properties: { a: 1 } }) };
+    const d = driver(state, {});
+    const order: string[] = [];
+    const update = vi.fn(
+      async (
+        _logicalId: string,
+        physicalId: string,
+        _type: string,
+        _props: unknown,
+        _previous: unknown,
+        context?: { beforeReplace?: (order: 'create-first' | 'delete-first') => Promise<void> }
+      ) => {
+        await context?.beforeReplace?.('delete-first');
+        order.push(`marked ${[...d.store.saved.suspects].join(',')}`);
+        await d.del('B', physicalId);
+        return { physicalId: 'phys-B2', wasReplaced: true, attributes: {} };
+      }
+    );
+    d.ctx.providerRegistry = {
+      getProviderFor: () => ({ provider: { update, delete: d.del }, provisionedBy: 'sdk' }),
+    } as unknown as RollbackExecutorContext['providerRegistry'];
+    const failed: FailedOperation[] = [
+      {
+        logicalId: 'B',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        physicalId: 'phys-B',
+        previousState: res('phys-B', { properties: { a: 1 } }),
+        attemptedProperties: { a: 2 },
+      },
+    ];
+    await replayFailedOperations(failed, state, 'S', d.ctx, { afterOp: d.afterOp });
+    expect(update).toHaveBeenCalledOnce();
+    expect(order).toEqual(['marked B']);
+    expect(d.deletes).toEqual([{ physicalId: 'phys-B', unmarked: [] }]);
   });
 
   it("a revert whose update replaces the resource marks it before the update's delete", async () => {

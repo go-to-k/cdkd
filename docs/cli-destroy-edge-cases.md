@@ -63,7 +63,9 @@ A resource that is still being deleted counts as existing, so wait for the
 deletes the destroy sent to finish before you deploy. A refactor of such a
 stack is refused until a deploy has checked it in AWS, and after that for a
 resource that deploy found still in AWS while the window lasts. `cdkd diff` warns that
-the stack's last destroy was interrupted, and reads nothing in AWS.
+the stack's last destroy was interrupted and reads each of these resources in AWS
+as the deploy does: one that is gone shows as a create, and one it cannot read
+makes the preview exit `3`, as the deploy would refuse. It saves nothing.
 
 A deploy deletes the resources removed from its template the same way, once
 everything else succeeded. A deploy force-quit or killed during those deletes,
@@ -105,11 +107,12 @@ recorded:
 | The step | The next deploy |
 | --- | --- |
 | A delete the kill interrupted | Checks the resource as above and re-creates it when AWS reports it gone. |
-| A revert of an in-place update | Its record names the keys the revert sends until the step's save, so the deploy sends them again. |
+| A revert of an in-place update | Its record names the keys the revert sends until the step's save, so the deploy sends them again. A revert whose keys cannot be saved is not sent. |
 | A finished step | Reads its record as the rollback left it, so a deleted resource is created and a reverted one is updated to the template. |
 
-A rollback that reverts an update in place writes the state once more, before
-its first step.
+A rollback writes the state once more before its first in-place revert and
+before each such delete. `cdkd diff` previews these records as the next deploy
+plans them.
 
 ### Edge cases
 

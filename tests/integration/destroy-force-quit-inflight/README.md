@@ -82,8 +82,10 @@ stream no longer `ACTIVE`, then stops the deploy with `kill -KILL` (exit
 `137`). The log must show the queue `restored successfully` before the stop.
 `state.json` must keep `RbStream`'s record named by a `destroyUnsettled`
 marker with `by: "deploy"`, and the queue's record must already be reverted.
-After the delete settles, a fix-forward deploy (`CDKD_TEST_ROLLBACK_FIXED=true`
-makes `RbBad` valid) must print exactly one
+After the delete settles, `cdkd diff --json` with the fix-forward template
+must plan `RbStream` as a `CREATE` and the queue as an `UPDATE`, and a
+fix-forward deploy (`CDKD_TEST_ROLLBACK_FIXED=true` makes `RbBad` valid) must
+print exactly one
 `was deleted by an earlier cdkd deploy or rollback; re-creating it.` line, `RbStream` must
 be `ACTIVE`, the queue's `VisibilityTimeout` must read 60 in AWS, and
 `state.json` must carry no marker. The marker verdict is checked after that,

@@ -53,6 +53,10 @@ export interface Harness {
   createFails: boolean;
   /** The rollback's revert of `Other` fails. */
   otherRevertFails: boolean;
+  /** The rollback's revert of these in-place ids fails. */
+  revertFails: Set<string>;
+  /** The `expectedEtag` each save was sent with. */
+  expectedEtags: Array<string | undefined>;
   /** `Other` runs after the replaced ids and its update fails. */
   otherFailsAfter: boolean;
   /** Each rollback journal the deploy saved. */
@@ -96,6 +100,8 @@ export function replacementHarness(): Harness {
     skip: new Set<string>(),
     otherFailsAfter: false,
     otherRevertFails: false,
+    revertFails: new Set<string>(),
+    expectedEtags: [],
     journals: [],
   } as unknown as Harness;
   let entry: Entry = 'delete-first-type';
@@ -152,6 +158,9 @@ export function replacementHarness(): Harness {
         context?: UpdateContext
       ) => {
         h.order.push(`update ${physicalId}`);
+        if (h.revertFails.has(logicalId) && props['Tag'] === 'v1') {
+          throw new Error('ValidationException: the revert was refused');
+        }
         if (h.otherRevertFails && logicalId === 'Other' && props['Tag'] === 'v1') {
           throw new Error('ValidationException: the revert was refused');
         }
@@ -227,8 +236,9 @@ export function replacementHarness(): Harness {
       {
         getState: vi.fn(async () => null),
         listStacks: vi.fn(async () => []),
-        saveState: vi.fn(async (_stack: string, _region: string, state: StackState) => {
+        saveState: vi.fn(async (_stack: string, _region: string, state: StackState, opts?: { expectedEtag?: string }) => {
           if (h.failSaveWhen(state)) throw new Error('AccessDenied: cannot write the state');
+          h.expectedEtags.push(opts?.expectedEtag);
           h.store.state = structuredClone(state);
           h.saves.push(structuredClone(state));
           snap();

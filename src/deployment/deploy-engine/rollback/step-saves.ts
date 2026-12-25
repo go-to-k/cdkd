@@ -7,6 +7,7 @@ import type {
 import {
   type ReplayDeleteMarks,
   replayDeleteMarks,
+  revertGate,
 } from '../../rollback-executor/replay-delete-marks.js';
 import type { RevertWriteMarks } from '../../rollback-executor/revert-write-marks.js';
 
@@ -31,8 +32,7 @@ export interface RollbackStepSaves {
 export interface RollbackStepHooks {
   readonly deleteMarks: ReplayDeleteMarks;
   readonly afterOp: (logicalId: string) => Promise<void>;
-  /** Before the first step: the saved records name every in-place revert's keys unsettled. */
-  readonly begin: () => Promise<void>;
+  readonly beforeRevert: (logicalId: string) => Promise<void>;
 }
 
 /** One save per step, in order; a marker save rides the same queue. */
@@ -64,8 +64,10 @@ export function rollbackStepHooks(
       deleteMarks.settle(logicalId);
       await queue();
     },
-    begin: async () => {
-      if (reverts.size > 0) await queue();
-    },
+    beforeRevert: revertGate(
+      () => reverts,
+      () => queue(),
+      steps.stackName
+    ),
   };
 }

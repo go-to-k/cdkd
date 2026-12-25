@@ -139,10 +139,8 @@ export async function reconcileDestroyUnsettled(
   declared?: ReadonlySet<string>
 ): Promise<number> {
   if (destroySuspectsOf(state) === undefined) return 0;
-  const by = unsettledByDeploy(state)
-    ? 'an earlier cdkd deploy or rollback'
-    : 'an interrupted cdkd destroy';
   const byDeploy = unsettledByDeploy(state);
+  const by = byDeploy ? 'an earlier cdkd deploy or rollback' : 'an interrupted cdkd destroy';
   const suspects = suspectRecords(state);
   const verdicts = new Map<string, SuspectVerdict>();
   let next = 0;

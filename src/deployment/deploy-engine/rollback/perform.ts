@@ -159,7 +159,7 @@ async function performRollbackBody(
     ]),
     liveRecordsInMemory: true as const,
     ownsEveryAttempt: (logicalId: string) => noEarlierAttempt(logicalId, deps.ccCreateSegments),
-    ...(hooks && { deleteMarks: hooks.deleteMarks }),
+    ...(hooks && { deleteMarks: hooks.deleteMarks, beforeRevert: hooks.beforeRevert }),
     ccCreateHistory: {
       state: previousState,
       segments: deps.ccCreateSegments?.(),
@@ -197,7 +197,6 @@ async function performRollbackBody(
   const runId = deps.options.eventRecorder?.runId;
   // Must run before any revert writes.
   await snapshotSurvivorIdentities(ctx, completedOperations);
-  await hooks?.begin();
   // A re-create whose producer a completed op's reversal may re-create must run after that replay.
   const lateOps = failedOpsAfterCompleted(orphanOps, completedOperations);
   const firstOps = orphanOps.filter((op) => !lateOps.includes(op));
