@@ -2,9 +2,9 @@
   "summary": {
     "types": 156,
     "properties": 1647,
-    "update": 1205,
+    "update": 1206,
     "replacement": 419,
-    "allowListed": 23,
+    "allowListed": 22,
     "gap": 0,
     "outsideSchema": 13
   },
@@ -1319,8 +1319,7 @@
         },
         {
           "property": "TemplateURL",
-          "status": "allow-listed",
-          "rationale": "informational: the update deploys the child from the assembly's local template (Metadata['aws:asset:path']), so a changed child template is applied without reading the URL"
+          "status": "update"
         }
       ],
       "outsideSchema": [],
