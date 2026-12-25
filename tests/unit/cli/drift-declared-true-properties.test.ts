@@ -175,7 +175,6 @@ describe('cdkd drift --revert threads the template side to update() (go-to-k/cdk
 
   it.each([
     ['declares EnableHttpEndpoint: true', { EnableHttpEndpoint: true }, ['EnableHttpEndpoint']],
-    ['declares it false', { EnableHttpEndpoint: false }, []],
     ['does not declare it', {}, []],
   ])('a template that %s', async (_label, templateDeclares, expected) => {
     const update = vi.fn().mockResolvedValue({ physicalId: 'c-1' });
@@ -198,5 +197,20 @@ describe('cdkd drift --revert threads the template side to update() (go-to-k/cdk
     };
     expect(context.desiredFromAwsReadback).toBe(true);
     expect(context.declaredTrueProperties).toEqual(new Set(expected));
+  });
+
+  it('a template declaring it false, which AWS holds, is the deploy\'s own value: refused (go-to-k/cdkd#9108)', async () => {
+    const update = vi.fn().mockResolvedValue({ physicalId: 'c-1' });
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(stateWith(clusterRecord({ EnableHttpEndpoint: false })));
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Engine: 'aurora-mysql', EnableHttpEndpoint: false }),
+      update,
+    });
+
+    await runRevert();
+
+    expect(update).not.toHaveBeenCalled();
+    expect(exitSpy).toHaveBeenCalledWith(2);
   });
 });

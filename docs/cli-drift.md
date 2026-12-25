@@ -129,7 +129,8 @@ deploy, use `--accept`, not `--revert`.
 
 `--revert` refuses a property while AWS holds the value your app declares for it,
 since that drift is the deploy itself: it names the property, exits 2, and still
-tries the other drifted properties. It refuses a property your app no longer
+tries the other drifted properties. That includes a value you took with `--accept`
+that AWS has since changed back to your app's value. It refuses a property your app no longer
 declares only on a resource deployed through Cloud Control, when the deploy's read
 still showed the property and AWS no longer holds it. A property whose value is
 masked, or that AWS holds in another spelling (a KMS alias read back as its key
