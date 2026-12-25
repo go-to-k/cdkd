@@ -2826,6 +2826,7 @@
         "resource-timeout-stops-retries",
         "schema-v14-to-v15-migration",
         "stream-delete-redeploy",
+        "update-deleted-outside",
         "verified-access-endpoint-policy"
       ]
     },

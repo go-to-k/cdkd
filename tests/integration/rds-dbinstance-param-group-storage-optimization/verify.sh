@@ -157,7 +157,22 @@ if [ "${DRIFT_RC}" != "0" ]; then
   exit 1
 fi
 
-echo "==> Phase 4: destroy"
+echo "==> Phase 4: remove the parameter group, which RDS keeps attached (go-to-k/cdkd#9325)"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+REMOVAL_RC=$?
+set -e
+GROUP="$(db_field 'DBParameterGroups[0].DBParameterGroupName' | tr '[:upper:]' '[:lower:]')"
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
+KEPT="$(physical_id_at "${STACK}/ParamsB/Resource" | tr '[:upper:]' '[:lower:]')"
+if [ "${REMOVAL_RC}" != "2" ] || [ "${GROUP}" != "${PG_B}" ] || [ "${KEPT}" != "${PG_B}" ]; then
+  echo "FAIL: premise: Phase 4: exit / live group / recorded group are '${REMOVAL_RC}' / '${GROUP}' / '${KEPT}', want '2' / '${PG_B}' / '${PG_B}'" >&2
+  exit 1
+fi
+echo "    ok: Phase 4: ${PG_B} is still attached and its record is kept"
+
+echo "==> Phase 5: one destroy deletes the instance first, then the kept group"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "DB instance ${DB} leaked" aws rds describe-db-instances --region "${REGION}" --db-instance-identifier "${DB}"
 for g in "${PG_A}" "${PG_B}"; do
