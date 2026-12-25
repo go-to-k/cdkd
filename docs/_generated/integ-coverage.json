@@ -14566,6 +14566,7 @@
         "lambda-esm-self-managed-kafka",
         "lambda-event-invoke-config-update",
         "lambda-url-authtype-replay",
+        "language-extensions",
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
         "microservices",
@@ -14985,6 +14986,10 @@
         ],
         "lambda-url-authtype-replay": [
           "l1"
+        ],
+        "language-extensions": [
+          "l1",
+          "literal"
         ],
         "local-aws-emulator": [
           "l2",
@@ -15484,6 +15489,7 @@
         "ivs-ad-configuration-name-replace",
         "lakeformation-data-lake-settings",
         "lambda-web-function-revision-replace",
+        "language-extensions",
         "legacy-bucket-name-fallback",
         "legacy-state-migration",
         "list-parameters",
@@ -15855,6 +15861,10 @@
           "l1"
         ],
         "lambda-web-function-revision-replace": [
+          "l1",
+          "literal"
+        ],
+        "language-extensions": [
           "l1",
           "literal"
         ],
