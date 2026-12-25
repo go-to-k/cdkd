@@ -177,6 +177,14 @@ function diffAt(
     awsForm = asStatementList(awsForm, stateForm);
   }
   if (deepEqual(stateForm, awsForm, undefined, scalarNode)) return;
+  if (
+    !unionWalkObjects &&
+    Array.isArray(stateForm) &&
+    Array.isArray(awsForm) &&
+    deepEqual(withoutEmptyLists(stateForm), withoutEmptyLists(awsForm), undefined, scalarNode)
+  ) {
+    return;
+  }
   if (shadow === undefined && isPolicyDocument(stateForm) && isPolicyDocument(awsForm)) {
     shadow = { state: canonicalPolicyDocument(stateForm), aws: canonicalPolicyDocument(awsForm) };
   } else if (shadow !== undefined && deepEqual(shadow.state, shadow.aws, undefined, scalarNode)) {
@@ -227,6 +235,17 @@ function diffAt(
     pathKeys.some((key) => key.includes('.'))
       ? { path, keys: pathKeys, stateValue, awsValue }
       : { path, stateValue, awsValue }
+  );
+}
+
+/** Never `{}`: AWS uses an empty object as a marker that turns a setting on. */
+function withoutEmptyLists(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutEmptyLists);
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, member]) => !Array.isArray(member) || member.length > 0)
+      .map(([key, member]) => [key, withoutEmptyLists(member)])
   );
 }
 

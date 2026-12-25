@@ -114,7 +114,6 @@ export function forceQuitFlusher(
       saved.catch(() => undefined),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, FORCE_QUIT_STATE_WAIT_MS);
-        timer.unref?.();
       }),
     ]);
     if (timer !== undefined) clearTimeout(timer);

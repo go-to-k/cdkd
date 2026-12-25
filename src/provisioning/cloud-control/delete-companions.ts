@@ -616,7 +616,6 @@ export async function captureDeleteCompanions(
         () => reject(new Error(`the read did not answer within ${timeoutMs / 1000}s`)),
         timeoutMs
       );
-      (timer as { unref?: () => void }).unref?.();
     });
     await Promise.race([read, timeout]);
   } catch (error) {

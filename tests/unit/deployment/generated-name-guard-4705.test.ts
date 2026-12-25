@@ -1345,17 +1345,16 @@ describe('review B1: a crashed run created between renewals, up to its lease hor
   });
 });
 
-it('N1: the default cooldown sleep never holds the process open (its timer is unref\'d)', async () => {
-  const unref = vi.fn();
-  const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
-    queueMicrotask(fn);
-    return { unref } as unknown as ReturnType<typeof setTimeout>;
-  }) as typeof setTimeout);
+it('N1: an interrupted cooldown sleep ends at once, holding no timer', async () => {
+  const cleared = vi.spyOn(globalThis, 'clearTimeout');
   try {
-    await DEFAULT_TIMING.sleep(10_000);
-    expect(unref).toHaveBeenCalledTimes(1);
+    const stop = new AbortController();
+    const slept = DEFAULT_TIMING.sleep(600_000, stop.signal);
+    stop.abort();
+    await slept;
+    expect(cleared).toHaveBeenCalledTimes(1);
   } finally {
-    spy.mockRestore();
+    cleared.mockRestore();
   }
 });
 
