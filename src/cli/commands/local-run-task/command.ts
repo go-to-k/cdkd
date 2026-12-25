@@ -191,6 +191,8 @@ async function runTask(
               if (!identity) {
                 if (state.startedContainers?.length) {
                   credsRetained = true;
+                  // Now, not at the dispose: a second ^C before it would remove the file at exit.
+                  channels?.profileCredsFile?.release();
                   const notice = strandedWiringNotice(keepWiringTempDirs());
                   if (notice) getLogger().info(notice);
                 }
@@ -207,6 +209,7 @@ async function runTask(
                 return false;
               }
               credsRetained = true;
+              channels?.profileCredsFile?.release();
               announce(identity);
               return true;
             },
