@@ -506,6 +506,10 @@ export async function evaluateRecordedSecretEcho(
       maskWhole(resolver, recorded, bag, context);
       return { value: recorded };
     }
+    // The deploy resolves the reference before it cuts, whatever the attribute's name.
+    if (properties !== undefined && context.skipDynamicReferences) {
+      if (hidden && !carriesSecretMask(recorded)) noteSecretEcho(bag, undefined);
+    }
     return undefined;
   }
   // An older cdkd recorded this in the clear: keep it out of the lines until a deploy repairs it.

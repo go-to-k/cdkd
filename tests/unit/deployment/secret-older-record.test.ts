@@ -241,20 +241,36 @@ it('a public part of the producer beside a parameter that holds a secret reaches
   }
 });
 
-it('longer text a condition selects is read again from an unchanged producer', async () => {
+it('a masked producer whose attribute an older cdkd kept as references is read again', async () => {
   const template = (part: string): CloudFormationTemplate =>
     stack(
       {
-        W: READERS.Value({ 'Fn::If': ['On', join('pre', DB), 'off'] }),
+        W: READERS.Value(join({ Ref: 'Db' }, API)),
         J: READERS.Value(join(attribute('W'), part)),
       },
-      { Conditions: { On: { 'Fn::Equals': ['a', 'a'] } } }
+      { Parameters: { Db: { Type: 'String', Default: DB } } }
     );
   const h = started();
   await h.deploy(template('x'));
+  expect(recordOf(h, 'W').properties['Value']).toBe('***');
+  recordOf(h, 'W').attributes!['Value'] = `${DB}/${API}`;
   await h.deploy(template('y'));
   expect(h.sent).toEqual(['update J']);
-  expect(h.live.get('J')!['Value']).toBe(`pre/${VALUES['db']}/y`);
+  expect(h.live.get('J')!['Value']).toBe(`${VALUES['db']}/${VALUES['api']}/y`);
+});
+
+it('a piece cut from a recorded attribute under another name is masked', async () => {
+  const template = (make: (value: unknown) => unknown): CloudFormationTemplate =>
+    stack({ W: READERS.Value(DB), J: READERS.Value(make({ 'Fn::GetAtt': ['W', 'Alias'] })) });
+  const h = started();
+  h.echo = (properties) => ({ ...properties, Alias: properties['Value'] });
+  await h.deploy(template((value) => value));
+  await h.deploy(template(cut));
+  expect(h.sent).toEqual(['update J']);
+  expect(h.live.get('J')!['Value']).toBe('alphaalpha');
+  await h.deploy(template(cut));
+  expect(h.sent).toEqual([]);
+  expect(JSON.stringify([...h.states])).not.toContain('alphaalpha');
 });
 
 it('a whole secret too short to search for is masked in the attributes of its reader', async () => {
