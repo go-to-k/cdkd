@@ -46,6 +46,7 @@ into a region [creates its asset storage](#auto-create-on-first-deploy).
 | `--asset-bucket <name>` | `cdkd-assets-{accountId}-{region}` | Custom asset bucket name, recorded in the region's marker. |
 | `--container-repo <name>` | `cdkd-container-assets-{accountId}-{region}` | Custom container-asset ECR repository name, recorded in the region's marker. |
 | `--adopt-existing-asset-storage` | `false` | Take an existing asset bucket / repository that cdkd cannot prove it owns, and tag it as cdkd's. See [Existing storage and ownership](#existing-storage-and-ownership). |
+| `--adopt-existing-state-bucket` | `false` | With `--force` or `--state-kms-key-id`: reconfigure an existing state bucket that holds objects cdkd did not write, and tag it as cdkd's. See [An existing state bucket](#an-existing-state-bucket). |
 | `--state-kms-key-id <key>` | SSE-S3 | Encrypt the state bucket with this KMS key. See [Encrypt the state bucket with a KMS key](#encrypt-the-state-bucket-with-a-kms-key). |
 | `--bootstrap-kms-key-id <key>` | SSE-S3 | Encrypt the region's asset bucket with this KMS key (the AWS CDK CLI's flag name). See [Encrypt the asset bucket with a KMS key](#encrypt-the-asset-bucket-with-a-kms-key). |
 | `--force` | `false` | Create: reconfigure existing buckets and repository. Destroy: skip the check for stacks that still use the storage. |
@@ -552,6 +553,30 @@ change an existing bucket's default encryption; `--state-kms-key-id` (state
 bucket) and `--bootstrap-kms-key-id` (asset bucket) do, with or without
 `--force`.
 
+### An existing state bucket
+
+`--state-bucket` (and the default name) can name a bucket that already
+exists. A plain re-run never changes it. `--force` replaces its bucket policy
+and versioning, and `--state-kms-key-id` changes its default encryption, so
+before either one cdkd checks that the bucket is a state bucket. It goes ahead
+when any of these holds:
+
+- the bucket has cdkd's default name (`cdkd-state-<account>`, or the older
+  `cdkd-state-<account>-<region>`);
+- it carries the tag `cdkd:state-bucket=true`, which cdkd puts on every state
+  bucket it creates;
+- every object and version in it is something cdkd writes (the rule is in
+  [Deleting the state bucket](cli-bootstrap-teardown.md#deleting-the-state-bucket)),
+  which is always true of a state bucket an earlier cdkd set up, and of an
+  empty one;
+- or you pass `--adopt-existing-state-bucket`.
+
+Otherwise it refuses with `STATE_BUCKET_NOT_OWNED` before changing anything,
+and lists the objects. cdkd tags the state bucket after the change succeeds,
+merging into its existing tags; without `s3:GetBucketTagging` /
+`s3:PutBucketTagging` it warns and carries on. The check reads every version
+(`s3:ListBucketVersions`).
+
 cdkd adds the lifecycle rule to the state bucket's existing lifecycle
 configuration. It keeps every rule already there, and it adds nothing when a
 rule with its ID exists. A state bucket bootstrapped before the rule existed
@@ -619,12 +644,14 @@ the CDK CLI's own prerequisite again.
 | `ASSET_STORAGE_CDK_BOOTSTRAP_NAME` | A new `--asset-bucket` / `--container-repo` (one the region's marker does not name) has the shape of AWS CDK bootstrap storage. |
 | `ASSET_STORAGE_OWNERSHIP_UNREAD` | Bootstrap, teardown or `cdkd gc` cannot finish an ownership read it needs: the recorded ownership tag (`s3:GetBucketTagging` / `ecr:DescribeRepositories` / `ecr:ListTagsForResource` denied, or no repository ARN), or the CloudFormation owner of a CDK-shaped name the marker records (`cloudformation:DescribeStackResources` / `s3:GetBucketTagging` denied). |
 | `INVALID_ASSET_STORAGE_NAME` | An `--asset-bucket` / `--container-repo` name fails the validation rules. |
-| `INVALID_OPTIONS` | Contradictory flags: `--asset-bucket` / `--container-repo` / `--adopt-existing-asset-storage` / `--bootstrap-kms-key-id` with `--destroy` or `--no-assets`, an `--asset-bucket` that is the state bucket, `--state-kms-key-id` with `--destroy`, or `--include-state-bucket` without `--destroy`. A `--state-kms-key-id` / `--bootstrap-kms-key-id` key that is empty, missing, unreadable, in another region, AWS managed (including `AWS_MANAGED_KEY`), disabled or not a symmetric encryption key. `--bootstrap-kms-key-id` when the asset bucket is also the state bucket. |
+| `INVALID_OPTIONS` | Contradictory flags: `--asset-bucket` / `--container-repo` / `--adopt-existing-asset-storage` / `--bootstrap-kms-key-id` with `--destroy` or `--no-assets`, `--adopt-existing-state-bucket` with `--destroy`, an `--asset-bucket` that is the state bucket, `--state-kms-key-id` with `--destroy`, or `--include-state-bucket` without `--destroy`. A `--state-kms-key-id` / `--bootstrap-kms-key-id` key that is empty, missing, unreadable, in another region, AWS managed (including `AWS_MANAGED_KEY`), disabled or not a symmetric encryption key. `--bootstrap-kms-key-id` when the asset bucket is also the state bucket. |
 | `STATE_BUCKET_ENCRYPTION_UNREAD` / `ASSET_BUCKET_ENCRYPTION_UNREAD` | `--state-kms-key-id` / `--bootstrap-kms-key-id` on a bucket whose current default encryption cannot be read. |
 | `ASSET_STORAGE_LOCKED` | Teardown: a stack in the state bucket holds a lock. Wait for it, clear a stale one with [`cdkd force-unlock`](cli-force-unlock.md), or pass `--force`. |
 | `ASSET_STORAGE_IN_USE` | Teardown: a deployed stack's state, or a pending rollback journal, still references the region's asset storage, or a deploy or rollback ran during the scan. `--force` overrides. |
 | `STATE_BUCKET_MARKER_SCAN_FAILED` | `--destroy --include-state-bucket` could not list the state bucket, so other markers cannot be checked. |
 | `STATE_BUCKET_NOT_EMPTY` | `--include-state-bucket` with stack state still in the bucket. |
+| `STATE_BUCKET_HOLDS_FOREIGN_OBJECTS` | `--include-state-bucket` when the state bucket holds an object, or an earlier version of one, that cdkd did not write. See [Deleting the state bucket](cli-bootstrap-teardown.md#deleting-the-state-bucket). |
+| `STATE_BUCKET_NOT_OWNED` | `--force` / `--state-kms-key-id` on an existing state bucket that holds objects cdkd did not write, without `--adopt-existing-state-bucket`. See [An existing state bucket](#an-existing-state-bucket). |
 | `STATE_BUCKET_HOLDS_MARKERS` / `STATE_BUCKET_HOLDS_SIBLING_MARKERS` | `--include-state-bucket` while another region, or another spelling of this one, still has a marker. |
 | `NON_INTERACTIVE_CONFIRM` | The teardown confirmation was reached without a terminal. Pass `-y` / `--yes`. |
 

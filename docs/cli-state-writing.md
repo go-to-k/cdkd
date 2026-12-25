@@ -342,7 +342,13 @@ can be repeated, and the verification accepts a destination that already holds
 objects.
 
 `--remove-legacy` deletes the source bucket only after cdkd has verified the
-object count at the destination.
+object count at the destination. It also refuses, before copying anything,
+when any object or earlier version in the source is something cdkd did not
+write (`STATE_BUCKET_HOLDS_FOREIGN_OBJECTS`; the rule is in
+[Deleting the state bucket](cli-bootstrap-teardown.md#deleting-the-state-bucket)).
+Run without `--remove-legacy` to copy everything, then delete the source
+bucket yourself once you have kept what you need. A destination bucket the
+command creates is tagged `cdkd:state-bucket=true`.
 
 ### A lock in the source bucket
 

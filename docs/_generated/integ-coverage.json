@@ -15517,6 +15517,7 @@
         "stack-id-uuid",
         "stale-attribute-heal",
         "state-bucket-kms",
+        "state-bucket-ownership",
         "state-info-command",
         "tags-propagation",
         "template-rules",
@@ -16097,6 +16098,10 @@
           "l1"
         ],
         "state-bucket-kms": [
+          "l2",
+          "literal"
+        ],
+        "state-bucket-ownership": [
           "l2",
           "literal"
         ],

@@ -42,6 +42,11 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { LISTING_ENCODING_TYPE, decodeListingKey } from '../../utils/s3-listing-keys.js';
 import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
+import {
+  assertStateBucketHoldsOnlyCdkdObjects,
+  stateBucketTagWarning,
+  writeStateBucketOwnershipTag,
+} from './state-bucket-ownership.js';
 
 interface MigrateOptions {
   region?: string;
@@ -156,6 +161,19 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
       const sourceObjects = await listAllObjects(legacyS3, legacyBucket);
       logger.info(`  source object count: ${sourceObjects.length}`);
 
+      // Before the dry-run report, the prompt and any copy: emptying deletes every version.
+      const checkSourcePage = options.removeLegacy
+        ? await assertStateBucketHoldsOnlyCdkdObjects({
+            s3: legacyS3,
+            bucket: legacyBucket,
+            accountId,
+            action: '--remove-legacy',
+            remedy:
+              'Run without --remove-legacy (every current object is still copied), then delete ' +
+              'the source bucket yourself once you have kept what you need.',
+          })
+        : undefined;
+
       if (sourceObjects.length === 0) {
         logger.info('Source bucket is empty — no objects to copy.');
       }
@@ -227,7 +245,7 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
 
         if (options.removeLegacy) {
           logger.info(`Emptying source bucket ${legacyBucket} (all versions + delete markers)...`);
-          await emptyBucketAllVersions(legacyS3, legacyBucket);
+          await emptyBucketAllVersions(legacyS3, legacyBucket, checkSourcePage);
           logger.info(`Deleting source bucket ${legacyBucket}...`);
           await legacyS3.send(
             new DeleteBucketCommand({
@@ -479,6 +497,8 @@ async function ensureDestinationBucket(
   }
   await s3.send(new CreateBucketCommand(createParams));
   logger.info(`✓ Created destination bucket: ${bucketName}`);
+  const tagged = await writeStateBucketOwnershipTag(s3, bucketName, accountId);
+  if (!tagged.ok) logger.warn(safeMsg`${stateBucketTagWarning(bucketName, tagged.reason)}`);
 
   await s3.send(
     new PutBucketVersioningCommand({
@@ -544,7 +564,12 @@ async function ensureDestinationBucket(
   };
 }
 
-async function emptyBucketAllVersions(s3: S3Client, bucket: string): Promise<void> {
+async function emptyBucketAllVersions(
+  s3: S3Client,
+  bucket: string,
+  /** Throws to stop before a page holding a version this run must not delete. */
+  checkPage?: (versionKeys: readonly string[]) => void
+): Promise<void> {
   let keyMarker: string | undefined;
   let versionIdMarker: string | undefined;
   do {
@@ -563,6 +588,7 @@ async function emptyBucketAllVersions(s3: S3Client, bucket: string): Promise<voi
       const vKey = decodeListingKey(v.Key);
       if (vKey && v.VersionId) ids.push({ Key: vKey, VersionId: v.VersionId });
     }
+    checkPage?.(ids.map((id) => id.Key));
     for (const dm of resp.DeleteMarkers ?? []) {
       const dmKey = decodeListingKey(dm.Key);
       if (dmKey && dm.VersionId) ids.push({ Key: dmKey, VersionId: dm.VersionId });

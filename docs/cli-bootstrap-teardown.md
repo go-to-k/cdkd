@@ -113,9 +113,22 @@ that another stack or region needs:
 | Another region's marker | `STATE_BUCKET_HOLDS_MARKERS` | Tear those regions down first. |
 | A marker for this region under another spelling | `STATE_BUCKET_HOLDS_SIBLING_MARKERS` | Tear it down with the spelling the refusal names. |
 | Markers cdkd cannot list | `STATE_BUCKET_MARKER_SCAN_FAILED` | Grant `s3:ListBucket` on the state bucket. |
+| An object, or an earlier version of one, that cdkd did not write | `STATE_BUCKET_HOLDS_FOREIGN_OBJECTS` | Move or delete those objects, or keep the bucket by leaving out `--include-state-bucket`. |
 
 The second row exists because deleting another region's marker along with the
 bucket would switch that region back to legacy mode without notice.
+
+The last row exists because the teardown deletes every object and every
+version in the bucket. Before the prompt, cdkd lists every version and checks
+that each one is something cdkd writes. That means it lies under a state
+prefix, or in a namespace cdkd keeps at the bucket root (`cdkd-bootstrap/`,
+`_cdkd-registry/`, `_cdkd-gc/`, `custom-resource-responses/`,
+`wait-condition-signals/`, `cdkd-migrate-tmp/`). A state prefix is `cdkd`, or
+any prefix where a stack's file sits at `<prefix>/<stack>/<region>/…`, so a
+custom `--state-prefix` and files an earlier cdkd wrote there still count.
+While it empties the bucket, cdkd checks each listed page again and stops
+before deleting a page that holds anything else. This check reads every
+version (`s3:ListBucketVersions`), and `--force` does not override it.
 
 ## Related
 

@@ -41,6 +41,13 @@ import {
 import { resolveBucketKmsKey } from './bootstrap-kms-key.js';
 import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
 import { reportNoEchoMacKey } from './bootstrap-noecho-mac-key.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import {
+  ADOPT_EXISTING_STATE_BUCKET_FLAG,
+  stateBucketAdoptionBasis,
+  stateBucketTagWarning,
+  writeStateBucketOwnershipTag,
+} from './state-bucket-ownership.js';
 
 async function bootstrapCommand(options: {
   stateBucket?: string;
@@ -52,6 +59,7 @@ async function bootstrapCommand(options: {
   assetBucket?: string;
   containerRepo?: string;
   adoptExistingAssetStorage?: boolean;
+  adoptExistingStateBucket?: boolean;
   stateKmsKeyId?: string;
   bootstrapKmsKeyId?: string;
   verbose: boolean;
@@ -255,6 +263,23 @@ async function bootstrapCommand(options: {
       }
     }
 
+    // Before the first change to an existing bucket: one holding objects cdkd did not write is not
+    // reconfigured unless cdkd tagged it or the flag adopts it. A plain re-run changes nothing.
+    // An existing bucket is tagged only after its change succeeded, so a refusal changes nothing.
+    const tagStateBucket = async (): Promise<void> => {
+      const tagged = await writeStateBucketOwnershipTag(stateBucketS3, bucketName, accountId);
+      if (!tagged.ok) logger.warn(safeMsg`${stateBucketTagWarning(bucketName, tagged.reason)}`);
+    };
+    if (bucketExists && (options.force || stateKmsKeyArn !== undefined)) {
+      await stateBucketAdoptionBasis({
+        s3: stateBucketS3,
+        bucket: bucketName,
+        accountId,
+        adopt: options.adoptExistingStateBucket === true,
+        change: options.force ? '--force' : '--state-kms-key-id',
+      });
+    }
+
     let skipStateBucketConfig = false;
     if (bucketExists) {
       if (!options.force) {
@@ -265,6 +290,7 @@ async function bootstrapCommand(options: {
             created: false,
             kmsKeyArn: stateKmsKeyArn,
           });
+          await tagStateBucket();
         }
         if (!options.assets) {
           if (stateKmsKeyArn !== undefined) {
@@ -287,6 +313,7 @@ async function bootstrapCommand(options: {
       }
     } else {
       await createStateBucket({ ...stateBucketSetup, region });
+      await tagStateBucket();
     }
 
     if (!skipStateBucketConfig) {
@@ -296,6 +323,7 @@ async function bootstrapCommand(options: {
         created: !bucketExists,
         ...(stateKmsKeyArn !== undefined && { kmsKeyArn: stateKmsKeyArn }),
       });
+      if (bucketExists) await tagStateBucket();
     }
 
     let assetStorage: { assetBucket: string; containerRepo: string } | undefined;
@@ -443,6 +471,7 @@ interface BootstrapCommandOptions {
   assetBucket?: string;
   containerRepo?: string;
   adoptExistingAssetStorage?: boolean;
+  adoptExistingStateBucket?: boolean;
   stateKmsKeyId?: string;
   bootstrapKmsKeyId?: string;
   destroy: boolean;
@@ -494,6 +523,12 @@ export function createBootstrapCommand(): Command {
       false
     )
     .option(
+      ADOPT_EXISTING_STATE_BUCKET_FLAG,
+      'With --force or --state-kms-key-id: reconfigure an existing state bucket that holds objects ' +
+        'cdkd did not write, and tag it as cdkd-owned. Without it such a bucket is refused',
+      false
+    )
+    .option(
       '--state-kms-key-id <key>',
       'Encrypt the state bucket with this KMS key (key id, key ARN, alias name or alias ARN; ' +
         "an enabled, customer managed, symmetric key in the bucket's region). Applies to an existing bucket " +
@@ -541,6 +576,13 @@ export function createBootstrapCommand(): Command {
             throw new CdkdError(
               '--bootstrap-kms-key-id cannot be combined with --destroy (it configures the asset ' +
                 'bucket, which the teardown deletes).',
+              'INVALID_OPTIONS'
+            );
+          }
+          if (options.adoptExistingStateBucket === true) {
+            throw new CdkdError(
+              `${ADOPT_EXISTING_STATE_BUCKET_FLAG} cannot be combined with --destroy: the ` +
+                'teardown never deletes objects cdkd did not write, flag or not.',
               'INVALID_OPTIONS'
             );
           }

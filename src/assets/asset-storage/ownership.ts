@@ -1,9 +1,5 @@
-import {
-  GetBucketTaggingCommand,
-  PutBucketTaggingCommand,
-  type S3Client,
-  type Tag,
-} from '@aws-sdk/client-s3';
+import { GetBucketTaggingCommand, type S3Client, type Tag } from '@aws-sdk/client-s3';
+import { mergeBucketTag, readBucketTags, type TagWrite } from '../../utils/bucket-tags.js';
 import {
   DescribeRepositoriesCommand,
   ListTagsForResourceCommand,
@@ -29,9 +25,6 @@ const destroyCommand = (): string => proseQuoted(cdkdRemedy('cdkd bootstrap', '-
 const bootstrapCommand = (): string => proseQuoted(cdkdRemedy('cdkd bootstrap'));
 /** `command` is a verb such as `cdkd gc` or `cdkd bootstrap --destroy`. */
 const commandShown = (command: string): string => proseQuoted(cdkdRemedy(command));
-
-/** S3's per-bucket tag cap: a full tag set cannot take the ownership tag. */
-const S3_MAX_BUCKET_TAGS = 50;
 
 /**
  * The CDK bootstrap template's Qualifier allows `[A-Za-z0-9_-]{1,10}`; a bucket name narrows it to
@@ -78,18 +71,9 @@ export async function readBucketOwnershipTag(
   bucket: string,
   accountId: string
 ): Promise<OwnershipTagRead> {
-  try {
-    const out = await s3.send(
-      new GetBucketTaggingCommand({ Bucket: bucket, ExpectedBucketOwner: accountId })
-    );
-    const tagSet = out.TagSet ?? [];
-    return hasOwnershipTag(tagSet) ? { status: 'tagged' } : { status: 'untagged', tagSet };
-  } catch (error) {
-    const name = (error as { name?: string }).name;
-    if (name === 'NoSuchTagSet') return { status: 'untagged', tagSet: [] };
-    if (name === 'NoSuchBucket' || name === 'NotFound') return { status: 'absent' };
-    throw error;
-  }
+  const tagSet = await readBucketTags(s3, bucket, accountId);
+  if (tagSet === 'absent') return { status: 'absent' };
+  return hasOwnershipTag(tagSet) ? { status: 'tagged' } : { status: 'untagged', tagSet };
 }
 
 export async function readRepoOwnershipTag(
@@ -137,7 +121,7 @@ function hasOwnershipTag(
   );
 }
 
-export type TagWrite = { ok: true } | { ok: false; reason: string };
+export type { TagWrite };
 
 /** PutBucketTagging replaces the whole set, so read and merge; never throws. */
 export async function writeBucketOwnershipTag(
@@ -145,30 +129,10 @@ export async function writeBucketOwnershipTag(
   bucket: string,
   accountId: string
 ): Promise<TagWrite> {
-  try {
-    const read = await readBucketOwnershipTag(s3, bucket, accountId);
-    if (read.status === 'tagged') return { ok: true };
-    if (read.status === 'absent') return { ok: false, reason: 'the bucket does not exist' };
-    const kept = read.tagSet.filter((t) => t.Key !== ASSET_STORAGE_OWNERSHIP_TAG_KEY);
-    if (kept.length >= S3_MAX_BUCKET_TAGS) {
-      return { ok: false, reason: `the bucket already has ${S3_MAX_BUCKET_TAGS} tags` };
-    }
-    await s3.send(
-      new PutBucketTaggingCommand({
-        Bucket: bucket,
-        ExpectedBucketOwner: accountId,
-        Tagging: {
-          TagSet: [
-            ...kept,
-            { Key: ASSET_STORAGE_OWNERSHIP_TAG_KEY, Value: ASSET_STORAGE_OWNERSHIP_TAG_VALUE },
-          ],
-        },
-      })
-    );
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, reason: describeAwsFailure(error).detail };
-  }
+  return mergeBucketTag(s3, bucket, accountId, {
+    Key: ASSET_STORAGE_OWNERSHIP_TAG_KEY,
+    Value: ASSET_STORAGE_OWNERSHIP_TAG_VALUE,
+  });
 }
 
 /** TagResource merges by key; never throws. */

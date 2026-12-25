@@ -464,6 +464,10 @@ describe('cdkd state migrate', () => {
         ListObjectsV2Command: [
           () => ({ Contents: [{ Key: 'cdkd/MyStack/us-east-1/state.json' }] }),
         ],
+        // --remove-legacy reads every version first: the source holds only cdkd's objects.
+        ListObjectVersionsCommand: [
+          () => ({ Versions: [{ Key: 'cdkd/MyStack/us-east-1/state.json', VersionId: 'v1' }] }),
+        ],
       });
 
       await runMigrate(['migrate', '--region', 'us-east-1', '--dry-run', '--remove-legacy']);
@@ -682,6 +686,10 @@ describe('cdkd state migrate', () => {
           () => Object.assign(new Error('NotFound'), { name: 'NotFound' }),
         ],
         ListObjectsV2Command: [listing],
+        // --remove-legacy's ownership read of the source.
+        ListObjectVersionsCommand: [
+          () => ({ Versions: [{ Key: 'cdkd/StackA/us-east-1/state.json', VersionId: 'v1' }] }),
+        ],
         // The source, then the new bucket on S3's SSE-S3 default.
         GetBucketEncryptionCommand: [
           read,
@@ -692,6 +700,9 @@ describe('cdkd state migrate', () => {
           }),
         ],
         CreateBucketCommand: [() => ({})],
+        // The ownership tag on the new bucket.
+        GetBucketTaggingCommand: [() => ({})],
+        PutBucketTaggingCommand: [() => ({})],
         PutBucketVersioningCommand: [() => ({})],
         PutBucketEncryptionCommand: [() => ({})],
         PutBucketPolicyCommand: [() => ({})],
@@ -1072,6 +1083,43 @@ describe('cdkd state migrate', () => {
     await runMigrate(['migrate', '--region', 'us-east-1', '--yes', '--remove-legacy']);
 
     expect(infoSpy).toHaveBeenCalledWith(expect.stringMatching(/Deleted source bucket/));
+  });
+
+  it('--remove-legacy refuses a source holding objects cdkd did not write, before copying anything', async () => {
+    planS3({
+      HeadBucketCommand: [() => ({})],
+      ListObjectsV2Command: [() => ({ Contents: [{ Key: 'cdkd/X/us-east-1/state.json' }] })],
+      ListObjectVersionsCommand: [
+        () => ({
+          Versions: [
+            { Key: 'cdkd/X/us-east-1/state.json', VersionId: 'v1' },
+            { Key: 'exports/2024.csv', VersionId: 'v0' },
+          ],
+        }),
+      ],
+    });
+
+    await expect(
+      runMigrate(['migrate', '--region', 'us-east-1', '--yes', '--remove-legacy'])
+    ).rejects.toThrow('process.exit-mock');
+    expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toMatch(
+      /exports\/2024\.csv[\s\S]*Run without --remove-legacy/
+    );
+    const sent = s3SendImpl.mock.calls.map((c) => c[0].constructor.name);
+    expect(sent).not.toContain('CreateBucketCommand');
+    expect(sent).not.toContain('CopyObjectCommand');
+    expect(sent).not.toContain('DeleteObjectsCommand');
+    expect(sent).not.toContain('DeleteBucketCommand');
+  });
+
+  it('without --remove-legacy the source is never read for ownership', async () => {
+    planS3({
+      HeadBucketCommand: [() => ({})],
+      ListObjectsV2Command: [() => ({ Contents: [{ Key: 'exports/2024.csv' }] })],
+    });
+    await runMigrate(['migrate', '--region', 'us-east-1', '--dry-run']);
+    const sent = s3SendImpl.mock.calls.map((c) => c[0].constructor.name);
+    expect(sent).not.toContain('ListObjectVersionsCommand');
   });
 
   it('reuses existing destination bucket when it already exists', async () => {

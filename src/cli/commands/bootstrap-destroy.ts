@@ -52,6 +52,7 @@ import {
   forceUnlockHint,
   type ListedStateObject,
 } from './state-file-keys.js';
+import { assertStateBucketHoldsOnlyCdkdObjects } from './state-bucket-ownership.js';
 import { mentionsAssetStorage } from './gc/asset-references.js';
 import { boundedClient, withDeletionWindow } from './gc/deletion-window.js';
 import { displayIdent, safeMsg } from '../../utils/display-safe.js';
@@ -188,7 +189,9 @@ async function emptyAndDeleteBucket(
    * region.
    */
   expectedRegion: string | undefined,
-  beforeChunk?: () => Promise<void>
+  beforeChunk?: () => Promise<void>,
+  /** Throws to stop before a page holding a version this teardown must not delete. */
+  checkPage?: (versionKeys: readonly string[]) => void
 ): Promise<boolean> {
   try {
     await s3Client.send(new HeadBucketCommand({ Bucket: bucket, ExpectedBucketOwner: accountId }));
@@ -232,6 +235,9 @@ async function emptyAndDeleteBucket(
       // listing-key-raw-ok: `v.Key` here is the DECODED value the `.map` above
       // already produced, not a raw listing key.
       .map((v) => ({ Key: v.Key!, ...(v.VersionId && { VersionId: v.VersionId }) }));
+    checkPage?.(
+      (page.Versions ?? []).map((v) => decodeListingKey(v.Key)).filter((k): k is string => !!k)
+    );
     // After the page arrived and before its delete: a slow page must not outlive the lease.
     await beforeChunk?.();
     if (entries.length > 0) {
@@ -404,6 +410,7 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
     { region, ...(options.profile && { profile: options.profile }) }
   );
 
+  let rebuiltStateBucketClient: S3Client | undefined;
   try {
     // Asset bucket and repo names come from the marker, never the naming convention (custom
     // names).
@@ -621,6 +628,25 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
       }
     }
 
+    // Before the prompt and any delete: the state bucket's teardown deletes every version in it, so
+    // it may hold only what cdkd wrote. The returned check repeats per page while emptying.
+    let checkStateBucketPage: ((keys: readonly string[]) => void) | undefined;
+    if (options.includeStateBucket) {
+      rebuiltStateBucketClient =
+        (await rebuildClientForBucketRegion(awsClients.s3, bucketName, {
+          ...(options.profile && { profile: options.profile }),
+        })) ?? undefined;
+      checkStateBucketPage = await assertStateBucketHoldsOnlyCdkdObjects({
+        s3: rebuiltStateBucketClient ?? awsClients.s3,
+        bucket: bucketName,
+        accountId,
+        action: '--include-state-bucket',
+        remedy:
+          'Move or delete those objects first, or keep the state bucket by running the ' +
+          'teardown without --include-state-bucket.',
+      });
+    }
+
     const planLines: string[] = [];
     if (marker) {
       planLines.push(`Asset bucket: s3://${marker.assetBucket} (region ${region}, all contents)`);
@@ -717,28 +743,21 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
     }
 
     if (options.includeStateBucket) {
-      const rebuiltStateBucketClient = await rebuildClientForBucketRegion(
-        awsClients.s3,
+      await emptyAndDeleteBucket(
+        rebuiltStateBucketClient ?? awsClients.s3,
         bucketName,
-        { ...(options.profile && { profile: options.profile }) }
+        accountId,
+        'State bucket',
+        logger,
+        undefined,
+        undefined,
+        checkStateBucketPage
       );
-      try {
-        const stateBucketS3 = rebuiltStateBucketClient ?? awsClients.s3;
-        await emptyAndDeleteBucket(
-          stateBucketS3,
-          bucketName,
-          accountId,
-          'State bucket',
-          logger,
-          undefined
-        );
-      } finally {
-        rebuiltStateBucketClient?.destroy();
-      }
     }
 
     logger.info('\n✓ Bootstrap teardown completed');
   } finally {
+    rebuiltStateBucketClient?.destroy();
     markerS3Client.destroy();
     awsClients.destroy();
   }

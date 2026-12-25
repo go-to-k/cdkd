@@ -774,6 +774,7 @@
         "stack-lock-renewal",
         "stage-assets",
         "state-bucket-kms",
+        "state-bucket-ownership",
         "state-info-command",
         "stepfunctions",
         "stepfunctions-logging",
@@ -958,7 +959,8 @@
         "asset-auto-create",
         "asset-bootstrap",
         "asset-migration",
-        "legacy-synthesizer-assets"
+        "legacy-synthesizer-assets",
+        "state-bucket-ownership"
       ]
     },
     {
@@ -1797,6 +1799,7 @@
         "stage-assets",
         "stale-attribute-heal",
         "state-bucket-kms",
+        "state-bucket-ownership",
         "state-destroy-consumer-order",
         "state-info-command",
         "stepfunctions",
@@ -2690,6 +2693,7 @@
         "stage-assets",
         "stale-attribute-heal",
         "state-bucket-kms",
+        "state-bucket-ownership",
         "state-destroy-consumer-order",
         "state-info-command",
         "stepfunctions",
@@ -3621,6 +3625,7 @@
         "stage-assets",
         "stale-attribute-heal",
         "state-bucket-kms",
+        "state-bucket-ownership",
         "state-destroy-consumer-order",
         "state-info-command",
         "stepfunctions",
@@ -3678,6 +3683,7 @@
         "refactor-command",
         "refactor-move",
         "remove-protection-journaled-orphan",
+        "state-bucket-ownership",
         "termination-protection"
       ]
     },
@@ -4541,6 +4547,7 @@
         "stage-assets",
         "stale-attribute-heal",
         "state-bucket-kms",
+        "state-bucket-ownership",
         "state-destroy-consumer-order",
         "stepfunctions",
         "stepfunctions-logging",
@@ -4603,6 +4610,7 @@
     "--addresses",
     "--admin-create-user-config",
     "--adopt-existing-asset-storage",
+    "--adopt-existing-state-bucket",
     "--agent-runtime-id",
     "--agent-space-id",
     "--ai-guardrail-id",
@@ -4989,6 +4997,7 @@
     "--include-non-importable",
     "--include-only-statuses",
     "--include-planned-deletion",
+    "--include-state-bucket",
     "--includes",
     "--indent",
     "--index-arn",
