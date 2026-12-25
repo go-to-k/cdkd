@@ -239,7 +239,6 @@ drift-revert-nested-write-only	2026-12-12T20:33:08Z	PASS	255	verify.sh	PR #8200 
 drift-revert-readback-placeholders	2026-12-22T17:37:31Z	PASS	250	verify.sh	rc ok, orph clean
 drift-revert-storage-lens	2026-12-18T01:45:04Z	PASS	70	verify.sh	rc ok
 drift-revert-untouched-list-entries	2026-12-25T17:14:24Z	PASS	160	verify.sh	rc ok, orph clean
-drift-revert-vpc	2026-12-25T09:53:56Z	PASS	501	verify.sh	us-east-1, PR #9306 at 72166375f4; rc ok, orph clean
 drift-revert-vpc	2026-12-25T14:21:31Z	PASS	527	verify.sh	us-east-1, PR 9321 0b7eb5e40; rc ok, orph clean
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-s3-fresh-bucket-baseline	2026-12-22T22:19:02Z	PASS	133	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
