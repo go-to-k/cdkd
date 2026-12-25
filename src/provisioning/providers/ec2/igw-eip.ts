@@ -28,17 +28,21 @@ import type {
   ResourceUpdateResult,
 } from '../../../types/resource.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { isThrottlingError, markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { withRetry } from '../../../deployment/retry.js';
-import { startInterruptWatch } from '../../interrupt-watch.js';
+import { InterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
+import { waitUnlessInterrupted } from '../../cloud-control/handler-settle.js';
+import { readsStatusAgain } from '../../status-read-again.js';
 import {
   allocateAddressLatch,
   createInternetGatewayLatch,
   ec2IdsCreatedByThisProcess,
   isNamedError,
+  EIP_ALLOCATION_NOT_FOUND_NAMES,
 } from './common.js';
 import { markDeleteStarted } from '../../delete-started.js';
 import { inlineChildHolds, leftToInlineChild } from '../../inline-parent-holders.js';
@@ -569,10 +573,9 @@ export async function deleteEip(
   }
 
   const release = () =>
-    this.withDependencyViolationRetry(
-      () => this.ec2Client.send(new ReleaseAddressCommand({ AllocationId: allocationId })),
-      { description: `ReleaseAddress ${logicalId} (${allocationId})` }
-    );
+    this.withDependencyViolationRetry(() => releaseOnceLetGo.call(this, logicalId, allocationId), {
+      description: `ReleaseAddress ${logicalId} (${allocationId})`,
+    });
   try {
     try {
       await release();
@@ -632,6 +635,95 @@ export async function deleteEip(
         )
     );
   }
+}
+
+const EIP_SERVICE_HOLD_MS = 5 * 60_000;
+const EIP_SERVICE_HOLD_POLL_MS = 5_000;
+const EIP_FREE_RETRIES = 2;
+
+/**
+ * A deleted load balancer holds its addresses for a while, and ReleaseAddress answers AuthFailure
+ * until it lets go. AuthFailure on an address with no association is a real refusal.
+ */
+async function releaseOnceLetGo(
+  this: EC2Provider,
+  logicalId: string,
+  allocationId: string | undefined
+): Promise<void> {
+  const deadline = Date.now() + EIP_SERVICE_HOLD_MS;
+  let announced = false;
+  let refusedWhenFree = 0;
+  let refusal: unknown;
+  for (;;) {
+    throwIfDeadlineExpired(refusal);
+    try {
+      await this.ec2Client.send(new ReleaseAddressCommand({ AllocationId: allocationId }));
+      return;
+    } catch (error) {
+      if (!isNamedError(error, EIP_SERVICE_HELD_NAMES)) throw error;
+      refusal = error;
+    }
+    const held = await heldByService.call(this, logicalId, allocationId);
+    if (held.by === 'nothing cdkd can wait for') throw refusal;
+    // EC2 can still refuse for a moment after it stops showing the association.
+    if (held.by === 'nobody' && ++refusedWhenFree > EIP_FREE_RETRIES) throw refusal;
+    if (Date.now() >= deadline) {
+      if (held.by !== 'a service') throw markNonRetryable(refusal as Error);
+      const { summary, detail } = describeAwsFailure(refusal);
+      this.logger.debug(safeMsg`EIP ${logicalId} release was refused: ${detail}`);
+      throw markNonRetryable(
+        new Error(
+          `AWS refused the release because a service still holds the address (association ${held.association}). Delete or detach what uses it, then run the command again. AWS said: ${summary}`,
+          { cause: refusal }
+        )
+      );
+    }
+    if (held.by === 'a service' && !announced) {
+      announced = true;
+      this.logger.info(
+        safeMsg`Elastic IP ${logicalId} (${allocationId}) is still held by the service it was attached to; waiting for AWS to let it go`
+      );
+    }
+    const go = await waitUnlessInterrupted(
+      (ms) => deadlineRetrySleep(ms, refusal, (t) => this.sleep(t)),
+      EIP_SERVICE_HOLD_POLL_MS,
+      `EIP ${logicalId} release`
+    );
+    if (!go) throw new InterruptedWaitError(`EIP ${logicalId} release`);
+  }
+}
+
+const EIP_SERVICE_HELD_NAMES: ReadonlySet<string> = new Set(['AuthFailure']);
+
+type EipHolder =
+  | { by: 'a service'; association: string }
+  | { by: 'nobody' | 'unread' | 'nothing cdkd can wait for' };
+
+async function heldByService(
+  this: EC2Provider,
+  logicalId: string,
+  allocationId: string | undefined
+): Promise<EipHolder> {
+  if (allocationId === undefined) return { by: 'nothing cdkd can wait for' };
+  let address: Address | undefined;
+  try {
+    const described = await this.ec2Client.send(
+      new DescribeAddressesCommand({ AllocationIds: [allocationId] })
+    );
+    address = described.Addresses?.[0];
+  } catch (error) {
+    if (readsStatusAgain(error, this.logger, `EIP ${logicalId} release`)) return { by: 'unread' };
+    // The next release answers for itself: only its own not-found proves the address gone.
+    if (isNamedError(error, EIP_ALLOCATION_NOT_FOUND_NAMES)) return { by: 'nobody' };
+    this.logger.debug(
+      safeMsg`Could not read EIP ${logicalId} (${allocationId}) after its release was refused: ${error instanceof Error ? error.name : 'unknown error'}`
+    );
+    return { by: 'nothing cdkd can wait for' };
+  }
+  if (address?.AssociationId === undefined) return { by: 'nobody' };
+  // An association with an instance ends only when someone ends it.
+  if (address.InstanceId) return { by: 'nothing cdkd can wait for' };
+  return { by: 'a service', association: address.AssociationId };
 }
 
 const EIP_IN_USE_NAMES: ReadonlySet<string> = new Set(['InvalidIPAddress.InUse']);

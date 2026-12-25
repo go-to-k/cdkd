@@ -779,6 +779,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-flink-emr-settle",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-getatt-readback",
       "annotated": true,
       "scenarios": []
@@ -3317,6 +3322,11 @@
       "scenarios": []
     },
     {
+      "name": "nlb-eip-destroy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nlb-private-link-enforcement-drift",
       "annotated": false,
       "scenarios": []
@@ -5514,6 +5524,7 @@
     "cc-exclusive-filled-member",
     "cc-failed-update-revert",
     "cc-final-snapshot-handlers",
+    "cc-flink-emr-settle",
     "cc-glue-catalog-encryption",
     "cc-handler-default-name",
     "cc-kept-removal-omission",
@@ -5824,6 +5835,7 @@
     "nested-stack-transform",
     "network-firewall-keep-nat-gateways",
     "networkmanager-nat-gateway-removal",
+    "nlb-eip-destroy",
     "nlb-private-link-enforcement-drift",
     "nlb-quic-server-id",
     "no-wait-agentcore-runtime-endpoint",
