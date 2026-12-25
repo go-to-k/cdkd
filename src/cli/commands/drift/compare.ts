@@ -277,7 +277,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const recordedInstead = useObserved
     ? []
     : propertiesWithMovedSecrets(aws, moved)
-        .filter((key) => moved.isLost(key) && !strayTests.has(key))
+        .filter((key) => moved.isLost(key))
         .map((key) => [key, recordedProperty(key, movedRecord)] as const);
   const isStray = (change: PropertyDrift): boolean => {
     const key = keysOf(change)[0]!;

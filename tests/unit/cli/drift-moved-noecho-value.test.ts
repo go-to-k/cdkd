@@ -671,6 +671,35 @@ describe('a secret that left its key in AWS', () => {
     });
   });
 
+  it('starts a snapshot from a property AWS repeats the value in', async () => {
+    const h = await movedReadbackHarness(REPEATING);
+    await h.deploy({ Declared: { Ref: 'Pw' }, Other: 'as-is' }, { capture: false, extra: EXTRA });
+    edit(h, (live) => void (live['Other'] = 'put by hand'));
+    await drift(h, h.states.get(STACK)!, ['--accept', '--yes']);
+    const saved = mockSaveState.mock.calls.at(-1)![2];
+    expect(saved.resources['R']!.observedProperties).toMatchObject({
+      Other: 'put by hand',
+      Repeated: { Own: { TOKEN: '***', PLAIN: 'as-is' } },
+    });
+    expect(await verdictOf(h, saved)).toMatchObject({ exit: 0, isDrifted: false });
+  });
+
+  it('leaves the start of a snapshot of a definition to the pass that places its secrets', async () => {
+    const h = await movedReadbackHarness(ROUTES.sfnCc);
+    const [before, after] =
+      '{"StartAt":"A","States":{"A":{"Type":"Pass","Result":{"token":"@","plain":"as-is"},"End":true}}}'.split('@');
+    const DefinitionString = { 'Fn::Join': ['', [before, { Ref: 'Pw' }, after]] };
+    await h.deploy({ DefinitionString, Other: 'as-is' }, { capture: false, extra: EXTRA });
+    edit(h, (live) => {
+      live['DefinitionString'] = live['DefinitionString'].replace('"token"', '"renamed"');
+      live['Other'] = 'put by hand';
+    });
+    await drift(h, h.states.get(STACK)!, ['--accept', '--yes']);
+    const { observedProperties } = mockSaveState.mock.calls.at(-1)![2].resources['R']!;
+    expect(observedProperties).toMatchObject({ Other: 'put by hand', DefinitionString: '***' });
+    expect(shows(observedProperties, 'noechopw-4242')).toBe(false);
+  });
+
   it('says that a re-read left a property as recorded', async () => {
     const h = await movedReadbackHarness(PLAIN_ROUTE);
     await h.deploy({ Own: { TOKEN: { Ref: 'Pw' } } }, { extra: EXTRA });
