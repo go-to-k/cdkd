@@ -798,7 +798,8 @@ describe('runEcsTask — image preparation (G1)', () => {
 
   it('a failed re-tag keeps a FORGING script tag and container name inside one boundary each (go-to-k/cdkd#3617)', async () => {
     const NAME = "app'). Tagged cleanly ('x";
-    const SCRIPT_TAG = "img:v2' -> 'ok'. Tagged cleanly ('y";
+    // No whitespace: the image-operand guard refuses a tag with any before `docker tag` runs.
+    const SCRIPT_TAG = "img:v2'->'ok'.Tagged-cleanly('y";
     captured.responder = happyDockerResponder();
     dockerBuildStubs.buildDockerImage.mockImplementationOnce(async () => SCRIPT_TAG);
     const raw = Object.assign(new Error('tag: BOOM'), {
@@ -830,7 +831,7 @@ describe('runEcsTask — image preparation (G1)', () => {
       `docker tag failed re-tagging ${JSON.stringify(SCRIPT_TAG)} → cdkd-local-`
     );
     expect(m).toContain(`for ECS container ${JSON.stringify(NAME)}: `);
-    expect(m.replace(/"(?:[^"\\]|\\.)*"/g, '')).not.toContain('Tagged cleanly');
+    expect(m.replace(/"(?:[^"\\]|\\.)*"/g, '')).not.toContain('Tagged');
     // go-to-k/cdkd#2075: the redacted composer's cause rides the wrapper,
     // derived from the spawn failure rather than being it.
     expect(err?.cause).toBeInstanceOf(Error);

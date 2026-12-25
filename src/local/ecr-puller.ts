@@ -5,6 +5,7 @@ import {
 } from '@aws-sdk/client-ecr';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import {
+  dockerImageOperand,
   describeDockerFailure,
   formatDockerLoginError,
   redactedDockerCause,
@@ -301,7 +302,7 @@ async function pullEcrImageOnSide(
   }
 
   logger.info(`Pulling ${canonicalUri}...`);
-  const pullArgs = ['pull', canonicalUri];
+  const pullArgs = ['pull', dockerImageOperand(canonicalUri)];
   try {
     await runDockerForeground(pullArgs, { env: dockerEnv });
   } catch (err) {
@@ -419,7 +420,7 @@ async function ecrLogin(
 
 async function verifyImageInLocalCache(imageUri: string): Promise<void> {
   try {
-    await runDockerStreaming(['image', 'inspect', imageUri]);
+    await runDockerStreaming(['image', 'inspect', dockerImageOperand(imageUri)]);
   } catch {
     throw new LocalInvokeBuildError(
       `Image '${imageUri}' is not in the local docker cache and --no-pull was set. ` +
