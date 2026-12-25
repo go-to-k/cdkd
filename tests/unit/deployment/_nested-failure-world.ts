@@ -128,16 +128,16 @@ export class World {
   };
 
   readonly lockManager = {
-    acquireLockWithRetry: vi.fn().mockResolvedValue(true),
-    releaseLock: vi.fn().mockResolvedValue(undefined),
-    getLockInfo: vi.fn().mockResolvedValue(null),
+    acquireLockWithRetry: () => Promise.resolve(true),
+    releaseLock: () => Promise.resolve(undefined),
+    getLockInfo: () => Promise.resolve(null),
   };
 
   readonly exportIndexStore = {
-    updateForStack: vi.fn().mockResolvedValue(undefined),
-    prefetch: vi.fn().mockResolvedValue(undefined),
-    lookup: vi.fn().mockResolvedValue(null),
-    patchEntry: vi.fn().mockResolvedValue(undefined),
+    updateForStack: () => Promise.resolve(undefined),
+    prefetch: () => Promise.resolve(undefined),
+    lookup: () => Promise.resolve(null),
+    patchEntry: () => Promise.resolve(undefined),
     removeStack: async () => ({ ok: true, heldIn: [] }),
     loadCount: 1,
   };
