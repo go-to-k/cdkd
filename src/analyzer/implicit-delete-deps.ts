@@ -401,6 +401,9 @@ function recordedTargetArn(target: DeleteOrderingResource): string | undefined {
 
 /** The id a holder names when the physical id has another form. */
 function otherTargetId(target: DeleteOrderingResource): string | undefined {
+  if (target.resourceType === 'AWS::Redshift::SnapshotCopyGrant') {
+    return /:snapshotcopygrant:([^:]+)$/.exec(target.physicalId ?? '')?.[1]?.toLowerCase();
+  }
   if (target.resourceType !== 'AWS::EC2::EIP') return apiGatewayTargetId(target);
   // <public ip>|<allocation id>, or only the allocation id with the address in PublicIp.
   const id = target.physicalId;
@@ -472,6 +475,8 @@ function addArnsAt(
   }
 }
 
+const SOURCE_ACCESS = 'AWS::Lambda::EventSourceMapping.SourceAccessConfigurations';
+
 /** Keep ARNs intact: extracting an id could select another account's or region's key. */
 function addRetainedId(
   result: Set<string>,
@@ -516,6 +521,18 @@ function addRetainedId(
     if (typeof id === 'string') addKmsKey(result, id);
     return;
   }
+  if (`${resource.resourceType}.${key}` === SOURCE_ACCESS) {
+    for (const row of Array.isArray(value) ? value : []) {
+      const uri = (row as Record<string, unknown> | null)?.['URI'];
+      if (typeof uri !== 'string') continue;
+      const id = /^(?:subnet|security_group):((subnet|sg)-[a-f0-9]+)$/.exec(uri);
+      if (id) {
+        const type = id[2] === 'sg' ? 'AWS::EC2::SecurityGroup' : 'AWS::EC2::Subnet';
+        result.add(typedId(type, id[1]!));
+      }
+    }
+    return;
+  }
   if (typeof value !== 'string') return;
   switch (`${resource.resourceType}.${key}`) {
     // The value is the bare group id; the group records an ARN of the same Connect instance.
@@ -526,6 +543,13 @@ function addRetainedId(
         )?.[1];
       if (instance !== undefined && /^[a-f0-9-]{36}$/.test(value)) {
         result.add(typedId('AWS::Connect::UserHierarchyGroup', `${instance}/agent-group/${value}`));
+      }
+      break;
+    }
+    case 'AWS::MediaConnect::FlowSource.VpcInterfaceName': {
+      const flow = resource.observedProperties?.['FlowArn'] ?? resource.properties?.['FlowArn'];
+      if (typeof flow === 'string' && flow.startsWith('arn:') && !/[|/]/.test(value)) {
+        result.add(typedId('AWS::MediaConnect::FlowVpcInterface', `${flow}|${value}`));
       }
       break;
     }

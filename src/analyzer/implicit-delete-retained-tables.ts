@@ -153,6 +153,8 @@ export const RETAINED_OTHER_KEYS: ReadonlyMap<string, string> = new Map([
   ['AWS::AppConfig::ConfigurationProfile', 'KmsKeyIdentifier'],
   ['AWS::CustomerProfiles::Domain', 'DefaultEncryptionKey'],
   ['AWS::DSQL::Cluster', 'KmsEncryptionKey'],
+  ['AWS::Lambda::EventSourceMapping', 'SourceAccessConfigurations'],
+  ['AWS::MediaConnect::FlowSource', 'VpcInterfaceName'],
   ['AWS::Redshift::Cluster', 'ElasticIp'],
   ['AWS::SecurityLake::DataLake', 'EncryptionConfiguration'],
   ['AWS::WorkSpaces::Workspace', 'VolumeEncryptionKey'],
@@ -160,7 +162,7 @@ export const RETAINED_OTHER_KEYS: ReadonlyMap<string, string> = new Map([
 
 const NAME = /^[a-z0-9._-]+$/i;
 const DATABREW_NAME = /^[\w .-]+$/;
-/** Kept properties that hold the name of another stack resource, which is its physical id. */
+/** Kept properties that hold the name of another stack resource, as its id or one end of it. */
 export const RETAINED_NAMES = new Map<string, ReadonlyMap<string, readonly [string, RegExp]>>([
   [
     'AWS::CodeDeploy::DeploymentGroup',
@@ -212,6 +214,10 @@ export const RETAINED_NAMES = new Map<string, ReadonlyMap<string, readonly [stri
       ['OptionGroupName', ['AWS::RDS::OptionGroup', NAME]],
     ]),
   ],
+  [
+    'AWS::Redshift::Cluster',
+    new Map([['SnapshotCopyGrantName', ['AWS::Redshift::SnapshotCopyGrant', NAME]]]),
+  ],
   ['AWS::SSM::Association', new Map([['Name', ['AWS::SSM::Document', NAME]]])],
 ]);
 
@@ -227,6 +233,7 @@ export const LOWER_CASED_NAME_TYPES: ReadonlySet<string> = new Set([
   'AWS::RDS::DBClusterParameterGroup',
   'AWS::RDS::DBParameterGroup',
   'AWS::RDS::OptionGroup',
+  'AWS::Redshift::SnapshotCopyGrant',
 ]);
 
 type IdMember = readonly [member: string, targetType: string, pattern: RegExp];
@@ -296,6 +303,13 @@ export const RETAINED_ID_MEMBERS: ReadonlyMap<
           ['SubnetIds', ...SUBNET],
         ],
       ],
+    ]),
+  ],
+  [
+    'AWS::SageMaker::Domain',
+    new Map<string, readonly IdMember[]>([
+      ['DefaultSpaceSettings', [['SecurityGroups', ...SG]]],
+      ['DomainSettings', [['SecurityGroupIds', ...SG]]],
     ]),
   ],
   [

@@ -13,7 +13,6 @@ import {
   retainedReferences,
 } from '../../../src/analyzer/implicit-delete-deps.js';
 import {
-  LOWER_CASED_NAME_TYPES,
   RETAINED_ARN_PATHS,
   RETAINED_ID_LISTS,
   RETAINED_ID_MEMBERS,
@@ -300,9 +299,15 @@ describe('delete a retained reference before its target (#8260)', () => {
     ['AWS::CodeConnections::Host', 'VpcConfiguration', { SubnetIds: ['subnet-0a1b'] }, 'AWS::EC2::Subnet', 'subnet-0a1b'],
     ['AWS::CodeConnections::Host', 'VpcConfiguration', { SecurityGroupIds: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
     ...[...RETAINED_NAMES].flatMap(([holder, keys]) =>
-      [...keys].map(([key, [type]]): [string, string, unknown, string, string] =>
-        [holder, key, key === 'Domain' ? 'd-0a1b' : 'group-1', type, key === 'Domain' ? 'd-0a1b' : 'group-1'])
+      [...keys].map(([key, [type]]): [string, string, unknown, string, string] => {
+        const value = key === 'Domain' ? 'd-0a1b' : 'group-1';
+        return [holder, key, value, type, key === 'SnapshotCopyGrantName' ? arnOf('redshift', 'snapshotcopygrant:group-1') : value];
+      })
     ),
+    ['AWS::SageMaker::Domain', 'DomainSettings', { SecurityGroupIds: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::SageMaker::Domain', 'DefaultSpaceSettings', { SecurityGroups: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::Lambda::EventSourceMapping', 'SourceAccessConfigurations', [{ Type: 'VPC_SUBNET', URI: 'subnet:subnet-0a1b' }], 'AWS::EC2::Subnet', 'subnet-0a1b'],
+    ['AWS::Lambda::EventSourceMapping', 'SourceAccessConfigurations', [{ Type: 'VPC_SECURITY_GROUP', URI: 'security_group:sg-0a1b' }], 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
     ['AWS::AutoScaling::AutoScalingGroup', 'VPCZoneIdentifier', ['subnet-0a1b'], 'AWS::EC2::Subnet', 'subnet-0a1b'],
     ['AWS::DMS::InstanceProfile', 'VpcSecurityGroups', ['sg-0a1b'], 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
     ['AWS::AppConfig::ConfigurationProfile', 'KmsKeyIdentifier', arnOf('kms', 'key/00000000-0000-0000-0000-000000000001'), 'AWS::KMS::Key', arnOf('kms', 'key/00000000-0000-0000-0000-000000000001')],
@@ -396,7 +401,6 @@ describe('delete a retained reference before its target (#8260)', () => {
       'AWS::Lightsail::Instance.KeyPairName',
       'AWS::Lightsail::Instance.Networking',
       'AWS::Lightsail::LoadBalancer.TlsPolicyName',
-      'AWS::MediaConnect::FlowSource.VpcInterfaceName',
       'AWS::Neptune::DBCluster.NetworkType',
       'AWS::RDS::DBCluster.NetworkType',
       'AWS::RDS::DBCluster.ReplicationSourceIdentifier',
@@ -406,7 +410,6 @@ describe('delete a retained reference before its target (#8260)', () => {
       'AWS::RDS::DBInstance.NetworkType',
       'AWS::RUM::AppMonitor.Domain',
       'AWS::Redshift::Cluster.EnhancedVpcRouting',
-      'AWS::Redshift::Cluster.SnapshotCopyGrantName',
       'AWS::RedshiftServerless::Namespace.DbName',
       'AWS::RedshiftServerless::Workgroup.EnhancedVpcRouting',
       'AWS::RedshiftServerless::Workgroup.TrackName',
@@ -436,7 +439,7 @@ describe('delete a retained reference before its target (#8260)', () => {
         }
         // The resource's own name: `Name`, `DisplayName`, or the end of its type plus Name / Identifier.
         const stem = /^(.*?)(?:Display)?(?:Name|Identifier)$/.exec(key)?.[1];
-        if (stem !== undefined && type.endsWith(stem)) continue;
+        if (stem === '' ? type !== 'AWS::SSM::Association' : stem !== undefined && type.endsWith(stem)) continue;
         if (!notReferences.delete(`${type}.${key}`)) unclassified.push(`${type}.${key}`);
       }
     }
@@ -445,15 +448,31 @@ describe('delete a retained reference before its target (#8260)', () => {
     expect(read).toBeGreaterThanOrEqual(25);
   });
 
+  it('orders a flow source before the interface it names, only on the same flow (go-to-k/cdkd#9325)', () => {
+    const flow = arnOf('mediaconnect', 'flow:1:f');
+    const target = { resourceType: 'AWS::MediaConnect::FlowVpcInterface', physicalId: `${flow}|if-1`, properties: {} };
+    expect(computeImplicitDeleteEdges(stack({
+      Holder: {
+        resourceType: 'AWS::MediaConnect::FlowSource', physicalId: 'source', properties: { FlowArn: flow },
+        observedProperties: { VpcInterfaceName: 'if-1' },
+      },
+      Target: target,
+      OtherFlow: { ...target, physicalId: `${flow}2|if-1` },
+    }).resources)).toEqual([{ before: 'Holder', after: 'Target' }]);
+  });
+
   it('matches a name the service stores in lower case, and only that one, in either case (go-to-k/cdkd#9325)', () => {
+    const keepsCase = new Set([
+      'AWS::CodeDeploy::DeploymentConfig', 'AWS::DataBrew::Dataset', 'AWS::DataBrew::Project', 'AWS::SSM::Document',
+    ]);
     for (const [holder, keys] of RETAINED_NAMES) {
       for (const [key, [type]] of keys) {
-        if (key === 'Domain') continue;
+        if (key === 'Domain' || key === 'SnapshotCopyGrantName') continue;
         const edges = computeImplicitDeleteEdges(stack({
           Holder: { resourceType: holder, physicalId: 'holder', properties: {}, observedProperties: { [key]: 'mygroup' } },
           Target: { resourceType: type, physicalId: 'MyGroup', properties: {} },
         }).resources);
-        expect(edges.length, `${holder}.${key}`).toBe(LOWER_CASED_NAME_TYPES.has(type) ? 1 : 0);
+        expect(edges.length, `${holder}.${key}`).toBe(keepsCase.has(type) ? 0 : 1);
       }
     }
   });
