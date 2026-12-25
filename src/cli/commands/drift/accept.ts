@@ -11,7 +11,10 @@ import {
   resourcesWithoutRedactedSiblingMembers,
 } from '../../../deployment/sibling-redacted-baselines.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
-import { keptPropertiesNote } from '../../../deployment/secret-redaction/moved-secret.js';
+import {
+  filledPropertiesNote,
+  keptPropertiesNote,
+} from '../../../deployment/secret-redaction/moved-secret.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import {
   withDefinitionsMasked,
@@ -445,7 +448,14 @@ export async function runAccept(
               ),
               maskedLeaves: existing.observedMaskedLeaves,
             },
-            onKept: (keys) => keys.forEach((key) => kept.add(key)),
+            onKept: (keys, filled) => {
+              keys.forEach((key) => kept.add(key));
+              if (filled.length === 0) return;
+              logger.warn(
+                safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
+                  safeMsg`${filledPropertiesNote(filled)}`
+              );
+            },
           },
           new Set([report.region, report.stackName])
         );

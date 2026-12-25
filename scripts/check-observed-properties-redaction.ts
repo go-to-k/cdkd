@@ -146,6 +146,14 @@ export interface Exemption {
 
 export const EXEMPTIONS: readonly Exemption[] = [
   {
+    file: 'src/deployment/secret-redaction/off-template-echo.ts',
+    fn: 'withSnapshotMasked',
+    count: 1,
+    reason:
+      'masks places of the stored bag (go-to-k/cdkd#9228), where an earlier version may have saved a ' +
+      'secret in clear, and adds no text',
+  },
+  {
     file: 'src/provisioning/providers/apigateway/method-cfn-shape.ts',
     fn: 'withCfnShapedMethodBaselines',
     count: 1,

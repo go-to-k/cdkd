@@ -1,5 +1,8 @@
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
-import { keptPropertiesNote } from '../../../deployment/secret-redaction/moved-secret.js';
+import {
+  filledPropertiesNote,
+  keptPropertiesNote,
+} from '../../../deployment/secret-redaction/moved-secret.js';
 import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
@@ -248,6 +251,11 @@ export async function captureObservedForImportedResources(
             if (echoes.kept.length > 0) {
               logger.warn(
                 safeMsg`${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}): ${keptPropertiesNote(echoes.kept)}`
+              );
+            }
+            if (echoes.filled.length > 0) {
+              logger.warn(
+                safeMsg`${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}): ${filledPropertiesNote(echoes.filled)}`
               );
             }
             const read = redactForState(echoes.bag, {

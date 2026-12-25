@@ -39,7 +39,10 @@ import {
   leavesInOrderOf,
 } from '../../../deployment/secret-redaction.js';
 import { PublicSsmProver } from '../../../deployment/public-ssm-proof.js';
-import { keptPropertiesNote } from '../../../deployment/secret-redaction/moved-secret.js';
+import {
+  filledPropertiesNote,
+  keptPropertiesNote,
+} from '../../../deployment/secret-redaction/moved-secret.js';
 import { provenPublicValue } from '../../../deployment/secret-redaction/mask-only.js';
 import { secretNamePrintingBags } from '../../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
@@ -367,6 +370,12 @@ export async function refreshObservedForStack(
               logger.warn(
                 safeMsg`  ! ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
                   safeMsg`(${displayIdent(resource.resourceType)}): ${keptPropertiesNote(echoes.kept)}`
+              );
+            }
+            if (echoes.filled.length > 0) {
+              logger.warn(
+                safeMsg`  ! ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
+                  safeMsg`(${displayIdent(resource.resourceType)}): ${filledPropertiesNote(echoes.filled)}`
               );
             }
             const previous = resource.observedProperties;

@@ -16,9 +16,11 @@ import {
   unionOfSecretBags,
 } from '../../../deployment/secret-redaction.js';
 import {
+  observedMaskedLeavesOf,
   treesOfTexts,
   secretReferenceTest,
   withNoEchoMasked,
+  withSnapshotMasked,
 } from '../../../deployment/secret-redaction/off-template-echo.js';
 import {
   movedSecretTest,
@@ -111,7 +113,14 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     notComparedPolicyArns,
     unreadableWriterStacks = [],
   } = args;
-  const resource = withFailedTagCaptureUnread(args.resource, awsRead);
+  const publicTokens = new Set([region, ...(stackName === undefined ? [] : [stackName])]);
+  const captured = withFailedTagCaptureUnread(args.resource, awsRead);
+  const resource = withSnapshotMasked(
+    captured,
+    publicTokens,
+    // Drift resolves a reference, so it knows the value from another text.
+    () => false
+  );
   // Walk the union of keys only for an observed baseline; against `properties`, AWS defaults would
   // be false drift.
   const useObserved = resource.observedProperties !== undefined;
@@ -201,7 +210,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const unreadNow = new Set([
     ...(readContext?.unreadKeys ?? []),
     ...unreadElementsAtCaptureOf(resource),
-    ...(resource !== args.resource ? ['Tags'] : []),
+    ...(captured !== args.resource ? ['Tags'] : []),
   ]);
   const unreadBefore = unreadAtCaptureOf(resource);
   const aws = withUnreadFromBaseline(awsRead, comparisonBaseline, unreadNow);
@@ -270,11 +279,14 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     properties: resource.properties ?? {},
     noEchoLeaves: resource.noEchoLeaves,
   });
+  const maskedLeaves = useObserved ? observedMaskedLeavesOf(resource) : undefined;
   const movedRecord = {
     baseline: useObserved ? baseline : declared,
+    isTemplate: !useObserved,
+    maskedLeaves,
     resolved: comparisonBaseline,
     properties: declared,
-    publicTokens: new Set([region, ...(stackName === undefined ? [] : [stackName])]),
+    publicTokens,
     neverRead: neverReadPathsOf(provider, resource.resourceType, resource.properties),
   };
   const moved = movedSecretTest(movedRecord, aws, secretReferenceTest());

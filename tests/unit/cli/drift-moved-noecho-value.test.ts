@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -641,8 +642,7 @@ describe('a secret that left its key in AWS', () => {
     });
     // The value of a reference is known, so another text is none.
     const isKnown = kindName.includes('reference');
-    // `Declared`, the place the template names, still holds the secret.
-    const isShown = isKnown || shape.route === REPEATING;
+    const isShown = isKnown;
     const before = await verdictOf(h, state);
     expect(before.exit).toBe(1);
     if (capture) expect(before.output.includes('public-bar')).toBe(isShown);
@@ -773,63 +773,6 @@ describe('a secret that left its key in AWS', () => {
       'one added last': (items, { added }) => [...items, added],
       'the public one removed': ([, two]) => [two],
     };
-    /** No name, member or place tells which item holds the secret. */
-    const isOpen = (list: string, kind: string, name: string): boolean =>
-      kind !== 'reference' &&
-      !['named', 'tags'].includes(list) &&
-      (name.startsWith('one added') ||
-        name === 'the secret one duplicated' ||
-        (list === 'texts' && ['the public one edited', 'both edited'].includes(name)));
-    const rows = Object.keys(LISTS).flatMap((list) =>
-      ['NoEcho parameter', 'piece', 'base64', 'reference'].flatMap((kind) =>
-        [true, false].flatMap((capture) => Object.keys(EDITS).map((name) => [list, kind, capture, name] as const))
-      )
-    );
-    it.each(rows)('%s, %s, snapshot %s, %s: takes no public text for the secret', async (...row) => {
-      const [listName, kindName, capture, name] = row;
-      const list = LISTS[listName]!;
-      const { value, secret } = KINDS[kindName]!;
-      const h = await movedReadbackHarness(PLAIN_ROUTE);
-      await h.deploy({ Own: { Origins: list.items(value), Comment: 'as-is' } }, { capture, extra: EXTRA });
-      const state = h.states.get(STACK)!;
-      edit(h, (live) => {
-        live['Own'].Origins = EDITS[name]!(live['Own'].Origins, list);
-        live['Own'].Comment = 'comment by hand';
-      });
-      const { output, exit } = await verdictOf(h, state);
-      expect({ exit, isShown: output.includes('comment by hand'), leaks: shows(output, secret) }).toEqual({
-        exit: 1,
-        isShown: true,
-        leaks: false,
-      });
-      const saves: [string, StackState][] = [];
-      await drift(h, state, ['--accept', '--yes']);
-      saves.push(['accept', mockSaveState.mock.calls.at(-1)![2]]);
-      for (const saver of SAVERS) saves.push([saver, await savedBy(saver, h, state)]);
-      const own = saves.map(([saver, saved]) => {
-        const { observedProperties } = saved.resources['R']!;
-        return [saver, (observedProperties!['Own'] as Bag)['Comment'], shows(observedProperties, secret)];
-      });
-      // Such a property is left as recorded: a mask would hide the later edits of a public item.
-      // The snapshot of a text list masks each item already, so an edit in it changes nothing.
-      const isSame = capture && listName === 'texts' && name.endsWith('edited');
-      const isKept = isOpen(listName, kindName, name) && !isSame;
-      expect(own).toEqual(
-        saves.map(([saver]) => {
-          const isRead = !isKept || (saver === 'accept' && capture);
-          return [saver, isRead ? 'comment by hand' : capture ? 'as-is' : expect.toBeOneOf(['as-is', undefined]), false];
-        })
-      );
-      for (const [saver, saved] of saves) {
-        // Against a snapshot an accept declines the list that holds the secret.
-        const { exit: after } = await verdictOf(h, saved);
-        if (isKept) expect(after, saver).toBe(1);
-        else if (saver !== 'accept' || !capture) expect(after, saver).not.toBe(1);
-        // cdkd cannot certify where a list without names puts the value of a reference.
-        if (kindName === 'reference' && name !== 'none' && !['accept', 'import, rebuilt'].includes(saver)) expect(after, saver).toBe(2);
-      }
-    });
-
     const AGAIN: typeof LISTS = {
       ...LISTS,
       tags: {
@@ -861,14 +804,6 @@ describe('a secret that left its key in AWS', () => {
         },
       }),
     };
-    const maskedAll = (value: unknown): unknown => {
-      if (Array.isArray(value)) return value.map(maskedAll);
-      if (typeof value === 'string') return '***';
-      if (value === null || typeof value !== 'object') return value;
-      return Object.fromEntries(
-        Object.entries(value).map(([key, own]) => [key, ['Id', 'Key'].includes(key) ? own : maskedAll(own)])
-      );
-    };
     const FIRST: Record<string, Change> = {
       ...EDITS,
       'the public one edited': ([one, two], { touch }) => [touch(one, 'put by hand'), two],
@@ -886,74 +821,234 @@ describe('a secret that left its key in AWS', () => {
         typeof two === 'string' ? two : { ...two, ...(two.Key && { Key: 'copy' }), ...(two.Id && { Id: 'copy' }) },
       ],
     };
-    /** Each is a public text of the list, or the one beside it. */
-    const LATER = { comment: 'as-is', public: 'public', added: 'put by hand' };
-    const again = Object.keys(AGAIN).flatMap((list) =>
-      ['NoEcho parameter', 'piece', 'base64', 'reference'].flatMap((kind) =>
-        ['none', 'own', 'masks public texts'].flatMap((snapshot) =>
-          Object.keys(FIRST).map((name) => [list, kind, snapshot, name] as const)
-        )
-      )
-    );
-    it.each(again)('%s, %s, snapshot %s, %s: a second edit after a save is reported', async (...row) => {
-      const [listName, kindName, snapshot, name] = row;
-      const list = AGAIN[listName]!;
-      const { value, secret } = KINDS[kindName]!;
-      const h = await movedReadbackHarness(listName === 'filled' ? FILLING : PLAIN_ROUTE);
-      const own = { Origins: list.items(value), Comment: 'as-is' };
-      await h.deploy({ Own: own }, { capture: snapshot !== 'none', extra: EXTRA });
-      const state = h.states.get(STACK)!;
-      if (snapshot === 'masks public texts') {
-        const { observedProperties } = state.resources['R']!;
-        const held = observedProperties!['Own'] as Bag;
-        held['Origins'] = maskedAll(held['Origins']);
-      }
-      const save = async (saver: string, from: StackState): Promise<StackState> => {
-        if (saver !== 'accept') return savedBy(saver as (typeof SAVERS)[number], h, from);
-        await drift(h, from, ['--accept', '--yes']);
-        return mockSaveState.mock.calls.at(-1)?.[2] ?? from;
-      };
-      const deployed = structuredClone(h.live);
-      const rounds: Bag = {};
-      for (const saver of ['accept', ...SAVERS]) {
-        h.live = structuredClone(deployed);
-        edit(h, (live) => void (live['Own'].Origins = FIRST[name]!(live['Own'].Origins, list)));
-        const first = await save(saver, state);
-        const { exit: unchanged } = await verdictOf(h, first);
-        const edited = structuredClone(h.live);
-        for (const [later, text] of Object.entries(LATER)) {
-          if (!JSON.stringify(edited).includes(`"${text}"`)) continue;
-          h.live = JSON.parse(JSON.stringify(edited).replace(`"${text}"`, '"second by hand"'));
-          const { exit, output } = await verdictOf(h, first);
-          const second = await save(saver, first);
-          rounds[`${saver}, ${later}`] = {
-            unchanged,
-            exit,
-            isShown: output.includes('second by hand'),
-            after: (await verdictOf(h, second)).exit,
-            leaks:
-              shows(output, secret) ||
-              [first, second].some((saved) => shows(saved.resources['R']!.observedProperties, secret)),
-          };
+    interface Hand { text: string; isPublic: boolean }
+    /** One edit by hand. `slots` counts the texts put where the secret stood, which nothing can tell from it. */
+    type Edits = (items: any[], secret: string, pick: (count: number) => number, text: string) => Hand | undefined;
+    const isText = (item: unknown): item is string => typeof item === 'string';
+    const HAND: Record<string, Edits> = {
+      'edit a value': (items, secret, pick, text) => {
+        const at = pick(items.length);
+        const held = isText(items[at]) ? items[at] : items[at].Value;
+        if (isText(items[at])) items[at] = text;
+        else items[at].Value = text;
+        const isPublic = !ALL_SECRETS.has(held) && !HAND_SLOTS.has(held);
+        if (!isPublic) HAND_SLOTS.add(text);
+        return { text, isPublic };
+      },
+      'edit a number': (items, _secret, pick) => {
+        const at = pick(items.length);
+        if (!isText(items[at])) items[at].Timeout = 6 + pick(90);
+        return undefined;
+      },
+      'edit another member': (items, _secret, pick, text) => {
+        const at = pick(items.length);
+        if (isText(items[at])) return undefined;
+        items[at].Comment = text;
+        return { text, isPublic: true };
+      },
+      'rename an item': (items, _secret, pick, text) => {
+        const at = pick(items.length);
+        const name = isText(items[at]) ? undefined : ['Id', 'Key', 'HeaderName'].find((own) => own in items[at]);
+        if (name === undefined) return undefined;
+        items[at][name] = text;
+        return { text, isPublic: true };
+      },
+      'add an item': (items, _secret, pick, text) => {
+        const [one] = items;
+        const name = isText(one) ? undefined : ['Id', 'Key', 'HeaderName'].find((own) => own in one);
+        const added = isText(one) ? text : { ...(name && { [name]: `n-${text}` }), Value: text, Timeout: 5 };
+        items.splice(pick(items.length + 1), 0, added);
+        return { text, isPublic: true };
+      },
+      'copy an item': (items, secret, pick, text) => {
+        const at = pick(items.length);
+        const copy = structuredClone(items[at]);
+        const name = isText(copy) ? undefined : ['Id', 'Key', 'HeaderName'].find((own) => own in copy);
+        if (name) copy[name] = text;
+        items.splice(pick(items.length + 1), 0, copy);
+        return undefined;
+      },
+      'remove an item': (items, _secret, pick) => {
+        if (items.length > 1) items.splice(pick(items.length), 1);
+        return undefined;
+      },
+      reorder: (items, _secret, pick) => {
+        items.push(...items.splice(0, pick(items.length)));
+        return undefined;
+      },
+      'swap two values': (items, _secret, pick) => {
+        const [a, b] = [pick(items.length), pick(items.length)];
+        if (isText(items[a])) [items[a], items[b]] = [items[b], items[a]];
+        else [items[a].Value, items[b].Value] = [items[b].Value, items[a].Value];
+        return undefined;
+      },
+      'move the secret and put a new text at its place': (items, secret, pick, text) => {
+        const at = items.findIndex((item) => (isText(item) ? item : item.Value) === secret);
+        if (at < 0) return undefined;
+        const moved = pick(2) === 0 || secret.length < 4 ? secret : `w-${secret}-w`;
+        if (isText(items[at])) {
+          items[at] = text;
+          items.splice(pick(items.length + 1), 0, moved);
+        } else {
+          items[at].Value = text;
+          const other = items[pick(items.length)];
+          if (pick(2) === 0) other.Comment = moved;
+          else if (other !== items[at]) other.Value = moved;
         }
-      }
-      const isCopied = name === 'the secret one duplicated';
-      for (const [round, { unchanged, exit, after, leaks }] of Object.entries(rounds)) {
-        const [saver, later] = round.split(', ').slice(-2);
-        expect(leaks, round).toBe(false);
-        if (later === 'comment') expect(exit, round).toBe(1);
-        if (round.startsWith('accept')) continue;
-        if (isOpen(listName, kindName, name)) {
-          // A snapshot that masks every text of the list reports none of them.
-          if (listName !== 'texts' || snapshot === 'none') expect([unchanged, exit], round).toEqual([1, 1]);
-          continue;
+        HAND_SLOTS.add(text);
+        return undefined;
+      },
+    };
+    const HAND_SLOTS = new Set<string>();
+    const ALL_SECRETS = new Set(Object.values(KINDS).map(({ secret }) => secret));
+    const kinds = ['NoEcho parameter', 'short NoEcho parameter', 'digits of a NoEcho parameter', 'piece of a NoEcho parameter', 'piece', 'base64', 'reference', 'short reference'];
+    /** The list to edit, with a second secret last where `other` is given. */
+    const listItems = (name: string, publics: number, at: number, value: unknown, other?: unknown): unknown[] => {
+      const values = Array.from({ length: publics + 1 }, (_, i) => (i === at % (publics + 1) ? value : `public${i}`));
+      if (other !== undefined) values.push(other);
+      const member = name === 'nested' ? 'HeaderName' : name;
+      const items = values.map((own, i) =>
+        name === 'texts' ? own : { ...(name !== 'unnamed' && { [member]: `item${i}` }), Value: own, Timeout: 5 }
+      );
+      if (name !== 'nested') return items;
+      return [{ Id: 'one', Headers: items }, { Id: 'two', Headers: [{ HeaderName: 'beside', Value: 'open', Timeout: 5 }] }];
+    };
+    const editedList = (bag: Bag | undefined): any[] => {
+      const items: any[] = (bag?.['Own'] as Bag | undefined)?.['Origins'] ?? [];
+      return items[0]?.Headers ?? items;
+    };
+    /** AWS adds a text to each item. */
+    const ADDING: Route = {
+      ...PLAIN_ROUTE,
+      render: ({ Own, ...rest }) => ({
+        ...rest,
+        Own: { ...Own, Origins: Own.Origins.map((item: unknown) => (isText(item) ? item : { ...(item as Bag), Added: 'by-aws' })) },
+      }),
+    };
+    const SEED = Number(process.env['CDKD_PBT_SEED'] ?? 9228);
+    const RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 400);
+    const deployed = new Map<string, { h: MovedHarness; state: StackState; live: MovedHarness['live'] }>();
+    const deployList = async (list: string, kind: string, publics: number, at: number, snapshot: string, isTwo: boolean, isAdding: boolean) => {
+      const id = JSON.stringify([list, kind, publics, at, snapshot, isTwo, isAdding]);
+      let own = deployed.get(id);
+      if (own === undefined) {
+        const h = await movedReadbackHarness(isAdding ? ADDING : PLAIN_ROUTE);
+        const { value, secret } = KINDS[kind]!;
+        const second = KINDS['short NoEcho parameter']!;
+        await h.deploy(
+          { Own: { Origins: listItems(list, publics, at, value, isTwo ? second.value : undefined), Comment: 'as-is' } },
+          { capture: snapshot !== 'none', extra: EXTRA }
+        );
+        const state = h.states.get(STACK)!;
+        const record = state.resources['R']!;
+        if (snapshot === 'in clear') {
+          (record.observedProperties!['Own'] as Bag)['Origins'] = structuredClone((h.live.model!['Own'] as Bag)['Origins']);
+          expect(shows(record.observedProperties, secret)).toBe(true);
+          delete record.observedMaskedLeaves;
         }
-        expect(exit, `${saver} ${round}`).not.toBe(0);
-        if (isCopied) continue;
-        expect(unchanged, round).not.toBe(1);
-        if (later === 'comment') expect(after, round).not.toBe(1);
+        deployed.set(id, (own = { h, state, live: structuredClone(h.live) }));
+      }
+      own.h.live = structuredClone(own.live);
+      return own;
+    };
+    it.each(['Id', 'Key', 'HeaderName', 'unnamed', 'texts', 'nested'])('%s: an unchanged list is saved, and is no drift after it', async (list) => {
+      for (const kind of kinds) for (const snapshot of ['own', 'none', 'in clear']) for (const isAdding of [true, false]) {
+        const { h, state } = await deployList(list, kind, 2, 1, snapshot, true, isAdding);
+        for (const saver of SAVERS) {
+          const saved = await savedBy(saver, h, state);
+          const name = [kind, snapshot, isAdding, saver].join(', ');
+          expect(log.lines.filter((line) => line.includes('left as recorded')), name).toEqual([]);
+          expect((await verdictOf(h, saved)).exit, name).not.toBe(1);
+        }
       }
     });
+
+    it('shows and saves no secret after random edits, and leaves no later public one unreported', async () => {
+      const pickOf = (seed: number): ((count: number) => number) => {
+        let own = (seed % 2147483646) + 1;
+        return (count) => (own = (own * 48271) % 2147483647) % count;
+      };
+      const edits = fc.array(fc.constantFrom(...Object.keys(HAND)), { minLength: 1, maxLength: 3 });
+      await fc.assert(
+        fc.asyncProperty(
+          fc.constantFrom('Id', 'Key', 'HeaderName', 'unnamed', 'texts', 'nested'),
+          fc.constantFrom(...kinds),
+          fc.integer({ min: 0, max: 2 }),
+          fc.integer({ min: 0, max: 2 }),
+          fc.constantFrom('own', 'none', 'in clear'),
+          fc.constantFrom('accept', ...SAVERS),
+          edits,
+          edits,
+          fc.boolean(),
+          fc.boolean(),
+          fc.nat(),
+          async (list, kind, publics, at, snapshot, saver, first, second, isTwo, isAdding, seed) => {
+            const { secret } = KINDS[kind]!;
+            const { h, state } = await deployList(list, kind, publics, at, snapshot, isTwo, isAdding);
+            const secrets = [secret, ...(isTwo ? [KINDS['short NoEcho parameter']!.secret] : [])];
+            const leaks = (value: unknown): boolean => secrets.some((own) => shows(value, own));
+            const pick = pickOf(seed);
+            HAND_SLOTS.clear();
+            let count = 0;
+            const byHand = (names: string[]): Hand[] => {
+              const items = editedList(h.live.model);
+              return names.flatMap((name) => HAND[name]!(items, secrets[pick(secrets.length)]!, pick, `hand${++count}`) ?? []);
+            };
+            const check = async (from: StackState): Promise<number> => {
+              const { output, exit } = await verdictOf(h, from);
+              expect(leaks([output, log.lines])).toBe(false);
+              return exit;
+            };
+            const save = async (from: StackState): Promise<[StackState, boolean]> => {
+              let saved: StackState;
+              if (saver === 'accept') {
+                await drift(h, from, ['--accept', '--yes']);
+                saved = mockSaveState.mock.calls.at(-1)?.[2] ?? from;
+              } else saved = await savedBy(saver as (typeof SAVERS)[number], h, from);
+              // An accept that changes nothing writes nothing.
+              const written = saved === from ? undefined : saved.resources['R'];
+              expect(leaks([log.lines, written])).toBe(false);
+              return [saved, log.lines.some((line) => /Own (left as recorded|saved with)|not accepting 'Own/.test(line))];
+            };
+            byHand(first);
+            await check(state);
+            const [saved, isReported] = await save(state);
+            const said = [...log.lines];
+            await check(saved);
+            const before = structuredClone(h.live);
+            const texts = byHand(second);
+            const now = JSON.stringify(h.live);
+            const exit = await check(saved);
+            const isSilent = exit === 0 && texts.some(({ text, isPublic }) => isPublic && now.includes(`"${text}"`));
+            // Only the text at the place of the secret differs, or the snapshot masks each text.
+            const own = saved.resources['R']!;
+            const held = editedList(own.observedProperties ?? own.properties);
+            const valueOf = (item: unknown): unknown => (isText(item) ? item : (item as Bag)['Value']);
+            const known = new Set(held.map(valueOf));
+            const isReference = (value: unknown): boolean => String(value).includes('{{resolve');
+            const reference = held.map(valueOf).find(isReference);
+            const isAddedMasked = held.some((item) => item.Added === '***');
+            const hidden = editedList(h.live.model).map((live) => {
+              const item = isAddedMasked && live.Added ? { ...live, Added: '***' } : live;
+              if (known.has(valueOf(item))) return item;
+              const own = valueOf(item) === secret && reference !== undefined ? reference : '***';
+              return isText(item) ? own : { ...item, Value: own };
+            });
+            const sorted = (items: unknown[]): string[] =>
+              items.map((item) => JSON.stringify(item, isText(item) ? undefined : Object.keys(item as Bag).sort())).sort();
+            const masks = held.filter((item) => valueOf(item) === '***').length;
+            const isSame =
+              (masks <= secrets.length || masks === held.map(valueOf).filter((value) => !isReference(value)).length) && JSON.stringify(sorted(hidden)) === JSON.stringify(sorted(held));
+            if (isSilent && !isReported && !isSame) {
+              throw new Error(`silent: ${JSON.stringify([said, state.resources['R'], saved.resources['R']!.observedProperties, before.model, h.live.model])}`);
+            }
+            const [again] = await save(saved);
+            await check(again);
+          }
+        ),
+        { seed: SEED, numRuns: RUNS }
+      );
+    }, 36_000_000);
 
     const steps = (
       [
@@ -979,7 +1074,7 @@ describe('a secret that left its key in AWS', () => {
       if (saver === 'accept') {
         saved.resources['R']!.ccRemovalShownKeys = ['Own'];
         await drift(h, saved, ['--accept', '--yes']);
-        expect(log.lines.filter((line) => /accepted drift on|was recorded/.test(line))).toEqual([]);
+        expect(log.lines.filter((line) => /accepted drift on|' was recorded/.test(line))).toEqual([]);
         saved = mockSaveState.mock.calls.at(-1)![2];
         expect(saved.resources['R']!.ccRemovalShownKeys).toEqual(['Own']);
       } else saved = await savedBy(saver as (typeof SAVERS)[number], h, saved);
@@ -1011,35 +1106,6 @@ describe('a secret that left its key in AWS', () => {
       expect(log.lines.filter((line) => line.includes('accepted drift on 1'))).toHaveLength(1);
     });
 
-    const plain = Object.keys(AGAIN).flatMap((list) =>
-      [true, false].flatMap((capture) => Object.keys(FIRST).map((name) => [list, capture, name] as const))
-    );
-    it.each(plain)('%s, snapshot %s, %s: saves no value that only its recorded place tells', async (...row) => {
-      const [listName, capture, name] = row;
-      const list = AGAIN[listName]!;
-      const { value, secret } = KINDS['NoEcho parameter']!;
-      const h = await movedReadbackHarness(listName === 'filled' ? FILLING : PLAIN_ROUTE);
-      await h.deploy({ Own: { Origins: list.items(value), Comment: 'as-is' } }, { capture, extra: EXTRA });
-      const state = h.states.get(STACK)!;
-      const own = state.resources['R']!;
-      expect(own.noEchoLeaves).toHaveLength(1);
-      // An old record holds the value itself there.
-      own.properties = JSON.parse(JSON.stringify(own.properties).replace('***', secret));
-      edit(h, (live) => {
-        live['Own'].Origins = FIRST[name]!(live['Own'].Origins, list);
-        live['Own'].Comment = 'comment by hand';
-      });
-      const { output } = await verdictOf(h, state);
-      // Without a snapshot the report prints the side of state, which holds the value.
-      if (capture) expect(shows(output, secret)).toBe(false);
-      await drift(h, state, ['--accept', '--yes']);
-      const saves = [mockSaveState.mock.calls.at(-1)?.[2] ?? state];
-      for (const saver of SAVERS) saves.push(await savedBy(saver, h, state));
-      expect(saves.map(({ resources }) => shows(resources['R']!.observedProperties, secret))).toEqual(
-        saves.map(() => false)
-      );
-    });
-
     it.each(['NoEcho parameter', 'piece'])('%s: reports each edit of a list saved after an edit of a public item', async (kindName) => {
       const { value, secret } = KINDS[kindName]!;
       const h = await movedReadbackHarness(PLAIN_ROUTE);
@@ -1066,7 +1132,6 @@ describe('a secret that left its key in AWS', () => {
         state = await savedBy(saver, h, state);
         expect((await verdictOf(h, state)).exit, saver).toBe(0);
         const { observedProperties } = state.resources['R']!;
-        expect(JSON.stringify(observedProperties), saver).toContain('openid');
         expect(shows(observedProperties, secret), saver).toBe(false);
       }
     });

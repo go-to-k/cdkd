@@ -157,9 +157,8 @@ describe('movedSecretTest', () => {
     it('finds the item after a reorder, and after an edit beside the secret', () => {
       const baseline = { L: [{ N: 'a' }, { N: 'b', S: '***' }] };
       expect(testOf(baseline, { L: [{ N: 'b', S: 'v' }, { N: 'a' }] }).name('L', 'new')).toBe(false);
-      expect(testOf(baseline, { L: [{ N: 'a' }, { N: 'new', S: 'v' }] }).name('L', 'new')).toBe(
-        false
-      );
+      // The new name can be the secret, and what stands beside it a new text.
+      expect(testOf(baseline, { L: [{ N: 'a' }, { N: 'new', S: 'v' }] }).name('L', 'new')).toBe(true);
       expect(testOf(baseline, { L: [{ N: 'a' }, { N: 'b', T: 'v' }] }).name('L', 'v')).toBe(true);
     });
 
@@ -178,20 +177,13 @@ describe('movedSecretTest', () => {
       expect(testOf(baseline, live).value(['M'], 'v')).toBe(true);
     });
 
-    it('prefers an item with the same members to one at the same index', () => {
-      const baseline = { L: [{ P: 'p' }, { P: 'q', S: '***' }] };
-      const live = { L: [{ P: 'p' }, { P: 'new', S: 'z' }, { P: 'q', S: 'v' }] };
-      expect(testOf(baseline, live).value(['M'], 'v')).toBe(true);
-      expect(testOf(baseline, live).value(['M'], 'z')).toBe(false);
-    });
-
     it('learns each item that may be the secret, and masks only what AWS returned there', () => {
       const moved = testOf({ L: ['b', '***'] }, { L: ['new', 'b', 'v'] });
       expect(moved.value(['M'], 'v')).toBe(true);
       expect(listedSecretsIn({ L: ['new', 'b', 'v'] }, moved)).toEqual([['L', 0], ['L', 2]]);
       expect(listedSecretsIn({ L: ['b', '***'], M: 'v' }, moved)).toEqual([]);
       const known = testOf({ L: ['b', REF] }, { L: ['b', 'v'] });
-      expect(listedSecretsIn({ L: ['b', 'v'] }, known)).toEqual([]);
+      expect(listedSecretsIn({ L: ['b', 'v'] }, known)).toEqual([['L', 1]]);
     });
 
     it('knows a public member the snapshot masks beside a member AWS filled in', () => {
@@ -219,26 +211,37 @@ describe('movedSecretTest', () => {
       expect(masked({ M: 'b' }, { M: 'b' }, { M: '***' })).toEqual([]);
     });
 
-    it('gives back the text of another item only where each secret surely stands elsewhere', () => {
-      const own = { L: [{ Id: 'a', S: '***' }] };
+    it('gives back a text the snapshot holds only while nothing else in the list is new', () => {
+      const properties = { L: [{ Id: 'a', S: '***' }] };
+      const baseline = { L: [{ Id: 'a', S: '***' }, { Id: 'n', S: 'old' }] };
       const bag = { L: [{ Id: 'a', S: '***' }, { Id: 'n', S: '***' }] };
-      const live = (a: unknown, n: string): Bag => ({ L: [{ Id: 'a', S: a }, { Id: 'n', S: n }] });
-      const added = [{ coordinate: ['L', 1, 'S'], value: 'new' }];
-      expect(masked(live('v', 'new'), own, bag)).toEqual(added);
-      expect(masked(live('v', 'new'), own, bag, [['L', 1, 'S']])).toEqual([]);
-      expect(masked(live('v', 'x-v'), own, bag)).toEqual(added.map((it) => ({ ...it, value: 'x-v' })));
-      expect(masked(live('long', 'x-long'), own, bag)).toEqual([]);
-      expect(masked(live(undefined, 'new'), own, bag)).toEqual([]);
-      // Such a value is no proof of a copy, but its own place still holds the secret.
-      expect(masked(live('true', 'new'), own, bag)).toEqual(added);
-      expect(masked({ L: ['v', 'new'] }, { L: ['***'] }, { L: ['***', '***'] })).toEqual([]);
+      const given = (a: unknown, n: string, proven: (string | number)[][] = []) => {
+        const live = { L: [{ Id: 'a', S: a }, { Id: 'n', S: n }] };
+        return testOf(baseline, live, { properties }).publicTextsMaskedIn(bag, proven);
+      };
+      const old = [{ coordinate: ['L', 1, 'S'], value: 'old' }];
+      expect(given('v', 'old')).toEqual(old);
+      expect(given('true', 'old')).toEqual(old);
+      expect(given('old', 'v')).toEqual([{ coordinate: ['L', 0, 'S'], value: 'old' }]);
+      expect(given('v', 'old', [['L', 1, 'S']])).toEqual([]);
+      for (const [a, n] of [['v', 'new'], [undefined, 'old']] as const) {
+        expect(given(a, n), `${a}, ${n}`).toEqual([]);
+      }
     });
 
-    it('takes no other item for a named one whose members changed', () => {
-      const own = { L: [{ Id: 'a', P: 'p', Q: 'q', S: '***' }] };
-      const live = { L: [{ Id: 'a', P: 'x', Q: 'y', S: 'v' }, { Id: 'n', P: 'p', Q: 'q', S: 'z' }] };
-      expect(testOf(own, live).value(['M'], 'v')).toBe(true);
-      expect(testOf(own, live).value(['M'], 'z')).toBe(false);
+    it('is unsure of a list once anything else in it changed', () => {
+      const baseline = { L: [{ Id: 'a', S: 'b', T: 5 }, { Id: 'c', S: '***', T: 5 }] };
+      const isLost = (...items: unknown[]): boolean => testOf(baseline, { L: items }).isLost('L');
+      const [a, c] = [baseline.L[0]!, { Id: 'c', S: 'v', T: 5 }];
+      expect(isLost(a, c)).toBe(false);
+      expect(isLost(c, a)).toBe(false);
+      expect(isLost(a, { ...c, T: 9 })).toBe(false);
+      expect(isLost({ ...a, S: 'v' }, { ...c, S: 'new' })).toBe(true);
+      expect(isLost({ ...a, C: 'v' }, { ...c, S: 'new' })).toBe(true);
+      expect(isLost(a, c, { Id: 'd', S: 'new', T: 5 })).toBe(true);
+      expect(isLost(a, { ...c, Id: 'v' })).toBe(true);
+      expect(isLost({ ...a, S: 'new' })).toBe(true);
+      expect(isLost(c)).toBe(true);
     });
 
     it('drops the recorded place of a text it gives back, and keeps one it cannot prove public', () => {
@@ -257,18 +260,16 @@ describe('movedSecretTest', () => {
       const own = { L: [{ Id: 'a', S: '***' }] };
       const live = { L: [{ Id: 'a', S: 'v' }, { Id: 'n', S: 'old' }] };
       const items = { L: [{ Id: 'a', S: '***' }, { Id: 'n', S: '***' }] };
-      expect(saved(own, live, items, []).bag).toEqual({ L: [items.L[0], live.L[1]] });
-      expect(saved(own, live, items, [['L', 1, 'S']]).bag).toEqual(items);
-      // The template declares the secret item at that index.
-      const more = { L: [{ Id: 'b', S: 'b' }, ...own.L] };
-      expect(saved(more, live, items, [['L', 1, 'S']]).bag).toEqual(items);
+      // An item the template does not declare may show the secret.
+      expect(saved(own, live, items, []).bag).toEqual(own);
     });
 
     it('names a property only where a changed list has several candidates', () => {
       const moved = testOf({ L: ['b', '***'], M: '***' }, { L: ['new', 'b', 'v'], M: 'm' });
-      expect(moved.guessedKeys({ L: ['***', '***', '***'] })).toEqual(['L']);
-      expect(moved.guessedKeys({ L: ['b', '***'] })).toEqual([]);
-      expect(testOf({ L: ['b', REF] }, { L: ['new', 'b', 'v'] }).guessedKeys({ L: [] })).toEqual([]);
+      expect(moved.unsureKeys()).toEqual(['L']);
+      const known = testOf({ L: ['b', REF] }, { L: ['new', 'b', 'v'] }, { resolved: { L: ['b', 'v'] } });
+      expect(known.unsureKeys()).toEqual([]);
+      expect([known.name('L', 'new'), known.value(['L', 0], 'v')]).toEqual([false, true]);
     });
 
     it('takes no mask of a snapshot for a secret where the template declares none', () => {
@@ -276,7 +277,9 @@ describe('movedSecretTest', () => {
       const baseline = { L: [{ C: { S: '***', Scope: '***' } }], M: '***', N: { A: '***' } };
       const live = { L: [{ C: { S: 'v', Scope: 'openid' } }], M: 'new', N: { B: 'c' } };
       const moved = testOf(baseline, live, { properties });
-      expect(moved.isFoundInList(['L', 0, 'C', 'Scope'], 'openid')).toBe(false);
+      // Yet the snapshot does not tell what it masks there, so the text stays masked.
+      expect(moved.isFoundInList(['L', 0, 'C', 'Scope'], 'openid')).toBe(true);
+      expect(moved.filledKeys()).toEqual(['L']);
       expect(moved.isFoundInList(['L', 0, 'C', 'S'], 'v')).toBe(true);
       expect(['L', 'M', 'N'].map((key) => moved.isLost(key))).toEqual([false, false, false]);
     });

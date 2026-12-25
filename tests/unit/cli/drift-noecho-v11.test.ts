@@ -244,7 +244,7 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
             Name: '/app/token',
             Tags: [{ K: SECRET_MASK, V: 'plain' }, [null]],
           },
-          noEchoLeaves: [['Tags']],
+          noEchoLeaves: [['Tags', 0, 'K'], ['Tags', 1]],
         }),
       })
     );
@@ -507,7 +507,7 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
     expect(JSON.stringify(mockSaveState.mock.calls)).not.toContain('secret-live-value');
   });
 
-  it('--accept of a list AWS returned reordered masks the marked element by its identity, not its old index', async () => {
+  it('--accept of a list with another edit keeps it as recorded, and masks the marked element', async () => {
     mockGetState.mockResolvedValue(
       makeState({
         Token: {
@@ -537,8 +537,8 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
     expect(mockSaveState).toHaveBeenCalledTimes(1);
     const saved = (mockSaveState.mock.calls[0]![2] as StackState).resources['Token']!;
     expect(saved.observedProperties!['Tags']).toEqual([
-      { Key: 'a', Value: 'y' },
       { Key: 's', Value: SECRET_MASK },
+      { Key: 'a', Value: 'x' },
     ]);
     expect(JSON.stringify(saved.observedProperties)).not.toContain('q7z');
   });
