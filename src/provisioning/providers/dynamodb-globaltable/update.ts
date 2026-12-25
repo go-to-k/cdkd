@@ -508,6 +508,7 @@ export async function updateInScope(
       effectiveProperties,
     });
     const p1 = await updatePhaseTable.call(this, {
+      context,
       desiredGsiUnusable: p0.desiredGsiUnusable,
       previousProperties,
       currentRegion,

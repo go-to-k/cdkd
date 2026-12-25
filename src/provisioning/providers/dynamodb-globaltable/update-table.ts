@@ -27,6 +27,7 @@ export async function updatePhaseTable(
     UpdateInScopeLocals,
     | 'previousProperties'
     | 'currentRegion'
+    | 'context'
     | 'maskSecrets'
     | 'properties'
     | 'physicalId'

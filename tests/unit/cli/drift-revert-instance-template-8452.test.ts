@@ -127,6 +127,7 @@ describe('cdkd drift --revert threads the instance template to update() (go-to-k
   it.each([
     [INSTANCE, { BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT }, 'ami-1'],
     ['AWS::KinesisFirehose::DeliveryStream', record('').properties, undefined],
+    ['AWS::DynamoDB::GlobalTable', { Replicas: undefined }, undefined],
     ['AWS::EC2::Volume', undefined, undefined],
   ])('%s', async (resourceType, expected, expectedImage) => {
     const update = vi.fn().mockResolvedValue({ physicalId: 'i-1' });

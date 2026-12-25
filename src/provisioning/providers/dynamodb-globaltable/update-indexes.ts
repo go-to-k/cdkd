@@ -218,6 +218,7 @@ export async function updatePhaseIndexes(
     if (!byRegion) return limits;
     const { MaxReadRequestUnits: read, MaxWriteRequestUnits: write } = limits;
     if (read !== undefined && !sameLimit(read, live?.MaxReadRequestUnits)) {
+      markUnsettled('GlobalSecondaryIndexes');
       ownReads.push({
         IndexName: name,
         OnDemandThroughputOverride: { MaxReadRequestUnits: read },
@@ -437,6 +438,7 @@ export async function updatePhaseIndexes(
       currentRegion,
       newBilling,
       unlistedRegions: unlisted,
+      context,
       describeResp,
       ownReads,
       created: new Set(gsiDiff.added.flatMap((index) => index.IndexName ?? [])),

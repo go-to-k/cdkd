@@ -8,9 +8,11 @@ import {
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { coerceCfnInteger } from '../../config-shape.js';
 import { indexEntriesByName } from '../../dynamodb-contributor-insights.js';
+import type { UpdateContext } from '../../../types/resource.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { asRecord } from './capacity.js';
 import { markUnsettled } from './projection.js';
+import { recordHides } from './replica-secret-members.js';
 import { localReplicaEntry } from './replica-shape.js';
 import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
@@ -45,7 +47,13 @@ function followsDeployRegion(
 
 type OwnRegionScope = Pick<
   UpdateInScopeLocals,
-  'properties' | 'previousProperties' | 'physicalId' | 'logicalId' | 'maskSecrets' | 'currentRegion'
+  | 'properties'
+  | 'previousProperties'
+  | 'physicalId'
+  | 'logicalId'
+  | 'maskSecrets'
+  | 'currentRegion'
+  | 'context'
 > &
   Pick<UpdatePhasePlanResult, 'describeResp'>;
 
@@ -90,11 +98,8 @@ export async function sendOwnRegionLimits(
     const sides = [replica, localReplicaEntry(scope.previousProperties, region)];
     const copied = (name?: string): boolean =>
       followsDeployRegion(live, region, name) &&
-      !sides.some((side) =>
-        declaresReadLimit(
-          name === undefined ? side : indexEntriesByName(side?.['GlobalSecondaryIndexes']).get(name)
-        )
-      );
+      !revertMayHideLimit(scope.context, region, name) &&
+      !sides.some((side) => mayDeclareReadLimit(side, name));
     const indexes = (limits.GlobalSecondaryIndexes ?? []).flatMap(({ IndexName: name }) =>
       name !== undefined && copied(name) ? [indexReset(name)] : []
     );
@@ -107,13 +112,47 @@ export async function sendOwnRegionLimits(
   await send(currentRegion, limits);
 }
 
-/** By raw presence: a value cdkd cannot read is still declared, and must not be reset. */
+/** By raw presence: a value cdkd cannot read is still declared. An empty block asks for none. */
 function declaresReadLimit(holder: unknown): boolean {
   const entry = asRecord(holder);
-  return (
-    entry?.['ReadOnDemandThroughputSettings'] !== undefined ||
-    entry?.['OnDemandThroughputOverride'] !== undefined
-  );
+  return ['ReadOnDemandThroughputSettings', 'OnDemandThroughputOverride'].some((key) => {
+    const block = entry?.[key];
+    const members = asRecord(block);
+    return members === undefined
+      ? block !== undefined && block !== null
+      : Object.values(members).some((value) => value !== undefined);
+  });
+}
+
+/** An index list or name cdkd cannot read may hold the limit, which must then not be cleared. */
+function mayDeclareReadLimit(replica: unknown, indexName?: string): boolean {
+  if (indexName === undefined) return declaresReadLimit(replica);
+  const list = asRecord(replica)?.['GlobalSecondaryIndexes'];
+  if (list === undefined || list === null) return false;
+  if (!Array.isArray(list)) return true;
+  return list.some((raw: unknown) => {
+    const entry = asRecord(raw);
+    if (entry === undefined) return raw !== undefined && raw !== null;
+    const name = entry['IndexName'];
+    return (
+      declaresReadLimit(entry) &&
+      (name === indexName || typeof name !== 'string' || recordHides(name))
+    );
+  });
+}
+
+/**
+ * A drift revert's desired bag leaves out a limit the record holds as a secret, so there only the
+ * recorded template can show that a replica declares none.
+ */
+export function revertMayHideLimit(
+  context: UpdateContext | undefined,
+  region: string,
+  indexName?: string
+): boolean {
+  if (context?.desiredFromAwsReadback !== true) return false;
+  const recorded = localReplicaEntry({ ...context.revertTemplateProperties }, region);
+  return recorded === undefined || mayDeclareReadLimit(recorded, indexName);
 }
 
 const indexReset = (name: string): ReplicaGlobalSecondaryIndex => ({
@@ -133,11 +172,10 @@ export function droppedIndexLimits(
   desired: Record<string, unknown>,
   exists: (indexName: string) => boolean
 ): ReplicaGlobalSecondaryIndex[] {
-  const now = indexEntriesByName(desired['GlobalSecondaryIndexes']);
   return [...indexEntriesByName(previous?.['GlobalSecondaryIndexes'])].flatMap(([name, entry]) =>
     declaresReadLimit(entry) &&
     !asksForNone(entry) &&
-    !declaresReadLimit(now.get(name)) &&
+    !mayDeclareReadLimit(desired, name) &&
     exists(name)
       ? [indexReset(name)]
       : []
@@ -180,11 +218,10 @@ export function undeclaredLimitResets(
   replica: Record<string, unknown>,
   limits: DeployRegionReadLimits
 ): { table: typeof RESET | undefined; indexes: ReplicaGlobalSecondaryIndex[] } {
-  const declared = indexEntriesByName(replica['GlobalSecondaryIndexes']);
   return {
     table: limits.table && !declaresReadLimit(replica) ? { ...RESET } : undefined,
     indexes: [...limits.indexes]
-      .filter((name) => !declaresReadLimit(declared.get(name)))
+      .filter((name) => !mayDeclareReadLimit(replica, name))
       .map(indexReset),
   };
 }

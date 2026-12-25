@@ -147,6 +147,7 @@ function expected(declared: Declared): Map<string, Limits> {
 class FakeTable {
   readonly regions: Map<string, Limits>;
   readonly calls: string[] = [];
+  mode = 'PAY_PER_REQUEST';
   /** Reads until a new index is built; AWS answers HTTP 500 for a replica read of it before. */
   private building = 0;
   private write: number | undefined;
@@ -174,7 +175,10 @@ class FakeTable {
       TableName: TABLE,
       TableArn: `arn:aws:dynamodb:${region}:123456789012:table/${TABLE}`,
       TableStatus: 'ACTIVE',
-      BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
+      BillingModeSummary: { BillingMode: this.mode },
+      ...(this.mode === 'PROVISIONED' && {
+        ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 },
+      }),
       StreamSpecification: { StreamEnabled: true, StreamViewType: 'NEW_AND_OLD_IMAGES' },
       ...throughput(own.table, this.write),
       GlobalSecondaryIndexes: Object.entries(own.indexes).map(([IndexName, units]) => ({
@@ -232,6 +236,10 @@ class FakeTable {
         own.indexes[index['IndexName'] as string] = units(index['OnDemandThroughputOverride']);
       }
       return;
+    }
+    if (input['BillingMode'] !== undefined) {
+      this.mode = input['BillingMode'] as string;
+      this.calls.push(this.mode);
     }
     const table = input['OnDemandThroughput'];
     if (table !== undefined) {
@@ -491,6 +499,137 @@ describe('drift --revert, over what AWS answers', () => {
       await update(template(declared), template(moved), { desiredFromAwsReadback: true })
     ).toEqual(calls);
     expect(world.regions).toEqual(expected(declared));
+  });
+});
+
+/** What a read of AWS gives a revert where the record holds the other replica's limits as secrets. */
+const HIDDEN: Declared = { ...BASE, there: { entry: true } };
+
+describe('a drift --revert of a table-wide change', () => {
+  const both: Declared = { ...BASE, table: 60, index: 60, there: { table: 60, index: 60 } };
+  const recorded = (there: Bag): Context => ({
+    desiredFromAwsReadback: true,
+    revertTemplateProperties: { Replicas: [{ Region: HERE }, { Region: THERE, ...there }] },
+  });
+  const secret = { MaxReadRequestUnits: '***' };
+  const own = [OWN, OWN];
+
+  it.each<[string, Context, string[]]>([
+    ['the record declares none', recorded({}), [OTHER, OWN, OTHER, OWN]],
+    [
+      'the record holds the limits as secrets',
+      recorded({
+        ReadOnDemandThroughputSettings: secret,
+        GlobalSecondaryIndexes: [{ IndexName: 'byG', ReadOnDemandThroughputSettings: secret }],
+      }),
+      own,
+    ],
+    [
+      'the record holds the index name as a secret',
+      recorded({
+        ReadOnDemandThroughputSettings: { MaxReadRequestUnits: 60 },
+        GlobalSecondaryIndexes: [{ IndexName: '***', ReadOnDemandThroughputSettings: secret }],
+      }),
+      own,
+    ],
+    ['the record is unsettled', { desiredFromAwsReadback: true }, own],
+  ])('clears the limits only where %s', async (_what, context, calls) => {
+    world = new FakeTable(expected(both), both);
+    const moved = { ...HIDDEN, table: 60, index: 60 };
+    expect(await update(template(HIDDEN), template(moved), context)).toEqual(calls);
+  });
+
+  it('leaves an index limit alone that only the read-back lacks', async () => {
+    const moved: Declared = { ...BASE, there: { index: 60 } };
+    world = new FakeTable(expected(moved), moved);
+    const context = recorded({ GlobalSecondaryIndexes: '***' });
+    await update(template(HIDDEN), template(moved), context);
+    expect(world.regions).toEqual(expected(moved));
+  });
+
+  it('makes a deleted replica again without clearing a limit it may declare', async () => {
+    const gone: Declared = { ...BASE, there: false };
+    for (const [there, want] of [
+      [{}, undefined],
+      [{ ReadOnDemandThroughputSettings: secret, GlobalSecondaryIndexes: '***' }, 50],
+    ] as const) {
+      world = new FakeTable(expected(gone), gone);
+      await update(template(HIDDEN), template(gone), recorded(there));
+      expect(world.regions.get(THERE)).toEqual({ table: want, indexes: { byG: want } });
+    }
+  });
+});
+
+describe("a replica's index limit that the template", () => {
+  const from: Declared = { ...BASE, there: { table: 20, index: 15 } };
+  const settings = { MaxReadRequestUnits: 10 };
+  it.each<[string, unknown, number | undefined]>([
+    ['empties', [{ IndexName: 'byG', ReadOnDemandThroughputSettings: {} }], undefined],
+    ['hides with the list', '***', 15],
+    ['hides with the name', [{ IndexName: '***', ReadOnDemandThroughputSettings: settings }], 15],
+  ])('%s', async (_what, list, want) => {
+    const to = template(from);
+    (to['Replicas'] as Bag[])[1]!['GlobalSecondaryIndexes'] = list;
+    world = new FakeTable(expected(from), from);
+    // A hidden index name fails elsewhere in the update; the limit must survive that too.
+    await update(to, template(from)).catch(() => undefined);
+    expect(world.regions.get(THERE)!.indexes['byG']).toBe(want);
+  });
+});
+
+it.each(['the index', 'the replica'])(
+  'records the index limit declared on %s as sent when a later step fails',
+  async (where) => {
+    const bag = (units: number, ttl: boolean): Bag => {
+      const out = template({ ...BASE, index: units, ttl, there: {} });
+      if (where === 'the index') {
+        delete (out['Replicas'] as Bag[])[0]!['GlobalSecondaryIndexes'];
+        Object.assign((out['GlobalSecondaryIndexes'] as Bag[])[0]!, read(units));
+      }
+      return out;
+    };
+    world = new FakeTable(expected({ ...BASE, there: {} }), BASE);
+    const marked = new Set<string>();
+    const describe = world.describe.bind(world);
+    world.describe = (region) => {
+      if (world.calls.includes(OWN)) throw Object.assign(new Error('later'), { name: 'Later' });
+      return describe(region);
+    };
+    await expect(
+      update(bag(55, true), bag(50, false), { markUnsettled: (key) => void marked.add(key) })
+    ).rejects.toThrow();
+    expect(world.regions.get(HERE)!.indexes).toEqual({ byG: 55 });
+    expect([...marked]).toEqual(expect.arrayContaining(['GlobalSecondaryIndexes', 'Replicas']));
+  }
+);
+
+describe('a table that switches to on-demand', () => {
+  const scaling = {
+    MinCapacity: 5,
+    MaxCapacity: 10,
+    TargetTrackingScalingPolicyConfiguration: { TargetValue: 60 },
+  };
+  const capacity = {
+    WriteProvisionedThroughputSettings: { WriteCapacityAutoScalingSettings: scaling },
+  };
+  it.each<[string, Declared['there']]>([
+    ['declares its own', { table: 20, index: 15 }],
+    ['declares none', {}],
+  ])('and whose other replica %s', async (_what, there) => {
+    const to: Declared = { ...BASE, there: there! };
+    const none: Declared = { there: {} };
+    const provisioned = template(none);
+    Object.assign(provisioned, { BillingMode: 'PROVISIONED' }, capacity);
+    Object.assign((provisioned['GlobalSecondaryIndexes'] as Bag[])[0]!, capacity);
+    world = new FakeTable(expected(none), none);
+    world.mode = 'PROVISIONED';
+    const calls = await update(template(to), provisioned);
+    expect(calls.indexOf('PAY_PER_REQUEST')).toBeLessThan(calls.indexOf(OWN));
+    expect(calls).toContain('PAY_PER_REQUEST');
+    expect(world.regions).toEqual(expected(to));
+
+    world = new FakeTable(expected(to), to);
+    expect(await update(provisioned, template(to), { replayingState: true })).not.toContain(OWN);
   });
 });
 

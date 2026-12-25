@@ -22,7 +22,12 @@ import {
   collectTableOnDemandCeilings,
   deepEqual,
 } from './gsi-diff.js';
-import { droppedIndexLimits, readLimitsOf, sendOwnRegionLimits } from './replica-limit-updates.js';
+import {
+  droppedIndexLimits,
+  readLimitsOf,
+  sendOwnRegionLimits,
+  revertMayHideLimit,
+} from './replica-limit-updates.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
@@ -164,8 +169,14 @@ export async function updatePhaseReplicas(
       undefined,
       maskSecrets,
       {
-        table: collectTableOnDemandCeilings(properties, currentRegion).read.value !== undefined,
-        indexes: readLimitsOf(describeResp.Table).indexes,
+        table:
+          collectTableOnDemandCeilings(properties, currentRegion).read.value !== undefined &&
+          !revertMayHideLimit(context, region),
+        indexes: new Set(
+          [...readLimitsOf(describeResp.Table).indexes].filter(
+            (name) => !revertMayHideLimit(context, region, name)
+          )
+        ),
       }
     );
 
@@ -270,7 +281,10 @@ export async function updatePhaseReplicas(
         ? droppedIndexLimits(
             oldReplica,
             replica,
-            (name) => liveIndexNames.has(name) && desiredIndexes.has(name)
+            (name) =>
+              liveIndexNames.has(name) &&
+              desiredIndexes.has(name) &&
+              !revertMayHideLimit(context, region, name)
           )
         : [];
     if (replicaIndexes || indexResets.length > 0) {
@@ -490,6 +504,7 @@ export async function sendNewIndexReads(
     | 'logicalId'
     | 'maskSecrets'
     | 'currentRegion'
+    | 'context'
   > &
     Pick<UpdatePhasePlanResult, 'newBilling' | 'describeResp'> & {
       /** The deploy Region's index read limits, held back from the table-wide update. */

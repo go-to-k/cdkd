@@ -79,7 +79,7 @@ export class GlobalTableTemplateBaselineDriftStack extends cdk.Stack {
           ...readLimit(step > 0 ? 55 : 50),
           globalSecondaryIndexes: [
             { indexName: 'byG', ...readLimit(step > 0 ? 45 : 40) },
-            { indexName: 'byH', ...readLimit(30) },
+            { indexName: 'byH', ...readLimit(step > 0 ? 35 : 30) },
           ],
         },
         {

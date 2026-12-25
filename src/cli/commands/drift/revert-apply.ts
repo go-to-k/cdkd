@@ -272,6 +272,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
                 ConnectionInput: stateResource.properties?.['ConnectionInput'],
               },
             }),
+            ...(outcome.resourceType === 'AWS::DynamoDB::GlobalTable' &&
+              unsettledPropertiesOf(stateResource).size === 0 && {
+                revertTemplateProperties: { Replicas: stateResource.properties?.['Replicas'] },
+              }),
             ...(outcome.resourceType === 'AWS::KinesisFirehose::DeliveryStream' && {
               revertTemplateProperties: stateResource.properties ?? {},
             }),

@@ -299,6 +299,16 @@ assert_indexed_clean "Phase 1e" "${WORK_DIR}/drift1e.json"
 disable_and_revert "Phase 1e" "${WORK_DIR}/drift1e2.json"
 echo "    drift clean; the change reported, and --revert turned them back on"
 
+assert_byh_unlimited() { # usage: assert_byh_unlimited <phase>
+  local taken
+  taken="$(aws dynamodb describe-table --table-name "${LIMITED}" --region "${REPLICA_REGION}" --output json |
+    jq -r '.Table.GlobalSecondaryIndexes[] | select(.IndexName == "byH") | .OnDemandThroughput.MaxReadRequestUnits')"
+  if [ "${taken}" != "null" ]; then
+    echo "FAIL: $1: byH has the read limit '${taken}' in ${REPLICA_REGION}, where the template declares none" >&2
+    exit 1
+  fi
+}
+
 echo "==> Phase 1f: read limits of a replica in ${REPLICA_REGION}: recorded, no drift"
 wait_limits "20|40"
 if ! aws dynamodb describe-table --table-name "${LIMITED}" --region "${REGION}" --output json |
@@ -315,12 +325,7 @@ if ! aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e --arg lid "${LIMITE
   exit 1
 fi
 assert_clean "${LIMITED_ID}" "Phase 1f" "${WORK_DIR}/drift1f.json"
-TAKEN="$(aws dynamodb describe-table --table-name "${LIMITED}" --region "${REPLICA_REGION}" --output json |
-  jq -r '.Table.GlobalSecondaryIndexes[] | select(.IndexName == "byH") | .OnDemandThroughput.MaxReadRequestUnits')"
-if [ "${TAKEN}" != "null" ]; then
-  echo "FAIL: Phase 1f: byH has the read limit '${TAKEN}' in ${REPLICA_REGION}, where the template declares none" >&2
-  exit 1
-fi
+assert_byh_unlimited "Phase 1f"
 echo "    snapshot holds both limits, drift clean"
 
 echo "==> Phase 1g: older snapshot without the limits: no drift, then the table limit moved: reported and reverted"
@@ -353,8 +358,8 @@ deploy_step() { # usage: deploy_step <LIMIT_STEP> <table>|<byG of the replica>
   sleep 30
   wait_limits "$2"
   own="$(own_limits)"
-  if [ "${own}" != "55|45|30" ]; then
-    echo "FAIL: LIMIT_STEP=$1: ${REGION} has the read limits '${own}', expected 55|45|30" >&2
+  if [ "${own}" != "55|45|35" ]; then
+    echo "FAIL: LIMIT_STEP=$1: ${REGION} has the read limits '${own}', expected 55|45|35" >&2
     exit 1
   fi
 }
@@ -362,6 +367,7 @@ deploy_step() { # usage: deploy_step <LIMIT_STEP> <table>|<byG of the replica>
 echo "==> Phase 1i: the deploy Region's read limits change, the replica keeps its own"
 deploy_step 1 "20|40"
 assert_clean "${LIMITED_ID}" "Phase 1i" "${WORK_DIR}/drift1i.json"
+assert_byh_unlimited "Phase 1i"
 echo "    ${REPLICA_REGION} still has 20|40"
 
 echo "==> Phase 1j: the template drops the replica's index read limit: AWS clears it"
