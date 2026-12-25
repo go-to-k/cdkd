@@ -1289,6 +1289,42 @@ git -C "$ren2_repo" -c user.email=t@t -c user.name=t commit -q -m rename-provide
 run_case "renaming a provider carrying a delete symbol arms the gate" 2 stale "$ren2_repo" \
   "$(printf '{"cwd":"%s","tool_input":{"command":"gh pr merge 42 --squash"}}' "$ren2_repo")"
 
+# --- A FOREIGN repository whose default branch is not `main` ---
+#
+# With no `origin/main` the filter was skipped and every merge there refused,
+# whatever it changed. The base is now that repository's `origin/HEAD`; cdkd
+# itself, an unresolvable `origin/HEAD` and a `--repo` override stay strict.
+master_repo="$TMPDIR/master-repo"
+git init -q -b master "$master_repo"
+mkdir -p "$master_repo/config" "$master_repo/src/deployment"
+echo base > "$master_repo/config/a.md"
+git -C "$master_repo" add -A
+git -C "$master_repo" -c user.email=t@t -c user.name=t commit -q -m base
+git -C "$master_repo" update-ref refs/remotes/origin/master HEAD
+git -C "$master_repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
+git -C "$master_repo" checkout -q -b docs/x
+echo changed > "$master_repo/config/a.md"
+git -C "$master_repo" -c user.email=t@t -c user.name=t commit -q -am docs
+master_payload="$(printf '{"cwd":"%s","tool_input":{"command":"gh pr merge 42 --squash"}}' "$master_repo")"
+run_case "foreign repo on master: unrelated change passes" 0 stale "" "$master_payload"
+run_case "foreign repo on master: a --repo override stays strict" 2 stale "" \
+  "$(printf '{"cwd":"%s","tool_input":{"command":"gh pr merge 42 --squash --repo o/r"}}' "$master_repo")"
+# The same tree carrying the hook itself is the hook's OWN repo, so not foreign.
+mkdir -p "$master_repo/.claude"
+cp -R "$(dirname "$HOOK")" "$master_repo/.claude/hooks"
+real_hook="$HOOK"
+HOOK="$master_repo/.claude/hooks/integ-destroy-gate.sh"
+run_case "the hook's own repo without origin/main stays strict" 2 stale "" "$master_payload"
+HOOK="$real_hook"
+rm -r "$master_repo/.claude"
+git -C "$master_repo" symbolic-ref -d refs/remotes/origin/HEAD
+run_case "foreign repo on master: no origin/HEAD stays strict" 2 stale "" "$master_payload"
+git -C "$master_repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
+echo "export const a = 1;" > "$master_repo/src/deployment/rollback-executor.ts"
+git -C "$master_repo" add -A
+git -C "$master_repo" -c user.email=t@t -c user.name=t commit -q -m strict
+run_case "foreign repo on master: a strict path still refuses" 2 stale "" "$master_payload"
+
 x2236_case "target declaring integ-destroy consults that marker" 2 stale CALLED - "$x2236_declares"
 x2236_case "sibling declaring only its own gate is NOT accepted on it" 2 fresh NOT_CALLED "declares no gate" "$x2236_other"
 x2236_case "checkout with no .markgate.yml refuses actionably" 2 fresh NOT_CALLED "GATE_MARKER_ALIASES" "$x2236_bare"
