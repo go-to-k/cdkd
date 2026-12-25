@@ -1,7 +1,10 @@
 import { withRegeneratedSecrets } from './rollback-executor/regenerated-scope.js';
 import { replayProducerRegionEvidence } from './rollback-executor/replay-secrets.js';
 import { withoutRestoredResends } from './passed-secret-marks.js';
-import { markUnrevertedReaders, restoredProducers } from './rollback-executor/restored-producers.js';
+import {
+  markUnrevertedReaders,
+  restoredProducers,
+} from './rollback-executor/restored-producers.js';
 import { replayRollbackUnbound } from './rollback-executor/replay-completed.js';
 import { replayFailedOperationsUnbound } from './rollback-executor/replay-failed.js';
 import {

@@ -402,7 +402,11 @@ export function referenceTextOfOutput(
   sources: MaskedInputSources
 ): unknown {
   const found = valueTextOf({ 'Fn::GetAtt': [row, attribute] }, sources);
-  if (found?.closed !== true || found.held || !mentionsDynamicReference(canonicalJson(found.text))) {
+  if (
+    found?.closed !== true ||
+    found.held ||
+    !mentionsDynamicReference(canonicalJson(found.text))
+  ) {
     return undefined;
   }
   return holdsSpelledText(found.text) ? undefined : found.text;
