@@ -1,0 +1,98 @@
+/**
+ * Property test of the real nested-child detach and its two refusals, the twin of the TLA+ model
+ * `specs/tla/nested-detach/CdkdNestedDetach.tla` (go-to-k/cdkd#9241):
+ *
+ *   KeptNamed -> at every point of a move a kill can stop, some record names the kept resources.
+ *   NoDeleteInUse -> a destroy of the copy is refused while the kept child's own record lives.
+ *   NoAdoption -> a re-added row's child load refuses a record that still holds them.
+ *
+ * Replay a failure with the `{ seed, path, endOnFailure: true }` fast-check prints, pasted into
+ * the `fc.assert` parameters below.
+ */
+import { describe, it, expect } from 'vite-plus/test';
+import fc from 'fast-check';
+import {
+  detachKeptNestedChild,
+  refuseInertDetachedCopy,
+  retainedChildStackName,
+} from '../../../src/provisioning/providers/nested-stack/detach.js';
+import { refuseKeptChildRecord } from '../../../src/provisioning/providers/nested-stack/kept-child-create.js';
+import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { FakeDetachBackend, REGION, TABLE, NESTED_ROW, childRecord } from './_nested-detach-backend.js';
+
+const ID = '0b9a1f4e-2c3d-4e5f-8a9b-0c1d2e3f4a5b';
+const WRITES = new Set(['saveState', 'deleteState', 'saveRetainedResources']);
+
+type Step = { kind: 'run'; killAt: number | undefined } | { kind: 'destroyCopy' } | { kind: 'reAdd' };
+
+const step: fc.Arbitrary<Step> = fc.oneof(
+  fc.record({
+    kind: fc.constant('run' as const),
+    killAt: fc.option(fc.integer({ min: 1, max: 8 }), { nil: undefined }),
+  }),
+  fc.constant({ kind: 'destroyCopy' as const }),
+  fc.constant({ kind: 'reAdd' as const })
+);
+
+function namesTable(b: FakeDetachBackend): string[] {
+  return [...b.states.values()]
+    .filter((s) => s.state.resources['T']?.physicalId === 'kept-table')
+    .map((s) => s.state.stackName);
+}
+
+describe('nested-detach property (CdkdNestedDetach.tla)', () => {
+  it('holds KeptNamed, NoDeleteInUse and NoAdoption over kills, re-runs and outside commands', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.boolean(), fc.array(step, { maxLength: 8 }), async (grand, steps) => {
+        const b = new FakeDetachBackend();
+        const backend = b as unknown as S3StateBackend;
+        b.put(childRecord('P~A', grand ? { ...TABLE, G: NESTED_ROW } : { ...TABLE }, { stackInstanceId: ID }));
+        if (grand) b.put(childRecord('P~A~G', { ...TABLE }));
+        const copy = retainedChildStackName('P', 'A', REGION, ID);
+        let rowDropped = false;
+        let keptLive = true;
+        for (const s of steps) {
+          if (s.kind === 'run' && !rowDropped) {
+            let writes = 0;
+            b.failOn = (op) => WRITES.has(op) && s.killAt !== undefined && ++writes === s.killAt;
+            try {
+              await detachKeptNestedChild(backend, 'P', 'A', REGION);
+              rowDropped = true;
+            } catch {
+              // A kill: the row stays, the command may be re-run.
+            }
+            b.failOn = undefined;
+          } else if (s.kind === 'destroyCopy' && keptLive) {
+            const read = b.read(copy, REGION);
+            if (read === undefined) continue;
+            try {
+              await refuseInertDetachedCopy(backend, copy, read);
+            } catch {
+              continue;
+            }
+            // NoDeleteInUse: the kept child's own record no longer names them.
+            expect(b.read('P~A', REGION)?.resources['T']).toBeUndefined();
+            for (const name of namesTable(b)) await b.deleteState(name, REGION);
+            keptLive = false;
+          } else if (s.kind === 'reAdd' && rowDropped) {
+            const child = b.read('P~A', REGION);
+            const refused = await refuseKeptChildRecord(
+              { stateBackend: backend, parentStackName: 'P', parentRegion: REGION },
+              'A',
+              'P~A',
+              child
+            ).then(
+              () => false,
+              () => true
+            );
+            // NoAdoption: a load the guard lets through holds none of the kept resources.
+            if (!refused) expect(child?.resources['T']).toBeUndefined();
+          }
+          // KeptNamed.
+          if (keptLive) expect(namesTable(b).length).toBeGreaterThan(0);
+        }
+      }),
+      { numRuns: 300 }
+    );
+  });
+});

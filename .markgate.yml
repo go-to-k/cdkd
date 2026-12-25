@@ -271,6 +271,8 @@ gates:
       - "src/cli/commands/destroy-runner/ledger-only-creates.ts"
       - "src/cli/commands/destroy-runner/superseded-schedule.ts"
       - "src/cli/commands/destroy-runner/unsettled-marker.ts"
+      - "src/provisioning/providers/nested-stack/detach.ts"
+      - "src/provisioning/providers/nested-stack/kept-child-create.ts"
       - "src/cli/commands/stack-lock-guard.ts"
       - "src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts"
       - "src/deployment/deploy-engine/execute/cleanup-removals.ts"

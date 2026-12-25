@@ -176,6 +176,9 @@ BUG_CONFIGS="$BUG_CONFIGS destroy-holdback/H-prefix:NoLostDependency"
 # destroy-interrupt/CdkdDestroyInterrupt.tla (#9194, #9207; D-flush-only: no marker before the first delete; D-finish-clears: an abandoned delete unmarked at the end).
 CI_CONFIGS="$CI_CONFIGS destroy-interrupt/D"
 BUG_CONFIGS="$BUG_CONFIGS destroy-interrupt/D-prefix:DeployConverges destroy-interrupt/D-flush-only:DeployConverges destroy-interrupt/D-finish-clears:DeployConverges"
+# nested-detach/CdkdNestedDetach.tla (#9241; N-no-inert: no inert copy; N-delete-first: source before copy; N-no-refuse: no create refusal over a legacy record).
+CI_CONFIGS="$CI_CONFIGS nested-detach/N"
+BUG_CONFIGS="$BUG_CONFIGS nested-detach/N-prefix:NoAdoption nested-detach/N-no-inert:NoDeleteInUse nested-detach/N-delete-first:KeptNamed nested-detach/N-no-refuse:NoAdoption"
 # kms-pending-deletion/CdkdKmsPendingDeletion.tla (#8786).
 CI_CONFIGS="$CI_CONFIGS kms-pending-deletion/P"
 BUG_CONFIGS="$BUG_CONFIGS kms-pending-deletion/P-prefix:NoSilentPending kms-pending-deletion/P-destroy-prefix:NoStuckDestroy"
@@ -291,6 +294,7 @@ module_for() {
     arming-identity) echo CdkdArmingIdentity.tla ;;
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
     destroy-interrupt) echo CdkdDestroyInterrupt.tla ;;
+    nested-detach) echo CdkdNestedDetach.tla ;;
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
     ecs-drain) echo CdkdEcsDrain.tla ;;
     ecs-protection) echo CdkdEcsProtection.tla ;;

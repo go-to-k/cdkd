@@ -70,6 +70,7 @@ import type { DestroyPrintingBags } from './under-lock-steps.js';
 import type { DestroyRunnerContext, DestroyRunnerResult, DestroyLogger } from './types.js';
 import { NESTED_STACK_TYPE, maskedSnapshotLogger, recordDestroyEvent } from './helpers.js';
 import { protectionRefusalHint } from './protection-refusal-hint.js';
+import { keepRetainedNestedChild } from '../../../provisioning/providers/nested-stack/detach.js';
 import type { HeldStackLock } from '../stack-lock-guard.js';
 import { isMarkedNotGone } from '../../../provisioning/not-gone.js';
 import type { DeleteProgress } from './unsettled-marker.js';
@@ -162,6 +163,25 @@ export async function deleteStackResource(
   }
 
   if (shouldRetainResource(resource.deletionPolicy)) {
+    if (resource.resourceType === NESTED_STACK_TYPE) {
+      try {
+        await keepRetainedNestedChild(resource.resourceType, logicalId);
+      } catch (error) {
+        logger.error(safeMsg`  ✗ Failed to keep ${displaySafe(logicalId)}:`, safeStringify(error));
+        result.errorCount++;
+        failedStateTargets.add(stateTargetFor(logicalId, resource.resourceType));
+        blockDependenciesOf(logicalId, `${logicalId} depends on it and its keep failed`);
+        recordDestroyEvent(ctx.eventRecorder, {
+          eventType: 'RESOURCE_FAILED',
+          stackName,
+          operation: 'DELETE',
+          logicalId,
+          resourceType: resource.resourceType,
+          error: extractDeploymentEventError(error),
+        });
+        return;
+      }
+    }
     // Mask the physical id explicitly: the sink skips short needles, and a secret-derived name can
     // be one.
     const keptAs =

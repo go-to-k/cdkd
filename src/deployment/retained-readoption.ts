@@ -136,6 +136,39 @@ export function clearReadoptedRetained(
   });
 }
 
+/**
+ * Moves a stack's kept list to the stack that takes its records over; the source keeps its access
+ * key entries, which `saveRetainedResources` carries over.
+ */
+export async function moveRetainedEntries(
+  backend: Pick<S3StateBackend, 'loadRetainedRecord' | 'saveRetainedResources'>,
+  fromStack: string,
+  toStack: string,
+  region: string
+): Promise<void> {
+  const moving = await serialRetained(backend, fromStack, region, () =>
+    backend.loadRetainedRecord(fromStack, region)
+  );
+  if (moving === null || moving.length === 0) return;
+  await serialRetained(backend, toStack, region, async () => {
+    const before = (await backend.loadRetainedRecord(toStack, region)) ?? [];
+    const has = (e: RetainedResource): boolean =>
+      before.some(
+        (b) =>
+          b.logicalId === e.logicalId &&
+          b.resourceType === e.resourceType &&
+          b.physicalId === e.physicalId
+      );
+    await backend.saveRetainedResources(toStack, region, [
+      ...before,
+      ...moving.filter((e) => !has(e)),
+    ]);
+  });
+  await serialRetained(backend, fromStack, region, () =>
+    backend.saveRetainedResources(fromStack, region, [])
+  );
+}
+
 function keptUnderGeneratedName(resource: ResourceState): resource is ResourceState & {
   physicalId: string;
 } {
