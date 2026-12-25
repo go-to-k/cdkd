@@ -77,6 +77,15 @@ unchanged deploy does not start it. A run cannot give an output that AWS or a
 custom resource returned only once, such as an access key's secret, so cdkd
 refuses to create a resource that reads one.
 
+When a template moves a secret to another place without changing the value a
+resource gets, such as a cut that moves from a nested stack to its parent,
+cdkd sends nothing where the text of the references proves the value equal. A
+create-only property (one CloudFormation replaces the resource for) is never
+replaced over a change that cdkd cannot prove. The deploy warns instead and
+names the `--replace-resource` option that applies the value. This happens
+where a secret was rotated and moved in the same deploy, or where an older
+cdkd wrote the record.
+
 If a deploy fails after it sent a piece to a reader, its automatic rollback
 restores the reader's other properties and sends the piece again. After a
 rotation that is today's value, and the rollback says so. It refuses the reader

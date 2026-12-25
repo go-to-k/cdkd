@@ -52,6 +52,8 @@ export interface Harness {
   readsBack: boolean;
   /** Attributes repeat the properties sent, as an SSM parameter's `Value` does. */
   repeats: boolean;
+  /** The attributes AWS returns for the properties sent, where they are not just those. */
+  echo?: (properties: Record<string, unknown>) => Record<string, unknown>;
   /** The rollback journal segments the last deploy wrote. */
   journal: unknown[];
 }
@@ -77,13 +79,15 @@ export function secretSplitHarness(): Harness {
       throw Object.assign(new Error('refused by AWS'), { name: 'ValidationException' });
     }
   };
+  const attributesOf = (properties: Record<string, unknown>): Record<string, unknown> =>
+    structuredClone(h.echo?.(properties) ?? (h.repeats ? properties : {}));
   const leaf = {
     create: async (id: string, _type: string, properties: Record<string, unknown>) => {
       refuse(id);
       h.sent.push(`create ${id}`);
       live.set(id, structuredClone(properties));
       created += 1;
-      return { physicalId: `p-${created}`, attributes: h.repeats ? structuredClone(properties) : {} };
+      return { physicalId: `p-${created}`, attributes: attributesOf(properties) };
     },
     update: async (id: string, physicalId: string, _t: string, properties: Record<string, unknown>) => {
       refuse(id);
@@ -92,7 +96,7 @@ export function secretSplitHarness(): Harness {
       return {
         physicalId,
         wasReplaced: false,
-        attributes: h.repeats ? structuredClone(properties) : {},
+        attributes: attributesOf(properties),
       };
     },
     delete: async (id: string) => {

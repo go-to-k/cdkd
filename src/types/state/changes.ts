@@ -88,4 +88,7 @@ export interface PropertyChange {
 
   /** Planned only because the piece of a secret it reads was left as written. */
   unreadPiece?: true;
+
+  /** Reads an attribute recorded masked, whose producer changes a property that holds a secret. */
+  hiddenAttributeMoved?: true;
 }

@@ -1,4 +1,10 @@
-import { isMaskLeaf, mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
+import { getAttRefsForPromotion } from '../../../analyzer/diff-calculator/in-place-promotion.js';
+import { propertyNamedBy } from '../../secret-redaction/repeated-property.js';
+import {
+  holdsMaskLeaf,
+  isMaskLeaf,
+  mentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import { extractAllDependencies } from '../record-shape.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -90,6 +96,24 @@ export function redactionRewrittenPaths(
       (key) => keyOrderFreeJson(masked[key]) !== keyOrderFreeJson(desiredForSkipCheck[key])
     )
   );
+}
+
+/** Whether it reads an attribute recorded masked whose value AWS returned to an update of this run. */
+export function readsAttributeSentThisRun(
+  engine: DeployEngine,
+  value: unknown,
+  stateResources: Record<string, ResourceState>
+): boolean {
+  return [...getAttRefsForPromotion(value)].some(([id, attributes]) => {
+    const loaded = Object.hasOwn(engine.healBaseline, id) ? engine.healBaseline[id] : undefined;
+    const now = Object.hasOwn(stateResources, id) ? stateResources[id] : undefined;
+    return [...attributes].some((attribute) => {
+      const [was, is] = [loaded, now].map(
+        (record) => propertyNamedBy(record?.attributes, attribute)?.value
+      );
+      return holdsMaskLeaf(was) && is !== undefined && !holdsMaskLeaf(is);
+    });
+  });
 }
 
 export function readsProducerReplacedThisRun(

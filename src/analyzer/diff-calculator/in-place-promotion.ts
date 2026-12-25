@@ -9,6 +9,12 @@ import {
   valueMentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
+import { unprovenProducerWarning } from './redaction-masks.js';
+import { propertyNamedBy } from '../../deployment/secret-redaction/repeated-property.js';
 import type { DiffCalculator } from '../diff-calculator.js';
 import { secretEchoOracle, usedParts, visibleMove } from './secret-echo.js';
 import {
@@ -49,7 +55,9 @@ export function promoteInPlaceAttributeDependents(
   freshParameters?: ReadonlySet<string>,
   recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined,
   replaces?: (logicalId: string) => boolean,
-  conditions?: Readonly<Record<string, boolean>>
+  conditions?: Readonly<Record<string, boolean>>,
+  /** The create-only reads already warned of. */
+  onUnproven?: Set<string>
 ): boolean {
   const changedPropsByUpstream = new Map<string, Set<string>>();
   const inPlaceUpdateTypeByUpstream = new Map<string, string>();
@@ -72,9 +80,16 @@ export function promoteInPlaceAttributeDependents(
     return false;
   }
   let added = false;
-  const echoesSecret = secretEchoOracle(desiredTemplate, getAttRefsForPromotion, conditions);
+  const holdsSecret = (id: string, attr: string): boolean =>
+    hidesText(recordedAttributeOf(recordedAttributesOf?.(id), attr));
+  const echoesSecret = secretEchoOracle(
+    desiredTemplate,
+    getAttRefsForPromotion,
+    conditions,
+    holdsSecret
+  );
 
-  const moves = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
+  const listedMove = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
     readsMovingAttribute(
       inPlaceUpdateTypeByUpstream.get(upstreamId),
       attrs,
@@ -82,6 +97,27 @@ export function promoteInPlaceAttributeDependents(
       (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces, conditions),
       () => recordedAttributesOf?.(upstreamId)
     );
+  /** No table lists the attribute, but its record holds a secret, as does a property that changes. */
+  const hiddenMove = (
+    upstreamId: string,
+    attrs: ReadonlySet<string>
+  ): 'moved' | 'unknown' | undefined => {
+    if (!inPlaceUpdateTypeByUpstream.has(upstreamId)) return undefined;
+    if (![...attrs].some((attr) => attr !== REF_READ && holdsSecret(upstreamId, attr))) {
+      return undefined;
+    }
+    const change = changes.get(upstreamId);
+    const changed = changedPropsByUpstream.get(upstreamId);
+    const hidden = Object.entries(change?.currentProperties ?? {}).filter(([, value]) =>
+      hidesText(value)
+    );
+    if (!hidden.some(([key]) => changed?.has(key))) return undefined;
+    return !onlyRechecks(change) && hidden.every(([key]) => changed?.has(key))
+      ? 'moved'
+      : 'unknown';
+  };
+  const moves = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
+    listedMove(upstreamId, attrs) || hiddenMove(upstreamId, attrs) !== undefined;
 
   for (const [dependentId, perProp] of rawGetAttRefs) {
     const resource = desiredTemplate.Resources[dependentId];
@@ -98,10 +134,16 @@ export function promoteInPlaceAttributeDependents(
       let matched = false;
       const matchedUpstreams: string[] = [];
       let matchedNoEcho = false;
+      let hidden: 'moved' | 'unknown' | undefined;
+      let listed = false;
       for (const [upstreamId, attrs] of getAttRefs) {
         if (upstreamId === dependentId) continue;
-        if (moves(upstreamId, attrs)) {
+        const isListed = listedMove(upstreamId, attrs);
+        const byRecord = isListed ? undefined : hiddenMove(upstreamId, attrs);
+        if (isListed || byRecord !== undefined) {
           matched = true;
+          listed ||= isListed;
+          if (byRecord !== undefined && hidden !== 'moved') hidden = byRecord;
           matchedUpstreams.push(upstreamId);
           continue;
         }
@@ -138,8 +180,17 @@ export function promoteInPlaceAttributeDependents(
           },
           siblingsOf(change)
         );
+      const own = change.propertyChanges?.find((pc) => pc.path === propKey);
+      if (own !== undefined && hidden !== undefined) own.hiddenAttributeMoved = true;
+      if (!ownChange && !listed && hidden === 'unknown' && ceiling().requiresReplacement) {
+        const site = `${dependentId}.${propKey}`;
+        if (onUnproven !== undefined && !onUnproven.has(site)) {
+          onUnproven.add(site);
+          this.logger.warn(unprovenProducerWarning(dependentId, propKey));
+        }
+        continue;
+      }
       if (ownChange && matched && !recheck) {
-        const own = change.propertyChanges?.find((pc) => pc.path === propKey);
         const wasRecheck = own !== undefined && recheckRows.delete(own);
         if (raiseSyntheticRow(change, propKey, ceiling) || wasRecheck) {
           added = true;
@@ -160,6 +211,7 @@ export function promoteInPlaceAttributeDependents(
         ...ceiling(),
         inPlacePropagated: true,
         ...(noEchoPromoted && { noEchoPromoted: true as const }),
+        ...(hidden !== undefined && { hiddenAttributeMoved: true as const }),
       };
       if (recheck) recheckRows.add(row);
       syntheticChanges.push(row);
@@ -179,6 +231,18 @@ export function promoteInPlaceAttributeDependents(
     }
   }
   return added;
+}
+
+const hidesText = (recorded: unknown): boolean =>
+  holdsMaskLeaf(recorded) || valueMentionsDynamicReference(recorded);
+
+function recordedAttributeOf(
+  attributes: Readonly<Record<string, unknown>> | undefined,
+  attribute: string
+): unknown {
+  if (attributes === undefined) return undefined;
+  if (Object.hasOwn(attributes, attribute)) return attributes[attribute];
+  return propertyNamedBy(attributes, attribute)?.value;
 }
 
 /** Stands for a `Fn::GetAtt` whose attribute name the plan does not know: it may read any. */

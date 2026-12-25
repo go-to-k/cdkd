@@ -378,6 +378,18 @@ export async function movedMaskedProperties(
     onRebaseline?.(key, now, await (fingerprinter as Partial<BindingFingerprinter>).repeats?.(key));
     return false;
   };
+  /** No producer is read, so the stamp differs only by a value that is recorded in the clear. */
+  const publicInputMoved = async (key: string): Promise<boolean> => {
+    const bound = inputs.get(key);
+    const now = await fingerprinter?.(key);
+    const repeats = await (fingerprinter as Partial<BindingFingerprinter>).repeats?.(key);
+    return (
+      bound !== undefined &&
+      now !== undefined &&
+      repeats?.length === 0 &&
+      splitInputFingerprint(now).input !== splitInputFingerprint(bound).input
+    );
+  };
   const pushDiffering = async (key: string, bound: string | undefined): Promise<void> => {
     if (
       bound !== undefined &&
@@ -419,7 +431,11 @@ export async function movedMaskedProperties(
     if (fingerprinter === undefined || passed === undefined) continue;
     if (text === 'moved' || text === 'moved-unproven') {
       if (passed === 'confirmed') continue;
-      if (text === 'moved-unproven' && (await createOnly?.(key)) === true) {
+      if (
+        text === 'moved-unproven' &&
+        !(await publicInputMoved(key)) &&
+        (await createOnly?.(key)) === true
+      ) {
         onUnverified?.(key, 'none');
       } else {
         moved.push(key);
