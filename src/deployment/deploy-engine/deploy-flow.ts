@@ -647,7 +647,14 @@ export async function doDeployWithPrefetch(
     ]);
     engine.logger.debug(safeMsg`State saved (ETag: ${newEtag})`);
     clock.lap('final state save');
-    return await settleSuccessfulDeploy(engine, {
+    engine.importRecheck.afterSave(newState.imports ?? [], engine.crossStackReadKeyNormalizer());
+    // A nested child's refusal fails its parent's deploy, which is handled as any failed deploy.
+    const recheck = engine.importRecheck.settle(
+      stackName,
+      engine.options.parentStackInfo === undefined
+    );
+    recheck.catch(() => undefined);
+    const settled = await settleSuccessfulDeploy(engine, {
       stackName,
       template: effectiveTemplate,
       currentState,
@@ -660,6 +667,8 @@ export async function doDeployWithPrefetch(
       startTime,
       clock,
     });
+    await recheck;
+    return settled;
   } catch (error) {
     failed = true;
     if (firstDeployStateGate !== undefined) await firstDeployStateGate;
