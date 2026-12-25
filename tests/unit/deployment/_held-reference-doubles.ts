@@ -50,6 +50,9 @@ export const aws = {
   ssm: async (command: { input?: { Name?: string } }): Promise<unknown> => {
     aws.calls++;
     const name = command.input?.Name ?? '';
+    if (name.includes('{{')) {
+      throw Object.assign(new Error('Invalid parameter name'), { name: 'ValidationException' });
+    }
     const other = (name.includes('other') ? 'other-' : '') + (name.includes('key') ? 'key-' : '');
     return {
       Parameter: name.startsWith('/app/secure')

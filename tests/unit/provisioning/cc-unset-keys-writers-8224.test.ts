@@ -57,8 +57,8 @@ const LEAVES: Readonly<Record<string, string>> = {
     "the deploy-start refresh's install, called from the drain, which stamps the list right after it (go-to-k/cdkd#8661)",
   'src/deployment/deploy-engine/observed-capture-unapplied.ts':
     'puts the sent value at keys the stored read holds, so no key becomes unset (go-to-k/cdkd#9094)',
-  'src/deployment/unsent-reference-heal.ts':
-    'puts a public value in place of its reference text at a key the bag already holds; keys unchanged',
+  'src/deployment/earlier-comparison.ts':
+    'puts what a save writes in place of a reference text at a key the bag already holds; keys unchanged',
   'src/provisioning/unread-keys.ts':
     'called after the stamp: takes the keys the read could not get out of the bag and out of the list',
   'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',

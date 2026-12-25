@@ -9,7 +9,6 @@ import {
   recordPassedHeldTexts,
   secureHeldKeys,
 } from '../held-noecho-references.js';
-import { referenceTextsPassed } from '../encoded-reference-text.js';
 import type { ResolverContext } from '../intrinsic-resolver/context.js';
 import {
   macsOfSentTexts,
@@ -31,15 +30,9 @@ export async function passHeldTexts(
   context: ResolverContext
 ): Promise<void> {
   const { texts, secure } = engine.noEchoRun.heldReferences;
-  const inherited = engine.options.passedHeldTexts?.references;
   const passed = {
     texts: new Map<string, unknown>(),
     secure: new Set<string>(),
-    references: await referenceTextsPassed(parameters, {
-      template: context.template,
-      conditions: context.conditions,
-      parameter: (name) => inherited?.get(name) ?? context.parameters?.[name],
-    }),
   };
   if (texts.size > 0 && parameters !== null && typeof parameters === 'object') {
     for (const [name, node] of Object.entries(parameters)) {

@@ -45,7 +45,7 @@ import {
   keyOrderFreeJson,
   liveHoldsFreshLeaves,
 } from '../../deploy-value-equality.js';
-import { textForm } from '../../encoded-reference-text.js';
+import { earlierSentOf } from '../earlier-run.js';
 import { noEchoLeavesOf, valueAtCoordinate } from '../../secret-redaction.js';
 import {
   unrecordedReferencesNote,
@@ -68,6 +68,7 @@ import {
   raiseResolvedCreateOnlyReplacements,
   readersReplacedWith,
 } from './create-only-moves.js';
+import { settleAsEarlierUpdate } from './earlier-verdict.js';
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
@@ -89,21 +90,39 @@ export async function provisionUpdate(
   counts?: ProvisionCounts,
   progress?: { current: number; total: number }
 ): Promise<ResourceOutcomeSignal | void> {
-  const resolved = await resolveUpdateInputs(
-    engine,
-    logicalId,
-    change,
-    stateResources,
-    stackName,
-    template,
-    parameterValues,
-    conditions
-  );
+  const resolve = () =>
+    resolveUpdateInputs(
+      engine,
+      logicalId,
+      change,
+      stateResources,
+      stackName,
+      template,
+      parameterValues,
+      conditions
+    );
+  let resolved = await resolve();
   await awaitPendingLambdaFunctionsReferencedBy(
     logicalId,
     resolved.resourceType,
     resolved.resolvedProps
   );
+  const compare = () =>
+    compareWithRecord(
+      engine,
+      logicalId,
+      change,
+      stateResources,
+      template,
+      counts,
+      progress,
+      resolved
+    );
+  let compared = await compare();
+  if (await settleAsEarlierUpdate(engine, logicalId, change, stateResources, stackName, compared)) {
+    resolved = await resolve();
+    compared = await compare();
+  }
   const {
     resourceType,
     renderer,
@@ -123,16 +142,6 @@ export async function provisionUpdate(
     noEchoSources,
     parameterCoordinates,
   } = resolved;
-  const compared = await compareWithRecord(
-    engine,
-    logicalId,
-    change,
-    stateResources,
-    template,
-    counts,
-    progress,
-    resolved
-  );
   const {
     desiredForSkipCheck,
     desiredForSkipCheckAsWritten,
@@ -208,7 +217,10 @@ export async function provisionUpdate(
     stateResources[logicalId] = withSpelledBackfill(record, spelled);
   };
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
-    if (!healRowReadsRedacted) recordSpelledReferences();
+    if (!healRowReadsRedacted) {
+      recordSpelledReferences();
+      await engine.earlier?.warnOfHiddenText?.(stateResources, logicalId);
+    }
     if (provenanceUnchanged.length > 0) {
       stateResources[logicalId] = withRefreshedReadVersions(
         stateResources[logicalId] ?? currentResource,
@@ -346,20 +358,13 @@ export async function provisionUpdate(
     key: string,
     leaves: Parameters<typeof liveHoldsFreshLeaves>[3]
   ): Promise<boolean> => {
-    if (template === undefined) return false;
+    if (engine.earlier === undefined) return false;
     if (!earlierText.has(key)) {
-      const passed = engine.options.passedParameterTexts;
-      const sent = textForm(desiredProps[key], {
-        template,
-        conditions,
-        parameter: (name) =>
-          passed?.has(name) === true ? passed.get(name) : parameterValues?.[name],
-        resolve: (node) => engine.resolver.resolve(node, context),
-        asSent: true,
-      });
       earlierText.set(
         key,
-        sent.then(({ value }) => value).catch(() => undefined)
+        earlierSentOf(engine.earlier, stateResources, stackName, desiredProps[key]).catch(
+          () => undefined
+        )
       );
     }
     const sent = await earlierText.get(key);
@@ -771,6 +776,7 @@ export async function provisionUpdate(
       );
     }
     recordSpelledReferences();
+    await engine.earlier?.warnOfHiddenText?.(stateResources, logicalId);
     engine.attemptedResolvedProps.delete(logicalId);
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);

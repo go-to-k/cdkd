@@ -130,8 +130,11 @@ export interface ResolverContext {
   heldNoEcho?: import('../held-noecho-references.js').HeldNoEchoReferences;
   /** The caller refuses a text it is served for a value that could not be read. */
   serveUnreadNoEcho?: true;
-  /** The caller resolves the references itself, member by member. */
-  keepHeldText?: true;
+  /**
+   * `true`: the caller resolves the references itself, member by member. `as-sent`: what an
+   * earlier cdkd made of the text.
+   */
+  keepHeldText?: true | 'as-sent';
   /** Print-only, log-only needles: read by the render mask, never used to detect or decide. */
   printingSecrets?: RecordedSecretValues;
   /**

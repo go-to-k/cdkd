@@ -752,6 +752,25 @@ export function freshNoEchoParametersWithDeclared(
   return all.size > 0 ? all : undefined;
 }
 
+export function noEchoSourcesOf(
+  template: CloudFormationTemplate,
+  knownConditions: Record<string, boolean> | undefined,
+  resources: Record<string, ResourceState>,
+  inheritedNoEchoParameters?: ReadonlySet<string>
+): NoEchoPositionSources {
+  return {
+    parameters: new Set([
+      ...noEchoParameterNamesOf(template),
+      ...(inheritedNoEchoParameters ?? []),
+    ]),
+    attributeIsNoEcho: (logicalId, attribute) =>
+      noEchoAttributeNamesOf(
+        Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined
+      )?.includes(attribute) === true,
+    ...(knownConditions !== undefined && { conditions: knownConditions }),
+  };
+}
+
 export function noEchoComparisonForTemplate(
   template: CloudFormationTemplate,
   knownConditions: Record<string, boolean> | undefined,
@@ -760,18 +779,7 @@ export function noEchoComparisonForTemplate(
   publicTokens?: ReadonlySet<string>,
   inheritedNoEchoParameters?: ReadonlySet<string>
 ): NoEchoCompareFn | undefined {
-  const parameters = new Set([
-    ...noEchoParameterNamesOf(template),
-    ...(inheritedNoEchoParameters ?? []),
-  ]);
-  const sources: NoEchoPositionSources = {
-    parameters,
-    attributeIsNoEcho: (logicalId, attribute) =>
-      noEchoAttributeNamesOf(
-        Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined
-      )?.includes(attribute) === true,
-    ...(knownConditions !== undefined && { conditions: knownConditions }),
-  };
+  const sources = noEchoSourcesOf(template, knownConditions, resources, inheritedNoEchoParameters);
   const compare = noEchoComparison({
     sources,
     values: values ?? {},

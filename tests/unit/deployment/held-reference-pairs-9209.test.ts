@@ -157,7 +157,7 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
     const replaces = later.sent.some((s) => s.id === 'F' && s.op === 'create');
     const secrets = [p.a, p.b].filter((kind) => HIDDEN.includes(kind));
     if (secrets.length > 0) {
-      expect(warned).toContain('A later deploy replaces the resource if a parameter that holds a secret');
+      expect(warned).toContain('A later deploy replaces the resource if a reference to a secret');
       if (HIDDEN.includes(p[moved.startsWith('a') ? 'a' : 'b'])) expect(replaces).toBe(true);
     } else if (warned.includes('A later deploy does not replace it')) {
       expect(replaces).toBe(false);

@@ -214,6 +214,8 @@ it('knows every caller, and which of them sends what it binds', () => {
     'cli/commands/scrub/cross-stack-pre-pass.ts': 'as deployed',
     'cli/commands/scrub/stack.ts': 'as deployed',
     'deployment/deploy-engine/deploy-flow/parameters.ts': 'sends',
+    // Binds only what a parent passed, which reads no Parameter Store.
+    'deployment/deploy-engine/earlier-run.ts': 'sends',
     'deployment/noecho-delete-reresolution.ts': 'as deployed',
   });
 }, 60_000);

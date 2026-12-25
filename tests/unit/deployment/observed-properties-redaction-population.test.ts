@@ -82,13 +82,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'and its twin for event bus statements (go-to-k/cdkd#9082), which only drops statements; ' +
       "the record persists through the same engine choke point.",
   },
-  'src/deployment/unsent-reference-heal.ts': {
+  'src/deployment/earlier-comparison.ts': {
     sites: 1,
     why:
-      '`healProperty` rewrites the stored baseline of a create-only property an earlier cdkd sent as ' +
-      'the text of a plain ssm reference: the text becomes the public value the comparison resolve ' +
-      'gives, which leaves every secret reference as text. The base64 of a reference text becomes ' +
-      'that text.',
+      '`settle` rewrites one property of the stored baseline to what a save of it writes: the value ' +
+      'redacted for state and masked at its NoEcho positions, or the comparison resolve, which ' +
+      'leaves every secret reference as text.',
   },
   'src/deployment/stack-records-scope.ts': {
     sites: 2,

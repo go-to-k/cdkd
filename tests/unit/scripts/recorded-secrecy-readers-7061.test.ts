@@ -1027,11 +1027,15 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'the whole bag decides on the mask alone: a reference there is what makes the record a candidate, so `masked` for a reference would end the feature',
   },
-  "src/deployment/encoded-reference-text.ts#readsStoredText#mentionsDynamicReference(JSON.stringify(from.resources[name]?.attributes) ?? '')": {
+  'src/deployment/nested-unsent-references.ts#holdsSentText#holdsMaskLeaf(stored)': {
     count: 1,
-    why: 'needs the KIND: a recorded answer that holds a reference makes the text that reads it unknown, so the resource is kept; a hit replaces nothing and prints nothing',
+    why: 'a hit only runs the nested stack, whose own comparison then decides; nothing is printed or stored',
   },
-  'src/deployment/unsent-reference-heal.ts#laterEdit#mentionsMask(stored)': {
+  'src/deployment/earlier-comparison.ts#warnOfHiddenText#holdsMaskLeaf(stored)': {
+    count: 1,
+    why: 'needs the KIND: only a masked property hides which text was sent; a hit may add one warning that names the property',
+  },
+  'src/deployment/unsent-reference-heal.ts#laterEdit#mentionsMask((record.properties as Record<string, unknown> | undefined)?.[key])': {
     count: 1,
     why: 'a mask in the property only chooses the more careful sentence of a warning; no value is printed',
   },

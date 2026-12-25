@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { DiffCalculator } from '../analyzer/diff-calculator.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { isReadableBag, type ResourceState, type StackState } from '../types/state.js';
@@ -192,7 +193,32 @@ async function holdsSentText(
     // The child's own run says it.
     warn: () => undefined,
   });
-  return found.size > 0;
+  if (found.size > 0) return true;
+  const earlier: ResolverContext = {
+    ...context,
+    keepHeldText: 'as-sent',
+    recordedSecretValues: new Map(),
+  };
+  for (const [logicalId, record] of Object.entries(state.resources)) {
+    const declared = template.Resources?.[logicalId];
+    if (declared?.Type !== record.resourceType || !isReadableBag(record.properties)) continue;
+    for (const [key, node] of Object.entries(declared.Properties ?? {})) {
+      const stored = (record.properties as Record<string, unknown>)[key];
+      const given = async (from: ResolverContext): Promise<unknown> =>
+        resolver.resolve(structuredClone(node), from);
+      try {
+        const sent = await given(earlier);
+        if (isDeepStrictEqual(sent, await given(context))) continue;
+        // A mask shows no text; a record this version wrote was reported by the deploy that did.
+        const unsaid =
+          holdsMaskLeaf(stored) && record.maskedPropertySpelledFingerprints?.[key] === undefined;
+        if (unsaid || isDeepStrictEqual(stored, sent)) return true;
+      } catch {
+        // The child's own run reports it.
+      }
+    }
+  }
+  return false;
 }
 
 /** Compares MACs, as the record of a property that reads a NoEcho parameter holds only a mask. */

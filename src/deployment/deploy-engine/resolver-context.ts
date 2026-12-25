@@ -6,6 +6,7 @@ import {
   hasMaskableValues,
   inheritNestedStackParameterAssociations,
   redactForState,
+  unionOfSecretBags,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import type { MaskedInputSources } from '../masked-property-fingerprints.js';
@@ -28,6 +29,7 @@ export interface ResolverContextDeps {
   runProducerRegionEvidence: () => DeployEngine['runProducerRegionEvidence'];
   runStackIdTail: () => DeployEngine['runStackIdTail'];
   signalReceiverStackId: () => DeployEngine['signalReceiverStackId'];
+  asEarlier?: DeployEngine['asEarlier'];
 }
 
 export type BuildResolverContextFn = (
@@ -119,6 +121,10 @@ export function buildResolverContext(
     ...(deps.noEchoRun().heldReferences.own.size > 0 && {
       heldNoEcho: deps.noEchoRun().heldReferences,
     }),
+    ...(deps.asEarlier && {
+      keepHeldText: 'as-sent' as const,
+      printingSecrets: deps.asEarlier.printing(),
+    }),
     ...(base.serveUnreadNoEcho && { serveUnreadNoEcho: true as const }),
     ...(base.redactedAttributeReads && {
       redactedAttributeReads: base.redactedAttributeReads,
@@ -135,7 +141,9 @@ export function printNestedStackReadsOnly(
   resourceType: string,
   rowPrintingRegistry: RecordedSecretValues
 ): void {
-  if (resourceType === 'AWS::CloudFormation::Stack') context.printingSecrets = rowPrintingRegistry;
+  if (resourceType !== 'AWS::CloudFormation::Stack') return;
+  for (const [value, shown] of context.printingSecrets ?? []) rowPrintingRegistry.set(value, shown);
+  context.printingSecrets = rowPrintingRegistry;
 }
 
 function getAttTargetOf(node: unknown): string | undefined {
@@ -166,6 +174,7 @@ export function maskedInputSources(
     template,
     parameterInput: parameters.parameterInput,
     conditions,
+    ...(deps.asEarlier && { asEarlier: true as const }),
     ...(passedPublic.length > 0 && { passedPublic: new Set(passedPublic) }),
     ...(passedSecret !== undefined &&
       passedSecret.size > 0 && {
@@ -198,7 +207,7 @@ export function maskedInputSources(
         bestEffort: true,
         skipDynamicReferences: true,
         staleAttributeHeal: { phase: 'probe' as const },
-        printingSecrets: new Map<string, string>(),
+        printingSecrets: unionOfSecretBags([deps.secretsRun().fingerprintNoEchoValues]),
       };
       const value = await deps.resolver.resolve(structuredClone(node), context);
       const secrets: RecordedSecretValues | undefined = context.recordedSecretValues;

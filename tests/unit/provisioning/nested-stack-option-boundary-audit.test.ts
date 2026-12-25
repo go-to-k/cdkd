@@ -71,6 +71,7 @@ const AUDITED_MEMBERS = [
   'passedNoEchoParameters',
   // Set per child by its row, and only names of that child's own parameters.
   'passedHeldTexts',
+  'earlier',
   'inheritedProducerRegions',
   'replace',
   'forceStatefulRecreation',
@@ -205,6 +206,7 @@ describe('the parent→child option boundary audit stays complete (#2567)', () =
       'passedParameterTexts',
       'passedNoEchoParameters',
       'passedHeldTexts',
+      'earlier',
       'inheritedProducerRegions',
       'stackTags',
       'onApprovalSettled',

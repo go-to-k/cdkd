@@ -61,10 +61,12 @@ import { settleHeldCredentialCopies } from './credential-held-superseded.js';
 import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { settleJournalAtStart } from './deploy-flow/journal-at-start.js';
 import { refuseInvalidAttributeNames } from './deploy-flow/attribute-names.js';
+import { earlierRunOf } from './earlier-run.js';
 import { warnUnprovenHeldKeys } from './held-noecho.js';
 import { parametersForConditions, resolveDeployParameters } from './deploy-flow/parameters.js';
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
+import { comparingQuietly } from '../earlier-comparison.js';
 import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-references.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
@@ -358,6 +360,13 @@ export async function doDeployWithPrefetch(
     engine.noEchoRun.constructPathTemplate = effectiveTemplate;
     engine.noEchoRun.noEchoConditions = conditions;
     seedPersistedNoEchoAttributes(engine.noEchoRun, currentState.resources);
+    engine.earlier = await earlierRunOf(engine, {
+      stackName,
+      template,
+      currentState,
+      parameterValues,
+      conditions,
+    }).catch(() => undefined);
 
     // Adopt after condition pruning (else a pruned resource is re-orphaned and its record lost)
     // and before the diff.
@@ -401,7 +410,7 @@ export async function doDeployWithPrefetch(
       nestedTemplates: getCurrentNestedStackContext()?.nestedTemplates,
       readRecord: async (name, region) => (await engine.stateBackend.getState(name, region))?.state,
       withoutMacs: true,
-      compareProperties: (...args) => engine.diffCalculator.compareProperties(...args),
+      compareProperties: comparingQuietly(engine.diffCalculator),
     });
     for (const row of sentTextRows) engine.logger.info(nestedSentTextNote(row));
     const marksNestedCheck =

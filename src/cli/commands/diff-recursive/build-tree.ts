@@ -1,3 +1,4 @@
+import { comparingQuietly } from '../../../deployment/earlier-comparison.js';
 import { ownNameHolderWarnings } from '../../../deployment/own-name-holder.js';
 import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
 import { deletedRowRecordTainted, maskDeletedSubtree } from './deleted-subtree-taint.js';
@@ -58,7 +59,7 @@ import {
   nestedRowsHoldingSentText,
   nestedSentTextNote,
 } from '../../../deployment/nested-unsent-references.js';
-import { referenceTextsPassed } from '../../../deployment/encoded-reference-text.js';
+import { withLogMuted } from '../../../utils/log-mute.js';
 import { withTokensThroughParameter } from '../../../deployment/unsent-reference-heal.js';
 import type {
   DiffTreeNode,
@@ -66,6 +67,7 @@ import type {
   PassedInputs,
   CcRouteUnavailableReason,
   StackDiffResult,
+  EarlierInputs,
   SecretTokensByParameter,
   NodePreflight,
 } from './types.js';
@@ -169,7 +171,7 @@ export async function buildDiffTree(args: {
   inheritedNoEchoParametersAnyVerdict?: ReadonlySet<string>;
   refusalRecovery?: LockRecoveryContext;
   inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
-  inheritedReferenceTexts?: ReadonlyMap<string, unknown>;
+  earlier?: EarlierInputs;
   inheritedInputs?: PassedInputs | undefined;
   inheritedSecretTokens?: SecretTokensByParameter;
   stackTags?: Readonly<Record<string, string>>;
@@ -217,7 +219,7 @@ export async function buildDiffTree(args: {
     inheritedNoEchoParametersAnyVerdict,
     refusalRecovery,
     inheritedReferenceProvenance,
-    inheritedReferenceTexts,
+    earlier,
     inheritedInputs,
     inheritedSecretTokens,
     stackTags,
@@ -267,7 +269,7 @@ export async function buildDiffTree(args: {
     readRecord: async (name, childRegion) =>
       (await stateBackend.getState(name, childRegion, { readOnly: true }))?.state,
     withoutMacs: false,
-    compareProperties: (...args) => diffCalculator.compareProperties(...args),
+    compareProperties: comparingQuietly(diffCalculator),
   });
   for (const row of sentTextRows) logger.info(nestedSentTextNote(row));
   const ownSecretNames = taintedNamesOf(template, inheritedMixedSecretParameters);
@@ -326,7 +328,7 @@ export async function buildDiffTree(args: {
           ...(inheritedNoEchoParameters && { inheritedNoEchoParameters }),
           ...(inheritedNoEchoParametersAnyVerdict && { inheritedNoEchoParametersAnyVerdict }),
           ...(inheritedReferenceProvenance && { inheritedReferenceProvenance }),
-          ...(inheritedReferenceTexts && { inheritedReferenceTexts }),
+          ...(earlier && { earlier }),
           ...(inheritedInputs && { inheritedInputs }),
           ...(inheritedSecretTokens && { inheritedSecretTokens }),
           ...(attributeHealer && { attributeHealer }),
@@ -579,11 +581,43 @@ export async function buildDiffTree(args: {
         inheritedProvenance: inheritedReferenceProvenance,
       }
     );
-    const childReferenceTexts = await referenceTextsPassed(resource.Properties?.['Parameters'], {
-      template: effectiveTemplate,
-      conditions,
-      parameter: (name) => inheritedReferenceTexts?.get(name) ?? resolvedParameters?.[name],
-    });
+    const childEarlier =
+      stackDiff.earlier &&
+      (await withLogMuted(async (): Promise<EarlierInputs> => {
+        const bound = await stackDiff.earlier!();
+        const unresolved = new Set<string>();
+        const tokens = new Map<string, ReadonlySet<string>>();
+        const passed = await underPassedSecretNeedles(() =>
+          resolveChildStackParameters(
+            resource,
+            bound.effectiveTemplate,
+            stateAfterAdoption,
+            region,
+            stackName,
+            stateBackend,
+            bound.mergedParameters,
+            bound.conditions,
+            cfnFallback,
+            printingSecrets,
+            undefined,
+            unresolved,
+            trust,
+            new Map(),
+            producerLookup,
+            consumerAccount,
+            { inherited: earlier?.inheritedSecretTokens ?? inheritedSecretTokens, child: tokens },
+            crossStackPreview,
+            undefined,
+            true
+          )
+        );
+        return {
+          parameters: passed,
+          parentUnresolvedParameters: unresolved,
+          inheritedSecretTokens: tokens,
+          ...(recordedRowProvenance && { inheritedReferenceProvenance: recordedRowProvenance }),
+        };
+      }));
     const childInputs = await stackDiff.passedInputs?.(resource.Properties?.['Parameters']);
     // Unpruned: a condition this diff settles as false may hold on deploy.
     const rowsBesideMayWriteSsm = templatesMayWriteSsm(() => [
@@ -644,7 +678,7 @@ export async function buildDiffTree(args: {
         }),
         ...(refusalRecovery && { refusalRecovery }),
         ...(childReferenceProvenance && { inheritedReferenceProvenance: childReferenceProvenance }),
-        inheritedReferenceTexts: childReferenceTexts,
+        ...(childEarlier && { earlier: childEarlier }),
         inheritedInputs: childInputs,
         ...(childSecretTokens.size > 0 && { inheritedSecretTokens: childSecretTokens }),
         stackTags: stackDiff.childStackTags?.get(logicalId) ?? childStackTags(stackTags, {}),

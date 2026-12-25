@@ -86,7 +86,7 @@ export async function settleEarlierInputs(input: EarlierInputs): Promise<void> {
   }
 }
 
-const sameInput = (a: string, b: string): boolean =>
+export const sameInput = (a: string, b: string): boolean =>
   splitInputFingerprint(a).input === splitInputFingerprint(b).input;
 
 async function verdictOf(

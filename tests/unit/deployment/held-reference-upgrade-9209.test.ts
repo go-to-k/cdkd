@@ -209,6 +209,12 @@ const rows = Object.keys(EVIDENCE).flatMap((writer) =>
     )
   )
 );
+/** The harness gives a create the physical id of the old resource, which stops the run after it. */
+function expectReplaced(run: Awaited<ReturnType<typeof deployOnce>>): void {
+  expect(run.sent.map((call) => call.op)).toEqual(['create']);
+  expect(String((run.thrown as Error).cause)).toMatch(/requires replacement/);
+  expect(certain()).toEqual([]);
+}
 const certain = () => logged.warn.filter((line) => line.includes('AWS holds the text'));
 const doubtful = () => logged.warn.filter((line) => line.includes('AWS may hold the text'));
 
@@ -227,13 +233,16 @@ describe('a record of an earlier cdkd, read by the template of the upgrade', () 
       resources: recordOf(keys, held, evidence, token),
       stateVersion: evidence.version,
     });
-    expect(run.thrown).toBeUndefined();
-
     const mutable = keys.includes('Description');
     const createOnly = keys.includes('FunctionName');
     const spelled = now.startsWith('inline');
+    // The expression was edited too: the earlier cdkd resolved the new one, so it also replaced.
+    const edited = kind === 'public' && now !== 'ref' && now !== 'mapping';
+    if (evidence.sentText && createOnly && edited) return expectReplaced(run);
+    expect(run.thrown).toBeUndefined();
+
     const sends = mutable && (expected === 'fix' || (expected === 'doubt' && !spelled));
-    // Never a create or a delete: nothing here may replace the resource.
+    // Never a create or a delete: nothing else here may replace the resource.
     expect(run.sent.map((call) => call.op)).toEqual(sends ? ['update'] : []);
     if (sends) expect(run.sent[0]!.props['Description']).toBe(VALUE_OF[token]);
     expect(certain()).toHaveLength(expected === 'fix' && createOnly ? 1 : 0);
@@ -281,8 +290,9 @@ describe('an encoded reference sent as text', () => {
       },
     } as unknown as StackState['resources'];
     const run = await deployOnce({ template, resources });
-    expect(run.thrown).toBeUndefined();
     const mutable = key === 'Description';
+    if (!mutable && (now === 'sub' || now === 'inline')) return expectReplaced(run);
+    expect(run.thrown).toBeUndefined();
     expect(run.sent.map((call) => call.op)).toEqual(mutable ? ['update'] : []);
     expect(certain()).toHaveLength(mutable ? 0 : 1);
     // `cdkd drift` must still see that AWS holds something else.

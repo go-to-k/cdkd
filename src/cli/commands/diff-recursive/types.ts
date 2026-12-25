@@ -106,6 +106,12 @@ export interface StackDiffResult {
   /** UNMASKED, for resolution only; anything printed from it must be masked by printingSecrets. */
   resolvedParameters: Record<string, unknown> | undefined;
   conditions: Record<string, boolean> | undefined;
+  /** What an earlier cdkd bound; set where a parameter or a mapping holds a reference. UNMASKED. */
+  earlier?: () => Promise<{
+    mergedParameters: Record<string, unknown> | undefined;
+    conditions: Record<string, boolean> | undefined;
+    effectiveTemplate: CloudFormationTemplate;
+  }>;
   knownConditions: Record<string, boolean> | undefined;
   /** `knownConditions` without those reading a value only the deploy settles. */
   settledConditions: Record<string, boolean> | undefined;
@@ -167,8 +173,15 @@ export interface ComputeStackDiffOptions {
   nestedTemplates?: Readonly<Record<string, string>>;
   refusalRecovery?: LockRecoveryContext;
   inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
-  /** Set for every nested stack: the parameters whose parent passes the text of a reference. */
-  inheritedReferenceTexts?: ReadonlyMap<string, unknown>;
+  /** What an earlier cdkd's diff handed the nested stack. */
+  earlier?: EarlierInputs;
+}
+
+export interface EarlierInputs {
+  parameters: Record<string, unknown>;
+  parentUnresolvedParameters?: ReadonlySet<string>;
+  inheritedSecretTokens?: SecretTokensByParameter;
+  inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
 }
 
 export interface PassedInputs {

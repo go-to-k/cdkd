@@ -13,7 +13,7 @@ import { recordNoEchoParameterValue } from './parameter-secrets.js';
 
 /** Conditions compare the text of their own stack's parameters, as CloudFormation does. */
 export function resolvesHeldReferences(context: ResolverContext): boolean {
-  return context.conditionResolver === undefined && context.keepHeldText !== true;
+  return context.conditionResolver === undefined && context.keepHeldText === undefined;
 }
 
 export function declaresParameter(
@@ -148,7 +148,7 @@ export async function resolvePickedText(
 }
 
 /** A value the parent already resolved is final: its text must not be read as a reference again. */
-function alreadyResolvedByParent(text: string, context: ResolverContext): boolean {
+export function alreadyResolvedByParent(text: string, context: ResolverContext): boolean {
   for (const plaintext of context.inheritedSecrets?.keys() ?? []) {
     if (plaintext.includes('{{resolve:') && text.includes(plaintext)) return true;
   }
@@ -162,12 +162,26 @@ function alreadyResolvedByParent(text: string, context: ResolverContext): boolea
   );
 }
 
+/** Whether `node` reads a mapping entry, or a part of one: no parent stack gave that text. */
+function readsOwnMapping(node: unknown): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  const {
+    'Fn::FindInMap': lookup,
+    'Fn::Select': select,
+    'Fn::Split': split,
+  } = node as Record<string, unknown>;
+  if (Array.isArray(lookup)) return lookup[3] === undefined;
+  const from: unknown = select ?? split;
+  return Array.isArray(from) && readsOwnMapping(from[1]);
+}
+
 /** Resolve the references in text a parameter or a mapping holds, as the template's own text. */
 export async function resolveHeldReferences(
   resolver: IntrinsicFunctionResolver,
   held: unknown,
   context: ResolverContext,
-  source: object
+  source: object,
+  ownText: boolean = readsOwnMapping(source)
 ): Promise<unknown> {
   if (!resolvesHeldReferences(context)) return held;
   const pass = (text: string) =>
@@ -178,7 +192,7 @@ export async function resolveHeldReferences(
   const resolvable = (value: unknown): value is string =>
     typeof value === 'string' &&
     value.includes('{{resolve:') &&
-    !alreadyResolvedByParent(value, context);
+    (ownText || !alreadyResolvedByParent(value, context));
   if (Array.isArray(held)) {
     if (!held.some(resolvable)) return held;
     const items: HeldListItem[] = [];
@@ -244,7 +258,7 @@ export async function resolveKeepingHeldText(
   const held = noEcho !== undefined || readsHeldText(origin, context.template);
   const value = await resolver.resolveValue(
     node,
-    held ? { ...context, keepHeldText: true } : context
+    held && context.keepHeldText === undefined ? { ...context, keepHeldText: true } : context
   );
   return { value, held, noEcho };
 }

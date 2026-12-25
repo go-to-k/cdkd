@@ -9,6 +9,7 @@ import {
 } from '../masking.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { type ResolverContext } from '../support.js';
+import { alreadyResolvedByParent } from '../held-references.js';
 import { keepsSecretReferenceToken } from '../context.js';
 import {
   SECRET_MASK,
@@ -21,6 +22,10 @@ import {
 } from '../../secret-redaction.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { composedOfTemplateText } from '../../secret-redaction/public-provenance.js';
+
+/** An earlier cdkd encoded such a text as it stood; every cdkd resolved what the others give. */
+const yieldsHeldText = (value: unknown): boolean =>
+  !/"Fn::(Join|Sub|GetAtt|ImportValue|GetStackOutput)"|\{\{resolve:/.test(JSON.stringify(value));
 
 export async function resolveBase64(
   resolver: IntrinsicFunctionResolver,
@@ -40,6 +45,11 @@ export async function resolveBase64(
   if (
     context.skipDynamicReferences === true &&
     keepsSecretReferenceToken(resolvedValue) &&
+    !(
+      context.keepHeldText === 'as-sent' &&
+      yieldsHeldText(value) &&
+      !alreadyResolvedByParent(resolvedValue, context)
+    ) &&
     !(
       context.recordedSecretValues !== undefined &&
       embedsFreshNoEchoValue(resolvedValue, context.recordedSecretValues)

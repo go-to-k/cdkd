@@ -82,6 +82,9 @@ export interface DeployEngineOptions {
   /** The reference text behind parameters the parent resolved. Always overwritten for a child. */
   passedHeldTexts?: PassedHeldTexts | undefined;
 
+  /** What an earlier cdkd would have handed this nested stack. Always overwritten for a child. */
+  earlier?: import('./earlier-run.js').EarlierOptions | undefined;
+
   inheritedProducerRegions?: (() => ProducerRegionEvidence) | undefined;
 
   onCurrentStateLoaded?: (stackName: string, state: StackState | undefined) => Promise<void>;

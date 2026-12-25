@@ -92,5 +92,5 @@ export async function resolveFindInMap(
       `${logOperand(resolver, secondLevelKey, context)} resolved to ` +
       `${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, result, context)), context, { structured: true })}`
   );
-  return await resolveHeldReferences(resolver, result, context, source);
+  return await resolveHeldReferences(resolver, result, context, source, true);
 }

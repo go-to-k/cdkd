@@ -28,6 +28,7 @@ export function deploy(
   this.recordedOutputReads = [];
   this.secretsRun = new SecretsRunState();
   this.noEchoRun = new NoEchoRunState();
+  this.earlier = undefined;
   this.replacementRun = new ReplacementRunState();
   this.attemptedResolvedProps = new Map();
   this.resolvedUpdatePolicies = new Map();

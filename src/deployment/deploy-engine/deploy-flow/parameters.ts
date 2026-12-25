@@ -23,7 +23,7 @@ import {
   noEchoMacsOfTexts,
   passedSecretParametersOf,
 } from '../../noecho-value-macs.js';
-import { textForm, UNKNOWN_TEXT } from '../../encoded-reference-text.js';
+import { textForm } from '../../encoded-reference-text.js';
 
 export async function resolveDeployParameters(
   engine: DeployEngine,
@@ -46,6 +46,18 @@ export async function resolveDeployParameters(
     safeMsg`Resolved ${Object.keys(parameterValues).length} parameters: ${Object.keys(parameterValues).join(', ')}`
   );
   await resolveHeldNoEcho(engine, template, parameterValues);
+  return {
+    parameterValues,
+    backfillNoEchoValues: settleParameters(engine, template, parameterValues),
+  };
+}
+
+/** Derives what the run keeps of the bound parameters. */
+export function settleParameters(
+  engine: DeployEngine,
+  template: CloudFormationTemplate,
+  parameterValues: Record<string, unknown>
+): ReturnType<typeof noEchoParameterValueSeed> {
   poisonRenderedSpellingsCollidingIn(template, parameterValues, engine.options.inheritedSecrets);
   engine.noEchoRun.inheritedNoEchoParameters = new Set([
     ...(freshNoEchoParameters(engine.maskingDeps(), parameterValues) ?? []),
@@ -73,7 +85,7 @@ export async function resolveDeployParameters(
   engine.secretsRun.fingerprintChildTemplates = childTemplateLoader(
     getCurrentNestedStackContext()?.nestedTemplates
   );
-  return { parameterValues, backfillNoEchoValues };
+  return backfillNoEchoValues;
 }
 
 /** Reads the values. Never throws: a resource that needs an unread one does. */
@@ -178,10 +190,7 @@ export function setUpRunValueMacs(
     logger: engine.logger,
   });
   engine.noEchoRun.passedTextMacs = async (names) => {
-    const known = [...(engine.options.passedHeldTexts?.references ?? [])].filter(
-      ([, text]) => text !== UNKNOWN_TEXT
-    );
-    const passed = new Map([...(engine.options.passedParameterTexts ?? []), ...known]);
+    const passed = engine.options.passedParameterTexts ?? new Map<string, unknown>();
     const texts = await passedReferenceTexts(passed, names, template);
     return texts.size === 0
       ? undefined
