@@ -388,7 +388,7 @@ assert_record "CdkdMigXsDProd~${D_CHILD}" "exports=CdkdMigXsDQueueUrl=${D_URL}" 
 echo "[verify] step 5c ok: the read names the migrated nested stack's record, which carries the export"
 
 # No import keeping the CloudFormation name may print the rename warning (#9199).
-RENAME_NEEDLE="read its exports or outputs under the CloudFormation stack name"
+RENAME_NEEDLE="import its exports under the CloudFormation stack name"
 
 echo "[verify] step 5d: pair E — a nested export of a parent-fed parameter, and a parent re-export (#9198)"
 (cd "${TEST_DIR}" && ${CLI} import CdkdMigXsECons --state-bucket "${STATE_BUCKET}" \

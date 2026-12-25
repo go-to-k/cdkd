@@ -449,8 +449,8 @@ A migration runs the same pass over each nested child's record
 parameters are the values the parent's record holds for the nested-stack row's
 `Parameters`, as a deploy passes them; one the parent passes as a secret, a
 masked value or an unresolved intrinsic stays unbound and loses its `Default`,
-so an output reading it leaves the export set unknown instead of taking the
-`Default`. A stack whose Outputs read a nested stack's (`Fn::GetAtt
+so the child's pass fails (no outputs, export set unknown) instead of taking
+the `Default`. A stack whose Outputs read a nested stack's (`Fn::GetAtt
 [<child>, Outputs.<key>]`, CDK's export of a nested resource another stack
 references) runs its pass after the children's records are written, over their
 plain outputs, and is saved again; an output it reads that is masked or names
@@ -459,13 +459,13 @@ a secret is left out, which leaves the export set unknown.
 A migration under another name than CloudFormation's (`cdkd import <name>
 --migrate-from-cloudformation <cfn-name>`) cannot move a read already recorded
 under `<cfn-name>` (or `<cfn-name>~<logicalId>`): no record carries that name
-afterwards, so a destroy of `<name>` is not refused until the consumer deploys
-again and records the new name
+afterwards, so a destroy of `<name>` is not refused for an `Fn::ImportValue`
+until the consumer deploys again and records the new name
 ([#9199](https://github.com/go-to-k/cdkd/issues/9199)). Before the prompt, the
-import lists the region's cdkd records and warns, naming each one whose
-`imports[]` or `outputReads[]` names `<cfn-name>`, with its `cdkd deploy`. It
-warns rather than refuses: the consumer can only record the new name once the
-migrated record exists.
+import lists every cdkd record and warns about each whose `imports[]` (or,
+in a second warning, only `outputReads[]`) names `<cfn-name>` in this region,
+naming the top-level stack to `cdkd deploy`. It warns rather than refuses: the
+consumer can only record the new name once the migrated record exists.
 
 ### A FAILED consumer deploy used to leave the same hole
 

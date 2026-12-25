@@ -24,7 +24,8 @@ function parameterText(value: unknown): string | undefined {
  * The values a deploy would pass the child, read from the parent record's resolved `Parameters`.
  * A parameter the parent passes but whose recorded value is not clear (masked, a dynamic
  * reference, a NoEcho position, an unresolved intrinsic) is left unbound and its `Default`
- * dropped, so an output reading it fails closed instead of taking the `Default`.
+ * dropped, so the child's pass fails closed (no outputs, export set unknown) instead of taking the
+ * `Default`.
  */
 export function childParametersFromParentRecord(
   parentRecord: StackState,
@@ -130,27 +131,45 @@ export function outputsMayReadNestedStacks(
 
 /**
  * Runs `pass` with each migrated child's plain outputs as its nested-stack row's attributes, then
- * puts the rows' recorded attributes back: the record keeps what the import read.
+ * takes the injected keys back out: the record keeps what the import read, and any change the pass
+ * made to a key the row already held (a mask) stays.
  */
 export async function withNestedOutputAttributes<T>(
   record: StackState,
   children: ReadonlyMap<string, StackState>,
   pass: () => Promise<T>
 ): Promise<T> {
-  const restore: [string, Record<string, unknown> | undefined][] = [];
+  const injected: {
+    logicalId: string;
+    hadAttributes: boolean;
+    keys: { key: string; value: string; had: boolean; prior: unknown }[];
+  }[] = [];
   for (const [logicalId, childRecord] of children) {
     const row = record.resources?.[logicalId];
     if (row === undefined) continue;
-    restore.push([logicalId, row.attributes]);
-    row.attributes = { ...(row.attributes ?? {}), ...plainNestedOutputAttributes(childRecord) };
+    const hadAttributes = row.attributes !== undefined;
+    const attributes = (row.attributes ??= {});
+    const keys = Object.entries(plainNestedOutputAttributes(childRecord)).map(([key, value]) => {
+      const had = Object.hasOwn(attributes, key);
+      const entry = { key, value, had, prior: attributes[key] };
+      attributes[key] = value;
+      return entry;
+    });
+    injected.push({ logicalId, hadAttributes, keys });
   }
   try {
     return await pass();
   } finally {
-    for (const [logicalId, attributes] of restore) {
-      const row = record.resources[logicalId]!;
-      if (attributes === undefined) delete row.attributes;
-      else row.attributes = attributes;
+    for (const { logicalId, hadAttributes, keys } of injected) {
+      const attributes = record.resources?.[logicalId]?.attributes;
+      if (attributes === undefined) continue;
+      for (const { key, value, had, prior } of keys) {
+        if (!had) delete attributes[key];
+        else if (attributes[key] === value) attributes[key] = prior;
+      }
+      if (!hadAttributes && Object.keys(attributes).length === 0) {
+        delete record.resources[logicalId]!.attributes;
+      }
     }
   }
 }

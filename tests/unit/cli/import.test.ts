@@ -185,6 +185,7 @@ async function readState(stack: string, region: string) {
   return answer ?? answered.get(`${stack}|${region}`) ?? null;
 }
 const mockSaveState = vi.fn<(...args: unknown[]) => Promise<string>>();
+const mockListStacks = vi.fn<() => Promise<{ stackName: string; region?: string }[]>>();
 const mockStackInstanceIdForFirstWrite = vi.fn<(...args: unknown[]) => Promise<string>>(async () => '00000000-0000-4000-8000-000000000000');
 const mockPeekStackInstanceSibling = vi.fn<
   (...args: unknown[]) => Promise<{ stackInstanceId: string; stackIdFromInstance: boolean } | null>
@@ -203,6 +204,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     verifyBucketExists: mockVerifyBucketExists,
     getState: readState,
     saveState: mockSaveState,
+    listStacks: mockListStacks,
     stackInstanceIdForFirstWrite: mockStackInstanceIdForFirstWrite,
     peekStackInstanceSibling: mockPeekStackInstanceSibling,
     markRollbackJournalImported: mockMarkRollbackJournalImported,
@@ -368,6 +370,8 @@ describe('cdkd import', () => {
     mockGetState.mockResolvedValue(null);
     mockSaveState.mockReset();
     mockSaveState.mockResolvedValue('"new-etag"');
+    mockListStacks.mockReset();
+    mockListStacks.mockResolvedValue([]);
     mockMarkRollbackJournalImported.mockReset();
     mockMarkRollbackJournalImported.mockResolvedValue([]);
     mockAcquireLock.mockReset();
@@ -8650,12 +8654,26 @@ describe('cdkd import', () => {
         return { state: structuredClone(last.c[2]) as Saved, order: last.order };
       }
       async function migrate(): Promise<void> {
-        // Snapshot each saved record: the import keeps mutating the object it saved.
+        // Snapshot each saved record: the import keeps mutating the object it saved. Each save
+        // answers its own etag, so a later save's expectedEtag is checkable.
+        let n = 0;
         mockSaveState.mockImplementation(async (...args: unknown[]) => {
           args[2] = structuredClone(args[2]);
-          return '"etag"';
+          return `"e${++n}"`;
         });
         await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+      }
+      /** Each save of `stack` after its first passes the etag the save before it returned. */
+      async function expectEtagChain(stack: string): Promise<void> {
+        const calls = mockSaveState.mock.calls
+          .map((c, i) => ({ c: c as unknown[], result: mockSaveState.mock.results[i]! }))
+          .filter(({ c }) => c[0] === stack);
+        expect(calls.length, stack).toBeGreaterThan(1);
+        for (let i = 1; i < calls.length; i++) {
+          expect(calls[i]!.c[3], `${stack} save ${i}`).toEqual({
+            expectedEtag: await calls[i - 1]!.result.value,
+          });
+        }
       }
 
       it("records a child's exported output from its own resource", async () => {
@@ -8722,6 +8740,7 @@ describe('cdkd import', () => {
         expect(root.state.outputs).toEqual({ ReExport: QUEUE_URL, RootQueueUrl: QUEUE_URL });
         expect(root.state.exportNames).toEqual(['RootQueueUrl']);
         expect(root.order).toBeGreaterThan(child.order);
+        await expectEtagChain('P');
         // The child's outputs are read for the pass, not written to the parent's row.
         expect(root.state.resources['Child']?.attributes ?? {}).not.toHaveProperty(
           'Outputs.QueueRef'
@@ -8760,6 +8779,90 @@ describe('cdkd import', () => {
         expect(root.state.exportNames).toEqual(['RootGrandUrl']);
         expect(child.order).toBeGreaterThan(grand.order);
         expect(root.order).toBeGreaterThan(child.order);
+        await expectEtagChain('P~Child');
+        await expectEtagChain('P');
+      });
+
+      it("publishes the child's export, and the parent's re-export after the children", async () => {
+        const { ExportIndexStore } = await import('../../../src/state/export-index-store.js');
+        const publish = vi.spyOn(ExportIndexStore.prototype, 'updateForStack').mockResolvedValue();
+        try {
+          scenario({
+            childOutputs: {
+              QueueUrl: { Value: { Ref: 'Queue' }, Export: { Name: 'ChildQueueUrl' } },
+              QueueRef: { Value: { Ref: 'Queue' } },
+            },
+            rootOutputs: {
+              ReExport: {
+                Value: { 'Fn::GetAtt': ['Child', 'Outputs.QueueRef'] },
+                Export: { Name: 'RootQueueUrl' },
+              },
+            },
+          });
+          await migrate();
+          const calls = publish.mock.calls.map((c, i) => ({
+            stack: c[0],
+            exports: c[2],
+            order: publish.mock.invocationCallOrder[i]!,
+          }));
+          const child = calls.find((c) => c.stack === 'P~Child');
+          const root = calls.find((c) => c.stack === 'P');
+          expect(child?.exports).toEqual({ ChildQueueUrl: QUEUE_URL });
+          expect(root?.exports).toEqual({ RootQueueUrl: QUEUE_URL });
+          expect(root!.order).toBeGreaterThan(lastSave('P').order);
+          expect(child!.order).toBeGreaterThan(lastSave('P~Child').order);
+        } finally {
+          publish.mockRestore();
+        }
+      });
+
+      it("leaves the root's export set unknown when the child output it reads is a credential", async () => {
+        const SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEYvalue';
+        scenario({
+          childOutputs: { KeyRef: { Value: { 'Fn::GetAtt': ['Queue', 'SecretAccessKey'] } } },
+          rootOutputs: {
+            ReExport: {
+              Value: { 'Fn::GetAtt': ['Child', 'Outputs.KeyRef'] },
+              Export: { Name: 'RootKey' },
+            },
+          },
+        });
+        mockGetProvider.mockReturnValue({
+          import: vi.fn(async (input: { knownPhysicalId?: string }) => ({
+            physicalId: input.knownPhysicalId ?? 'unknown',
+            attributes: { SecretAccessKey: SECRET },
+          })),
+        });
+        await migrate();
+        const root = lastSave('P');
+        expect(root.state.outputs ?? {}).toEqual({});
+        expect(root.state.exportNames).toBeUndefined();
+      });
+
+      it('warns before the prompt when a consumer read names the CloudFormation stack (#9199)', async () => {
+        scenario({ childOutputs: {} });
+        mockListStacks.mockResolvedValue([{ stackName: 'Cons', region: 'us-east-1' }]);
+        mockGetState.mockImplementation(async (stack: string) =>
+          stack === 'Cons'
+            ? {
+                state: {
+                  ...existingRecord('Cons'),
+                  imports: [{ sourceStack: 'OldP', sourceRegion: 'us-east-1', exportName: 'X' }],
+                },
+                etag: '"c"',
+              }
+            : null
+        );
+        readlineQuestion.mockResolvedValue('y');
+        await runImport(['import', 'P', '--app', 'x', '--migrate-from-cloudformation', 'OldP']);
+        const at = warnSpy.mock.calls.findIndex((c) =>
+          String(c[0]).includes('import its exports under the CloudFormation stack name OldP')
+        );
+        expect(at).toBeGreaterThanOrEqual(0);
+        expect(String(warnSpy.mock.calls[at]![0])).toContain('  - Cons: cdkd deploy Cons');
+        expect(warnSpy.mock.invocationCallOrder[at]!).toBeLessThan(
+          readlineQuestion.mock.invocationCallOrder[0]!
+        );
       });
 
       it.each([

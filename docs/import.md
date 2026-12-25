@@ -136,7 +136,8 @@ cdkd import MyStack --migrate-from-cloudformation LegacyCfnStackName --yes
 A cdkd stack that already read this stack's exports recorded them under
 `LegacyCfnStackName`, so until it deploys again a `cdkd destroy MyStack` is not
 refused while it still imports them. The import warns before the prompt,
-naming each such stack: run `cdkd deploy` on each after the import.
+naming each such stack (a stack reading only its outputs, in a second warning):
+run `cdkd deploy` on each after the import.
 
 ### What the migration does, in order
 
@@ -161,7 +162,9 @@ naming each such stack: run `cdkd deploy` on each after the import.
    it can no longer import stops the run before any state is written. If the
    re-import adopts a different number of resources than you confirmed, cdkd
    warns with both counts.
-5. cdkd writes state: the root stack first, then each nested stack. A nested
+5. cdkd writes state: the root stack first, then each nested stack, each with
+   its Outputs and exports. A stack whose Outputs read a nested stack's is
+   written again once its nested stacks are. A nested
    stack's replaced resource is adopted by its new id when that nested stack is
    written; one it can no longer import stops the run there. So does a
    nested stack resource whose properties fail the step 2 check only once

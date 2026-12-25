@@ -703,11 +703,16 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       stackInfo.nestedTemplates
     );
   // An output reading a nested stack's runs once the children's records hold theirs.
-  const outputsAfterChildren =
+  // One verdict for both the deferral and the walk: a deferred pass must always run.
+  const childWalk =
     migrationCfnStackName !== undefined &&
     migrationTree !== undefined &&
-    accountIdForNestedSynth !== undefined &&
-    outputsMayReadNestedStacks(recordTemplate, migrationTree.nested.keys());
+    accountIdForNestedSynth !== undefined
+      ? { tree: migrationTree, accountId: accountIdForNestedSynth }
+      : undefined;
+  const outputsAfterChildren =
+    childWalk !== undefined &&
+    outputsMayReadNestedStacks(recordTemplate, childWalk.tree.nested.keys());
   const importedOutputs = outputsAfterChildren ? undefined : await recordOutputs();
   await recordImportOnRollbackJournal(
     stateBackend,
@@ -739,7 +744,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   // leaves-first, release in reverse.
   let unmanagedInChildren = 0;
   let undroppedRecords: string[] = [];
-  if (migrationCfnStackName && migrationTree && accountIdForNestedSynth) {
+  if (childWalk !== undefined) {
     const childRecords = new Map<string, StackState>();
     try {
       unmanagedInChildren = await importNestedStackChildrenRecursive({
@@ -747,7 +752,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         parentStackName: stackInfo.stackName,
         parentRegion: targetRegion,
         parentNestedTemplates: stackInfo.nestedTemplates ?? nullPrototypeRecord<string>(),
-        parentTree: migrationTree,
+        parentTree: childWalk.tree,
         parentStackTags: recordStackTags ?? {},
         parentDeployedTemplate: deployedTemplate,
         parentSynthTemplate: stateTemplate,
@@ -763,7 +768,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         providerRegistry,
         templateParser,
         lockOwner: owner,
-        accountId: accountIdForNestedSynth,
+        accountId: childWalk.accountId,
         logger,
         assetRedirect,
         cfnClient: regionClients.cloudFormation,

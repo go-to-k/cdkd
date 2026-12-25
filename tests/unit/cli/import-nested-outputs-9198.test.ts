@@ -149,6 +149,43 @@ describe('plainNestedOutputAttributes (#9198)', () => {
   });
 });
 
+describe('plainNestedOutputAttributes drops an output that names a secret (#9198)', () => {
+  const SECRET_KEY = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEYvalue';
+  const SECRET_NAME = 'Parent-Child-Team-Secret-Role-a1b2';
+  it.each([
+    [
+      'a credential attribute of a child resource',
+      {
+        Key: {
+          physicalId: 'AKIAEXAMPLE',
+          resourceType: 'AWS::IAM::AccessKey',
+          properties: {},
+          attributes: { SecretAccessKey: SECRET_KEY },
+          dependencies: [],
+        },
+      },
+      SECRET_KEY,
+    ],
+    [
+      "a grandchild's secret-named output",
+      {
+        Grand: {
+          physicalId: 'arn:cdkd-local:x:nested-stack/P~Child/Grand',
+          resourceType: 'AWS::CloudFormation::Stack',
+          properties: {},
+          attributes: { 'Outputs.RoleName': SECRET_NAME },
+          secretNamedAttributes: ['Outputs.RoleName'],
+          dependencies: [],
+        },
+      },
+      SECRET_NAME,
+    ],
+  ])('%s', (_name, resources, value) => {
+    const child = record(resources as StackState['resources'], { Leaked: value, Plain: 'p' });
+    expect(plainNestedOutputAttributes(child)).toEqual({ 'Outputs.Plain': 'p' });
+  });
+});
+
 describe('outputsMayReadNestedStacks (#9198)', () => {
   const READS: Record<string, unknown> = {
     getAttArray: { 'Fn::GetAtt': ['Child', 'Outputs.X'] },
@@ -180,6 +217,26 @@ describe('outputsMayReadNestedStacks (#9198)', () => {
 });
 
 describe('withNestedOutputAttributes (#9198)', () => {
+  it('skips a child the record has no row for', async () => {
+    const parent = parentWith(undefined);
+    const children = new Map([['Gone', record({}, { X: 'x' })]]);
+    await withNestedOutputAttributes(parent, children, async () => undefined);
+    expect(parent.resources['Gone']).toBeUndefined();
+    expect(parent.resources['Child']!.attributes).toBeUndefined();
+  });
+
+  it("keeps what the pass changed on a key the row already held, and the row's other keys", async () => {
+    const parent = parentWith(undefined);
+    parent.resources['Child']!.attributes = { 'Outputs.X': 'legacy-plain', Other: 'o' };
+    const children = new Map([['Child', record({}, { X: 'fresh', Y: 'y' })]]);
+    await withNestedOutputAttributes(parent, children, async () => {
+      const attributes = parent.resources['Child']!.attributes!;
+      expect(attributes).toEqual({ 'Outputs.X': 'fresh', 'Outputs.Y': 'y', Other: 'o' });
+      attributes['Other'] = '***';
+    });
+    expect(parent.resources['Child']!.attributes).toEqual({ 'Outputs.X': 'legacy-plain', Other: '***' });
+  });
+
   it.each([
     ['no recorded attributes', undefined],
     ['recorded attributes', { Kept: 'k' }],

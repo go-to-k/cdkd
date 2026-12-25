@@ -109,11 +109,17 @@ describe('warnConsumersOfRenamedMigration (#9199)', () => {
   it.each(cases)('$label', async ({ kind, source, region, warns }) => {
     const { warnings } = await warningsFor({ Cons: consumer(kind, source, region) });
     expect(namesMigratedCfnStack(source, region, CFN, REGION)).toBe(warns);
-    if (warns) {
+    if (warns && kind === 'imports') {
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toContain(`under the CloudFormation stack name ${CFN}`);
+      expect(warnings[0]).toContain(`import its exports under the CloudFormation stack name ${CFN}`);
       expect(warnings[0]).toContain('  - Cons: cdkd deploy Cons');
       expect(warnings[0]).toContain('cdkd destroy NewProd');
+    } else if (warns) {
+      // An output read never makes a destroy refuse: the warning claims no refusal for it.
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(`read the outputs of CloudFormation stack ${CFN}`);
+      expect(warnings[0]).toContain('  - Cons: cdkd deploy Cons');
+      expect(warnings[0]).not.toContain('cdkd destroy');
     } else {
       expect(warnings).toEqual([]);
     }
@@ -139,7 +145,7 @@ describe('warnConsumersOfRenamedMigration (#9199)', () => {
     expect(listed).toBe(0);
   });
 
-  it('names every consumer once, sorted', async () => {
+  it('names every consumer once, sorted, by the top-level stack the user deploys', async () => {
     const { warnings } = await warningsFor({
       Zed: { ...consumer('imports', CFN, REGION), stackName: 'Zed' },
       Alpha: {
@@ -147,11 +153,40 @@ describe('warnConsumersOfRenamedMigration (#9199)', () => {
         outputReads: [{ sourceStack: CFN, sourceRegion: REGION, outputName: 'Y' }],
         stackName: 'Alpha',
       },
+      'Zed~Nested': { ...consumer('imports', CFN, REGION), stackName: 'Zed~Nested' },
+      'Reader~Nested': { ...consumer('outputReads', CFN, REGION), stackName: 'Reader~Nested' },
       Clean: { ...consumer('imports', 'Elsewhere', REGION), stackName: 'Clean' },
     });
-    expect(warnings).toHaveLength(1);
-    const lines = warnings[0]!.split('\n').filter((l) => l.startsWith('  - '));
-    expect(lines).toEqual(['  - Alpha: cdkd deploy Alpha', '  - Zed: cdkd deploy Zed']);
+    expect(warnings).toHaveLength(2);
+    const lines = (w: string) => w.split('\n').filter((l) => l.startsWith('  - '));
+    expect(lines(warnings[0]!)).toEqual(['  - Alpha: cdkd deploy Alpha', '  - Zed: cdkd deploy Zed']);
+    expect(lines(warnings[1]!)).toEqual(['  - Reader: cdkd deploy Reader']);
+  });
+
+  it('reads a record listed without a region in the base region, and names another region', async () => {
+    const getState = vi.fn(async (stackName: string, region: string) => ({
+      state: { ...consumer('imports', CFN, REGION), stackName, region },
+      etag: '"e"',
+    }));
+    const warn = vi.fn();
+    await warnConsumersOfRenamedMigration({
+      stateBackend: {
+        listStacks: async () => [{ stackName: 'Legacy' }, { stackName: 'Far', region: 'eu-west-1' }],
+        getState,
+      } as never,
+      cfnStackName: CFN,
+      stackName: NEW,
+      region: REGION,
+      baseRegion: 'ap-northeast-1',
+      logger: { warn },
+    });
+    expect(getState).toHaveBeenCalledWith('Legacy', 'ap-northeast-1', { readOnly: true });
+    expect(getState).toHaveBeenCalledWith('Far', 'eu-west-1', { readOnly: true });
+    const lines = String(warn.mock.calls[0]?.[0]).split('\n').filter((l) => l.startsWith('  - '));
+    expect(lines).toEqual([
+      '  - Far (eu-west-1): cdkd deploy Far',
+      '  - Legacy (ap-northeast-1): cdkd deploy Legacy',
+    ]);
   });
 
   it('warns about a record it could not read, and still names the readable consumers', async () => {
