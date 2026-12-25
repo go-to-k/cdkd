@@ -314,7 +314,7 @@ describe('ApiGatewayV2Provider.readCurrentState', () => {
     expect(result!['AuthorizerResultTtlInSeconds']).toBe(0);
   });
 
-  it('omits AuthorizerResultTtlInSeconds / EnableSimpleResponses on a REQUEST authorizer when AWS does not return them', async () => {
+  it('reads AuthorizerResultTtlInSeconds 0 / EnableSimpleResponses false on a REQUEST authorizer when AWS does not return them (#9286)', async () => {
     mockSend.mockResolvedValueOnce({
       AuthorizerType: 'REQUEST',
       Name: 'request-authorizer',
@@ -323,15 +323,15 @@ describe('ApiGatewayV2Provider.readCurrentState', () => {
       AuthorizerPayloadFormatVersion: '2.0',
     });
 
-    const result = await provider.readCurrentState(
+    const result = (await provider.readCurrentState(
       'auth-1',
       'AuthorizerLogical',
       'AWS::ApiGatewayV2::Authorizer',
       { ApiId: 'abcd1234' }
-    );
+    )) as Record<string, unknown> | undefined;
 
-    expect(result!).not.toHaveProperty('AuthorizerResultTtlInSeconds');
-    expect(result!).not.toHaveProperty('EnableSimpleResponses');
+    expect(result!['AuthorizerResultTtlInSeconds']).toBe(0);
+    expect(result!['EnableSimpleResponses']).toBe(false);
   });
 
   it('never emits AuthorizerResultTtlInSeconds / EnableSimpleResponses on a JWT authorizer (REQUEST discriminator guard)', async () => {
@@ -437,7 +437,7 @@ describe('ApiGatewayV2Provider.readCurrentState', () => {
     );
   });
 
-  it('omits AuthorizerCredentialsArn on a REQUEST authorizer when AWS does not return it', async () => {
+  it('reads AuthorizerCredentialsArn empty on a REQUEST authorizer when AWS does not return it (#9286)', async () => {
     mockSend.mockResolvedValueOnce({
       AuthorizerType: 'REQUEST',
       Name: 'request-authorizer',
@@ -446,14 +446,14 @@ describe('ApiGatewayV2Provider.readCurrentState', () => {
       AuthorizerPayloadFormatVersion: '2.0',
     });
 
-    const result = await provider.readCurrentState(
+    const result = (await provider.readCurrentState(
       'auth-1',
       'AuthorizerLogical',
       'AWS::ApiGatewayV2::Authorizer',
       { ApiId: 'abcd1234' }
-    );
+    )) as Record<string, unknown> | undefined;
 
-    expect(result!).not.toHaveProperty('AuthorizerCredentialsArn');
+    expect(result!['AuthorizerCredentialsArn']).toBe('');
   });
 
   it('never emits AuthorizerCredentialsArn on a JWT authorizer (REQUEST discriminator guard)', async () => {

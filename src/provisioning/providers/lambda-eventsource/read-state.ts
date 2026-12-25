@@ -5,7 +5,10 @@ import {
 } from '@aws-sdk/client-lambda';
 import type { LambdaEventSourceMappingProvider } from '../lambda-eventsource-provider.js';
 import { definedAttributes } from '../../attribute-map.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+import { noteUnreadKeys } from '../../unread-keys.js';
 import type {
+  ReadCurrentStateContext,
   ResourceImportInput,
   ResourceImportResult,
   ResourceNotFound,
@@ -26,9 +29,10 @@ import {
 export async function readCurrentState(
   this: LambdaEventSourceMappingProvider,
   physicalId: string,
-  _logicalId: string,
+  logicalId: string,
   _resourceType: string,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let resp;
   try {
@@ -75,6 +79,13 @@ export async function readCurrentState(
     result['ParallelizationFactor'] = resp.ParallelizationFactor;
   }
   if (resp.FilterCriteria !== undefined) result['FilterCriteria'] = resp.FilterCriteria;
+  else if (resp.FilterCriteriaError !== undefined) {
+    // Lambda answers without a filter it could not decrypt: unread, not unset.
+    this.logger.warn(
+      safeMsg`Event source mapping ${logicalId}: FilterCriteria not read (Lambda could not decrypt it; allow kms:Decrypt on its key), so it is not compared.`
+    );
+    noteUnreadKeys(context, ['FilterCriteria']);
+  }
   if (resp.DestinationConfig !== undefined) {
     result['DestinationConfig'] = resp.DestinationConfig;
   }

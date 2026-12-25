@@ -104,7 +104,7 @@ const PICKED: Record<string, string[]> = {
   ],
   'the converter names the members it copies': [
     'apigateway/read-state.ts#Integration via cfnMethodIntegration',
-    'apigateway/read-state.ts#resp.methodSettings',
+    'apigateway/read-state.ts#value',
     'emr-cluster/steps-readback.ts#items',
     'glue/connection.ts#conn.AuthenticationConfiguration via authenticationConfigurationAsCfn',
     'glue/table-read.ts#table.ViewDefinition via viewDefinitionAsCfn',
