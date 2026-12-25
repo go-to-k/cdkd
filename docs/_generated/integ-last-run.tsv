@@ -473,30 +473,30 @@ local-invoke-nested-stack-from-state	2026-11-29T13:53:29Z	PASS	112	verify.sh	rc 
 local-invoke-provided	2026-11-05T06:47:49Z	PASS	20	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 passed (provided.* + go1.x rejection)
 local-invoke-python	2026-11-12T09:17:14Z	PASS	23	verify.sh	rc ok, orph clean (PR 6136)
 local-invoke-ruby	2026-11-05T06:47:04Z	PASS	20	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 invokes passed
-local-invoke-stage	2026-11-05T07:06:46Z	PASS	24	verify.sh	rc ok, docker sweep clean, orph clean (no CFn/state/log-group leftovers); run on own temp state bucket (deleted)
+local-invoke-stage	2026-12-25T11:56:27Z	PASS	30	verify.sh	rc ok, orph clean
 local-run-task	2026-12-25T04:42:30Z	PASS	56	verify.sh	rc ok, docker sweep clean, orph clean
 local-run-task-awsvpc	2026-12-14T09:23:30Z	PASS	17	verify.sh	rc ok, Docker clean, awsvpc warning and bridge fallback verified
 local-run-task-cdkd-assets	2026-12-14T09:24:12Z	PASS	14	verify.sh	rc ok, Docker clean, local custom-qualifier asset built and run
 local-run-task-from-state	2026-12-16T16:12:42Z	PASS	276	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; 10c/10d at 9cb515827
 local-run-task-multi-container	2026-12-25T03:20:56Z	PASS	30	verify.sh	rc ok, docker+creds clean (#9252)
 local-run-task-wait	2026-12-16T06:58:07Z	PASS	110	verify.sh	rc ok, Docker clean, five arms at rebased head 5660fcadb
-local-start-agentcore	2026-12-16T08:13:59Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
+local-start-agentcore	2026-12-25T11:56:27Z	PASS	20	verify.sh	rc ok, orph clean
 local-start-alb	2026-12-23T07:13:15Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
-local-start-alb-cognito-from-state	2026-11-29T12:44:30Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
+local-start-alb-cognito-from-state	2026-12-25T11:56:27Z	PASS	111	verify.sh	rc ok, orph clean
 local-start-alb-from-state	2026-12-23T07:05:49Z	PASS	366	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
-local-start-api	2026-12-25T04:42:30Z	PASS	30	verify.sh	rc ok, docker sweep clean, route table prints
-local-start-api-container	2026-11-07T15:32:43Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6020 4e09ba1
-local-start-api-rest-v1-non-proxy	2026-11-12T11:22:31Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6140
-local-start-api-user-pool-authorizer	2026-11-29T12:35:41Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
+local-start-api	2026-12-25T11:56:27Z	PASS	25	verify.sh	rc ok, orph clean
+local-start-api-container	2026-12-25T11:56:27Z	PASS	15	verify.sh	rc ok, orph clean
+local-start-api-rest-v1-non-proxy	2026-12-25T11:56:27Z	PASS	10	verify.sh	rc ok, orph clean
+local-start-api-user-pool-authorizer	2026-12-25T11:56:27Z	PASS	125	verify.sh	rc ok, orph clean
 local-start-api-websocket	2026-11-05T06:44:34Z	PASS	105	verify.sh	rc ok, docker sweep clean
-local-start-cloudfront	2026-12-16T08:13:59Z	PASS	11	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
-local-start-cloudfront-from-state	2026-11-29T11:19:32Z	PASS	222	verify.sh	rc ok, orph clean; #7208 full sweep
+local-start-cloudfront	2026-12-25T11:56:27Z	PASS	10	verify.sh	rc ok, orph clean
+local-start-cloudfront-from-state	2026-12-25T11:56:27Z	PASS	220	verify.sh	rc ok, orph clean
 local-start-microvm	2026-12-16T08:13:59Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
 local-start-microvm-from-state	2026-12-17T10:12:07Z	PASS	306	verify.sh	rc ok, orph clean, docker sweep clean; #8524 run4
 local-start-service	2026-12-23T07:12:55Z	PASS	95	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-start-service-watch-fast	2026-12-23T06:57:02Z	PASS	48	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
-local-start-web-function	2026-12-16T08:13:59Z	PASS	15	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
-local-start-web-function-from-state	2026-11-29T12:44:43Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
+local-start-web-function	2026-12-25T11:56:27Z	PASS	15	verify.sh	rc ok, orph clean
+local-start-web-function-from-state	2026-12-25T11:56:27Z	PASS	90	verify.sh	rc ok, orph clean
 log-pipeline	2026-11-29T11:42:17Z	PASS	132	standard	rc ok, orph clean; #7208 full sweep
 loggroup-class-guard	2026-12-22T05:46:07Z	PASS	146	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 loggroup-kms-associate	2026-11-29T13:00:29Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
