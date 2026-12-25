@@ -841,6 +841,11 @@ export async function noteRetainedResource(
   ...otherIds: unknown[]
 ): Promise<void> {
   await keepRetainedAccessKeys(resourceType, logicalId, physicalId, ...otherIds);
+  if (resourceType === 'AWS::CloudFormation::Stack') {
+    // A kept row's child records move to a stack of their own, or a re-added row adopts them.
+    const { keepRetainedNestedChild } = await import('../../deployment/retained-nested-child.js');
+    await keepRetainedNestedChild(resourceType, logicalId);
+  }
   if (!LEDGER_TOKEN_RESOURCE_TYPES.has(resourceType)) return;
   await ledgerStore.getStore()?.rotate(
     logicalId,

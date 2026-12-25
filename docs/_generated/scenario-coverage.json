@@ -3253,6 +3253,11 @@
       "scenarios": []
     },
     {
+      "name": "nested-retained-child",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nested-stack",
       "annotated": false,
       "scenarios": []
@@ -5799,6 +5804,7 @@
     "nested-cleanup-at-root",
     "nested-old-copy-retry",
     "nested-required-preflight",
+    "nested-retained-child",
     "nested-stack",
     "nested-stack-deep",
     "nested-stack-replace-guard",
