@@ -4,8 +4,6 @@ import {
   ResourceNotFoundException,
 } from '@aws-sdk/client-dynamodb';
 import { rethrowIfDeadlineStopped } from '../../../deployment/resource-deadline.js';
-import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
-import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -19,6 +17,7 @@ import { noteUnreadKeys, unreadCause } from '../../unread-keys.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { asRecord } from './capacity.js';
 import { strictFor } from './projection.js';
+import { recordHidesIndexMember, withoutHiddenIndexMember } from './replica-secret-members.js';
 import { localReplicaEntry } from './replica-shape.js';
 
 type Bag = Record<string, unknown>;
@@ -58,24 +57,6 @@ function declaredAsRead(spec: unknown): Bag | undefined {
   };
 }
 
-/**
- * A record keeps a secret as a mask or a reference, so a read taken from it cannot tell which index
- * or value is meant, while the capture could.
- */
-function insightsUnreadable(properties: Bag | undefined, region: unknown): boolean {
-  if (typeof region !== 'string') return false;
-  const indexes = localReplicaEntry(properties ?? {}, region)?.[INDEXES];
-  return (
-    Array.isArray(indexes) &&
-    indexes.some((index: unknown) => {
-      const { IndexName: name, [CONTRIBUTOR_INSIGHTS_KEY]: spec } = asRecord(index) ?? {};
-      if (spec === undefined || spec === null) return false;
-      const text = JSON.stringify([name, spec]);
-      return text.includes(SECRET_MASK) || valueMentionsDynamicReference(text);
-    })
-  );
-}
-
 const unreadLabel = (region: string): string =>
   `Replicas (index ${CONTRIBUTOR_INSIGHTS_KEY}, ${region})`;
 
@@ -106,7 +87,7 @@ export async function attachDeclaredReplicaIndexInsights(
   const unreadable = new Set<unknown>();
   if (sides === undefined) {
     for (const { Region: region } of read.replicas) {
-      if (!insightsUnreadable(properties, region)) continue;
+      if (!recordHidesIndexMember(properties, region, CONTRIBUTOR_INSIGHTS_KEY)) continue;
       unreadable.add(region);
       noteUnreadKeys(context, [unreadLabel(region as string)]);
       this.logger.warn(
@@ -188,30 +169,6 @@ export async function attachDeclaredReplicaIndexInsights(
   );
 }
 
-/** Leaves the insights out of a replica's indexes, and an index that held nothing else. */
-function withoutInsights(bag: Bag, properties: Bag | undefined): Bag {
-  const replicas = bag['Replicas'];
-  if (!Array.isArray(replicas)) return bag;
-  let changed = false;
-  const stripped = replicas.map((replica: unknown) => {
-    const entry = asRecord(replica);
-    const indexes = entry?.[INDEXES];
-    if (!Array.isArray(indexes) || !insightsUnreadable(properties, entry?.['Region'])) {
-      return replica;
-    }
-    changed = true;
-    const kept = indexes
-      .map((index: unknown) => {
-        const { [CONTRIBUTOR_INSIGHTS_KEY]: _insights, ...rest } = asRecord(index) ?? {};
-        return rest;
-      })
-      .filter((index) => Object.keys(index).some((key) => key !== 'IndexName'));
-    const { [INDEXES]: _indexes, ...rest } = entry!;
-    return kept.length > 0 ? { ...rest, [INDEXES]: kept } : rest;
-  });
-  return changed ? { ...bag, Replicas: stripped } : bag;
-}
-
 /** AWS answers no mode for insights that are off, so a declared one is no difference. */
 function withoutDisabledMode(holder: Bag): Bag {
   const spec = asRecord(holder[CONTRIBUTOR_INSIGHTS_KEY]);
@@ -228,9 +185,9 @@ export function alignReplicaIndexInsights(
   aws: Bag,
   properties: Bag | undefined
 ): { baseline: Bag; aws: Bag } {
-  const live = withoutInsights(aws, properties);
+  const live = withoutHiddenIndexMember(aws, properties, CONTRIBUTOR_INSIGHTS_KEY);
   const recorded = completeReplicaIndexInsightsBaseline(
-    withoutInsights(baseline, properties),
+    withoutHiddenIndexMember(baseline, properties, CONTRIBUTOR_INSIGHTS_KEY),
     live,
     properties
   );
@@ -277,7 +234,7 @@ function completeReplicaIndexInsightsBaseline(
       entry === undefined ||
       typeof region !== 'string' ||
       byIndex === undefined ||
-      insightsUnreadable(properties, region)
+      recordHidesIndexMember(properties, region, CONTRIBUTOR_INSIGHTS_KEY)
     ) {
       return replica;
     }

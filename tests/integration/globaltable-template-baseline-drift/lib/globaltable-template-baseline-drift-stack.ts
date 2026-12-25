@@ -4,7 +4,8 @@ import * as ddb from 'aws-cdk-lib/aws-dynamodb';
 
 /**
  * The replica declares only its region on purpose: the test needs read-back members the template
- * never declared. The second table declares the index members.
+ * never declared. The second table declares the index members, the third the read limits of a replica
+ * in another Region: its index limit equals the deploy Region's, which AWS then lists no override for.
  * covers: AWS::DynamoDB::GlobalTable
  */
 export class GlobalTableTemplateBaselineDriftStack extends cdk.Stack {
@@ -52,6 +53,40 @@ export class GlobalTableTemplateBaselineDriftStack extends cdk.Stack {
       ],
     });
     indexed.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    const readLimit = (maxReadRequestUnits: number) => ({
+      readOnDemandThroughputSettings: { maxReadRequestUnits },
+    });
+    const limited = new ddb.CfnGlobalTable(this, 'LimitedTable', {
+      tableName: `${this.stackName}-limited`,
+      billingMode: 'PAY_PER_REQUEST',
+      attributeDefinitions: ['pk', 'g'].map((attributeName) => ({
+        attributeName,
+        attributeType: 'S',
+      })),
+      keySchema: [key('pk', 'HASH')],
+      streamSpecification: { streamViewType: 'NEW_AND_OLD_IMAGES' },
+      globalSecondaryIndexes: [
+        {
+          indexName: 'byG',
+          keySchema: [key('g', 'HASH')],
+          projection: { projectionType: 'ALL' },
+        },
+      ],
+      replicas: [
+        {
+          region: this.region,
+          ...readLimit(50),
+          globalSecondaryIndexes: [{ indexName: 'byG', ...readLimit(40) }],
+        },
+        {
+          region: process.env.REPLICA_REGION ?? 'us-west-2',
+          ...readLimit(20),
+          globalSecondaryIndexes: [{ indexName: 'byG', ...readLimit(40) }],
+        },
+      ],
+    });
+    limited.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
     new cdk.CfnOutput(this, 'TableName', { value: table.ref });
   }

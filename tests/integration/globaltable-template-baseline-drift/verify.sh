@@ -32,6 +32,12 @@ TABLE="${STACK}-table"
 LOGICAL_ID="BaselineTable"
 INDEXED="${STACK}-indexed"
 INDEXED_ID="IndexedTable"
+LIMITED="${STACK}-limited"
+LIMITED_ID="LimitedTable"
+if [ -z "${REPLICA_REGION:-}" ]; then
+  if [ "${REGION}" = "us-west-2" ]; then REPLICA_REGION="us-east-1"; else REPLICA_REGION="us-west-2"; fi
+fi
+export REPLICA_REGION
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
@@ -74,20 +80,65 @@ rewrite_state() { # usage: rewrite_state <jq filter>, over the state on S3
   aws s3 cp "${WORK_DIR}/after.json" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
 }
 
-assert_indexed_clean() { # usage: assert_indexed_clean <phase> <json file>
-  local rc
+assert_clean() { # usage: assert_clean <logical id> <phase> <json file>
+  local id="$1" rc
+  shift
   rc="$(run_drift "$2")"
-  if [ "${rc}" != "0" ] || ! jq -e --arg lid "${INDEXED_ID}" \
+  if [ "${rc}" != "0" ] || ! jq -e --arg lid "${id}" \
     'length > 0 and any(.[]; any(.clean[]?; .logicalId == $lid))' "$2" >/dev/null; then
-    echo "FAIL: $1: drift exited ${rc} and did not report ${INDEXED_ID} as compared and clean" >&2
+    echo "FAIL: $1: drift exited ${rc} and did not report ${id} as compared and clean" >&2
     cat "$2" "$2.err" >&2
     exit 1
   fi
   if grep -q "was not read" "$2.err"; then
-    echo "FAIL: $1: a member of ${INDEXED_ID} was not read" >&2
+    echo "FAIL: $1: a member of ${id} was not read" >&2
     cat "$2.err" >&2
     exit 1
   fi
+}
+
+assert_indexed_clean() { # usage: assert_indexed_clean <phase> <json file>
+  assert_clean "${INDEXED_ID}" "$@"
+}
+
+# The replica's effective read limits in its own Region: "<table>|<byG>".
+replica_limits() {
+  aws dynamodb describe-table --table-name "${LIMITED}" --region "${REPLICA_REGION}" --output json |
+    jq -r '.Table | "\(.OnDemandThroughput.MaxReadRequestUnits)|\(.GlobalSecondaryIndexes[0].OnDemandThroughput.MaxReadRequestUnits)"'
+}
+
+wait_limits() { # usage: wait_limits <table>|<byG>
+  local i limits="" status=""
+  for i in $(seq 1 60); do
+    status="$(aws dynamodb describe-table --table-name "${LIMITED}" --region "${REGION}" --output json |
+      jq -r '[.Table.TableStatus, .Table.Replicas[].ReplicaStatus] | unique | join(" ")')" || return 1
+    limits="$(replica_limits)" || return 1
+    if [ "${status}" = "ACTIVE" ] && [ "${limits}" = "$1" ]; then return 0; fi
+    sleep 5
+  done
+  echo "FAIL: ${LIMITED} in ${REPLICA_REGION} has the read limits '${limits}' (${status}), expected $1" >&2
+  exit 1
+}
+
+# Changes one limit outside cdkd, expects it reported alone, and reverts it.
+move_limit_and_revert() { # usage: move_limit_and_revert <phase> <json file> <update members> <table>|<byG>
+  local rc
+  aws dynamodb update-table --table-name "${LIMITED}" --region "${REGION}" \
+    --replica-updates "[{\"Update\":{\"RegionName\":\"${REPLICA_REGION}\",$3}}]" >/dev/null
+  wait_limits "$4"
+  rc="$(run_drift "$2")"
+  if [ "${rc}" != "1" ] || ! jq -e --arg lid "${LIMITED_ID}" --arg region "${REPLICA_REGION}" --arg limits "$4" \
+    '[.[].drifted[]?] | length == 1 and .[0].logicalId == $lid and (.[0].changes | length == 1)
+      and .[0].changes[0].path == "Replicas"
+      and (.[0].changes[0].awsValue[] | select(.Region == $region)
+        | "\(.ReadOnDemandThroughputSettings.MaxReadRequestUnits)|\(.GlobalSecondaryIndexes[0].ReadOnDemandThroughputSettings.MaxReadRequestUnits)" == $limits)' \
+    "$2" >/dev/null; then
+    echo "FAIL: $1: drift exited ${rc}; expected exit 1 with Replicas of ${LIMITED_ID} alone, at the limits $4" >&2
+    cat "$2" "$2.err" >&2
+    exit 1
+  fi
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+  wait_limits "20|40"
 }
 
 assert_insights_drift() { # usage: assert_insights_drift <phase> <json file>
@@ -160,6 +211,22 @@ cleanup() {
       echo "WARN: cleanup could not delete ${INDEXED} in ${REGION}; delete it by hand" >&2
     fi
   fi
+  if aws dynamodb describe-table --table-name "${LIMITED}" --region "${REGION}" >/dev/null 2>&1; then
+    # DynamoDB refuses to delete a table that still has a replica.
+    aws dynamodb update-table --table-name "${LIMITED}" --region "${REGION}" \
+      --replica-updates "Delete={RegionName=${REPLICA_REGION}}" >/dev/null 2>&1
+    for _ in $(seq 1 60); do
+      if aws dynamodb delete-table --table-name "${LIMITED}" --region "${REGION}" >/dev/null 2>&1; then break; fi
+      sleep 10
+    done
+  fi
+  for region in "${REGION}" "${REPLICA_REGION}"; do
+    if ! out="$(aws dynamodb delete-table --table-name "${LIMITED}" --region "${region}" 2>&1)"; then
+      if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404|being deleted' <<<"${out}"; then
+        echo "WARN: cleanup could not delete ${LIMITED} in ${region}; delete it by hand" >&2
+      fi
+    fi
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -232,6 +299,39 @@ assert_indexed_clean "Phase 1e" "${WORK_DIR}/drift1e.json"
 disable_and_revert "Phase 1e" "${WORK_DIR}/drift1e2.json"
 echo "    drift clean; the change reported, and --revert turned them back on"
 
+echo "==> Phase 1f: read limits of a replica in ${REPLICA_REGION}: recorded, no drift"
+wait_limits "20|40"
+if ! aws dynamodb describe-table --table-name "${LIMITED}" --region "${REGION}" --output json |
+  jq -e '.Table.Replicas[0] | .OnDemandThroughputOverride.MaxReadRequestUnits == 20
+    and .GlobalSecondaryIndexes[0].OnDemandThroughputOverride == null' >/dev/null; then
+  echo "FAIL: Phase 1f premise: ${REGION} should list an override for the table's limit and none for the index's, which equals its own" >&2
+  exit 1
+fi
+if ! aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e --arg lid "${LIMITED_ID}" --arg region "${REPLICA_REGION}" '
+  .resources[$lid].observedProperties.Replicas[] | select(.Region == $region)
+  | .ReadOnDemandThroughputSettings == {MaxReadRequestUnits: 20} and .GlobalSecondaryIndexes
+    == [{IndexName: "byG", ReadOnDemandThroughputSettings: {MaxReadRequestUnits: 40}}]' >/dev/null; then
+  echo "FAIL: Phase 1f: the snapshot lacks the replica's read limits" >&2
+  exit 1
+fi
+assert_clean "${LIMITED_ID}" "Phase 1f" "${WORK_DIR}/drift1f.json"
+echo "    snapshot holds both limits, drift clean"
+
+echo "==> Phase 1g: older snapshot without the limits: no drift, then the table limit moved: reported and reverted"
+rewrite_state "(.resources.${LIMITED_ID}.observedProperties.Replicas[] | select(.Region == \"${REPLICA_REGION}\"))
+  |= del(.ReadOnDemandThroughputSettings, .GlobalSecondaryIndexes)"
+assert_clean "${LIMITED_ID}" "Phase 1g" "${WORK_DIR}/drift1g.json"
+move_limit_and_revert "Phase 1g" "${WORK_DIR}/drift1g2.json" \
+  '"OnDemandThroughputOverride":{"MaxReadRequestUnits":25}' "25|40"
+echo "    drift clean; the change reported, and --revert put the limit back"
+
+echo "==> Phase 1h: no snapshot: no drift, then the index limit moved: reported and reverted"
+rewrite_state "del(.resources.${LIMITED_ID}.observedProperties)"
+assert_clean "${LIMITED_ID}" "Phase 1h" "${WORK_DIR}/drift1h.json"
+move_limit_and_revert "Phase 1h" "${WORK_DIR}/drift1h2.json" \
+  '"GlobalSecondaryIndexes":[{"IndexName":"byG","OnDemandThroughputOverride":{"MaxReadRequestUnits":45}}]' "20|45"
+echo "    drift clean; the change reported, and --revert put the limit back"
+
 echo "==> Phase 2: strip the table's observedProperties (template-bag baseline)"
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/lock.json"; then
   echo "FAIL: Phase 2: a lock is held on ${STACK}; the state rewrite needs none" >&2
@@ -302,9 +402,12 @@ echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "table ${TABLE} still exists in ${REGION} after destroy" aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"
 assert_gone "table ${INDEXED} still exists in ${REGION} after destroy" aws dynamodb describe-table --table-name "${INDEXED}" --region "${REGION}"
+for region in "${REGION}" "${REPLICA_REGION}"; do
+  assert_gone "table ${LIMITED} still exists in ${region} after destroy" aws dynamodb describe-table --table-name "${LIMITED}" --region "${region}"
+done
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    table and state gone"
 
 trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
-echo "[verify] PASS — GlobalTable drift on a template-bag baseline: AWS defaults and the AWS managed key read as no drift, a real change still drifts (issues #5789, #5790); index counters and replica index insights likewise (issue #9238); all phases passed"
+echo "[verify] PASS — GlobalTable drift on a template-bag baseline: AWS defaults and the AWS managed key read as no drift, a real change still drifts (issues #5789, #5790); index counters and replica index insights likewise (issue #9238); the read limits of a replica in another Region likewise (issue #9263); all phases passed"

@@ -48,6 +48,7 @@ import {
   attachDeclaredReplicaIndexInsights,
   replicaIndexInsightSides,
 } from './replica-index-insights.js';
+import { attachDeclaredReplicaReadLimits } from './replica-read-limits.js';
 import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
 
 /**
@@ -323,6 +324,15 @@ export async function readCurrentState(
               );
               regionalRead = regional.Table?.ProvisionedThroughput?.ReadCapacityUnits;
               regionalIndexes = regional.Table?.GlobalSecondaryIndexes;
+              if (!provisioned) {
+                attachDeclaredReplicaReadLimits.call(
+                  this,
+                  entry,
+                  regional.Table,
+                  properties,
+                  context
+                );
+              }
               protection = regional.Table?.DeletionProtectionEnabled;
               disassociationProtection = regional.Table?.DisassociationProtectionEnabled;
               streamArn = regional.Table?.LatestStreamArn;

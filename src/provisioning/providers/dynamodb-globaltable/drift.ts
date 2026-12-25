@@ -4,6 +4,7 @@ import { canonicalizePre5381ReplicaBaseline } from '../../dynamodb-replica-setti
 import { DRIFT_STRIPPED_INDEX_MEMBERS } from './projection.js';
 import { completeCapacityBaseline } from './capacity-baseline.js';
 import { alignReplicaIndexInsights } from './replica-index-insights.js';
+import { alignReplicaReadLimits } from './replica-read-limits.js';
 import {
   canonicalizeStaleIndexList,
   desiredIndexEntriesByName,
@@ -170,7 +171,8 @@ export async function canonicalizeDriftPair(
     driftLookupsBarred() ? Promise.resolve(undefined) : this.kmsKeyManager(arn)
   );
   const capacity = completeCapacityBaseline(keyed, aws, properties);
-  return alignReplicaIndexInsights(capacity, aws, properties);
+  const limits = alignReplicaReadLimits(capacity, aws, properties, localRegion);
+  return alignReplicaIndexInsights(limits.baseline, limits.aws, properties);
 }
 
 /** AWS returns nothing for a table without encryption; a baseline taken from the template says so. */
