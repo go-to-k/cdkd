@@ -18,6 +18,7 @@ export interface DiffChangeJson {
   propertyChanges?: ResourceChange['propertyChanges'];
   attributeChanges?: ResourceChange['attributeChanges'];
   nestedChildHeal?: true;
+  nestedChildUnfinished?: true;
   nestedStackTagsChanged?: true;
   providerReplacement?: string;
   updateUnsupported?: 'will' | 'may';
@@ -104,7 +105,9 @@ export function diffTreeToJson(node: DiffTreeNode): DiffNodeJson {
       ...(change.attributeChanges && change.attributeChanges.length > 0
         ? { attributeChanges: change.attributeChanges }
         : {}),
-      ...(change.nestedChildHeal === true && { nestedChildHeal: true as const }),
+      ...(change.nestedChildUnfinished === true
+        ? { nestedChildUnfinished: true as const }
+        : change.nestedChildHeal === true && { nestedChildHeal: true as const }),
       ...(change.nestedStackTagsChanged === true && { nestedStackTagsChanged: true as const }),
       ...(change.providerReplacement !== undefined && {
         providerReplacement: change.providerReplacement,

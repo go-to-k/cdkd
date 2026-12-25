@@ -74,7 +74,7 @@ export async function deleteOldIdAfterDeploy(
     )?.[0];
     if (holderId !== undefined) {
       deps.logger.warn(
-        safeMsg`  ⚠ ${logicalId}'s old physical id (${shownOldId}) is not sent a Delete: ${holderId} records the same physical id, and cdkd never deletes an id a record names`
+        safeMsg`  ⚠ ${logicalId}'s old physical id (${shownOldId}) is not sent a Delete: ${holderId} records the same physical id, and cdkd never deletes an id a record names. It is no longer tracked by cdkd; delete what the handler made under it manually if ${holderId} does not use it`
       );
       const recorded = run.supersededEntries.get(logicalId);
       if (recorded !== undefined && run.supersededHost !== undefined) {

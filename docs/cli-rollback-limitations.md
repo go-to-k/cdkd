@@ -101,13 +101,20 @@ delete. Two cases wait in memory only, and are never written to state:
 | Case | Why it is not written to state |
 | --- | --- |
 | A custom resource or nested stack whose delete needs a NoEcho value | cdkd never writes that value to state. |
-| An old physical id another resource of the stack also records, such as a queue whose queue policy is recorded under the queue URL | A later run would delete the other record's resource. |
+| An old resource another resource of the stack, of the same type, still records | A later run would delete the resource that record names. |
 
 A deploy killed before its end (SIGKILL, a power loss) leaves such an old
 resource in AWS, untracked; a deploy that fails or is stopped with Ctrl-C says
 so in its output. After a failed deploy run with `--no-rollback`, `cdkd rollback`
 adopts the old resource again; a later `cdkd deploy` does not track it, so
 delete it by hand if you deploy forward instead.
+
+A resource of another type recorded under the same physical id does not keep
+the old resource out of state: a bucket policy recorded under its bucket's
+name, or a queue policy under the queue URL, names another resource. The
+next deploy deletes the old resource once that record names another id, as a
+renamed bucket's policy does; if a record still names the old id, the deploy
+warns and stops tracking the old resource.
 
 Under `UpdateReplacePolicy: Snapshot`, that later delete takes the promised
 snapshot first:
@@ -266,19 +273,37 @@ Run the rollback on the top-level stack:
 cdkd rollback MyStack
 ```
 
-If the nested stack's own deploy failed in that run, a plain rollback of the
-parent refuses. Pass `--revert-failed`, which replays the nested stack's
-completed operations. The resource that failed inside the nested stack then
-needs its own rollback:
+If the nested stack's own deploy failed in that run and left something to
+revert, a plain rollback of the parent refuses. Pass `--revert-failed`, which
+undoes what the nested stack completed and the operation that failed in it, at
+any depth:
 
 ```bash
 cdkd rollback MyStack --revert-failed
-cdkd rollback 'MyStack~MyNestedStack' --revert-failed
 ```
 
-A plain `cdkd rollback 'MyStack~MyNestedStack'` is enough for the second
-command when that resource is a
-[failed CREATE that made its resource](cli-rollback-failed-operations.md#failed-creates-that-made-their-resource).
+After an automatic rollback that finished there is nothing left to revert, so
+a plain rollback is not refused.
+
+A few failed operations have to wait for others, or for AWS to finish. The
+rollback of the parent leaves such an operation as it is, exits `2`, and prints
+the `cdkd rollback 'MyStack~MyNestedStack' --revert-failed` that handles it.
+Run that command: a later deploy of the previous template does not run the
+nested stack again.
+
+A failed CREATE that made its resource is kept in the nested stack's journal.
+The next deploy, or `cdkd rollback 'MyStack~MyNestedStack'`,
+[deletes it](cli-rollback-failed-operations.md#failed-creates-that-made-their-resource).
+
+`cdkd deploy` works without a rollback too. After a nested stack's update
+failed partway, deploying the previous template runs the nested stack again and
+puts back what the failed update changed. `cdkd diff` shows it as an update.
+
+The exception is a nested stack whose parameters read a value cdkd stores
+masked, when that value did not change either. cdkd has nothing to pass, so the
+deploy goes on without the nested stack and warns. `cdkd diff --recursive`
+shows what still differs. To deploy it again, change the nested stack and the
+resource the value comes from in one deploy.
 
 ### Edge cases
 

@@ -1,4 +1,8 @@
 import {
+  unfinishedChildNote,
+  unfinishedNestedChildrenInBackend,
+} from '../../../deployment/unfinished-nested-children.js';
+import {
   mergeSsmWrites,
   NO_SSM_WRITES,
   precedingLogicalIds,
@@ -245,6 +249,17 @@ export async function buildDiffTree(args: {
   );
   const secretBearingAbove =
     parentHasSecretReference === true || templateHasSecretDynamicReference(template);
+  const unfinishedRead =
+    ssmNameHeal === 'pending'
+      ? undefined
+      : unfinishedNestedChildrenInBackend({
+          state,
+          template,
+          stackName,
+          region,
+          loadJournal: async (name, childRegion) =>
+            await stateBackend.loadRollbackJournal(name, childRegion),
+        });
   const nestedSsmCheck =
     ssmNameHeal === 'pending'
       ? undefined
@@ -259,6 +274,7 @@ export async function buildDiffTree(args: {
         });
   for (const row of nestedSsmCheck?.forcedRows ?? []) logger.info(nestedSsmNameRowNote(row));
   for (const row of nestedSsmCheck?.deferredRows ?? []) logger.info(nestedSsmNameDeferredNote(row));
+  const unfinishedChildren = await unfinishedRead;
   const ownSecretNames = taintedNamesOf(template, inheritedMixedSecretParameters);
   const passedSecretNames = crossStackPreview?.anyTainted()
     ? subtreeTaintedNames(
@@ -328,6 +344,7 @@ export async function buildDiffTree(args: {
           previewMaskedInputs: !isNestedChild,
           ...(ssmNameHeal && { ssmNameHeal }),
           ...(nestedSsmCheck && { forcedNestedChildRuns: nestedSsmCheck.forcedRows }),
+          ...(unfinishedChildren && { unfinishedChildren }),
           ...(stackTags && { stackTags }),
           nestedTemplates,
         }
@@ -356,6 +373,9 @@ export async function buildDiffTree(args: {
     settledConditions,
     trust,
   } = stackDiff;
+  for (const row of unfinishedChildren ?? []) {
+    if (changes.get(row)?.nestedChildUnfinished === true) logger.info(unfinishedChildNote(row));
+  }
   const stateAfterAdoption =
     Object.keys(adoptedRecords).length > 0
       ? { ...state, resources: { ...state.resources, ...adoptedRecords } }

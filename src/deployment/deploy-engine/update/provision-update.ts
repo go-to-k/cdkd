@@ -1,3 +1,4 @@
+import { unfinishedChildSkippedWarning } from '../../unfinished-nested-children.js';
 import type { DeployEngine, ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
@@ -215,7 +216,9 @@ export async function provisionUpdate(
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;
-  if (healRowReadsRedacted && change.nestedChildHeal === true) {
+  if (healRowReadsRedacted && change.nestedChildUnfinished === true) {
+    engine.logger.warn(unfinishedChildSkippedWarning(stackName, logicalId));
+  } else if (healRowReadsRedacted && change.nestedChildHeal === true) {
     engine.logger.warn(
       safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
     );

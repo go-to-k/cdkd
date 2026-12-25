@@ -1,4 +1,5 @@
 import { outputGenerationsOf } from './output-generations.js';
+import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
 import { markNestedOutputReadRuns } from '../nested-output-reads.js';
 import { crossStackSupply, nestedOutputSupply } from '../nested-output-supply.js';
@@ -400,6 +401,15 @@ export async function doDeployWithPrefetch(
     for (const row of nestedCheck?.forcedRows ?? []) engine.logger.info(nestedSsmNameRowNote(row));
     for (const row of nestedCheck?.deferredRows ?? [])
       engine.logger.info(nestedSsmNameDeferredNote(row));
+    const unfinishedChildren = await unfinishedNestedChildren({
+      segments: engine.replacementRun.ccCreateSegments,
+      state: currentState,
+      template: effectiveTemplate,
+      stackName,
+      region: engine.stackRegion,
+      loadJournal: (name, region) => engine.stateBackend.loadRollbackJournal(name, region),
+    });
+    for (const row of unfinishedChildren) engine.logger.info(unfinishedChildNote(row));
     const marksNestedCheck =
       nestedCheck?.complete === true &&
       !Object.values(orphanPlan.adopted).some(
@@ -415,6 +425,7 @@ export async function doDeployWithPrefetch(
         conditions,
         clock,
         forcedNestedChildRuns: nestedCheck?.forcedRows,
+        unfinishedChildren,
       });
     clock.lap('diff');
     createOnlyPrefetch.cancel();
