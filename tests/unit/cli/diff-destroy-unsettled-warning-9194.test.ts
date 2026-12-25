@@ -52,6 +52,17 @@ describe('cdkd diff after an interrupted destroy (go-to-k/cdkd#9194)', () => {
     expect(out.deployRefusals).toEqual([]);
   });
 
+  it("names the deploy for a deploy's marker (go-to-k/cdkd#9207)", async () => {
+    await loadStateOrEmpty(
+      'S',
+      'us-east-1',
+      backend(record({ destroyUnsettled: { since: 1, inFlight: ['Q'], by: 'deploy' } })),
+      undefined
+    );
+    expect(warned()).toContain('The last cdkd deploy of S did not confirm deleting the resources removed from its template: its state may name resources that it deleted');
+    expect(warned()).not.toContain('cdkd destroy');
+  });
+
   it('CONTROL: no marker, no warning', async () => {
     await loadStateOrEmpty('S', 'us-east-1', backend(record()), undefined);
     expect(warned()).not.toContain('interrupted');

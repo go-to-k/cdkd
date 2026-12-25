@@ -27,8 +27,11 @@ import {
 } from '../../../state/malformed-resources-bag.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { logger } from './logger.js';
-import { destroySuspectsOf } from '../../../state/destroy-unsettled.js';
-import { safeMsg } from '../../../utils/display-safe.js';
+import {
+  destroySuspectsOf,
+  unsettledByDeploy,
+  unsettledRunHead,
+} from '../../../state/destroy-unsettled.js';
 import type { UnreadableContainer } from './types.js';
 import {
   deployRefusesPropertiesReason,
@@ -116,8 +119,9 @@ export async function loadStateOrEmpty(
       warnOfRefusal(
         logger,
         stackName,
-        safeMsg`The last cdkd destroy of ${stackName} was interrupted: its state may name resources ` +
-          'that destroy deleted, which this preview shows unchanged. cdkd deploy checks each one ' +
+        unsettledRunHead(result.state, stackName) +
+          ': its state may name resources ' +
+          `that ${unsettledByDeploy(result.state) ? 'it' : 'destroy'} deleted, which this preview shows unchanged. cdkd deploy checks each one ` +
           'in AWS first, re-creates what is gone, and refuses when it cannot read one.'
       );
     }

@@ -7,7 +7,13 @@ import {
   retainedReferences,
 } from '../../../analyzer/implicit-delete-deps.js';
 import type { DeployEngine, ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
-import type { ResourceChange, ResourceState } from '../../../types/state.js';
+import {
+  shouldRetainResource,
+  type ResourceChange,
+  type ResourceState,
+} from '../../../types/state.js';
+import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
+import { isMarkedNotGone } from '../../../provisioning/not-gone.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { timePhase } from '../../../utils/phase-timings.js';
 import { retiredNameGenerationsAfter } from '../../../state/name-generation.js';
@@ -37,10 +43,21 @@ export interface QueuedRemovalMode {
   readonly notOwed: string[];
 }
 
+export interface RemovalProgress {
+  readonly inFlight: Set<string>;
+  /** Deletes that stopped without AWS reporting the resource gone, which AWS may still finish. */
+  readonly notGone: Set<string>;
+}
+
 export interface RemovalCleanup {
   readonly count: number;
+  /** Removals whose delete may be sent, by the record the plan read: a Retain one is dropped unsent. */
+  readonly marks: ReadonlyArray<{ logicalId: string; record: ResourceState }>;
+  readonly progress: RemovalProgress;
   pass(queued?: QueuedRemovalMode): CleanupRemovals & { held: Map<string, string> };
   keepAll(why: 'failed' | 'interrupted' | 'consumer-failed' | 'cleanup-failed'): number;
+  /** Keeps every removal's record and sends none of their deletes in a later pass. */
+  withhold(): number;
 }
 
 export function removalCleanup(run: DeployRun): RemovalCleanup | undefined {
@@ -59,12 +76,25 @@ export function removalCleanup(run: DeployRun): RemovalCleanup | undefined {
       ? currentState.resources[logicalId]
       : undefined,
   }));
+  const progress: RemovalProgress = { inFlight: new Set(), notGone: new Set() };
+  let withheld = false;
   return {
     count: entries.length,
+    marks: entries.flatMap(({ logicalId, record }) =>
+      typeof record === 'object' && record !== null && !shouldRetainResource(record.deletionPolicy)
+        ? [{ logicalId, record }]
+        : []
+    ),
+    progress,
     keepAll: (why) => keepRemovalsUnsent(engine, stackName, entries, why),
+    withhold: () => {
+      withheld = true;
+      return keepRemovalsUnsent(engine, stackName, entries, 'unmarked');
+    },
     pass: (queued) => {
       const counts = queued?.counts ?? run.actualCounts;
       const held = new Map<string, string>();
+      if (withheld) return { held, order: new Map(), unsent: () => undefined, removals: [] };
       const kept = new RemovalDeletesKept(held);
       const order = buildDeletionDependencies(deleteChanges, currentState, engine.logger);
       return {
@@ -99,7 +129,8 @@ export function removalCleanup(run: DeployRun): RemovalCleanup | undefined {
               kept,
               counts,
               scope,
-              queued
+              queued,
+              progress
             ),
         })),
       };
@@ -128,7 +159,8 @@ async function deleteRemoval(
   kept: RemovalDeletesKept,
   counts: ProvisionCounts,
   scope: DeployScope,
-  queued: QueuedRemovalMode | undefined
+  queued: QueuedRemovalMode | undefined,
+  removalProgress: RemovalProgress
 ): Promise<void> {
   const { engine, stackName, progress } = run;
   const previousState = record ? { ...record } : undefined;
@@ -165,6 +197,7 @@ async function deleteRemoval(
         counts,
         progress
       );
+    removalProgress.inFlight.add(logicalId);
     deleteOutcome = await timePhase(
       run.phaseScope,
       'resource delete',
@@ -178,6 +211,7 @@ async function deleteRemoval(
       (await abandonedDeleteSucceeded(engine, logicalId)) &&
       !Object.hasOwn(run.newResources, logicalId);
     if (!finished) {
+      if (mayStillDelete(engine, error, logicalId)) removalProgress.notGone.add(logicalId);
       kept.keepFailure(
         engine,
         logicalId,
@@ -190,6 +224,8 @@ async function deleteRemoval(
       return;
     }
     deleteOutcome = undefined;
+  } finally {
+    removalProgress.inFlight.delete(logicalId);
   }
   if (deleteOutcome) return;
   if (queued !== undefined) {
@@ -210,6 +246,15 @@ async function deleteRemoval(
     );
   }
   run.saveStateAfterResource(logicalId);
+}
+
+function mayStillDelete(engine: DeployEngine, error: unknown, logicalId: string): boolean {
+  return (
+    engine.interrupted ||
+    isInterruptedWaitError(error) ||
+    deadlineFiredFor(error, logicalId) ||
+    isMarkedNotGone(error)
+  );
 }
 
 async function abandonedDeleteSucceeded(engine: DeployEngine, logicalId: string): Promise<boolean> {
@@ -238,18 +283,21 @@ async function abandonedDeleteSucceeded(engine: DeployEngine, logicalId: string)
 
 /**
  * A force-quit during cleanup writes no journal segment: the deploy succeeded, so there is nothing
- * to offer to revert.
+ * to offer to revert. `narrow` saves the marker naming only the deletes that may have run.
  */
 export function cleanupPassFlusher(
   engine: DeployEngine,
-  saveChain: () => Promise<void>
+  saveChain: () => Promise<void>,
+  narrow?: () => Promise<void>
 ): ForceQuitFlush {
   return async () => {
     engine.interrupted = true;
     engine.interruptCause ??= 'user';
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
-      saveChain().catch(() => undefined),
+      (narrow?.() ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(() => saveChain().catch(() => undefined)),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, FORCE_QUIT_STATE_WAIT_MS);
         timer.unref?.();

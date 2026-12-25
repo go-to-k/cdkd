@@ -162,11 +162,11 @@ The agent-tooling layer (hooks, gates, `.claude/rules/**`, `.claude/skills/**`,
 prose fences) once crowded out cdkd itself; these rules keep it small. State
 an exception in the PR body for the maintainer to decide.
 
-1. **Default answer: do not build it.** A new hook, gate, CI fence, rule
-   paragraph, skill step or test-of-prose is added only on the **second**
-   occurrence of the same failure. The first is a row in
-   [docs/tooling-backlog.md](docs/tooling-backlog.md), which also carries when a
-   hook may block at all — "it would have caught this" IS the first occurrence.
+1. **Fix a tooling failure when you see it, by the smallest edit**: amend the
+   sentence or command that misled. Never wait for a recurrence. An
+   already-clear rule that was broken gets no more prose. A new hook, gate or
+   CI fence is the last resort, for what no edit can fix;
+   [docs/tooling-backlog.md](docs/tooling-backlog.md) says when one may block.
 2. **No fences on prose.** A test may check that a link resolves, a file exists,
    a `paths:` glob matches, or a byte cap holds. It may not count phrases, pin
    wording, compare two copies of a sentence, or assert that a paragraph exists.
@@ -178,7 +178,7 @@ an exception in the PR body for the maintainer to decide.
    small; a change that grows one trims it in the same PR. AGENTS.md has a
    down-only byte ceiling in `tests/unit/scripts/agents-md-size.test.ts`.
 4. **Tooling findings are not issues** (see "File only what a user can hit").
-   Record the finding in
+   One not fixed now is a row in
    [docs/tooling-backlog.md](docs/tooling-backlog.md); it becomes an issue when
    someone starts working it.
 

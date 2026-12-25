@@ -122,7 +122,8 @@ can run the command again immediately.
 
 On the second {kbd:ctrl+c} or `SIGTERM`, the process exits with code 130
 without waiting. The record holds whatever the last save after a resource
-operation wrote. A deploy first writes the rollback journal for what it
+operation wrote. A deploy deleting the resources removed from its template
+first saves which of those deletes were running. A deploy first writes the rollback journal for what it
 changed so far, with the operations still in progress listed as failed, and
 does the same when its terminal is closed, exiting `129`. See
 [A deploy that was killed](cli-rollback-limitations.md#a-deploy-that-was-killed).

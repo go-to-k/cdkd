@@ -572,11 +572,16 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       );
 
       expect(deletes()).toEqual(['delete Gone-1']);
-      expect(saves).toHaveLength(1);
+      // go-to-k/cdkd#9207: the marker before the delete, then the drop clearing it.
+      expect(saves).toHaveLength(2);
       expect(saves[0]!.expectedEtag).toBe('child-final');
-      expect(saves[0]!.state.resources['Gone']).toBeUndefined();
-      expect(saves[0]!.state.resources['Kept']).toBeDefined();
-      expect(saves[0]!.state.retiredNameGenerations).toEqual({ Gone: 0 });
+      expect(saves[0]!.state.destroyUnsettled?.inFlight).toEqual(['Gone']);
+      // Conditional on the marker save's own ETag.
+      expect(saves[1]!.expectedEtag).toMatch(/^e\d+$/);
+      expect(saves[1]!.state.resources['Gone']).toBeUndefined();
+      expect(saves[1]!.state.resources['Kept']).toBeDefined();
+      expect(saves[1]!.state.retiredNameGenerations).toEqual({ Gone: 0 });
+      expect(Object.hasOwn(saves[1]!.state, 'destroyUnsettled')).toBe(false);
       // A child's deletes are not its root's rows, as they never were.
       expect(outcome.deleted).toBe(0);
       expect(outcome.deleteSkipped).toBe(0);
@@ -596,7 +601,8 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       );
 
       expect(deletes()).toEqual(['delete Gone-1']);
-      expect(saves).toEqual([]);
+      // go-to-k/cdkd#9207: the marker, then the save clearing it.
+      expect(saves.map((save) => save.state.destroyUnsettled?.inFlight)).toEqual([['Gone'], undefined]);
       expect(store.get('Root~Child')!.state.resources['Gone']?.physicalId).toBe('Gone-1');
       expect(outcome.deleteSkipped).toBe(1);
       expect(settled).toEqual([['Root~Child', 0]]);
@@ -624,19 +630,22 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     it('re-checks the record on a write conflict and drops it only while it is still the deleted one', async () => {
       const queue = new NestedCleanupQueue();
       await deployChild(queue, ['Gone', 'AlsoGone']);
-      conflictOnce = () => {
-        const next = structuredClone(store.get('Root~Child')!.state);
-        next.resources['Gone'] = record('Gone-2');
-        return next;
-      };
+      // Armed after the go-to-k/cdkd#9207 marker's save.
+      onDelete.set('AlsoGone-1', () => {
+        conflictOnce = () => {
+          const next = structuredClone(store.get('Root~Child')!.state);
+          next.resources['Gone'] = record('Gone-2');
+          return next;
+        };
+      });
 
       await queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() }, 4);
 
       expect(deletes().sort()).toEqual(['delete AlsoGone-1', 'delete Gone-1']);
-      expect(saves).toHaveLength(1);
-      expect(saves[0]!.state.resources['Gone']?.physicalId).toBe('Gone-2');
-      expect(saves[0]!.state.resources['AlsoGone']).toBeUndefined();
-      expect(saves[0]!.state.retiredNameGenerations).toEqual({ AlsoGone: 0 });
+      expect(saves).toHaveLength(2);
+      expect(saves[1]!.state.resources['Gone']?.physicalId).toBe('Gone-2');
+      expect(saves[1]!.state.resources['AlsoGone']).toBeUndefined();
+      expect(saves[1]!.state.retiredNameGenerations).toEqual({ AlsoGone: 0 });
     });
 
     it("deletes in the child's own name scope and nested-stack context, not the root's", async () => {
