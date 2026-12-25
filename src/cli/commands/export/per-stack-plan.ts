@@ -15,6 +15,26 @@ import {
 import { type BucketNotificationRelease } from './bucket-notification-release.js';
 import { type NestedStackRow } from './stack-tree.js';
 import { phase2UpdateNeeded } from './template-overlay.js';
+import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
+import {
+  supersededHolderOf,
+  supersededResourcesOf,
+} from '../../../deployment/superseded-resources.js';
+import { orphanPrintingBag, printReleasedOldCopies } from '../orphan.js';
+
+/**
+ * CloudFormation takes over the current copies only, so an old one is left to the user. A copy that
+ * `cdkd import` made current again stays listed until the next deploy: never name that live one.
+ */
+function printOldCopiesLeftByExport(
+  state: Pick<StackState, 'resources' | 'supersededResources'>
+): void {
+  const left = supersededResourcesOf(state).filter(
+    (entry) => supersededHolderOf(entry, state.resources) === undefined
+  );
+  if (left.length === 0) return;
+  withPrintingSecrets(orphanPrintingBag(state), () => printReleasedOldCopies(left));
+}
 
 /**
  * Order: delete record, write empty retained.json (stops older cdkd re-adopting CFn-owned
@@ -32,6 +52,7 @@ export async function removeExportedStackRecord(
   exportIndex: StackExportsRemover,
   stackName: string,
   region: string,
+  state: Pick<StackState, 'resources' | 'supersededResources'> | undefined,
   logger: { warn(message: string): void; debug(message: string): void }
 ): Promise<void> {
   const { indexSettled } = await removeStackRecord(stateBackend, exportIndex, {
@@ -42,6 +63,7 @@ export async function removeExportedStackRecord(
   await recordRetainedForReadoption(stateBackend, stackName, region, [], logger);
   await releaseRegistryMarkerQuietly(stateBackend, stackName, region, logger);
   await indexSettled;
+  if (state !== undefined) printOldCopiesLeftByExport(state);
 }
 
 export interface PerStackPlan {

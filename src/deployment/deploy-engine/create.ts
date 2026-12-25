@@ -693,7 +693,7 @@ async function refuseTakenCreateName(
   if (ownRecord !== undefined) {
     return refuse(
       `${subject} is created with ${named}, and a resource of this stack's state already ` +
-        `holds that name. Nothing was created. ${ownStateRecordRemedy(ownRecord, input.stackName)}`
+        `holds that name. Nothing was created. ${ownStateRecordRemedy(ownRecord, input.stackName, engine.deployStateResources)}`
     );
   }
   const ownCase =

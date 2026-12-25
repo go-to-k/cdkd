@@ -1265,6 +1265,24 @@ describe('DeployEngine — a rename onto a name a name-adopting create would tak
     expect(h.callOrder).toEqual(['import']);
   });
 
+  it.each([
+    ['names state orphan when that id has no record (#9266)', false],
+    ['names the rollback when that id has a record', true],
+  ])("another resource's old copy: %s", async (_name, recorded) => {
+    h.importResult = { physicalId: THEIRS };
+    const engine = withSupersededCopies(makeEngine(h), [
+      { logicalId: 'Other', resourceType: QUEUE, physicalId: THEIRS },
+    ]);
+    engine.deployStateResources = recorded
+      ? { Other: { physicalId: 'newer', resourceType: QUEUE, properties: {} } }
+      : {};
+
+    const { message } = (await provision(engine, queue('their-queue')))!;
+
+    expect(message.includes('cdkd state orphan MyStack --resource Other')).toBe(!recorded);
+    expect(message.includes('cdkd rollback MyStack')).toBe(recorded);
+  });
+
   // go-to-k/cdkd#8751 class closure (recurrence of #5143): a holder found in
   // ANY container of this stack's state is named as the stack's own, never
   // as "another existing resource" to delete. Generated over the containers

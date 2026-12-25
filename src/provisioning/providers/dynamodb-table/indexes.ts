@@ -131,6 +131,13 @@ export function canonicalizeStaleIndexDescription(element: unknown): unknown {
   return changed ? copy : element;
 }
 
+/** Returns `list` itself when no element holds an SDK-only member. */
+export function canonicalizeStaleIndexList(list: unknown): unknown {
+  if (!Array.isArray(list)) return list;
+  const canonical = list.map(canonicalizeStaleIndexDescription);
+  return canonical.every((element, i) => element === list[i]) ? list : canonical;
+}
+
 /**
  * Ignores key order, unlike JSON.stringify: template and readback order Projection keys
  * differently.

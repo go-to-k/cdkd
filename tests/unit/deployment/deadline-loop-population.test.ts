@@ -236,6 +236,10 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "withRetry's own resend; stopAtResourceDeadline is fenced by its own test below",
   },
+  'src/provisioning/providers/dynamodb-globaltable/replica-limit-updates.ts': {
+    count: 2,
+    reason: 'the local send helper checks the deadline right before its only request',
+  },
   'src/provisioning/providers/dynamodb-globaltable/replica-ops.ts': {
     count: 1,
     reason: 'the deletion-protection restore, called only under keep-going from delete-replicas.ts',

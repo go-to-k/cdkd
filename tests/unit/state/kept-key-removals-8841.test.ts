@@ -264,12 +264,12 @@ describe('deleteState keeps the kept keys of the record and journal it removes',
     const w = world();
     w.seed(STATE, state());
     w.seed(JOURNAL, '{not json');
-    await removeExportedStackRecord(w.backend, { removeStack: async () => ({ ok: true, heldIn: [] }) }, STACK, REGION, quiet);
+    await removeExportedStackRecord(w.backend, { removeStack: async () => ({ ok: true, heldIn: [] }) }, STACK, REGION, undefined, quiet);
     expect(w.s3.body(JOURNAL)).toBeUndefined();
     const k = world();
     k.seed(STATE, state());
     k.seed(JOURNAL, `{not json ${KEY}`);
-    await expect(removeExportedStackRecord(k.backend, { removeStack: async () => ({ ok: true, heldIn: [] }) }, STACK, REGION, quiet)).rejects.toThrow(/nothing was removed/);
+    await expect(removeExportedStackRecord(k.backend, { removeStack: async () => ({ ok: true, heldIn: [] }) }, STACK, REGION, undefined, quiet)).rejects.toThrow(/nothing was removed/);
     expect(k.s3.body(STATE)).toBeDefined();
   });
 
@@ -330,7 +330,7 @@ describe('deleteState keeps the kept keys of the record and journal it removes',
   it('an export keeps a held key held: the scan still reads it as kept for readers', async () => {
     const w = world();
     w.seed(STATE, state({ supersededResources: [{ state: keyState('AKIAHELDEXAMPLE'), heldForCredentialReaders: {} }] }));
-    await removeExportedStackRecord(w.backend, { removeStack: async () => ({ ok: true, heldIn: [] }) }, STACK, REGION, quiet);
+    await removeExportedStackRecord(w.backend, { removeStack: async () => ({ ok: true, heldIn: [] }) }, STACK, REGION, undefined, quiet);
     const scan = await bucketKeyRecords(w.backend)(new Set(['AKIAHELDEXAMPLE']));
     expect(scan.records.map((r) => [r.kind, r.ref.retained])).toEqual([['kept', true]]);
   });
@@ -560,7 +560,7 @@ describe('a rotated key only the journal names (#9008)', () => {
   const remove = {
     'the state record': (w: ReturnType<typeof world>) => w.backend.deleteState(STACK, REGION),
     'the journal alone': (w: ReturnType<typeof world>) => w.backend.deleteRollbackJournal(STACK, REGION),
-    'an exported stack': (w: ReturnType<typeof world>) => removeExportedStackRecord(w.backend, { removeStack: async () => ({ ok: true, heldIn: [] }) }, STACK, REGION, quiet),
+    'an exported stack': (w: ReturnType<typeof world>) => removeExportedStackRecord(w.backend, { removeStack: async () => ({ ok: true, heldIn: [] }) }, STACK, REGION, undefined, quiet),
   };
 
   it.each(Object.entries(remove))('goes to retained.json when %s is removed', async (_l, run) => {

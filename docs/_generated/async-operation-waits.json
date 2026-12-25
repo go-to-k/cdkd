@@ -1277,6 +1277,7 @@
         "src/provisioning/providers/dynamodb-globaltable/create-support.ts",
         "src/provisioning/providers/dynamodb-globaltable/delete-replicas.ts",
         "src/provisioning/providers/dynamodb-globaltable/delete.ts",
+        "src/provisioning/providers/dynamodb-globaltable/replica-limit-updates.ts",
         "src/provisioning/providers/dynamodb-globaltable/replica-ops.ts",
         "src/provisioning/providers/dynamodb-globaltable/replica-protection.ts",
         "src/provisioning/providers/dynamodb-globaltable/replica-settings.ts",

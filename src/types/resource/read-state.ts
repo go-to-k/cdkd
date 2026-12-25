@@ -41,6 +41,8 @@ export interface ReadCurrentStateContext {
   previousProperties?: Readonly<Record<string, unknown>>;
   /** The read adds each top-level key a failed call kept it from reading (`noteUnreadKeys`). */
   unreadKeys?: Set<string>;
+  /** What the read left out because the record keeps a secret where it needs a name or a value. */
+  secretKeys?: Set<string>;
   /** What the capture of `driftBaseline` could not read: the baseline says nothing about it. */
   unreadAtCapture?: readonly string[];
 }

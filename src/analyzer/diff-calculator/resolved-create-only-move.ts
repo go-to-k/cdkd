@@ -18,7 +18,10 @@ export type ResolvedCreateOnlyMove =
   | { readonly verdict: 'replace' | 'uncomparable'; readonly paths: readonly string[] };
 
 export function resolvedCreateOnlyMove(input: {
-  readonly rules: Pick<ReplacementRulesRegistry, 'requiresReplacement' | 'isClassified'>;
+  readonly rules: Pick<
+    ReplacementRulesRegistry,
+    'requiresReplacement' | 'isClassified' | 'canReplace'
+  >;
   readonly resourceType: string;
   readonly key: string;
   readonly current: unknown;
@@ -37,6 +40,7 @@ export function resolvedCreateOnlyMove(input: {
     return { verdict: 'keep' };
   }
   if (rules.isClassified(resourceType, key)) {
+    if (!rules.canReplace(resourceType, key)) return { verdict: 'keep' };
     if (leafMove(current, desired) === 'uncomparable') {
       return { verdict: 'uncomparable', paths: [key] };
     }

@@ -37,6 +37,7 @@ import {
   toSdkReplicaGlobalSecondaryIndexes,
   toSdkReplicaThroughputOverrides,
 } from './gsi-diff.js';
+import { undeclaredLimitResets, type DeployRegionReadLimits } from './replica-limit-updates.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import {
   deadlineRetrySleep,
@@ -52,7 +53,8 @@ export async function addReplica(
   logicalId: string,
   billingMode: string,
   diagnostics?: ThroughputDiagnostic[],
-  maskSecrets: SecretMasker = (text) => text
+  maskSecrets: SecretMasker = (text) => text,
+  deployLimits: DeployRegionReadLimits = { table: false, indexes: new Set() }
 ): Promise<void> {
   const create: CreateReplicationGroupMemberAction = {
     RegionName: region,
@@ -69,8 +71,10 @@ export async function addReplica(
     diagnostics,
     maskSecrets
   );
-  if (replicaIndexes) {
-    create.GlobalSecondaryIndexes = replicaIndexes;
+  const resets =
+    billingMode === 'PROVISIONED' ? undefined : undeclaredLimitResets(replica, deployLimits);
+  if (replicaIndexes || resets?.indexes.length) {
+    create.GlobalSecondaryIndexes = [...(replicaIndexes ?? []), ...(resets?.indexes ?? [])];
   }
   const tableOverrides = toSdkReplicaThroughputOverrides(
     replica,
@@ -82,8 +86,9 @@ export async function addReplica(
   if (tableOverrides.ProvisionedThroughputOverride) {
     create.ProvisionedThroughputOverride = tableOverrides.ProvisionedThroughputOverride;
   }
-  if (tableOverrides.OnDemandThroughputOverride) {
-    create.OnDemandThroughputOverride = tableOverrides.OnDemandThroughputOverride;
+  const readLimit = tableOverrides.OnDemandThroughputOverride ?? resets?.table;
+  if (readLimit) {
+    create.OnDemandThroughputOverride = readLimit;
   }
   const tableClass = readReplicaTableClass(replica);
   if (tableClass !== undefined) {
