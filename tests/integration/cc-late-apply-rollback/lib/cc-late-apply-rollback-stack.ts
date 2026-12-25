@@ -1,5 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import * as emrserverless from 'aws-cdk-lib/aws-emrserverless';
+import * as msk from 'aws-cdk-lib/aws-msk';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
@@ -7,6 +9,8 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  * covers: AWS::SSM::MaintenanceWindow
  * covers: AWS::SSM::MaintenanceWindowTask
  * covers: AWS::SQS::Queue
+ * covers: AWS::EMRServerless::Application
+ * covers: AWS::MSK::Configuration
  */
 export class CcLateApplyRollbackStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -75,6 +79,28 @@ export class CcLateApplyRollbackStack extends cdk.Stack {
         },
       },
     });
+    // AWS reads each element back with `configurations: []`, which this template leaves out.
+    const app = new emrserverless.CfnApplication(this, 'App', {
+      name: `${this.stackName}-app`,
+      type: 'SPARK',
+      releaseLabel: 'emr-7.0.0',
+      runtimeConfiguration: [
+        {
+          classification: 'spark-defaults',
+          properties: { 'spark.executor.cores': phase === 'fail' ? '4' : '2' },
+        },
+      ],
+    });
+
+    // AWS keeps the first revision's description at the top level of its reads.
+    const config = new msk.CfnConfiguration(this, 'Config', {
+      name: `${this.stackName}-config`,
+      serverProperties: 'auto.create.topics.enable=false',
+      ...(!phase.startsWith('nodesc') && {
+        description: phase === 'fail' ? 'config changed' : 'config base',
+      }),
+    });
+
     if (phase === 'taskfail') {
       const bad = new sqs.CfnQueue(this, 'Bad', { messageRetentionPeriod: 1 });
       bad.addDependency(task);
@@ -84,6 +110,8 @@ export class CcLateApplyRollbackStack extends cdk.Stack {
       // Out of range on purpose (60..1209600): the deploy must fail after Mw's update completes.
       const bad = new sqs.CfnQueue(this, 'Bad', { messageRetentionPeriod: 1 });
       bad.addDependency(mw);
+      bad.addDependency(app);
+      bad.addDependency(config);
     }
   }
 }

@@ -270,7 +270,6 @@ async function abandonedDeleteSucceeded(engine: DeployEngine, logicalId: string)
         return;
       }
       timer = setTimeout(poll, Math.min(wait.pollMs, 1_000, Math.max(0, deadline - Date.now())));
-      timer.unref?.();
     };
     poll();
   });
@@ -300,7 +299,6 @@ export function cleanupPassFlusher(
         .then(() => saveChain().catch(() => undefined)),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, FORCE_QUIT_STATE_WAIT_MS);
-        timer.unref?.();
       }),
     ]);
     if (timer !== undefined) clearTimeout(timer);

@@ -77,7 +77,7 @@ cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clean
 cc-kept-removal-omission	2026-12-24T14:34:39Z	PASS	513	verify.sh	PR 9116 (#9131, #9134): rc ok, orph clean
-cc-late-apply-rollback	2026-12-25T05:48:49Z	PASS	1808	verify.sh	rc ok, orph clean, all 14 arms (arms 12-13 deploy-sent and removal-sent refusal)
+cc-late-apply-rollback	2026-12-25T07:46:50Z	PASS	2362	verify.sh	PR 9272: rc ok, orph clean, all 14 arms (new 2b, 2c, 5b)
 cc-model-dependent-deletes	2026-12-12T15:20:23Z	PASS	230	verify.sh	final sha 015bd939f rc 0 orph clean
 cc-mrsc-global-table-destroy	2026-12-23T01:10:12Z	PASS	380	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
 cc-nat-secondary-count	2026-12-16T02:53:16Z	PASS	445	verify.sh	us-east-1; count and explicit zero reverted in place, 5 deleted, 0 errors, 0 orphans; all own S3 versions purged
@@ -174,7 +174,7 @@ cross-stack-secret-import	2026-12-25T03:04:13Z	PASS	912	verify.sh	rc ok, orph cl
 custom-resource-getatt-data	2026-12-07T17:49:27Z	PASS	335	verify.sh	rc ok, orph clean (#7847 NoEcho attribute echo)
 custom-resource-inline-response-module	2026-12-24T18:07:28Z	PASS	245	verify.sh	PR 9188 at 2fb900165b: rc ok, orph clean; without the fix the create fails (module not found)
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
-custom-resource-noecho-nested	2026-12-23T15:46:59Z	PASS	1543	verify.sh	rc ok, orph clean, #9031
+custom-resource-noecho-nested	2026-12-25T04:32:26Z	PASS	2136	verify.sh	PR 9272: rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-physid-replace	2026-12-23T19:27:17Z	PASS	180	verify.sh	rc ok, orph clean, own bucket (#9055)
 custom-resource-provider	2026-12-24T18:03:22Z	PASS	305	verify.sh	PR 9188 at 2fb900165b: rc ok, orph clean
@@ -196,7 +196,7 @@ destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 erre
 destroy-data-guard	2026-12-23T15:21:40Z	PASS	105	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 destroy-failed-delete-keeps-dependencies	2026-12-01T18:59:05Z	PASS	80	verify.sh	rc ok, orph clean; #7540 DAG no-dispatch-after-failure
 destroy-force-quit-inflight	2026-12-25T05:22:44Z	PASS	436	verify.sh	rc ok, orph clean, destroy+removal+replace kill/force-quit arms
-destroy-interrupt	2026-12-24T21:30:48Z	PASS	480	verify.sh	PR 9205: rc ok, orph clean
+destroy-interrupt	2026-12-25T05:11:00Z	PASS	1519	verify.sh	PR 9272: rc ok, orph clean; AWS held the Lambda ENIs ~19 min
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-nested-cross-region	2026-12-24T20:42:51Z	PASS	260	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
 destroy-network-gaps	2026-12-22T09:58:26Z	PASS	531	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
@@ -221,7 +221,7 @@ drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
 drift-nested-unset-members	2026-12-24T06:43:51Z	PASS	380	verify.sh	#9068: rc ok, orph clean
-drift-no-snapshot-spellings	2026-12-25T04:06:37Z	PASS	828	verify.sh	PR 9261: rc ok, orph clean
+drift-no-snapshot-spellings	2026-12-25T06:13:30Z	PASS	737	verify.sh	PR 9272 with 9261 merged: rc ok, orph clean
 drift-revert	2026-12-24T14:36:59Z	PASS	992	verify.sh	us-east-1, PR #9158 3b4745e93; rc ok, orph clean
 drift-revert-arrays	2026-12-23T20:59:44Z	PASS	311	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
@@ -242,7 +242,7 @@ drift-sg-sibling-rules	2026-12-24T06:36:43Z	PASS	858	verify.sh	PR for #9082 on t
 drift-sibling-query-logging-archive-rule	2026-12-24T06:28:05Z	PASS	337	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
 drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 drift-sns-sibling-subscription	2026-12-22T22:06:34Z	PASS	263	verify.sh	PR #8936 (#8931) 03382adbf us-east-1; rc ok, orph clean
-drift-unapplied-update	2026-12-24T08:52:19Z	PASS	239	verify.sh	PR 9100: rc ok, orph clean; fails on pre-fix code
+drift-unapplied-update	2026-12-25T04:49:57Z	PASS	256	verify.sh	PR 9272: rc ok, orph clean
 drift-unread-properties	2026-12-24T19:43:47Z	PASS	841	verify.sh	PR #9162; rc ok
 drift-verbatim-readback	2026-12-23T03:58:08Z	PASS	1877	verify.sh	PR #8973 (#8963, #8969) 230b763d9 us-east-1; rc ok, orph clean
 dsql	2026-12-19T10:58:09Z	PASS	431	verify.sh	rc ok, orph clean; multi-Region Tags-only patch arm (#8629)
@@ -502,7 +502,7 @@ loggroup-class-guard	2026-12-22T05:46:07Z	PASS	146	verify.sh	#8844 plan refusal 
 loggroup-kms-associate	2026-11-29T13:00:29Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 loggroup-never-expire-guard	2026-12-09T00:57:14Z	PASS	141	verify.sh	rc ok, orph clean; #7896 string retention recorded as number
 logs-delivery	2026-12-15T09:15:18Z	PASS	110	verify.sh	us-east-1: rc ok, destroy 0 errors, 0 orphans
-logs-integration-companions	2026-12-13T18:43:43Z	PASS	817	verify.sh	rc ok, orph clean, per-run state prefix, #8232 r2
+logs-integration-companions	2026-12-25T04:11:47Z	PASS	897	verify.sh	PR 9272: rc ok, orph clean
 logs-loggroup-fix-forward-orphan	2026-12-10T06:11:16Z	PASS	150	verify.sh	rc ok, orph clean, SNS arm #7977
 logs-resource-policy-drift-order	2026-11-29T08:14:03Z	PASS	572	verify.sh	#7264 sha ab2096ecc; 7/9 policy and 6/9 log group reads reordered, all clean; rc ok, orph clean (verify.sh asserts)
 lost-child-after-failed-deploy	2026-12-01T16:27:26Z	PASS	90	verify.sh	rc ok, orph clean (#7523, own bucket)
