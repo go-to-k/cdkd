@@ -43,6 +43,22 @@ describe('redactForState: provenance selects the rules', () => {
     expect(rulesForProvenance('state-derived')).toBe(STATE_DERIVED_RULES);
   });
 
+  it('keeps a mask of a stored snapshot, whatever the record declares there', () => {
+    const token = '{{resolve:secretsmanager:s}}';
+    for (const provenance of ['state-readback', 'state-baseline'] as const) {
+      for (const secrets of [new Map<string, string>(), new Map([['value', token]])]) {
+        for (const declared of [token, `x-${token}-y`]) {
+          expect(
+            redactForState(
+              { P: '***', M: { P: '***' } },
+              { provenance, secrets, source: { P: declared, M: { P: declared } } }
+            )
+          ).toEqual({ P: '***', M: { P: '***' } });
+        }
+      }
+    }
+  });
+
   it('refuses at compile time a positional provenance without its source or claim', () => {
     const secrets: RecordedSecretValues = new Map();
     // @ts-expect-error -- a positional provenance must name its source

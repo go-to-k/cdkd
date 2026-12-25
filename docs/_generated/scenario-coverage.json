@@ -3729,6 +3729,11 @@
       "scenarios": []
     },
     {
+      "name": "rendered-definition-secrets",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "replace-delete-first-failed-rollback",
       "annotated": false,
       "scenarios": []
@@ -5903,6 +5908,7 @@
     "remove-protection-journaled-orphan",
     "rename-refactor",
     "renamed-named-table-create-advice",
+    "rendered-definition-secrets",
     "replace-delete-first-failed-rollback",
     "replace-predelete-snapshot-failed-rollback",
     "replace-resource-flag",

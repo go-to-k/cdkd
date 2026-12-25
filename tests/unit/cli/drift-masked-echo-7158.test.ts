@@ -452,6 +452,8 @@ describe('maskMarkedNoEchoBaseline: the observedMaskedLeaves coordinates (go-to-
     const written = { Name: 'n', Value: SECRET_MASK, Echoes: ['public-b', LIVE_SECRET] };
     const live = { Name: 'n', Value: LIVE_SECRET, Echoes: ['public-b', LIVE_SECRET] };
     expect(maskMarkedNoEchoBaseline(written, named, true, live)['Echoes']).toEqual(['public-b', SECRET_MASK]);
+    const { noEchoLeaves: _none, ...derived } = named;
+    expect(maskMarkedNoEchoBaseline(written, derived, true, live)['Echoes']).toEqual(['public-b', SECRET_MASK]);
     // No value to learn: the whole list, the safe direction.
     expect(maskMarkedNoEchoBaseline(written, named, true)['Echoes']).toEqual([SECRET_MASK, SECRET_MASK]);
   });

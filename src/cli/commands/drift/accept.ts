@@ -11,6 +11,11 @@ import {
 } from '../../../deployment/sibling-redacted-baselines.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
+import {
+  withDefinitionsMasked,
+  withDocumentsParsed,
+  provenDefinitionOf,
+} from '../../../deployment/secret-redaction/off-template-echo.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { LockManager } from '../../../state/lock-manager.js';
@@ -294,6 +299,10 @@ export async function runAccept(
         }
         // Redacts the whole bag, scrubbing plaintext already in the old baseline; the
         // physical-name copies apply to this write only.
+        // Only what state holds already: a baseline that starts here is raw.
+        const isUntouched = (key: string): boolean =>
+          existing.observedProperties !== undefined &&
+          !accepted.some((change) => segmentsOf(changeAddress(change))[0] === key);
         const redactedBaseline = withPhysicalNameCopies(
           outcome.secrets,
           otherPhysicalIds(report.state.resources, outcome.logicalId),
@@ -301,9 +310,12 @@ export async function runAccept(
             redactForState(newBaseline, {
               provenance: 'state-baseline',
               secrets: outcome.secrets,
-              source: existing.properties ?? {},
+              source: withDocumentsParsed(existing.properties ?? {}, newBaseline, isUntouched),
             })
         );
+        for (const [key, stored] of provenDefinitionOf(existing)) {
+          if (isUntouched(key)) setAtPath(redactedBaseline, key, stored);
+        }
         for (const change of accepted) {
           const kept = getAtPath(redactedBaseline, changeAddress(change));
           const restored = restoreRecordedLiterals(
@@ -410,7 +422,10 @@ export async function runAccept(
         );
         const acceptedRecord = withOffTemplateEchoesMasked(
           { ...settled, observedProperties: written },
-          { readback: outcome.awsProperties },
+          {
+            readback: outcome.awsProperties,
+            isEditable: existing.observedProperties === undefined,
+          },
           new Set([report.region, report.stackName])
         );
         listAcceptedRemovals(acceptedRecord, existing.observedProperties);
@@ -450,7 +465,7 @@ export async function runAccept(
         ...stackInstanceIdCarriedFrom(report.state),
         // The save itself checks this stack's records only.
         resources: resourcesWithoutRedactedSiblingMembers(
-          resources,
+          withDefinitionsMasked(resources),
           report.crossStackWriters?.siblings ?? {}
         ),
         lastModified: Date.now(),
