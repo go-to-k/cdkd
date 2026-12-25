@@ -148,6 +148,8 @@ class FakeTable {
   readonly regions: Map<string, Limits>;
   readonly calls: string[] = [];
   mode = 'PAY_PER_REQUEST';
+  /** Reads of a Region until its last change is done; AWS refuses the next one before. */
+  private busy = new Map<string, number>();
   /** Reads until a new index is built; AWS answers HTTP 500 for a replica read of it before. */
   private building = 0;
   private write: number | undefined;
@@ -162,6 +164,7 @@ class FakeTable {
   describe(region: string): Bag {
     const own = this.regions.get(region);
     this.building -= 1;
+    this.busy.set(region, (this.busy.get(region) ?? 0) - 1);
     if (own === undefined) throw Object.assign(new Error('no'), { name: 'ResourceNotFoundException' });
     const throughput = (units?: number, writes?: number): Bag => ({
       OnDemandThroughput: {
@@ -174,7 +177,7 @@ class FakeTable {
     return {
       TableName: TABLE,
       TableArn: `arn:aws:dynamodb:${region}:123456789012:table/${TABLE}`,
-      TableStatus: 'ACTIVE',
+      TableStatus: this.busy.get(region)! > 0 ? 'UPDATING' : 'ACTIVE',
       BillingModeSummary: { BillingMode: this.mode },
       ...(this.mode === 'PROVISIONED' && {
         ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 },
@@ -203,6 +206,10 @@ class FakeTable {
   }
 
   update(input: Bag): void {
+    if ([...this.busy.values()].some((reads) => reads > 0)) {
+      throw Object.assign(new Error('busy'), { name: 'ResourceInUseException' });
+    }
+    this.busy.set(HERE, 3);
     const units = (block: unknown): number | undefined => {
       const value = (block as Bag | undefined)?.['MaxReadRequestUnits'] as number | undefined;
       return value === -1 ? undefined : value;
@@ -224,6 +231,7 @@ class FakeTable {
         return;
       }
       if (action === 'Create') this.regions.set(region, structuredClone(this.regions.get(HERE)!));
+      if (action === 'Update') this.busy.set(region, 5);
       const own = this.regions.get(region)!;
       if (action === 'Update') expect(Object.keys(body).length).toBeGreaterThan(1);
       if (body['OnDemandThroughputOverride']) own.table = units(body['OnDemandThroughputOverride']);
@@ -366,6 +374,31 @@ describe.each(REPLICAS)('an update of a table whose other replica %s', (_what, t
     expect(await update(template(from), template(to), { replayingState: true })).toEqual(sent(back));
     expect(world.regions).toEqual(expected(from));
   });
+
+  it.each(ROUTES)('that changes %s ends right after a failure at any request', async (_r, change) => {
+    const to = change(from);
+    for (let failAt = 0; failAt < 4; failAt++) {
+      for (const [goal, was, context] of [
+        [to, from, undefined],
+        [from, to, { replayingState: true }],
+      ] as const) {
+        world = new FakeTable(expected(from), from);
+        const apply = world.update.bind(world);
+        let left = failAt;
+        world.update = (input) => {
+          if (left-- === 0) throw Object.assign(new Error('stop'), { name: 'LimitExceededException' });
+          apply(input);
+        };
+        const marked = new Set<string>();
+        await update(template(to), template(from), {
+          markUnsettled: (key) => void marked.add(key),
+        }).catch(() => undefined);
+        world.update = apply;
+        await update(template(goal), template(was), { ...context, unsettledProperties: marked });
+        expect(world.regions).toEqual(expected(goal));
+      }
+    }
+  });
 });
 
 describe("an update of the other replica's own limits", () => {
@@ -399,6 +432,22 @@ describe("an update of the other replica's own limits", () => {
     world = new FakeTable(expected(to), to);
     await update(template(from), template(to), { replayingState: true });
     expect(world.regions).toEqual(expected(from));
+  });
+
+  it('changes one index limit and drops another in one request', async () => {
+    const two: Declared = { ...BASE, indexes: ['byG', 'byN'], there: { index: 15, newIndex: 25 } };
+    const to: Declared = { ...two, there: { index: 10 } };
+    world = new FakeTable(expected(two), two);
+    expect(await update(template(to), template(two))).toEqual([OTHER]);
+    expect(world.regions).toEqual(expected(to));
+  });
+
+  it('starts a new replica with one index limit and no other', async () => {
+    const to: Declared = { ...BASE, indexes: ['byG', 'byN'], there: { index: 15 } };
+    const alone: Declared = { ...to, there: false };
+    world = new FakeTable(expected(alone), alone);
+    expect(await update(template(to), template(alone))).toEqual([`Create ${THERE}`]);
+    expect(world.regions).toEqual(expected(to));
   });
 
   it('sends one reset for a limit equal to the changed one', async () => {
@@ -459,6 +508,13 @@ describe('a table whose other replica took the limits of the deploy Region over'
     // The table's was not part of a change of the index.
     if (to.table === 50) want.get(THERE)!.table = 50;
     expect(world.regions).toEqual(want);
+  });
+
+  it('takes the limits it now declares, not a reset', async () => {
+    const to: Declared = { ...from, table: 55, index: 55, there: { table: 20, index: 15 } };
+    world = new FakeTable(expected(taken), from);
+    await update(template(to), template(from));
+    expect(world.regions).toEqual(expected(to));
   });
 
   it('loses them on the retry too, when the change failed in between', async () => {
@@ -585,11 +641,12 @@ describe("a replica's limit that the template", () => {
   });
 });
 
-it.each(['the index', 'the replica'])(
-  'records the index limit declared on %s as sent when a later step fails',
+it.each(['the index', 'the replica', 'the table'])(
+  'records the read limit declared on %s as sent when a later step fails',
   async (where) => {
     const bag = (units: number, ttl: boolean): Bag => {
-      const out = template({ ...BASE, index: units, ttl, there: {} });
+      const moved = where === 'the table' ? { table: units } : { index: units };
+      const out = template({ ...BASE, ...moved, ttl, there: {} });
       if (where === 'the index') {
         delete (out['Replicas'] as Bag[])[0]!['GlobalSecondaryIndexes'];
         Object.assign((out['GlobalSecondaryIndexes'] as Bag[])[0]!, read(units));
@@ -606,8 +663,13 @@ it.each(['the index', 'the replica'])(
     await expect(
       update(bag(55, true), bag(50, false), { markUnsettled: (key) => void marked.add(key) })
     ).rejects.toThrow();
-    expect(world.regions.get(HERE)!.indexes).toEqual({ byG: 55 });
-    expect([...marked]).toEqual(expect.arrayContaining(['GlobalSecondaryIndexes', 'Replicas']));
+    const table = where === 'the table';
+    expect(world.regions.get(HERE)).toEqual({
+      table: table ? 55 : 50,
+      indexes: { byG: table ? 50 : 55 },
+    });
+    const key = table ? 'ReadOnDemandThroughputSettings' : 'GlobalSecondaryIndexes';
+    expect([...marked]).toEqual(expect.arrayContaining([key, 'Replicas']));
   }
 );
 

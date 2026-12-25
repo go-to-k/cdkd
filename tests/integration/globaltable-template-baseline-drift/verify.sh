@@ -373,6 +373,7 @@ echo "    ${REPLICA_REGION} still has 20|40"
 echo "==> Phase 1j: the template drops the replica's index read limit: AWS clears it"
 deploy_step 2 "20|null"
 assert_clean "${LIMITED_ID}" "Phase 1j" "${WORK_DIR}/drift1j.json"
+assert_byh_unlimited "Phase 1j"
 echo "    ${REPLICA_REGION} has no limit on byG"
 
 echo "==> Phase 2: strip the table's observedProperties (template-bag baseline)"
