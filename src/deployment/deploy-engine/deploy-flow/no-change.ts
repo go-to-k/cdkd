@@ -359,7 +359,7 @@ export async function deployWithoutChanges(
           engine.withParentInfo(refreshedState),
           saveOptions
         );
-        engine.importRecheck.afterSave(currentState, persistedImports, normalizeName);
+        engine.importRecheck.afterSave(persistedImports, normalizeName);
         const outputsHoldCredential = containsCreateOnlyCredential(
           JSON.stringify(persistedOutputs ?? {})
         );
@@ -413,7 +413,10 @@ export async function deployWithoutChanges(
 
   // A clean no-change deploy also deletes the rollback journal (e.g. after the failed resource was
   // removed from the template).
-  const recheck = engine.importRecheck.settle(stackName, true);
+  const recheck = engine.importRecheck.settle(
+    stackName,
+    engine.options.parentStackInfo === undefined
+  );
   recheck.catch(() => undefined);
   if (!engine.options.dryRun)
     await warnOfUnrecordedCreates(engine, currentState.resources, () => false);

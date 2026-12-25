@@ -196,7 +196,7 @@ async function executeDeploymentBody(
     }
     stateBehind = false;
     if (migrate) pendingMigration = false;
-    engine.importRecheck.afterSave(currentState, persistedImports, normalizeName);
+    engine.importRecheck.afterSave(persistedImports, normalizeName);
     engine.logger.debug(safeMsg`State saved after ${savedFor}`);
   };
   const saveStateAfterResource = (logicalId: string): void => {

@@ -20,9 +20,12 @@
                  record (import-value.ts#resolveImportValue).
      Save        the first save that persists the import
                  (execute.ts#executeDeployment, deploy-flow.ts, no-change.ts).
-                 listed = TRUE: C's record held something and already listed
-                 the import before this deploy, so the deploy checks nothing
-                 (import-producer-recheck.ts#afterSave, `scanned`).
+                 listed: C's record lists the import. SkipListed = TRUE
+                 checks nothing when it already did (a first fix, refused in
+                 review); main checks every import its deploy records
+                 (import-producer-recheck.ts#afterSave).
+     Rerun       another deploy of C after a refused one, whose record still
+                 lists the import (rollback-after-failure.ts keeps it).
      ReadLock,   ImportProducerRecheck#checkProducer: the lock read (refuse
      ReadRecord  on an unexpired `destroy` lock) and the read-only record
                  read (refuse when gone or no longer exporting). Check =
@@ -34,14 +37,16 @@
      Release     destroy-runner/under-lock.ts): the record is deleted before
                  the lock is released.
 
-   Assumptions: one consumer deploy, one import, one destroy; a refused
-   consumer deploy is rolled back, so it holds nothing; a destroy refused by
-   its scan releases the lock and keeps the record. *)
+   Assumptions: one import, one destroy, consumer deploys run one at a
+   time; a refused consumer deploy is rolled back and keeps the import
+   listed; a destroy refused by its scan releases the lock and keeps the
+   record. *)
 EXTENDS Naturals
 
-CONSTANT Check
+CONSTANTS Check, SkipListed
 
 ASSUME Check \in {"none", "lock", "concurrent", "serial"}
+ASSUME SkipListed \in BOOLEAN
 
 VARIABLES c, p, record, locked, listed, sawLock, sawRecord
 
@@ -65,7 +70,7 @@ Resolve ==
 
 Save ==
   /\ c = "resolved"
-  /\ c' = IF listed \/ Check = "none" THEN "done" ELSE "checking"
+  /\ c' = IF (SkipListed /\ listed) \/ Check = "none" THEN "done" ELSE "checking"
   /\ listed' = TRUE
   /\ UNCHANGED <<p, record, locked, sawLock, sawRecord>>
 
@@ -84,8 +89,12 @@ Decide ==
   /\ c = "checking" /\ sawLock # "unread"
   /\ Check # "lock" => sawRecord # "unread"
   /\ c' = IF sawLock = "destroy" \/ sawRecord = "gone" THEN "refused" ELSE "done"
-  /\ listed' = (c' = "done")
-  /\ UNCHANGED <<p, record, locked, sawLock, sawRecord>>
+  /\ UNCHANGED <<p, record, locked, listed, sawLock, sawRecord>>
+
+Rerun ==
+  /\ c = "refused"
+  /\ c' = "start" /\ sawLock' = "unread" /\ sawRecord' = "unread"
+  /\ UNCHANGED <<p, record, locked, listed>>
 
 \* ---- producer destroy ---------------------------------------------------
 
@@ -113,7 +122,7 @@ Release ==
 Done == c \in {"done", "refused"} /\ p \in {"destroyed", "refused"}
 
 Next ==
-  \/ Resolve \/ Save \/ ReadLock \/ ReadRecord \/ Decide
+  \/ Resolve \/ Save \/ ReadLock \/ ReadRecord \/ Decide \/ Rerun
   \/ Lock \/ Scan \/ Delete \/ Release
   \/ (Done /\ UNCHANGED vars)
 

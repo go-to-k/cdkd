@@ -1,9 +1,8 @@
 import { isCloudFormationImport } from '../intrinsic-resolver/cross-stack/import-value.js';
-import { recordHoldsNothing } from '../../state/record-holds-nothing.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import type { LockManager } from '../../state/lock-manager.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
-import { importableOutputKeys, type StackState, type StateImportEntry } from '../../types/state.js';
+import { importableOutputKeys, type StateImportEntry } from '../../types/state.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe } from '../../utils/display-safe.js';
@@ -37,30 +36,24 @@ export class ImportProducerRecheck {
   }
 
   /** Call only once the save that persisted `recorded` has succeeded. */
-  afterSave(
-    previous: StackState,
-    recorded: readonly StateImportEntry[],
-    normalizeName: (name: string) => string
-  ): void {
+  // Never skip an import the previous record already lists: a refused deploy leaves it listed, and
+  // the destroy that refused it may have scanned before that save.
+  afterSave(recorded: readonly StateImportEntry[], normalizeName: (name: string) => string): void {
     const keyOf = crossStackImportKey(normalizeName);
-    // A record that held something already listed for the destroy's scan: that scan counts it.
-    const scanned = new Set(
-      recordHoldsNothing(previous) || !Array.isArray(previous.imports)
-        ? []
-        : previous.imports.filter((e) => e !== null && typeof e === 'object').map(keyOf)
-    );
     const byProducer = new Map<string, StateImportEntry[]>();
     for (const entry of recorded) {
       if (isCloudFormationImport(entry)) continue;
       const key = keyOf(entry);
-      if (this.started.has(key) || scanned.has(key)) continue;
+      if (this.started.has(key)) continue;
       this.started.add(key);
       const producer = injectiveKey(entry.sourceStack, canonicalizeRegion(entry.sourceRegion));
       const group = byProducer.get(producer);
       if (group) group.push(entry);
       else byProducer.set(producer, [entry]);
     }
-    for (const group of byProducer.values()) this.checks.push(this.checkProducer(group));
+    for (const group of byProducer.values()) {
+      this.checks.push(this.checkProducer(group, normalizeName));
+    }
   }
 
   async settle(stackName: string, afterFinalSave: boolean): Promise<void> {
@@ -75,12 +68,16 @@ export class ImportProducerRecheck {
     }
   }
 
-  private async checkProducer(entries: readonly StateImportEntry[]): Promise<void> {
+  private async checkProducer(
+    entries: readonly StateImportEntry[],
+    normalizeName: (name: string) => string
+  ): Promise<void> {
     const { sourceStack, sourceRegion } = entries[0]!;
     const refuse = (reason: RetiringImport['reason'], only = entries, detail?: string): void => {
       for (const e of only) {
         this.retiring.push({
-          exportName: e.exportName,
+          // Shown as the record stores it: the recorded name is plaintext.
+          exportName: normalizeName(e.exportName),
           producerStack: sourceStack,
           producerRegion: sourceRegion,
           reason,

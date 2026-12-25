@@ -3,7 +3,7 @@
  * write interleaved by fast-check's scheduler; the twin of
  * `specs/tla/import-destroy-race/CdkdImportDestroyRace.tla` (go-to-k/cdkd#9203):
  *
- *   CdkdImportDestroyRace.tla:132
+ *   CdkdImportDestroyRace.tla:141
  *
  *   NoImportOfDestroyedProducer -> a consumer deploy never succeeds holding an import of a
  *     producer the destroy deleted.
@@ -29,12 +29,10 @@ const stack = (over: Partial<StackState>): StackState => ({
   ...over,
 });
 
-const holding = { resources: { R: { physicalId: 'r', resourceType: 'T', properties: {}, attributes: {} } } };
-
 describe('a consumer deploy racing a producer destroy (#9203)', () => {
   it('NoImportOfDestroyedProducer (CdkdImportDestroyRace.tla)', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.scheduler(), fc.boolean(), async (s, listedBefore) => {
+      fc.asyncProperty(fc.scheduler(), fc.boolean(), fc.integer({ min: 1, max: 3 }), async (s, listedBefore, attempts) => {
         const step = (): Promise<void> => s.schedule(Promise.resolve());
         const w = {
           record: true as boolean,
@@ -56,14 +54,13 @@ describe('a consumer deploy racing a producer destroy (#9203)', () => {
           w.lock = null;
           return 'destroyed';
         };
-        const deploy = async (): Promise<'done' | 'refused' | 'unresolved'> => {
+        const attempt = async (): Promise<'done' | 'refused' | 'unresolved'> => {
           await step();
           if (!w.record) return 'unresolved';
           const recordedImports: StateImportEntry[] = [];
           recordImport(undefined as never, { recordedImports } as never, 'X', 'P', REGION);
           await step();
           w.consumerImports = true;
-          const previous = stack(listedBefore ? { ...holding, imports: [...recordedImports] } : {});
           const recheck = new ImportProducerRecheck({
             stackRegion: REGION,
             lockManager: {
@@ -80,14 +77,19 @@ describe('a consumer deploy racing a producer destroy (#9203)', () => {
               }) as never,
             },
           });
-          recheck.afterSave(previous, recordedImports, (n) => n);
+          recheck.afterSave(recordedImports, (n) => n);
           try {
             await recheck.settle('C', false);
             return 'done';
           } catch {
-            w.consumerImports = listedBefore;
+            // The rolled-back record still lists the import.
             return 'refused';
           }
+        };
+        const deploy = async (): Promise<'done' | 'refused' | 'unresolved'> => {
+          let outcome: 'done' | 'refused' | 'unresolved' = 'refused';
+          for (let i = 0; i < attempts && outcome === 'refused'; i++) outcome = await attempt();
+          return outcome;
         };
         const [p, c] = await s.waitFor(Promise.all([destroy(), deploy()]));
         expect(c === 'done' && p === 'destroyed').toBe(false);

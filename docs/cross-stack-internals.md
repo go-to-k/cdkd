@@ -1052,10 +1052,11 @@ it releases the lock, one of the two reads sees it; read at the same time,
 both could miss it. During provisioning the refusal halts the DAG and the
 deploy is rolled back as any failed deploy; an import that only an Output or
 a no-change deploy records is checked after the final save, which then stays.
-An import a CloudFormation export answered, or one the consumer's record
-already listed while it held resources, is not checked: no cdkd lock stands
-behind the first, and the scan counts the second. A deploy with no new cdkd
-import makes no extra call.
+Every cdkd import the deploy records is checked once, even one the record
+already lists: a refused deploy leaves it listed. An import a CloudFormation
+export answered is not checked, as no cdkd lock stands behind it, and neither
+is one `cdkd import` records, which sends nothing to AWS. A deploy that
+records no cdkd import makes no extra call.
 
 ## Strong-reference check at deploy
 

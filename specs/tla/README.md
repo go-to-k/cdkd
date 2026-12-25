@@ -439,10 +439,11 @@ the model changed so that an invariant that held on main no longer does.
 | `export-index-removal/E-rewrite` | `Rewrite = FALSE` | NoSilentStaleEntry | **violated**, witness — the file did not change, so that import's write is accepted |
 | `export-index-removal/E-guard` | `Guard = FALSE` | NoSilentStaleEntry | **violated**, witness — that import re-sends its write on the new ETag |
 | `export-index-removal/K-overlap` | a kill while an import holds what it read | NoSilentStaleEntry | **violated**, a known limit: `cdkd state orphan` of the stack drops the entry |
-| `import-destroy-race/I` | `Check = "serial"` (main), the consumer record listing the import before the deploy or not | TypeOK, NoImportOfDestroyedProducer | holds (CI) — #9203 fixed |
+| `import-destroy-race/I` | `Check = "serial"`, `SkipListed = FALSE` (main), the consumer record listing the import before the deploy or not, and re-runs of a refused deploy | TypeOK, NoImportOfDestroyedProducer | holds (CI) — #9203 fixed |
 | `import-destroy-race/I-prefix` | `Check = "none"`: the deploy reads nothing after its save (main before #9203) | NoImportOfDestroyedProducer | **violated: #9203**, pre-fix witness |
 | `import-destroy-race/I-lock-only` | `Check = "lock"`: the lock read alone | NoImportOfDestroyedProducer | **violated**, witness — the whole destroy ran between the resolution and the save |
 | `import-destroy-race/I-concurrent` | `Check = "concurrent"`: both reads issued at once | NoImportOfDestroyedProducer | **violated**, witness — the record read returns before the delete and the lock read after the release |
+| `import-destroy-race/I-skip-listed` | `SkipListed = TRUE`: an import the record already lists is not checked | NoImportOfDestroyedProducer | **violated**, witness — a re-run after a refused deploy finds the import listed |
 | `lattice-target-drain/D` | `SettleBy = "states"`, `WaitDrain = TRUE` (main), 4 updates that take one target off or declare it again, then a delete; a drain ends at any moment | TypeOK, AppliedIsTrue, NoFalseNoop, NoStuckDelete | holds (CI) — #9083 fixed |
 | `lattice-target-drain/D-prefix` | `SettleBy = "list"`: the Cloud Control list alone decides (main before #9083) | AppliedIsTrue | **violated: #9083**, a target declared again is reported applied and never registered |
 | `lattice-target-drain/D-prefix-noop` | as D-prefix | NoFalseNoop | **violated: #9083**, a target taken off is reported not applied |

@@ -271,12 +271,53 @@ describe('a consumer deploy re-checks its cdkd producer after the save (#9203)',
     expect(b.getState.mock.calls.filter((c) => c[0] === PRODUCER)).toHaveLength(0);
   });
 
-  it('skips an import a record holding resources already listed', async () => {
+  it('checks an import the record already lists, as a re-run after a refused deploy leaves it', async () => {
     const w = world({ afterSave: { lock: destroyLock() } });
     w.consumer!.imports = [{ exportName: 'Shared', sourceStack: PRODUCER, sourceRegion: REGION }];
-    const { engine, lockManager } = makeEngine(w);
-    await expect(engine.deploy(STACK, importing('R'))).resolves.toBeDefined();
-    expect(lockManager.getLockInfo).not.toHaveBeenCalled();
+    const { engine } = makeEngine(w);
+    await expect(engine.deploy(STACK, importing('R'))).rejects.toBeInstanceOf(
+      ImportedProducerRetiredError
+    );
+  });
+
+  it('reads no cdkd producer for an import a CloudFormation export answered', async () => {
+    const outputOnly = {
+      Resources: {
+        Keep: { Type: SSM, Properties: { Type: 'String', Value: 'k' } },
+        R: { Type: SSM, Properties: { Type: 'String', Value: 'plain' } },
+      },
+      Outputs: { Imported: { Value: { 'Fn::ImportValue': 'Shared' } } },
+    } as unknown as CloudFormationTemplate;
+    for (const template of [importing('R'), outputOnly]) {
+      const w = world({ producer: producerRecord(['Other']), afterSave: { lock: destroyLock() } });
+      const { engine, lockManager } = makeEngine(w);
+      const cache = (engine as unknown as { resolver: { cfnFallbackCache: Record<string, unknown> } })
+        .resolver.cfnFallbackCache;
+      cache['lookupCfnExport'] = vi.fn(async () => ({
+        value: 'cfn-value',
+        exportingStackId: `arn:aws:cloudformation:${REGION}:<ACCOUNT_ID>:stack/${PRODUCER}/x`,
+      }));
+      cache['recordNameOfCfnStack'] = vi.fn(async () => PRODUCER);
+      await expect(engine.deploy(STACK, template)).resolves.toBeDefined();
+      expect(lockManager.getLockInfo).not.toHaveBeenCalled();
+    }
+  });
+
+  it('a nested child refused after its final save says it is handled as a failed deploy', async () => {
+    const w = world({ afterSave: { lock: destroyLock() } });
+    const { engine } = makeEngine(w, provider(), {
+      parentStackInfo: { parentStack: 'Parent', parentLogicalId: 'Child', parentRegion: REGION },
+    });
+    const template = {
+      Resources: {
+        Keep: { Type: SSM, Properties: { Type: 'String', Value: 'k' } },
+        R: { Type: SSM, Properties: { Type: 'String', Value: 'plain' } },
+      },
+      Outputs: { Imported: { Value: { 'Fn::ImportValue': 'Shared' } } },
+    } as unknown as CloudFormationTemplate;
+    const error = await engine.deploy(STACK, template).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ImportedProducerRetiredError);
+    expect((error as Error).message).toContain('handled as any failed deploy');
   });
 
   it('checks an import a record holding nothing listed', async () => {

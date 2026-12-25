@@ -197,10 +197,13 @@ async function deploy(opts: {
       getState: vi.fn(async (name: string) => {
         // A producer read `Fn::GetStackOutput` makes itself (every read on
         // main) is tagged, so a case can assert this PR adds none beside it.
+        const trace = new Error().stack ?? '';
         stateReads.push(
-          name !== stackName && new Error().stack?.includes('getSameAccountStackState') === true
+          name !== stackName && trace.includes('getSameAccountStackState')
             ? `${name}:get-stack-output`
-            : name
+            : name !== stackName && trace.includes('checkProducer')
+              ? `${name}:import-recheck`
+              : name
         );
         if (name === stackName) return { state: opts.state, etag: 'e0' };
         const producer = opts.producers?.[name];
@@ -789,8 +792,6 @@ describe('a cross-stack consumer (Fn::ImportValue)', () => {
     });
     // Its Description imports a plain export (a VPC id), beside the queue read.
     state.resources['Reader']!.properties['Description'] = 'vpc-123';
-    // Listed already, so the post-save producer check (#9203) reads nothing either.
-    state.imports = [{ exportName: 'p-vpc', sourceStack: 'p', sourceRegion: 'us-east-1' }];
     (template.Resources['Reader']!.Properties as Record<string, unknown>)['Description'] = {
       'Fn::ImportValue': 'p-vpc',
     };
@@ -798,12 +799,19 @@ describe('a cross-stack consumer (Fn::ImportValue)', () => {
       state,
       template,
       levels: LEVELS,
-      producers: { p: producer(URL_1, [V1]) },
+      producers: {
+        p: (({ outputs, exportNames, ...rest }) => ({
+          ...rest,
+          outputs: { ...outputs, 'p-vpc': 'vpc-123' },
+          exportNames: [...(exportNames ?? []), 'p-vpc'],
+        }))(producer(URL_1, [V1])),
+      },
       exportIndex: { 'p-vpc': { value: 'vpc-123', producerStack: 'p', producerRegion: 'us-east-1' } },
     });
     expect(run.thrown).toBeUndefined();
     expect(run.calls).toEqual([]);
     expect(run.stateReads.filter((n) => n === 'p')).toEqual([]);
+    expect(run.stateReads).toContain('p:import-recheck');
   });
 
   it('consumer pinning: an edited consumer after a rotation is sent the producer version', async () => {

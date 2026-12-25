@@ -1,7 +1,7 @@
 /**
  * go-to-k/cdkd#9203, generated over the input space of `ImportProducerRecheck`: where the import
- * came from (`recordImport`'s cdkd or CloudFormation answer), what the consumer's previous record
- * held, the producer's lock and record, and a nested producer's top-level lock.
+ * came from (`recordImport`'s cdkd or CloudFormation answer, in either order), the producer's
+ * region, lock and record, and a nested producer's top-level lock.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { ImportProducerRecheck } from '../../../src/deployment/deploy-engine/import-producer-recheck.js';
@@ -11,8 +11,8 @@ import type { LockInfo, StackState, StateImportEntry } from '../../../src/types/
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
 const REGION = 'us-east-1';
-const SOURCES = ['cdkd', 'cloudformation', 'cloudformation-then-cdkd'] as const;
-const PREVIOUS = ['fresh', 'holds-listing', 'holds-listing-region-case', 'holds-other', 'empty-listing'] as const;
+const SOURCES = ['cdkd', 'cloudformation', 'cloudformation-then-cdkd', 'cdkd-then-cloudformation'] as const;
+const PRODUCER_REGIONS = [REGION, 'eu-west-1'] as const;
 const LOCKS = ['none', 'destroy', 'deploy', 'expired-destroy', 'no-operation', 'throws'] as const;
 const RECORDS = ['exporting', 'not-exporting', 'gone', 'throws'] as const;
 const PRODUCERS = ['Prod', 'Prod~Child'] as const;
@@ -20,7 +20,7 @@ const LOCK_ON = ['own', 'top-level'] as const;
 
 type Case = {
   source: (typeof SOURCES)[number];
-  previous: (typeof PREVIOUS)[number];
+  producerRegion: (typeof PRODUCER_REGIONS)[number];
   lock: (typeof LOCKS)[number];
   record: (typeof RECORDS)[number];
   producer: (typeof PRODUCERS)[number];
@@ -29,13 +29,13 @@ type Case = {
 
 function* cases(): Generator<Case> {
   for (const source of SOURCES)
-    for (const previous of PREVIOUS)
+    for (const producerRegion of PRODUCER_REGIONS)
       for (const lock of LOCKS)
         for (const record of RECORDS)
           for (const producer of PRODUCERS)
             for (const lockOn of LOCK_ON) {
               if (producer === 'Prod' && lockOn === 'top-level') continue;
-              yield { source, previous, lock, record, producer, lockOn };
+              yield { source, producerRegion, lock, record, producer, lockOn };
             }
 }
 
@@ -67,29 +67,8 @@ const stack = (over: Partial<StackState>): StackState => ({
   ...over,
 });
 
-const listed = (producer: string, region = REGION): StateImportEntry[] => [
-  { exportName: 'Shared', sourceStack: producer, sourceRegion: region },
-];
-
-function previousOf(c: Case): StackState {
-  const holds = { resources: { R: { physicalId: 'p', resourceType: 'T', properties: {}, attributes: {} } } };
-  switch (c.previous) {
-    case 'fresh':
-      return stack({});
-    case 'holds-listing':
-      return stack({ ...holds, imports: listed(c.producer) });
-    case 'holds-listing-region-case':
-      return stack({ ...holds, imports: listed(c.producer, 'US-EAST-1') });
-    case 'holds-other':
-      return stack({ ...holds, imports: [{ exportName: 'Other', sourceStack: c.producer, sourceRegion: REGION }] });
-    case 'empty-listing':
-      return stack({ imports: listed(c.producer) });
-  }
-}
-
 function expected(c: Case): { checked: boolean; refused: boolean; recordRead: boolean } {
-  const checked =
-    c.source !== 'cloudformation' && !['holds-listing', 'holds-listing-region-case'].includes(c.previous);
+  const checked = c.source !== 'cloudformation';
   if (!checked) return { checked, refused: false, recordRead: false };
   const lockRefuses = c.lock === 'destroy' || c.lock === 'throws';
   if (lockRefuses) return { checked, refused: true, recordRead: false };
@@ -99,17 +78,22 @@ function expected(c: Case): { checked: boolean; refused: boolean; recordRead: bo
 async function run(c: Case) {
   const recordedImports: StateImportEntry[] = [];
   const context = { recordedImports } as never;
-  if (c.source !== 'cdkd') recordImport(undefined as never, context, 'Shared', c.producer, REGION, 'cloudformation');
-  if (c.source !== 'cloudformation') recordImport(undefined as never, context, 'Shared', c.producer, REGION);
+  const at = c.producerRegion;
+  const fromCfn = (): void => recordImport(undefined as never, context, 'Shared', c.producer, at, 'cloudformation');
+  const fromCdkd = (): void => recordImport(undefined as never, context, 'Shared', c.producer, at);
+  if (c.source === 'cdkd') fromCdkd();
+  if (c.source === 'cloudformation') fromCfn();
+  if (c.source === 'cloudformation-then-cdkd') (fromCfn(), fromCdkd());
+  if (c.source === 'cdkd-then-cloudformation') (fromCdkd(), fromCfn());
   const lockName = c.lockOn === 'own' ? c.producer : c.producer.split('~')[0]!;
   const log: string[] = [];
   const recheck = new ImportProducerRecheck({
     stackRegion: REGION,
     lockManager: {
-      getLockInfo: async (name: string) => {
-        log.push(`lock:${name}`);
+      getLockInfo: async (name: string, region: string | undefined) => {
+        log.push(`lock:${name}:${region}`);
         await Promise.resolve();
-        log.push(`lock-returned:${name}`);
+        log.push(`lock-returned:${name}:${region}`);
         if (c.lock === 'throws' && name === lockName) throw new Error('AccessDenied on lock');
         return name === lockName ? lockOf(c.lock) : null;
       },
@@ -125,7 +109,7 @@ async function run(c: Case) {
       }) as never,
     },
   });
-  recheck.afterSave(previousOf(c), recordedImports, (n) => n);
+  recheck.afterSave(recordedImports, (n) => n);
   const error = await recheck.settle('Consumer', false).then(
     () => undefined,
     (e: unknown) => e
@@ -137,7 +121,7 @@ describe('ImportProducerRecheck over its input space (#9203)', () => {
   const all = [...cases()];
 
   it('covers every class of the space', () => {
-    expect(all.length).toBe(SOURCES.length * PREVIOUS.length * LOCKS.length * RECORDS.length * 3);
+    expect(all.length).toBe(SOURCES.length * PRODUCER_REGIONS.length * LOCKS.length * RECORDS.length * 3);
     const verdicts = all.map(expected);
     expect(verdicts.filter((v) => !v.checked).length).toBeGreaterThan(0);
     expect(verdicts.filter((v) => v.refused).length).toBeGreaterThan(0);
@@ -155,14 +139,18 @@ describe('ImportProducerRecheck over its input space (#9203)', () => {
       return;
     }
     const lockNames = [...new Set([c.producer, c.producer.split('~')[0]!])];
-    expect(log.filter((e) => e.startsWith('lock:')).sort()).toEqual(lockNames.map((n) => `lock:${n}`).sort());
+    expect(log.filter((e) => e.startsWith('lock:')).sort()).toEqual(
+      lockNames.map((n) => `lock:${n}:${c.producerRegion}`).sort()
+    );
     const stateAt = log.findIndex((e) => e.startsWith('state:'));
     if (!want.recordRead) {
       expect(stateAt).toBe(-1);
       return;
     }
-    expect(log[stateAt]).toBe(`state:${c.producer}:${REGION}:true`);
-    for (const n of lockNames) expect(stateAt).toBeGreaterThan(log.indexOf(`lock-returned:${n}`));
+    expect(log[stateAt]).toBe(`state:${c.producer}:${c.producerRegion}:true`);
+    for (const n of lockNames) {
+      expect(stateAt).toBeGreaterThan(log.indexOf(`lock-returned:${n}:${c.producerRegion}`));
+    }
   });
 
   it('checks each producer once over repeated saves, and a new import on a later save', async () => {
@@ -179,9 +167,9 @@ describe('ImportProducerRecheck over its input space (#9203)', () => {
     });
     const a = { exportName: 'A', sourceStack: 'P', sourceRegion: REGION };
     const b = { exportName: 'B', sourceStack: 'P', sourceRegion: REGION };
-    recheck.afterSave(stack({}), [a], (n) => n);
-    recheck.afterSave(stack({}), [a], (n) => n);
-    recheck.afterSave(stack({}), [a, b], (n) => n);
+    recheck.afterSave([a], (n) => n);
+    recheck.afterSave([a], (n) => n);
+    recheck.afterSave([a, b], (n) => n);
     await recheck.settle('Consumer', false);
     expect(reads).toEqual(['P', 'P']);
   });
