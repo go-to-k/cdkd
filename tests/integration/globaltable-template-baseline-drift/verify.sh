@@ -222,7 +222,8 @@ cleanup() {
   fi
   for region in "${REGION}" "${REPLICA_REGION}"; do
     if ! out="$(aws dynamodb delete-table --table-name "${LIMITED}" --region "${region}" 2>&1)"; then
-      if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404|being deleted' <<<"${out}"; then
+      if ! grep -qi 'being deleted' <<<"${out}" \
+        && ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
         echo "WARN: cleanup could not delete ${LIMITED} in ${region}; delete it by hand" >&2
       fi
     fi
