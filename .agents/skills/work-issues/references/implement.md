@@ -73,6 +73,12 @@ done                                                               # RIGHT
   a behaviour also counts the assertions that it happens (§8-d). A gate on a
   PLANNED change (plan-time refusal, ceiling) settles every `PropertyChange`
   flag as sent / maybe / not-sent before the first review (#8781).
+  A fix to data several paths write or read (a drift baseline, the markers
+  beside it, a state record) writes this table before the first review: every
+  writer × every shape the value takes (absent, partial, masked, unread, reset
+  to `''` / `0` / `false` / an empty block) × every reader, with the expected
+  result and a test per row. A row a review adds means redoing the table, not
+  patching that row (#9184).
   A masking fix's population is every SINK the value reaches, each `warn` that
   names the error CLASS included (a test puts the secret IN the class), and the
   lane prompt NAMES each one (#5248).

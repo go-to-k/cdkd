@@ -11,11 +11,14 @@ integration-test harness. None of them is a cdkd defect: no user can hit any
 of these by running the CLI, so none of them belongs on the issue tracker,
 which is for cdkd behaviour a user CAN hit.
 
-**How an item gets here.** Write one row when a tooling weakness is observed.
-That is all — nothing is built on a first occurrence. A new hook, markgate
-gate, CI fence, rule paragraph or test-of-prose is added only on the SECOND
-occurrence of the same failure. "Cost is not a tiebreaker for verification
-depth" governs verifying PRODUCT changes and explicitly does not reach here.
+**How an item gets here.** A tooling weakness is fixed when it is seen, by the
+smallest edit to the text or command that caused it; how often it has happened
+does not matter. Write a row only for one that is not fixed now, with the
+reason. A new hook, markgate gate or CI fence is the last resort, for a failure
+no edit can fix. "Cost is not a tiebreaker for verification depth" governs
+verifying PRODUCT changes and explicitly does not reach here. Rows below that
+say "first occurrence, so nothing is built" predate this rule; that wording is
+no reason to leave one unfixed.
 
 **How an item graduates.** A row becomes a GitHub issue when someone actually
 starts working it, and not before — the issue is then the working record, and
@@ -37,8 +40,8 @@ separate the clauses, is in
   they are not a security boundary, and `main` is protected server-side by a
   GitHub ruleset. Finding one more such shape is therefore **not issue-worthy**
   — the roughly twenty open bash-parsing issues in the table below are
-  won't-fix under this decision. If a specific miss actually bites twice in
-  practice, that is the second occurrence and it gets fixed.
+  won't-fix under this decision. A specific miss that actually bites in
+  practice gets fixed.
 - **The hook layer is NOT being moved off bash.** Rewriting the matcher in a
   real language was the proposal in issue
   [#2716](https://github.com/go-to-k/cdkd/issues/2716); it is declined. The
@@ -54,7 +57,7 @@ separate the clauses, is in
   removed; the incident that created `ci-green-gate` (a merge over a failed
   check) predates the ruleset. Check the ruleset before proposing a gate against
   `main`.
-- **What the ruleset still does NOT cover, recorded as first occurrences.** A
+- **What the ruleset still does NOT cover.** A
   commit on a LOCAL `main` is refused by nothing (move it with `git branch` +
   `git reset`). A red check outside the required set does not block a merge:
   `ci-ok` aggregates every other `ci.yml` job, but `hook-suites` notably sits outside, so a hooks
@@ -81,13 +84,12 @@ separate the clauses, is in
   caught. What survives is `rule-file-module-citations.test.ts` (a `.ts` module a
   rule file cites must EXIST), a single down-only byte cap on `AGENTS.md`, and
   everything whose subject is `src/**` or generated data. Do not reintroduce a
-  prose fence; a recurring prose defect is recorded here and, on a SECOND
-  occurrence, fixed in the prose.
+  prose fence; a prose defect is fixed in the prose.
 
 ## Coverage the prose-fence removal gave up
 
-Recorded as first occurrences, per the rule above — each was verified clean by
-hand at the time of removal, and none is rebuilt until it bites a second time.
+Each was verified clean by hand at the time of removal, and none is rebuilt
+unless a defect it would have caught actually happens.
 
 | What is no longer checked | Was checked by | Verified clean when removed |
 | --- | --- | --- |
