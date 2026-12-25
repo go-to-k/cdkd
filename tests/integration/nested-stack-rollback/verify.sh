@@ -87,8 +87,19 @@ fail_in_grandchild() { # leaves both depths at 60 and a journal at all three lev
   done
 }
 
+assert_refused_update_kept() { # usage: assert_refused_update_kept <segment reason> <log name>
+  local kept
+  kept="$(read_state "${GRAND_JOURNAL_KEY}" | jq -r --arg reason "$1" '.segments[-1] | select(.reason == $reason)
+    | .failedOperations[] | select(.changeType == "UPDATE" and .attemptedProperties != null) | .logicalId')"
+  if [ "${kept}" != "GrandParam" ]; then
+    sed 's/^/  /' "${LOG_DIR}/$2.log"
+    echo "[verify] FAIL: premise: the grandchild's journal does not keep the refused update (got '${kept}')"
+    exit 1
+  fi
+}
+
 refuse_in_grandchild() { # the automatic rollback leaves both depths at 45 and keeps the refused update journaled
-  local rc=0 kept
+  local rc=0
   CHILD_VT=60 WITH_GRAND=true GRAND_REFUSED=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
     > "${LOG_DIR}/grand-refused.log" 2>&1 || rc=$?
   if [ "${rc}" -eq 0 ]; then
@@ -96,13 +107,7 @@ refuse_in_grandchild() { # the automatic rollback leaves both depths at 45 and k
     exit 1
   fi
   assert_nested "after the automatic rollback of a refused grandchild update" 45
-  kept="$(read_state "${GRAND_JOURNAL_KEY}" | jq -r '.segments[-1] | select(.reason == "auto-rollback-clean")
-    | .failedOperations[] | select(.changeType == "UPDATE" and .attemptedProperties != null) | .logicalId')"
-  if [ "${kept}" != "GrandParam" ]; then
-    sed 's/^/  /' "${LOG_DIR}/grand-refused.log"
-    echo "[verify] FAIL: premise: the grandchild's journal does not keep the refused update (got '${kept}')"
-    exit 1
-  fi
+  assert_refused_update_kept auto-rollback-clean grand-refused
 }
 
 rollback_ok() { # usage: rollback_ok <log name> <stack> [flags]
@@ -411,6 +416,7 @@ if [ "${RC3H}" -eq 0 ] || [ "$(live_vt "${CHILD_QUEUE_URL}")" != "60" ]; then
   echo "[verify] FAIL: premise: the refused --no-rollback deploy did not leave the child at 60 (exit ${RC3H})"
   exit 1
 fi
+assert_refused_update_kept no-rollback-failure grand-refused-kept
 rollback_ok kept-revert-failed "${STACK}" --revert-failed
 assert_nested "after --revert-failed of the refused update" 45
 aws ssm put-parameter --name "${GRAND_PARAM}" --value by-hand --overwrite --region "${REGION}" >/dev/null
