@@ -374,7 +374,6 @@
    "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions.CapacityReservationPreference",
    "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions.CapacityReservationResourceGroupArn",
    "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.CapacityReservationOptions.UsageStrategy",
-   "Instances.TaskInstanceFleets.ResizeSpecifications.OnDemandResizeSpecification.TimeoutDurationMinutes",
    "Instances.TaskInstanceFleets.ResizeSpecifications.SpotResizeSpecification.AllocationStrategy",
    "Instances.TaskInstanceFleets.ResizeSpecifications.SpotResizeSpecification.TimeoutDurationMinutes",
    "Instances.TaskInstanceFleets.TargetOnDemandCapacity",

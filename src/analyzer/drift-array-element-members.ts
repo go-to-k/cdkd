@@ -471,6 +471,16 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       ...EMR_GROUPS,
       ...EMR_FLEETS.map((fleet) => [...fleet, 'InstanceTypeConfigs', '*']),
     ].flatMap((at) => filled([...at, ...EMR_BLOCK_DEVICES], { VolumesPerInstance: 1 })),
+    ...filled(
+      [
+        'Instances',
+        'TaskInstanceFleets',
+        '*',
+        'ResizeSpecifications',
+        'OnDemandResizeSpecification',
+      ],
+      { TimeoutDurationMinutes: 120 }
+    ),
     ...EMR_GROUPS.slice(1).flatMap((group) =>
       filled([...group, ...EMR_SCALING_ALARM], { Unit: 'NONE' })
     ),

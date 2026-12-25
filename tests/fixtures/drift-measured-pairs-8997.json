@@ -8630,69 +8630,7 @@
     "AllocationStrategy": "LOWEST_PRICE"
    },
    "OnDemandResizeSpecification": {
-    "TimeoutDurationMinutes": 120,
     "AllocationStrategy": "PRIORITIZED",
-    "CapacityReservationOptions": {
-     "CapacityReservationPreference": "NONE"
-    }
-   }
-  }
- },
- {
-  "type": "AWS::EMR::Cluster",
-  "region": "us-east-2",
-  "path": "Instances.TaskInstanceFleets.0.LaunchSpecifications",
-  "template": {
-   "OnDemandSpecification": {
-    "AllocationStrategy": "lowest-price",
-    "CapacityReservationOptions": {
-     "CapacityReservationPreference": "none"
-    }
-   },
-   "SpotSpecification": {
-    "AllocationStrategy": "diversified",
-    "TimeoutAction": "TERMINATE_CLUSTER",
-    "TimeoutDurationMinutes": 10
-   }
-  },
-  "aws": {
-   "SpotSpecification": {
-    "TimeoutDurationMinutes": 10,
-    "TimeoutAction": "TERMINATE_CLUSTER",
-    "AllocationStrategy": "DIVERSIFIED"
-   },
-   "OnDemandSpecification": {
-    "AllocationStrategy": "LOWEST_PRICE",
-    "CapacityReservationOptions": {
-     "CapacityReservationPreference": "NONE"
-    }
-   }
-  }
- },
- {
-  "type": "AWS::EMR::Cluster",
-  "region": "us-east-2",
-  "path": "Instances.TaskInstanceFleets.0.ResizeSpecifications",
-  "template": {
-   "OnDemandResizeSpecification": {
-    "AllocationStrategy": "lowest-price",
-    "CapacityReservationOptions": {
-     "CapacityReservationPreference": "none"
-    }
-   },
-   "SpotResizeSpecification": {
-    "AllocationStrategy": "capacity-optimized-prioritized",
-    "TimeoutDurationMinutes": 10
-   }
-  },
-  "aws": {
-   "SpotResizeSpecification": {
-    "TimeoutDurationMinutes": 10,
-    "AllocationStrategy": "CAPACITY_OPTIMIZED_PRIORITIZED"
-   },
-   "OnDemandResizeSpecification": {
-    "TimeoutDurationMinutes": 120,
-    "AllocationStrategy": "LOWEST_PRICE",
     "CapacityReservationOptions": {
      "CapacityReservationPreference": "NONE"
     }
@@ -8755,7 +8693,6 @@
     "AllocationStrategy": "DIVERSIFIED"
    },
    "OnDemandResizeSpecification": {
-    "TimeoutDurationMinutes": 120,
     "AllocationStrategy": "PRIORITIZED",
     "CapacityReservationOptions": {
      "UsageStrategy": "USE_CAPACITY_RESERVATIONS_FIRST",
@@ -8790,6 +8727,70 @@
        "VolumesPerInstance": 2
       }
      ]
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::EMR::Cluster",
+  "region": "us-east-2",
+  "path": "Instances.TaskInstanceFleets",
+  "template": [
+   {
+    "LaunchSpecifications": {
+     "OnDemandSpecification": {
+      "AllocationStrategy": "lowest-price",
+      "CapacityReservationOptions": {
+       "CapacityReservationPreference": "none"
+      }
+     },
+     "SpotSpecification": {
+      "AllocationStrategy": "diversified",
+      "TimeoutAction": "TERMINATE_CLUSTER",
+      "TimeoutDurationMinutes": 10
+     }
+    },
+    "ResizeSpecifications": {
+     "OnDemandResizeSpecification": {
+      "AllocationStrategy": "lowest-price",
+      "CapacityReservationOptions": {
+       "CapacityReservationPreference": "none"
+      }
+     },
+     "SpotResizeSpecification": {
+      "AllocationStrategy": "capacity-optimized-prioritized",
+      "TimeoutDurationMinutes": 10
+     }
+    }
+   }
+  ],
+  "aws": [
+   {
+    "LaunchSpecifications": {
+     "SpotSpecification": {
+      "TimeoutDurationMinutes": 10,
+      "TimeoutAction": "TERMINATE_CLUSTER",
+      "AllocationStrategy": "DIVERSIFIED"
+     },
+     "OnDemandSpecification": {
+      "AllocationStrategy": "LOWEST_PRICE",
+      "CapacityReservationOptions": {
+       "CapacityReservationPreference": "NONE"
+      }
+     }
+    },
+    "ResizeSpecifications": {
+     "SpotResizeSpecification": {
+      "TimeoutDurationMinutes": 10,
+      "AllocationStrategy": "CAPACITY_OPTIMIZED_PRIORITIZED"
+     },
+     "OnDemandResizeSpecification": {
+      "TimeoutDurationMinutes": 120,
+      "AllocationStrategy": "LOWEST_PRICE",
+      "CapacityReservationOptions": {
+       "CapacityReservationPreference": "NONE"
+      }
+     }
     }
    }
   ]
