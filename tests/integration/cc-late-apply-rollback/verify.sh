@@ -652,7 +652,116 @@ assert_eq "arm 11: record unsettledReplacedKeys after the second revert" "Descri
 rm -f "${DRIFT_LOG}"
 echo "    OK: a revert of the other keys kept the stamp, and the next revert still refused"
 
-echo "==> Arm 12: destroy"
+echo "==> Arm 12 (deploy-sent-refused): no mark, the baseline keeps the read before AWS applied the deploy's Description; drift --revert refuses it and still reverts Duration"
+VALUES_SENT_DRIFTED='cron(0 2 ? * SAT *)|3|false|mw sent'
+VALUES_SENT_REVERTED='cron(0 2 ? * SAT *)|2|false|mw sent'
+SENT_WORDING="AWS holds what the last deploy left there"
+observed_of() { # usage: observed_of <key> -- the Mw record's observed baseline value of <key>
+  state_json | jq -r --arg k "$1" '[.resources[] | select(.resourceType == "AWS::SSM::MaintenanceWindow")
+    | (.observedProperties[$k] // "" | tostring)] | first // ""'
+}
+assert_sent_refusal() { # usage: assert_sent_refusal "<what>" <log>
+  local line
+  line="$(grep -F "${MW_REFUSAL}" "$2" || true)"
+  if [ -n "${line}" ] && ! grep -qF "${SENT_WORDING}" <<<"${line}"; then
+    tail -30 "$2" >&2
+    echo "FAIL: $1: a refusal was printed without the deploy-sent wording (sentinel: the wording drifted)" >&2
+    exit 1
+  fi
+  if ! grep -qF "refused to revert Description: ${SENT_WORDING}" <<<"${line}"; then
+    tail -30 "$2" >&2
+    echo "FAIL: $1: drift --revert did not refuse Description, which AWS holds at the deploy's value (issue #9108)" >&2
+    exit 1
+  fi
+  if grep -qF "mw sent" <<<"${line}" || grep -qF "mw base" <<<"${line}"; then
+    echo "FAIL: $1: the refusal printed a property value" >&2
+    exit 1
+  fi
+}
+oob_set 'cron(0 2 ? * SAT *)' 3 false 'mw sent'
+wait_values "arm 12: AWS values after the out-of-band update (premise)" "${VALUES_SENT_DRIFTED}"
+assert_eq "arm 12: the window's record has an observed baseline (premise)" "true" \
+  "$(state_json | jq -r '[.resources[] | select(.resourceType == "AWS::SSM::MaintenanceWindow") | (.observedProperties != null)] | first // false')"
+SEEDED="$(state_json | jq '
+  .resources |= with_entries(
+    if .value.resourceType == "AWS::SSM::MaintenanceWindow" then
+      .value.properties += {Schedule: "cron(0 2 ? * SAT *)", Duration: 2, AllowUnassociatedTargets: false, Description: "mw sent"}
+      | .value.observedProperties += {Schedule: "cron(0 2 ? * SAT *)", Duration: 2, AllowUnassociatedTargets: false, Description: "mw base"}
+      | del(.value.unsettledProperties, .value.unsettledReplacedKeys, .value.unsettledItems)
+    else . end)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+assert_eq "arm 12: seeded record's unsettledProperties (premise: no mark)" "" "$(unsettled_of)"
+assert_eq "arm 12: seeded record's unsettledReplacedKeys (premise)" "" "$(replaced_of)"
+assert_eq "arm 12: seeded record's values (the deploy sent 'mw sent')" "cron(0 2 ? * SAT *)|2|false|mw sent" "$(record_values)"
+assert_eq "arm 12: seeded baseline Description (the read before AWS applied it)" "mw base" "$(observed_of Description)"
+DRIFT_LOG="$(mktemp)"
+DRIFT_RC="$(drift_revert "${DRIFT_LOG}")"
+assert_sent_refusal "arm 12: first revert" "${DRIFT_LOG}"
+assert_eq "arm 12: first drift --revert exit code (Description refused)" "2" "${DRIFT_RC}"
+rm -f "${DRIFT_LOG}"
+wait_values "arm 12: AWS values after the first revert (Duration back, the deploy's Description kept)" "${VALUES_SENT_REVERTED}"
+assert_eq "arm 12: baseline Description after the first revert (still the stale read)" "mw base" "$(observed_of Description)"
+DRIFT_LOG="$(mktemp)"
+DRIFT_RC="$(drift_revert "${DRIFT_LOG}")"
+assert_sent_refusal "arm 12: second revert" "${DRIFT_LOG}"
+assert_eq "arm 12: second drift --revert exit code (refused)" "2" "${DRIFT_RC}"
+rm -f "${DRIFT_LOG}"
+assert_holds "arm 12: AWS values after the second revert (the deploy's Description kept)" "${VALUES_SENT_REVERTED}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept --yes
+assert_eq "arm 12: baseline Description after drift --accept" "mw sent" "$(observed_of Description)"
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+DRIFT_RC=$?
+set -e
+assert_eq "arm 12: drift exit code after --accept (clean)" "0" "${DRIFT_RC}"
+echo "    OK: the revert kept the deploy's value AWS applied late, and --accept settled it"
+
+echo "==> Arm 13 (removal-sent-refused): the template dropped Description, the record names the removal its read still showed, AWS now holds none; drift --revert refuses it and still reverts Duration"
+for i in $(seq 1 90); do
+  [ $((i % 15)) -eq 1 ] && mw_clear_desc
+  [ "$(mw_desc)" = "None" ] && break
+  sleep 2
+done
+assert_eq "arm 13: AWS description after clearing it (premise)" "None" "$(mw_desc)"
+assert_eq "arm 13: AWS duration after clearing (premise)" "2" \
+  "$(aws ssm get-maintenance-window --window-id "$(mw_id)" --region "${REGION}" --query 'to_string(Duration)' --output text)"
+SEEDED="$(state_json | jq '
+  .resources |= with_entries(
+    if .value.resourceType == "AWS::SSM::MaintenanceWindow" then
+      .value.properties |= del(.Description)
+      | .value.properties += {Duration: 3}
+      | .value.observedProperties += {Description: "mw base", Duration: 3}
+      | .value.ccRemovalShownKeys = ["Description"]
+      | del(.value.unsettledProperties, .value.unsettledReplacedKeys, .value.unsettledItems)
+    else . end)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+assert_eq "arm 13: seeded record's ccRemovalShownKeys (premise)" "Description" \
+  "$(state_json | jq -r '[.resources[] | select(.resourceType == "AWS::SSM::MaintenanceWindow") | (.ccRemovalShownKeys // []) | join(",")] | first // ""')"
+assert_eq "arm 13: seeded record omits the description (premise)" "" \
+  "$(state_json | jq -r '[.resources[] | select(.resourceType == "AWS::SSM::MaintenanceWindow") | (.properties.Description // "")] | first // ""')"
+assert_eq "arm 13: seeded baseline Description (the read before AWS removed it)" "mw base" "$(observed_of Description)"
+assert_eq "arm 13: seeded record's unsettledProperties (premise: no mark)" "" "$(unsettled_of)"
+DRIFT_LOG="$(mktemp)"
+DRIFT_RC="$(drift_revert "${DRIFT_LOG}")"
+assert_sent_refusal "arm 13: revert" "${DRIFT_LOG}"
+assert_eq "arm 13: drift --revert exit code (Description refused)" "2" "${DRIFT_RC}"
+rm -f "${DRIFT_LOG}"
+mw_duration() { # the window's Duration as AWS returns it
+  aws ssm get-maintenance-window --window-id "$(mw_id)" --region "${REGION}" --query 'to_string(Duration)' --output text
+}
+for _ in $(seq 1 45); do
+  [ "$(mw_duration)" = "3" ] && break
+  sleep 2
+done
+assert_eq "arm 13: AWS duration after the revert (the control drift reverted)" "3" "$(mw_duration)"
+assert_eq "arm 13: AWS description after the revert (the deploy's removal kept)" "None" "$(mw_desc)"
+sleep 60
+assert_eq "arm 13: AWS description 60 s later" "None" "$(mw_desc)"
+echo "    OK: the revert kept the deploy's removal AWS applied late"
+
+echo "==> Arm 14: destroy"
 MW_ID="$(mw_id)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" \
@@ -667,4 +776,4 @@ assert_gone_within 120 "configuration ${CONFIG_ARN} still exists after destroy" 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"
 
-echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 12 arms passed"
+echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 14 arms passed"

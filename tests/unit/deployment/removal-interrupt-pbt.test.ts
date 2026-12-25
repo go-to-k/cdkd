@@ -4,8 +4,8 @@
  * `reconcileDestroyUnsettled` with every removal added back: the twin of
  * `specs/tla/destroy-interrupt/CdkdDestroyInterrupt.tla` for a deploy's removals (go-to-k/cdkd#9207):
  *
- *   GoneRecordSuspect (CdkdDestroyInterrupt.tla:160) -> every record the stopped pass left whose resource AWS deleted is a suspect.
- *   DeployConverges (CdkdDestroyInterrupt.tla:164) -> after the read, every record kept names a resource AWS still holds.
+ *   GoneRecordSuspect (CdkdDestroyInterrupt.tla:225) -> every record the stopped pass left whose resource AWS deleted is a suspect.
+ *   DeployConverges (CdkdDestroyInterrupt.tla:230) -> after the read, every record kept names a resource AWS still holds.
  *
  * Replay a failure with the `{ seed, path, endOnFailure: true }` fast-check prints.
  */
