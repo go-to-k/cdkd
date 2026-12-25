@@ -16,6 +16,7 @@ import {
   withPasteDir,
 } from '../utils/paste-harness.js';
 import { Command } from 'commander';
+import { hostname } from 'node:os';
 import { parseStatePrefix, stateOptions } from '../../../src/cli/options.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 
@@ -312,7 +313,8 @@ describe('buildLockContentionMessage (issue #2170)', () => {
       lockManager: lockManagerReturning({ owner: 12345, expiresAt: Date.now() + 60_000 }),
     });
     expect(msg).toContain('held by 12345');
-    expect(msg).toContain('That process is still running');
+    expect(msg).toContain('If that run is still working');
+    expect(msg).not.toContain('That process is still running');
   });
 
   it('does NOT certify "still running" for a lock with no usable owner', async () => {
@@ -583,12 +585,20 @@ describe('buildLockContentionMessage (issue #2170)', () => {
     expect(msg).not.toMatch(/expires in \d/);
   });
 
-  it('says the holder is STILL RUNNING when it could name one', async () => {
+  it('says the holder is STILL RUNNING only when this machine shows its process', async () => {
     const named = await buildLockContentionMessage({
+      ...base,
+      lockManager: lockManagerReturning({
+        owner: `alice@${hostname()}:${process.pid}`,
+        expiresAt: Date.now() + 60_000,
+      }),
+    });
+    expect(named).toContain('That process is still running');
+    const elsewhere = await buildLockContentionMessage({
       ...base,
       lockManager: lockManagerReturning({ owner: 'alice@host:1', expiresAt: Date.now() + 60_000 }),
     });
-    expect(named).toContain('That process is still running');
+    expect(elsewhere).not.toContain('That process is still running');
     const anonymous = await buildLockContentionMessage({
       ...base,
       lockManager: lockManagerReturning(null),

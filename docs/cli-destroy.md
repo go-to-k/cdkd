@@ -166,7 +166,7 @@ says what to do.
 | A nested stack named directly | Refused, exit `2` | [Nested stacks](#nested-stacks) |
 | Another `--state-prefix` records the same stack | Refused before any prompt or delete | [The same stack name under another state prefix](#the-same-stack-name-under-another-state-prefix) |
 | A damaged state record | `STATE_RESOURCES_MALFORMED`, exit `1` | [A damaged state record](cli-destroy-edge-cases.md#a-damaged-state-record-refuses-the-destroy) |
-| Another command wrote the stack's state while the confirmation prompt waited | `STATE_CHANGED`, exit `1`, nothing deleted; re-run the destroy | — |
+| Another command changed the stack's resources, superseded copies or rollback orphans, or deleted its record, after the destroy read its state and before it took the stack lock | `STATE_CHANGED`, exit `1`, nothing deleted; re-run the destroy | — |
 | An unfinished `cdkd refactor` move involves the stack | `REFACTOR_UNFINISHED`, exit `1` | [If a refactor is interrupted](cli-refactor.md#if-a-refactor-is-interrupted) |
 | The resource under a recorded name is not the one cdkd created | That resource is refused, exit `2` | [Resources deleted by name](#resources-deleted-by-name) |
 
@@ -229,14 +229,14 @@ cdkd state orphan MyStack --stack-region us-east-1 --state-prefix team-a
 
 Then run the destroy again.
 
-A successful destroy removes the marker with the record. A resource the
-destroy keeps (`RemovalPolicy.RETAIN`) is printed with the physical id it is
-left in AWS as, and listed in `retained.json` beside the record's key. The next
-deploy starts a new lifetime of the stack, whose generated names differ, so it
-creates new resources beside the kept ones without a warning, as CloudFormation
-does. To manage a kept resource again, adopt it with
-[`cdkd import`](import.md) before that deploy. `cdkd state orphan` empties
-that list.
+A successful destroy removes the marker with the record. A resource the destroy
+keeps (`RemovalPolicy.RETAIN`) is printed with the physical id it is left in
+AWS as. It is also listed in `retained.json` beside the record's key, unless
+its template sets its name. The next deploy starts a new lifetime of the stack,
+whose generated names differ, so it creates new resources beside the kept ones
+without a warning, as CloudFormation does. To manage a kept resource again,
+adopt it with [`cdkd import`](import.md) before that deploy.
+`cdkd state orphan` empties that list.
 
 A destroy that keeps nothing still leaves a `retained.json`: when the stack
 had none, it writes one holding an empty list

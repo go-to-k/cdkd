@@ -1,0 +1,334 @@
+/**
+ * go-to-k/cdkd#9108 cases 2-4, the property twin of the late-apply model's `RevertKeepsDeploy` /
+ * `RevertKeepsRemoval` under `DriftRevertMode = "sent"`: over generated records, a drifted key is
+ * refused exactly when AWS holds what the deploy sent (or, for a Cloud Control removal the record
+ * names, holds nothing), and never at a masked position.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import fc from 'fast-check';
+import { isDeepStrictEqual } from 'node:util';
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { deploySentKeys } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
+import type { DriftedOutcome } from '../../../src/cli/commands/drift/outcome.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const TYPE = 'Custom::Unmodelled';
+const NAMES = ['A', 'B', 'C'] as const;
+const value = fc.oneof(
+  fc.constant(undefined),
+  fc.constantFrom('x', 'y', '', '***', '{{resolve:ssm:/p}}'),
+  fc.constantFrom({ p: 'x' }, { p: 'y' }, {}, { p: 'x', q: 'y' }, { p: 'y', q: 'x' }, { p: '***' }),
+  fc.constantFrom(['x'], ['y'], [])
+);
+const MASKABLE = ['A', 'B', 'C', 'A.p', 'B.p', 'C.q'];
+const bag = fc.record({ A: value, B: value, C: value }, { requiredKeys: [] });
+const defined = (b: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
+const holdsMask = (v: unknown): boolean => {
+  const text = JSON.stringify(v ?? null);
+  return text.includes('"***"') || text.includes('{{resolve:');
+};
+const overlaps = (a: string, b: string): boolean =>
+  a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
+const isBag = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+/** The template's members, read over the live value. */
+const contains = (sent: unknown, live: unknown): boolean =>
+  isBag(sent) && isBag(live)
+    ? Object.entries(sent).every(([k, v]) => v === undefined || contains(v, live[k]))
+    : isDeepStrictEqual(sent, live);
+const empty = (v: unknown): boolean =>
+  v === undefined ||
+  v === '' ||
+  (Array.isArray(v) && v.length === 0) ||
+  (typeof v === 'object' && v !== null && Object.keys(v).length === 0);
+
+const provider = {} as ResourceProvider;
+
+describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
+  it('refuses exactly the drifted keys AWS holds at the sent value, never a masked one', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        bag,
+        bag,
+        bag,
+        fc.subarray([...NAMES]),
+        fc.subarray(MASKABLE),
+        fc.subarray(MASKABLE),
+        fc.boolean(),
+        async (sentBag, baselineBag, awsBag, shown, leaves, maskedPaths, cc) => {
+          const properties = defined(sentBag);
+          const observedProperties = defined(baselineBag);
+          const aws = defined(awsBag);
+          const record: ResourceState = {
+            physicalId: 'r',
+            resourceType: TYPE,
+            properties,
+            observedProperties,
+            ...(cc && { provisionedBy: 'cc-api' as const }),
+            ccRemovalShownKeys: [...shown],
+            noEchoLeaves: leaves.map((path) => path.split('.')),
+          };
+          const changes = await computeDriftChanges({
+            resource: record,
+            logicalId: 'R',
+            provider,
+            comparisonBaseline: observedProperties,
+            aws,
+            resolvePrincipalUniqueId: async () => undefined,
+          });
+          const outcome: DriftedOutcome = {
+            kind: 'drifted',
+            logicalId: 'R',
+            resourceType: TYPE,
+            changes,
+            awsProperties: aws,
+            secrets: new Map(),
+            maskedPaths: new Set(maskedPaths),
+            uncertifiedPaths: [],
+            secretsIncomplete: false,
+            notComparedCause: undefined,
+          };
+          const refused = new Set(await deploySentKeys(record, outcome, provider));
+          const drifted = new Set(changes.map((c) => c.path.split('.')[0]!));
+          for (const name of NAMES) {
+            const changesOf = changes.filter((c) => c.path.split('.')[0] === name);
+            const masked =
+              holdsMask(properties[name]) ||
+              changesOf.some(
+                (c) =>
+                  [...leaves, ...maskedPaths].some((path) => overlaps(path, c.path)) ||
+                  holdsMask(c.stateValue) ||
+                  holdsMask(c.awsValue)
+              );
+            const sent = properties[name];
+            const live = aws[name];
+            const at = (v: unknown, rest: readonly string[]): unknown =>
+              rest.reduce<unknown>((n, k) => (isBag(n) ? n[k] : undefined), v);
+            const held = changesOf.some((c) => {
+              const [, ...rest] = c.path.split('.');
+              const sentAt = at(sent, rest);
+              const liveAt = at(live, rest);
+              return (
+                sentAt !== undefined && sentAt !== null && liveAt !== undefined && contains(sentAt, liveAt)
+              );
+            });
+            const removed = cc && sent === undefined && shown.includes(name) && empty(live);
+            const expected = drifted.has(name) && !masked && (held || removed);
+            expect({ name, refused: refused.has(name) }).toEqual({ name, refused: expected });
+          }
+        }
+      ),
+      { numRuns: 400 }
+    );
+  });
+
+  it('refuses nothing on a record whose baseline is its properties', async () => {
+    await fc.assert(
+      fc.asyncProperty(bag, bag, async (sentBag, awsBag) => {
+        const record: ResourceState = {
+          physicalId: 'r',
+          resourceType: TYPE,
+          properties: defined(sentBag),
+        };
+        const aws = defined(awsBag);
+        const changes = await computeDriftChanges({
+          resource: record,
+          logicalId: 'R',
+          provider,
+          comparisonBaseline: record.properties,
+          aws,
+          resolvePrincipalUniqueId: async () => undefined,
+        });
+        const outcome: DriftedOutcome = {
+          kind: 'drifted',
+          logicalId: 'R',
+          resourceType: TYPE,
+          changes,
+          awsProperties: aws,
+          secrets: new Map(),
+          maskedPaths: new Set(),
+          uncertifiedPaths: [],
+          secretsIncomplete: false,
+          notComparedCause: undefined,
+        };
+        expect(await deploySentKeys(record, outcome, provider)).toEqual([]);
+      }),
+      { numRuns: 200 }
+    );
+  });
+
+  it('an ELBv2 attribute list with an undeclared attribute changed out of band is not refused', async () => {
+    const declared = [{ Key: 'deregistration_delay.timeout_seconds', Value: '30' }];
+    const stickiness = (value: string) => ({ Key: 'stickiness.enabled', Value: value });
+    const record: ResourceState = {
+      physicalId: 'tg',
+      resourceType: 'AWS::ElasticLoadBalancingV2::TargetGroup',
+      properties: { TargetGroupAttributes: declared },
+      observedProperties: { TargetGroupAttributes: [...declared, stickiness('false')] },
+    };
+    const aws = { TargetGroupAttributes: [...declared, stickiness('true')] };
+    const changes = await computeDriftChanges({
+      resource: record,
+      logicalId: 'Tg',
+      provider,
+      comparisonBaseline: record.observedProperties!,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes.map((c) => c.path)).toEqual(['TargetGroupAttributes']);
+    const outcome: DriftedOutcome = {
+      kind: 'drifted',
+      logicalId: 'Tg',
+      resourceType: record.resourceType,
+      changes,
+      awsProperties: aws,
+      secrets: new Map(),
+      maskedPaths: new Set(),
+      uncertifiedPaths: [],
+      secretsIncomplete: false,
+      notComparedCause: undefined,
+    };
+    expect(await deploySentKeys(record, outcome, provider)).toEqual([]);
+  });
+
+  describe('one held key', () => {
+    const record = (more: Partial<ResourceState> = {}): ResourceState => ({
+      physicalId: 'r',
+      resourceType: TYPE,
+      properties: { A: 'x' },
+      observedProperties: { A: 'y' },
+      ...more,
+    });
+    const aws = { A: 'x' };
+    async function refusedFor(
+      r: ResourceState,
+      p: ResourceProvider,
+      more: Partial<DriftedOutcome> = {}
+    ): Promise<string[]> {
+      const changes = await computeDriftChanges({
+        resource: r,
+        logicalId: 'R',
+        provider: {} as ResourceProvider,
+        comparisonBaseline: r.observedProperties!,
+        aws,
+        resolvePrincipalUniqueId: async () => undefined,
+      });
+      expect(changes.map((c) => c.path)).toEqual(['A']);
+      return deploySentKeys(
+        r,
+        {
+          kind: 'drifted',
+          logicalId: 'R',
+          resourceType: TYPE,
+          changes,
+          awsProperties: aws,
+          secrets: new Map(),
+          maskedPaths: new Set(),
+          uncertifiedPaths: [],
+          secretsIncomplete: false,
+          notComparedCause: undefined,
+          ...more,
+        },
+        p
+      );
+    }
+
+    it('is refused, without calling the provider\'s pair canonicalizer (it may read AWS)', async () => {
+      const canonicalizeDriftPair = vi.fn(async (_t: string, baseline: unknown, live: unknown) => ({
+        baseline,
+        aws: live,
+      }));
+      const p = { canonicalizeDriftPair } as unknown as ResourceProvider;
+      expect(await refusedFor(record(), p)).toEqual(['A']);
+      expect(canonicalizeDriftPair).not.toHaveBeenCalled();
+    });
+
+    it('is not refused when the comparison throws', async () => {
+      const p = {
+        canonicalizeDriftProperties: () => {
+          throw new Error('unexpected shape');
+        },
+      } as unknown as ResourceProvider;
+      expect(await refusedFor(record(), p)).toEqual([]);
+    });
+
+    it.each<[string, Partial<ResourceState>, Partial<DriftedOutcome>]>([
+      ['a NoEcho leaf', { noEchoLeaves: [['A']] }, {}],
+      ['a derived-secret leaf', { derivedSecretLeaves: [['A']] }, {}],
+      ['an observed masked leaf', { observedMaskedLeaves: [['A']] }, {}],
+      ['a masked path', {}, { maskedPaths: new Set(['A']) }],
+      ['an uncertified path', {}, { uncertifiedPaths: ['A'] }],
+      ['a NoEcho parameter path', {}, { noEchoParameterPaths: ['A'] }],
+      ['a masked echo path', {}, { maskedEchoPaths: ['A'] }],
+      ['a derived-secret path', {}, { derivedSecretPaths: ['A'] }],
+    ])('is not refused at %s', async (_what, more, outcomeMore) => {
+      expect(await refusedFor(record(more), provider, outcomeMore)).toEqual([]);
+    });
+  });
+
+  it('a key holding a secret reference elsewhere is not refused', async () => {
+    const record: ResourceState = {
+      physicalId: 'r',
+      resourceType: TYPE,
+      properties: { A: { p: 'x', s: '{{resolve:secretsmanager:arn:aws:secretsmanager:us-east-1:000000000000:secret:s}}' } },
+      observedProperties: { A: { p: 'y', s: 'resolved' } },
+    };
+    const aws = { A: { p: 'x', s: 'resolved' } };
+    const changes = await computeDriftChanges({
+      resource: record,
+      logicalId: 'R',
+      provider,
+      comparisonBaseline: record.observedProperties!,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes.map((c) => c.path)).toEqual(['A.p']);
+    const outcome: DriftedOutcome = {
+      kind: 'drifted',
+      logicalId: 'R',
+      resourceType: TYPE,
+      changes,
+      awsProperties: aws,
+      secrets: new Map(),
+      maskedPaths: new Set(),
+      uncertifiedPaths: [],
+      secretsIncomplete: false,
+      notComparedCause: undefined,
+    };
+    expect(await deploySentKeys(record, outcome, provider)).toEqual([]);
+  });
+
+  it('a key whose template value is a secret reference is not refused', async () => {
+    const record: ResourceState = {
+      physicalId: 'r',
+      resourceType: TYPE,
+      properties: { A: '{{resolve:ssm:/p}}' },
+      observedProperties: { A: 'y' },
+    };
+    const aws = { A: 'x' };
+    const changes = await computeDriftChanges({
+      resource: record,
+      logicalId: 'R',
+      provider,
+      comparisonBaseline: record.observedProperties!,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes.map((c) => c.path)).toEqual(['A']);
+    const outcome: DriftedOutcome = {
+      kind: 'drifted',
+      logicalId: 'R',
+      resourceType: TYPE,
+      changes,
+      awsProperties: aws,
+      secrets: new Map(),
+      maskedPaths: new Set(),
+      uncertifiedPaths: [],
+      secretsIncomplete: false,
+      notComparedCause: undefined,
+    };
+    expect(await deploySentKeys(record, outcome, provider)).toEqual([]);
+  });
+});

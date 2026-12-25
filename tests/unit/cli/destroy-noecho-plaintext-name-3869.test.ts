@@ -584,6 +584,7 @@ describe('the NoEcho binding at destroy (go-to-k/cdkd#3869)', () => {
           { logicalId: 'PlainTextNamed', orphanedAt: 1, state: record(SECRET, 'AWS::SQS::Queue', { QueueName: SECRET }) },
         ],
       } as unknown as StackState;
+      lastMadeState = state;
       const run = runDestroyForStack('NoEchoStack', state, ctx);
       await vi.advanceTimersByTimeAsync(NOECHO_PRINTING_BIND_CAP_MS);
       const result = await run;

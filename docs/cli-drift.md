@@ -127,6 +127,16 @@ over one you took with `--accept`. For a resource deployed through Cloud Control
 the deploy warns that AWS has not applied the value yet. If drift reports your own
 deploy, use `--accept`, not `--revert`.
 
+`--revert` refuses a property while AWS holds the value your app declares for it,
+since a revert would undo the deploy: it names the property, exits 2, and still
+tries the other drifted properties. That includes a value you took with `--accept`
+that AWS has since changed back to your app's value. It refuses a property your app no longer
+declares only on a resource deployed through Cloud Control, when the deploy's read
+still showed the property and AWS no longer holds it. A property whose value is
+masked, that AWS holds in another spelling (a KMS alias read back as its key
+ARN), or that is a load balancer, listener or target group attribute list, is not
+refused this way.
+
 A deploy or a rollback that changes a list of managed policies, inline policies,
 groups or security group rules sends only its own changes, so a member added
 outside cdkd is still attached afterwards. Such a member stays out of the
@@ -583,6 +593,7 @@ property:
 | `AWS::EC2::VolumeAttachment`, `NetworkInterfaceAttachment` | an `AWS::EC2::Instance`'s `Volumes` / `NetworkInterfaces`, where cdkd reads the instance through Cloud Control | that volume or interface (matched by id) |
 | `AWS::AutoScaling::LifecycleHook` | `AWS::AutoScaling::AutoScalingGroup` `LifecycleHookSpecificationList` | that hook (matched by name) |
 | `AWS::EMR::InstanceGroupConfig`, `InstanceFleetConfig` | `AWS::EMR::Cluster` `Instances` task groups and fleets | that group (matched by name and instance type) or fleet (by name) |
+| `AWS::CloudFront::ContinuousDeploymentPolicy` | the staging `AWS::CloudFront::Distribution`'s `ContinuousDeploymentPolicyId` (CloudFront writes it) | the id of every distribution with `Staging: true`; the primary's is compared |
 | `AWS::Route53::QueryLoggingConfig` | `AWS::Route53::HostedZone` `QueryLoggingConfig` | the config, unless the zone's template sets it |
 | `AWS::AccessAnalyzer::ArchiveRule` | `AWS::AccessAnalyzer::Analyzer` `ArchiveRules` | that rule (matched by name) |
 
