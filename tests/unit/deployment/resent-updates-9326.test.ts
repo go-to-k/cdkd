@@ -142,6 +142,7 @@ describe('the previous side after failed updates (go-to-k/cdkd#9326)', () => {
     ['an entry of a list declared empty', [{ Name: 'a', Secret: '***' }], [], true],
     ['one beside a declared entry', [{ Name: 'a', Secret: '***' }], [{ Name: 'b' }], true],
     ['a member its declared entry lacks', [{ Name: 'a', Secret: '***' }], [{ Name: 'a' }], true],
+    ['nothing where a later entry sets it', [{ Name: 'a', S: '***' }], [{ Name: 'b' }, { Name: 'a', S: 's' }], false],
     ['nothing where the entry sets it', [{ Name: 'a', S: '***' }], [{ Name: 'a', S: 's' }], false],
     ['a value the template sets again', '***', 'secret', false],
     ['no mask', { Key: 'plain' }, {}, false],
