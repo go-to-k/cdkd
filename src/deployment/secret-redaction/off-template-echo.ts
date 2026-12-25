@@ -596,18 +596,17 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       .map((below) => [...coordinate, ...below])
       .filter(isKept);
   });
-  const remasked = maskAtCoordinates(
-    masked,
-    kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate))
-  );
   const moved = movedTestOf(input, isSecretReference);
-  const inLists = moved === undefined ? [] : listedSecretsIn(remasked, moved);
-  const withLists = inLists.length === 0 ? remasked : maskAtCoordinates(remasked, inLists);
-  const recorded = recordedInstead(withLists, input, moved);
+  const inLists = moved === undefined ? [] : listedSecretsIn(masked, moved);
+  const remasked = maskAtCoordinates(masked, [
+    ...kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate)),
+    ...inLists,
+  ]);
+  const recorded = recordedInstead(remasked, input, moved);
   const isListed = (at: NoEchoCoordinate): boolean => at.some((own) => typeof own === 'number');
   const isRead = (at: NoEchoCoordinate): boolean => !recorded.has(String(at[0]));
   return {
-    bag: withPropertiesReplaced(withLists, recorded),
+    bag: withPropertiesReplaced(remasked, recorded),
     leaves: canonicalCoordinates([
       // A list left as recorded has the order of the record.
       ...[...kept, ...hits, ...inLists].filter((at) => isRead(at) || !isListed(at)),
