@@ -9,6 +9,7 @@
    Cited files:
      src/cli/commands/local-profile-credentials-file.ts
      src/cli/commands/local-invoke/command.ts
+     src/cli/commands/local-invoke-agentcore/command.ts
      src/cli/commands/local-start-api/command.ts
 
    Code map:
@@ -25,14 +26,15 @@
      Done      the run's own end: `finally` disposes
 
    Configs: G is the code now. G-prefix is invoke before the fix (its `finally`
-   covers an error); G-start-prefix is start-api before it.
+   covers an error); G-start-prefix is start-api before it, with Signals off so
+   the startup error alone is the witness.
 
    Assumptions: one credentials file; SIGKILL is out of scope; the guard's
    `exit` listener runs on every exit that is not a signal death, so with Guard
    every exit below removes the file. *)
 EXTENDS Naturals
 
-CONSTANTS Guard, FinallyDisposes
+CONSTANTS Guard, FinallyDisposes, Signals
 VARIABLES phase, file, alive
 vars == <<phase, file, alive>>
 
@@ -49,7 +51,7 @@ Install == /\ alive /\ phase = "written"
            /\ phase' = "handled"
            /\ UNCHANGED <<file, alive>>
 
-Signal == /\ alive /\ phase \in {"pre", "written"}
+Signal == /\ Signals /\ alive /\ phase \in {"pre", "written"}
           /\ alive' = FALSE /\ file' = Leftover
           /\ UNCHANGED phase
 

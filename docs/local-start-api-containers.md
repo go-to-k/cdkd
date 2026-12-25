@@ -111,7 +111,8 @@ temporary directory. If a container is still starting, cdkd waits up to 20
 seconds for it and then removes it by name with a warning.
 
 A second {kbd:ctrl+c} exits immediately. The warning names the containers
-left behind and, with `--profile`, a temporary credentials file to delete. See
+left behind; with `--profile`, the exit still removes the temporary
+credentials file. See
 [Stopping a server](local-emulation.md#stopping-a-server).
 
 ## Related

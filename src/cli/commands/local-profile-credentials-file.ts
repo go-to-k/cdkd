@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
 import { displayIdent } from '../../utils/display-safe.js';
-import { shutdownSignalExitCode, type ShutdownSignal } from '../../utils/shutdown-signals.js';
 
 export const CONTAINER_AWS_CREDENTIALS_PATH = '/cdkd-aws/credentials';
 
@@ -17,13 +16,15 @@ export interface ProfileCredentialsFile {
   release: () => void;
 }
 
-const SHUTDOWN_SIGNALS: readonly ShutdownSignal[] = ['SIGINT', 'SIGTERM'];
+/** 128 + the signal number: what a shell reports for Node's default signal death. */
+const GUARDED_SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
 const guardSignalListeners = new Set<unknown>();
 
 /**
  * Armed from `mkdtemp` until dispose or release. Node's default SIGINT / SIGTERM exit runs no
  * `finally`, and a signal listener suppresses that default, so a guard that is the only listener
- * exits itself.
+ * removes the file and exits itself. Any other listener is assumed to end the process: its
+ * teardown disposes the file once the containers stop, and the exit listener is the backstop.
  */
 function armRemovalGuard(dir: string, hostPath: string): { disarm: () => void } {
   let armed = true;
@@ -41,24 +42,29 @@ function armRemovalGuard(dir: string, hostPath: string): { disarm: () => void } 
     if (!armed) return;
     disarm();
     try {
-      writeSync(2, `${strandedProfileCredentialsNotice(hostPath)}\n`);
+      writeSync(
+        2,
+        `The AWS credentials file cdkd wrote is NOT removed: delete ${displayIdent(hostPath)}.\n`
+      );
     } catch {
       /** nothing left to report through */
     }
   };
-  const onSignal = (signal: ShutdownSignal): void => {
-    const owned = process.listeners(signal).some((l) => !guardSignalListeners.has(l));
+  const onSignal = (signal: keyof typeof GUARDED_SIGNALS): void => {
+    if (process.listeners(signal).some((l) => !guardSignalListeners.has(l))) return;
     removeNow();
-    if (!owned) process.exit(shutdownSignalExitCode(signal));
+    process.exit(GUARDED_SIGNALS[signal]);
   };
-  const signalListeners = SHUTDOWN_SIGNALS.map((signal) => {
-    const listener = function cdkdProfileCredentialsGuard(): void {
-      onSignal(signal);
-    };
-    guardSignalListeners.add(listener);
-    process.on(signal, listener);
-    return { signal, listener };
-  });
+  const signalListeners = (Object.keys(GUARDED_SIGNALS) as (keyof typeof GUARDED_SIGNALS)[]).map(
+    (signal) => {
+      const listener = function cdkdProfileCredentialsGuard(): void {
+        onSignal(signal);
+      };
+      guardSignalListeners.add(listener);
+      process.on(signal, listener);
+      return { signal, listener };
+    }
+  );
   process.on('exit', onExit);
   function disarm(): void {
     armed = false;

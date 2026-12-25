@@ -298,9 +298,9 @@ the model changed so that an invariant that held on main no longer does.
 | `run-task-creds-teardown/R-await-prefix` | `Await = FALSE`, the rest as R | NoStrandedFile | **violated**, the await alone is needed |
 | `run-task-creds-teardown/R-guard-prefix` | `Guard = FALSE`, `SkipStart = "early"` (e2961c05c) | NoStrandedFile | **violated** — a resolution started during the teardown |
 | `run-task-creds-teardown/R-start-prefix` | `SkipStart = "early"` (19ef07023: the check before the awaits that precede the runner), the rest as R | NoLateStart | **violated** — a signal during those awaits, then a container starts |
-| `local-creds-guard/G` | `Guard` TRUE, `FinallyDisposes` FALSE (main; start-api's case) | TypeOK, NoStrandedFile | holds (CI) |
+| `local-creds-guard/G` | `Guard`, `Signals` TRUE, `FinallyDisposes` FALSE (main; start-api's case) | TypeOK, NoStrandedFile | holds (CI) |
 | `local-creds-guard/G-prefix` | `Guard` FALSE, `FinallyDisposes` TRUE (invoke before the fix) | NoStrandedFile | **violated**, pre-fix witness — a signal before the handler exits with the file on disk |
-| `local-creds-guard/G-start-prefix` | `Guard` FALSE, `FinallyDisposes` FALSE (start-api before the fix) | NoStrandedFile | **violated**, pre-fix witness — a startup error, too, exits with the file on disk |
+| `local-creds-guard/G-start-prefix` | `Guard`, `FinallyDisposes`, `Signals` FALSE (start-api before the fix, no signal) | NoStrandedFile | **violated**, pre-fix witness — a startup error alone exits with the file on disk |
 | `secret-slot/S` | `Fix = TRUE` (main: the delete writes the surviving record's value, and fails writing nothing when that record is unusable) | SlotMatchesSurvivor, FailedWritesNothing | holds (CI) — #8351 |
 | `secret-slot/S-prefix` | `Fix = FALSE` (the delete clears the slot) | SlotMatchesSurvivor | **violated**, design witness — the survivor's policy or rotation is cleared |
 | `inline-parent/I` | `FixChild = TRUE`, `ParentCheck = "same"`, `AdoptOld = TRUE`, `ChildFirst = TRUE` (main) | NothingUndeclared, DeclaredIsThere, RollbackEnds | holds (CI) — #8920 |

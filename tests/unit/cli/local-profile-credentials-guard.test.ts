@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 
@@ -101,6 +101,7 @@ describe('the profile credentials file is removed on every exit (signal in the p
   it.each([
     ['SIGINT', 130],
     ['SIGTERM', 143],
+    ['SIGHUP', 129],
   ] as const)(
     'a %s before the command installs its handler removes the file and exits %i',
     (signal, code) => {
@@ -116,19 +117,26 @@ describe('the profile credentials file is removed on every exit (signal in the p
     SPAWN_TIMEOUT_MS + 5_000
   );
 
-  it('defers the exit to a handler the command already owns, but removes the file first', () => {
+  it.each(['SIGINT', 'SIGTERM'] as const)(
+    'leaves a %s to a handler the command owns, and its exit still removes the file',
+    (signal) => {
     const result = runChild(`
-  process.on('SIGINT', () => {
-    console.log('gone=' + !existsSync(file.hostPath));
-    setTimeout(() => process.exit(9), 50);
+  process.on('${signal}', () => {
+    setTimeout(() => {
+      console.log('kept=' + existsSync(file.hostPath));
+      process.exit(9);
+    }, 50);
   });
-  process.kill(process.pid, 'SIGINT');
+  process.kill(process.pid, '${signal}');
   ${STAY_ALIVE}`);
     const context = `status ${String(result.status)}, stderr:\n${result.stderr}`;
-    expect(result.stdout, context).toContain('gone=true');
+    // The command's teardown stops its containers before it disposes the file they mount.
+    expect(result.stdout, context).toContain('kept=true');
     expect(result.status, 'the guard exited instead of the command handler').toBe(9);
     expect(readdirSync(result.tmp), context).toEqual([]);
-  });
+    },
+    SPAWN_TIMEOUT_MS + 5_000
+  );
 });
 
 describe('the profile credentials file is removed on an error exit (start-api startup failure)', () => {
@@ -172,6 +180,18 @@ describe('dispose and release take the guard down', () => {
     const hostPath = writtenPath(result.stdout);
     expect(result.status).toBe(0);
     expect(readFileSync(hostPath, 'utf8')).toContain('[guard-probe]');
+  });
+
+  it('in-process: a failed write whose directory was removed leaves no guard behind', async () => {
+    const before = process.listenerCount('exit') + process.listenerCount('SIGINT');
+    await expect(
+      writeProfileCredentialsFile(
+        'failed-write-probe',
+        { accessKeyId: 'A', secretAccessKey: 'B' },
+        { onDirCreated: (hostPath) => rmSync(dirname(hostPath), { recursive: true, force: true }) }
+      )
+    ).rejects.toThrow();
+    expect(process.listenerCount('exit') + process.listenerCount('SIGINT')).toBe(before);
   });
 
   it('in-process: the guard listeners are added at write and removed at dispose', async () => {
@@ -221,13 +241,14 @@ describe('population: every writer of the credentials INI goes through the guard
       /writeProfileCredentialsFile\(/.test(readFileSync(f, 'utf8'))
     );
     const names = callers.map((f) => f.slice(SRC_DIR.length + 1)).sort();
-    for (const expected of [
-      'cli/commands/local-invoke/command.ts',
+    // A new caller is guarded by construction; decide whether its file must outlive cdkd
+    // (`release()`, as run-task --detach does), then add it here.
+    expect(names).toEqual([
       'cli/commands/local-invoke-agentcore/command.ts',
-      'cli/commands/local-start-api/command.ts',
+      'cli/commands/local-invoke/command.ts',
+      'cli/commands/local-profile-credentials-file.ts',
       'cli/commands/local-run-task/credentials.ts',
-    ]) {
-      expect(names, `${expected} dropped out of the population`).toContain(expected);
-    }
+      'cli/commands/local-start-api/command.ts',
+    ]);
   });
 });
