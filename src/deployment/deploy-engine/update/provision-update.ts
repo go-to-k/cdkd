@@ -174,6 +174,7 @@ export async function provisionUpdate(
   // next deploy rechecks.
   const healRowReadsRedacted =
     change.nestedChildHeal === true &&
+    change.nestedChildUnfinished !== true &&
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;

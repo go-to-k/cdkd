@@ -1,3 +1,4 @@
+import { nestedChildFailedOps } from '../../../deployment/nested-child-failed-ops.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import { plainOrDescribed } from '../../../utils/pasteable-command.js';
 import {
@@ -185,15 +186,31 @@ export async function previewNestedChildRevert(
     }
     const view: Record<string, ResourceState> = { ...childState.state.resources };
     const lines = [`      ${shown} replays its own journal:`];
+    const failed = nestedChildFailedOps(segments);
     for (let s = segments.length - 1; s >= 0; s--) {
       const childOps = splitImportedOps(segments[s]!.operations, segments[s]!);
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
+      for (const op of failed.rows.get(segments[s]!) ?? []) {
+        const below = nestedChildStackName(childStackName, op.logicalId);
+        lines.push(
+          ...(await previewNestedChildRevert(backend, below, region, runId, skipFinalSnapshot)).map(
+            (line) => `  ${line}`
+          )
+        );
+      }
       const childPlan = planRollback(childOps.replay, view, new Set<string>(), undefined, {
         outputsPublished: true,
       });
       for (const item of childPlan) lines.push(`    ${actionLabel(item, skipFinalSnapshot)}`);
       applyPlanToPreview(childPlan, view, skipFinalSnapshot);
+    }
+    for (const op of failed.left) {
+      lines.push(
+        `      - (left as-is) ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) — ` +
+          `its ${plainOrDescribed(op.changeType, 'change type')} FAILED mid-deploy; the rollback ` +
+          `does not undo it and keeps the journal, so re-deploy the top-level stack to converge`
+      );
     }
     if (lines.length === 1) lines.push('        (nothing to undo)');
     return withPointer(lines);

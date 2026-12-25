@@ -60,6 +60,7 @@ import {
   refuseMalformedState,
 } from '../state/malformed-resources-bag.js';
 import {
+  replayFailedOperations,
   replayRollback,
   type CompletedOperation,
   type RollbackExecutorContext,
@@ -102,6 +103,7 @@ import {
   ledgerForStack,
   withCreateTokenLedger,
 } from '../provisioning/providers/create-token-ledger.js';
+import { nestedChildFailedOps } from './nested-child-failed-ops.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
 import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
 
@@ -723,6 +725,7 @@ async function revertNestedChildScoped(args: {
     saver.begin();
     await snapshotSegmentSurvivors(execCtx, segments);
     holdStartedRotations(completedOps, true);
+    const failedOps = nestedChildFailedOps(segments);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
@@ -734,6 +737,16 @@ async function revertNestedChildScoped(args: {
             withCreateTokenLedger(childLedger, () =>
               withReplaySegmentStart(segment.timestamp, () =>
                 withNestedRevertRun(runId, async (inner) => {
+                  const failedRows = failedOps.rows.get(segment);
+                  const below =
+                    failedRows &&
+                    (await replayFailedOperations(
+                      failedRows,
+                      stateResources,
+                      childStackName,
+                      execCtx,
+                      { afterOp: save }
+                    ));
                   const replayed = await withPrintingSecrets(
                     journaledOrphanPrintingBag(
                       completedReplayEntries(split.replay),
@@ -750,7 +763,11 @@ async function revertNestedChildScoped(args: {
                       })
                   );
                   for (const [id, below] of inner.settled) settledBelow.set(id, below);
-                  return { ...replayed, warnings: replayed.warnings + inner.warnings };
+                  return {
+                    ...replayed,
+                    failures: replayed.failures + (below?.failures ?? 0),
+                    warnings: replayed.warnings + (below?.warnings ?? 0) + inner.warnings,
+                  };
                 })
               )
             )
@@ -830,6 +847,12 @@ async function revertNestedChildScoped(args: {
     }
     if (failures > 0) {
       refuse(`${failures} of its operation(s) failed to revert (see the warnings above).`);
+    }
+    if (failedOps.left.length > 0) {
+      refuse(
+        `the update of this nested stack failed on ${failedOps.left.map((op) => displayIdent(op.logicalId)).join(', ')}, ` +
+          `which this revert does not undo; the operations it had completed were reverted.`
+      );
     }
     if (warnings > 0) run.warnings += warnings;
     else run.settled.set(logicalId, settledBelow);

@@ -1,3 +1,4 @@
+import { childHoldsUnrevertedOperations } from '../../../deployment/unfinished-nested-children.js';
 import { warnOfFailedReadersBehind } from '../../../deployment/rollback-executor/readers-behind.js';
 import {
   noteRegeneratedSecrets,
@@ -306,19 +307,16 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         const orphaned = options.orphan?.includes(logicalId) === true;
         if (options.revertFailed && !orphaned) continue;
         const child = nestedChildStackName(stackName, logicalId);
-        const childJournal = await setup.stateBackend
-          .loadRollbackJournal(child, region)
-          .catch((error: unknown) => {
-            // Without --orphan the child's own revert refuses an unreadable journal.
-            if (orphaned) throw error;
-            return null;
-          });
-        const unreverted = (childJournal?.segments ?? []).some(
-          (s) =>
-            s.runId === segment.runId &&
-            s.reason !== NESTED_PENDING_PARENT_REASON &&
-            splitImportedOps(s.operations, s).replay.length > 0
-        );
+        const unreverted = await childHoldsUnrevertedOperations(
+          child,
+          region,
+          segment.runId,
+          (name, childRegion) => setup.stateBackend.loadRollbackJournal(name, childRegion)
+        ).catch((error: unknown) => {
+          // Without --orphan the child's own revert refuses an unreadable journal.
+          if (orphaned) throw error;
+          return false;
+        });
         if (unreverted) {
           throw new Error(
             `Nested stack ${plainOrDescribed(child, 'nested stack name')} failed during a deploy this journal records, and its ` +

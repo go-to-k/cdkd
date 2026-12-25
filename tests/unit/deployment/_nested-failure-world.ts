@@ -1,0 +1,240 @@
+/**
+ * A real deploy engine, nested stack provider, diff calculator and state backend over an in-memory
+ * S3 and an in-memory SSM, for deploys that fail inside a nested stack. The importing test file
+ * declares the mocks.
+ */
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { vi } from 'vite-plus/test';
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
+import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
+import { withNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
+import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
+import { JournalS3, type Proc } from '../state/_journal-s3.js';
+
+export const PARENT = 'Parent';
+export const REGION = 'us-east-1';
+const NESTED = 'AWS::CloudFormation::Stack';
+
+/** How the fault hits a write of the value `bad`: before it reaches AWS, or after. */
+export type Fault = 'refused' | 'applied';
+/** What a nested stack's value travels through. */
+export type Through = 'parameter' | 'template';
+
+export interface Shape {
+  /** Nested levels between the parent and the parameters. */
+  depth: 0 | 1 | 2;
+  through: Through;
+  /** The value of `/a`, updated before anything fails. */
+  value: string;
+  /** The value of `/x`, written after `/a`; undefined leaves `/x` out. */
+  x?: string;
+}
+
+let worlds = 0;
+
+export class World {
+  readonly aws = new Map<string, string>();
+  readonly s3 = new JournalS3(() => undefined);
+  readonly backend: S3StateBackend;
+  readonly writes: string[] = [];
+  readonly gets: string[] = [];
+  fault: Fault | undefined;
+  private runs = 0;
+  private readonly dir = mkdtempSync(join(tmpdir(), 'cdkd-nested-failure-'));
+
+  constructor() {
+    const proc: Proc = { id: 'p', dead: false, deletesFailed: 0 };
+    const client = this.s3.clientFor(proc);
+    const send = client.send.bind(client) as (command: unknown) => Promise<unknown>;
+    client.send = ((command: { constructor: { name: string }; input: { Key?: string } }) => {
+      if (command.constructor.name === 'GetObjectCommand') this.gets.push(String(command.input.Key));
+      return send(command);
+    }) as never;
+    this.backend = new S3StateBackend(client, { bucket: `nested-failure-${++worlds}`, prefix: 'cdkd' });
+  }
+
+  dispose(): void {
+    rmSync(this.dir, { recursive: true, force: true });
+  }
+
+  journals(): string[] {
+    return [...this.s3.objects.keys()]
+      .filter((key) => key.endsWith('/rollback-journal.json'))
+      .map((key) => key.split('/')[1]!)
+      .sort();
+  }
+
+  readonly leaf = {
+    create: vi.fn((_id: string, _type: string, props: Record<string, unknown>) => {
+      const name = String(props['Name']);
+      this.write(name, String(props['Value']));
+      return Promise.resolve({ physicalId: name, attributes: {} });
+    }),
+    update: vi.fn((_id: string, physicalId: string, _type: string, props: Record<string, unknown>) => {
+      this.write(physicalId, String(props['Value']));
+      return Promise.resolve({ physicalId, wasReplaced: false });
+    }),
+    delete: vi.fn((_id: string, physicalId: string) => {
+      this.aws.delete(physicalId);
+      return Promise.resolve(undefined);
+    }),
+    getAttribute: vi.fn(),
+    readCurrentState: vi.fn().mockResolvedValue(undefined),
+  } as unknown as ResourceProvider;
+
+  private write(name: string, value: string): void {
+    this.writes.push(`${name}=${value}`);
+    const fails = value === 'bad' && this.fault !== undefined;
+    if (!fails || this.fault === 'applied') this.aws.set(name, value);
+    if (fails) throw new Error(`refused ${name}`);
+  }
+
+  private readonly nested = new NestedStackProvider() as unknown as ResourceProvider;
+  private pick = (type: string): ResourceProvider => (type === NESTED ? this.nested : this.leaf);
+
+  readonly registry = {
+    getProvider: (type: string) => this.pick(type),
+    getProviderFor: (input: { resourceType: string }) => ({
+      provider: this.pick(input.resourceType),
+      provisionedBy: 'sdk',
+    }),
+    getRegisteredTypes: () => [],
+    validateResourceTypes: () => undefined,
+    validateResourceProperties: () => undefined,
+    ccRouteUnavailableReason: () => undefined,
+    setCustomResourceResponseBucket: () => undefined,
+  };
+
+  readonly lockManager = {
+    acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+    releaseLock: vi.fn().mockResolvedValue(undefined),
+    getLockInfo: vi.fn().mockResolvedValue(null),
+  };
+
+  readonly exportIndexStore = {
+    updateForStack: vi.fn().mockResolvedValue(undefined),
+    prefetch: vi.fn().mockResolvedValue(undefined),
+    lookup: vi.fn().mockResolvedValue(null),
+    patchEntry: vi.fn().mockResolvedValue(undefined),
+    removeStack: async () => ({ ok: true, heldIn: [] }),
+    loadCount: 1,
+  };
+
+  templates(shape: Shape): { parent: CloudFormationTemplate; nested: Record<string, string> } {
+    const named = shape.through === 'parameter';
+    const inner = {
+      ...(named && { Parameters: { V: { Type: 'String' }, XV: { Type: 'String' } } }),
+      Resources: {
+        A: parameter('/a', named ? { Ref: 'V' } : shape.value),
+        ...(shape.x !== undefined && {
+          X: { ...parameter('/x', named ? { Ref: 'XV' } : shape.x), DependsOn: 'A' },
+        }),
+      },
+    };
+    const hashed = named ? { ...shape, value: '', x: String(shape.x !== undefined) } : shape;
+    const values = { V: shape.value, XV: shape.x ?? 'none' };
+    if (shape.depth === 0) {
+      return { parent: { ...inner } as CloudFormationTemplate, nested: {} };
+    }
+    if (shape.depth === 1) {
+      return {
+        parent: { Resources: { Child: this.row('child', named ? values : undefined, hashed) } },
+        nested: { Child: this.file('child', inner) },
+      };
+    }
+    const middle = {
+      ...(named && { Parameters: { V: { Type: 'String' }, XV: { Type: 'String' } } }),
+      Resources: {
+        Grand: {
+          ...this.row('grand', named ? { V: { Ref: 'V' }, XV: { Ref: 'XV' } } : undefined, hashed),
+          Metadata: { 'aws:asset:path': 'grand.json' },
+        },
+      },
+    };
+    this.file('grand', inner);
+    return {
+      parent: { Resources: { Child: this.row('child', named ? values : undefined, hashed) } },
+      nested: { Child: this.file('child', middle) },
+    };
+  }
+
+  /** The URL carries the template's hash, as CDK's does: it moves only with the template. */
+  private row(name: string, parameters?: Record<string, unknown>, shape?: Shape) {
+    const hash = shape ? JSON.stringify([shape.value, shape.x]).replace(/\W/g, '-') : 'same';
+    return {
+      Type: NESTED,
+      Properties: {
+        TemplateURL: `https://s3.amazonaws.com/a/${name}-${hash}.json`,
+        ...(parameters && { Parameters: parameters }),
+      },
+    };
+  }
+
+  private file(name: string, template: unknown): string {
+    const path = join(this.dir, `${name}.json`);
+    writeFileSync(path, JSON.stringify(template));
+    return path;
+  }
+
+  async deploy(shape: Shape, options: Record<string, unknown> = {}) {
+    const { parent, nested } = this.templates(shape);
+    const dagBuilder = new DagBuilder();
+    const diffCalculator = new DiffCalculator();
+    const all = {
+      dryRun: false,
+      concurrency: 1,
+      eventRecorder: { runId: `run-${++this.runs}`, record: () => undefined },
+      ...options,
+    };
+    const engine = new DeployEngine(
+      this.backend,
+      this.lockManager as never,
+      dagBuilder,
+      diffCalculator,
+      this.registry as never,
+      all as never,
+      REGION,
+      this.exportIndexStore as never
+    );
+    return withNestedStackContext(
+      {
+        stateBackend: this.backend,
+        lockManager: this.lockManager as never,
+        providerRegistry: this.registry as never,
+        parentStackName: PARENT,
+        parentRegion: REGION,
+        accountId: '123456789012',
+        awsClients: {} as never,
+        stateBucket: 'b',
+        exportIndexStore: this.exportIndexStore as never,
+        nestedTemplates: nested,
+        dagBuilder,
+        diffCalculator,
+        options: all as never,
+      },
+      () => engine.deploy(PARENT, parent)
+    );
+  }
+
+  rollbackSetup() {
+    return {
+      stateBackend: this.backend,
+      lockManager: this.lockManager,
+      awsClients: {},
+      region: REGION,
+      bucket: 'b',
+      prefix: 'cdkd',
+      exportIndexStore: this.exportIndexStore,
+      dispose: () => undefined,
+    };
+  }
+}
+
+function parameter(name: string, value: unknown) {
+  return { Type: 'AWS::SSM::Parameter', Properties: { Name: name, Type: 'String', Value: value } };
+}

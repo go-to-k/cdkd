@@ -114,6 +114,7 @@ export type SecretTokensByParameter = ReadonlyMap<string, ReadonlySet<string>>;
 export interface ComputeStackDiffOptions {
   ssmNameHeal?: 'apply' | 'pending';
   forcedNestedChildRuns?: ReadonlySet<string>;
+  unfinishedChildren?: ReadonlySet<string>;
   stackTags?: Readonly<Record<string, string>>;
   parameters?: Record<string, unknown>;
   canonicalizeProperties?: CanonicalizePropertiesFn;

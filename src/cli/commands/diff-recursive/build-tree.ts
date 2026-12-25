@@ -1,3 +1,7 @@
+import {
+  unfinishedChildNote,
+  unfinishedNestedChildrenInBackend,
+} from '../../../deployment/unfinished-nested-children.js';
 import { ownNameHolderWarnings } from '../../../deployment/own-name-holder.js';
 import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
 import { deletedRowRecordTainted, maskDeletedSubtree } from './deleted-subtree-taint.js';
@@ -231,6 +235,17 @@ export async function buildDiffTree(args: {
   );
   const secretBearingAbove =
     parentHasSecretReference === true || templateHasSecretDynamicReference(template);
+  const unfinishedRead =
+    ssmNameHeal === 'pending'
+      ? undefined
+      : unfinishedNestedChildrenInBackend({
+          state,
+          template,
+          stackName,
+          region,
+          loadJournal: async (name, childRegion) =>
+            await stateBackend.loadRollbackJournal(name, childRegion),
+        });
   const nestedSsmCheck =
     ssmNameHeal === 'pending'
       ? undefined
@@ -245,6 +260,8 @@ export async function buildDiffTree(args: {
         });
   for (const row of nestedSsmCheck?.forcedRows ?? []) logger.info(nestedSsmNameRowNote(row));
   for (const row of nestedSsmCheck?.deferredRows ?? []) logger.info(nestedSsmNameDeferredNote(row));
+  const unfinishedChildren = await unfinishedRead;
+  for (const row of unfinishedChildren ?? []) logger.info(unfinishedChildNote(row));
   const ownSecretNames = taintedNamesOf(template, inheritedMixedSecretParameters);
   const passedSecretNames = crossStackPreview?.anyTainted()
     ? subtreeTaintedNames(
@@ -311,6 +328,7 @@ export async function buildDiffTree(args: {
           previewMaskedInputs: !isNestedChild,
           ...(ssmNameHeal && { ssmNameHeal }),
           ...(nestedSsmCheck && { forcedNestedChildRuns: nestedSsmCheck.forcedRows }),
+          ...(unfinishedChildren && { unfinishedChildren }),
           ...(stackTags && { stackTags }),
           nestedTemplates,
         }
