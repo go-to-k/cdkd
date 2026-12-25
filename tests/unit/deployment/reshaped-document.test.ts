@@ -70,6 +70,26 @@ describe('a document read back in another form', () => {
     );
   });
 
+  it('masks a text of a list only while no item shows the reference or a mask', () => {
+    const properties = { L: [{ T: 'as-is' }, { T: `x-${REF}` }] };
+    const masked = (texts: string[], sent: Record<string, unknown> = properties): unknown[] =>
+      (
+        withDocumentsMasked({ L: texts.map((T) => ({ T })) }, properties, {
+          isSecretReference,
+          sent,
+        })['L'] as { T: unknown }[]
+      ).map(({ T }) => T);
+    expect(masked(['as-is', 'x-q7Z'])).toEqual(['as-is', '***']);
+    // Neither item can be paired once AWS respells the public one.
+    expect(masked(['As-Is', 'x-q7Z', 'made'])).toEqual(['***', '***', '***']);
+    for (const placed of [`x-${REF}`, 'x-***']) {
+      expect(masked(['As-Is', placed, 'made'])).toEqual(['As-Is', placed, 'made']);
+    }
+    // This run resolved the value, so the walks by value judge the text.
+    const resolved = { L: [{ T: 'as-is' }, { T: 'x-q7Z' }] };
+    expect(masked(['as-is', 'edited'], resolved)).toEqual(['as-is', 'edited']);
+  });
+
   it('keeps a member the service adds to what was sent, and none it cannot vouch for', () => {
     const json = `{"a":"x-${REF}"}`;
     const added = { a: 'x-q7Z', id: 'made' };
