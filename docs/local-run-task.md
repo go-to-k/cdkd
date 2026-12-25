@@ -192,10 +192,11 @@ cdkd local run-task MyStack/MyService/TaskDef --host-port 80=8080 --host-port 44
 - cdkd warns and ignores the flag when no container publishes the container
   port.
 - The run stops before any container starts when the flag would publish one
-  host port from two port mappings, as it does for two containers that share
-  a container port.
+  host port from two port mappings of the same protocol, as it does for two
+  containers that share a container port.
 
-Before the containers start, cdkd logs where each container port answers.
+Before the containers start, cdkd logs where each container port answers. For
+a `HostPort` of `0` it says that Docker assigns the port, without the number.
 
 ### Networking edge cases
 

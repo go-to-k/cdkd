@@ -50,7 +50,7 @@ export function applyHostPortOverrides(
 function refuseOverrideCollision(task: PortTask, overrides: HostPortOverrides): void {
   const publishers = new Map<
     string,
-    { published: string; containers: string[]; containerPorts: Set<number> }
+    { published: string; containers: Set<string>; mappingsByContainerPort: Map<number, number> }
   >();
   for (const container of task.containers) {
     for (const pm of container.portMappings) {
@@ -59,22 +59,32 @@ function refuseOverrideCollision(task: PortTask, overrides: HostPortOverrides): 
       const key = injectiveKey(hostPort, pm.protocol);
       const entry = publishers.get(key) ?? {
         published: [hostPort, pm.protocol].join('/'),
-        containers: [],
-        containerPorts: new Set<number>(),
+        containers: new Set<string>(),
+        mappingsByContainerPort: new Map<number, number>(),
       };
-      entry.containers.push(container.name);
-      entry.containerPorts.add(pm.containerPort);
+      entry.containers.add(container.name);
+      entry.mappingsByContainerPort.set(
+        pm.containerPort,
+        (entry.mappingsByContainerPort.get(pm.containerPort) ?? 0) + 1
+      );
       publishers.set(key, entry);
     }
   }
+  const flagFor = (port: number): string => `--host-port ${port}=${overrides[port]}`;
   for (const entry of publishers.values()) {
-    if (entry.containers.length < 2) continue;
-    const flags = [...entry.containerPorts]
-      .filter((port) => overrides[port] !== undefined)
-      .map((port) => `--host-port ${port}=${overrides[port]}`);
-    if (flags.length === 0) continue;
+    const mappings = [...entry.mappingsByContainerPort.values()].reduce((a, b) => a + b, 0);
+    if (mappings < 2) continue;
+    const named = [...entry.mappingsByContainerPort.keys()].filter(
+      (port) => overrides[port] !== undefined
+    );
+    if (named.length === 0) continue;
+    const shared = named.filter((port) => (entry.mappingsByContainerPort.get(port) ?? 0) > 1);
+    const remedy =
+      shared.length > 0
+        ? safeMsg`The flag moves every port mapping of a container port and cannot name one container, so drop ${shared.map(flagFor).join(' and ')} and give each mapping its own HostPort in the task definition.`
+        : 'Give each container port its own host port.';
     throw new EcsTaskRunnerError(
-      safeMsg`${flags.join(' and ')} would publish host port ${entry.published} from more than one port mapping (containers ${entry.containers.join(', ')}), and Docker publishes a host port once. Give each container port its own host port, or change HostPort in the task definition where they share a container port.`
+      safeMsg`${named.map(flagFor).join(' and ')} would publish host port ${entry.published} from more than one port mapping (containers ${[...entry.containers].join(', ')}), and Docker publishes a host port once. ${remedy}`
     );
   }
 }

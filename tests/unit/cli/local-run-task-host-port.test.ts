@@ -195,8 +195,21 @@ describe('applyHostPortOverrides collisions', () => {
       }),
     ]);
     expect(() => applyHostPortOverrides(task, { 80: 9000 })).toThrow(
-      /--host-port 80=9000 would publish host port 9000\/tcp from more than one port mapping \(containers web, admin\)/
+      /--host-port 80=9000 would publish host port 9000\/tcp from more than one port mapping \(containers web, admin\).* drop --host-port 80=9000 and give each mapping its own HostPort/
     );
+  });
+
+  it('names a container once when it maps the shared container port twice', () => {
+    const task = makeTask([
+      makeContainer({
+        name: 'app',
+        portMappings: [
+          { containerPort: 80, hostPort: 8080, protocol: 'tcp' },
+          { containerPort: 80, hostPort: 8081, protocol: 'tcp' },
+        ],
+      }),
+    ]);
+    expect(() => applyHostPortOverrides(task, { 80: 9000 })).toThrow(/\(containers app\)/);
   });
 
   it('refuses a flag that lands on a host port another mapping already publishes', () => {
@@ -208,7 +221,9 @@ describe('applyHostPortOverrides collisions', () => {
         ],
       }),
     ]);
-    expect(() => applyHostPortOverrides(task, { 80: 8080 })).toThrow(/--host-port 80=8080 would/);
+    expect(() => applyHostPortOverrides(task, { 80: 8080 })).toThrow(
+      /--host-port 80=8080 would.* publishes a host port once\. Give each container port its own host port\.$/
+    );
   });
 
   it('accepts the same host port on tcp and udp, and a clash the flag did not cause', () => {
