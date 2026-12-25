@@ -725,6 +725,7 @@ function movedTestOf(
       neverRead: moved.neverRead,
       publicTokens,
       placed: placedKeysOf(properties),
+      isTemplate: moved.snapshot === undefined,
       maskedLeaves: observedMaskedLeavesOf({ observedMaskedLeaves: moved.maskedLeaves }),
     },
     readback,

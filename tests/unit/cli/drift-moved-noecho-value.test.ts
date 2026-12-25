@@ -953,18 +953,14 @@ describe('a secret that left its key in AWS', () => {
       own.h.live = structuredClone(own.live);
       return own;
     };
-    it.each(['Id', 'Key', 'HeaderName', 'unnamed', 'texts', 'nested'])('%s: an unchanged list is saved, unless a first snapshot finds members AWS added', async (list) => {
+    it.each(['Id', 'Key', 'HeaderName', 'unnamed', 'texts', 'nested'])('%s: an unchanged list is saved, and is no drift after it', async (list) => {
       for (const kind of kinds) for (const snapshot of ['own', 'none', 'in clear']) for (const isAdding of [true, false]) {
         const { h, state } = await deployList(list, kind, 2, 1, snapshot, true, isAdding);
         for (const saver of SAVERS) {
           const saved = await savedBy(saver, h, state);
           const name = [kind, snapshot, isAdding, saver].join(', ');
-          // Nothing tells a member AWS added from one added by hand, so a first snapshot is not taken.
-          const isKept = snapshot === 'none' && isAdding && list !== 'texts';
-          expect(log.lines.filter((line) => line.includes('left as recorded')), name).toHaveLength(isKept ? 1 : 0);
-          const { exit } = await verdictOf(h, saved);
-          if (isKept) expect(exit, name).toBe(1);
-          else expect(exit, name).not.toBe(1);
+          expect(log.lines.filter((line) => line.includes('left as recorded')), name).toEqual([]);
+          expect((await verdictOf(h, saved)).exit, name).not.toBe(1);
         }
       }
     });
@@ -1068,6 +1064,103 @@ describe('a secret that left its key in AWS', () => {
       );
     }, 36_000_000);
 
+    /** Lists as AWS returns them: members the template lacks stand in each item. */
+    const FILLED: Record<string, { items: (secret: unknown) => unknown[]; fill: (item: any) => unknown; publicOf: (items: any[]) => Bag; member: string }> = {
+      'containers of a task': {
+        items: (secret) => [
+          { Name: 'web', Image: 'nginx', Environment: [{ Name: 'MODE', Value: 'as-is' }, { Name: 'TOKEN', Value: secret }] },
+          { Name: 'side', Image: 'envoy', User: 'root' },
+        ],
+        fill: (item) => ({
+          User: 'by-aws',
+          ...item,
+          Environment: item.Environment ?? [],
+          Cpu: 0,
+          MemoryReservation: 65536,
+          Essential: true,
+          MountPoints: [],
+          VolumesFrom: [],
+          LogConfiguration: { LogDriver: 'json-file', Options: {} },
+        }),
+        publicOf: ([one]) => one,
+        member: 'Image',
+      },
+      'actions of a listener': {
+        items: (secret) => [
+          { Type: 'authenticate-oidc', Order: 1, AuthenticateOidcConfig: { ClientId: 'app', ClientSecret: secret, Issuer: 'https://i' } },
+          { Type: 'forward', Order: 2, TargetGroupArn: 'arn:tg' },
+        ],
+        fill: (item) =>
+          item.AuthenticateOidcConfig
+            ? { ...item, AuthenticateOidcConfig: { ...item.AuthenticateOidcConfig, Scope: 'openid', SessionCookieName: 'AWSELBAuthSessionCookie', SessionTimeout: 604800 } }
+            : { ...item, ForwardConfig: { TargetGroups: [{ TargetGroupArn: 'arn:tg', Weight: 1 }] } },
+        publicOf: ([one]) => one.AuthenticateOidcConfig,
+        member: 'Issuer',
+      },
+      'origins of a distribution': {
+        items: (secret) => [
+          { Id: 'o1', DomainName: 'a.example.com', OriginCustomHeaders: [{ HeaderName: 'X-Env', HeaderValue: 'prod' }, { HeaderName: 'X-Auth', HeaderValue: secret }] },
+        ],
+        fill: (item) => ({ ...item, OriginPath: '/by-aws', ConnectionAttempts: 3, ConnectionTimeout: 10, OriginShield: { Enabled: false }, S3OriginConfig: { OriginAccessIdentity: 'by-aws' } }),
+        publicOf: ([one]) => one,
+        member: 'DomainName',
+      },
+    };
+    const FILLED_KINDS = ['NoEcho parameter', 'digits of a NoEcho parameter', 'piece', 'base64'];
+    const deployFilled = async (name: string, kind: string): Promise<MovedHarness> => {
+      const { items, fill } = FILLED[name]!;
+      const h = await movedReadbackHarness({
+        ...PLAIN_ROUTE,
+        render: ({ Own, ...rest }) => ({ ...rest, Own: { ...Own, Origins: Own.Origins.map(fill) } }),
+      });
+      await h.deploy({ Own: { Origins: items(KINDS[kind]!.value), Comment: 'as-is' } }, { capture: false, extra: EXTRA });
+      return h;
+    };
+    const filledRows = Object.keys(FILLED).flatMap((name) => FILLED_KINDS.map((kind) => [name, kind] as const));
+    it.each(filledRows)('%s, %s: a first snapshot of what AWS filled is no drift, and shows a later edit', async (name, kind) => {
+      const { publicOf, member } = FILLED[name]!;
+      const { secret } = KINDS[kind]!;
+      const h = await deployFilled(name, kind);
+      const before = structuredClone(h.live);
+      for (const saver of SAVERS) {
+        h.live = structuredClone(before);
+        const saved = await savedBy(saver, h, h.states.get(STACK)!);
+        expect(log.lines.filter((line) => line.includes('left as recorded')), saver).toEqual([]);
+        const { observedProperties } = saved.resources['R']!;
+        expect(shows([log.lines, observedProperties], secret), saver).toBe(false);
+        // The names, the numbers and the declared texts are there, a text AWS added is masked.
+        const text = JSON.stringify(observedProperties);
+        expect(text.includes('by-aws') || text.includes('AWSELBAuthSessionCookie'), saver).toBe(false);
+        expect(publicOf((observedProperties!['Own'] as Bag)['Origins'])[member], saver).toBe(publicOf(h.live.model!['Own'].Origins)[member]);
+        expect((await verdictOf(h, saved)).exit, saver).toBe(0);
+        edit(h, (live) => void (publicOf(live['Own'].Origins)[member] = 'put by hand'));
+        const { output, exit } = await verdictOf(h, saved);
+        expect([exit, shows(output, secret)], saver).toEqual([1, false]);
+      }
+    });
+
+    it.each(filledRows)('%s, %s: an edit by hand before the first snapshot leaves the property as recorded', async (name, kind) => {
+      const { publicOf, member } = FILLED[name]!;
+      const { secret } = KINDS[kind]!;
+      const h = await deployFilled(name, kind);
+      const before = structuredClone(h.live);
+      const byHand: Record<string, (items: any[]) => void> = {
+        'an item added': (items) => void items.push({ ...structuredClone(items.at(-1)), Name: 'added-by-hand', Id: 'added-by-hand' }),
+        'a declared text changed': (items) => void (publicOf(items)[member] = 'put by hand'),
+        'the secret in a key name': (items) => void (publicOf(items)[`k-${secret}`] = 5),
+      };
+      for (const [what, change] of Object.entries(byHand)) {
+        h.live = structuredClone(before);
+        edit(h, (live) => change(live['Own'].Origins));
+        for (const saver of SAVERS) {
+          const saved = await savedBy(saver, h, h.states.get(STACK)!);
+          expect(log.lines.filter((line) => line.includes('Own left as recorded')), `${what}, ${saver}`).toHaveLength(1);
+          expect(shows([log.lines, saved.resources['R']], secret), `${what}, ${saver}`).toBe(false);
+          expect((await verdictOf(h, saved)).exit, `${what}, ${saver}`).toBe(1);
+        }
+      }
+    });
+
     const ROTATIONS: Record<string, (items: any[], secret: string) => void> = {
       'the item renamed, a new one under its name': (items, secret) => {
         items[1].HeaderName = 'item1-old';
@@ -1114,8 +1207,10 @@ describe('a secret that left its key in AWS', () => {
         for (const saver of SAVERS) {
           const saved = await savedBy(saver, h, state);
           expect(shows([log.lines, saved.resources['R']], secret), `${kind} ${saver}`).toBe(false);
-          expect(log.lines.filter((line) => line.includes('Own left as recorded')), `${kind} ${saver}`).toHaveLength(1);
-          if (!isMasked) expect((await verdictOf(h, saved)).exit, `${kind} ${saver}`).toBe(1);
+          // A first snapshot saves the text of a member that AWS can have added as the mask.
+          const isFilled = name === 'moved to a new member' && snapshot === 'none';
+          expect(log.lines.filter((line) => line.includes(isFilled ? 'Own saved with' : 'Own left as recorded')), `${kind} ${saver}`).toHaveLength(1);
+          if (!isMasked && !isFilled) expect((await verdictOf(h, saved)).exit, `${kind} ${saver}`).toBe(1);
         }
       }
     });
@@ -1189,6 +1284,25 @@ describe('a secret that left its key in AWS', () => {
       expect(log.lines.filter((line) => line.includes('Own left as recorded'))).toHaveLength(1);
       expect(log.lines.filter((line) => line.includes('0 resource(s) accepted'))).toHaveLength(1);
       expect(mockSaveState.mock.calls.at(-1)![2].resources['R'].ccRemovalShownKeys).toEqual(['Own']);
+    });
+
+    it('names the property, and keeps its notes, where only a public text took the place of a secret', async () => {
+      const h = await movedReadbackHarness(PLAIN_ROUTE);
+      const origins = [{ Value: KINDS['NoEcho parameter']!.value }, { Value: 'public' }];
+      await h.deploy({ Own: { Origins: origins, Comment: 'as-is' } }, { capture: false, extra: EXTRA });
+      // Drift reports no change of the list, as a mask is not compared.
+      edit(h, (live) => {
+        live['Own'].Origins[0].Value = 'public';
+        live['Own'].Comment = 'public';
+      });
+      const state = h.states.get(STACK)!;
+      state.resources['R']!.ccRemovalShownKeys = ['Own'];
+      const output = await drift(h, state, ['--accept', '--yes']);
+      expect(output).toContain('Own.Comment');
+      expect(output).not.toContain('Own.Origins:');
+      expect(log.lines.filter((line) => line.includes('Own left as recorded'))).toHaveLength(1);
+      const saved = mockSaveState.mock.calls.at(-1)![2].resources['R'];
+      expect([saved.observedProperties['Own'].Comment, saved.ccRemovalShownKeys]).toEqual(['as-is', ['Own']]);
     });
 
     it.each(['the public one edited', 'none'])('says nothing after an accept that saved each property: %s', async (name) => {
