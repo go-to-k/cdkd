@@ -34,15 +34,21 @@ STATE_KEY="${PREFIX}/state.json"
 LOCK_KEY="${PREFIX}/lock.json"
 
 TABLE_NAME="${STACK}-table"
-STREAM_NAME="${STACK}-stream"
+# Per run: Kinesis applies a stream's KMS key at most 25 times a rolling day, per stream name.
+STREAM_NAME="${STACK}-stream-$(date +%s)"
+export CDKD_TEST_STREAM_NAME="${STREAM_NAME}"
 QUEUE_NAME="${STACK}-queue"
 ROLE_NAME="${STACK}-role"
 GROUP_NAME="${STACK}-grp"
 SCHED_NAME="${STACK}-sched"
+RB_STREAM_NAME="${STACK}-rb-stream"
+RB_BAD_NAME="${STACK}-rb-bad"
+Q_ID="Q63C6E3AB"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR=""
 DESTROY_PID=""
+DIFF_VERDICT=""
 
 sweep_unrecorded_leftovers() {
   (
@@ -60,11 +66,15 @@ sweep_unrecorded_leftovers() {
     aws dynamodb delete-table --region "${REGION}" --table-name "${TABLE_NAME}" >/dev/null 2>&1
     aws kinesis delete-stream --region "${REGION}" --stream-name "${STREAM_NAME}" \
       --enforce-consumer-deletion >/dev/null 2>&1
-    local url
-    url="$(aws sqs get-queue-url --region "${REGION}" --queue-name "${QUEUE_NAME}" \
-      --query QueueUrl --output text 2>/dev/null)"
-    [ -n "${url}" ] && [ "${url}" != "None" ] \
-      && aws sqs delete-queue --region "${REGION}" --queue-url "${url}" >/dev/null 2>&1
+    aws kinesis delete-stream --region "${REGION}" --stream-name "${RB_STREAM_NAME}" \
+      --enforce-consumer-deletion >/dev/null 2>&1
+    local url q
+    for q in "${QUEUE_NAME}" "${RB_BAD_NAME}"; do
+      url="$(aws sqs get-queue-url --region "${REGION}" --queue-name "${q}" \
+        --query QueueUrl --output text 2>/dev/null)"
+      [ -n "${url}" ] && [ "${url}" != "None" ] \
+        && aws sqs delete-queue --region "${REGION}" --queue-url "${url}" >/dev/null 2>&1
+    done
     local pol
     for pol in $(aws iam list-role-policies --role-name "${ROLE_NAME}" \
       --query 'PolicyNames[]' --output text 2>/dev/null); do
@@ -362,7 +372,7 @@ redeploy_after_removal() { # usage: redeploy_after_removal kill|force-quit
     echo "FAIL: removal-$1: the deploy adding the stream back left it missing from AWS" >&2
     exit 1
   fi
-  n="$(grep -cF 'was deleted by an earlier cdkd deploy; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
+  n="$(grep -cF 'was deleted by an earlier cdkd deploy or rollback; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
   if [ "${n}" -ne 1 ]; then
     echo "FAIL: removal-$1: expected 1 re-created line naming the interrupted deploy, got ${n}" >&2
     exit 1
@@ -480,7 +490,7 @@ redeploy_reverted_replacement() { # usage: redeploy_reverted_replacement kill|fo
   key="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
     --query 'Table.KeySchema[?KeyType==`HASH`].AttributeName | [0]' --output text)" || return 1
   [ "${key}" = "pk" ] || { echo "FAIL: replace-$1: the table's partition key is ${key}, expected pk" >&2; exit 1; }
-  n="$(grep -cF 'was deleted by an earlier cdkd deploy; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
+  n="$(grep -cF 'was deleted by an earlier cdkd deploy or rollback; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
   if [ "${n}" -ne 1 ]; then
     echo "FAIL: replace-$1: expected 1 re-created line naming the interrupted deploy, got ${n}" >&2
     exit 1
@@ -492,6 +502,145 @@ redeploy_reverted_replacement() { # usage: redeploy_reverted_replacement kill|fo
     echo "FAIL: replace-$1: state.json still carries a marker after the deploy settled it" >&2
     exit 1
   fi
+}
+
+# The rollback stream's status, "gone" once AWS no longer lists it.
+rb_stream_status() {
+  if gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RB_STREAM_NAME}"; then
+    echo "gone"
+    return 0
+  fi
+  aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RB_STREAM_NAME}" \
+    --query StreamDescriptionSummary.StreamStatus --output text \
+    || { gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RB_STREAM_NAME}" || return 1; echo "gone"; }
+}
+
+# A deploy adding RbStream, changing the queue in place and adding RbBad, which AWS refuses: the
+# automatic rollback reverts the queue first, then deletes RbStream. Killed once AWS reports
+# RbStream no longer ACTIVE, before the rollback's step save drops its record (#9242).
+run_interrupted_rollback() { # usage: run_interrupted_rollback kill
+  local mode="$1" log="${LOG_DIR}/rollback-$1.log" rc waited=0 status=""
+  CDKD_TEST_ROLLBACK=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes >"${log}" 2>&1 &
+  DESTROY_PID=$!
+  while true; do
+    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
+      echo "FAIL: rollback-${mode}: the deploy exited before its rollback's delete could be interrupted" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    if grep -qF 'Rollback: Deleting created resource RbStream' <<<"$(strip_ansi "${log}")"; then
+      status="$(rb_stream_status)" || return 1
+      [ "${status}" = "ACTIVE" ] || break
+    fi
+    if [ "${waited}" -ge 600 ]; then
+      echo "FAIL: rollback-${mode}: the rollback's delete of RbStream did not start within 600 polls" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    sleep 0.5
+    waited=$((waited + 1))
+  done
+  kill -KILL "${DESTROY_PID}"
+  rc=0
+  wait "${DESTROY_PID}" || rc=$?
+  DESTROY_PID=""
+  echo "    deploy output (rc ${rc}, RbStream ${status} at the stop):"
+  sed 's/^/      | /' "${log}"
+  if [ "${rc}" -ne 137 ]; then
+    echo "FAIL: rollback-${mode}: the deploy exited ${rc}, expected 137" >&2
+    exit 1
+  fi
+  if ! grep -qF "Rollback: ${Q_ID} restored successfully" <<<"$(strip_ansi "${log}")"; then
+    echo "FAIL: rollback-${mode}: the rollback did not revert ${Q_ID} before the stop, so no revert was interrupted" >&2
+    exit 1
+  fi
+}
+
+# Before the redeploy: RbStream's record kept under a deploy marker, the queue's record reverted.
+# Prints the verdict line; the arm fails on it after the symptom check.
+rollback_marker_verdict() { # usage: rollback_marker_verdict kill
+  local body
+  body="$(state_body)" || { echo "FAIL: rollback-$1: no state.json after the interrupted rollback"; return 0; }
+  if ! jq -e '.resources | has("RbStream")' <<<"${body}" >/dev/null; then
+    echo "FAIL: rollback-$1: RbStream's record left state before the stop, so nothing was interrupted"
+    return 0
+  fi
+  if ! jq -e '.destroyUnsettled.by == "deploy" and ((.destroyUnsettled.inFlight // []) | index("RbStream")) != null' <<<"${body}" >/dev/null; then
+    echo "FAIL: rollback-$1: state.json keeps RbStream with no deploy marker naming it: $(jq -c '.destroyUnsettled // null' <<<"${body}")"
+    return 0
+  fi
+  if ! jq -e --arg id "${Q_ID}" '.resources[$id].properties | has("VisibilityTimeout") | not' <<<"${body}" >/dev/null; then
+    echo "FAIL: rollback-$1: state.json keeps ${Q_ID} at the failed deploy's VisibilityTimeout after its revert"
+    return 0
+  fi
+  echo "OK: rollback-$1: state.json keeps RbStream, marked $(jq -c '.destroyUnsettled | del(.since)' <<<"${body}"), and ${Q_ID} reverted"
+}
+
+# Fix forward: the same change with RbBad valid. RbStream is re-created and the queue updated.
+redeploy_fixed_forward() { # usage: redeploy_fixed_forward kill
+  local log="${LOG_DIR}/forward-$1.log" n status vt url planned waited=0
+  while true; do
+    status="$(rb_stream_status)" || return 1
+    [ "${status}" = "DELETING" ] || break
+    if [ "${waited}" -ge 60 ]; then
+      echo "FAIL: rollback-$1: RbStream was still DELETING after 300 s" >&2
+      exit 1
+    fi
+    sleep 5
+    waited=$((waited + 1))
+  done
+  if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}" >/dev/null 2>&1; then
+    node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
+      --stack-region "${REGION}" --yes
+  fi
+  # The preview must plan what the deploy does: RbStream created, the queue updated.
+  DIFF_VERDICT="OK"
+  if CDKD_TEST_ROLLBACK=true CDKD_TEST_ROLLBACK_FIXED=true node "${LOCAL_DIST}" diff "${STACK}" --json \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null \
+    >"${LOG_DIR}/diff-$1.json" 2>"${LOG_DIR}/diff-$1.err"; then
+    planned="$(node -e '
+      const nodes = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+      const of = (id) => nodes.flatMap((n) => n.changes).find((c) => c.logicalId === id)?.changeType ?? "NONE";
+      console.log(`RbStream=${of("RbStream")} ${process.argv[2]}=${of(process.argv[2])}`);
+    ' "${LOG_DIR}/diff-$1.json" "${Q_ID}")" || return 1
+    [ "${planned}" = "RbStream=CREATE ${Q_ID}=UPDATE" ] \
+      || DIFF_VERDICT="FAIL: rollback-$1: cdkd diff planned '${planned}', expected 'RbStream=CREATE ${Q_ID}=UPDATE'"
+  else
+    DIFF_VERDICT="FAIL: rollback-$1: cdkd diff failed: $(tail -5 "${LOG_DIR}/diff-$1.err")"
+  fi
+  echo "    diff: ${DIFF_VERDICT}"
+  CDKD_TEST_ROLLBACK=true CDKD_TEST_ROLLBACK_FIXED=true node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${log}" 2>&1 || {
+    echo "FAIL: rollback-$1: the fix-forward deploy failed:" >&2
+    cat "${log}" >&2
+    exit 1
+  }
+  sed 's/^/      | /' "${log}"
+  status="$(rb_stream_status)" || return 1
+  [ "${status}" = "ACTIVE" ] || { echo "FAIL: rollback-$1: the fix-forward deploy left RbStream ${status}" >&2; exit 1; }
+  url="$(aws sqs get-queue-url --region "${REGION}" --queue-name "${QUEUE_NAME}" --query QueueUrl --output text)" || return 1
+  vt="$(aws sqs get-queue-attributes --region "${REGION}" --queue-url "${url}" \
+    --attribute-names VisibilityTimeout --query Attributes.VisibilityTimeout --output text)" || return 1
+  [ "${vt}" = "60" ] || { echo "FAIL: rollback-$1: the queue's VisibilityTimeout is ${vt} after the fix-forward deploy, expected 60" >&2; exit 1; }
+  n="$(grep -cF 'was deleted by an earlier cdkd deploy or rollback; re-creating it.' <<<"$(strip_ansi "${log}")" || true)"
+  if [ "${n}" -ne 1 ]; then
+    echo "FAIL: rollback-$1: expected 1 re-created line naming the interrupted rollback, got ${n}" >&2
+    exit 1
+  fi
+  if jq -e 'has("destroyUnsettled")' <<<"$(state_body)" >/dev/null; then
+    echo "FAIL: rollback-$1: state.json still carries a marker after the deploy settled it" >&2
+    exit 1
+  fi
+  echo "    OK: rollback-$1: the fix-forward deploy re-created RbStream and updated the reverted queue"
+}
+
+# Back to the base template, so the final destroy meets the fixture's own resources only.
+restore_after_rollback() { # usage: restore_after_rollback kill
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  assert_gone "rollback-$1: RbStream left after the base template's deploy" \
+    aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RB_STREAM_NAME}"
+  assert_all_live "rollback-$1" || { echo "FAIL: rollback-$1: an AWS read failed while checking the resources" >&2; exit 1; }
 }
 
 if [ -z "${STATE_BUCKET:-}" ]; then
@@ -558,6 +707,22 @@ for mode in ${CDKD_INTEG_REPLACE_STOP_MODES:-kill force-quit}; do
   case "${verdict}" in FAIL:*) echo "${verdict}" >&2; exit 1 ;; esac
 done
 
+# CDKD_INTEG_ROLLBACK_STOP_MODES likewise for the automatic-rollback arm (#9242).
+for mode in ${CDKD_INTEG_ROLLBACK_STOP_MODES:-kill}; do
+  [ "${mode}" = "none" ] && continue
+  case "${mode}" in kill) ;; *) echo "FAIL: unknown rollback stop mode '${mode}'" >&2; exit 1 ;; esac
+  echo "==> Phase: failed deploy whose automatic rollback is interrupted by ${mode} while AWS deletes RbStream"
+  run_interrupted_rollback "${mode}" || { echo "FAIL: rollback-${mode}: an AWS read failed" >&2; exit 1; }
+  verdict="$(rollback_marker_verdict "${mode}")"
+  echo "    ${verdict}"
+  echo "==> Phase: fix-forward deploy after the ${mode}"
+  redeploy_fixed_forward "${mode}" || { echo "FAIL: rollback-${mode}: an AWS read failed" >&2; exit 1; }
+  case "${verdict}" in FAIL:*) echo "${verdict}" >&2; exit 1 ;; esac
+  case "${DIFF_VERDICT}" in FAIL:*) echo "${DIFF_VERDICT}" >&2; exit 1 ;; esac
+  echo "==> Phase: deploy the base template after the rollback arm"
+  restore_after_rollback "${mode}"
+done
+
 echo "==> Final: destroy to completion"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "state.json still present after the final destroy" \
@@ -574,6 +739,10 @@ assert_gone "schedule ${SCHED_NAME} left after destroy" \
   aws scheduler get-schedule --region "${REGION}" --name "${SCHED_NAME}" --group-name "${GROUP_NAME}"
 assert_gone "schedule group ${GROUP_NAME} left after destroy" \
   aws scheduler get-schedule-group --region "${REGION}" --name "${GROUP_NAME}"
+assert_gone "stream ${RB_STREAM_NAME} left after destroy" \
+  aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RB_STREAM_NAME}"
+assert_gone "queue ${RB_BAD_NAME} left after destroy" \
+  aws sqs get-queue-url --region "${REGION}" --queue-name "${RB_BAD_NAME}"
 echo "    OK: every resource and state.json are gone"
 
 echo ""

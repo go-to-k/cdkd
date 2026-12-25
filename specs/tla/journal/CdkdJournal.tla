@@ -24,6 +24,7 @@
      src/state/s3-state-backend/rollback-journal.ts
      src/state/s3-state-backend/state-record.ts
      src/cli/commands/rollback/replay.ts
+     src/deployment/rollback-executor/replay-delete-marks.ts
      src/cli/commands/rollback/deferred-readers.ts
      src/cli/commands/rollback/ledger-hold.ts
      src/cli/commands/destroy-runner/ledger-only-creates.ts
@@ -59,6 +60,9 @@
                    superseded segment's completed ops; newest-first loop
      RbAct         rollback-executor/plan/classify.ts#classifyRollbackOp (CREATE: delete iff state record
                    has the op's physical id), (in-place UPDATE: revert iff same id)
+     RbAct         (a CREATE's delete) is preceded by the destroyUnsettled save
+                   (replay-delete-marks.ts#markedReplayDelete, #9242), guarded by Reconcile;
+                   a kill between the two leaves only a marker over a live row
      RbSave        replay.ts#saveState per-op state save
      RbPop         replay.ts#runRollbackReplay -> deferred-readers.ts#popCarryingMoves -> rollback-journal.ts#popRollbackJournalSegment;
                    the last pop of a first deploy's journal: replay.ts#runRollbackReplay -> ledger-hold.ts#removeFullyRolledBackRecord
@@ -145,7 +149,7 @@ VARIABLES aws, props, pidRes, st, jr, ledger,
           dsNamed,  \* the running destroy's snapshot, at its start, of the physical ids
                     \* the record and the journal name (#7710; the code's namedAtStart)
           mark,     \* state.json's destroyUnsettled (#9194): its records may name deleted resources
-          dsGone    \* ghost: every pid a destroy deleted
+          dsGone    \* ghost: every pid a destroy or a rollback deleted
 
 vars == <<aws, props, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved,
           nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend,
@@ -295,13 +299,17 @@ RbAct(op) ==      \* classify.ts#classifyRollbackOp (CREATE), (in-place UPDATE)
   /\ pc = "rb" /\ rbPend = NoOp /\ rbLetGo = {} /\ op \in rbOps
   /\ IF st[op.r] = op.pid
      THEN /\ IF op.kind = "C" THEN aws' = aws \ {op.pid} ELSE aws' = aws
+          /\ dsGone' = IF op.kind = "C" THEN dsGone \cup {op.pid} ELSE dsGone
+          \* #9242: the destroyUnsettled save lands before the delete is sent
+          \* (replay-delete-marks.ts#markedReplayDelete); the step's save keeps it.
+          /\ mark' = (mark \/ (Reconcile /\ op.kind = "C"))
           /\ IF op.kind = "U" THEN props' = [props EXCEPT ![op.pid] = op.prev]
                               ELSE props' = props
           /\ rbPend' = op /\ rbOps' = rbOps
           /\ staleAct' = (staleAct \/ rbSeg < lastSuccess)
      ELSE /\ rbOps' = rbOps \ {op}       \* skip-already-done / skip-mismatch
           /\ UNCHANGED <<mark, dsGone, dsNamed, rec, isInit, rbLetGo, aws, props, rbPend, staleAct>>
-  /\ UNCHANGED <<mark, dsGone, dsNamed, rec, isInit, rbLetGo, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
+  /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, lastSuccess, popped, dupPop, sup, atStart>>
 
 RbSave ==         \* replay.ts#saveState
@@ -477,7 +485,7 @@ PopOnce == ~dupPop
 \* P4: when nothing runs, no journal segment predates the last successful deploy.
 \* With #7524's fix a stale segment may survive (a kill before the delete) but
 \* is inert: the success that superseded it names it in state.json.
-\* P6 (#9194): a deploy's success save names no resource a destroy deleted.
+\* P6 (#9194, #9242): a deploy's success save names no resource a destroy or a rollback deleted.
 DeployConverges == pc = "settle" => \A r \in Res : st[r] \notin dsGone
 
 NoStaleJournal == pc = "idle" => \A i \in 1..Len(jr) :

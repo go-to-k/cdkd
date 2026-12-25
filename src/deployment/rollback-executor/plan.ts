@@ -40,6 +40,7 @@ export {
   isReplacementOrphan,
   isReplacedRecord,
   failedOpOwnRecord,
+  keptAccessKeyRecord,
   markProvenDistinctFromRecord,
   isProvenDistinctRecord,
   recordUnderIdIsNotOwn,

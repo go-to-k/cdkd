@@ -111,6 +111,12 @@ import {
 } from './nested-child-failed-ops.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
 import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
+import {
+  replayDeleteMarks,
+  revertGate,
+  settlingAfterOp,
+} from './rollback-executor/replay-delete-marks.js';
+import { RevertWriteMarks } from './rollback-executor/revert-write-marks.js';
 
 export const NESTED_PENDING_PARENT_REASON = 'nested-pending-parent' as const;
 
@@ -609,6 +615,7 @@ async function revertNestedChildScoped(args: {
     // Stays false during the replay: restore outputs/reads only if no op failed, or consumers read
     // old exports over unreverted resources.
     let restoring = false;
+    let reverts: RevertWriteMarks | undefined;
     const { skippedOutputs: _dropped, ...carried } = withoutSuperseded(base);
     const next = (): StackState => ({
       ...carried,
@@ -619,7 +626,7 @@ async function revertNestedChildScoped(args: {
       ),
       version: STATE_SCHEMA_VERSION_CURRENT,
       region,
-      resources: { ...stateResources },
+      resources: { ...(reverts?.overlay(stateResources) ?? stateResources) },
       ...orphansAfterRollback(base, mintedOrphans),
       ...retiredAfterRollback(base, mintedOrphans, rolledBackCreates),
       ...(restoring && restoredOutputs && { outputs: { ...restoredOutputs.outputs } }),
@@ -713,6 +720,27 @@ async function revertNestedChildScoped(args: {
       nestedTemplates: undefined,
     };
 
+    execCtx.deleteMarks = replayDeleteMarks(
+      base,
+      async (onStart) => {
+        onStart();
+        await save();
+        if (displacedUnsaved || !saver.persisted()) throw new Error('the state was not saved');
+      },
+      childStackName
+    );
+    execCtx.beforeRevert = revertGate(
+      () => reverts,
+      async () => {
+        await save();
+        return !displacedUnsaved && saver.persisted();
+      },
+      childStackName
+    );
+    const saveAfterStep = settlingAfterOp(execCtx.deleteMarks, async (id) => {
+      reverts?.done(id);
+      await save();
+    });
     const noteFailures = trackNestedRevert(childStackName, region);
     let failures = 0;
     let warnings = 0;
@@ -744,6 +772,7 @@ async function revertNestedChildScoped(args: {
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
+      reverts = new RevertWriteMarks(split.replay, stateResources);
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
@@ -752,7 +781,7 @@ async function revertNestedChildScoped(args: {
                 withNestedRevertRun(runId, async (inner) => {
                   const failed = failedOps.replay.get(segment);
                   const options = {
-                    afterOp: save,
+                    afterOp: saveAfterStep,
                     onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
                     onRolledBackCreate: (create: RolledBackCreate) =>
                       rolledBackCreates.push(create),

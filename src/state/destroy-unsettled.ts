@@ -35,7 +35,7 @@ export function unsettledRunHead(
   stackName: string
 ): string {
   return unsettledByDeploy(state)
-    ? safeMsg`The last cdkd deploy of ${stackName} did not confirm deleting the resources it removed from its template or replaced`
+    ? safeMsg`The last cdkd deploy or rollback of ${stackName} did not confirm deleting the resources it removed from its template, replaced or rolled back`
     : safeMsg`The last cdkd destroy of ${stackName} was interrupted`;
 }
 
