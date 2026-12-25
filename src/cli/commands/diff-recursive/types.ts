@@ -1,3 +1,4 @@
+import type { SsmWrites } from '../../../analyzer/run-ssm-writes.js';
 import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import type { MovedTo, RefactorSides } from '../../../analyzer/refactor-hints.js';
 import type {
@@ -79,6 +80,8 @@ export interface StackDiffResult {
   };
   childStackTags?: ReadonlyMap<string, Record<string, string> | undefined>;
   readsMoved: (nestedOutputs: MovedNestedOutputs) => (value: unknown) => boolean;
+  /** What this stack's own resources write to SSM, by logical ID. */
+  ssmWrites: (nestedOutputs: MovedNestedOutputs) => Promise<Map<string, SsmWrites>>;
   movedOutputs: (
     nestedOutputs: MovedNestedOutputs,
     parentRow: ParentRowInputs
@@ -154,6 +157,8 @@ export interface ComputeStackDiffOptions {
   parentMovedParameters?: ReadonlySet<string>;
   parentSecretParameters?: ReadonlySet<string>;
   mayWriteSsm?: MayWriteSsm;
+  /** What the deploy has written to SSM by the time it reaches this stack. */
+  ssmWritesBefore?: SsmWrites;
   /**
    * Set for the user-named stack only: a child's preview never resolves parent-supplied secrets
    * and could report a false change.
