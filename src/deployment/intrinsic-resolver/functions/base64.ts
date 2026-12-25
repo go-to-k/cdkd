@@ -79,7 +79,7 @@ export async function resolveBase64(
   // Needles match literally, so register the encoding. Template-only input ignores the position
   // twin: a literal may equal a masked piece.
   const inputLogText = logTextOfLeaf(resolver, resolvedValue, context);
-  const positioned = !composedOfTemplateText(value) && inputLogText !== resolvedValue;
+  const positioned = !composedOfTemplateText(value, context.template) && inputLogText !== resolvedValue;
   if (
     context.recordedSecretValues &&
     (positioned ||

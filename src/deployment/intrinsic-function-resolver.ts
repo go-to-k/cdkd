@@ -284,7 +284,7 @@ export class IntrinsicFunctionResolver {
       recordTaintedCrossStackValue(context, value);
     }
     if (typeof value === 'string') {
-      const key = reresolved ? crossStackSourceKey(source) : undefined;
+      const key = crossStackSourceKey(source);
       const read =
         key !== undefined && context.recordedSecretValues !== undefined
           ? crossStackReadResolutionOf(context.recordedSecretValues, key, value)

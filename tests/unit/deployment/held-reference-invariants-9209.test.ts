@@ -43,6 +43,11 @@ const TEXTS: Record<string, readonly [string, string, string]> = {
     `a ${secret('long')} b ${OTHER_PUBLIC}`,
     'a plain-secret-value b public-text',
   ],
+  'short and mixed': [
+    `${PUBLIC}-${secret('short')}`,
+    `${OTHER_PUBLIC}-${secret('short')}`,
+    'public-text-q7',
+  ],
   script: [script(secret('long')), script(secret('short')), script('plain-secret-value')],
 };
 
@@ -139,6 +144,9 @@ const LEVELS: Record<string, (w: World, form: Form, inputs: Inputs) => Bag> = Ob
     'given its base64': (w: World, own: Bag) => ({
       C: w.nested({ Parameters: NAMES, ...own }, pass(base64(Y))),
     }),
+    'given the base64 of a mapping entry': (w: World, own: Bag) => ({
+      C: w.nested({ Parameters: NAMES, ...own }, pass(base64(ENTRY))),
+    }),
     'given a mapping entry': (w: World, own: Bag) => ({
       C: w.nested({ Parameters: NAMES, ...own }, pass(ENTRY)),
     }),
@@ -207,8 +215,8 @@ const rows: Rows = Object.entries(FORMS).flatMap(([name, form]) =>
   )
 );
 
-/** No cdkd reads the masked output of a nested stack that does not run again. */
-const UNREADABLE = /holds only the redaction mask for this output/;
+const REFUSED = /^F .* requires replacement .* MasterUsername.* stateful resource/;
+const TOO_SHORT_TO_PIN = /that value is shorter than four characters/;
 const TEXT_AT_AWS = /AWS (?:may hold|holds) the text/;
 
 const OUTPUTS = ['given an output of a sibling', 'an output of a child'];
@@ -217,8 +225,10 @@ const OUTPUTS = ['given an output of a sibling', 'an output of a child'];
 const shownUnproven = (form: Form, text: string, level: string, move: string): boolean =>
   text !== 'public' &&
   (level === 'given its base64' ||
-    OUTPUTS.includes(level) ||
-    (form === FORMS['a selected part'] && move === 'another reference'));
+    level === 'given the base64 of a mapping entry' ||
+    (form === FORMS['a selected part'] &&
+      level.startsWith('given on') &&
+      (text === 'short and mixed' || move === 'another reference')));
 
 beforeEach(resetDoubles);
 
@@ -255,31 +265,47 @@ describe.each(MOVES)('%s', (move) => {
       other: move === 'a value beside it' ? 'lit-two' : 'lit-one',
     };
     const second = await run(to);
+    // A version under four characters is not read again, so its reader gets the current one.
+    const repinned =
+      move === 'rotation' &&
+      text === 'short and mixed' &&
+      OUTPUTS.includes(level) &&
+      second.sent.includes('create');
     expect(second.lines).not.toMatch(TEXT_AT_AWS);
-    if (second.sent.includes('create')) expect(second.shown).toHaveLength(1);
-    if (move === 'nothing' || move === 'rotation') {
-      // An output counts as its value, so its rotation is a change, which the diff lists.
-      const listed = move === 'rotation' && OUTPUTS.includes(level) && second.shown.length > 0;
-      if (!UNREADABLE.test(second.error) && !listed) {
-        expect(second).toMatchObject({ error: '', sent: [] });
+    if (repinned) expect(second.lines).toMatch(TOO_SHORT_TO_PIN);
+    else if (second.sent.includes('create')) expect(second.shown).toHaveLength(1);
+    // Only a database refuses its replacement, and only where its value changed. Main refuses the
+    // same rows but the three that read a mixed text through an output, where it sends nothing.
+    const refused =
+      form === FORMS['a name that cannot be replaced'] &&
+      (move === 'another reference' || (move === 'its own value' && text !== 'public'));
+    if (refused) {
+      expect(second.error).toMatch(REFUSED);
+      expect(second.sent).toEqual([]);
+    } else {
+      expect(second.error).toBe('');
+      if ((move === 'nothing' || move === 'rotation') && !repinned) expect(second.sent).toEqual([]);
+      if (move !== 'rotation') {
+        const right = new World([]);
+        expect(await right.deploy(LEVELS[level]!(right, form, to))).toBeUndefined();
+        // Never sent, as before: no deploy compares what a function makes of a child's output.
+        const unseen =
+          form === FORMS['alone'] &&
+          text !== 'public' &&
+          level === 'an output of a child' &&
+          move === 'another reference';
+        if (unseen) {
+          expect(second.sent).toEqual([]);
+          expect(w.live.get('F')).not.toEqual(right.live.get('F'));
+        } else expect(w.live.get('F')).toEqual(right.live.get('F'));
       }
     }
 
-    // As before, a reader gets the new reference of a sibling's output one deploy later, or not.
-    const late = OUTPUTS.includes(level) && move === 'another reference';
-    const expectRight = async (): Promise<void> => {
-      const right = new World([]);
-      expect(await right.deploy(LEVELS[level]!(right, form, to))).toBeUndefined();
-      expect(w.live.get('F')).toEqual(right.live.get('F'));
-    };
-    if (move !== 'rotation' && second.error === '' && !late) await expectRight();
-
     const third = await run(to);
     expect(third.lines).not.toMatch(TEXT_AT_AWS);
-    // The update that a database cannot take fails again.
-    if (UNREADABLE.test(third.error) || second.error !== '') return;
-    if (late && level === 'an output of a child' && form.key === 'FunctionName') await expectRight();
-    expect(third).toMatchObject({ error: '', sent: [] });
+    expect(third.sent).toEqual([]);
+    if (refused) return expect(third.error).toMatch(REFUSED);
+    expect(third.error).toBe('');
     if (!shownUnproven(form, text, level, move)) expect(third.shown).toEqual([]);
   });
 });

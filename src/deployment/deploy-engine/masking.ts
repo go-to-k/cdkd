@@ -209,7 +209,7 @@ export const OUTPUTS_PASS_FOLD: RecordingPolicy = {
   'mask-only-marks': 'carry',
   'reference-provenance': 'carry',
   'physical-name-copies': 'carry',
-  'public-proofs': 'withhold',
+  'public-proofs': 'carry',
   'secret-consumption': 'carry',
   'leaf-resolutions': 'carry',
 };

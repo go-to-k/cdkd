@@ -141,7 +141,11 @@ export class World {
       validateResourceProperties: () => undefined,
       ccRouteUnavailableReason: () => undefined,
     };
-    const lockManager = { acquireLockWithRetry: async () => true, releaseLock: async () => undefined };
+    const lockManager = {
+      acquireLockWithRetry: async () => true,
+      releaseLock: async () => undefined,
+      getLockInfo: async () => null,
+    };
     const exportIndexStore = {
       updateForStack: async () => undefined,
       prefetch: async () => undefined,
