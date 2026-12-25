@@ -228,7 +228,13 @@ function holdsLoneMask(value: unknown, desired: unknown): boolean {
     );
   }
   if (Array.isArray(value)) {
-    return desired === undefined && value.some((entry) => holdsLoneMask(entry, undefined));
+    const wanted: unknown[] = Array.isArray(desired) ? desired : [];
+    return value.some((entry) =>
+      holdsLoneMask(
+        entry,
+        wanted.find((other) => sharesIdentity(other, entry))
+      )
+    );
   }
   return desired === undefined && isRedactedRecordedValue(value);
 }

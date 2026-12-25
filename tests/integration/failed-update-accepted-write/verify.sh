@@ -34,9 +34,8 @@ cleanup() {
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
-    for key in state.json lock.json rollback-journal.json; do
-      aws s3 rm "s3://${STATE_BUCKET}/${STATE_PREFIX}/${key}" >/dev/null 2>&1
-    done
+    # The record stays when that destroy failed: it is the only list of what is left.
+    aws s3 rm "s3://${STATE_BUCKET}/${STATE_PREFIX}/lock.json" >/dev/null 2>&1
   fi
   aws s3 rb "s3://cdkd-9329-$(aws sts get-caller-identity --query Account --output text)-${REGION}" --force >/dev/null 2>&1
   [ -n "${LOG:-}" ] && rm -f "${LOG}"

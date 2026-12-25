@@ -34,7 +34,7 @@ const row = (
   ({ physicalId, resourceType, properties, attributes: {}, dependencies, provisionedBy: 'sdk' }) as ResourceState;
 
 const stateWith = (token: string): Record<string, ResourceState> => ({
-  Cr: row(CR, 'thing', ['Fn', 'Alias', 'Topic', 'Table'], { ServiceToken: token }),
+  Cr: row(CR, 'thing', ['Fn', 'Alias', 'Topic', 'Table', 'Child'], { ServiceToken: token }),
   Fn: row('AWS::Lambda::Function', 'handler', ['Role', 'Policy']),
   Alias: row('AWS::Lambda::Alias', `${FN}:live`, ['Fn']),
   Policy: row('AWS::IAM::Policy', 'policy', ['Role']),
@@ -42,6 +42,7 @@ const stateWith = (token: string): Record<string, ResourceState> => ({
   Role: row('AWS::IAM::Role', 'role', ['Fn']),
   Topic: row('AWS::SNS::Topic', 'arn:aws:sns:us-east-1:123456789012:topic'),
   Table: row('AWS::DynamoDB::Table', 'table'),
+  Child: { ...row('AWS::CloudFormation::Stack', 'child'), attributes: { 'Outputs.Handler': `${FN}-nested` } },
 });
 const failed = (extra: Partial<FailedOperation> = {}): FailedOperation =>
   ({ changeType: 'UPDATE', logicalId: 'Cr', resourceType: CR, ...extra }) as FailedOperation;
@@ -54,6 +55,18 @@ describe('which completed operations a failed custom resource waits for (go-to-k
     ["its handler's policy", failed(), FN, [done('Policy'), done('Table')], ['Policy']],
     ['the function behind an alias', failed(), `${FN}:live`, [done('Fn')], ['Fn']],
     ['its topic', failed(), 'arn:aws:sns:us-east-1:123456789012:topic', [done('Topic')], ['Topic']],
+    ['a token naming the function alone', failed(), 'function:handler', [done('Fn')], ['Fn']],
+    ['the nested stack its handler is in', failed(), `${FN}-nested`, [done('Child')], ['Child']],
+    [
+      'its handler replaced under a new name, and what only the old one read',
+      failed(),
+      `${FN}-old`,
+      [
+        { ...done('Fn'), previousState: row('AWS::Lambda::Function', 'handler-old', ['Table']) },
+        done('Table'),
+      ],
+      ['Fn', 'Table'],
+    ],
     // Its revert may still have to let go of what that one's reversal deletes.
     ['not another resource it reads', failed(), FN, [done('Table')], undefined],
     ['not a created one', failed(), FN, [done('Fn', 'CREATE')], undefined],
@@ -70,8 +83,12 @@ describe('which completed operations a failed custom resource waits for (go-to-k
   });
 });
 
-/** Deploys a bucket, optionally a handler change, and a custom resource whose handler fails. */
-async function deploy(handlerChanged: boolean): Promise<string[]> {
+/** Deploys a bucket, optionally a change of the handler or its policy, and a custom resource whose handler fails. */
+async function deploy(
+  changed: 'Fn' | 'Policy' | undefined
+): Promise<{ calls: string[]; kept: boolean }> {
+  const segments: Array<{ reason?: string; failedOperations?: Array<{ logicalId: string }> }> = [];
+  const valueOf = (id: string): string => (changed === id ? 'new' : 'old');
   const calls: string[] = [];
   const provider = {
     create: async (id: string) => {
@@ -96,7 +113,8 @@ async function deploy(handlerChanged: boolean): Promise<string[]> {
     stackName: 's',
     region: 'us-east-1',
     resources: {
-      Fn: row('AWS::Lambda::Function', 'handler', [], { Value: 'old' }),
+      Policy: row('AWS::IAM::ManagedPolicy', 'policy', [], { Value: 'old' }),
+      Fn: row('AWS::Lambda::Function', 'handler', ['Policy'], { Value: 'old' }),
       Cr: row(CR, 'thing', ['Fn'], { ServiceToken: FN, Value: 'old' }),
     },
     outputs: {},
@@ -105,7 +123,8 @@ async function deploy(handlerChanged: boolean): Promise<string[]> {
   const template = {
     Resources: {
       Bucket: { Type: 'AWS::S3::Bucket', Properties: {} },
-      Fn: { Type: 'AWS::Lambda::Function', Properties: { Value: handlerChanged ? 'new' : 'old' } },
+      Policy: { Type: 'AWS::IAM::ManagedPolicy', Properties: { Value: valueOf('Policy') } },
+      Fn: { Type: 'AWS::Lambda::Function', Properties: { Value: valueOf('Fn') } },
       Cr: {
         Type: CR,
         Properties: { ServiceToken: FN, Value: 'new', Bucket: { Ref: 'Bucket' } },
@@ -121,7 +140,9 @@ async function deploy(handlerChanged: boolean): Promise<string[]> {
       purgeRollbackJournalVersions: async () => undefined,
       rollbackJournalReadAbsent: () => false,
       warmConnections: async () => undefined,
-      appendRollbackJournalSegment: async () => undefined,
+      appendRollbackJournalSegment: async (_s: string, _r: string, segment: (typeof segments)[0]) => {
+        segments.push(JSON.parse(JSON.stringify(segment)));
+      },
       popRollbackJournalSegment: async () => 0,
       deleteRollbackJournal: async () => undefined,
       rewriteRollbackJournalFailedOperations: async () => undefined,
@@ -129,8 +150,9 @@ async function deploy(handlerChanged: boolean): Promise<string[]> {
     { acquireLockWithRetry: async () => true, releaseLock: async () => undefined } as never,
     {
       buildGraph: () => ({}),
-      getExecutionLevels: () => [['Bucket', 'Fn'], ['Cr']],
-      getDirectDependencies: (_g: unknown, id: string) => (id === 'Cr' ? ['Bucket', 'Fn'] : []),
+      getExecutionLevels: () => [['Bucket', 'Policy'], ['Fn'], ['Cr']],
+      getDirectDependencies: (_g: unknown, id: string) => 
+        id === 'Cr' ? ['Bucket', 'Fn'] : id === 'Fn' ? ['Policy'] : [],
     } as never,
     new DiffCalculator(),
     {
@@ -144,16 +166,21 @@ async function deploy(handlerChanged: boolean): Promise<string[]> {
     'us-east-1'
   );
   await expect(engine.deploy('s', template)).rejects.toThrow();
-  return calls.slice(calls.indexOf('update Cr new') + 1);
+  const kept = segments.some(
+    (segment) =>
+      segment.reason === 'auto-rollback-clean' &&
+      segment.failedOperations?.some((op) => op.logicalId === 'Cr') === true
+  );
+  return { calls: calls.slice(calls.indexOf('update Cr new') + 1), kept };
 }
 
 describe('the automatic rollback of a failed custom resource (go-to-k/cdkd#9329)', () => {
   // The handler may have put objects in the bucket, which only it empties.
-  it('puts its handler back, calls it, and only then deletes what the attempt used', async () => {
-    expect(await deploy(true)).toEqual(['update Fn old', 'update Cr old', 'delete Bucket']);
-  });
-
-  it('calls an unchanged handler before it deletes what the attempt used', async () => {
-    expect(await deploy(false)).toEqual(['update Cr old', 'delete Bucket']);
+  it.each([
+    ['its handler', 'Fn', ['update Fn old', 'update Cr old', 'delete Bucket']],
+    ["its handler's policy", 'Policy', ['update Policy old', 'update Cr old', 'delete Bucket']],
+    ['nothing of its handler', undefined, ['update Cr old', 'delete Bucket']],
+  ] as const)('restores %s, calls it, and only then deletes', async (_label, changed, calls) => {
+    expect(await deploy(changed)).toEqual({ calls, kept: false });
   });
 });

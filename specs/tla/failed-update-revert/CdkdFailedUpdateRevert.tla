@@ -82,7 +82,8 @@
                     SdkRoute: the update runs in an SDK provider, which
                     never deletes the resource it updates.  MarkAccepted
                     (main, #9326): unsettled-marks.ts#acceptedWriteNoter notes
-                    the update once the SDK logs an accepted write
+                    the update once the SDK logs an accepted write, or one
+                    whose answer was lost
                     (accepted-writes.ts#noteAcceptedCall), and the journal
                     carries it, so the rollback undoes what was sent and the
                     next deploy sends again

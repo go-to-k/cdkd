@@ -139,6 +139,10 @@ describe('the previous side after failed updates (go-to-k/cdkd#9326)', () => {
     ['a value the template dropped', '***', undefined, true],
     ['a member the template dropped', { A: '1', Key: '***' }, { A: '2' }, true],
     ['one in a dropped list', ['***'], undefined, true],
+    ['an entry of a list declared empty', [{ Name: 'a', Secret: '***' }], [], true],
+    ['one beside a declared entry', [{ Name: 'a', Secret: '***' }], [{ Name: 'b' }], true],
+    ['a member its declared entry lacks', [{ Name: 'a', Secret: '***' }], [{ Name: 'a' }], true],
+    ['nothing where the entry sets it', [{ Name: 'a', S: '***' }], [{ Name: 'a', S: 's' }], false],
     ['a value the template sets again', '***', 'secret', false],
     ['no mask', { Key: 'plain' }, {}, false],
   ])('names %s when the handler needs the value', (_name, attempt, desired, named) => {
@@ -147,7 +151,7 @@ describe('the previous side after failed updates (go-to-k/cdkd#9326)', () => {
       previousAsSent({}, bagOf(desired), { attempts: [bagOf(attempt)], keys: new Set(['P']) }, masked, needsValues);
     // A list entry only known masked is named for every type.
     run(false);
-    expect(masked).toHaveBeenCalledTimes(Array.isArray(attempt) ? 1 : 0);
+    expect(masked).toHaveBeenCalledTimes(Array.isArray(attempt) && attempt[0] === '***' ? 1 : 0);
     masked.mockClear();
     run(true);
     expect(masked.mock.calls).toEqual(named ? [['P']] : []);
@@ -852,11 +856,17 @@ describe('whose whole policy AWS holds (go-to-k/cdkd#9333)', () => {
     PolicyDocument: { Statement: [{ Effect: 'Allow', Principal: '*', Action }] },
   });
   const theirs = policy('a:theirs');
+  const [statement] = policy('a:sent').PolicyDocument.Statement;
+  const masked = {
+    PolicyDocument: {
+      Statement: [{ ...statement, Condition: { StringEquals: { 'aws:x': '***' } } }],
+    },
+  };
   it.each<[string, unknown, unknown, unknown[], boolean]>([
     ['another than sent', undefined, theirs, [policy('a:sent')], true],
     ['another, where the template declares one', policy('a:declared'), theirs, [policy('a:sent')], false],
     ['one a single attempt sent', undefined, theirs, [policy('a:sent'), theirs], false],
-    ['one a masked attempt may have sent', undefined, theirs, [{ PolicyDocument: '***' }], false],
+    ['one a masked attempt may have sent', undefined, theirs, [masked], false],
     ['one with no attempt known', undefined, theirs, [], false],
     [
       'a property with more members than a policy',

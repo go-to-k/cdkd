@@ -561,7 +561,7 @@ export async function replayRollbackUnbound(
     if (all) {
       for (const f of lateQueue.filter((op) => !ready.includes(op))) {
         ctx.logger.warn(
-          safeMsg`Rollback: ${shownLogicalId(f.logicalId)}, which the failed deploy had deleted, is not re-created until the secret it reads is restored, which generates a new value. Run the rollback again once the secret's failure above is fixed, or pass --orphan with the logical id of the secret to leave the secret as it is.`
+          safeMsg`Rollback: ${shownLogicalId(f.logicalId)}${options.lateFailedOps?.awaits?.has(f) ? ' is not reverted' : ', which the failed deploy had deleted, is not re-created'} until the secret it reads is restored, which generates a new value. Run the rollback again once the secret's failure above is fixed, or pass --orphan with the logical id of the secret to leave the secret as it is.`
         );
         // Counted, so the caller keeps the journal entry that re-creates it.
         result.failures++;

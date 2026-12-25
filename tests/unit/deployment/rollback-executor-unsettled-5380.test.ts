@@ -316,7 +316,7 @@ describe('a rollback revert carries attempted items (go-to-k/cdkd#5498)', () => 
     await replayFailedOperations([{ ...op!, attemptedProperties }], state, 'stack', ctx);
     expect(update.mock.calls[0]![4]).toMatchObject({ Note: { K: 1 } });
     expect(update.mock.calls[0]![4]).not.toHaveProperty('Note.Hidden');
-    expect(warn.mock.calls.join()).toContain('set Note.Hidden, and AWS holds another value');
+    expect(warn.mock.calls.join()).toContain('set Note.Hidden, and AWS holds something other than');
   });
 
   it('--revert-failed drops the items once proven', async () => {

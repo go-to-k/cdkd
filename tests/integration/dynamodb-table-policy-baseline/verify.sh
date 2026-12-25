@@ -247,6 +247,7 @@ check_drift "drift --revert"
 echo "==> AWS refuses the policy a deploy adds, over one put there by hand: the hand-made one stays (#9333)"
 deploy_phase true v2
 check_live_policy absent
+sleep 20 # AWS takes one policy change per 15 seconds
 aws dynamodb put-resource-policy --region "${REGION}" --resource-arn "${TABLE_ARN}" --policy "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"$(cut -d: -f5 <<<"${TABLE_ARN}")\"},\"Action\":\"dynamodb:BatchGetItem\",\"Resource\":\"*\"}]}" >/dev/null
 check_live_policy present dynamodb:BatchGetItem
 REFUSED_LOG="$(mktemp)"

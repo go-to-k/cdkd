@@ -1921,6 +1921,33 @@ describe('a custom resource whose handler fails its Update (go-to-k/cdkd#9329)',
     expect(run.calls).toHaveLength(calls);
   });
 
+  it('warns on the next deploy when the handler gets a mask for a value to undo', async () => {
+    const first = await deploy({
+      type: CR,
+      record: { properties: before },
+      template: { Resources: { S: { Type: CR, Properties: { ...before, Key: 'k' } } } } as never,
+      update: async () => {
+        accept('InvokeCommand', 'LambdaClient');
+        throw failure('the handler reported FAILED');
+      },
+      options: { noRollback: true },
+    });
+    const [segment] = first.segments;
+    const masked = (segment!['failedOperations'] as FailedOperation[]).map((op) => ({
+      ...op,
+      attemptedProperties: { ...op.attemptedProperties, Key: '***' },
+    }));
+    const next = await deploy({
+      type: CR,
+      record: { properties: before },
+      template: { Resources: { S: { Type: CR, Properties: before } } } as never,
+      journal: [{ ...segment, failedOperations: masked }],
+      update: async () => undefined,
+    });
+    expect(next.calls.map((call) => call.prev['Key'])).toEqual(['***']);
+    expect(warned('may have added something to Key that holds a secret')).toBe(true);
+  });
+
   it('is not called again when the request never reached the handler', async () => {
     // cdkd's own placeholder for the response, written before the handler is called.
     const run = await failed('PutObjectCommand', 'S3Client');

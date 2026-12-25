@@ -137,7 +137,8 @@ gets another `Update` with the previous properties, as in CloudFormation;
 changed the handler, or something it depends on, that is rolled back first, so
 the old handler takes the call, and the resources that deploy created are
 deleted after it. cdkd keeps no copy of a `NoEcho` value, so the handler may get
-`***` for one in `OldResourceProperties`. If the call fails too, cdkd warns, and
+`***` for one in `OldResourceProperties`. If the call fails too, cdkd warns and
+goes on, deleting the created resources as well, and
 `cdkd rollback <stack> --revert-failed` tries again.
 
 When the failed update itself removed the resource (an API Gateway method's

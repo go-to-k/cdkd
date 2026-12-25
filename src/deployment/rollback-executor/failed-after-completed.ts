@@ -8,20 +8,24 @@ type Records = Record<string, ResourceState>;
 const recordOf = (records: Records, id: string): ResourceState | undefined =>
   Object.hasOwn(records, id) ? records[id] : undefined;
 
+type RecordsOf = (id: string) => readonly ResourceState[];
+
 /** `ids` and everything their records depend on, at any distance. */
-function withDependencies(records: Records, ids: readonly string[]): Set<string> {
+function withDependencies(recordsOf: RecordsOf, ids: readonly string[]): Set<string> {
   const seen = new Set(ids);
   for (const id of seen) {
-    for (const dependency of recordOf(records, id)?.dependencies ?? []) seen.add(dependency);
+    for (const record of recordsOf(id)) {
+      for (const dependency of record.dependencies ?? []) seen.add(dependency);
+    }
   }
   return seen;
 }
 
-function isTarget(record: ResourceState | undefined, serviceToken: string): boolean {
-  if (record === undefined) return false;
-  const { physicalId, attributes } = record;
-  if (physicalId === serviceToken || attributes?.['Arn'] === serviceToken) return true;
-  const name = /:function:([^:]+)/.exec(serviceToken)?.[1];
+/** Any attribute: a nested stack holds its handler's ARN as an output. */
+function isTarget({ physicalId, attributes }: ResourceState, serviceToken: string): boolean {
+  if (physicalId === serviceToken) return true;
+  if (Object.values(attributes ?? {}).includes(serviceToken)) return true;
+  const name = /(?:^|:)function:([^:]+)/.exec(serviceToken)?.[1];
   return name !== undefined && physicalId === name;
 }
 
@@ -37,14 +41,20 @@ export function handlerChanges(
   const out = new Map<FailedOperation, ReadonlySet<string>>();
   const changed = completedOps.filter((op) => op.changeType !== 'CREATE').map((op) => op.logicalId);
   if (changed.length === 0) return out;
+  // Both records of a changed resource: the token names the one before the deploy.
+  const recordsOf: RecordsOf = (id) =>
+    [
+      recordOf(stateResources, id),
+      ...completedOps.filter((op) => op.logicalId === id).map((op) => op.previousState),
+    ].filter((record) => record !== undefined);
   for (const op of failedOps) {
     if (op.changeType !== 'UPDATE' || !isCustomResourceType(op.resourceType)) continue;
     const token = recordOf(stateResources, op.logicalId)?.properties?.['ServiceToken'];
     if (typeof token !== 'string' || seedsDeleteFirstGuard(op)) continue;
-    const handlers = [...withDependencies(stateResources, [op.logicalId])].filter((id) =>
-      isTarget(recordOf(stateResources, id), token)
+    const handlers = [...withDependencies(recordsOf, [op.logicalId])].filter((id) =>
+      recordsOf(id).some((record) => isTarget(record, token))
     );
-    const upstream = withDependencies(stateResources, handlers);
+    const upstream = withDependencies(recordsOf, handlers);
     const own = new Set(changed.filter((id) => id !== op.logicalId && upstream.has(id)));
     if (own.size > 0) out.set(op, own);
   }
