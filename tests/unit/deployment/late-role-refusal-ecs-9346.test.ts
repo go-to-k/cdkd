@@ -129,6 +129,9 @@ class FakeEcs {
   /** Events reach DescribeServices this long after the FAILED deployment does. */
   eventLagMs = 0;
   rollsBack = true;
+  drainMs = 8_000;
+  /** ECS releases the name right after a DescribeServices still saw it held. */
+  releasesAfterRead = false;
   service: (Service & { drainedAt?: number }) | undefined;
   calls: string[] = [];
   private ids = 0;
@@ -208,7 +211,7 @@ class FakeEcs {
     }
     if (command instanceof DeleteServiceCommand) {
       this.calls.push('delete');
-      this.service = { ...this.service!, status: 'DRAINING', drainedAt: Date.now() + 8_000 };
+      this.service = { ...this.service!, status: 'DRAINING', drainedAt: Date.now() + this.drainMs };
       return {};
     }
     if (command instanceof DescribeServicesCommand) {
@@ -219,10 +222,12 @@ class FakeEcs {
         service.status = 'INACTIVE';
       }
       this.judge();
+      const shown = structuredClone(service);
+      if (service.status === 'DRAINING' && this.releasesAfterRead) service.status = 'INACTIVE';
       return {
         services: [
           {
-            ...structuredClone(service),
+            ...shown,
             events: (service.events ?? []).filter((e) => e.createdAt!.getTime() <= Date.now()),
           },
         ],
@@ -517,6 +522,24 @@ describe('a service deployment ECS fails because it could not assume a role (#93
     ecs.assumableAt = T0 + 20_000;
     await run();
     expect(ecs.count('create')).toBe(2);
+  });
+
+  it('waits out a name ECS still holds, then creates once', async () => {
+    const { run } = scenario('lifecycle hook', 'created', 'create');
+    ecs.drainMs = 40_000;
+    ecs.assumableAt = T0 + 20_000;
+    await run();
+    expect(ecs.count('refused')).toBeGreaterThan(0);
+    expect(ecs.count('create')).toBe(2);
+  });
+
+  it('still deletes its own service when the name was held at the probe but free at the create', async () => {
+    const { run } = scenario('lifecycle hook', 'created', 'create');
+    ecs.drainMs = 1e9;
+    ecs.releasesAfterRead = true;
+    await messageOf(run());
+    expect(ecs.count('create')).toBeGreaterThan(1);
+    expect(ecs.count('delete')).toBe(ecs.count('create'));
   });
 
   it('a service that settles costs no extra call', async () => {
