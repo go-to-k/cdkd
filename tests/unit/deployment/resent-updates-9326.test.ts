@@ -1,3 +1,4 @@
+import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { DynamoDBTableProvider } from '../../../src/provisioning/providers/dynamodb-table-provider.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { previousHeldByAws, undoSent } from '../../../src/deployment/refused-undo.js';
@@ -487,7 +488,8 @@ describe('when a key counts as restored to its baseline (go-to-k/cdkd#9327)', ()
 });
 
 describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
-  const nested = (path: string): boolean => path.includes('.') && !path.endsWith('.Tags');
+  const globalTable = new DynamoDBGlobalTableProvider();
+  const nested = globalTable.unsettledReadHides.bind(globalTable);
 
   it('adds what failed updates sent to an entry the record holds, never an entry of its own', () => {
     const recorded = {

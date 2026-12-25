@@ -431,13 +431,13 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
         unsettledProperties: [ENC],
       },
     };
-    const run = async (hides: boolean) => {
+    const run = async (hides: boolean, held = 'sent', record: object = unsettled) => {
       const previous: unknown[] = [];
       const update = vi.fn(async (...sent: unknown[]) => {
         previous.push((sent[4] as Record<string, unknown>)[ENC]);
         return { physicalId: 'drifted', attributes: {} };
       });
-      const result = await runDrift(stateWith(unsettled), ['--revert', '--yes'], undefined, undefined, true, {
+      const result = await runDrift(stateWith(record), ['--revert', '--yes'], undefined, undefined, true, {
         readCurrentState: async (physicalId: string) => ({
           DeliveryStreamName: physicalId,
           DeliveryStreamType: physicalId === 'drifted' && previous.length === 0 ? 'Other' : 'DirectPut',
@@ -445,7 +445,7 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
         }),
         readUnsettled: async (...args: unknown[]) => {
           const declared = (args[4] as Record<string, Record<string, unknown>>)[ENC]!;
-          return { [ENC]: { K: 1, ...('Hidden' in declared && previous.length === 0 && { Hidden: 'sent' }) } };
+          return { [ENC]: { K: 1, ...('Hidden' in declared && previous.length === 0 && { Hidden: held }) } };
         },
         ...(hides && { unsettledReadHides: (path: string) => path === `${ENC}.Hidden` }),
         update,
@@ -482,6 +482,20 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
       expect(saved?.resources['Drifted']?.unsettledProperties).toBeUndefined();
     });
 
+    it('--revert leaves one AWS holds at another value, and says so', async () => {
+      mockLoadJournal.mockResolvedValue(journal);
+      logLines.length = 0;
+      expect((await run(true, 'theirs')).previous).toEqual([{ K: 1 }]);
+      expect(logLines.join('\n')).toContain(`${ENC}.Hidden`);
+    });
+
+    it('--revert reads no journal for a resource with nothing unsettled', async () => {
+      mockLoadJournal.mockClear();
+      const { unsettledProperties: _none, ...drifted } = unsettled.drifted;
+      expect((await run(true, 'sent', { drifted })).previous).toHaveLength(1);
+      expect(mockLoadJournal).not.toHaveBeenCalled();
+    });
+
     it('--revert reads no journal for a provider that hides nothing', async () => {
       mockLoadJournal.mockClear();
       expect((await run(false)).previous).toEqual([{ K: 1 }]);
@@ -489,7 +503,7 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     });
 
     it('--revert reverts nothing and keeps the mark when the journal cannot be read', async () => {
-      mockLoadJournal.mockRejectedValue(new Error('no journal access'));
+      mockLoadJournal.mockRejectedValueOnce(new Error('no journal access'));
       const { previous, saved } = await run(true);
       expect(previous).toEqual([]);
       expect(saved).toBeUndefined();
