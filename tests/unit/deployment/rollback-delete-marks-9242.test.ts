@@ -159,6 +159,8 @@ type Site = {
   provider: () => Record<string, unknown>;
   run: (d: ReturnType<typeof driver>, state: Record<string, ResourceState>) => Promise<unknown>;
   deleted: string;
+  /** The record already named another copy: the settle rides the driver's next save. */
+  settledOnNextSave?: true;
 };
 
 const SITES: Site[] = [
@@ -197,6 +199,7 @@ const SITES: Site[] = [
     provider: () => ({ create: recreated() }),
     run: (d, state) => replayRollback(createFirst(), state, 'S', d.ctx, { afterOp: d.afterOp }),
     deleted: 'new-b',
+    settledOnNextSave: true,
   },
 ];
 
@@ -208,9 +211,9 @@ describe('every replay delete leaves no unmarked saved record of what it deletes
       await site.run(d, state);
       expect(d.deletes.map((x) => x.physicalId)).toContain(site.deleted);
       for (const sent of d.deletes) expect(sent.unmarked, sent.physicalId).toEqual([]);
-      // The step's save settled the mark with the record that no longer names the deleted copy.
+      // The mark is settled with the record that no longer names the deleted copy.
       expect(destroySuspectsOf(d.host)).toBeUndefined();
-      expect(d.store.saved.suspects.size).toBe(0);
+      expect(d.store.saved.suspects.size).toBe(site.settledOnNextSave === true ? 1 : 0);
     });
   }
 

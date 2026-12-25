@@ -383,7 +383,8 @@ export async function finishReverseReplacement(
           'while deleting the new resource after re-creating the old one',
           newDeleteGuardScope(deleteNewAfterRecreateRoute.provisionedBy)
         );
-        await afterOp?.(op.logicalId);
+        // The record named the re-created copy before the delete: the next save drops the mark.
+        ctx.deleteMarks?.settle(op.logicalId);
       } catch (deleteError) {
         const goneCause = oldCopyGoneCause(deleteError, op.resourceType);
         if (goneCause !== undefined) {

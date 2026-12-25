@@ -737,7 +737,9 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       backend.saveState.mockClear();
       backend.appendRollbackJournalSegment.mockResolvedValue(undefined);
       await deploy(['Param']);
-      expect(backend.saveState.mock.calls.length).toBe(withoutHold + 1);
+      // The held run saves its hold first (+1) and sends no delete of the kept key, so no
+      // marker save goes before one (-1, go-to-k/cdkd#9242).
+      expect(backend.saveState.mock.calls.length).toBe(withoutHold);
     });
 
     it.each([
