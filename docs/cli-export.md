@@ -249,6 +249,13 @@ them from `cdkd deploy`. If it fails, the export still completes and cdkd
 warns: the next `cdk deploy` sets the stack tags. A stack without stack tags
 makes no extra call.
 
+### Old copies a failed deploy left
+
+When a deploy replaced a resource and then failed, or could not delete the
+replaced copy, that old copy is still in AWS. CloudFormation takes over the
+current copy only. After the export cdkd prints the name of each old copy;
+delete the ones you do not need yourself.
+
 ### When a changeset fails
 
 cdkd fetches the CloudFormation stack events and prints the failure reason for

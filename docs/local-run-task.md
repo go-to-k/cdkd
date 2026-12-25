@@ -311,8 +311,10 @@ real AWS, so cdkd reads it from the state record only when IAM is a
 
 **The `--profile` credentials file.** cdkd writes a mode-`0600` file in a
 private temporary directory and normally removes it at the end of the run.
-With Docker and `--detach`, the file stays mounted until `local stop-task`
-removes the containers and the file.
+A task that outlives the run (`--detach`, or a `--keep-running` task retained
+for debugging) keeps it mounted until `local stop-task` removes the containers
+and the file. Without a task record, the run names the file: delete it after
+removing the containers.
 
 **The AWS wiring files.** Under `--aws-emulator` or `--ca-bundle` the
 containers also mount a CA bundle, and in some setups a Java trust store and a

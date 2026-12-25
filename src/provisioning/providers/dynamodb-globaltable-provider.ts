@@ -117,6 +117,7 @@ import {
   getDriftUnorderedPaths,
   canonicalizeDesiredProperties,
   canonicalizeDriftPair,
+  canonicalizeDriftProperties,
   getDriftAbsentMeansDefaultKeys,
 } from './dynamodb-globaltable/drift.js';
 import { getMirroredMembers } from './dynamodb-globaltable/mirrored-reads.js';
@@ -682,6 +683,10 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
 
   canonicalizeDesiredProperties(...args: Parameters<typeof canonicalizeDesiredProperties>) {
     return canonicalizeDesiredProperties.call(this, ...args);
+  }
+
+  canonicalizeDriftProperties(...args: Parameters<typeof canonicalizeDriftProperties>) {
+    return canonicalizeDriftProperties.call(this, ...args);
   }
 
   canonicalizeDriftPair(...args: Parameters<typeof canonicalizeDriftPair>) {

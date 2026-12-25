@@ -29,6 +29,7 @@ export type NotComparedCause =
   | 'noEchoParameter'
   | 'maskedEcho'
   | 'derivedSecret'
+  | 'secretInRecord'
   | 'unreadableRecord'
   | 'unreadableMap'
   | 'captureMissed'
@@ -157,7 +158,8 @@ export function outcomeExitSignal(outcome: DriftOutcome): 'drifted' | 'incomplet
       n.notComparedCause === 'unresolvedToken' ||
       n.notComparedCause === 'noEchoParameter' ||
       n.notComparedCause === 'maskedEcho' ||
-      n.notComparedCause === 'derivedSecret'
+      n.notComparedCause === 'derivedSecret' ||
+      n.notComparedCause === 'secretInRecord'
         ? 'none'
         : 'incomplete',
     clean: () => 'none',

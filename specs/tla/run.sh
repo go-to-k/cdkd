@@ -160,6 +160,9 @@ BUG_CONFIGS="$BUG_CONFIGS orphan-reader/O-prefix:NoReaderOnDeletedCopy orphan-re
 CI_CONFIGS="$CI_CONFIGS run-task-creds-teardown/R"
 BUG_CONFIGS="$BUG_CONFIGS run-task-creds-teardown/R-prefix:NoStrandedFile run-task-creds-teardown/R-await-prefix:NoStrandedFile"
 BUG_CONFIGS="$BUG_CONFIGS run-task-creds-teardown/R-guard-prefix:NoStrandedFile run-task-creds-teardown/R-start-prefix:NoLateStart"
+# local-creds-guard/CdkdLocalCredsGuard.tla.
+CI_CONFIGS="$CI_CONFIGS local-creds-guard/G"
+BUG_CONFIGS="$BUG_CONFIGS local-creds-guard/G-prefix:NoStrandedFile local-creds-guard/G-start-prefix:NoStrandedFile"
 # sibling-recapture/CdkdSiblingRecapture.tla (#8255).
 CI_CONFIGS="$CI_CONFIGS sibling-recapture/R"
 BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-recapture/R-rewrite-prefix:BaselineIsRead"
@@ -292,6 +295,7 @@ module_for() {
     rule-revert) echo CdkdRuleRevert.tla ;;
     orphan-reader) echo CdkdOrphanReader.tla ;;
     run-task-creds-teardown) echo CdkdRunTaskCredsTeardown.tla ;;
+    local-creds-guard) echo CdkdLocalCredsGuard.tla ;;
     wiring-lifetime) echo CdkdWiringLifetime.tla ;;
     interrupt-latch) echo CdkdInterruptLatch.tla ;;
     arming-identity) echo CdkdArmingIdentity.tla ;;
