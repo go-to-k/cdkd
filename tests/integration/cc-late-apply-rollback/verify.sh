@@ -520,7 +520,56 @@ wait_values "arm 10: AWS values after the revert (A)" "${VALUES_A}"
 assert_holds "arm 10: AWS values after the revert" "${VALUES_A}"
 echo "    OK: a failed update's mark still reverts"
 
-echo "==> Arm 11: destroy"
+echo "==> Arm 11 (partial-revert-keeps-stamp): Description stamped, Duration a failed update's mark; the revert puts Duration back and a second revert still refuses Description"
+VALUES_PARTIAL='cron(0 2 ? * SAT *)|3|false|mw changed'
+VALUES_PARTIAL_REVERTED='cron(0 2 ? * SAT *)|2|false|mw changed'
+LATE_ONE="AWS may apply the last deploy's value after its update reported success"
+assert_late_refusal() { # usage: assert_late_refusal "<what>" <log>
+  local line
+  line="$(grep -F "${MW_REFUSAL}" "$2" || true)"
+  if [ -n "${line}" ] && ! grep -qF "${LATE_ONE}" <<<"${line}"; then
+    tail -30 "$2" >&2
+    echo "FAIL: $1: a refusal was printed without the late-write wording (sentinel: the wording drifted)" >&2
+    exit 1
+  fi
+  if ! grep -qF "refused to revert Description: ${LATE_ONE}" <<<"${line}"; then
+    tail -30 "$2" >&2
+    echo "FAIL: $1: drift --revert did not refuse Description, whose record keeps the replaced value (issue #9108)" >&2
+    exit 1
+  fi
+}
+oob_set 'cron(0 2 ? * SAT *)' 3 false 'mw changed'
+wait_values "arm 11: AWS values after the out-of-band update (premise)" "${VALUES_PARTIAL}"
+seed_record
+SEEDED="$(state_json | jq '
+  .resources |= with_entries(
+    if .value.resourceType == "AWS::SSM::MaintenanceWindow" then
+      .value.unsettledProperties = ["Description", "Duration"]
+      | .value.unsettledReplacedKeys = ["Description"]
+    else . end)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
+  --content-type application/json >/dev/null
+assert_eq "arm 11: seeded record's unsettledProperties (premise)" "Description,Duration" "$(unsettled_of)"
+assert_eq "arm 11: seeded record's unsettledReplacedKeys (premise)" "Description" "$(replaced_of)"
+DRIFT_LOG="$(mktemp)"
+DRIFT_RC="$(drift_revert "${DRIFT_LOG}")"
+assert_late_refusal "arm 11: first revert" "${DRIFT_LOG}"
+assert_eq "arm 11: first drift --revert exit code (Description refused)" "2" "${DRIFT_RC}"
+wait_values "arm 11: AWS values after the first revert (Duration back, Description kept)" "${VALUES_PARTIAL_REVERTED}"
+assert_eq "arm 11: record unsettledProperties after the first revert (premise: Duration settled)" \
+  "Description" "$(unsettled_of)"
+assert_eq "arm 11: record unsettledReplacedKeys after the first revert (issue #9108)" "Description" "$(replaced_of)"
+rm -f "${DRIFT_LOG}"
+DRIFT_LOG="$(mktemp)"
+DRIFT_RC="$(drift_revert "${DRIFT_LOG}")"
+assert_late_refusal "arm 11: second revert" "${DRIFT_LOG}"
+assert_eq "arm 11: second drift --revert exit code (refused)" "2" "${DRIFT_RC}"
+assert_holds "arm 11: AWS values after the second revert (the deploy's description kept)" "${VALUES_PARTIAL_REVERTED}"
+assert_eq "arm 11: record unsettledReplacedKeys after the second revert" "Description" "$(replaced_of)"
+rm -f "${DRIFT_LOG}"
+echo "    OK: a revert of the other keys kept the stamp, and the next revert still refused"
+
+echo "==> Arm 12: destroy"
 MW_ID="$(mw_id)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" \
@@ -528,4 +577,4 @@ assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"
 
-echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 11 arms passed"
+echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 12 arms passed"

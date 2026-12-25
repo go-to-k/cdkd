@@ -79,6 +79,7 @@ import {
 
 export { applyPerContainerNames };
 import { readEnvOverridesFile } from './env-overrides.js';
+import { applyHostPortOverrides } from '../../../local/ecs-task-runner/host-ports.js';
 import {
   buildRunEcsTaskOptions,
   planTaskRoleCredentials,
@@ -297,6 +298,7 @@ async function runTask(
       accountLookup,
     } = await buildEcsImageResolutionContext(candidate, stateProvider, options, target);
     const task = resolveEcsTaskTarget(target, stacks, imageContext);
+    applyHostPortOverrides(task, options.hostPort);
     routingGroups =
       candidate && imageContext && getActiveWorkloadAwsWiring()?.mixed
         ? routingGroupRecords(task, candidate, options)
@@ -465,6 +467,7 @@ async function runTask(
     const hostGatewayExtraHosts = await resolveHostGatewayExtraHosts();
     if (hostGatewayExtraHosts.length > 0) runOpts.hostGatewayExtraHosts = hostGatewayExtraHosts;
     if (stateProvider) runOpts.stateSourceGiven = true;
+    if (options.hostPort) runOpts.hostPortOverrides = options.hostPort;
 
     const imageOverrideResult = await buildRunTaskImageOverride(imageOverrideSelection);
     if (imageOverrideResult.imageOverrideByContainer) {
