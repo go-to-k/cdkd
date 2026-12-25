@@ -57,6 +57,7 @@ assert_clean() { # usage: assert_clean "<phase>" <json file>
   }
   if [ "${rc}" != "0" ] || [ -n "${drifted}" ]; then
     echo "FAIL: $1: drift exited ${rc} with [${drifted}] on untouched resources" >&2
+    jq -c '.[] | .drifted[]? | .logicalId as $id | .changes[]? | {id: $id} + .' "$2" >&2
     cat "$2.err" >&2
     exit 1
   fi

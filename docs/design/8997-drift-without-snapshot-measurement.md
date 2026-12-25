@@ -18,7 +18,7 @@ A third run ([#9186](https://github.com/go-to-k/cdkd/issues/9186), 2026-12-25, u
 - a row in `src`: AWS fills it in, and drift reported it;
 - `clean`: an untouched stack reads as no drift, because AWS leaves the member out, or because cdkd's read completes or skips it;
 - `refused`: AWS, or cdkd before it, does not take the element without the member;
-- `reported`: the value depends on the element's own key, such as an ELBv2 attribute without a `Value`, and stays reported;
+- `reported`: AWS drops the element, such as an ECS environment entry without a `Value`, or picks a value that depends on the element's own key, such as an ELBv2 attribute without one. Drift reports it;
 - `unmeasured`: AWS needs a third-party credential to take the element.
 
 **Where the knowledge lives.** `src/analyzer/drift-aws-spellings.ts`, `src/analyzer/drift-array-element-members.ts`, `src/provisioning/positional-list-classification.ts` and `src/provisioning/never-read-properties.ts`. `src/analyzer/drift-verbatim-paths.ts` holds the policy texts. Add a row from a measurement, never from a guess. Each holds the exact value AWS fills in, except what AWS picks per resource: the size and IOPS of a Lightsail disk, the start time of a DLM schedule and the zone of a load balancer target. The measured values are in `tests/fixtures/drift-measured-pairs-8997.json`.

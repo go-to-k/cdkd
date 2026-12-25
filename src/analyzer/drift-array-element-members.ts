@@ -200,6 +200,16 @@ function filledPortSource(
 export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
   Record<string, readonly FilledElementDefault[]>
 > = {
+  'AWS::ApiGateway::Authorizer': filled(
+    ['JwtConfiguration', 'Issuers', '*', 'AdditionalClaims', '*'],
+    { Required: false }
+  ),
+  'AWS::Budgets::Budget': filled(['ResourceTags', '*'], { Value: '' }),
+  'AWS::Lambda::EventSourceMapping': filled(['Tags', '*'], { Value: '' }),
+  'AWS::Lambda::Function': filled(['FileSystemConfigs', '*', 'S3FilesConfig'], {
+    DirectS3Read: 'AUTO',
+  }),
+  'AWS::Lambda::NetworkConnector': filled(['Tags', '*'], { Value: '' }),
   'AWS::Route53Resolver::FirewallRuleGroup': [
     {
       path: ['FirewallRules', '*', 'FirewallDomainRedirectionAction'],
@@ -265,7 +275,10 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
   'AWS::ECS::Cluster': filled(['DefaultCapacityProviderStrategy', '*'], CAPACITY_PROVIDER_DEFAULTS),
   'AWS::ECS::Service': [
     ...filled(['CapacityProviderStrategy', '*'], CAPACITY_PROVIDER_DEFAULTS),
-    ...filled(LIFECYCLE_HOOKS, { TargetType: 'AWS_LAMBDA' }),
+    ...filled(LIFECYCLE_HOOKS, {
+      TargetType: 'AWS_LAMBDA',
+      TimeoutConfiguration: { Action: 'ROLLBACK', TimeoutInMinutes: 1440 },
+    }),
     ...filled([...LIFECYCLE_HOOKS, 'TimeoutConfiguration'], {
       Action: 'ROLLBACK',
       TimeoutInMinutes: 1440,

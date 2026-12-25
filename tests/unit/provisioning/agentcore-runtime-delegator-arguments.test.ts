@@ -53,8 +53,8 @@ describe('AgentCoreRuntimeProvider delegators hand every argument to the moved b
         )
     );
     expect(Object.getOwnPropertyNames(AgentCoreRuntimeProvider.prototype).length).toBe(
-      // 13 = the constructor and the non-delegator methods that stay in the class.
-      own.length + 13
+      // 14 = the constructor and the non-delegator methods that stay in the class.
+      own.length + 14
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

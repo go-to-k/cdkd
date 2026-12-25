@@ -54,7 +54,6 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
       assumedBy: new iam.CompositePrincipal(
         new iam.ServicePrincipal('codebuild.amazonaws.com'),
         new iam.ServicePrincipal('dlm.amazonaws.com'),
-        new iam.ServicePrincipal('ecs.amazonaws.com'),
         new iam.ServicePrincipal('events.amazonaws.com'),
         new iam.ServicePrincipal('glue.amazonaws.com'),
         new iam.ServicePrincipal('lambda.amazonaws.com'),
@@ -117,7 +116,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
   }
 
   private addCompute(role: iam.Role): void {
-    const code = { zipFile: 'def h(e, c): return 1' };
+    const code = { zipFile: 'def h(e, c): return {"hookStatus": "SUCCEEDED"}' };
     const runtime = { runtime: 'python3.13', handler: 'index.h', role: role.roleArn };
     const fn = new lambda.CfnFunction(this, 'Fn', { ...runtime, code, deadLetterConfig: {} });
     const version = new lambda.CfnVersion(this, 'FnVersion', { functionName: fn.ref });
@@ -213,6 +212,19 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         },
       },
     });
+    const hookRole = new iam.Role(this, 'HookRole', {
+      assumedBy: new iam.ServicePrincipal('ecs.amazonaws.com'),
+      inlinePolicies: {
+        invoke: new iam.PolicyDocument({
+          statements: [
+            new iam.PolicyStatement({
+              actions: ['lambda:InvokeFunction'],
+              resources: [fn.attrArn, `${fn.attrArn}:*`],
+            }),
+          ],
+        }),
+      },
+    });
     const family = new ecs.CfnService(this, 'FamilyService', {
       cluster: cluster.ref,
       taskDefinition: `${NAME}-fargate`,
@@ -223,7 +235,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         lifecycleHooks: [
           {
             hookTargetArn: fn.attrArn,
-            roleArn: role.roleArn,
+            roleArn: hookRole.roleArn,
             lifecycleStages: ['PRE_SCALE_UP'],
           },
         ],

@@ -13,7 +13,7 @@ import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar
  * AWS with a template that omits it,
  * - `clean`: an untouched resource is no drift (absent, not compared, or completed by the provider);
  * - `refused`: AWS, or cdkd before it, does not take the element without it;
- * - `reported`: the value depends on the element's own name or key, and the report stays;
+ * - `reported`: AWS drops the element, or its value depends on the element's own key: the report stays;
  * - `unmeasured`: AWS needs a third-party credential to take the element.
  *
  * To settle a member: deploy a template that omits it with `--no-capture-observed-state` and run
@@ -214,5 +214,68 @@ describe('a member whose filled value is not one constant', () => {
     expect(drifted(type, policy({}), policy({ Times: ['04:24'] }, { RetainRule: { Count: 5 } }))).toEqual(reported);
     expect(drifted(type, policy({ Times: ['09:00'] }), picked)).toEqual(reported);
     expect(drifted(type, picked, policy({ Times: ['09:00'] }), policy({}))).toEqual(reported);
+  });
+
+  it('is the time DLM picks beside copy rules in another order', () => {
+    const [east, west] = [
+      { Target: 'us-east-2', Encrypted: true },
+      { Target: 'us-west-2', Encrypted: false },
+    ];
+    const policy = (CrossRegionCopyRules: unknown[], rule: Record<string, unknown> = {}) => ({
+      PolicyDetails: {
+        Schedules: [{ Name: 's', CreateRule: { Interval: 24, ...rule }, CrossRegionCopyRules }],
+      },
+    });
+    const found = (copies: unknown[]) => {
+      const state = policy([west, east]);
+      return calculateResourceDrift(state, policy(copies, { Times: ['04:24'] }), {
+        resourceType: 'AWS::DLM::LifecyclePolicy',
+        declaredProperties: state,
+        unorderedPaths: ['PolicyDetails.Schedules.CrossRegionCopyRules'],
+      });
+    };
+    expect(found([east, west])).toEqual([]);
+    expect(found([east, east])).not.toEqual([]);
+    expect(found([east, { ...west, Encrypted: true }])).not.toEqual([]);
+  });
+
+  it('is the version of a document an SSM document requires', () => {
+    const type = 'AWS::SSM::Document';
+    const requires = (...Requires: object[]) => ({ Requires });
+    const sent = requires({ Name: 'a' });
+    expect(drifted(type, sent, requires({ Name: 'a', Version: '2' }))).toEqual(clean);
+    expect(drifted(type, sent, requires({ Name: 'b', Version: '2' }))).toEqual(reported);
+    const [one, two] = [requires({ Name: 'a', Version: '1' }), requires({ Name: 'a', Version: '2' })];
+    expect(drifted(type, one, two, sent)).toEqual(reported);
+  });
+
+  it('is the launch template name or id an override leaves out', () => {
+    const type = 'AWS::AutoScaling::AutoScalingGroup';
+    const group = (spec: object) => ({
+      MixedInstancesPolicy: {
+        LaunchTemplate: { Overrides: [{ InstanceType: 't3.micro', LaunchTemplateSpecification: spec }] },
+      },
+    });
+    const both = { LaunchTemplateId: 'lt-1', LaunchTemplateName: 'n', Version: '1' };
+    const { LaunchTemplateId: _id, ...byName } = both;
+    expect(drifted(type, group(byName), group(both))).toEqual(clean);
+    expect(drifted(type, group(byName), group({ ...both, LaunchTemplateName: 'm' }))).toEqual(reported);
+    const { LaunchTemplateName: _name, ...byId } = both;
+    expect(drifted(type, group(byId), group(both))).toEqual(clean);
+    expect(drifted(type, group(byId), group({ ...both, LaunchTemplateId: 'lt-2' }))).toEqual(reported);
+    expect(drifted(type, group(both), group({ ...both, LaunchTemplateName: 'm' }))).toEqual(reported);
+  });
+
+  it.each([
+    ['AWS::S3::Bucket', 'ReplicationConfiguration'],
+    ['AWS::S3Express::DirectoryBucket', 'LifecycleConfiguration'],
+  ])('is the id %s generates for a rule of %s', (type, key) => {
+    const rules = (...Rules: object[]) => ({ [key]: { Rules } });
+    const rule = (over: object = {}) => ({ Status: 'Enabled', Prefix: 'p/', ...over });
+    expect(drifted(type, rules(rule()), rules(rule({ Id: 'generated' })))).toEqual(clean);
+    const disabled = rules(rule({ Id: 'generated', Status: 'Disabled' }));
+    expect(drifted(type, rules(rule()), disabled)).toEqual(reported);
+    expect(drifted(type, rules(rule({ Id: 'a' })), rules(rule({ Id: 'b' })))).toEqual(reported);
+    expect(drifted(type, rules(rule()), rules(rule({ Id: 'a' }), rule({ Id: 'b' })))).toEqual(reported);
   });
 });

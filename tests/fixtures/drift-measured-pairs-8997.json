@@ -6756,5 +6756,156 @@
     "SourceSecurityGroupOwnerId": "123456789012"
    }
   ]
+ },
+ {
+  "type": "AWS::ApiGateway::Authorizer",
+  "region": "us-east-1",
+  "path": "JwtConfiguration.Issuers",
+  "template": [
+   {
+    "Issuer": "https://accounts.google.com",
+    "Audiences": [
+     "a"
+    ],
+    "AdditionalClaims": [
+     {
+      "ClaimName": "tenant",
+      "Format": "SINGLE_STRING"
+     }
+    ]
+   }
+  ],
+  "aws": [
+   {
+    "Issuer": "https://accounts.google.com",
+    "Audiences": [
+     "a"
+    ],
+    "AdditionalClaims": [
+     {
+      "ClaimName": "tenant",
+      "Format": "SINGLE_STRING",
+      "Required": false
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "type": "AWS::Budgets::Budget",
+  "region": "us-east-1",
+  "path": "ResourceTags",
+  "template": [
+   {
+    "Key": "omit9186misc"
+   }
+  ],
+  "aws": [
+   {
+    "Key": "omit9186misc",
+    "Value": ""
+   }
+  ]
+ },
+ {
+  "type": "AWS::Lambda::EventSourceMapping",
+  "region": "us-east-1",
+  "path": "Tags",
+  "template": [
+   {
+    "Key": "k"
+   },
+   {
+    "Key": "k2",
+    "Value": "v"
+   }
+  ],
+  "aws": [
+   {
+    "Key": "k",
+    "Value": ""
+   },
+   {
+    "Key": "k2",
+    "Value": "v"
+   }
+  ]
+ },
+ {
+  "type": "AWS::Lambda::Function",
+  "region": "us-east-1",
+  "path": "FileSystemConfigs",
+  "template": [
+   {
+    "Arn": "arn:aws:s3files:us-east-1:123456789012:file-system/fs-05c0d04f1d5c75ca6/access-point/fsap-02776619e5b9f5dcb",
+    "LocalMountPath": "/mnt/s",
+    "S3FilesConfig": {}
+   }
+  ],
+  "aws": [
+   {
+    "Arn": "arn:aws:s3files:us-east-1:123456789012:file-system/fs-05c0d04f1d5c75ca6/access-point/fsap-02776619e5b9f5dcb",
+    "LocalMountPath": "/mnt/s",
+    "S3FilesConfig": {
+     "DirectS3Read": "AUTO"
+    }
+   }
+  ]
+ },
+ {
+  "type": "AWS::Lambda::NetworkConnector",
+  "region": "us-east-1",
+  "path": "Tags",
+  "template": [
+   {
+    "Key": "k"
+   },
+   {
+    "Key": "k2",
+    "Value": "v"
+   }
+  ],
+  "aws": [
+   {
+    "Key": "k",
+    "Value": ""
+   },
+   {
+    "Key": "k2",
+    "Value": "v"
+   }
+  ]
+ },
+ {
+  "type": "AWS::SSM::Document",
+  "region": "us-east-1",
+  "path": "Requires",
+  "template": [
+   {
+    "Name": "Omit9186Misc-schema"
+   }
+  ],
+  "aws": [
+   {
+    "Name": "Omit9186Misc-schema",
+    "Version": "1"
+   }
+  ]
+ },
+ {
+  "type": "AWS::SSM::Document",
+  "region": "us-east-1",
+  "path": "Requires",
+  "template": [
+   {
+    "Name": "Omit9186Misc-schema"
+   }
+  ],
+  "aws": [
+   {
+    "Name": "Omit9186Misc-schema",
+    "Version": "2"
+   }
+  ]
  }
 ]

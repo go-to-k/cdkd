@@ -282,6 +282,7 @@ export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> =
     },
     { path: ['ReplicationConfiguration', 'Rules', '*'], members: { Id: ANY_VALUE } },
   ],
+  'AWS::SSM::Document': [{ path: ['Requires', '*'], members: { Version: ANY_VALUE }, by: 'Name' }],
   'AWS::S3Express::DirectoryBucket': [
     { path: ['LifecycleConfiguration', 'Rules', '*'], members: { Id: ANY_VALUE } },
   ],
@@ -854,7 +855,23 @@ function sameScalars(a: readonly unknown[], b: readonly unknown[]): boolean {
 }
 
 function sameContent(a: unknown, b: unknown): boolean {
-  return coversDeclared(a, b) && coversDeclared(b, a);
+  if (Array.isArray(a) && Array.isArray(b)) {
+    const left: unknown[] = [...b];
+    return (
+      a.length === b.length &&
+      a.every((item) => {
+        const at = left.findIndex((other) => sameContent(item, other));
+        if (at >= 0) left.splice(at, 1);
+        return at >= 0;
+      })
+    );
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) =>
+      sameContent(a[key], b[key])
+    );
+  }
+  return a === b || sameScalarText(a, b);
 }
 
 function mapChanged(

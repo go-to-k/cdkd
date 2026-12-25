@@ -1,5 +1,15 @@
 {
  "clean": {
+  "AWS::ApiGateway::Deployment": [
+   "StageDescription.MethodSettings.CacheDataEncrypted",
+   "StageDescription.MethodSettings.CacheTtlInSeconds",
+   "StageDescription.MethodSettings.CachingEnabled",
+   "StageDescription.MethodSettings.DataTraceEnabled",
+   "StageDescription.MethodSettings.LoggingLevel",
+   "StageDescription.MethodSettings.MetricsEnabled",
+   "StageDescription.MethodSettings.ThrottlingBurstLimit",
+   "StageDescription.MethodSettings.ThrottlingRateLimit"
+  ],
   "AWS::ApiGateway::Method": [
    "Integration.IntegrationResponses.ContentHandling",
    "Integration.IntegrationResponses.SelectionPattern"
@@ -9,7 +19,10 @@
    "MethodSettings.CacheTtlInSeconds",
    "MethodSettings.CachingEnabled",
    "MethodSettings.DataTraceEnabled",
+   "MethodSettings.HttpMethod",
    "MethodSettings.LoggingLevel",
+   "MethodSettings.MetricsEnabled",
+   "MethodSettings.ResourcePath",
    "MethodSettings.ThrottlingBurstLimit",
    "MethodSettings.ThrottlingRateLimit"
   ],
@@ -30,7 +43,6 @@
    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BareMetal",
    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselineEbsBandwidthMbps.Max",
    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselineEbsBandwidthMbps.Min",
-   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselinePerformanceFactors.Cpu.References.InstanceFamily",
    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BurstablePerformance",
    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.LocalStorage",
    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MaxSpotPriceAsPercentageOfOptimalOnDemandPrice",
@@ -50,10 +62,26 @@
    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceType",
    "MixedInstancesPolicy.LaunchTemplate.Overrides.WeightedCapacity"
   ],
+  "AWS::BedrockAgentCore::Runtime": [
+   "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.S3.BucketOwnerAccountId",
+   "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.AuthorizingClaimMatchValue.ClaimMatchValue.MatchValueString",
+   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.RoutingDomain",
+   "FilesystemConfigurations.S3BucketMount.Prefix",
+   "FilesystemConfigurations.S3BucketMount.S3BucketOwner",
+   "FilesystemConfigurations.S3BucketMount.S3BucketRegion"
+  ],
+  "AWS::Budgets::Budget": [
+   "NotificationsWithSubscribers.Notification.ThresholdType"
+  ],
   "AWS::CertificateManager::Certificate": [
-   "DomainValidationOptions.DomainName",
    "DomainValidationOptions.HostedZoneId",
    "DomainValidationOptions.ValidationDomain"
+  ],
+  "AWS::CloudFormation::Stack": [
+   "Outputs.Description",
+   "Outputs.ExportName",
+   "Outputs.OutputKey",
+   "Outputs.OutputValue"
   ],
   "AWS::CloudFront::Distribution": [
    "DistributionConfig.CacheBehaviors.CachePolicyId",
@@ -68,6 +96,9 @@
    "DistributionConfig.Origins.VpcOriginConfig.OwnerAccountId",
    "DistributionConfig.TenantConfig.ParameterDefinitions.Definition.StringSchema.Comment",
    "DistributionConfig.TenantConfig.ParameterDefinitions.Definition.StringSchema.DefaultValue"
+  ],
+  "AWS::CloudTrail::Trail": [
+   "AdvancedEventSelectors.Name"
   ],
   "AWS::CloudWatch::Alarm": [
    "Metrics.AccountId",
@@ -109,7 +140,6 @@
    "Schema.StringAttributeConstraints.MinLength"
   ],
   "AWS::DLM::LifecyclePolicy": [
-   "CrossRegionCopyConfiguration.Destinations.TargetRegion",
    "PolicyDetails.Actions.CrossRegionCopy.EncryptionConfiguration.CmkArn",
    "PolicyDetails.Schedules.ArchiveRule.RetainRule.RetentionArchiveTier.Interval",
    "PolicyDetails.Schedules.ArchiveRule.RetainRule.RetentionArchiveTier.IntervalUnit",
@@ -250,7 +280,6 @@
   "AWS::ECS::TaskDefinition": [
    "ContainerDefinitions.Cpu",
    "ContainerDefinitions.DisableNetworking",
-   "ContainerDefinitions.Environment.Value",
    "ContainerDefinitions.HealthCheck.StartPeriod",
    "ContainerDefinitions.Hostname",
    "ContainerDefinitions.Interactive",
@@ -384,18 +413,15 @@
   "AWS::ElasticLoadBalancingV2::Listener": [
    "DefaultActions.FixedResponseConfig.MessageBody",
    "DefaultActions.ForwardConfig.TargetGroupStickinessConfig.DurationSeconds",
-   "DefaultActions.Order",
-   "ListenerAttributes.Key"
+   "DefaultActions.Order"
   ],
   "AWS::ElasticLoadBalancingV2::LoadBalancer": [
-   "LoadBalancerAttributes.Key",
    "SubnetMappings.AllocationId",
    "SubnetMappings.IPv6Address",
    "SubnetMappings.PrivateIPv4Address",
    "SubnetMappings.SourceNatIpv6Prefix"
   ],
   "AWS::ElasticLoadBalancingV2::TargetGroup": [
-   "TargetGroupAttributes.Key",
    "Targets.Port",
    "Targets.QuicServerId"
   ],
@@ -572,6 +598,14 @@
    "IcebergMetadata.IcebergSchema.SchemaFieldList.Required",
    "IcebergMetadata.IcebergSchemaV2.SchemaV2FieldList.Doc"
   ],
+  "AWS::SNS::Topic": [
+   "DeliveryStatusLogging.FailureFeedbackRoleArn",
+   "DeliveryStatusLogging.SuccessFeedbackRoleArn",
+   "DeliveryStatusLogging.SuccessFeedbackSampleRate"
+  ],
+  "AWS::SSM::Document": [
+   "Attachments.Name"
+  ],
   "AWS::Scheduler::Schedule": [
    "Target.EcsParameters.PlacementConstraints.Expression",
    "Target.EcsParameters.PlacementConstraints.Type",
@@ -588,7 +622,6 @@
    "Rules.Statement.ByteMatchStatement.FieldToMatch.JsonBody.OversizeHandling",
    "Rules.Statement.ByteMatchStatement.SearchString",
    "Rules.Statement.ByteMatchStatement.SearchStringBase64",
-   "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesAntiDDoSRuleSet.ClientSideActionConfig.Challenge.ExemptUriRegularExpressions.RegexString",
    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesAntiDDoSRuleSet.ClientSideActionConfig.Challenge.Sensitivity",
    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesAntiDDoSRuleSet.SensitivityToBlock",
    "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.LoginPath",
@@ -617,6 +650,13 @@
   ]
  },
  "refused": {
+  "AWS::ApiGateway::Deployment": [
+   "StageDescription.MethodSettings.HttpMethod",
+   "StageDescription.MethodSettings.ResourcePath"
+  ],
+  "AWS::AppConfig::Environment": [
+   "Monitors.AlarmRoleArn"
+  ],
   "AWS::AppSync::GraphQLApi": [
    "AdditionalAuthenticationProviders.LambdaAuthorizerConfig.AuthorizerUri",
    "AdditionalAuthenticationProviders.OpenIDConnectConfig.Issuer",
@@ -627,6 +667,11 @@
    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.MemoryMiB.Min",
    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.VCpuCount.Min"
   ],
+  "AWS::BedrockAgentCore::Runtime": [
+   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.EndpointIpAddressType",
+   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.VpcIdentifier",
+   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource.ResourceConfigurationIdentifier"
+  ],
   "AWS::CloudFront::Distribution": [
    "DistributionConfig.CacheBehaviors.FunctionAssociations.EventType",
    "DistributionConfig.CacheBehaviors.FunctionAssociations.FunctionARN",
@@ -636,6 +681,13 @@
    "DistributionConfig.DefaultCacheBehavior.FunctionAssociations.FunctionARN",
    "DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.EventType",
    "DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.LambdaFunctionARN"
+  ],
+  "AWS::CloudTrail::Trail": [
+   "InsightSelectors.InsightType"
+  ],
+  "AWS::CloudWatch::Alarm": [
+   "Metrics.MetricStat.Metric.MetricName",
+   "Metrics.MetricStat.Metric.Namespace"
   ],
   "AWS::CodeBuild::Project": [
    "SecondaryArtifacts.ArtifactIdentifier",
@@ -809,6 +861,23 @@
   "AWS::KinesisFirehose::DeliveryStream": [
    "Tags.Value"
   ],
+  "AWS::Lambda::EventSourceMapping": [
+   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.Type",
+   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.URI",
+   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs.Attribute",
+   "FilterCriteria.Filters.Pattern",
+   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.Type",
+   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.URI",
+   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs.Attribute",
+   "SourceAccessConfigurations.Type",
+   "SourceAccessConfigurations.URI"
+  ],
+  "AWS::Lambda::Function": [
+   "Tags.Value"
+  ],
+  "AWS::Lambda::MicrovmImage": [
+   "Tags.Value"
+  ],
   "AWS::Neptune::DBCluster": [
    "Tags.Value"
   ],
@@ -840,119 +909,56 @@
    "OwnershipControls.Rules.ObjectOwnership",
    "ReplicationConfiguration.Rules.DeleteMarkerReplication.Status"
   ],
+  "AWS::SSM::Document": [
+   "Attachments.Key",
+   "Requires.Name",
+   "Tags.Key",
+   "Tags.Value"
+  ],
+  "AWS::StepFunctions::StateMachine": [
+   "LoggingConfiguration.Destinations.CloudWatchLogsLogGroup.LogGroupArn"
+  ],
   "AWS::WAFv2::WebACL": [
    "Tags.Key",
    "Tags.Value"
   ]
  },
  "reported": {
+  "AWS::AutoScaling::AutoScalingGroup": [
+   "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselinePerformanceFactors.Cpu.References.InstanceFamily"
+  ],
+  "AWS::CertificateManager::Certificate": [
+   "DomainValidationOptions.DomainName"
+  ],
   "AWS::Cognito::UserPool": [
    "Schema.Name"
   ],
+  "AWS::DLM::LifecyclePolicy": [
+   "CrossRegionCopyConfiguration.Destinations.TargetRegion"
+  ],
+  "AWS::ECS::TaskDefinition": [
+   "ContainerDefinitions.Environment.Value"
+  ],
   "AWS::ElasticLoadBalancingV2::Listener": [
+   "ListenerAttributes.Key",
    "ListenerAttributes.Value"
   ],
   "AWS::ElasticLoadBalancingV2::LoadBalancer": [
+   "LoadBalancerAttributes.Key",
    "LoadBalancerAttributes.Value"
   ],
   "AWS::ElasticLoadBalancingV2::TargetGroup": [
+   "TargetGroupAttributes.Key",
    "TargetGroupAttributes.Value"
+  ],
+  "AWS::WAFv2::WebACL": [
+   "Rules.Statement.ManagedRuleGroupStatement.ManagedRuleGroupConfigs.AWSManagedRulesAntiDDoSRuleSet.ClientSideActionConfig.Challenge.ExemptUriRegularExpressions.RegexString"
   ]
  },
  "unmeasured": {
-  "AWS::ApiGateway::Authorizer": [
-   "JwtConfiguration.Issuers.AdditionalClaims.Required"
-  ],
-  "AWS::ApiGateway::Deployment": [
-   "StageDescription.MethodSettings.CacheDataEncrypted",
-   "StageDescription.MethodSettings.CacheTtlInSeconds",
-   "StageDescription.MethodSettings.CachingEnabled",
-   "StageDescription.MethodSettings.DataTraceEnabled",
-   "StageDescription.MethodSettings.HttpMethod",
-   "StageDescription.MethodSettings.LoggingLevel",
-   "StageDescription.MethodSettings.MetricsEnabled",
-   "StageDescription.MethodSettings.ResourcePath",
-   "StageDescription.MethodSettings.ThrottlingBurstLimit",
-   "StageDescription.MethodSettings.ThrottlingRateLimit"
-  ],
-  "AWS::ApiGateway::Stage": [
-   "MethodSettings.HttpMethod",
-   "MethodSettings.MetricsEnabled",
-   "MethodSettings.ResourcePath"
-  ],
-  "AWS::AppConfig::Environment": [
-   "Monitors.AlarmRoleArn"
-  ],
-  "AWS::BedrockAgentCore::Runtime": [
-   "AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.S3.BucketOwnerAccountId",
-   "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.AuthorizingClaimMatchValue.ClaimMatchValue.MatchValueString",
-   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.EndpointIpAddressType",
-   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.RoutingDomain",
-   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.ManagedVpcResource.VpcIdentifier",
-   "AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource.ResourceConfigurationIdentifier",
-   "FilesystemConfigurations.S3BucketMount.Prefix",
-   "FilesystemConfigurations.S3BucketMount.S3BucketOwner",
-   "FilesystemConfigurations.S3BucketMount.S3BucketRegion"
-  ],
-  "AWS::Budgets::Budget": [
-   "NotificationsWithSubscribers.Notification.ThresholdType",
-   "ResourceTags.Value"
-  ],
-  "AWS::CloudFormation::Stack": [
-   "Outputs.Description",
-   "Outputs.ExportName",
-   "Outputs.OutputKey",
-   "Outputs.OutputValue"
-  ],
-  "AWS::CloudTrail::Trail": [
-   "AdvancedEventSelectors.Name",
-   "InsightSelectors.InsightType"
-  ],
-  "AWS::CloudWatch::Alarm": [
-   "Metrics.MetricStat.Metric.MetricName",
-   "Metrics.MetricStat.Metric.Namespace"
-  ],
   "AWS::CodeBuild::Project": [
    "SecondarySources.Auth.Resource",
    "Triggers.FilterGroups.ExcludeMatchedPattern"
-  ],
-  "AWS::Lambda::EventSourceMapping": [
-   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.Type",
-   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.URI",
-   "AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs.Attribute",
-   "FilterCriteria.Filters.Pattern",
-   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.Type",
-   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs.URI",
-   "SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs.Attribute",
-   "SourceAccessConfigurations.Type",
-   "SourceAccessConfigurations.URI",
-   "Tags.Value"
-  ],
-  "AWS::Lambda::Function": [
-   "FileSystemConfigs.S3FilesConfig.DirectS3Read",
-   "Tags.Value"
-  ],
-  "AWS::Lambda::MicrovmImage": [
-   "Tags.Value"
-  ],
-  "AWS::Lambda::NetworkConnector": [
-   "Tags.Value"
-  ],
-  "AWS::SNS::Topic": [
-   "DeliveryStatusLogging.FailureFeedbackRoleArn",
-   "DeliveryStatusLogging.SuccessFeedbackRoleArn",
-   "DeliveryStatusLogging.SuccessFeedbackSampleRate"
-  ],
-  "AWS::SSM::Document": [
-   "Attachments.Key",
-   "Attachments.Name",
-   "Requires.Name",
-   "Requires.Version",
-   "Tags.Key",
-   "Tags.Value"
-  ],
-  "AWS::StepFunctions::StateMachine": [
-   "LoggingConfiguration.Destinations.CloudWatchLogsLogGroup.LogGroupArn"
   ]
  }
 }

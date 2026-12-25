@@ -763,6 +763,11 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
     return RUNTIME_READBACK_KEYS;
   }
 
+  /** GetAgentRuntime never returns these, on a ready runtime either. */
+  getDriftUnknownPaths(): string[] {
+    return ['AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides'];
+  }
+
   readCurrentState(
     physicalId: string,
     logicalId: string,
