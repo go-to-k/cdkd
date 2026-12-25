@@ -151,7 +151,7 @@ async function runDrift(
   return { stdout: chunks.join(''), saved, sent };
 }
 
-const REASON = 'AWS holds what the last deploy sent there';
+const REASON = 'AWS holds what the last deploy left there';
 
 describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-k/cdkd#9108)', () => {
   let exitSpy: ReturnType<typeof vi.spyOn>;

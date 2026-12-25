@@ -572,7 +572,7 @@ echo "    OK: a revert of the other keys kept the stamp, and the next revert sti
 echo "==> Arm 12 (deploy-sent-refused): no mark, the baseline keeps the read before AWS applied the deploy's Description; drift --revert refuses it and still reverts Duration"
 VALUES_SENT_DRIFTED='cron(0 2 ? * SAT *)|3|false|mw sent'
 VALUES_SENT_REVERTED='cron(0 2 ? * SAT *)|2|false|mw sent'
-SENT_WORDING="AWS holds what the last deploy sent there"
+SENT_WORDING="AWS holds what the last deploy left there"
 observed_of() { # usage: observed_of <key> -- the Mw record's observed baseline value of <key>
   state_json | jq -r --arg k "$1" '[.resources[] | select(.resourceType == "AWS::SSM::MaintenanceWindow")
     | (.observedProperties[$k] // "" | tostring)] | first // ""'

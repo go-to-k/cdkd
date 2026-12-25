@@ -264,4 +264,36 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
       expect(await refusedFor(record(more), provider, outcomeMore)).toEqual([]);
     });
   });
+
+  it('a key holding a secret reference elsewhere is not refused', async () => {
+    const record: ResourceState = {
+      physicalId: 'r',
+      resourceType: TYPE,
+      properties: { A: { p: 'x', s: '{{resolve:secretsmanager:arn:aws:secretsmanager:us-east-1:000000000000:secret:s}}' } },
+      observedProperties: { A: { p: 'y', s: 'resolved' } },
+    };
+    const aws = { A: { p: 'x', s: 'resolved' } };
+    const changes = await computeDriftChanges({
+      resource: record,
+      logicalId: 'R',
+      provider,
+      comparisonBaseline: record.observedProperties!,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes.map((c) => c.path)).toEqual(['A.p']);
+    const outcome: DriftedOutcome = {
+      kind: 'drifted',
+      logicalId: 'R',
+      resourceType: TYPE,
+      changes,
+      awsProperties: aws,
+      secrets: new Map(),
+      maskedPaths: new Set(),
+      uncertifiedPaths: [],
+      secretsIncomplete: false,
+      notComparedCause: undefined,
+    };
+    expect(await deploySentKeys(record, outcome, provider)).toEqual([]);
+  });
 });

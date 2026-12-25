@@ -217,7 +217,7 @@ describe('cdkd drift --revert threads the template side to update() (go-to-k/cdk
     expect(update).not.toHaveBeenCalled();
     expect(exitSpy).toHaveBeenCalledWith(2);
     expect(errorLines.join('\n')).toContain(
-      'refused to revert EnableHttpEndpoint: AWS holds what the last deploy sent there'
+      'refused to revert EnableHttpEndpoint: AWS holds what the last deploy left there'
     );
   });
 });
