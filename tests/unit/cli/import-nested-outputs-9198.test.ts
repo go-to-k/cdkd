@@ -227,14 +227,29 @@ describe('withNestedOutputAttributes (#9198)', () => {
 
   it("keeps what the pass changed on a key the row already held, and the row's other keys", async () => {
     const parent = parentWith(undefined);
-    parent.resources['Child']!.attributes = { 'Outputs.X': 'legacy-plain', Other: 'o' };
-    const children = new Map([['Child', record({}, { X: 'fresh', Y: 'y' })]]);
+    parent.resources['Child']!.attributes = {
+      'Outputs.X': 'legacy-plain',
+      'Outputs.Z': 'legacy-z',
+      Other: 'o',
+    };
+    const children = new Map([['Child', record({}, { X: 'fresh', Y: 'y', Z: 'z' })]]);
     await withNestedOutputAttributes(parent, children, async () => {
       const attributes = parent.resources['Child']!.attributes!;
-      expect(attributes).toEqual({ 'Outputs.X': 'fresh', 'Outputs.Y': 'y', Other: 'o' });
+      expect(attributes).toEqual({
+        'Outputs.X': 'fresh',
+        'Outputs.Y': 'y',
+        'Outputs.Z': 'z',
+        Other: 'o',
+      });
       attributes['Other'] = '***';
+      // The pass masks an injected key the row already held: the mask stays.
+      attributes['Outputs.X'] = '***';
     });
-    expect(parent.resources['Child']!.attributes).toEqual({ 'Outputs.X': 'legacy-plain', Other: '***' });
+    expect(parent.resources['Child']!.attributes).toEqual({
+      'Outputs.X': '***',
+      'Outputs.Z': 'legacy-z',
+      Other: '***',
+    });
   });
 
   it.each([
