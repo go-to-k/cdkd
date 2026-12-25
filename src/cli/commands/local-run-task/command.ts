@@ -152,6 +152,8 @@ async function runTask(
   // outlives the run.
   let channelsInFlight: ReturnType<typeof resolveTaskCredentialChannels> | undefined;
   let credsHostPath: string | undefined;
+  // `--keep-running` kept the containers, which still mount the file: hand it over, never remove it.
+  let credsRetained = false;
 
   let cleanupPromise: Promise<void> | undefined;
   const cleanup = async (): Promise<void> => {
@@ -160,6 +162,16 @@ async function runTask(
         const disposeCreds = async (): Promise<void> => {
           const settled = channels ?? (await channelsInFlight?.catch(() => undefined));
           if (!settled?.profileCredsFile) return;
+          if (credsRetained) {
+            settled.profileCredsFile.release();
+            const hostPath = displayIdent(settled.profileCredsFile.hostPath);
+            getLogger().info(
+              identity
+                ? `The mounted AWS credentials file stays at ${hostPath} until stop-task removes it.`
+                : strandedProfileCredentialsNotice(settled.profileCredsFile.hostPath)!
+            );
+            return;
+          }
           try {
             await settled.profileCredsFile.dispose();
             credsHostPath = undefined;
@@ -178,6 +190,7 @@ async function runTask(
             retainTask: () => {
               if (!identity) {
                 if (state.startedContainers?.length) {
+                  credsRetained = true;
                   const notice = strandedWiringNotice(keepWiringTempDirs());
                   if (notice) getLogger().info(notice);
                 }
@@ -193,6 +206,7 @@ async function runTask(
                 process.exitCode ||= 1;
                 return false;
               }
+              credsRetained = true;
               announce(identity);
               return true;
             },

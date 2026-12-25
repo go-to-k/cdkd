@@ -670,6 +670,54 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     // so this case's deliberate survivor is removed on the failure path too.
   });
 
+  it.each([
+    { retained: true, started: [{ name: 'app', id: 'c'.repeat(64) }] },
+    { retained: false, started: [] },
+  ])(
+    '--keep-running: a retained task keeps the credentials file for stop-task, an unretained one removes it (retained: $retained)',
+    async ({ retained, started }) => {
+      setEnv('HOME', credsDir);
+      const { createEcsRunState } = await import('../../../src/local/ecs-task-runner.js');
+      vi.mocked(createEcsRunState).mockReturnValueOnce({
+        network: { networkName: 'n', networkId: 'a'.repeat(64), sidecarContainerId: 'b'.repeat(64) },
+        forwarders: [],
+        startedContainers: started,
+        dockerVolumeNames: [],
+      } as never);
+      // The runner's retain branch: it consults the hook and stops nothing.
+      cleanupEcsRunMock.mockImplementationOnce(
+        async (_state: unknown, opts: { retainTask: () => boolean }) => {
+          opts.retainTask();
+        }
+      );
+      const guards = (): number =>
+        process.listeners('exit').length +
+        process.listeners('SIGINT').filter((l) => l.name === 'cdkdProfileCredentialsGuard').length;
+      const guardsBefore = guards();
+      const { getLogger } = await import('../../../src/utils/logger.js');
+      const info = vi.spyOn(getLogger(), 'info');
+      let output: string;
+      try {
+        await runTask(['--keep-running']);
+        output = info.mock.calls.map(([message]) => message).join('\n');
+      } finally {
+        info.mockRestore();
+      }
+      const mounted = (
+        runEcsTaskMock.mock.calls[0]?.[1] as { profileCredentialsFile?: { hostPath: string } }
+      ).profileCredentialsFile!;
+      expect(existsSync(mounted.hostPath)).toBe(retained);
+      expect(guards(), 'a guard is left behind').toBe(guardsBefore);
+      if (retained) {
+        const { readTask, taskIds } = await import(
+          '../../../src/local/ecs-task-runner/detached-record.js'
+        );
+        expect(readTask(taskIds()[0]!)!.profileDir).toBe(path.dirname(mounted.hostPath));
+        expect(output).toContain(`stays at ${mounted.hostPath} until stop-task`);
+      }
+    }
+  );
+
   it.each(['--detach', '--keep-running'])(
     'KEEPS the wiring files the containers mount under %s, and records them (go-to-k/cdkd#8401)',
     async (flag) => {

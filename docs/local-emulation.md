@@ -886,7 +886,10 @@ docker rm -f <container-id>
 With `--profile`, the forced exit still removes the temporary credentials file
 the containers mount, so containers left running lose it. If
 that removal fails, cdkd names the file on stderr: it holds live credentials,
-so delete it.
+so delete it. Nothing can remove it when cdkd itself is killed with `SIGKILL`,
+by the out-of-memory killer, or by a power loss: look for directories named
+`cdkd-profile-creds-*` under your temporary directory (`$TMPDIR`, or `/tmp`)
+and delete them.
 
 ## finch on macOS and Windows
 
