@@ -29,6 +29,7 @@ describe('an accepted write of a failed update is noted for every SDK type (go-t
       logicalId: 'R',
       resourceType,
       provider: realAws.getProvider(resourceType),
+      provisionedBy: 'sdk',
     });
     note?.();
     expect([...acceptedWrites]).toEqual(['R']);
@@ -62,6 +63,7 @@ describe('a provider that marks its own keys (go-to-k/cdkd#9326)', () => {
       logicalId: 'R',
       resourceType,
       provider: realAws.getProvider(resourceType),
+      provisionedBy: 'sdk',
     }).note?.();
     expect([...acceptedWrites]).toEqual(expected);
   });

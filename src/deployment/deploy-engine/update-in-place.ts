@@ -372,6 +372,7 @@ export async function updateInPlace(
           logicalId,
           resourceType,
           provider: updateProvider,
+          provisionedBy: updateDecision.provisionedBy,
         });
         let replacing = false;
         const undo = {

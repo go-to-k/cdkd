@@ -42,7 +42,6 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { noteAcceptedCall } from '../../../src/utils/accepted-writes.js';
-import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { acceptedWriteNoter } from '../../../src/deployment/deploy-engine/update-in-place/unsettled-marks.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
@@ -1509,12 +1508,13 @@ describe('an update that fails after AWS accepted a write, in a provider that ma
 });
 
 describe('acceptedWriteNoter', () => {
-  const noted = (resourceType: string, provider: object = {}, replaced = false): boolean => {
+  const noted = (resourceType: string, provisionedBy = 'sdk', replaced = false): boolean => {
     const acceptedWrites = new Set<string>();
     const noter = acceptedWriteNoter({ replacementRun: { acceptedWrites }, unsettledMarks: new Map() } as never, {
       logicalId: 'R',
       resourceType,
-      provider: provider as never,
+      provider: {} as never,
+      provisionedBy,
     });
     if (replaced) noter.stop();
     noter.note?.();
@@ -1523,11 +1523,11 @@ describe('acceptedWriteNoter', () => {
 
   it.each<[string, boolean, Parameters<typeof noted>]>([
     ['an SDK provider', true, ['AWS::ECS::Service']],
-    ['Cloud Control', false, ['AWS::ECS::Service', Object.create(CloudControlProvider.prototype)]],
+    ['Cloud Control', false, ['AWS::ECS::Service', 'cc-api']],
     ['a nested stack', false, ['AWS::CloudFormation::Stack']],
     ['a custom resource', false, ['Custom::Thing']],
     ['AWS::CloudFormation::CustomResource', false, ['AWS::CloudFormation::CustomResource']],
-    ['a write to a new copy', false, ['AWS::IAM::Role', {}, true]],
+    ['a write to a new copy', false, ['AWS::IAM::Role', 'sdk', true]],
   ])('%s: %s', (_title, expected, args) => {
     expect(noted(...args)).toBe(expected);
   });

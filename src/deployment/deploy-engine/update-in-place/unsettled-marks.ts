@@ -3,7 +3,6 @@ import {
   isReplacedEvidencePath,
 } from '../../../provisioning/cloud-control/elb-classic-held-before.js';
 import { type DeployEngine } from '../../deploy-engine.js';
-import { CloudControlProvider } from '../../../provisioning/cloud-control-provider.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -98,7 +97,12 @@ export function unsettledMarkSinks(
  */
 export function acceptedWriteNoter(
   engine: Pick<DeployEngine, 'replacementRun' | 'unsettledMarks'>,
-  update: { logicalId: string; resourceType: string; provider: ResourceProvider }
+  update: {
+    logicalId: string;
+    resourceType: string;
+    provider: ResourceProvider;
+    provisionedBy: string | undefined;
+  }
 ): { note: (() => void) | undefined; stop: () => void } {
   // The writes after a provider starts its own replacement go to the new copy.
   let replacing = false;
@@ -106,7 +110,7 @@ export function acceptedWriteNoter(
     replacing = true;
   };
   if (
-    update.provider instanceof CloudControlProvider ||
+    update.provisionedBy === 'cc-api' ||
     update.resourceType === 'AWS::CloudFormation::Stack' ||
     isCustomResourceType(update.resourceType)
   ) {
