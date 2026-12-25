@@ -406,7 +406,7 @@ infra-security	2026-11-29T11:19:39Z	PASS	207	verify.sh	rc ok, orph clean; #7208 
 inline-parent-move	2026-12-22T20:36:12Z	PASS	453	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 inplace-attr-propagation	2026-12-24T05:01:34Z	PASS	70	verify.sh	PR 9089 at 7eb96dda50: rc ok, orph clean
 intrinsic-functions	2026-11-29T13:02:13Z	PASS	28	standard	rc ok, orph clean; #7208 full sweep
-intrinsics-torture	2026-11-29T13:00:54Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
+intrinsics-torture	2026-12-25T03:01:23Z	PASS	60	verify.sh	rc ok, orph clean
 intrinsics-torture-2	2026-11-29T13:01:42Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 iot-ecs-daemon-default-name	2026-12-24T12:37:50Z	PASS	256	verify.sh	rc ok, orph clean; PR 9125 at 18ac9d10cb
 iot-topic-rule-role	2026-12-21T09:00:31Z	PASS	1052	verify.sh	rc ok, orph clean; #8799 Phase 4 + §8-d probe RED
