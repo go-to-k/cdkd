@@ -455,8 +455,8 @@ describe('settleClearedSiblings (#8175)', () => {
     expect(debug.mock.calls.some(([m]) => String(m).includes('next deploy sends'))).toBe(false);
   });
 
-  it('never sends on a drift --revert or a rollback replay', async () => {
-    for (const flag of [{ desiredFromAwsReadback: true }, { replayingState: true }]) {
+  it('never sends on a drift --revert, nor for a key a rollback did not leave out (#9288)', async () => {
+    for (const flag of [{ desiredFromAwsReadback: true }, { replayLeftOut: new Set<string>() }]) {
       const send = vi.fn();
       const reread = vi.fn();
       const out = await run({ ...flag, send, reread });

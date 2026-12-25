@@ -3,11 +3,13 @@ import { Construct } from 'constructs';
 import * as athena from 'aws-cdk-lib/aws-athena';
 import * as batch from 'aws-cdk-lib/aws-batch';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 /**
  * covers: AWS::Athena::WorkGroup
  * covers: AWS::S3::Bucket
  * covers: AWS::Batch::ConsumableResource
+ * covers: AWS::SQS::Queue
  */
 export class AthenaWorkgroupUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -55,6 +57,21 @@ export class AthenaWorkgroupUpdateStack extends cdk.Stack {
       resourceType: 'REPLENISHABLE',
       totalQuantity: 1,
     });
+
+    // Declares no publishCloudWatchMetricsEnabled (verify.sh Phase 1b).
+    const failing = process.env.CDKD_TEST_FAIL === 'true';
+    const bare = new athena.CfnWorkGroup(this, 'BareWorkGroup', {
+      name: `${this.stackName}-bare`,
+      description: failing ? 'cdkd bare (failing)' : 'cdkd bare',
+      recursiveDeleteOption: true,
+      workGroupConfiguration: { bytesScannedCutoffPerQuery: 10_000_000 },
+    });
+    if (failing) {
+      new sqs.CfnQueue(this, 'FailingQueue', {
+        queueName: `${this.stackName}-failing`,
+        messageRetentionPeriod: 9999999,
+      }).addDependency(bare);
+    }
 
     new cdk.CfnOutput(this, 'WorkGroupName', { value: workGroup.ref });
     new cdk.CfnOutput(this, 'ResultsBucketName', { value: results.bucketName });

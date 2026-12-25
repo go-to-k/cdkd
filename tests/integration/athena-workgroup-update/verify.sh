@@ -28,6 +28,7 @@ STACK="CdkdAthenaWorkgroupUpdateExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 WG="${STACK}-wg"
+BARE_WG="${STACK}-bare"
 CR="${STACK}-cr"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -49,6 +50,7 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
   aws athena delete-work-group --work-group "${WG}" --recursive-delete-option --region "${REGION}" >/dev/null 2>&1 || true
+  aws athena delete-work-group --work-group "${BARE_WG}" --recursive-delete-option --region "${REGION}" >/dev/null 2>&1 || true
   aws batch delete-consumable-resource --consumable-resource "${CR}" --region "${REGION}" >/dev/null 2>&1 || true
   if [ -n "${RESULTS_BUCKET}" ]; then
     aws s3 rb "s3://${RESULTS_BUCKET}" --force >/dev/null 2>&1 || true
@@ -104,6 +106,27 @@ case "${EFFECTIVE}" in
   "" | None) echo "FAIL: premise: AWS holds no EffectiveEngineVersion (got '${EFFECTIVE}')" >&2; exit 1 ;;
 esac
 echo "    OK: base workgroup (EngineVersion ${SELECTED} / ${EFFECTIVE}, created ${CREATED})"
+
+echo "==> Phase 1b: a rollback of a description change leaves an undeclared setting alone (#9288)"
+bare_field() { # usage: bare_field <jmespath under WorkGroup>
+  aws athena get-work-group --work-group "${BARE_WG}" --region "${REGION}" --query "WorkGroup.$1" --output text
+}
+METRICS_BEFORE="$(bare_field 'Configuration.PublishCloudWatchMetricsEnabled')"
+[ "${METRICS_BEFORE}" = "False" ] || { echo "FAIL: Phase 1b: premise: AWS holds PublishCloudWatchMetricsEnabled '${METRICS_BEFORE}' after the create, want False" >&2; exit 1; }
+P1B_LOG="$(mktemp)"
+P1B_RC=0
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_ENGINE CDKD_TEST_FAIL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose </dev/null >"${P1B_LOG}" 2>&1 || P1B_RC=$?
+[ "${P1B_RC}" -ne 0 ] || { tail -40 "${P1B_LOG}" >&2; echo "FAIL: Phase 1b: the deploy succeeded, expected the queue to fail it" >&2; exit 1; }
+P1B_PATCHES="$(grep -cE 'Generated [0-9]+ patch operations for BareWorkGroup:' "${P1B_LOG}" || true)"
+[ "${P1B_PATCHES}" = "2" ] || { cat "${P1B_LOG}" >&2; echo "FAIL: Phase 1b: premise: ${P1B_PATCHES} updates of BareWorkGroup, want the deploy's and the rollback's" >&2; exit 1; }
+[ "$(bare_field 'Description')" = "cdkd bare" ] || { echo "FAIL: Phase 1b: the rollback left Description '$(bare_field 'Description')'" >&2; exit 1; }
+METRICS_AFTER="$(bare_field 'Configuration.PublishCloudWatchMetricsEnabled')"
+[ "${METRICS_AFTER}" = "False" ] || { cat "${P1B_LOG}" >&2; echo "FAIL: Phase 1b: the rollback changed PublishCloudWatchMetricsEnabled to '${METRICS_AFTER}', which the template never declared (#9288)" >&2; exit 1; }
+rm -f "${P1B_LOG}"
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_ENGINE \
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    OK: the rollback restored the description alone and drift is clean"
 
 echo "==> Phase 2: UPDATE (configuration, description, tags) -- the #6561 refused patch"
 env -u CDKD_TEST_ENGINE CDKD_TEST_UPDATE=true \
@@ -256,7 +279,8 @@ echo "==> Phase 5: Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "workgroup ${WG} still exists after destroy" aws athena get-work-group --work-group "${WG}" --region "${REGION}"
-echo "    OK: workgroup gone"
+assert_gone "workgroup ${BARE_WG} still exists after destroy" aws athena get-work-group --work-group "${BARE_WG}" --region "${REGION}"
+echo "    OK: workgroups gone"
 [ "$(cr_live)" = "0" ] || { echo "FAIL: consumable resource ${CR} still exists after destroy" >&2; exit 1; }
 echo "    OK: consumable resource gone"
 assert_gone "bucket ${RESULTS_BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${RESULTS_BUCKET}" --region "${REGION}"

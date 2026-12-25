@@ -942,7 +942,7 @@ export async function applyUpdateInIdLogScope(
         sent,
         writeOnly: resentWriteOnly,
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
-        replayingState: context?.replayingState,
+        replayLeftOut: context?.replayingState === true ? readable : undefined,
         budget: clearedSiblingBudgetOf(idLog),
         heldBeforeSend: preSendLive,
         reread: () =>

@@ -109,7 +109,8 @@ export function isExplicitRefusal(error: unknown): boolean {
 type SettleInput = ClearedSiblingInput & {
   logicalId: string;
   desiredFromAwsReadback?: boolean | undefined;
-  replayingState?: boolean | undefined;
+  /** Set on a rollback, which settles only the keys its patch left out for holding no write-only member. */
+  replayLeftOut?: ReadonlySet<string> | undefined;
   reread: () => Promise<Readonly<Record<string, unknown>> | undefined>;
   createOnlyKeys?: (() => Promise<ReadonlySet<string>>) | undefined;
   send: (patch: JsonPatchOp[]) => Promise<Readonly<Record<string, unknown>> | undefined>;
@@ -141,8 +142,10 @@ export async function settleClearedSiblings(input: SettleInput): Promise<SettleO
 
 async function settleCore(input: SettleInput): Promise<SettleOutcome> {
   const none = { resent: [], stillLost: [], live: undefined };
-  if (input.desiredFromAwsReadback === true || input.replayingState === true) return none;
-  const first = provenClearedSiblings(input);
+  if (input.desiredFromAwsReadback === true) return none;
+  const first = provenClearedSiblings(input).filter(
+    (key) => input.replayLeftOut?.has(key) !== false
+  );
   if (first.length === 0) return none;
   const fresh = await input.reread();
   if (fresh === undefined) {
