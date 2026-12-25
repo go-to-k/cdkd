@@ -24,6 +24,9 @@ export interface ResourceChange {
   /** Display and approval only: must never set requiresReplacement. */
   providerReplacement?: string;
 
+  /** Set with `providerReplacement` when the type has no update handler. */
+  updateUnsupported?: 'will' | 'may';
+
   prefixRename?: PrefixRenameDirection;
 }
 

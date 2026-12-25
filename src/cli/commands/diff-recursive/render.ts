@@ -16,6 +16,7 @@ import { SDK_MIGRATION_TOKEN } from './routes.js';
 import { nodeHasChanges, unreadableCount } from './tree.js';
 import { outputNameRow } from './json.js';
 import { LEGACY_HANDLE_HEAL_REASON } from '../../../analyzer/diff-calculator/legacy-handle-heal.js';
+import { NO_UPDATE_HANDLER_REASON } from '../../../analyzer/diff-calculator/immutable-type-replacement.js';
 import { providerReplacementOldDeleted } from '../../../analyzer/diff-calculator/provider-replacement.js';
 import { hasReplacementCeiling } from '../../../analyzer/replacement-certainty.js';
 import { prefixRenameReason } from '../../../analyzer/diff-calculator/prefix-rename.js';
@@ -154,6 +155,13 @@ export function renderChangeLines(
         );
         if (change.providerReplacement === LEGACY_HANDLE_HEAL_REASON) {
           logFn(`      [new physical id: ${LEGACY_HANDLE_HEAL_REASON}]`);
+        } else if (change.updateUnsupported !== undefined) {
+          logFn(
+            `      [${change.updateUnsupported === 'may' ? 'may require' : 'requires'} replacement: ` +
+              `${NO_UPDATE_HANDLER_REASON}; deleted, then created again, or created first under ` +
+              `another name; kept under UpdateReplacePolicy: Retain] ` +
+              `— if deleted first, ${PLANNED_EARLY_DELETE_CONSEQUENCE}`
+          );
         } else if (change.providerReplacement !== undefined) {
           const early = providerReplacementOldDeleted(change.resourceType);
           const ceiling = hasReplacementCeiling(change);

@@ -9,7 +9,7 @@ import {
   type LoopbackForwarderNamespace,
 } from 'cdk-local/internal';
 import { taskRoleAssumedInRealAws, workloadGetsEmulatorKeysOnly } from '../local-aws-wiring.js';
-import { partitionSensitiveEnv } from '../../utils/docker-cmd.js';
+import { dockerImageOperand, partitionSensitiveEnv } from '../../utils/docker-cmd.js';
 import { defineOwnKey } from '../../utils/own-keys.js';
 import { SENSITIVE_ENV_KEYS } from '../docker-runner.js';
 import { buildMetadataEnv } from '../ecs-network.js';
@@ -20,6 +20,7 @@ import type {
   ResolvedEcsVolume,
 } from '../ecs-task-resolver.js';
 import type { RunEcsTaskOptions } from './types.js';
+import { displayIdent } from '../../utils/display-safe.js';
 
 export function randHex(bytes: number): string {
   return randomBytes(bytes).toString('hex');
@@ -335,7 +336,12 @@ export function buildDockerRunArgs(opts: BuildDockerRunArgs): {
     entryPointTail = container.entryPoint.slice(1);
   }
 
-  both(...noImplicitEcrPullArgs(image), image, ...entryPointTail, ...(container.command ?? []));
+  both(
+    ...noImplicitEcrPullArgs(image),
+    dockerImageOperand(image, `Container ${displayIdent(container.name)}`),
+    ...entryPointTail,
+    ...(container.command ?? [])
+  );
   const loopbackPorts = wiring ? effectiveLoopbackPorts(finalEnv, wiring) : [];
   return {
     args,
