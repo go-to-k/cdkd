@@ -33,7 +33,7 @@ import {
   redactForState,
 } from '../../../src/deployment/secret-redaction.js';
 import { withDocumentsMasked } from '../../../src/deployment/secret-redaction/off-template-echo/readback-documents.js';
-import { placedLeaf } from '../../../src/deployment/secret-redaction/rendered-definition.js';
+import { placedLeaf } from '../../../src/deployment/secret-redaction/rendered-definition/places.js';
 import { redactAtProvenance } from '../../../src/deployment/secret-redaction/context.js';
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
 

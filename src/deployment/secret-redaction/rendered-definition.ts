@@ -35,7 +35,7 @@ import {
 } from './rendered-definition/places.js';
 import { escapeRegExp, isPlainObject } from './rules.js';
 import { createHash } from 'node:crypto';
-export { placedLeaf, type MayShowASecret } from './rendered-definition/places.js';
+export type { MayShowASecret } from './rendered-definition/places.js';
 
 /**
  * A service that takes a definition as text reads it back rendered and under another key, so no
