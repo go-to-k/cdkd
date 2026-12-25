@@ -10173,6 +10173,30 @@ describe('cdkd import', () => {
       ]);
     });
 
+    it('refuses a stack tag CloudFormation refuses before importing or writing state (go-to-k/cdkd#9296)', async () => {
+      setup({ 'aws:bad': '1' });
+
+      await expect(
+        runImport(['import', '--app', 'x', '--yes', '--resource', 'Topic=topic-arn'])
+      ).rejects.toThrow('process.exit-mock');
+      const errors = errorSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
+      expect(errors).toMatch(/starts with "aws:".*Nothing has been published or provisioned/);
+      expect(mockSaveState).not.toHaveBeenCalled();
+      expect(mockAcquireLock).not.toHaveBeenCalled();
+    });
+
+    it('does not judge the synthesized stack tags under a migration, which records the deployed ones (go-to-k/cdkd#9296)', async () => {
+      setup({ 'aws:bad': '1' });
+      mockReadDeployedStackTags.mockResolvedValue({ team: 'deployed' });
+
+      await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+      expect(savedTags()).toEqual([
+        { Key: 'own', Value: 'mine' },
+        { Key: 'team', Value: 'deployed' },
+      ]);
+    });
+
     it('records the resource\'s own tags alone for a stack without stack tags', async () => {
       setup(undefined);
 

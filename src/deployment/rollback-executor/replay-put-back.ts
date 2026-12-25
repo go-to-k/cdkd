@@ -4,8 +4,11 @@ import { createSecretMasker, type RecordedSecretValues } from '../secret-redacti
 import { updatePartialReason } from '../update-outcome.js';
 import type { RollbackExecutorContext } from './types.js';
 import type { ObservedBaselineRefresh } from './replay-observed-refresh.js';
+import { restoredObservedContext } from './restored-observed-context.js';
 import { priorBaselineOf } from './prior-baseline.js';
 import { updateWithRollbackRetry } from './replay-retry.js';
+
+export { restoredObservedContext };
 
 type UpdateContext = NonNullable<Parameters<ResourceProvider['update']>[5]>;
 
@@ -70,7 +73,7 @@ export function putBackAfter(
               expectedRegion: ctx.region,
               markUnsettled,
               replayingState: true,
-              restoredObservedProperties: restored.observedProperties,
+              ...restoredObservedContext(restored),
               recordedAttributes: current.attributes,
               recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
               ...update.shared,
