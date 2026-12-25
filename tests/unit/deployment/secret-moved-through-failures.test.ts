@@ -184,6 +184,33 @@ describe.each(EVENTS)('%s', (event) => {
   );
 });
 
+it.each(cross(FLOWS, each('event', ['P lost', 'P killed'])))(
+  '$event, then a retry that never reaches R: KMS $kms, readback $readsBack, $source, $produced, $attribute',
+  async (row) => {
+    const right = await expected(row, 'other');
+    const h = started(row);
+    const beside = (which: Which, text: string): object => {
+      const { Resources, ...rest } = chain(row, which) as { Resources: Record<string, object> };
+      const R = { ...Resources['R'], DependsOn: ['W'] };
+      return { ...rest, Resources: { ...Resources, R, W: ssm(text) } };
+    };
+    await run(h, beside('db', 'one'));
+    if (row.event === 'P lost') h.appliedThenFailed.add('P');
+    else h.killedAfter = 'P';
+    await run(h, beside('other', 'one'), undefined, { noRollback: true });
+    h.appliedThenFailed.clear();
+    delete h.killedAfter;
+    h.refused.add('W');
+    await run(h, beside('other', 'two'), undefined, { noRollback: true });
+    h.refused.clear();
+    const retried = await run(h, beside('other', 'two'));
+    expectNoSecret(h);
+    if (killedUnseen(row.event, row)) return;
+    if (retried === '') expect(held(h, ['P', 'R', 'Z'])).toEqual(right);
+    else expect(retried).toMatch(NAMED);
+  }
+);
+
 describe.each(['P', 'R', 'Z'])('%s refused and rolled back', (id) => {
   it.each(FLOWS)('then the old template: KMS $kms, readback $readsBack, $source, $produced, $attribute', async (row) => {
     const right = await expected(row, 'db');
@@ -295,7 +322,12 @@ const RESPELLED = cross(
   (row) => row.which === 'other' || sendsText(row.from) === sendsText(row.to)
 );
 // Every pair of texts, each under a few of the other facts.
-it.each(RESPELLED.filter((_row, i) => i % 11 === 0))(
+it.each(RESPELLED.filter(
+    (row, i) =>
+      i % 11 === 0 ||
+      // A record that holds `***` where the new spelling is stored as a reference.
+      (!row.nested && row.attribute === 'Value' && row.which === 'db' && row.from.spelled !== 'literal' && row.to.spelled === 'literal')
+  ))(
   'written another way: $title of $which, nested $nested, $attribute, KMS $kms, readback $readsBack',
   async (row) => {
     const templates = (text: (typeof TEXTS)[number], which: Which, Description: string): [object, object?] => {
@@ -323,6 +355,8 @@ it.each(RESPELLED.filter((_row, i) => i % 11 === 0))(
     expect(changed).toBe('');
     expect(held(h, ['P', 'R'])).toEqual(held(fresh, ['P', 'R']));
     const edited = await run(h, ...templates(row.to, row.which, 'b'));
+    // The producer's property says the value, however it is written.
+    if (!row.nested && row.attribute === 'Value') expect(edited).toBe('');
     expectNoSecret(h);
     if (edited === '') expect(held(h, ['P', 'R'])).toEqual(held(fresh, ['P', 'R']));
     else expect(edited).toMatch(NAMED);
