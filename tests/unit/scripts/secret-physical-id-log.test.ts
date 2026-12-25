@@ -74,6 +74,8 @@ describe('check-secret-physical-id-log (go-to-k/cdkd#6716)', () => {
       ['logger.info(`x ${describe(r.physicalId)}`)', ['raw:r.physicalId']],
       ['console.log(`x ${r.physicalId}`)', ['raw:r.physicalId']],
       ['process.stdout.write(`x ${r.physicalId}\\n`)', ['raw:r.physicalId']],
+      ['writeStdout(`x ${r.physicalId}\\n`)', ['raw:r.physicalId']],
+      ['writeStderr(`x ${r.physicalId}\\n`)', ['raw:r.physicalId']],
       ['getLogger().debug(`x ${r.PhysicalResourceId}`)', ['raw:r.PhysicalResourceId']],
       // A literal type masks nothing.
       ['logger.info(`x ${displayPhysicalId(undefined, r.physicalId)}`)', ['raw:r.physicalId']],

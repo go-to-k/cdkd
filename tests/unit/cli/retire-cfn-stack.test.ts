@@ -606,6 +606,25 @@ describe('retireCloudFormationStack', () => {
     expect(calls.map((c) => c.name)).toEqual(['DescribeStacks', 'GetTemplate']);
   });
 
+  it('the confirmation prompt flattens control characters in the stack name and keeps its quotes', async () => {
+    const { client } = buildCfnClient({
+      DescribeStacks: { Stacks: [{ StackStatus: 'CREATE_COMPLETE', Capabilities: [] }] },
+      GetTemplate: { TemplateBody: TEMPLATE_NO_RETAIN },
+    });
+    readlineQuestion.mockResolvedValue('n');
+
+    await retireCloudFormationStack({
+      cfnStackName: 'X\n\x1b[2J',
+      cfnClient: client as never,
+      yes: false,
+      stateBucket: 'test-state-bucket',
+    });
+
+    const prompt = readlineQuestion.mock.calls[0]?.[0] ?? '';
+    expect(prompt).toContain("CloudFormation stack 'X ', and delete the stack");
+    expect(prompt).not.toContain('\x1b');
+  });
+
   /**
    * Issue [#2275](https://github.com/go-to-k/cdkd/issues/2275), the ROUTING
    * half. `tests/unit/cli/non-interactive-confirm-guards.test.ts` probes this

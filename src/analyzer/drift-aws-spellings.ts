@@ -8,12 +8,44 @@ import { parseJsonDocument } from './drift-json-document.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { POLICY_TEXT_KEYS, samePolicyText } from './drift-verbatim-paths.js';
 
+const EMR_FLEET_ENUMS: readonly (readonly string[])[] = [
+  ['LaunchSpecifications', 'OnDemandSpecification', 'AllocationStrategy'],
+  [
+    'LaunchSpecifications',
+    'OnDemandSpecification',
+    'CapacityReservationOptions',
+    'CapacityReservationPreference',
+  ],
+  ['LaunchSpecifications', 'OnDemandSpecification', 'CapacityReservationOptions', 'UsageStrategy'],
+  ['LaunchSpecifications', 'SpotSpecification', 'AllocationStrategy'],
+  ['ResizeSpecifications', 'OnDemandResizeSpecification', 'AllocationStrategy'],
+  [
+    'ResizeSpecifications',
+    'OnDemandResizeSpecification',
+    'CapacityReservationOptions',
+    'CapacityReservationPreference',
+  ],
+  [
+    'ResizeSpecifications',
+    'OnDemandResizeSpecification',
+    'CapacityReservationOptions',
+    'UsageStrategy',
+  ],
+  ['ResizeSpecifications', 'SpotResizeSpecification', 'AllocationStrategy'],
+];
+
 /**
  * Enum members AWS returns in its own letter case. Add a row only from a measurement; a trailing
- * `*` covers the elements of a list.
+ * `*` covers the elements of a list, and one before a member pairs its elements by position.
  */
 export const ENUM_CASE_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
   'AWS::Batch::ComputeEnvironment': [['Type'], ['State'], ['ComputeResources', 'Type']],
+  'AWS::EMR::Cluster': [
+    ['Instances', 'MasterInstanceFleet'],
+    ['Instances', 'CoreInstanceFleet'],
+    ['Instances', 'TaskInstanceFleets', '*'],
+  ].flatMap((fleet) => EMR_FLEET_ENUMS.map((member) => [...fleet, ...member])),
+  'AWS::EMR::InstanceFleetConfig': EMR_FLEET_ENUMS,
   'AWS::SES::ConfigurationSetEventDestination': [['EventDestination', 'MatchingEventTypes', '*']],
 };
 
@@ -54,13 +86,29 @@ const EMPTY_CONTAINER_MEMBERS: readonly (readonly string[])[] = [
  */
 export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
   'AWS::CertificateManager::AcmeEndpoint': [['CertificateAuthority']],
+  'AWS::DynamoDB::GlobalTable': [
+    ['GlobalSecondaryIndexes', '*', 'ReadOnDemandThroughputSettings'],
+    ['GlobalSecondaryIndexes', '*', 'WriteOnDemandThroughputSettings'],
+    ['GlobalSecondaryIndexes', '*', 'ReadProvisionedThroughputSettings'],
+    ['Replicas', '*', 'ReadOnDemandThroughputSettings'],
+    ['Replicas', '*', 'GlobalSecondaryIndexes', '*', 'ReadOnDemandThroughputSettings'],
+  ],
+  'AWS::DynamoDB::Table': [['GlobalSecondaryIndexes', '*', 'OnDemandThroughput']],
+  'AWS::ECS::Service': [
+    ['GatewayConnectors', '*', 'DeregistrationDelay'],
+    ['ServiceConnectConfiguration', 'Services', '*', 'Timeout'],
+  ],
   'AWS::ECS::TaskDefinition': EMPTY_CONTAINER_MEMBERS.map((path) => [
     'ContainerDefinitions',
     '*',
     ...path,
   ]),
+  'AWS::Glue::Trigger': [['Actions', '*', 'NotificationProperty']],
   'AWS::Lambda::Function': [['DeadLetterConfig']],
-  'AWS::S3::Bucket': [['AnalyticsConfigurations', '*', 'StorageClassAnalysis']],
+  'AWS::S3::Bucket': [
+    ['AnalyticsConfigurations', '*', 'StorageClassAnalysis'],
+    ['ReplicationConfiguration', 'Rules', '*', 'Filter'],
+  ],
   'AWS::Scheduler::Schedule': [['Target', 'SqsParameters']],
 };
 
@@ -176,6 +224,8 @@ interface FilledOnRead {
   readonly members: Readonly<Record<string, unknown>>;
   /** The member that pairs an element with the baseline's; by position without one. */
   readonly by?: string;
+  /** Pairs each element with the one equal to it but for `members`, for a list AWS reorders. */
+  readonly unordered?: true;
 }
 
 /**
@@ -183,6 +233,33 @@ interface FilledOnRead {
  * compared. Add a row only from a measurement.
  */
 export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> = {
+  // AWS answers with the launch template's id and its name, whichever one was sent.
+  'AWS::AutoScaling::AutoScalingGroup': [
+    {
+      path: [
+        'MixedInstancesPolicy',
+        'LaunchTemplate',
+        'Overrides',
+        '*',
+        'LaunchTemplateSpecification',
+      ],
+      members: { LaunchTemplateId: ANY_VALUE, LaunchTemplateName: ANY_VALUE },
+    },
+  ],
+  // AWS names the source group's account; the group id already implies it.
+  'AWS::EC2::SecurityGroup': [
+    {
+      path: ['SecurityGroupIngress', '*'],
+      members: { SourceSecurityGroupOwnerId: ANY_VALUE },
+      unordered: true,
+    },
+  ],
+  'AWS::EFS::FileSystem': [
+    {
+      path: ['ReplicationConfiguration', 'Destinations', '*'],
+      members: { FileSystemId: ANY_VALUE },
+    },
+  ],
   'AWS::ElasticLoadBalancingV2::TargetGroup': [
     { path: ['Targets', '*'], members: { AvailabilityZone: ANY_VALUE }, by: 'Id' },
   ],
@@ -191,6 +268,13 @@ export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> =
       path: ['PolicyDetails', 'Schedules', '*', 'CreateRule'],
       members: { Times: ANY_VALUE },
       by: 'Name',
+    },
+  ],
+  'AWS::EMR::InstanceFleetConfig': [
+    {
+      path: ['InstanceTypeConfigs', '*'],
+      members: { EbsConfiguration: ANY_VALUE },
+      by: 'InstanceType',
     },
   ],
   'AWS::Lightsail::Instance': [
@@ -205,6 +289,11 @@ export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> =
       path: ['BucketEncryption', 'ServerSideEncryptionConfiguration', '*'],
       members: { BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] } },
     },
+    { path: ['ReplicationConfiguration', 'Rules', '*'], members: { Id: ANY_VALUE } },
+  ],
+  'AWS::SSM::Document': [{ path: ['Requires', '*'], members: { Version: ANY_VALUE }, by: 'Name' }],
+  'AWS::S3Express::DirectoryBucket': [
+    { path: ['LifecycleConfiguration', 'Rules', '*'], members: { Id: ANY_VALUE } },
   ],
 };
 
@@ -284,7 +373,8 @@ export function alignAwsSpellings(
     const read = out[key];
     if (typeof sent !== 'string' || typeof read !== 'string') continue;
     const own = LOCAL_ONLY_TYPES.has(resourceType) ? undefined : ownArns;
-    if (sameResource(sent, read, prefixes, own)) out = { ...out, [key]: sent };
+    if (sameResource(sent, unversioned(sent, read, resourceType, key), prefixes, own))
+      out = { ...out, [key]: sent };
   }
   for (const path of ENUM_CASE_PATHS[resourceType] ?? []) {
     out = alignSpelling(baseline, out, path, sameEnum) as Record<string, unknown>;
@@ -321,6 +411,13 @@ export function alignAwsSpellings(
     if (sameAppTemplate(sent, out['AppTemplateBody'])) out = { ...out, AppTemplateBody: sent };
   }
   return resourceType === USER_POOL ? alignUserPoolSchema(baseline, out) : out;
+}
+
+/** A task definition named by family alone runs whichever revision was the latest at the write. */
+function unversioned(sent: string, read: string, resourceType: string, key: string): string {
+  return resourceType === 'AWS::ECS::Service' && key === 'TaskDefinition' && !sent.includes(':')
+    ? read.replace(/:\d+$/, '')
+    : read;
 }
 
 /** Resilience Hub adds the component it keeps for every app and writes the version as a number. */
@@ -535,6 +632,9 @@ function alignSpelling(
   }
   if (segment === '*') {
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
+    if (rest.length > 0) {
+      return mapChanged(aws, (item, i) => alignSpelling(baseline[i], item, rest, same));
+    }
     return mapChanged(aws, (item) =>
       typeof item === 'string'
         ? (matchingSpelling(baseline, aws, item, (sent) => same(sent, item)) ?? item)
@@ -582,7 +682,9 @@ function withoutFilled(
   if (segment === undefined) return withoutFilledMembers(baseline, aws, row.members);
   if (segment === '*') {
     if (!Array.isArray(baseline) || !Array.isArray(aws)) return aws;
-    const pairs = aws.map((_item, i) => pairedElement(baseline, aws, i, row.by));
+    const pairs = row.unordered
+      ? pairsByContent(baseline, aws, row.members)
+      : aws.map((_item, i) => pairedElement(baseline, aws, i, row.by));
     return ownElementsOr(
       aws,
       baseline,
@@ -727,6 +829,18 @@ function ownElementsOr(
   return same ? own : aws;
 }
 
+function pairsByContent(
+  baseline: readonly unknown[],
+  aws: readonly unknown[],
+  members: Readonly<Record<string, unknown>>
+): readonly unknown[] {
+  const left = [...baseline];
+  return aws.map((item) => {
+    const at = left.findIndex((own) => sameContent(own, withoutFilledMembers(own, item, members)));
+    return at < 0 ? undefined : left.splice(at, 1)[0];
+  });
+}
+
 function pairedElement(
   baseline: readonly unknown[],
   aws: readonly unknown[],
@@ -764,7 +878,23 @@ function sameScalars(a: readonly unknown[], b: readonly unknown[]): boolean {
 }
 
 function sameContent(a: unknown, b: unknown): boolean {
-  return coversDeclared(a, b) && coversDeclared(b, a);
+  if (Array.isArray(a) && Array.isArray(b)) {
+    const left: unknown[] = [...b];
+    return (
+      a.length === b.length &&
+      a.every((item) => {
+        const at = left.findIndex((other) => sameContent(item, other));
+        if (at >= 0) left.splice(at, 1);
+        return at >= 0;
+      })
+    );
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) =>
+      sameContent(a[key], b[key])
+    );
+  }
+  return a === b || sameScalarText(a, b);
 }
 
 function mapChanged(
