@@ -1,6 +1,7 @@
 import type { LockManager } from '../lock-manager.js';
 import type { LockInfo } from '../../types/state.js';
 import { LockError } from '../../utils/error-handler.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { stackRef, errorDetail, type HeldLock } from './shared.js';
 import { noteStackLockAcquired } from '../stack-lock-epochs.js';
 
@@ -153,29 +154,43 @@ export async function listRetiringExports(
   exportNames: readonly string[]
 ): Promise<void> {
   const held = this.heldLocks.get(this.getLockKey(stackName, region));
-  const refuse = (why: string): LockError =>
+  const refuse = (why: string, next = 'Re-run the deploy.'): LockError =>
     new LockError(
       `Cannot record in the lock of stack ${stackRef(stackName, region)} the exports this deploy removes or changes: ` +
         `${why}. A consumer deploy could import one of them before this deploy drops it, so the ` +
-        `deploy stops here. Re-run the deploy.`
+        `deploy stops here. ${next}`
     );
   if (held === undefined) throw refuse('this process does not hold that lock');
   while (held.renewing !== undefined) await held.renewing.catch(() => undefined);
   // Checked after the wait too: a write landing once the release has read the ETag would leave
   // the lock in place.
   if (held.releasing !== undefined) throw refuse('this process is releasing that lock');
+  if (held.lost) throw refuse('this process lost the lock');
   const listed = new Set(held.info.retiringExports ?? []);
   if (exportNames.every((name) => listed.has(name))) return;
-  if (held.lost) throw refuse('this process lost the lock');
-  if (held.etag === undefined) throw refuse('the lock version this process wrote is unknown');
-  const names = [...listed, ...exportNames.filter((name) => !listed.has(name))];
-  const writing = this.doRenewLock(held, { retiringExports: names }).finally(() => {
-    held.renewing = undefined;
-  });
-  held.renewing = writing;
-  await writing;
-  const written = new Set(held.info.retiringExports ?? []);
-  if (held.lost || !names.every((name) => written.has(name))) {
-    throw refuse(held.lost ? 'this process lost the lock' : 'the lock write failed');
+  if (held.etag === undefined) {
+    throw refuse(
+      'the state bucket returned no ETag for the lock this process wrote, so cdkd cannot update ' +
+        'it conditionally',
+      'Remove or change the export against a state bucket that returns ETags (Amazon S3 does).'
+    );
   }
+  const names = [...listed, ...exportNames.filter((name) => !listed.has(name))];
+  // One retry, as the next timer renewal would: doRenewLock swallows a transient failure.
+  for (let attempt = 0; attempt < 2 && !held.lost; attempt++) {
+    if (held.releasing !== undefined) throw refuse('this process is releasing that lock');
+    const writing = this.doRenewLock(held, { retiringExports: names }).finally(() => {
+      held.renewing = undefined;
+    });
+    held.renewing = writing;
+    await writing;
+    const written = new Set(held.info.retiringExports ?? []);
+    if (!held.lost && names.every((name) => written.has(name))) {
+      this.logger.debug(
+        safeMsg`Listed ${names.length} export(s) this deploy removes or changes in the lock of stack ${stackRef(stackName, region)}`
+      );
+      return;
+    }
+  }
+  throw refuse(held.lost ? 'this process lost the lock' : 'the lock write failed');
 }

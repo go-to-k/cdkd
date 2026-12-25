@@ -109,14 +109,65 @@ describe('a producer deploy names the exports it retires in its lock (#9308)', (
     expect(s3.body(KEY)!.retiringExports).toBeUndefined();
   });
 
-  it('refuses when the write fails, so the caller scans nothing', async () => {
+  it('retries a transient failure once, as the next renewal would', async () => {
     const { s3, lm } = await held();
-    s3.failNextPut = status('InternalError', 500);
+    s3.failPuts.push(status('InternalError', 500));
+    await lm.listRetiringExports(STACK, REGION, ['Shared']);
+    expect(s3.calls).toEqual(['put ifMatch "1"', 'put ifMatch "1"']);
+    expect(s3.body(KEY)!.retiringExports).toEqual(['Shared']);
+  });
+
+  it('refuses when the write fails twice, so the caller scans nothing', async () => {
+    const { s3, lm } = await held();
+    s3.failPuts.push(status('InternalError', 500), status('SlowDown', 503));
     await expect(lm.listRetiringExports(STACK, REGION, ['Shared'])).rejects.toThrow(
-      /the lock write failed/
+      /the lock write failed.*Re-run the deploy/s
     );
     expect(s3.body(KEY)!.retiringExports).toBeUndefined();
     await lm.listRetiringExports(STACK, REGION, ['Shared']);
+    expect(s3.body(KEY)!.retiringExports).toEqual(['Shared']);
+  });
+
+  it('refuses a lost lock even for names it listed before', async () => {
+    const { s3, lm } = await held();
+    await lm.listRetiringExports(STACK, REGION, ['Shared']);
+    s3.overwrite(KEY, { owner: 'other@host:2', timestamp: 1, expiresAt: Date.now() + 60_000 });
+    await lm.doRenewLock(heldLock(lm));
+    expect(heldLock(lm).lost).toBe(true);
+    s3.calls.length = 0;
+    await expect(lm.listRetiringExports(STACK, REGION, ['Shared'])).rejects.toThrow(/lost the lock/);
+    expect(s3.calls).toEqual([]);
+  });
+
+  it('names the cause, not a re-run, when the bucket returned no ETag for the lock', async () => {
+    const s3 = new FakeS3();
+    s3.omitEtag = true;
+    const { lm } = await held(s3);
+    await expect(lm.listRetiringExports(STACK, REGION, ['Shared'])).rejects.toThrow(
+      /returned no ETag.*a state bucket that returns ETags/s
+    );
+    expect(s3.calls).toEqual([]);
+  });
+
+  it('keeps the names through a renewal whose PUT returned no ETag', async () => {
+    const { s3, lm } = await held();
+    await lm.listRetiringExports(STACK, REGION, ['Shared']);
+    s3.omitEtag = true;
+    await lm.doRenewLock(heldLock(lm));
+    expect(s3.body(KEY)!.retiringExports).toEqual(['Shared']);
+    expect(heldLock(lm).info.retiringExports).toEqual(['Shared']);
+  });
+
+  it('adopts its own write when S3 answers 412 for a PUT that landed', async () => {
+    const { s3, lm } = await held();
+    const lock = heldLock(lm);
+    const put = lm.putLockObject.bind(lm);
+    lm.putLockObject = async (key, info, condition) => {
+      await put(key, info, condition);
+      throw status('PreconditionFailed', 412);
+    };
+    await lm.listRetiringExports(STACK, REGION, ['Shared']);
+    expect(lock.lost).toBe(false);
     expect(s3.body(KEY)!.retiringExports).toEqual(['Shared']);
   });
 

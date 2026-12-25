@@ -2,6 +2,7 @@ import { isCloudFormationImport } from '../intrinsic-resolver/cross-stack/import
 import { injectiveKey } from '../../state/record-keys.js';
 import type { LockManager } from '../../state/lock-manager.js';
 import { lockRetiresExport } from '../../state/lock-manager/shared.js';
+import { buildForceUnlockCommand, formatLockExpiry } from '../../state/lock-contention-message.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import { importableOutputKeys, type LockInfo, type StateImportEntry } from '../../types/state.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -96,19 +97,25 @@ export class ImportProducerRecheck {
       const locks = await Promise.all(
         lockNames.map((name) => this.deps.lockManager.getLockInfo(name, sourceRegion))
       );
-      const live = locks.filter(
-        (lock): lock is LockInfo => lock !== null && !this.deps.lockManager.isLockExpired(lock)
-      );
-      if (live.some((lock) => lock.operation === 'destroy')) {
+      const live = lockNames.flatMap((name, i) => {
+        const lock = locks[i];
+        return lock !== null && lock !== undefined && !this.deps.lockManager.isLockExpired(lock)
+          ? [{ name, lock }]
+          : [];
+      });
+      if (live.some(({ lock }) => lock.operation === 'destroy')) {
         refuse('destroying');
         return;
       }
       // A producer deploy lists these before its consumer scan and keeps them until it releases the
       // lock, after the save that drops them (go-to-k/cdkd#9308).
-      const retiring = entries.filter((e) =>
-        live.some((lock) => lockRetiresExport(lock, e.exportName))
-      );
-      refuse('export-retiring', retiring);
+      const retiring: StateImportEntry[] = [];
+      for (const e of entries) {
+        const holder = live.find(({ lock }) => lockRetiresExport(lock, e.exportName));
+        if (holder === undefined) continue;
+        retiring.push(e);
+        refuse('export-retiring', [e], staleLockRemedy(holder.name, sourceRegion, holder.lock));
+      }
       unchecked = entries.filter((e) => !retiring.includes(e));
       if (unchecked.length === 0) return;
       const record = await this.deps.stateBackend.getState(sourceStack, sourceRegion, {
@@ -127,4 +134,15 @@ export class ImportProducerRecheck {
       refuse('unreadable', unchecked, displaySafe(describeAwsFailure(error).summary));
     }
   }
+}
+
+/** A lock left by a crashed run or a failed release lists its exports until it expires. */
+function staleLockRemedy(lockStack: string, region: string, lock: LockInfo): string {
+  const command = buildForceUnlockCommand(lockStack, region);
+  return (
+    `its lock ${formatLockExpiry(lock.expiresAt)}` +
+    (command === undefined
+      ? ''
+      : `; if no cdkd deploy of that stack is running, clear it with: ${command}`)
+  );
 }

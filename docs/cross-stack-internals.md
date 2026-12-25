@@ -1121,8 +1121,10 @@ none when every name is already listed or under `--dry-run`. Each later
 renewal keeps the list, and it goes with the lock at release, after the final
 save that drops the export. A consumer deploy that saves its import after the
 scan then reads the name in the lock (the consumer check above); one that
-saved before is seen by the scan. A failed write stops the deploy before the
-scan. The names come from the producer's own record, so the lock carries
+saved before is seen by the scan. A write that fails twice, a lost lock, or a
+bucket that returns no ETag for the lock stops the deploy before the scan. The
+consumer's refusal names the lock's expiry and the `cdkd force-unlock` command
+for a lock a crashed run left behind. The names come from the producer's own record, so the lock carries
 nothing its `state.json` does not. An older cdkd writes no list, and its
 deploys keep the race.
 

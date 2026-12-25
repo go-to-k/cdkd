@@ -170,6 +170,7 @@ async function deploy(c: Case) {
     ),
     Outputs: { Exported: { Value: c.exportValue, Export: { Name: EXPORT } } },
   } as unknown as CloudFormationTemplate;
+  const listRetiringExports = vi.fn().mockResolvedValue(undefined);
   const listStacks = vi.fn().mockResolvedValue([
     { stackName: 'Producer', region: 'us-east-1' },
     { stackName: 'Consumer', region: 'us-east-1' },
@@ -204,7 +205,7 @@ async function deploy(c: Case) {
     {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
       releaseLock: vi.fn(),
-      listRetiringExports: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports,
     } as never,
     {
       buildGraph: vi.fn().mockReturnValue({}),
@@ -229,7 +230,7 @@ async function deploy(c: Case) {
   await engine.deploy('Producer', template).catch((e: unknown) => {
     thrown = e;
   });
-  return { calls, thrown, listStacks, saved };
+  return { calls, thrown, listStacks, listRetiringExports, saved };
 }
 
 const param = (old: string, next: string) => ({
@@ -379,6 +380,11 @@ describe('a replacement found during the deploy, of a resource an imported expor
     const run = await deploy({ ...named('q2'), imported: false });
     expect(run.thrown).toBeUndefined();
     expect(run.calls).toEqual(['update P', 'create Q', 'delete Q']);
+    // #9308: the late check lists the export in the lock before it reads consumers.
+    expect(run.listRetiringExports.mock.calls).toContainEqual(['Producer', 'us-east-1', [EXPORT]]);
+    expect(run.listRetiringExports.mock.invocationCallOrder[0]).toBeLessThan(
+      run.listStacks.mock.invocationCallOrder[0]!
+    );
   });
 
   it('replaces the queue when the only importer is a consumer whose first deploy rolled back', async () => {

@@ -23,7 +23,7 @@ function sources(dir: string): string[] {
 const SITES: Record<string, 'lock-field' | 'destroy-lock' | 'before-lock'> = {
   // refuseInUseExports: every deploy-time scan (plan, after provisioning, late replacement).
   'src/deployment/deploy-engine/deploy-flow/plan-checks.ts': 'lock-field',
-  // Under the lock run.ts takes with operation 'destroy'.
+  // Under the destroy lock; #9203's model and tests pin it.
   'src/cli/commands/destroy-runner/under-lock-steps.ts': 'destroy-lock',
   // Read before the lock; the scan under the lock decides.
   'src/cli/commands/destroy-runner/run.ts': 'before-lock',
@@ -61,8 +61,4 @@ describe('every consumer scan is preceded by its process publishing what it reti
     }
   });
 
-  it('a destroy scans under a lock taken with operation destroy', () => {
-    const run = readFileSync(join(ROOT, 'src/cli/commands/destroy-runner/run.ts'), 'utf8');
-    expect(run).toMatch(/operation: 'destroy'/);
-  });
 });

@@ -258,7 +258,7 @@ export interface RetiringImport {
 const RETIRING_REASON: Record<RetiringImport['reason'], string> = {
   destroying: 'another cdkd process is destroying that stack',
   'export-retiring':
-    'another cdkd process is deploying that stack and removing or changing this export',
+    'a cdkd deploy of that stack is removing or changing this export (its lock lists it)',
   gone: 'that stack has no cdkd state record any more',
   'export-removed': 'that stack no longer exports it',
   unreadable: "that stack's lock or state could not be read",

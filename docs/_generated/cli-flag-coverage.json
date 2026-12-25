@@ -3814,6 +3814,7 @@
         "import-nested-stack",
         "import-reimport-masked-attrs",
         "import-secret-observed",
+        "import-value-strong-ref",
         "infra-security",
         "ivs-ad-configuration-name-replace",
         "kinesis-stream-mode-switch",

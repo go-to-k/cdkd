@@ -24,7 +24,10 @@ export class FakeLockS3 {
   private n = 0;
   /** Parks the next lock PUT until the returned function is called. */
   private parked: Promise<void> | undefined;
-  failNextPut: S3ServiceException | undefined;
+  /** Answers the next PUTs, one each, with these errors. */
+  readonly failPuts: S3ServiceException[] = [];
+  /** Answers every PUT without an ETag, as an endpoint that omits it does. */
+  omitEtag = false;
 
   client(): S3Client {
     return {
@@ -56,7 +59,7 @@ export class FakeLockS3 {
     if (command instanceof ListObjectVersionsCommand) return { IsTruncated: false };
     const input = (command as { input: Record<string, unknown> }).input;
     const key = String(input['Key']);
-    const current = this.objects.get(key);
+    let current = this.objects.get(key);
     this.onCall?.((command as object).constructor.name, key);
     if (command instanceof GetObjectCommand) {
       this.calls.push('get');
@@ -74,18 +77,16 @@ export class FakeLockS3 {
         const parked = this.parked;
         this.parked = undefined;
         await parked;
+        current = this.objects.get(key);
       }
-      if (this.failNextPut !== undefined) {
-        const error = this.failNextPut;
-        this.failNextPut = undefined;
-        throw error;
-      }
+      const failure = this.failPuts.shift();
+      if (failure !== undefined) throw failure;
       if (input['IfNoneMatch'] === '*' && current !== undefined) throw s3Status('PreconditionFailed', 412);
       if (input['IfMatch'] !== undefined && (current === undefined || `"${current.etag}"` !== input['IfMatch'])) {
         throw s3Status('PreconditionFailed', 412);
       }
       this.objects.set(key, { body: String(input['Body']), etag: ++this.n });
-      return { ETag: `"${this.n}"` };
+      return this.omitEtag ? {} : { ETag: `"${this.n}"` };
     }
     if (command instanceof DeleteObjectCommand) {
       this.calls.push('delete');

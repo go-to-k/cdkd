@@ -201,8 +201,66 @@ describe('ImportProducerRecheck over its input space (#9203)', () => {
       ['C', 'export-removed'],
     ]);
     expect(reads).toEqual(['lock:P', 'state']);
-    expect(error.message).toContain('another cdkd process is deploying that stack and removing or changing this export');
+    expect(error.message).toContain('a cdkd deploy of that stack is removing or changing this export (its lock lists it)');
     expect(error.message).toContain("Once the producer's destroy or deploy has finished, re-run this deploy");
+  });
+
+  it.each([
+    ['throws', 'unreadable'],
+    ['gone', 'gone'],
+  ] as const)(
+    'refuses a listed import once, and the rest by the record read that %s (#9308)',
+    async (record, reason) => {
+      const recheck = new ImportProducerRecheck({
+        stackRegion: REGION,
+        lockManager: {
+          getLockInfo: async () => ({
+            owner: 'o',
+            timestamp: 0,
+            expiresAt: Date.now() + 60_000,
+            operation: 'deploy',
+            retiringExports: ['A'],
+          }),
+          isLockExpired: () => false,
+        },
+        stateBackend: {
+          getState: (async () => {
+            if (record === 'throws') throw new Error('state read failed');
+            return null;
+          }) as never,
+        },
+      });
+      recheck.afterSave(
+        [
+          { exportName: 'A', sourceStack: 'P', sourceRegion: REGION },
+          { exportName: 'B', sourceStack: 'P', sourceRegion: REGION },
+        ],
+        (n) => n
+      );
+      const error = (await recheck.settle('Consumer', false).catch((e: unknown) => e)) as ImportedProducerRetiredError;
+      expect(error.imports.map((i) => [i.exportName, i.reason])).toEqual([
+        ['A', 'export-retiring'],
+        ['B', reason],
+      ]);
+    }
+  );
+
+  it('names the listing lock, its expiry and how to clear it (#9308)', async () => {
+    const recheck = new ImportProducerRecheck({
+      stackRegion: REGION,
+      lockManager: {
+        getLockInfo: async (name: string) =>
+          name === 'Prod'
+            ? { owner: 'o', timestamp: 0, expiresAt: Date.now() + 600_000, operation: 'deploy', retiringExports: ['A'] }
+            : null,
+        isLockExpired: () => false,
+      },
+      stateBackend: { getState: (async () => null) as never },
+    });
+    recheck.afterSave([{ exportName: 'A', sourceStack: 'Prod~Child', sourceRegion: 'eu-west-1' }], (n) => n);
+    const error = (await recheck.settle('Consumer', false).catch((e: unknown) => e)) as ImportedProducerRetiredError;
+    expect(error.imports[0]!.detail).toMatch(/^its lock expires in (9m\d+s|10m0s); if no cdkd deploy of that stack is running, clear it with: cdkd force-unlock .*Prod\b.*eu-west-1/);
+    expect(error.message).toContain('(its lock lists it) (its lock expires in');
   });
 
   it('compares the name as resolved and shows it as the record stores it (#9308)', async () => {

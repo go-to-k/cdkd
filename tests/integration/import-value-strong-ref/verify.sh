@@ -365,7 +365,7 @@ for attempt in 1 2; do
     echo "${output}"
     exit 1
   fi
-  if ! grep -q "another cdkd process is deploying that stack and removing or changing this export" <<<"${output}"; then
+  if ! grep -q "a cdkd deploy of that stack is removing or changing this export (its lock lists it)" <<<"${output}"; then
     echo "FAIL: attempt ${attempt}: the consumer deploy failed for another reason than the producer's deploy lock (#9308)"
     echo "${output}"
     exit 1
@@ -384,6 +384,21 @@ aws s3 rm "s3://${STATE_BUCKET}/${PRODUCER_LOCK_KEY}" >/dev/null
 PLANTED_LOCK=
 ${CDKD} destroy ${CONSUMER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
 echo "    the deploy stopped on the lock naming its import, and went through one naming another export (✓)"
+
+echo "==> Step 4-9308b: a producer deploy that removes an export lists it in its real lock and releases it"
+CDKD_INTEG_RETIRING_PROBE=1 ${CDKD} deploy ${PRODUCER} -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+output=$(${CDKD} deploy ${PRODUCER} -e --verbose --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1) || {
+  echo "FAIL: the producer deploy that removes IntegRetiringProbe failed (#9308)"
+  echo "${output}"
+  exit 1
+}
+if ! grep -q "Listed 1 export(s) this deploy removes or changes in the lock of stack ${PRODUCER}" <<<"${output}"; then
+  echo "FAIL: the producer deploy did not write IntegRetiringProbe into its lock (#9308)"
+  echo "${output}"
+  exit 1
+fi
+assert_gone "the producer's lock is still there after its deploy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PRODUCER_LOCK_KEY}"
+echo "    the producer deploy listed the removed export in its lock and released it (✓)"
 # fail_first_deploy <stack> <parameter> <state key> <expected failed operations in the journal>
 fail_first_deploy() {
   local stack="$1" param="$2" key="$3" want="$4" output rc
