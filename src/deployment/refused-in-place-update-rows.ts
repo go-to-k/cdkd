@@ -652,7 +652,18 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
     'AWS::Lambda::Function',
     [removal('AcceleratorConfig', { neverReplaced: 'provider' }, { nameHeld: true })],
   ],
-  ['AWS::RDS::DBProxyEndpoint', [anyChange('TargetRole', { nameHeld: true })]],
+  [
+    'AWS::RDS::DBProxyEndpoint',
+    [
+      {
+        ...anyChange('TargetRole', { nameHeld: true }),
+        judge: (desired, recorded) =>
+          same(desired['TargetRole'] ?? 'READ_WRITE', recorded['TargetRole'] ?? 'READ_WRITE')
+            ? undefined
+            : { member: 'TargetRole' },
+      },
+    ],
+  ],
   [
     'AWS::Scheduler::Schedule',
     [

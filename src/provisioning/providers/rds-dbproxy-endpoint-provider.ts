@@ -45,6 +45,7 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { definedAttributes } from '../attribute-map.js';
 import { unchangedBehindSecretReference } from '../secret-reference-immutable.js';
+import { namesSameCreateTimeValue } from '../../analyzer/replacement-rules/declared-defaults.js';
 import {
   createMaskedLogSinks,
   maskerOrIdentity,
@@ -339,6 +340,12 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     ]) {
       if (
         JSON.stringify(properties[field]) !== JSON.stringify(previousProperties[field]) &&
+        !namesSameCreateTimeValue(
+          resourceType,
+          field,
+          previousProperties[field],
+          properties[field]
+        ) &&
         !(await unchangedBehindSecretReference({
           resourceType,
           key: field,
