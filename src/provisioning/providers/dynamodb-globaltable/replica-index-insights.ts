@@ -109,6 +109,9 @@ export async function attachDeclaredReplicaIndexInsights(
       if (!insightsUnreadable(properties, region)) continue;
       unreadable.add(region);
       noteUnreadKeys(context, [unreadLabel(region as string)]);
+      this.logger.warn(
+        safeMsg`The ${CONTRIBUTOR_INSIGHTS_KEY} of the indexes of the ${region as string} replica of ${tableName} is not compared: the state record keeps the name or the block of one as a secret, so cdkd cannot tell which index or value is meant.`
+      );
     }
   }
   const declared = declaredInsights(sides ?? [properties?.['Replicas']]);
@@ -135,7 +138,7 @@ export async function attachDeclaredReplicaIndexInsights(
             live.ContributorInsightsMode,
             spec
           );
-          // `FAILED` maps to nothing: no insights are collected.
+          // `FAILED`, or a status the SDK does not know, maps to nothing: count it as off.
           blocks.set(
             indexName,
             block ??

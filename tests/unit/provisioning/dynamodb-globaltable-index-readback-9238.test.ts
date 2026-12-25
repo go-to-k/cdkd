@@ -460,6 +460,32 @@ describe('replica index ContributorInsightsSpecification', () => {
       expect(await drift(recorded, observed, compared)).toEqual({ paths: [], unread });
       expect(insightReads()).toEqual([]);
     }
+    expect(warn.mock.calls.flat().join('\n')).toContain('keeps the name or the block of one as a');
+  });
+
+  it('still compares the capacity of an index whose insights the record keeps as a secret', async () => {
+    world.provisioned = true;
+    const recorded = template({ Enabled: SECRET_MASK });
+    const observed = await read(template());
+    const at = (units: number): Bag => {
+      const bag = structuredClone(observed);
+      for (const replica of bag['Replicas'] as Bag[]) {
+        for (const index of replica['GlobalSecondaryIndexes'] as Bag[]) {
+          index['ReadProvisionedThroughputSettings'] = { ReadCapacityUnits: units };
+        }
+      }
+      return bag;
+    };
+    expect((await drift(recorded, at(3))).paths).toEqual([]);
+    expect((await drift(recorded, at(9))).paths).toEqual([expect.stringMatching(/^Replicas/)]);
+  });
+
+  it('records the sent value when the status right after its own write is FAILED', async () => {
+    setInsights('FAILED');
+    const live = await read(template(), { afterOwnWrite: true, unreadKeys: new Set() });
+    expect(insightsOf(live, 'eu-west-1')).toEqual([
+      { IndexName: 'byG', ContributorInsightsSpecification: { Enabled: true } },
+    ]);
   });
 
   it('keeps the capacity a replica index holds beside its insights', async () => {
