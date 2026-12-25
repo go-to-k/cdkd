@@ -341,7 +341,7 @@ export class DeploymentEventsReader {
 
   async listRuns(stackName: string, region: string): Promise<DeploymentRunSummary[]> {
     const key = deploymentEventsIndexKey(this.backend.prefix, stackName, region);
-    const dirPrefix = `${this.backend.prefix}/${stackName}/${region}/deployments/`;
+    const dirPrefix = deploymentsDirPrefix(this.backend.prefix, stackName, region);
     const keysRead = this.backend.listRawKeys(dirPrefix);
     keysRead.catch(() => {});
     let indexed: DeploymentRunSummary[] | undefined;
@@ -359,11 +359,11 @@ export class DeploymentEventsReader {
       keys = await keysRead;
     } catch (error) {
       if (indexed === undefined) throw error;
-      return indexed;
+      return [...indexed].sort(newestRunFirst);
     }
     const runIds = keys
-      .filter((k) => k.endsWith('.jsonl'))
-      .map((k) => k.slice(dirPrefix.length, -'.jsonl'.length));
+      .map((k) => runIdFromJsonlKey(k, dirPrefix))
+      .filter((id): id is string => id !== null);
     // Only finalize() writes the index, so a run killed before it is in the run files alone.
     const named = new Set((indexed ?? []).map((r) => r.runId));
     const unindexed = await Promise.all(
@@ -371,9 +371,7 @@ export class DeploymentEventsReader {
         .filter((runId) => !named.has(runId))
         .map((runId) => this.summarizeRunFromJsonl(stackName, region, runId))
     );
-    if (indexed === undefined) return unindexed.sort(newestRunFirst);
-    if (unindexed.length === 0) return indexed;
-    return [...indexed, ...unindexed].sort(newestRunFirst);
+    return [...(indexed ?? []), ...unindexed].sort(newestRunFirst);
   }
 
   private async summarizeRunFromJsonl(

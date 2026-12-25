@@ -44,6 +44,8 @@ v1 and deletes the journal.
    the same v2 deploy is killed outright, so it never finishes its event
    history. Its run file is stored and `index.json` does not name it, and
    `cdkd events --json` must still list it, newest, with result `UNKNOWN`.
+   Nothing reverts this arm: after `cdkd force-unlock`, the destroy starts
+   from the killed deploy's partly-v2 stack.
 
 The run ends with a destroy and an orphan check.
 

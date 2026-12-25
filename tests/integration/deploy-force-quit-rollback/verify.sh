@@ -365,8 +365,8 @@ newest_run_id() {
   local keys
   keys="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "${PREFIX}/deployments/" \
     --region "${REGION}" --query 'Contents[].Key' --output json)" || return 1
-  jq -r '[.[] | select(endswith(".jsonl")) | split("/") | last | rtrimstr(".jsonl")] | sort | last // ""' \
-    <<<"${keys:-[]}"
+  jq -r '[(. // [])[] | select(endswith(".jsonl")) | split("/") | last | rtrimstr(".jsonl")] | sort | last // ""' \
+    <<<"${keys:-null}"
 }
 
 echo "==> Arm kill (#9293): SIGKILL the deploy, then cdkd events lists the run as UNKNOWN"

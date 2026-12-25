@@ -62,9 +62,20 @@ export function keptInEventHistory(
   return out;
 }
 
+/**
+ * The newest 20 runs that finished. An unfinished run (killed, or this process's own) records
+ * creates no state holds yet: counting them would keep a killed create's leftover as kept.
+ */
+function finishedRuns<T extends { result?: string }>(listed: ReadonlyArray<T>): T[] {
+  return listed.filter((r) => r.result !== 'UNKNOWN').slice(0, 20);
+}
+
 export interface KeptInHistorySources {
   earlierStateResources(stackName: string, region: string): Promise<EarlierStateRecord[]>;
-  listRuns(stackName: string, region: string): Promise<ReadonlyArray<{ runId: string }>>;
+  listRuns(
+    stackName: string,
+    region: string
+  ): Promise<ReadonlyArray<{ runId: string; result?: string }>>;
   readRunEvents(
     stackName: string,
     region: string,
@@ -91,7 +102,7 @@ async function readRecentRuns(
 ): Promise<DeploymentEvent[][]> {
   const runsOf = stackName.split('~')[0]!;
   return (async () => {
-    const listed = (await sources.listRuns(runsOf, region)).slice(0, 20);
+    const listed = finishedRuns(await sources.listRuns(runsOf, region));
     const read = await Promise.all(
       listed.map((r) => sources.readRunEvents(runsOf, region, r.runId).catch(() => null))
     );
@@ -152,7 +163,7 @@ export async function loadEverRecordedPhysicalIds(
     sources.listRuns(runsOf, region),
   ]);
   const runs = await Promise.all(
-    listed.slice(0, 20).map((r) => sources.readRunEvents(runsOf, region, r.runId))
+    finishedRuns(listed).map((r) => sources.readRunEvents(runsOf, region, r.runId))
   );
   const ids = new Set<string>();
   for (const record of records) {
