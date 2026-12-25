@@ -2,6 +2,7 @@ import {
   addDerivedSecretText,
   derivedSecretTextOf,
   hasSecretStamps,
+  isPublicPiece,
   secretEchoOf,
   secretReferencesConsumedBy,
 } from './consumed-references.js';
@@ -16,6 +17,7 @@ import {
   valueAtCoordinate,
 } from './noecho-leaves.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
+import { holdsMaskLeaf } from './recorded-secrecy.js';
 import { selectedIndex } from './repeated-property.js';
 
 /**
@@ -61,35 +63,11 @@ function readsMaskedEcho(node: unknown, secrets: RecordedSecretValues): boolean 
   return Object.values(node).some((child) => readsMaskedEcho(child, secrets));
 }
 
-/** The template's own text before the first read of `source`. */
-function textBeforeRead(source: unknown): string {
-  if (source === null || typeof source !== 'object') return '';
-  const { 'Fn::Sub': sub, 'Fn::Join': join } = source as Record<string, unknown>;
-  const text: unknown = Array.isArray(sub) ? sub[0] : sub;
-  if (typeof text === 'string') return text.split('${')[0]!;
-  if (!Array.isArray(join) || !Array.isArray(join[1]) || typeof join[0] !== 'string') return '';
-  const parts = join[1] as unknown[];
-  const read = parts.findIndex((part) => typeof part !== 'string');
-  return read <= 0 ? '' : `${parts.slice(0, read).join(join[0])}${join[0]}`;
-}
-
-/** Whether a call selects a piece that ends before the attribute its split reads. */
-function selectsTextBeforeRead(node: object, secrets: RecordedSecretValues): boolean {
-  const args = (node as Record<string, unknown>)['Fn::Select'];
-  if (!Array.isArray(args) || secretReferencesConsumedBy(secrets, node).size > 0) return false;
-  const at = Number(args[0] as unknown);
-  const split = (args[1] as Record<string, unknown> | null)?.['Fn::Split'];
-  if (!Array.isArray(split) || typeof split[0] !== 'string' || split[0] === '') return false;
-  return (
-    Number.isInteger(at) && at >= 0 && at < textBeforeRead(split[1]).split(split[0]).length - 1
-  );
-}
-
 export function derivesTransformedSecret(source: unknown, secrets: RecordedSecretValues): boolean {
   if (!hasSecretStamps(secrets)) return false;
   if (source === null || typeof source !== 'object' || Array.isArray(source)) return false;
   if (intrinsicKeyOf(source) === undefined) return false;
-  if (selectsTextBeforeRead(source, secrets)) return false;
+  if (isPublicPiece(secrets, source)) return false;
   if (secretEchoOf(secrets, source)?.masked === true && readsMaskedEcho(source, secrets)) {
     return true;
   }
@@ -98,7 +76,7 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
     if (node === null || typeof node !== 'object' || seen.has(node)) return false;
     seen.add(node);
     if (Array.isArray(node)) return node.some(walk);
-    if (selectsTextBeforeRead(node, secrets)) return false;
+    if (isPublicPiece(secrets, node)) return false;
     const key = intrinsicKeyOf(node);
     if (
       key !== undefined &&
@@ -112,6 +90,24 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
     return Object.values(node).some(walk);
   };
   return walk(source);
+}
+
+/** The secret references that the masked properties of `stored` were made from. */
+export function maskedReferenceTokens(
+  templateProps: Readonly<Record<string, unknown>>,
+  stored: unknown,
+  secrets: RecordedSecretValues
+): Set<string> {
+  const out = new Set<string>();
+  const walk = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return;
+    for (const token of secretReferencesConsumedBy(secrets, node)) out.add(token);
+    Object.values(node).forEach(walk);
+  };
+  for (const [key, value] of Object.entries((stored ?? {}) as Record<string, unknown>)) {
+    if (Object.hasOwn(templateProps, key) && holdsMaskLeaf(value)) walk(templateProps[key]);
+  }
+  return out;
 }
 
 export function holdsDerivedSecret(node: unknown, secrets: RecordedSecretValues): boolean {

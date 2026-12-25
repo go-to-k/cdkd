@@ -7,7 +7,7 @@ import {
   printingCorpusOf,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
-import { passedSecretSendFailed } from '../passed-secret-marks.js';
+import { owedPassedSecret, passedSecretSendFailed } from '../passed-secret-marks.js';
 import { passedTextVerdict, valueTextVerdict } from './spelled-references.js';
 import { holdsSplit, recordsReferenceUnmasked } from './split-reads.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
@@ -395,6 +395,14 @@ export async function movedMaskedProperties(
     const text = await valueTextVerdict(record, key, fingerprinter);
     const passed = fingerprinter && (await passedSecretVerdictOf(fingerprinter, key, record));
     if (passed === 'changed') {
+      if (
+        owedPassedSecret(record, key) &&
+        (text === 'same' || maskedPropertyFingerprint(templateProps[key]) === fingerprint) &&
+        (await createOnly?.(key)) === true
+      ) {
+        onUnverified?.(key, 'unproven');
+        continue;
+      }
       const secret =
         text === 'same' && !passedSecretSendFailed(record, key)
           ? await passedTextVerdict(record, key, fingerprinter)

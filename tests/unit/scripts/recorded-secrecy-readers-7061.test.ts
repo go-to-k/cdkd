@@ -1179,6 +1179,14 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "the import input's Value (the template's, or on the heal path the record's redacted properties): no provenance field arrives in the input",
   },
+  "src/deployment/deploy-engine/owed-readers.ts#noteOwedReaders#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "a hit marks a reader for sending when its producer moved; it never unmasks",
+  },
+  "src/deployment/deploy-engine/owed-readers.ts#withOwedReadsMarked#holdsMaskLeaf(record.properties?.[key])": {
+    count: 1,
+    why: "a hit marks a reader for sending when its producer moved; it never unmasks",
+  },
   "src/deployment/deploy-engine/update/repeated-secret-repair.ts#stampRepairedKeys#holdsMaskLeaf(record.properties[key])": {
     count: 1,
     why: "go-to-k/cdkd#9160: a hit stamps the template's fingerprint for a key just proven equal; it never unmasks",

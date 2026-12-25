@@ -44,6 +44,10 @@ import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-fun
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js';
 import { renderDiffTree } from '../../../src/cli/commands/diff-recursive/render.js';
+import { createReadOnlyAttributeHealerFactory } from '../../../src/deployment/read-only-attribute-healer.js';
+import { captureObservedForImportedResources, ObservedBaselineRefusals } from '../../../src/cli/commands/import.js';
+import { refreshObservedForStack } from '../../../src/cli/commands/state/refresh-observed-stack.js';
+import { maskMarkedNoEchoBaseline } from '../../../src/cli/commands/drift/redaction.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { revertNestedChildFromJournal } from '../../../src/deployment/nested-child-journal.js';
 import { replayRollback } from '../../../src/deployment/rollback-executor.js';
@@ -59,6 +63,8 @@ const H = vi.hoisted(() => ({
   sendsReferences: false,
   /** KMS makes MACs, and `Description` is write-only, so only its MAC tells a change. */
   macs: false,
+  /** Secrets Manager gives each value a version id cdkd accepts. */
+  versions: false,
 }));
 
 vi.mock('../../../src/deployment/intrinsic-resolver/getatt/secret-echo.js', async (importOriginal) => {
@@ -98,6 +104,14 @@ vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => {
   return { ...actual, SecretsManagerClient: FakeSecretsManagerClient };
 });
 vi.mock('../../../src/utils/aws-clients.js', () => {
+  const versions = new Map<string, string[]>();
+  const versionOf = (id: string, value: string): string => {
+    if (!H.versions) return 'v1';
+    const held = versions.get(id) ?? [];
+    versions.set(id, held);
+    if (!held.includes(value)) held.push(value);
+    return `11111111-2222-4333-8444-${String(held.indexOf(value) + 1).padStart(12, '0')}`;
+  };
   const clients = {
     sts: { send: async () => ({ Account: '123456789012' }) },
     secretsManager: {
@@ -111,7 +125,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
         }
         return {
           SecretString: value,
-          VersionId: 'v1',
+          VersionId: versionOf(id, value),
           ARN: `arn:aws:secretsmanager:us-east-1:123456789012:secret:${id}-AbCdEf`,
         };
       },
@@ -166,6 +180,7 @@ const NOECHO = 'NNBBVVCCXX-ZZLLKKJJHH';
 beforeEach(() => {
   H.sendsReferences = false;
   H.macs = false;
+  H.versions = false;
   H.lines.length = 0;
   H.calls = 0;
   H.publicValue = 'public-image-id';
@@ -650,12 +665,6 @@ it('an old record whose failed update did not touch the piece is not marked for 
 });
 
 for (const [name, producer] of Object.entries(PRODUCERS)) {
-  // cdkd cannot tell whether a reader holds a `NoEcho` value it recorded as the mask, so it reads
-  // the producer back from AWS and sends the reader that value again.
-  const resent = (ids: string[]): string[] =>
-    name.startsWith('noEcho')
-      ? [...Object.keys(READERS).map((n) => `R${n}`), 'Chain'].map((id) => `update ${id}`).sort()
-      : ids;
   describe(`a producer that holds ${name}`, () => {
     it('no reader stores, publishes or prints it, and an unchanged redeploy sends nothing', async () => {
       const e = engine(LEVELS);
@@ -732,7 +741,7 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       expect(after.outputs).toEqual(repairedForm.outputs);
       e.ops.length = 0;
       await e.deploy(template);
-      expect([...e.ops].sort()).toEqual(resent([]));
+      expect([...e.ops].sort()).toEqual([]);
     });
 
     it('cdkd scrub repairs such a record', async () => {
@@ -835,7 +844,7 @@ for (const [name, producer] of Object.entries(PRODUCERS)) {
       const edited = structuredClone(template);
       edited.Resources['Chain']!.Properties!['Description'] = 'new';
       const result = await e.deploy(edited);
-      expect([...e.ops].sort()).toEqual(resent(['update Chain']));
+      expect([...e.ops].sort()).toEqual(name.startsWith('noEcho') ? ['update Chain', 'update Rwhole'] : ['update Chain']);
       expect(e.sent.get('Chain')!['Value']).toBe(p);
       expect(leaks(e, producer.never, result)).toEqual([]);
     });
@@ -1378,7 +1387,8 @@ describe('a reader in another stack', () => {
 const diffOf = async (
   e: Engine,
   template: CloudFormationTemplate,
-  parameters: Record<string, string> = { Np: NOECHO }
+  parameters: Record<string, string> = { Np: NOECHO },
+  attributeHealer?: unknown
 ): Promise<{ changes: Map<string, ResourceChange> }> =>
   (await computeStackDiff(
     structuredClone(e.state()),
@@ -1387,7 +1397,7 @@ const diffOf = async (
     'stack',
     { getState: async () => null } as never,
     new DiffCalculator(),
-    { previewMaskedInputs: true, parameters } as never
+    { previewMaskedInputs: true, parameters, ...(attributeHealer !== undefined && { attributeHealer }) } as never
   )) as never;
 
 it('cdkd diff hides plain text in an old record where it holds no secret to mask by', async () => {
@@ -2732,8 +2742,6 @@ describe('a piece of a secret an attribute returns', () => {
     serve: (secret: string) => string;
     shapes: Record<string, Shape>;
     never: (secret: string) => string[];
-    /** The plan's tables say that an update moves the attribute. */
-    moves?: true;
   }
   const second = (s: string): string[] => [at(1)(s)];
   const both = (s: string): string[] => s.split('-');
@@ -2744,9 +2752,9 @@ describe('a piece of a secret an attribute returns', () => {
   const token = attr('C', 'Secret');
   const url = (s: string): string => `https://h/${at(1)(s)}/x`;
   const KINDS: Record<string, Kind> = {
-    customResource: { resources: (n) => ({ C: custom({ Note: n }) }), levels: [['C']], read: token, serve: (s) => s, shapes: CUTS, never: both, moves: true },
-    accessKey: { resources: (n) => ({ C: { Type: 'AWS::IAM::AccessKey', Properties: { UserName: 'u', Status: n } } }), levels: [['C']], read: attr('C', 'SecretAccessKey'), serve: (s) => s, shapes: CUTS, never: both },
-    chained: { resources: withProducer(split(token, 1)), levels: [['C'], ['P']], read: attr('P'), serve: at(1), shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second, moves: true },
+    customResource: { resources: (n) => ({ C: custom({ Note: n }) }), levels: [['C']], read: token, serve: (s) => s, shapes: CUTS, never: both },
+    accessKey: { resources: (n) => ({ C: { Type: 'AWS::IAM::AccessKey', Properties: { UserName: `u-${n}` } } }), levels: [['C']], read: attr('C', 'SecretAccessKey'), serve: (s) => s, shapes: CUTS, never: both },
+    chained: { resources: withProducer(split(token, 1)), levels: [['C'], ['P']], read: attr('P'), serve: at(1), shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second },
     aliasCustom: { resources: withProducer(split(token, 1)), levels: [['C'], ['P']], read: attr('P', 'Alias'), serve: at(1), shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second },
     urlCustom: { resources: withProducer(split(token, 1)), levels: [['C'], ['P']], read: attr('P', 'Url'), serve: url, shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second },
     chainedReference: { resources: withProducer(split(TOKEN, 1), false), levels: [['P']], read: attr('P'), serve: at(1), shapes: { whole: WHOLE['whole']!, joined: WHOLE['joined']! }, never: second },
@@ -2764,15 +2772,18 @@ describe('a piece of a secret an attribute returns', () => {
   function start(kind: Kind, shape: Shape, secret = HELD) {
     const held = { secret };
     H.secrets.set('s-a', secret);
-    const options: { parameters: Record<string, string> } = { parameters: { Np: secret } };
-    const e = engine([...kind.levels, ['R'], ['Z']], {
+    H.versions = true;
+    const options: { parameters: Record<string, string>; noRollback?: boolean } = { parameters: { Np: secret } };
+    const e = engine([...kind.levels, ['Bad'], ['R'], ['Z']], {
       options,
       noEchoOf: (id) => (id === 'C' ? ['Secret', 'SecretAccessKey'] : []),
       attributesOf: (id, props) => {
-        if (id === 'C') return { Secret: held.secret, SecretAccessKey: held.secret };
+        if (id === 'C') return { Secret: held.secret, SecretAccessKey: held.secret, Data: 'open-text' };
         if (id !== 'P') return {};
         return { Alias: props['Value'], Url: `https://h/${String(props['Value'])}/x` };
       },
+      // A new access key is a new resource.
+      idOf: (id, props) => `param-${id}${String(props['UserName'] ?? '')}`,
     });
     const template = (note = 'a', over: { reader?: unknown; extra?: Record<string, unknown>; last?: string } = {}): CloudFormationTemplate => ({
       Parameters: { Np: { Type: 'String', NoEcho: true } },
@@ -2795,7 +2806,13 @@ describe('a piece of a secret an attribute returns', () => {
       H.secrets.set('s-a', to);
       options.parameters = { Np: to };
     };
-    return { e, template, run, move };
+    /** The deploy that sends the reader of a moved secret, which AWS refuses. */
+    const refuse = async (id: string): Promise<unknown> => {
+      const result = await run(template('b'), [id]);
+      // A rotation behind a public edit reaches the readers in the next deploy.
+      return /^ERR/.test(String(result)) ? result : run(template('b'), [id]);
+    };
+    return { e, template, run, move, refuse, options };
   }
 
   /** The readers as an older cdkd recorded them; `producerMasked` false: their producer too. */
@@ -2822,6 +2839,197 @@ describe('a piece of a secret an attribute returns', () => {
       expect(record.attributes!['Value']).toBe('***');
     }
   };
+  for (const name of ['aliasNoEcho', 'urlNoEcho', 'aliasReference', 'urlReference']) {
+    it(`cdkd diff reads no producer beyond main's one read of a NoEcho one, unchanged: ${name}`, async () => {
+      const { e, template, run } = start(KINDS[name]!, WHOLE['whole']!);
+      await run(template());
+      const reads: string[] = [];
+      const base = e.provider as Record<string, (...args: unknown[]) => Promise<unknown>>;
+      const counted = Object.fromEntries(
+        Object.entries(base).map(([key, call]) => [
+          key,
+          async (...args: unknown[]) => {
+            reads.push(`${key} ${(args[0] as { logicalId: string }).logicalId}`);
+            return call(...args);
+          },
+        ])
+      );
+      const healer = createReadOnlyAttributeHealerFactory({
+        getProvider: () => counted as never,
+        inRegion: (_region, fn) => fn(),
+      })('stack', 'us-east-1');
+      const { changes } = await diffOf(e, template(), { Np: HELD }, healer);
+      expect([...changes.values()].map((c) => c.changeType)).toEqual(['NO_CHANGE', 'NO_CHANGE', 'NO_CHANGE']);
+      expect(reads).toEqual(name.endsWith('NoEcho') ? ['import P'] : []);
+    });
+  }
+
+  describe('a new readback of a producer that holds a piece', () => {
+    const PLAIN = at(1)(HELD);
+    const produced = async (): Promise<Engine> => {
+      const { e, template, run } = start(KINDS['aliasCustom']!, WHOLE['whole']!);
+      await run(template());
+      expect(e.state().resources['P']!.derivedSecretLeaves).toEqual([['Value']]);
+      return e;
+    };
+    const registryOf = (e: Engine): never =>
+      ({ getProviderFor: () => ({ provider: e.provider, provisionedBy: 'sdk' }), getProvider: () => e.provider, shouldSkipResource: () => false }) as never;
+    const isMasked = (bag: Record<string, unknown> | undefined): void => {
+      expect(bag).toMatchObject({ Value: '***', Alias: '***' });
+      expect(JSON.stringify(bag)).not.toContain(PLAIN);
+    };
+
+    it('is masked by cdkd import', async () => {
+      const e = await produced();
+      const state = structuredClone(e.state());
+      delete state.resources['P']!.observedProperties;
+      delete state.resources['P']!.observedMaskedLeaves;
+      await captureObservedForImportedResources(state, registryOf(e), getLogger() as never, new ObservedBaselineRefusals(new Set()), new Set(['P']), new Set(), null, { only: new Set(['P']) });
+      isMasked(state.resources['P']!.observedProperties);
+    });
+
+    it('is masked by cdkd state refresh-observed', async () => {
+      const e = await produced();
+      e.mutate(({ resources }) => {
+        delete resources['P']!.observedProperties;
+        delete resources['P']!.observedMaskedLeaves;
+      });
+      const locks = { acquireLock: async () => true, releaseLock: async () => undefined, getLockInfo: async () => null };
+      await refreshObservedForStack('stack', 'us-east-1', e.backend as never, locks as never, registryOf(e), { dryRun: false, logger: getLogger() as never });
+      isMasked(e.state().resources['P']!.observedProperties);
+    });
+
+    it('is masked in the baseline of cdkd drift where a list moved', async () => {
+      const e = await produced();
+      const record: ResourceState = {
+        ...e.state().resources['P']!,
+        observedProperties: { Value: '***', Copies: ['x', '***'] },
+        observedMaskedLeaves: [['Copies', 1]],
+      };
+      const live = { Value: PLAIN, Copies: [PLAIN, 'x'] };
+      const baseline = maskMarkedNoEchoBaseline(structuredClone(live), record, true, live);
+      expect(baseline).toEqual({ Value: '***', Copies: ['***', 'x'] });
+    });
+  });
+
+  for (const name of ['chainedReference', 'aliasReference', 'urlReference']) {
+    it(`a rotation after a record without versions reaches the reader: ${name}`, async () => {
+      const { e, template, run, move } = start(KINDS[name]!, WHOLE['whole']!);
+      await run(template());
+      e.mutate(({ resources }) => {
+        delete resources['P']!.referenceProvenance;
+      });
+      move(MOVED);
+      await run(template('b'));
+      await run(template('b'));
+      expect(e.sent.get('R')!['Value']).toBe(KINDS[name]!.serve(MOVED));
+      expect(await run(template('b')).then(() => e.ops)).toEqual([]);
+    });
+  }
+
+  for (const rounds of [1, 2]) {
+    it(`a create-only reader left behind ${rounds} time(s) is named, not replaced`, async () => {
+      const { e, template, run, move, options } = start(KINDS['customResource']!, WHOLE['head']!);
+      options.noRollback = true;
+      const named = (note: string): CloudFormationTemplate => {
+        const t = structuredClone(template(note)) as unknown as { Resources: Record<string, unknown> };
+        t.Resources['Bad'] = parameter(note);
+        t.Resources['R'] = parameter('open', { Name: split(attr('C', 'Secret')) });
+        return t as never;
+      };
+      await run(named('a'));
+      move(MOVED);
+      for (let i = 0; i < rounds; i += 1) expect(String(await run(named(`b${i}`), ['Bad']))).toMatch(/^ERR/);
+      for (const ops of [['update Bad'], []]) {
+        const result = await run(named(`b${rounds - 1}`));
+        expect(String(result)).not.toMatch(/^ERR/);
+        expect(e.ops).toEqual(ops);
+        expect(H.lines.join('\n')).toContain('R: Name is create-only and reads a secret through another resource');
+      }
+    });
+  }
+
+  describe('a masked attribute read again from AWS', () => {
+    const read = async (over: Partial<ResourceState>, name = 'Alias', live = 'text-of-aws'): Promise<unknown> => {
+      const record = {
+        physicalId: 'param-P',
+        resourceType: 'AWS::SSM::Parameter',
+        properties: { Type: 'String', Value: '***' },
+        attributes: { [name]: '***' },
+        derivedSecretLeaves: [['Value']],
+        ...over,
+      } as unknown as ResourceState;
+      const context = {
+        template: { Resources: { P: { Type: record.resourceType, Properties: {} } } },
+        resources: { P: record },
+        recordedSecretValues: new Map(),
+        attributeHealer: async () => ({ kind: 'read', attributes: { [name]: live } }),
+      } as never as ResolverContext;
+      return new IntrinsicFunctionResolver('us-east-1').resolve(attr('P', name), context);
+    };
+    it('is served where it was composed around a piece', async () => {
+      expect(await read({})).toBe('text-of-aws');
+    });
+    it('is served where a create-only property is the physical ID', async () => {
+      for (const resourceType of ['AWS::SSM::Parameter', 'Custom::Named']) {
+        const over = { resourceType, properties: { Name: '***' }, derivedSecretLeaves: undefined };
+        expect(await read(over, 'Name', 'param-P'), resourceType).toBe('param-P');
+      }
+    });
+    for (const [title, over, name] of [
+      ['a record that holds no piece', { derivedSecretLeaves: undefined }],
+      ['an attribute the resource declared NoEcho', { noEchoAttributeNames: ['Alias'] }],
+      ['a record that holds a NoEcho value', { noEchoLeaves: [['Value']] }],
+      ['an attribute that repeats a property', {}, 'Value'],
+      ['an attribute that repeats a create-only property', { properties: { Name: '***' }, derivedSecretLeaves: [['Name']] }, 'Name'],
+      ['an output of a nested stack', { resourceType: 'AWS::CloudFormation::Stack' }],
+      ['a credential AWS returns once', { resourceType: 'AWS::IAM::AccessKey' }, 'SecretAccessKey'],
+    ] as [string, Partial<ResourceState>, string?][]) {
+      it(`is not served for ${title}`, async () => {
+        expect(await read(over, name)).toBe('***');
+      });
+    }
+  });
+
+  it('a piece records no reference a NoEcho parameter is part of', async () => {
+    const outcomes: string[] = [];
+    for (const name of ['hidden-secret-name', 'qj']) {
+      for (const cut of [true, false]) {
+        const { e, template, run, options } = start(KINDS['aliasReference']!, WHOLE['whole']!);
+        H.secrets.set(name, HELD);
+        options.parameters = { Np: name };
+        const t = template() as unknown as { Resources: Record<string, unknown> };
+        const reference = { 'Fn::Sub': '{{resolve:secretsmanager:${Np}}}' };
+        t.Resources['P'] = parameter(cut ? split(reference, 1) : reference);
+        const result = await run(t as never);
+        outcomes.push(`${name} ${cut ? 'piece' : 'whole'}: ${/^ERR .*assembled from a secret value/.test(String(result)) ? 'refused' : 'sent'}, ${JSON.stringify(e.written).includes(`secretsmanager:${name}`) ? 'recorded' : 'not recorded'}`);
+      }
+    }
+    expect(outcomes).toEqual([
+      'hidden-secret-name piece: refused, not recorded',
+      'hidden-secret-name whole: refused, not recorded',
+      'qj piece: sent, not recorded',
+      'qj whole: sent, recorded',
+    ]);
+  });
+
+  it('a literal mask beside a public attribute is sent as the template spells it', async () => {
+    const { e, template, run } = start(KINDS['customResource']!, WHOLE['whole']!);
+    const over = { 'Fn::Join': ['+', { 'Fn::Split': ['-', { 'Fn::Sub': 'a-***-${C.Data}' }] }] };
+    await run(template('a', { reader: over }));
+    expect(e.sent.get('R')!['Value']).toBe('a+***+open+text');
+  });
+
+  it('a piece under another attribute name is masked from 4 characters on', async () => {
+    for (const [piece, stored] of [['qzx', 'qzx'], ['qzxw', '***']] as const) {
+      const { e, template, run } = start(KINDS['aliasCustom']!, WHOLE['whole']!, `CCRRTTPPLL-${piece}`);
+      await run(template());
+      const { P } = e.state().resources;
+      expect(P!.properties['Value']).toBe('***');
+      expect(P!.attributes!['Alias']).toBe(stored);
+    }
+  });
+
   for (const [kindName, kind] of Object.entries(KINDS)) {
     for (const [shapeName, shape] of Object.entries(kind.shapes)) {
       const title = `${kindName} / ${shapeName}`;
@@ -2875,15 +3083,56 @@ describe('a piece of a secret an attribute returns', () => {
         await run(template());
         move(MOVED);
         const result = await run(template('b'));
-        if (kind.moves) expect(e.sent.get('R')!['Value'], String(result)).toBe(real(MOVED));
         expect(leaks(e, spellings(HELD, MOVED), result)).toEqual([]);
+        // No plan sees a rotation behind a public edit, so the reader's own mark sends it next time.
+        if (!kindName.endsWith('Reference')) expect(e.sent.get('R')!['Value'], String(result)).toBe(real(MOVED));
+        const next = await run(template('b'));
+        if (!kindName.endsWith('Reference')) expect(e.ops, String(next)).toEqual([]);
+        for (const id of ['R', 'Z']) expect(e.sent.get(id)!['Value'], `${id} ${String(next)}`).toBe(real(MOVED));
+        expect(leaks(e, spellings(HELD, MOVED), next)).toEqual([]);
         masked(e);
         await run(template('b'));
         expect(e.ops).toEqual([]);
       });
 
+      for (const refused of ['R', 'Z']) {
+        it(`${refused} refused without a rollback is sent again or named, never unchanged: ${title}`, async () => {
+          const { e, template, run, move, refuse, options } = start(kind, shape);
+          await run(template());
+          move(MOVED);
+          options.noRollback = true;
+          expect(String(await refuse(refused))).toMatch(/^ERR/);
+          const retried = await run(template('b'));
+          expect(leaks(e, spellings(HELD, MOVED), retried)).toEqual([]);
+          let supply = 'b';
+          if (e.sent.get(refused)!['Value'] !== real(MOVED)) {
+            supply = 'c';
+            expect(String(retried)).toMatch(new RegExp(`ERR .*(Cannot resolve .* for ${refused}|needs a credential)`));
+            // Said again until the producer supplies the value.
+            expect(String(await run(template('b')))).toMatch(/^ERR/);
+            const supplied = await run(template('c'));
+            expect(String(supplied)).not.toMatch(/^ERR/);
+          }
+          for (const id of ['R', 'Z']) expect(e.sent.get(id)!['Value'], id).toBe(real(MOVED));
+          masked(e);
+          const again = await run(template(supply));
+          expect(e.ops, String(again)).toEqual([]);
+          expect(String(again)).not.toMatch(/^ERR/);
+        });
+
+        it(`${refused} refused and rolled back: the old template deploys again: ${title}`, async () => {
+          const { e, template, run, move, refuse } = start(kind, shape);
+          await run(template());
+          move(MOVED);
+          expect(String(await refuse(refused))).toMatch(/^ERR/);
+          const result = await run(template());
+          expect(String(result)).not.toMatch(/^ERR/);
+          expect(leaks(e, spellings(HELD, MOVED), result)).toEqual([]);
+        });
+      }
+
       it(`failed creates and updates leave no trace: ${title}`, async () => {
-        const { e, template, run, move } = start(kind, shape);
+        const { e, template, run, move, refuse } = start(kind, shape);
         for (const fail of ['R', 'Z']) {
           const result = await run(template(), [fail]);
           expect(String(result)).toMatch(/^ERR/);
@@ -2891,15 +3140,14 @@ describe('a piece of a secret an attribute returns', () => {
         }
         const created = await run(template());
         expect(leaks(e, spellings(HELD), created)).toEqual([]);
-        if (kindName === 'accessKey') return;
         move(MOVED);
         for (const fail of ['R', 'Z']) {
-          const result = await run(template('b'), [fail]);
-          if (kind.moves) expect(String(result)).toMatch(/^ERR/);
+          const result = await refuse(fail);
+          expect(String(result)).toMatch(/^ERR/);
           expect(leaks(e, spellings(HELD, MOVED), result)).toEqual([]);
         }
         const retried = await run(template('b'));
-        if (kind.moves) expect(e.sent.get('R')!['Value'], String(retried)).toBe(real(MOVED));
+        expect(e.sent.get('R')!['Value'], String(retried)).toBe(real(MOVED));
         expect(leaks(e, spellings(HELD, MOVED), retried)).toEqual([]);
       });
 
@@ -2915,7 +3163,6 @@ describe('a piece of a secret an attribute returns', () => {
             return;
           }
           expect(String(result)).toMatch(/ERR (Cannot create, replace or update a resource that needs a credential|.*NoEcho|.*masked)/);
-          if (kindName === 'accessKey') return;
           move(MOVED);
           const repaired = await run(template('b'));
           expect(e.sent.get('R')!['Value'], String(repaired)).toBe(real(MOVED));
@@ -3070,6 +3317,75 @@ describe('a piece of a secret an attribute returns', () => {
         expect(e.ops).toEqual(ops);
         expect(e.state().resources['R']!.properties['Value']).toBe(shape.real('plain-template-text'));
       }
+    }
+  );
+
+  const BESIDE: Record<string, { sub: string; vars?: Record<string, unknown>; part: unknown; text: string }> = {
+    literal: { sub: 'lit', part: 'lit', text: 'lit' },
+    region: { sub: '${AWS::Region}', part: { Ref: 'AWS::Region' }, text: 'us-east-1' },
+    stackName: { sub: '${AWS::StackName}', part: { Ref: 'AWS::StackName' }, text: 'stack' },
+    publicParameter: { sub: '${Pub}', part: { Ref: 'Pub' }, text: 'pub-text' },
+    resource: { sub: '${Q}', part: { Ref: 'Q' }, text: 'param-Q' },
+    attribute: { sub: '${Q.Type}', part: attr('Q', 'Type'), text: 'String' },
+    variable: { sub: '${V}', vars: { V: { Ref: 'AWS::Region' } }, part: { 'Fn::Sub': ['${V}', { V: { Ref: 'AWS::Region' } }] }, text: 'us-east-1' },
+  };
+  const SECRETS: Record<string, string> = { plain: HELD, holdsDelimiter: 'CCRRTT|WWQQSS', inPublicText: 'st', oneLetter: 't' };
+  const besides = Object.entries(BESIDE).flatMap(([text, beside]) =>
+    ['before', 'after', 'between'].flatMap((place) =>
+      ['Fn::Sub', 'Fn::Join'].flatMap((spelling) =>
+        Object.entries(SECRETS).flatMap(([held, secret]) =>
+          (['cdkd', 'main'] as const).map((writer) => ({ text, beside, place, spelling, held, secret, writer }))
+        )
+      )
+    )
+  );
+  it.each(besides)(
+    'text $place the attribute, $text in $spelling, secret $held, recorded by $writer: unchanged',
+    async ({ beside, place, spelling, held, secret, writer }) => {
+      const e = engine([['C', 'Q'], ['R']], {
+        options: { parameters: { Pub: 'pub-text' } },
+        noEchoOf: (id) => (id === 'C' ? ['Secret'] : []),
+        attributesOf: (id) => (id === 'C' ? { Secret: secret } : {}),
+      });
+      const around = (own: unknown, read: unknown): unknown[] =>
+        place === 'before' ? [own, read] : place === 'after' ? [read, own] : [read, own, read];
+      const source =
+        spelling === 'Fn::Join'
+          ? { 'Fn::Join': ['|', around(beside.part, attr('C', 'Secret'))] }
+          : { 'Fn::Sub': beside.vars ? [around(beside.sub, '${C.Secret}').join('|'), beside.vars] : around(beside.sub, '${C.Secret}').join('|') };
+      const at = place === 'before' ? 0 : 1;
+      const template = {
+        ...(stack({
+          C: custom(),
+          Q: parameter('q'),
+          R: parameter({ 'Fn::Select': [at, { 'Fn::Split': ['|', source] }] }),
+        }, { O: { Value: { 'Fn::Select': [at, { 'Fn::Split': ['|', source] }] } } }) as object),
+        Parameters: { Pub: { Type: 'String' } },
+      } as never;
+      const sent = around(beside.text, secret).join('|').split('|')[at]!;
+      const known = held === 'plain' || (held === 'holdsDelimiter' && place === 'before');
+      await e.deploy(template);
+      expect(e.sent.get('R')!['Value']).toBe(sent);
+      if (known) expect(e.state().resources['R']!.properties['Value']).toBe(beside.text);
+      if (sent !== beside.text) expect(e.state().resources['R']!.properties['Value']).toBe('***');
+      const output = e.state().outputs['O'];
+      expect(['***', ...(sent === beside.text ? [sent] : [])]).toContain(output);
+      if (writer === 'main') {
+        // main records the piece of such a secret in the clear.
+        if (sent !== beside.text) return;
+        const { C } = structuredClone(e.state().resources);
+        writeInTheClear(e, { C: C!.properties, Q: e.sent.get('Q')!, R: e.sent.get('R')! });
+        e.mutate(({ resources }) => void (resources['C'] = C!));
+      }
+      for (let i = 0; i < 2; i += 1) {
+        e.ops.length = 0;
+        const result = await e.deploy(template).catch(message);
+        expect(String(result)).not.toMatch(/^ERR/);
+        expect(e.ops).toEqual([]);
+        if (sent !== beside.text) expect(e.state().outputs['O']).toBe('***');
+      }
+      const { changes } = await diffOf(e, template, { Pub: 'pub-text' });
+      expect(changes.get('R')!.changeType).toBe('NO_CHANGE');
     }
   );
 

@@ -212,6 +212,8 @@ cleanup
 DEPLOY_LOG="$(mktemp)"
 
 TOKENS="${CHILD_TOKEN_V1} ${CHILD_TOKEN_V2} ${PRODUCER_TOKEN} ${PRODUCER_TOKEN_V2} ${PARAM_TOKEN} ${PARAM_TOKEN_V2} ${PARAMVALUE_TOKEN}"
+# The piece ProducerPieceParam cuts, after the whole values so a redacted line loses those first.
+TOKENS="${TOKENS} ${PRODUCER_TOKEN#noecho-} ${PRODUCER_TOKEN_V2#noecho-}"
 
 assert_no_tokens() { # assert_no_tokens <what> <text>
   local t n=0
@@ -772,7 +774,7 @@ for p in "${PARENT_NOECHO_PARAM}" "${PARENT_PLAIN_PARAM}" "${PARENT_STATIC_PARAM
   assert_gone "SSM parameter ${p} still exists after destroy (orphan)" \
     aws ssm get-parameter --region "${REGION}" --name "${p}"
 done
-pass "all eleven SSM parameters are gone"
+pass "all twelve SSM parameters are gone"
 for f in "${CHILD_FUNCTION}" "${PRODUCER_FUNCTION}" "${PARAM_FUNCTION}"; do
   assert_gone "Lambda ${f} still exists after destroy (orphan)" \
     aws lambda get-function --region "${REGION}" --function-name "${f}"

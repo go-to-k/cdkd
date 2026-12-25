@@ -18,6 +18,7 @@ import {
   isStructured,
   NESTED_STACK_RESOURCE_TYPE,
 } from './support.js';
+import { cachedCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
 import { isCreateOnlyCredentialAttribute } from '../../provisioning/create-only-credential-attributes.js';
 import { derivedSecretLeavesOf } from '../secret-redaction/derived-secret-leaves.js';
 import { noEchoLeavesOf } from '../secret-redaction/noecho-leaves.js';
@@ -459,6 +460,21 @@ function isComposedSecretAttribute(resource: ResourceState, attributeName: strin
   );
 }
 
+/** Such an attribute is never a copy of the physical ID, which no in-place update changes. */
+async function repeatsMutableProperty(
+  resource: ResourceState,
+  attributeName: string
+): Promise<boolean> {
+  if (propertyNamedBy(resource.properties, attributeName) === undefined) return false;
+  const createOnly = await cachedCreateOnlyPropertyPaths(resource.resourceType)?.catch(
+    () => undefined
+  );
+  // An empty list is also what an unknown schema gives.
+  if (createOnly === undefined || createOnly.length === 0) return false;
+  const property = attributeName.split('.')[0];
+  return !createOnly.some((path) => path[0] === property);
+}
+
 export function healMaskedOwnIdAttribute(
   resolver: IntrinsicFunctionResolver,
   logicalId: string,
@@ -472,6 +488,7 @@ export function healMaskedOwnIdAttribute(
   // The comparison takes the mask as it is.
   if (composed && context.skipDynamicReferences === true) return undefined;
   return (async () => {
+    if (await repeatsMutableProperty(resource, attributeName)) return undefined;
     const outcome = await healStaleAttributes(resolver, logicalId, resource, context);
     const healed = usableHealedAttribute(resolver, outcome, attributeName);
     const producer = context.producerSecrets?.(logicalId);

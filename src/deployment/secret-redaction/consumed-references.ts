@@ -101,6 +101,30 @@ export function secretEchoOf(secrets: RecordedSecretValues, node: object): EchoR
   return echoes.get(secrets)?.get(node);
 }
 
+/** `Fn::Select` calls that took public text beside a secret an attribute returned. */
+const publicPieceCalls = new WeakMap<RecordedSecretValues, Set<object>>();
+
+function publicPieceCallsOf(secrets: RecordedSecretValues): Set<object> {
+  let set = publicPieceCalls.get(secrets);
+  if (set === undefined) {
+    set = new Set();
+    publicPieceCalls.set(secrets, set);
+  }
+  return set;
+}
+
+/** For the call being resolved. A later resolution that takes something else withdraws it. */
+export function notePublicPiece(secrets: RecordedSecretValues, taken: boolean | undefined): void {
+  const node = path.getStore()?.at(-1);
+  if (node === undefined) return;
+  if (taken === true) publicPieceCallsOf(secrets).add(node);
+  else publicPieceCalls.get(secrets)?.delete(node);
+}
+
+export function isPublicPiece(secrets: RecordedSecretValues, node: object): boolean {
+  return publicPieceCalls.get(secrets)?.has(node) === true;
+}
+
 export function consumptionScopeOpenFor(node: object): boolean {
   const nodes = path.getStore();
   return nodes !== undefined && nodes[nodes.length - 1] === node;
@@ -173,6 +197,7 @@ export function addDerivedSecretText(secrets: RecordedSecretValues, text: string
 export function carrySecretConsumption(from: RecordedSecretValues, to: RecordedSecretValues): void {
   for (const text of derivedText.get(from) ?? []) addDerivedSecretText(to, text);
   for (const [node, read] of echoes.get(from) ?? []) addEcho(echoTableOf(to), node, read);
+  for (const node of publicPieceCalls.get(from) ?? []) publicPieceCallsOf(to).add(node);
   const source = secretStamps.get(from);
   if (source === undefined || source.size === 0) return;
   const target = secretTableOf(to);
@@ -190,6 +215,7 @@ export function shareSecretConsumption(
   secretStamps.set(scope, secretTableOf(pass));
   derivedText.set(scope, derivedTextSetOf(pass));
   echoes.set(scope, echoTableOf(pass));
+  publicPieceCalls.set(scope, publicPieceCallsOf(pass));
 }
 
 export function referencesConsumedBy(

@@ -49,6 +49,7 @@ import {
   storedSecretNameNeedles,
 } from '../secret-name-needles.js';
 import { declaresNoEcho } from '../noecho-declared.js';
+import type { OwedReaders } from './owed-readers.js';
 import { maskOutputsByPosition, type NoEchoDeps } from './noecho.js';
 import { hasRepeatedMaskStamp } from '../secret-redaction/consumed-references.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
@@ -78,6 +79,9 @@ export class SecretsRunState {
   movedKeys = new Map<string, string[]>();
   /** Producers this run sent a masked value that no fingerprint proves unchanged. */
   sentUnprovenMask = new Set<string>();
+  /** Updates that sent nothing, as their resources hold every value already. */
+  unsentUpdates = new Set<string>();
+  owedReaders: OwedReaders = new Map();
   /** Nested stacks whose run changed nothing. */
   unchangedChildRuns = new Set<string>();
   /**

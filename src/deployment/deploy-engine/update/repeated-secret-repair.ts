@@ -23,8 +23,8 @@ export function readsRepeatedSecret(source: unknown, secrets: RecordedSecretValu
 }
 
 /**
- * Where `resolved` holds secret text that two equal masks do not prove unchanged: a producer
- * composed it, or `readsSentMask` names a producer this run sent another masked value.
+ * Where `resolved` holds secret text that two equal masks do not prove unchanged: `readsSentMask`
+ * names a producer this run sent another masked value.
  */
 export function unprovenSecretCoordinates(
   templateProps: Record<string, unknown>,
@@ -32,15 +32,9 @@ export function unprovenSecretCoordinates(
   secrets: RecordedSecretValues,
   readsSentMask: (key: string) => boolean
 ): (string | number)[][] {
-  const readsComposed = (node: unknown): boolean =>
-    node !== null &&
-    typeof node === 'object' &&
-    (secretEchoOf(secrets, node)?.composed === true || Object.values(node).some(readsComposed));
   const keys = new Set(
     Object.keys(templateProps).filter(
-      (key) =>
-        readsComposed(templateProps[key]) ||
-        (readsRepeatedSecret(templateProps[key], secrets) && readsSentMask(key))
+      (key) => readsRepeatedSecret(templateProps[key], secrets) && readsSentMask(key)
     )
   );
   return keys.size === 0

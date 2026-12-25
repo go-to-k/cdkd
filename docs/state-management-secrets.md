@@ -435,6 +435,17 @@ A piece that `Fn::Select` and `Fn::Split` cut from the value is stored as `***`
 too. A piece of `Data` that repeats the custom resource's `ServiceToken`, the
 region or a property of the custom resource holds no secret and stays readable.
 
+Public `Data` that another resource returns under a different attribute name is
+stored as `***` too, whole or inside longer text such as an `Fn::Join`. When the
+custom resource does not run, cdkd refuses the reader of such an attribute as it
+refuses the reader of a secret. An attribute named like the property it repeats
+is not affected.
+
+If a deploy with `--no-rollback` updates the custom resource and then fails
+before it updates a reader, the record keeps that the reader is behind. The next
+deploy sends the reader again, or refuses it and names the attribute it cannot
+read, and does not report it as unchanged.
+
 A record an older cdkd wrote can hold such a piece in the clear. cdkd cannot
 tell whether it is still the current one, so a deploy refuses the resource, as
 the older cdkd did. Change one of the custom resource's properties in the same

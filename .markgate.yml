@@ -488,6 +488,10 @@ gates:
       - "src/deployment/deploy-engine/name-collision.ts"
       # unsent-update/CdkdUnsentUpdate.tla (#9195).
       - "src/deployment/deploy-engine/replacement/run-state.ts"
+      # owed-readers/CdkdOwedReaders.tla (#9176).
+      - "src/deployment/deploy-engine/owed-readers.ts"
+      - "src/deployment/passed-secret-marks.ts"
+      - "src/deployment/rollback-executor/restored-producers.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
       # reverted-version/CdkdRevertedVersion.tla (#9140).
