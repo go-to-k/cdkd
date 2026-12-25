@@ -64,13 +64,38 @@ table_id() {
   [ "$(jq 'length' <<<"${ids}")" = 1 ] || { echo "FAIL: expected one table record, got ${ids}" >&2; exit 1; }
   jq -r '.[0]' <<<"${ids}"
 }
+check_failed_update_gone() { # label
+  local index
+  index=$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
+    --query 'Table.GlobalSecondaryIndexes[0].OnDemandThroughput.MaxReadRequestUnits' --output text) || return 1
+  case "${index}" in None | -1) ;; *) echo "FAIL: $1 left the index limit at ${index}" >&2; exit 1 ;; esac
+  check_live_policy present dynamodb:Scan
+  STREAM_ARN=$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
+    --query 'Table.LatestStreamArn' --output text) || return 1
+  TABLE_ARN="${STREAM_ARN}" check_live_policy absent
+  await_stream_tag 0 "$1"
+}
+stream_tag_count() {
+  aws dynamodb list-tags-of-resource --region "${REGION}" --resource-arn "${STREAM_ARN}" \
+    --query 'length(Tags[?Key==`cdkd-9327`])' --output text
+}
+await_stream_tag() { # count label
+  local got
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    got=$(stream_tag_count) || { echo "FAIL: could not read the stream tags" >&2; exit 1; }
+    if [ "${got}" = "$1" ]; then echo "    OK: $2: the stream has $1 tag(s) of the failed update"; return 0; fi
+    sleep 5
+  done
+  echo "FAIL: $2: the stream has ${got} tag(s) of the failed update, want $1" >&2
+  exit 1
+}
 # GetResourcePolicy lags each write by seconds, so poll.
-check_live_policy() { # present|absent
-  local out
+check_live_policy() { # present|absent [action]
+  local out action="${2:-dynamodb:GetItem}"
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
     if out=$(aws dynamodb get-resource-policy --region "${REGION}" --resource-arn "${TABLE_ARN}" \
       --query Policy --output text 2>&1); then
-      if [ "$1" = present ] && grep -q 'dynamodb:GetItem' <<<"${out}"; then
+      if [ "$1" = present ] && grep -q "${action}" <<<"${out}"; then
         echo "    OK: the live table holds the declared policy"
         return 0
       fi
@@ -218,6 +243,56 @@ PHYS_AFTER=$(state_json | jq -r --arg id "$(table_id)" '.resources[$id].physical
 [ "${PHYS_AFTER}" = "${PHYS_BEFORE}" ] || { echo "FAIL: state physicalId ${PHYS_BEFORE} -> ${PHYS_AFTER}" >&2; exit 1; }
 echo "    OK: --revert restored the tag on the same table (identity proven, CreationDateTime and physicalId kept since before the tag change)"
 check_drift "drift --revert"
+
+echo "==> AWS refuses the policy a deploy adds, over one put there by hand: the hand-made one stays (#9333)"
+deploy_phase true v2
+check_live_policy absent
+sleep 20 # AWS takes one policy change per 15 seconds
+aws dynamodb put-resource-policy --region "${REGION}" --resource-arn "${TABLE_ARN}" --policy "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"$(cut -d: -f5 <<<"${TABLE_ARN}")\"},\"Action\":\"dynamodb:BatchGetItem\",\"Resource\":\"*\"}]}" >/dev/null
+check_live_policy present dynamodb:BatchGetItem
+REFUSED_LOG="$(mktemp)"
+REFUSED_RC=0
+CDKD_TEST_REFUSED=true deploy_phase true v2 >"${REFUSED_LOG}" 2>&1 || REFUSED_RC=$?
+cat "${REFUSED_LOG}"
+[ "${REFUSED_RC}" -ne 0 ] || { echo "FAIL: AWS took the policy naming no real action" >&2; exit 1; }
+grep -qiE 'polic[a-z]* .*(invalid|not valid)|(invalid|malformed)[a-z ]*polic|ValidationException' "${REFUSED_LOG}" || { echo "FAIL: the deploy did not fail on AWS refusing the policy" >&2; exit 1; }
+sleep 15
+check_live_policy present dynamodb:BatchGetItem
+grep -q 'set ResourcePolicy, and AWS holds something other than what that update sent' "${REFUSED_LOG}" || { echo "FAIL: the rollback did not name the policy it left" >&2; exit 1; }
+UNSETTLED=$(state_json | jq -c --arg id "$(table_id)" '.resources[$id].unsettledProperties // []')
+[ "${UNSETTLED}" = '[]' ] || { echo "FAIL: ${UNSETTLED} stayed unsettled after the refused policy" >&2; exit 1; }
+rm -f "${REFUSED_LOG}"
+aws dynamodb delete-resource-policy --region "${REGION}" --resource-arn "${TABLE_ARN}" >/dev/null
+check_live_policy absent
+
+echo "==> A failed table update whose old values AWS spells its own way: the rollback settles them (#9327)"
+CDKD_TEST_SPELLING=base deploy_phase false v2
+SPELL_LOG="$(mktemp)"
+SPELL_RC=0
+CDKD_TEST_SPELLING=fail deploy_phase false v2 >"${SPELL_LOG}" 2>&1 || SPELL_RC=$?
+cat "${SPELL_LOG}"
+[ "${SPELL_RC}" -ne 0 ] || { echo "FAIL: the deploy naming a missing stream succeeded" >&2; exit 1; }
+check_failed_update_gone "the rollback"
+UNSETTLED=$(state_json | jq -c --arg id "$(table_id)" '.resources[$id].unsettledProperties // []')
+[ "${UNSETTLED}" = '[]' ] || { echo "FAIL: ${UNSETTLED} stayed unsettled after the rollback restored them" >&2; exit 1; }
+rm -f "${SPELL_LOG}"
+export CDKD_TEST_SPELLING=base
+check_drift "the rollback of a failed table update"
+
+echo "==> The same failure under --no-rollback: the next deploy takes back what the read hides (#9327)"
+NR_RC=0
+CDKD_TEST_SPELLING=fail CDKD_TEST_REMOVAL=false CDKD_TEST_TAG=v2 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback || NR_RC=$?
+[ "${NR_RC}" -ne 0 ] || { echo "FAIL: the --no-rollback deploy naming a missing stream succeeded" >&2; exit 1; }
+await_stream_tag 1 "premise: the failed deploy"
+TABLE_ARN="${STREAM_ARN}" check_live_policy present dynamodb:GetRecords
+aws dynamodb tag-resource --region "${REGION}" --resource-arn "${STREAM_ARN}" --tags Key=by-hand,Value=1
+deploy_phase false v2
+check_failed_update_gone "the next deploy"
+HAND=$(aws dynamodb list-tags-of-resource --region "${REGION}" --resource-arn "${STREAM_ARN}" \
+  --query 'length(Tags[?Key==`by-hand`])' --output text)
+[ "${HAND}" = 1 ] || { echo "FAIL: the next deploy removed the stream tag added by hand" >&2; exit 1; }
+check_drift "the deploy after a failed table update"
 
 echo "==> Destroy and verify resources and state are gone"
 env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" destroy "${STACK}" \

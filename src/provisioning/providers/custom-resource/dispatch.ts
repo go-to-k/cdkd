@@ -27,6 +27,7 @@ import {
   noteSentToEmulatorRuntime,
 } from '../../../local/custom-resource-runtime-gate.js';
 import { noteLambdaInvoked } from '../../lambda-late-log-delivery.js';
+import { noteAcceptedCall } from '../../../utils/accepted-writes.js';
 import {
   deadlineAbortOption,
   deadlineWaiterConfig,
@@ -223,7 +224,10 @@ export async function invokeLambda(
       serviceToken,
       request
     );
-    if (local !== undefined) return local;
+    if (local !== undefined) {
+      noteAcceptedCall({ commandName: 'InvokeCommand' });
+      return local;
+    }
     if (typeof request['LogicalResourceId'] === 'string') {
       noteSentToEmulatorRuntime(request['LogicalResourceId']);
     }

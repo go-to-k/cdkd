@@ -245,6 +245,7 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
 const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> = {
   'src/deployment/deploy-engine/create-over-leftover.ts': { count: 1, reason: "re-sends the refused create once this resource's own leftover is deleted; nothing undone" },
   'src/deployment/deploy-engine/signal-receiver.ts': { count: 3, reason: "engine-level, not under a per-resource deadline" },
+  'src/deployment/refused-undo.ts': { count: 1, reason: "re-sends the refused update with less to undo; checks the deadline first" },
   'src/provisioning/cloud-control/datasync-secret-move.ts': { count: 1, reason: "re-sends the refused update without a KMS key DataSync cannot use; checks the deadline first" },
   'src/provisioning/cloud-control/delete.ts': { count: 2, reason: "the compensation's reEnable callbacks, which deleteWithProtectionCompensation runs keep-going" },
   'src/provisioning/cloud-control/model-dependent-deletes.ts': { count: 1, reason: "a read (readLive), not a write" },

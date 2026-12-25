@@ -133,6 +133,11 @@ export interface ReplayFailedOperationsOptions {
    * the next deploy.
    */
   previousFromRecord?: ReadonlyMap<string, OwnUnsettled>;
+  /**
+   * The run's own failed updates to undo from what they sent, except the names they marked, which
+   * converge from AWS; same rule for earlier names.
+   */
+  ownUpdateAsSent?: ReadonlyMap<string, OwnUnsettled>;
   revisionMoves?: RevisionMoves;
   unrestoredSecrets?: ReadonlySet<string> | undefined;
   /** Resolvers a reverted schema must not re-create: orphaned, or with a completed op to revert. */

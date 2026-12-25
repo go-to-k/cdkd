@@ -1,4 +1,5 @@
 import { withLogMuted } from '../../../utils/log-mute.js';
+import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { settleStackTagChildRuns } from '../../nested-stack-tags.js';
 import { numberParameterText } from '../../scalar-coerce.js';
@@ -298,6 +299,7 @@ export async function calculateDeployDiff(
     if (changeType === 'NO_CHANGE')
       await earlier?.warnOfHiddenText?.(currentState.resources, logicalId);
   }
+  planResentUpdates(changes, effectiveTemplate, engine.replacementRun.resentUpdates);
   markUnfinishedChildRuns(changes, unfinishedChildren);
   const expectedChildTags = await settleStackTagChildRuns({
     changes,

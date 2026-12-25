@@ -145,6 +145,18 @@ export interface ResourceProvider {
     context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined>;
 
+  /**
+   * `update()` calls `markUnsettled` before every write of a property, so an unmarked key was never
+   * sent. Without it, a failed update's unmarked keys are undone too.
+   */
+  marksEveryWrite?: true;
+
+  /**
+   * Whether `readUnsettled` leaves out the nested member at `path` (dotted, without entry names)
+   * unless the given record declares it, so a caller adds what a failed update sent there.
+   */
+  unsettledReadHides?(path: string): boolean;
+
   /** Must throw, not omit the key, when a read fails. */
   readUnsettled?(
     physicalId: string,

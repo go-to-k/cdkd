@@ -92,7 +92,7 @@ import {
 } from '../utils/paste-harness.js';
 
 // awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler), logger: expect.anything() };
 
 /** Every family, the opt-in clause break included (go-to-k/cdkd#3950). */
 const PAYLOADS = [...PASTE_PAYLOADS, CLAUSE_BREAK_PAYLOAD];

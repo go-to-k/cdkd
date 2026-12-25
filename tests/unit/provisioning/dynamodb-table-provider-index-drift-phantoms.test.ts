@@ -37,6 +37,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
+import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { DynamoDBTableProvider } from '../../../src/provisioning/providers/dynamodb-table-provider.js';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 
@@ -914,6 +915,8 @@ describe('DynamoDBTableProvider secondary-index drift phantoms (issue #1767)', (
         'AttributeDefinitions',
         'GlobalSecondaryIndexes[]',
         'LocalSecondaryIndexes[]',
+        'GlobalSecondaryIndexes.Projection.NonKeyAttributes',
+        'LocalSecondaryIndexes.Projection.NonKeyAttributes',
         // go-to-k/cdkd#2762: a subtree entry — no array inside a vector index
         // is order-significant.
         'VectorIndexes',
@@ -944,5 +947,25 @@ describe('DynamoDBTableProvider secondary-index drift phantoms (issue #1767)', (
       );
       expect(drifts.map((d) => d.path)).toEqual(['GlobalSecondaryIndexes']);
     });
+
+    it.each([
+      ['AWS::DynamoDB::Table', 'GlobalSecondaryIndexes'],
+      ['AWS::DynamoDB::Table', 'LocalSecondaryIndexes'],
+      ['AWS::DynamoDB::GlobalTable', 'GlobalSecondaryIndexes'],
+      ['AWS::DynamoDB::GlobalTable', 'LocalSecondaryIndexes'],
+    ])(
+      '%s %s: NonKeyAttributes in another order is no drift, another attribute is (go-to-k/cdkd#9327)',
+      (type, key) => {
+        const owner = type === RESOURCE_TYPE ? provider : new DynamoDBGlobalTableProvider();
+        const drift = (live: string[]) =>
+          calculateResourceDrift(
+            { [key]: [{ IndexName: 'i', Projection: { NonKeyAttributes: ['x', 'y'] } }] },
+            { [key]: [{ IndexName: 'i', Projection: { NonKeyAttributes: live } }] },
+            { unorderedPaths: owner.getDriftUnorderedPaths(type) }
+          ).length;
+        expect(drift(['y', 'x'])).toBe(0);
+        expect(drift(['x', 'z'])).toBe(1);
+      }
+    );
   });
 });

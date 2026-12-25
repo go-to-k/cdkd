@@ -34,7 +34,7 @@ vi.mock('../../../../src/utils/logger.js', () => ({
 import { SSMContextProvider } from '../../../../src/synthesis/context-providers/ssm-provider.js';
 
 // awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler), logger: expect.anything() };
 
 describe('SSMContextProvider', () => {
   beforeEach(() => {

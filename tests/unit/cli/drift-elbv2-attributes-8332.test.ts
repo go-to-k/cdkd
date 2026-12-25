@@ -63,6 +63,7 @@ async function revert(resource: ResourceState, aws: Bag) {
     reverted: [],
   };
   await revertDriftedOutcome({
+    sentByFailedUpdates: async () => new Map(),
     logger,
     tally,
     outcome,
