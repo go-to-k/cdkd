@@ -210,6 +210,7 @@ export async function replaySingle(
       }
     }
   } catch (rollbackError) {
+    ctx.revertFailed?.(op.logicalId);
     if (op.changeType === 'UPDATE' && stateResources[op.logicalId] !== undefined) {
       stateResources[op.logicalId] = recordAfterMovedFailure(
         stateResources[op.logicalId]!,

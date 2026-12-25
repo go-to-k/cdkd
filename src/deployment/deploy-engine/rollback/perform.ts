@@ -162,7 +162,11 @@ async function performRollbackBody(
     ]),
     liveRecordsInMemory: true as const,
     ownsEveryAttempt: (logicalId: string) => noEarlierAttempt(logicalId, deps.ccCreateSegments),
-    ...(hooks && { deleteMarks: hooks.deleteMarks, beforeRevert: hooks.beforeRevert }),
+    ...(hooks && {
+      deleteMarks: hooks.deleteMarks,
+      beforeRevert: hooks.beforeRevert,
+      revertFailed: hooks.revertFailed,
+    }),
     ccCreateHistory: {
       state: previousState,
       segments: deps.ccCreateSegments?.(),

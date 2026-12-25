@@ -599,6 +599,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       },
       stackName
     );
+    ctx.revertFailed = (id) => reverts?.failed(id);
     ctx.beforeRevert = revertGate(
       () => reverts,
       async () => {

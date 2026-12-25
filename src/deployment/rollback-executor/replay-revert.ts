@@ -624,7 +624,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         ctx.logOnlyNeedlesFor?.(op.logicalId)
       )
     );
-  await ctx.beforeRevert?.(op.logicalId);
+  await ctx.beforeRevert?.(op.logicalId, Object.keys(op.secretMoves ?? {}));
   const reverted = await sendEarlierOrKeep({
     ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },
     ...{ desired: resolvedProps, record: restored },

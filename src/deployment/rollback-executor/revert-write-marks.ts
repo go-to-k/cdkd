@@ -12,6 +12,7 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
 export class RevertWriteMarks {
   private readonly pending = new Map<string, Set<string>>();
+  private readonly sent = new Set<string>();
 
   /** Read before the replay changes `resources`. */
   constructor(ops: readonly CompletedOperation[], resources: Record<string, ResourceState>) {
@@ -39,6 +40,22 @@ export class RevertWriteMarks {
 
   has(logicalId: string): boolean {
     return this.pending.has(logicalId);
+  }
+
+  /** The revert of `names` is about to be sent; whether one of them was not marked yet. */
+  sending(logicalId: string, names: readonly string[]): boolean {
+    this.sent.add(logicalId);
+    const held = this.pending.get(logicalId) ?? new Set<string>();
+    const before = held.size;
+    for (const name of names) held.add(name);
+    if (held.size === before) return false;
+    this.pending.set(logicalId, held);
+    return true;
+  }
+
+  /** The revert failed: before anything was sent, AWS still holds what the record names. */
+  failed(logicalId: string): void {
+    if (!this.sent.has(logicalId)) this.pending.delete(logicalId);
   }
 
   /** The step rewrote the record, or left it as the revert found it. */

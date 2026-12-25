@@ -763,6 +763,7 @@ async function revertNestedChildScoped(args: {
       },
       childStackName
     );
+    execCtx.revertFailed = (id) => reverts?.failed(id);
     execCtx.beforeRevert = revertGate(
       () => reverts,
       async () => {

@@ -32,7 +32,8 @@ export interface RollbackStepSaves {
 export interface RollbackStepHooks {
   readonly deleteMarks: ReplayDeleteMarks;
   readonly afterOp: (logicalId: string) => Promise<void>;
-  readonly beforeRevert: (logicalId: string) => Promise<void>;
+  readonly beforeRevert: (logicalId: string, hidden?: readonly string[]) => Promise<void>;
+  readonly revertFailed: (logicalId: string) => void;
 }
 
 /** One save per step, in order; a marker save rides the same queue. */
@@ -64,6 +65,7 @@ export function rollbackStepHooks(
       deleteMarks.settle(logicalId);
       await queue();
     },
+    revertFailed: (logicalId) => reverts.failed(logicalId),
     beforeRevert: revertGate(
       () => reverts,
       () => queue(),
