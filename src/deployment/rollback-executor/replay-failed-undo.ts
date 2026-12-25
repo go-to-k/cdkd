@@ -3,6 +3,7 @@ import type { ResourceState } from '../../types/state.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { deepEqual } from './plan/classify.js';
 import { safe } from './messages.js';
+import type { OpMasker } from './names.js';
 import { type FailedOperation } from './types.js';
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -71,3 +72,15 @@ export const excludedAsEarlier = (
   lateSuccess || asSent !== undefined
     ? [...unsettledPropertiesOf(prev)].filter((name) => !asSent?.names.has(name))
     : [];
+
+/** Masks every name the revert's two sides, resolved, can spell. */
+export function nameBothSides(
+  masker: OpMasker,
+  op: FailedOperation,
+  sides: ReadonlyArray<readonly [properties: unknown, physicalIds: readonly unknown[]]>
+): void {
+  const { resourceType, logicalId } = op;
+  for (const [properties, physicalIds] of sides) {
+    masker.addNamed({ resourceType, properties, logicalId, physicalIds });
+  }
+}

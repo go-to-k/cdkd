@@ -6,6 +6,7 @@ import {
   excludedAsEarlier,
   keysUndoneAsSent,
   leftUnsettledLine,
+  nameBothSides,
   revertStartLine,
   unsettledOf,
 } from './replay-failed-undo.js';
@@ -690,12 +691,8 @@ export async function replayFailedOperationsUnbound(
           // revert undoes nothing of that deploy's.
           const excludedKeys = excludedAsEarlier(prev, sentOwn, own?.lateSuccess === true);
           const attemptedProps =
-            excludedKeys.length === 0 || resolvedPrevious === undefined
-              ? resolvedPrevious
-              : withKeysFrom(resolvedPrevious, resolvedProps, excludedKeys);
-          if (excludedKeys.length > 0) {
-            logger.warn(leftUnsettledLine(op, excludedKeys));
-          }
+            resolvedPrevious && withKeysFrom(resolvedPrevious, resolvedProps, excludedKeys);
+          if (excludedKeys.length > 0) logger.warn(leftUnsettledLine(op, excludedKeys));
           recordNestedStackParameterExpressions(
             secrets,
             op.resourceType,
@@ -703,18 +700,10 @@ export async function replayFailedOperationsUnbound(
             prev.properties,
             'state-derived'
           );
-          opMasker.addNamed({
-            resourceType: op.resourceType,
-            properties: resolvedProps,
-            logicalId: op.logicalId,
-            physicalIds: [prev.physicalId],
-          });
-          opMasker.addNamed({
-            resourceType: op.resourceType,
-            properties: attemptedProps,
-            logicalId: op.logicalId,
-            physicalIds: [current.physicalId, op.physicalId],
-          });
+          nameBothSides(opMasker, op, [
+            [resolvedProps, [prev.physicalId]],
+            [attemptedProps, [current.physicalId, op.physicalId]],
+          ]);
           refuseKeptPlaintextSecrets(resolvedProps, kept, mask, op.logicalId);
           for (const message of keptWarnings) logger.warn(mask(message));
           const revertFailedClaimed = inlinePolicyWriters.claimedFor(
