@@ -46,6 +46,7 @@ describe('DeployEngine - DeployResult.outputs', () => {
   };
   let mockLockManager: {
     acquireLockWithRetry: ReturnType<typeof vi.fn>;
+    listRetiringExports: ReturnType<typeof vi.fn>;
     releaseLock: ReturnType<typeof vi.fn>;
   };
   let mockDagBuilder: {
@@ -93,6 +94,7 @@ describe('DeployEngine - DeployResult.outputs', () => {
 
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
 

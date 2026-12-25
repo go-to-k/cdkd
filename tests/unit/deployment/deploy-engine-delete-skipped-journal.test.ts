@@ -205,6 +205,7 @@ describe('DeployEngine.deploy() — skipped DELETE (issue #1862)', () => {
     };
     const mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     const mockDagBuilder = {

@@ -789,6 +789,7 @@ export class World {
 
 const lockManager = () => ({
   acquireLockWithRetry: vi.fn(() => Promise.resolve(true)),
+  listRetiringExports: vi.fn().mockResolvedValue(undefined),
   releaseLock: vi.fn(() => Promise.resolve()),
   acquireLock: vi.fn(() => Promise.resolve(true)),
 });

@@ -70,6 +70,7 @@ describe('cdkd scrub - an output embedding a NoEcho value keeps its literal text
   let stateBackend: Record<string, ReturnType<typeof vi.fn>>;
   const lockManager = {
     acquireLockWithRetry: vi.fn(async () => undefined),
+    listRetiringExports: vi.fn().mockResolvedValue(undefined),
     releaseLock: vi.fn(async () => undefined),
   };
 

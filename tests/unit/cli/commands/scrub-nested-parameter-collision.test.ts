@@ -118,6 +118,7 @@ describe('cdkd scrub of a nested child withdraws a colliding literal spelling (#
         } as never,
         {
           acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+          listRetiringExports: vi.fn().mockResolvedValue(undefined),
           releaseLock: vi.fn().mockResolvedValue(undefined),
         } as never,
         {
@@ -198,6 +199,7 @@ describe('cdkd scrub positions an Fn::If by the branch its resolution took (#495
         } as never,
         {
           acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+          listRetiringExports: vi.fn().mockResolvedValue(undefined),
           releaseLock: vi.fn().mockResolvedValue(undefined),
         } as never,
         {
@@ -271,6 +273,7 @@ describe('cdkd scrub re-reads a leaf naming a pseudo parameter the child resolve
           } as never,
           {
             acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+            listRetiringExports: vi.fn().mockResolvedValue(undefined),
             releaseLock: vi.fn().mockResolvedValue(undefined),
           } as never,
           {
@@ -374,6 +377,7 @@ describe('cdkd scrub positions an EMBEDDED parameter by its own association (iss
       } as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+        listRetiringExports: vi.fn().mockResolvedValue(undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {

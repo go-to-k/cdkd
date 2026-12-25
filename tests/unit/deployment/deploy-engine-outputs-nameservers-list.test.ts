@@ -63,6 +63,7 @@ describe('DeployEngine - bare Fn::GetAtt over HostedZone NameServers as an Outpu
   };
   let mockLockManager: {
     acquireLockWithRetry: ReturnType<typeof vi.fn>;
+    listRetiringExports: ReturnType<typeof vi.fn>;
     releaseLock: ReturnType<typeof vi.fn>;
   };
   let mockDagBuilder: {
@@ -102,6 +103,7 @@ describe('DeployEngine - bare Fn::GetAtt over HostedZone NameServers as an Outpu
     };
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

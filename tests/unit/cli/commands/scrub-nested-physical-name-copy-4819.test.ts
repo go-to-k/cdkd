@@ -106,6 +106,7 @@ async function scrubChild(parent: RecordedSecretValues): Promise<StackState> {
     } as never,
     {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     } as never,
     {

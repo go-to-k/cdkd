@@ -124,6 +124,7 @@ describe('DeployEngine - a nested child fed a parent NoEcho value (review round 
       stateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn().mockResolvedValue(undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       new DagBuilder(),

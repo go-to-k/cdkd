@@ -152,6 +152,7 @@ describe('DeployEngine --require-approval', () => {
       mockStateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn().mockResolvedValue(undefined),
         releaseLock,
       } as never,
       {

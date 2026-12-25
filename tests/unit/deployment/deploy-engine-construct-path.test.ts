@@ -86,6 +86,7 @@ describe('DeployEngine stamps constructPath on every save', () => {
       { getState, saveState, listStacks: vi.fn().mockResolvedValue([]) } as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn().mockResolvedValue(undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {

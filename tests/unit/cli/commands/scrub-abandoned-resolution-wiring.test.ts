@@ -129,6 +129,7 @@ describe('cdkd scrub opts in to per-unit recovery (go-to-k/cdkd#3181 / go-to-k/c
   };
   let lockManager: {
     acquireLockWithRetry: ReturnType<typeof vi.fn>;
+    listRetiringExports: ReturnType<typeof vi.fn>;
     releaseLock: ReturnType<typeof vi.fn>;
   };
 
@@ -142,6 +143,7 @@ describe('cdkd scrub opts in to per-unit recovery (go-to-k/cdkd#3181 / go-to-k/c
     };
     lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
   });

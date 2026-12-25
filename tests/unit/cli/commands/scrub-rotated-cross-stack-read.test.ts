@@ -114,6 +114,7 @@ vi.mock('../../../../src/state/export-index-store.js', () => ({
 vi.mock('../../../../src/state/lock-manager.js', () => ({
   LockManager: vi.fn(() => ({
     acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn().mockResolvedValue(undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
   })),
 }));
@@ -153,6 +154,7 @@ let stateBackend: {
 };
 const lockManager = {
   acquireLockWithRetry: vi.fn(async () => undefined),
+  listRetiringExports: vi.fn().mockResolvedValue(undefined),
   releaseLock: vi.fn(async () => undefined),
 };
 let savedRegion: string | undefined;

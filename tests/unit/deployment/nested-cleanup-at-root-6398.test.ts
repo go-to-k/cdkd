@@ -253,6 +253,7 @@ describe('a nested child cleanup phase runs at the root (go-to-k/cdkd#6398)', ()
       warmConnections: vi.fn().mockResolvedValue(undefined),
     };
     const lockManager = {
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       acquireLockWithRetry: vi.fn(async (stack: string) => {
         if (lockFails.has(stack)) throw new Error('LockError: held by another deploy');
         locks.push(`lock ${stack}`);

@@ -193,6 +193,7 @@ function installReplayableSetup(
     },
     lockManager: {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock,
     },
     awsClients: {},

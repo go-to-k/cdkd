@@ -98,6 +98,7 @@ function harness(state: StackState) {
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn().mockResolvedValue(undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
   };
   return { saveState, stateBackend, lockManager };

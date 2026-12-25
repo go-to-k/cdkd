@@ -163,6 +163,7 @@ describe('DeployEngine - an embedded 1-3 character secret persists as its token 
     };
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

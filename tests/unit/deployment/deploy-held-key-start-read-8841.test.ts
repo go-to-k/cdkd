@@ -69,6 +69,7 @@ describe('the kept-key read at the deploy start', () => {
       } as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn().mockResolvedValue(undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {

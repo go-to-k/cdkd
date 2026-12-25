@@ -122,6 +122,7 @@ describe('a no-change deploy saves imports the record lacks (#6400)', () => {
       mockStateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn().mockResolvedValue(undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
         getLockInfo: async () => null,
         isLockExpired: () => false,

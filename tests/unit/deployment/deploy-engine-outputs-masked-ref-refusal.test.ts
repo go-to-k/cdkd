@@ -113,7 +113,7 @@ function makeEngine(tableName: unknown, strictGetAtt?: boolean): DeployEngine {
   };
   engineDeps = [
     mockStateBackend,
-    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn().mockResolvedValue(undefined) },
+    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn().mockResolvedValue(undefined), listRetiringExports: vi.fn().mockResolvedValue(undefined) },
     {
       buildGraph: vi.fn().mockReturnValue({}),
       getExecutionLevels: vi.fn().mockReturnValue([]),

@@ -108,6 +108,7 @@ async function scrub(description: string, templateDescription = LITERAL) {
     } as never,
     {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     } as never,
     { dryRun: false, logger } as never

@@ -100,6 +100,7 @@ describe('DeployEngine - a NoEcho custom resource Data never reaches state (#227
     };
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

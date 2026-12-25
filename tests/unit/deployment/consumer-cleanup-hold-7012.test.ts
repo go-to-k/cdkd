@@ -257,6 +257,7 @@ describe('a producer holds its cleanup phase for its in-run consumers (go-to-k/c
       ),
     };
     const lockManager = {
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       acquireLockWithRetry: vi.fn(async (stack: string) => {
         if (lockFails.has(stack)) throw new Error('LockError: held by another deploy');
         locks.push(`lock ${stack}`);

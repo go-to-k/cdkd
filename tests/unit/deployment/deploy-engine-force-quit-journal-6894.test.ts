@@ -205,6 +205,7 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
       } as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn().mockResolvedValue(undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {

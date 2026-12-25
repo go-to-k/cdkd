@@ -75,6 +75,7 @@ describe('DeployEngine refuses a malformed `outputs` bag at the load (go-to-k/cd
   };
   let lockManager: {
     acquireLockWithRetry: ReturnType<typeof vi.fn>;
+    listRetiringExports: ReturnType<typeof vi.fn>;
     releaseLock: ReturnType<typeof vi.fn>;
   };
   let exportIndexStore: {
@@ -89,6 +90,7 @@ describe('DeployEngine refuses a malformed `outputs` bag at the load (go-to-k/cd
     vi.clearAllMocks();
     lockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     stateBackend = {

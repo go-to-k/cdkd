@@ -145,6 +145,7 @@ describe('--strict-getatt output re-wrap preserves the non-retryable marker (#18
     vi.clearAllMocks();
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

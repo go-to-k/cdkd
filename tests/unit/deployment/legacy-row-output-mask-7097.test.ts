@@ -472,7 +472,7 @@ describe('a deploy over a legacy mixed-fed row record persists no plaintext (#70
           consumers.map((c) => ({ stackName: c.stackName, region: REGION }))
         ),
       } as never,
-      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn().mockResolvedValue(undefined) } as never,
+      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn().mockResolvedValue(undefined), listRetiringExports: vi.fn().mockResolvedValue(undefined) } as never,
       new DagBuilder(),
       new DiffCalculator(),
       {

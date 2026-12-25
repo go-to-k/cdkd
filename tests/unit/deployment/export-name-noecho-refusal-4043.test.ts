@@ -218,7 +218,7 @@ function harness(
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: vi.fn(),
     } as never,
-    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn(), getLockInfo: async () => null, isLockExpired: () => false } as never,
+    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn(), listRetiringExports: vi.fn().mockResolvedValue(undefined), getLockInfo: async () => null, isLockExpired: () => false } as never,
     {
       buildGraph: vi.fn().mockReturnValue({}),
       getExecutionLevels: vi.fn().mockReturnValue([['R']]),

@@ -151,6 +151,7 @@ vi.mock('../../../../src/state/export-index-store.js', () => ({
 vi.mock('../../../../src/state/lock-manager.js', () => ({
   LockManager: vi.fn(() => ({
     acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn().mockResolvedValue(undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
   })),
 }));
@@ -240,6 +241,7 @@ let stateBackend: {
 };
 let lockManager: {
   acquireLockWithRetry: ReturnType<typeof vi.fn>;
+  listRetiringExports: ReturnType<typeof vi.fn>;
   releaseLock: ReturnType<typeof vi.fn>;
 };
 
@@ -260,6 +262,7 @@ beforeEach(() => {
   };
   lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+    listRetiringExports: vi.fn().mockResolvedValue(undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
   };
 });

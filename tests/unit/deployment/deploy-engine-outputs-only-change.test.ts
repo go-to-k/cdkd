@@ -97,6 +97,7 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
   };
   let mockLockManager: {
     acquireLockWithRetry: ReturnType<typeof vi.fn>;
+    listRetiringExports: ReturnType<typeof vi.fn>;
     releaseLock: ReturnType<typeof vi.fn>;
   };
   let mockDagBuilder: {
@@ -136,6 +137,7 @@ describe('DeployEngine - Outputs-only change on a no-resource-diff deploy (#875)
     };
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

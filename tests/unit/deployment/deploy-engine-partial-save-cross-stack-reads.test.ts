@@ -208,6 +208,7 @@ function buildEngine(
     mockStateBackend as never,
     {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     } as never,
     {
@@ -468,6 +469,7 @@ function buildOutputFailureEngine() {
     } as never,
     {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     } as never,
     {

@@ -93,6 +93,7 @@ describe('DeployEngine - resolved secrets are redacted out of persisted state (G
   };
   let mockLockManager: {
     acquireLockWithRetry: ReturnType<typeof vi.fn>;
+    listRetiringExports: ReturnType<typeof vi.fn>;
     releaseLock: ReturnType<typeof vi.fn>;
   };
   let mockDagBuilder: {
@@ -124,6 +125,7 @@ describe('DeployEngine - resolved secrets are redacted out of persisted state (G
     };
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

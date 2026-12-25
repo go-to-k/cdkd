@@ -171,6 +171,7 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
       backend,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn().mockResolvedValue(undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {
