@@ -212,7 +212,7 @@ docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph cl
 docdb-global-cluster	2026-12-22T20:35:41Z	PASS	290	verify.sh	rc ok, orph clean; #8939 at 01bb122f5; own bucket
 docdb-neptune	2026-12-24T08:59:47Z	PASS	4761	verify.sh	PR 9100: rc ok, orph clean
 docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 full sweep
-docker-image-asset	2026-12-24T02:04:10Z	PASS	95	verify.sh	#9072 us-east-1; rc 0, orph clean
+docker-image-asset	2026-12-25T03:12:30Z	PASS	110	verify.sh	#9248 us-east-1; rc 0, orph clean
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
 drift-cc-unset-keys	2026-12-22T17:19:01Z	PASS	226	verify.sh	rc ok, orph clean
 drift-cross-stack-writers	2026-12-24T06:29:32Z	PASS	427	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
@@ -460,7 +460,7 @@ local-invoke-agentcore	2026-11-13T05:08:51Z	PASS	105	verify.sh	rc ok, #6160
 local-invoke-agentcore-from-state	2026-11-29T13:00:21Z	PASS	358	verify.sh	rc ok, orph clean; #7208 full sweep
 local-invoke-aws-emulator-mixed-cfn	2026-12-16T08:27:30Z	PASS	352	verify.sh	rc ok, orph clean, docker clean; step F F1+F2 #8406 #8417 at c8f93e92f (probe red at APP_JOINED)
 local-invoke-buildkit	2026-11-05T06:49:09Z	PASS	15	verify.sh	rc ok, docker sweep clean, no AWS; BuildKit features all fired
-local-invoke-container	2026-11-13T07:02:34Z	PASS	40	verify.sh	rc ok, docker sweep clean (#6192)
+local-invoke-container	2026-12-25T03:12:30Z	PASS	35	verify.sh	#9248 rc ok, docker sweep clean
 local-invoke-dotnet	2026-11-05T06:48:54Z	PASS	25	verify.sh	rc ok, docker sweep clean, no AWS; 3/3 passed
 local-invoke-from-cfn-stack	2026-12-16T16:12:42Z	PASS	591	verify.sh	rc ok, cdk destroy clean, AWS and Docker orph clean; 9e at 9cb515827
 local-invoke-from-cfn-stack-multi-stack	2026-12-16T08:13:59Z	PASS	115	verify.sh	rc ok, orph clean; cdk-local 0.173.1 bump
@@ -472,7 +472,7 @@ local-invoke-provided	2026-11-05T06:47:49Z	PASS	20	verify.sh	rc ok, docker sweep
 local-invoke-python	2026-11-12T09:17:14Z	PASS	23	verify.sh	rc ok, orph clean (PR 6136)
 local-invoke-ruby	2026-11-05T06:47:04Z	PASS	20	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 invokes passed
 local-invoke-stage	2026-11-05T07:06:46Z	PASS	24	verify.sh	rc ok, docker sweep clean, orph clean (no CFn/state/log-group leftovers); run on own temp state bucket (deleted)
-local-run-task	2026-12-23T06:59:43Z	PASS	60	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
+local-run-task	2026-12-25T03:12:30Z	PASS	65	verify.sh	#9248 rc ok, orph clean, docker clean
 local-run-task-awsvpc	2026-12-14T09:23:30Z	PASS	17	verify.sh	rc ok, Docker clean, awsvpc warning and bridge fallback verified
 local-run-task-cdkd-assets	2026-12-14T09:24:12Z	PASS	14	verify.sh	rc ok, Docker clean, local custom-qualifier asset built and run
 local-run-task-from-state	2026-12-16T16:12:42Z	PASS	276	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; 10c/10d at 9cb515827
