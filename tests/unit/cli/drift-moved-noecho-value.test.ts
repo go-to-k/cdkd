@@ -948,6 +948,22 @@ describe('a secret that left its key in AWS', () => {
           expect(shows(record.observedProperties, secret)).toBe(true);
           delete record.observedMaskedLeaves;
         }
+        // An earlier version masked the declared index of a list that AWS returned in another order.
+        if (snapshot === 'in clear at another index') {
+          const clear = structuredClone((h.live.model!['Own'] as Bag)['Origins']);
+          const items = clear[0]?.Headers ?? clear;
+          items.push(...items.splice(0, 1));
+          const declared = editedList(record.properties);
+          const { length } = declared;
+          for (let i = 0; i < length; i++) {
+            const own = isText(declared[i]) ? declared[i] : declared[i].Value;
+            if (own !== '***') continue;
+            if (isText(items[i])) items[i] = '***';
+            else items[i].Value = '***';
+          }
+          (record.observedProperties!['Own'] as Bag)['Origins'] = clear;
+          delete record.observedMaskedLeaves;
+        }
         deployed.set(id, (own = { h, state, live: structuredClone(h.live) }));
       }
       own.h.live = structuredClone(own.live);
@@ -977,7 +993,7 @@ describe('a secret that left its key in AWS', () => {
           fc.constantFrom(...kinds),
           fc.integer({ min: 0, max: 2 }),
           fc.integer({ min: 0, max: 2 }),
-          fc.constantFrom('own', 'none', 'in clear'),
+          fc.constantFrom('own', 'none', 'in clear', 'in clear at another index'),
           fc.constantFrom('accept', ...SAVERS),
           edits,
           edits,
@@ -1226,6 +1242,35 @@ describe('a secret that left its key in AWS', () => {
         }
       }
     });
+
+    const lists = ['HeaderName', 'Id', 'Key', 'unnamed', 'texts', 'nested'];
+    it.each(lists.flatMap((list) => kinds.map((kind) => [list, kind] as const)))(
+      '%s, %s: no command saves again a value that an old snapshot holds at another index',
+      async (list, kind) => {
+        const { secret } = KINDS[kind]!;
+        const { h, state } = await deployList(list, kind, 1, 1, 'in clear at another index', false, false);
+        const before = structuredClone(h.live);
+        const hands: Record<string, (items: any[]) => void> = {
+          unchanged: () => undefined,
+          'another order': (items) => void items.reverse(),
+          'an item added': (items) => void items.push(isText(items[0]) ? 'by hand' : { ...items[0], Value: 'by hand' }),
+        };
+        for (const [what, change] of Object.entries(hands)) {
+          h.live = structuredClone(before);
+          change(editedList(h.live.model));
+          for (const saver of SAVERS) {
+            const saved = await savedBy(saver, h, state);
+            expect(shows([log.lines, saved.resources['R']], secret), `${what}, ${saver}`).toBe(false);
+          }
+          edit(h, (live) => void (live['Description'] = 'put by hand'));
+          for (const mode of [[], ['--json'], ['--accept', '--yes']]) {
+            const output = await drift(h, state, mode);
+            const written = mode[0] === '--accept' ? mockSaveState.mock.calls.at(-1)?.[2]?.resources['R'] : undefined;
+            expect(shows([output, log.lines, written], secret), `${what}, ${mode.join(' ')}`).toBe(false);
+          }
+        }
+      }
+    );
 
     it('misses an edit of a public item where the snapshot masks every item, and says so when it reads AWS again', async () => {
       const { h, state } = await deployList('unnamed', 'NoEcho parameter', 1, 1, 'own', false, false);

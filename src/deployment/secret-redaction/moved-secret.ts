@@ -540,6 +540,51 @@ export function propertiesWithMovedSecrets(bag: Bag, test: MovedSecretTest): str
 }
 
 /**
+ * The texts of each list of `snapshot` that holds a secret which the template does not declare
+ * there in clear: only those at a member of a secret, or with `isEach` all of them. The mask of an
+ * earlier version can stand at the declared index while AWS returned the value at another.
+ */
+export function undeclaredListTexts(
+  snapshot: Bag,
+  record: Pick<MovedSecretRecord, 'properties' | 'placed' | 'maskedLeaves'>,
+  isSecretReference: (token: string) => boolean,
+  isEach: boolean
+): (string | number)[][] {
+  const { properties, placed, maskedLeaves = [] } = record;
+  const isSecretText = (text: string): boolean =>
+    mentionsMask(text) ||
+    dynamicReferenceSpans(text).some(({ start, end }) => isSecretReference(text.slice(start, end)));
+  const listOf = (path: Path): string | undefined => {
+    const at = path.findIndex((segment) => typeof segment === 'number');
+    return at < 0 ? undefined : JSON.stringify(path.slice(0, at));
+  };
+  const lists = new Set<string>();
+  const members = new Set<string>();
+  const declared = new Set<string>();
+  const learn = (path: Path): void => {
+    const list = listOf(path);
+    if (list === undefined) return;
+    lists.add(list);
+    members.add(memberOf(path));
+  };
+  maskedLeaves.forEach(learn);
+  eachText(properties, (text, path, isKey) => {
+    if (isKey) return;
+    if (isSecretText(text)) learn(path);
+    else declared.add(JSON.stringify([listOf(path), text]));
+  });
+  const found: (string | number)[][] = [];
+  eachText(snapshot, (text, path, isKey) => {
+    const list = listOf(path);
+    if (isKey || list === undefined || !lists.has(list) || isSecretText(text)) return;
+    if (placed?.has(String(path[0])) === true || declared.has(JSON.stringify([list, text]))) return;
+    const isText = typeof valueAt(snapshot, path) === 'string';
+    if (members.has(memberOf(path)) || (isEach && isText)) found.push([...path]);
+  });
+  return found;
+}
+
+/**
  * The places where `snapshot` holds a secret in clear, as an earlier version could save it: the
  * declared and the recorded ones, and each copy of what stands there.
  */
@@ -554,7 +599,17 @@ export function clearSecretsIn(
     snapshot,
     isSecretReference
   );
-  const isRecorded = new Set(maskedLeaves.map((path) => JSON.stringify(path)));
+  const isRecorded = new Set(
+    [
+      ...maskedLeaves,
+      ...undeclaredListTexts(
+        snapshot,
+        { ...rest, properties, maskedLeaves },
+        isSecretReference,
+        false
+      ),
+    ].map((path) => JSON.stringify(path))
+  );
   const isReference = (text: string): boolean =>
     dynamicReferenceSpans(text).some(({ start, end }) => isSecretReference(text.slice(start, end)));
   const found: (string | number)[][] = [];
