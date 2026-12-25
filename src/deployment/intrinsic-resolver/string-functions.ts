@@ -242,8 +242,8 @@ export async function resolveSelect(
     resolvedList = await resolver.resolveValue(list, listReads.context);
   } catch (error) {
     const before = isSplitCall(list) ? piecesBeforeReference.get(error as object) : undefined;
-    // allow-template-keyed-bag-read: an array index
     if (before === undefined || position >= before.length) throw error;
+    // allow-template-keyed-bag-read: a bounds-checked array index
     return before[position];
   }
 
