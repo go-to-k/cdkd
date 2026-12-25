@@ -68,6 +68,7 @@ function record(stackName: string, extra: Partial<StackState> = {}): StackState 
     region: REGION,
     resources: {},
     outputs: {},
+    exportNames: [],
     lastModified: 1,
     ...extra,
   };
