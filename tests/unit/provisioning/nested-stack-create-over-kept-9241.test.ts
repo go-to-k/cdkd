@@ -253,6 +253,21 @@ describe('a nested UPDATE or CREATE over a source a move marked (go-to-k/cdkd#92
     deployMock.mockResolvedValue({ stackName: 'P~A', created: 0, updated: 0, deleted: 0 });
   });
 
+  it('CONTROL: an UPDATE over an unmarked child holding resources deploys', async () => {
+    const b = new FakeDetachBackend();
+    b.put(childRecord('P~A', { ...TABLE }));
+    await withNestedStackContext(ctxFor(b), () =>
+      new NestedStackProvider().update(
+        'A',
+        'arn',
+        TYPE,
+        { TemplateURL: 'https://example.com/c.json' },
+        { TemplateURL: 'https://example.com/c.json' }
+      )
+    ).catch(() => undefined);
+    expect(deployMock).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses on the child engine load, before the child deploys and rewrites the record', async () => {
     const b = new FakeDetachBackend();
     b.put(childRecord('P~A', { ...TABLE }, { detachingTo: 'P-A-retained-0123456789ab' } as never));

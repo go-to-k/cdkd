@@ -243,6 +243,11 @@ describe('detachKeptNestedChild', () => {
       /create-token ledger/
     );
     expect(b.read('P~A', REGION)).toBeDefined();
+    // Earlier sends of the id may have made resources no record names.
+    b.setLedger('P~A', REGION, { T: { token: 't', createdId: 'kept-table', earlier: [{ token: 'u' }] } });
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
+      /create-token ledger/
+    );
     // A file system's token stays for its whole life: an entry its record holds is settled.
     b.setLedger('P~A', REGION, { T: { token: 't', createdId: 'kept-table', holderUnknown: true } });
     await expect(
@@ -389,6 +394,23 @@ describe('the move marks every source before the first removing mark (go-to-k/cd
     expect(detachingToOf(b.read(target, REGION))).toBeUndefined();
     expect(detachedFromOf(b.read(target, REGION))?.complete).toBe(true);
     expect(() => refuseDetachingSource('P', childRecord('P', {}))).not.toThrow();
+  });
+
+  it('marks a source only under the etag the move read', async () => {
+    seed(b);
+    const save = b.saveState.bind(b);
+    b.saveState = async (n, r, st, o) => {
+      if (n === 'P~A' && detachingToOf(st) !== undefined) {
+        // Another writer changed the source after the move read it.
+        const hit = b.states.get(JSON.stringify(['P~A', REGION]))!;
+        hit.etag = `${hit.etag}-changed`;
+      }
+      return save(n, r, st, o);
+    };
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
+      /PreconditionFailed/
+    );
+    expect(detachingToOf(b.read('P~A', REGION))).toBeUndefined();
   });
 
   it('writes a new copy only where no record exists (If-None-Match)', async () => {
