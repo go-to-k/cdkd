@@ -133,6 +133,10 @@ deploy will treat that property.
   Since the old resource is gone before the deploy succeeds, the line ends
   `— a failed deploy's rollback does not restore what AWS held for it beyond
   its recorded properties`.
+- `[requires replacement: AWS cannot update this resource type in place; ...]`:
+  Cloud Control manages the resource and its type has no update handler, so any
+  change replaces it. The rest of the line says when the old one is deleted. `may require replacement` means that only the deploy can tell whether
+  anything changes.
 - `(known after deploy)`: the new value refers to a resource this deploy will
   create, so the value does not exist yet. A value this diff could not read,
   such as a missing SSM parameter, prints the same way.
@@ -559,8 +563,8 @@ ID, and the impact. The impact is one of:
 
 | Impact | When |
 | --- | --- |
-| `will be replaced` | A create-only property changes, or the resource's `Type` changes. |
-| `may be replaced` | A create-only property reads a value only the deploy can resolve. |
+| `will be replaced` | A create-only property changes, the resource's `Type` changes, or Cloud Control manages the resource and AWS cannot update its type at all. |
+| `may be replaced` | Whether the resource is replaced depends on a value only the deploy can resolve. |
 | `will be destroyed` | The resource leaves the template. |
 | `will be orphaned` | The resource leaves the template with `DeletionPolicy: Retain` or `RetainExceptOnCreate`. |
 
@@ -577,7 +581,8 @@ MyStack: AWS::SNS::Subscription MyStack/Sub SubF2C4E4F8 will be replaced — the
 
 The diff notes an SNS subscription, a renamed Route 53 record set, or an IAM
 role or managed policy losing its stack-name prefix, which its provider
-re-creates; the `cdkd deploy` approval prompt notes a
+re-creates, and a resource Cloud Control manages whose type AWS cannot update at
+all; the `cdkd deploy` approval prompt notes a
 `--recreate-via-*` target too. Every other replacement creates the new
 resource first and deletes the old one after the deploy succeeds. The cases
 only the deploy can see are not noted:

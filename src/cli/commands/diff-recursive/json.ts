@@ -20,6 +20,7 @@ export interface DiffChangeJson {
   nestedChildHeal?: true;
   nestedStackTagsChanged?: true;
   providerReplacement?: string;
+  updateUnsupported?: 'will' | 'may';
   prefixRename?: ResourceChange['prefixRename'];
   ccApi?: string[];
   movedTo?: MovedTo;
@@ -107,6 +108,9 @@ export function diffTreeToJson(node: DiffTreeNode): DiffNodeJson {
       ...(change.nestedStackTagsChanged === true && { nestedStackTagsChanged: true as const }),
       ...(change.providerReplacement !== undefined && {
         providerReplacement: change.providerReplacement,
+      }),
+      ...(change.updateUnsupported !== undefined && {
+        updateUnsupported: change.updateUnsupported,
       }),
       ...(change.prefixRename !== undefined && { prefixRename: change.prefixRename }),
       ...(ccApi && ccApi.length > 0 ? { ccApi } : {}),
