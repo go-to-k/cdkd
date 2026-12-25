@@ -345,6 +345,66 @@ if ! grep -q "CodeDeploy deployment ${P2_ID} started" "${LOG_DIR}/phase2.log" \
 fi
 echo "    Deployment ${P2_ID} Succeeded (canary); alias 'live' -> version ${ALIAS_V2}; invoke returns v2"
 
+echo "==> Phase 2b: cdkd drift after the deployment (the group's read now reports it as Deployment)"
+DG_CC_READ="$(aws cloudcontrol get-resource --type-name AWS::CodeDeploy::DeploymentGroup \
+  --identifier "${APP_NAME}|${DG_NAME}" --region "${REGION}" \
+  --query 'ResourceDescription.Properties' --output text)"
+if ! grep -q '"AutoRollbackConfiguration"' <<<"${DG_CC_READ}" \
+  || ! grep -q '"Deployment"' <<<"${DG_CC_READ}"; then
+  echo "FAIL: premise: the group's Cloud Control read does not report Deployment: ${DG_CC_READ}" >&2
+  exit 1
+fi
+set +e
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+DRIFT_RC=$?
+set -e
+if [ "${DRIFT_RC}" != "0" ]; then
+  echo "FAIL: drift after the CodeDeploy deployment exited ${DRIFT_RC}:" >&2
+  printf '%s\n' "${DRIFT_OUT}" >&2
+  exit 1
+fi
+EVENTS_SORTED="$(aws deploy get-deployment-group --application-name "${APP_NAME}" \
+  --deployment-group-name "${DG_NAME}" --region "${REGION}" \
+  --query "join(',', sort(deploymentGroupInfo.autoRollbackConfiguration.events || \`[]\`))" --output text)"
+aws deploy update-deployment-group --application-name "${APP_NAME}" \
+  --current-deployment-group-name "${DG_NAME}" --region "${REGION}" \
+  --auto-rollback-configuration "enabled=true,events=DEPLOYMENT_FAILURE" >/dev/null
+set +e
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+DRIFT_RC=$?
+set -e
+if [ "${DRIFT_RC}" != "1" ] || ! grep -q 'AutoRollbackConfiguration.Events' <<<"${DRIFT_OUT}" \
+  || grep -qE '^ *[-+]? *Deployment[.:]' <<<"${DRIFT_OUT}"; then
+  echo "FAIL: expected drift (exit 1) on AutoRollbackConfiguration.Events alone, got ${DRIFT_RC}:" >&2
+  printf '%s\n' "${DRIFT_OUT}" >&2
+  exit 1
+fi
+P2B_IDS="$(deployment_ids)"
+P2B_BEFORE="$(count_lines "${P2B_IDS}")"
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+EVENTS_AFTER="$(aws deploy get-deployment-group --application-name "${APP_NAME}" \
+  --deployment-group-name "${DG_NAME}" --region "${REGION}" \
+  --query "join(',', sort(deploymentGroupInfo.autoRollbackConfiguration.events || \`[]\`))" --output text)"
+if [ "${EVENTS_AFTER}" != "${EVENTS_SORTED}" ]; then
+  echo "FAIL: drift --revert did not restore the rollback events: '${EVENTS_AFTER}' (want '${EVENTS_SORTED}')" >&2
+  exit 1
+fi
+P2B_IDS_AFTER="$(deployment_ids)"
+if [ "$(count_lines "${P2B_IDS_AFTER}")" != "${P2B_BEFORE}" ]; then
+  echo "FAIL: drift --revert started a CodeDeploy deployment" >&2
+  exit 1
+fi
+set +e
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+DRIFT_RC=$?
+set -e
+if [ "${DRIFT_RC}" != "0" ]; then
+  echo "FAIL: drift after the revert exited ${DRIFT_RC}:" >&2
+  printf '%s\n' "${DRIFT_OUT}" >&2
+  exit 1
+fi
+echo "    No drift on Deployment; a rollback event removed out of band is reverted with no new deployment"
+
 echo "==> Phase 3: UPDATE with --update-policy --no-rollback that fails after the alias shifted"
 set +e
 CDKD_TEST_UPDATE=v3 CDKD_TEST_FAIL=true env -u CDKD_TEST_HOOK node "${LOCAL_DIST}" deploy "${STACK}" \

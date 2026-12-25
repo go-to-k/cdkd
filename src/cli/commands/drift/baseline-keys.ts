@@ -45,8 +45,8 @@ import {
 } from './transitional-read-heals.js';
 
 /**
- * Other resources or stacks write these keys, so skip them unless the template declares them:
- * --revert would undo the other writer's change. An event bus's policy is compared by statement
+ * Other resources, stacks or AWS itself write these keys, so skip them unless the template declares
+ * them: --revert would undo the other writer's change. An event bus's policy is compared by statement
  * where each one's writer can be told.
  */
 const UNDECLARED_UNCOMPARED_KEYS: Readonly<Record<string, readonly string[]>> = {
@@ -57,6 +57,10 @@ const UNDECLARED_UNCOMPARED_KEYS: Readonly<Record<string, readonly string[]>> = 
   'AWS::RDS::GlobalCluster': ['SourceDBClusterIdentifier'],
   'AWS::DocDB::GlobalCluster': ['SourceDBClusterIdentifier'],
   'AWS::Neptune::GlobalCluster': ['SourceDBClusterIdentifier'],
+  // The reads report the service's own activity: the group's last deployment, a device's last uplink.
+  'AWS::CodeDeploy::DeploymentGroup': ['Deployment'],
+  'AWS::IoTWireless::WirelessDevice': ['LastUplinkReceivedAt'],
+  'AWS::IoTWireless::WirelessGateway': ['LastUplinkReceivedAt'],
 };
 
 /**

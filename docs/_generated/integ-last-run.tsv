@@ -140,7 +140,7 @@ codebuild-drift-readback	2026-12-17T09:33:56Z	PASS	140	verify.sh	rc ok, orph cle
 codebuild-project	2026-12-21T09:16:15Z	PASS	240	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
 codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_REPO / _CONNECTION_ARN unset
 codecommit	2026-12-23T06:29:38Z	PASS	195	verify.sh	PR 8984 at 4d89617d; rc ok, orph clean; own bucket
-codedeploy-lambda-deployment-group	2026-12-22T11:55:53Z	PASS	1287	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1; run1 FAIL was a host network outage
+codedeploy-lambda-deployment-group	2026-12-25T06:43:34Z	PASS	1489	verify.sh	rc ok, orph clean; Phase 2b drift after deployment (#9282)
 cognito	2026-12-19T13:41:55Z	PASS	305	verify.sh	rc ok, orph clean (#8656 EMAIL_OTP create 7b/9b)
 cognito-custom-attribute-add	2026-12-24T07:45:25Z	PASS	290	verify.sh	PR #9120; rc ok, orph clean
 cognito-domain-replace-revert	2026-12-24T20:38:53Z	PASS	105	verify.sh	#9195: rc ok, orph clean
