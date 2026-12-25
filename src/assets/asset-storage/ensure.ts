@@ -12,10 +12,7 @@ import {
   CreateRepositoryCommand,
   PutImageTagMutabilityCommand,
 } from '@aws-sdk/client-ecr';
-import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { safeMsg } from '../../utils/display-safe.js';
-import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
-import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { getLogger } from '../../utils/logger.js';
 import { CdkdError, normalizeAwsError } from '../../utils/error-handler.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
@@ -186,11 +183,14 @@ export async function ensureAssetStorage(
       accountId,
       cloudFormation:
         options.cloudFormation ??
-        (() =>
-          new CloudFormationClient({
-            ...awsClientDefaults({}),
-            region: canonicalizeRegion(region),
-          })),
+        (() => {
+          // Fail closed: without a client, CloudFormation ownership cannot be ruled out.
+          throw new CdkdError(
+            'Cannot check whether a CloudFormation stack owns the CDK-shaped asset storage the ' +
+              'bootstrap marker names (no CloudFormation client).',
+            'ASSET_STORAGE_OWNERSHIP_UNREAD'
+          );
+        }),
     });
   } else {
     // A new name of CDK shape is refused outright, before the storage is touched.

@@ -1,5 +1,6 @@
 import { S3Client } from '@aws-sdk/client-s3';
 import { ECRClient } from '@aws-sdk/client-ecr';
+import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { getLogger } from '../utils/logger.js';
 import { awsClientDefaults } from '../utils/aws-client-defaults.js';
 import { CdkdError } from '../utils/error-handler.js';
@@ -191,6 +192,14 @@ export class AssetModeResolver {
         accountId: this.accountId,
         region,
         force: false,
+        // Reached only if another run wrote a marker meanwhile; built lazily, never on a deploy
+        // that finds a marker.
+        cloudFormation: () =>
+          new CloudFormationClient({
+            ...awsClientDefaults({ profile: this.profile }),
+            region,
+            ...(this.profile && { profile: this.profile }),
+          }),
       });
       const body = await this.stateBackend.getRawObject(markerKey);
       if (body === null) {
