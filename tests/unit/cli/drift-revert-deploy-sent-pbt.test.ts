@@ -17,7 +17,7 @@ const TYPE = 'Custom::Unmodelled';
 const NAMES = ['A', 'B', 'C'] as const;
 const value = fc.oneof(
   fc.constant(undefined),
-  fc.constantFrom('x', 'y', '', '***'),
+  fc.constantFrom('x', 'y', '', '***', '{{resolve:ssm:/p}}'),
   fc.constantFrom({ p: 'x' }, { p: 'y' }, {}, { p: 'x', q: 'y' }, { p: 'y', q: 'x' }, { p: '***' }),
   fc.constantFrom(['x'], ['y'], [])
 );
@@ -25,7 +25,10 @@ const MASKABLE = ['A', 'B', 'C', 'A.p', 'B.p', 'C.q'];
 const bag = fc.record({ A: value, B: value, C: value }, { requiredKeys: [] });
 const defined = (b: Record<string, unknown>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
-const holdsMask = (v: unknown): boolean => JSON.stringify(v ?? null).includes('"***"');
+const holdsMask = (v: unknown): boolean => {
+  const text = JSON.stringify(v ?? null);
+  return text.includes('"***"') || text.includes('{{resolve:');
+};
 const overlaps = (a: string, b: string): boolean =>
   a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
 const isBag = (v: unknown): v is Record<string, unknown> =>
@@ -282,6 +285,38 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
       resolvePrincipalUniqueId: async () => undefined,
     });
     expect(changes.map((c) => c.path)).toEqual(['A.p']);
+    const outcome: DriftedOutcome = {
+      kind: 'drifted',
+      logicalId: 'R',
+      resourceType: TYPE,
+      changes,
+      awsProperties: aws,
+      secrets: new Map(),
+      maskedPaths: new Set(),
+      uncertifiedPaths: [],
+      secretsIncomplete: false,
+      notComparedCause: undefined,
+    };
+    expect(await deploySentKeys(record, outcome, provider)).toEqual([]);
+  });
+
+  it('a key whose template value is a secret reference is not refused', async () => {
+    const record: ResourceState = {
+      physicalId: 'r',
+      resourceType: TYPE,
+      properties: { A: '{{resolve:ssm:/p}}' },
+      observedProperties: { A: 'y' },
+    };
+    const aws = { A: 'x' };
+    const changes = await computeDriftChanges({
+      resource: record,
+      logicalId: 'R',
+      provider,
+      comparisonBaseline: record.observedProperties!,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes.map((c) => c.path)).toEqual(['A']);
     const outcome: DriftedOutcome = {
       kind: 'drifted',
       logicalId: 'R',
