@@ -489,3 +489,28 @@ it.each(['Alias', 'Url'])(
     expectNoSecret(h);
   }
 );
+
+it.each([
+  ['with the KMS key', true],
+  ['without the KMS key', false],
+])('a reader of a nested output beside its own changed NoEcho parameter is sent (%s)', async (_, kms) => {
+  const h = started({ kms });
+  const stack = (own: string, edit: string): Stack => [
+    {
+      Parameters: { S: { Type: 'String', NoEcho: true, Default: FIRST }, Own: { Type: 'String', NoEcho: true, Default: own } },
+      Resources: {
+        Child: nested(edit, { Ref: 'S' }),
+        Y: ssm({ 'Fn::Join': ['/', [attr('Child', 'Outputs.O'), { Ref: 'Own' }]] }),
+      },
+    },
+    {
+      ...NO_ECHO,
+      Resources: { K: ssm({ Ref: 'In' }), L: ssm('public', edit) },
+      Outputs: { O: { Value: attr('K', 'Value') } },
+    },
+  ];
+  expect(await run(h, stack('ownsecret-one', 'a'))).toBe('');
+  expect(await run(h, stack('ownsecret-two', 'b'))).toBe('');
+  expect(valueOf(h, 'Y')).toBe(`${FIRST}/ownsecret-two`);
+  expectNoSecret(h);
+});
