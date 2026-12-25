@@ -61,6 +61,7 @@ export {
   maskedSpelledFingerprintsFor,
   spelledReferencesVerdict,
   withSpelledBackfill,
+  unrecordedReferencesNote,
 } from './masked-property-fingerprints/spelled-references.js';
 export {
   maskedPropertyReferenceFingerprintsOf,

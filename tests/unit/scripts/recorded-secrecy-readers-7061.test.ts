@@ -946,6 +946,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'go-to-k/cdkd#8832: a SecretString masked on both sides of an in-place revert was never sent; only an exact mask-to-mask match skips the readback, anything else reads AWS as before',
   },
+  'src/deployment/earlier-masked-inputs.ts#settleEarlierInputs#holdsMaskLeaf(properties[key])': {
+    count: 1,
+    why: 'which properties are compared by the fingerprint of their inputs: one without a mask is compared by its value',
+  },
   'src/deployment/nested-unsent-references.ts#holdsSentNoEchoText#holdsMaskLeaf(properties[key])': {
     count: 1,
     why: 'which properties need a MAC check: a property without the mask holds no NoEcho value',

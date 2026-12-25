@@ -3,7 +3,10 @@ import {
   holdsMaskLeaf,
   type RecordedSecrecySource,
 } from '../secret-redaction/recorded-secrecy.js';
-import { derivedSecretCoordinatesOf } from '../secret-redaction/derived-secret-leaves.js';
+import {
+  derivedSecretCoordinatesOf,
+  withAddedMasksListed,
+} from '../secret-redaction/derived-secret-leaves.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { SecretsRunState } from './masking.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
@@ -32,7 +35,7 @@ import { type FreshNoEchoReadback, keyOrderFreeJson } from '../deploy-value-equa
 import { safeMsg } from '../../utils/display-safe.js';
 import { NO_HELD_NOECHO, type HeldNoEchoReferences } from '../held-noecho-references.js';
 import { declaresNoEcho } from '../noecho-declared.js';
-import type { NoEchoValueMacs, PassedSecretMacsMember } from '../noecho-value-macs.js';
+import type { NoEchoMac, NoEchoValueMacs, PassedSecretMacsMember } from '../noecho-value-macs.js';
 import { noEchoExactEchoLeavesOf } from './noecho/echo-fidelity.js';
 import { echoesPublicProperty } from '../secret-redaction/public-provenance.js';
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
@@ -63,6 +66,10 @@ export class NoEchoRunState {
   witnessConfirmedLeaves = new Map<string, (string | number)[][]>();
   constructPathTemplate: CloudFormationTemplate | undefined = undefined;
   noEchoMacs: NoEchoValueMacs | undefined = undefined;
+  /** MACs of the reference texts an earlier cdkd passed to this nested stack. */
+  passedTextMacs:
+    | ((names: readonly string[]) => Promise<ReadonlyMap<string, NoEchoMac> | undefined>)
+    | undefined = undefined;
   noEchoMacKept = new Map<string, Set<string>>();
   /**
    * Keys handed to an in-flight update; on failure AWS may hold either value, so their MAC entries
@@ -421,8 +428,37 @@ export function applyNoEchoPersist(
   carried = false,
   markEmpty = false
 ): ResourceState {
-  scrubbed = withNoEchoItemsMasked(run, deps, logicalId, scrubbed);
-  scrubbed = withDerivedSecretLeaves(record, scrubbed, templateProps, secrets);
+  return withDerivedSecretLeaves(
+    record,
+    withNoEchoMasked(
+      run,
+      deps,
+      logicalId,
+      record,
+      withNoEchoItemsMasked(run, deps, logicalId, scrubbed),
+      templateProps,
+      resources,
+      secrets,
+      carried,
+      markEmpty
+    ),
+    templateProps,
+    secrets
+  );
+}
+
+function withNoEchoMasked(
+  run: NoEchoRunState,
+  deps: NoEchoDeps,
+  logicalId: string,
+  record: ResourceState,
+  scrubbed: ResourceState,
+  templateProps: Record<string, unknown> | undefined,
+  resources: Record<string, ResourceState>,
+  secrets: RecordedSecretValues | undefined,
+  carried: boolean,
+  markEmpty: boolean
+): ResourceState {
   const sources = noEchoPositionSources(run, resources);
   if (sources === undefined) return scrubbed;
   const leaves = noEchoLeavesFor(
@@ -480,13 +516,19 @@ function withDerivedSecretLeaves(
   templateProps: Record<string, unknown> | undefined,
   secrets: RecordedSecretValues | undefined
 ): ResourceState {
-  if (templateProps === undefined || secrets === undefined) return scrubbed;
-  if (!isWrittenFromDeployedTemplate(record.properties)) return scrubbed;
-  const leaves = derivedSecretCoordinatesOf(templateProps, record.properties, secrets);
-  if (leaves.length > 0) return { ...scrubbed, derivedSecretLeaves: leaves };
-  if (scrubbed.derivedSecretLeaves === undefined) return scrubbed;
+  if (
+    templateProps === undefined ||
+    secrets === undefined ||
+    !isWrittenFromDeployedTemplate(record.properties)
+  ) {
+    return withAddedMasksListed(record, scrubbed);
+  }
   const { derivedSecretLeaves: _dropped, ...rest } = scrubbed;
-  return rest;
+  const leaves = derivedSecretCoordinatesOf(templateProps, record.properties, secrets);
+  return withAddedMasksListed(
+    record,
+    leaves.length > 0 ? { ...rest, derivedSecretLeaves: leaves } : rest
+  );
 }
 
 export function warnNoEchoPhysicalId(

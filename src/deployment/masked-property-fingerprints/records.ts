@@ -33,7 +33,8 @@ export type InputFingerprinter = (key: string) => Promise<string | undefined>;
 export type BindingFingerprinter = InputFingerprinter & {
   binding(key: string): Promise<string | undefined>;
   form(key: string): Promise<unknown>;
-  concrete(key: string): Promise<boolean>;
+  /** `textsCompared`: the caller knows the reference texts the property reads did not move. */
+  concrete(key: string, textsCompared?: boolean): Promise<boolean>;
   /** Digests of the reference texts the property's kept inputs stood for. */
   spelled(key: string): Promise<SpelledTexts | undefined>;
   passedSecretBinding(
@@ -51,12 +52,18 @@ export type BindingFingerprinter = InputFingerprinter & {
  */
 export type PassedSecretVerdict = 'n/a' | 'confirmed' | 'changed' | 'none' | UnverifiedPassedSecret;
 
-export type UnverifiedPassedSecret = 'absent' | 'unavailable' | 'unusable';
+/** `'text'`: the record's MAC is of the reference's text, which names the same reference. */
+export type UnverifiedPassedSecret = 'text' | 'absent' | 'unavailable' | 'unusable';
 
 export function isUnverifiedPassedSecret(
   verdict: PassedSecretVerdict
 ): verdict is UnverifiedPassedSecret {
-  return verdict === 'absent' || verdict === 'unavailable' || verdict === 'unusable';
+  return (
+    verdict === 'text' ||
+    verdict === 'absent' ||
+    verdict === 'unavailable' ||
+    verdict === 'unusable'
+  );
 }
 
 export function inputFingerprinter(
@@ -112,9 +119,9 @@ export function inputFingerprinter(
       const walked = await walk(key);
       return walked?.proven === true ? walked.fingerprint : undefined;
     },
-    concrete: async (key: string) =>
+    concrete: async (key: string, textsCompared = true) =>
       Object.hasOwn(templateProps, key) &&
-      (await everyOtherInputConcrete(templateProps[key], sources)),
+      (await everyOtherInputConcrete(templateProps[key], sources, textsCompared)),
     passedSecretBinding,
     passedSecretVerdict: async (key: string, record: unknown): Promise<PassedSecretVerdict> => {
       const bound = await passedSecretBinding(key);

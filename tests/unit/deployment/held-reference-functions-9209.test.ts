@@ -1,7 +1,8 @@
 /**
  * A reference a parameter or a mapping holds, read through every function the resolver dispatches
  * and every pair of them: pointed at another secret it is sent once, and neither an unchanged
- * template nor a rotation sends anything.
+ * template nor a rotation sends anything. `cdkd drift` names what it cannot compare, and reports no
+ * change.
  */
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -225,6 +226,15 @@ describe.each(Object.keys(LEVELS))('%s', (level) => {
   it.each(ROWS.map((row) => [label(row), row] as const))('%s', async (_label, row) => {
     const { w, run, rightValue } = await over(level, row);
     if (!isUnproven(row)) expect((await run(SECRET)).sent).toBe(0);
+
+    if (row.reported) {
+      const [outcome] = await w.drift();
+      const masked = /"B":"[^"]*\*\*\*/.test(JSON.stringify([...w.states]));
+      expect(outcome).toMatchObject(
+        masked || row.beside ? { kind: 'notCompared' } : { kind: 'clean' }
+      );
+      if (masked && !row.beside) expect(outcome!.cause).toBe('derivedSecret');
+    }
 
     const moved = await run(OTHER);
     expect(moved.sent).toBe(1);

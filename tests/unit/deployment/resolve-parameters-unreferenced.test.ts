@@ -42,7 +42,7 @@ describe('resolveParameters - unreferenced SSM parameter skip', () => {
   beforeEach(() => {
     resolver = new IntrinsicFunctionResolver();
     mockSsmSend.mockReset();
-    mockSsmSend.mockResolvedValue({ Parameter: { Value: 'resolved-ssm-value' } });
+    mockSsmSend.mockResolvedValue({ Parameter: { Value: 'resolved-ssm-value', Type: 'String' } });
   });
 
   const bootstrapVersionParam = {

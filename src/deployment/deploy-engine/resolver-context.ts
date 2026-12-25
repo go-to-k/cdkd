@@ -159,14 +159,22 @@ export function maskedInputSources(
   if (parameters === undefined) return undefined;
   const noEchoRun = deps.noEchoRun();
   const passedSecret = noEchoRun.passedSecretParameters;
+  const passedPublic = [...(deps.options.passedParameterTexts?.keys() ?? [])].filter(
+    (name) => parameters.parameterInput(name).kind === 'value'
+  );
   return {
     template,
     parameterInput: parameters.parameterInput,
     conditions,
+    ...(passedPublic.length > 0 && { passedPublic: new Set(passedPublic) }),
     ...(passedSecret !== undefined &&
       passedSecret.size > 0 && {
-        passedSecretMacs: passedSecretMacSources(passedSecret, conditions, async () =>
-          noEchoRun.noEchoMacs === undefined ? undefined : noEchoRun.noEchoMacs.macs()
+        passedSecretMacs: passedSecretMacSources(
+          passedSecret,
+          conditions,
+          async () =>
+            noEchoRun.noEchoMacs === undefined ? undefined : noEchoRun.noEchoMacs.macs(),
+          noEchoRun.passedTextMacs
         ),
       }),
     childTemplate: deps.secretsRun().fingerprintChildTemplates,

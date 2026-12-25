@@ -115,6 +115,7 @@ cleanup() {
   for row in ${ROWS}; do
     aws lambda delete-function --function-name "${FUNCTION}-${row}" --region "${REGION}" >/dev/null 2>&1
   done
+  aws lambda delete-function --function-name "${FUNCTION}-typed" --region "${REGION}" >/dev/null 2>&1
   aws iam delete-role --role-name "${ROLE_NAME}" >/dev/null 2>&1
   aws secretsmanager delete-secret --secret-id "${SECRET_NAME}" --region "${REGION}" \
     --force-delete-without-recovery >/dev/null 2>&1
@@ -212,6 +213,24 @@ sent_at() {
   done
   echo "${now}"
 }
+
+echo "==> Phase 0: an SSM-typed parameter that names a SecureString is refused"
+rc=0
+HELD_SSM_TYPED=secure node "${LOCAL_DIST}" deploy "${STACK}" --yes --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" >"${WORK}/refused.log" 2>&1 || rc=$?
+if grep -qE "${SECRETS}" "${WORK}/refused.log"; then
+  echo "FAIL: the output of the refused deploy holds a secret value (output withheld)" >&2
+  exit 1
+fi
+if [ "${rc}" -eq 0 ] || ! grep -qF 'It is a SecureString' "${WORK}/refused.log" ||
+  ! grep -qF 'template parameter TypedSecure' "${WORK}/refused.log"; then
+  cat "${WORK}/refused.log" >&2
+  echo "FAIL: the deploy did not refuse the SecureString by name (exit ${rc})" >&2
+  exit 1
+fi
+assert_gone "the refused deploy created role ${ROLE_NAME}" aws iam get-role --role-name "${ROLE_NAME}"
+[ -z "$(state_keys)" ] || { echo "FAIL: the refused deploy wrote a state record" >&2; exit 1; }
+echo "    OK: refused before anything was created"
 
 echo "==> Phase 1: deploy"
 run_cdkd "${LOCAL_DIST}" "${WORK}/deploy.log" deploy "${STACK}" --yes
@@ -311,6 +330,13 @@ echo "    OK: each value was sent once, in place"
 run_cdkd "${LOCAL_DIST}" "${WORK}/settled.log" deploy "${STACK}" --yes
 [ "$(sent_at)" = "${AFTER}" ] || { echo "FAIL: the values were sent a second time: $(sent_at)" >&2; exit 1; }
 run_cdkd "${LOCAL_DIST}" "${WORK}/drift.log" drift "${STACK}"
+for row in Encoded EncodedNested; do
+  if ! grep -qE "(^|[^A-Za-z])${row}([^A-Za-z]|$)" "${WORK}/drift.log"; then
+    cat "${WORK}/drift.log" >&2
+    echo "FAIL: cdkd drift does not name ${row}, which it does not compare" >&2
+    exit 1
+  fi
+done
 
 echo "==> Phase 4: a parameter pointed at another secret value"
 BEFORE="${AFTER}"
@@ -338,6 +364,8 @@ for row in ${ROWS}; do
 done
 run_cdkd "${LOCAL_DIST}" "${WORK}/moved-settled.log" deploy "${STACK}" --yes
 [ "$(sent_at)" = "${AFTER}" ] || { echo "FAIL: the moved values were sent a second time: $(sent_at)" >&2; exit 1; }
+
+run_cdkd "${LOCAL_DIST}" "${WORK}/moved-drift.log" drift "${STACK}"
 
 echo "==> Phase 5: a rotated secret is not a change"
 aws secretsmanager put-secret-value --secret-id "${SECRET_NAME}" --region "${REGION}" \

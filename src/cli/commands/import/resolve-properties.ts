@@ -85,13 +85,19 @@ export async function resolveImportedProperties(
   let parameters: Record<string, unknown> = {};
   let conditions: Record<string, boolean> = {};
   try {
-    parameters = await resolver.resolveParameters(template);
+    parameters = await resolver.resolveParameters(template, undefined, { asDeployed: true });
   } catch (err) {
     logger.debug(
       `Template parameter resolution failed during import-time property resolution: ${describeAwsFailure(err).detail} — retrying with the template's 'Default'-carrying parameters only; resources referencing an unbindable parameter will still be skipped per-resource.`
     );
     try {
-      parameters = await resolver.resolveParameters(defaultOnlyParameterTemplate(template));
+      parameters = await resolver.resolveParameters(
+        defaultOnlyParameterTemplate(template),
+        undefined,
+        {
+          asDeployed: true,
+        }
+      );
     } catch (defaultsErr) {
       // Never throw here: the AWS import already succeeded, and a throw loses the state write.
       parameters = {};

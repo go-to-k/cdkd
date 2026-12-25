@@ -36,6 +36,7 @@ import {
   movedMaskedProperties,
   publicReferencesMoved,
   maskedSpelledFingerprintsFor,
+  unrecordedReferencesNote,
   spelledReferencesVerdict,
   type InputFingerprinter,
   type UnverifiedPassedSecret,
@@ -431,7 +432,10 @@ export async function calculateDiff(
               return;
             rebaselined.push([key, fingerprint]);
           }),
-        (key, verdict) => unverified.push([key, verdict])
+        (key, verdict) => {
+          if (maskedInputs?.reportedKeys?.has(`${logicalId}.${key}`) === true) return;
+          unverified.push([key, verdict]);
+        }
       );
       if (rebaselined.length > 0) {
         maskedInputs!.rebaselined!.set(logicalId, Object.fromEntries(rebaselined));
@@ -700,13 +704,12 @@ export async function calculateDiff(
       change?.providerReplacement !== undefined ||
       change?.nestedChildHeal === true;
     for (const key of keys) {
-      if (shown.has(key) || passed.has(key)) continue;
-      this.logger.warn(
-        safeMsg`${logicalId}: ${key} is recorded masked by a cdkd version that did not record which secret its inputs refer to, so it cannot be proven unchanged and is ` +
-          (updated
-            ? 'not shown as a change. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, the update planned for this resource sends that change too.'
-            : "treated as unchanged. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, that change is not sent: edit the property's expression in the template to send it. A deploy records the references, and changes made after that deploy are sent.")
-      );
+      if (passed.has(key)) continue;
+      if (maskedInputs?.reportedKeys?.has(`${logicalId}.${key}`) === true) continue;
+      const pending = updated ? maskedInputs?.pendingNotes : undefined;
+      pending?.set(logicalId, new Map(pending.get(logicalId)).set(key, shown.has(key)));
+      if (shown.has(key) || pending !== undefined) continue;
+      this.logger.warn(unrecordedReferencesNote(logicalId, key, updated));
     }
     // Stamped before a planned update is sent, the entry would claim the new secret if AWS refuses.
     if (updated) continue;

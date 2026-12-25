@@ -25,7 +25,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
     // An SSM-typed parameter's lookup (go-to-k/cdkd#4043 round 2).
-    ssm: { send: vi.fn().mockResolvedValue({ Parameter: { Value: 'resolvedSsmSecret77' } }) },
+    ssm: { send: vi.fn().mockResolvedValue({ Parameter: { Value: 'resolvedSsmSecret77', Type: 'String' } }) },
   }),
 }));
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));

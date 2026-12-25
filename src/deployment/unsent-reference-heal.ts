@@ -13,7 +13,7 @@ import {
   type ResourceChange,
   type ResourceState,
 } from '../types/state.js';
-import { safeMsg } from '../utils/display-safe.js';
+import { displayIdent, safeMsg } from '../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { changesMoreThanNoEcho, secureHeldKeys } from './held-noecho-references.js';
 import {
@@ -24,6 +24,9 @@ import {
   maskedPropertyFingerprint,
   publicReferenceFingerprint,
 } from './masked-property-fingerprints.js';
+import { encodedReferenceLeaves, holdsEncodedReference } from './encoded-reference-text.js';
+import { SECRET_MASK, valueAtCoordinate } from './secret-redaction.js';
+import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import { markNonRetryable } from './retryable-errors.js';
 import { recordedProvenanceOf, referenceTokensIn } from './reference-provenance-record.js';
 
@@ -42,7 +45,16 @@ export interface UnsentReferenceHealInput {
   isInheritedSecret: (token: string) => boolean;
   inheritedProvenance: ReadonlyMap<string, ReferenceProvenance> | undefined;
   region: string;
+  /** The expression a parent stack passed for a parameter, with the text of its references. */
+  passedTexts?: ReadonlyMap<string, unknown> | undefined;
   warn: (line: string) => void;
+}
+
+export interface UnsentReferences {
+  /** Resources that hold such text, whether this deploy sends the value or only reports it. */
+  found: ReadonlySet<string>;
+  /** Properties reported, as `logicalId.key`. */
+  reported: ReadonlySet<string>;
 }
 
 /** The first schema whose records say where each reference was resolved. */
@@ -55,11 +67,9 @@ const INTERRUPTED_BY_UPDATES: ReadonlySet<string> = new Set([
   'AWS::RDS::DBCluster',
 ]);
 
-const ENCODED_OPENER = Buffer.from('{{resolve').toString('base64');
-
 const holdsReference = (value: unknown): boolean => {
   const text = JSON.stringify(value);
-  return text?.includes('{{resolve:') === true || text?.includes(ENCODED_OPENER) === true;
+  return text?.includes('{{resolve:') === true || holdsEncodedReference(text ?? '');
 };
 
 const isAwsText = (value: string): boolean => value.startsWith('AWS::');
@@ -246,13 +256,20 @@ interface PropertyOutcome {
   record: ResourceState;
   /** Tokens this property leaves as they are: said once, then recorded as settled. */
   reported: ReadonlySet<string>;
+  /** AWS holds text that the ordinary comparison replaces. */
+  sent?: true;
+  warned?: true;
 }
 
 /**
  * Marks what AWS still holds as reference text, so that this deploy sends the value once. What
  * cannot be changed in place is reported instead. Mutates `resources`.
  */
-export async function healUnsentReferences(input: UnsentReferenceHealInput): Promise<void> {
+export async function healUnsentReferences(
+  input: UnsentReferenceHealInput
+): Promise<UnsentReferences> {
+  const found = new Set<string>();
+  const reportedKeys = new Set<string>();
   let pass: HealPass | undefined;
   for (const [logicalId, before] of Object.entries(input.resources)) {
     const declared = input.template.Resources?.[logicalId];
@@ -266,6 +283,7 @@ export async function healUnsentReferences(input: UnsentReferenceHealInput): Pro
       const reads = referenceReads(node, stored, input.template, input.conditions);
       if (reads.length === 0) continue;
       pass ??= healPassOf(input);
+      const at = input.resources[logicalId];
       try {
         const outcome = await healProperty(pass, {
           logicalId,
@@ -278,6 +296,10 @@ export async function healUnsentReferences(input: UnsentReferenceHealInput): Pro
             (resolvedBefore ??= tokensResolvedBefore(input, declared.Properties)),
         });
         input.resources[logicalId] = outcome.record;
+        if (outcome.record !== at || outcome.reported.size > 0 || outcome.sent === true) {
+          found.add(logicalId);
+        }
+        if (outcome.warned === true) reportedKeys.add(`${logicalId}.${key}`);
         for (const token of outcome.reported) reported.add(token);
       } catch {
         // Unresolvable here: the deploy reports it where it sends the property.
@@ -292,6 +314,7 @@ export async function healUnsentReferences(input: UnsentReferenceHealInput): Pro
     }
     input.resources[logicalId] = { ...record, referenceProvenance: provenance };
   }
+  return { found, reported: reportedKeys };
 }
 
 function healPassOf(input: UnsentReferenceHealInput): HealPass {
@@ -372,7 +395,7 @@ async function healProperty(
     ).some((change) => change.requiresReplacement);
   const report = (): void =>
     input.warn(
-      safeMsg`${logicalId}.${key}: AWS holds the text of a {{resolve:...}} reference instead of its value, because an earlier cdkd sent the text, and this property cannot be changed in place. cdkd leaves the resource as it is. To give it the value, replace the resource: rename its construct in the CDK app and deploy, which creates a new resource and deletes this one with its data.`
+      safeMsg`${logicalId}.${key}: AWS holds the text of a {{resolve:...}} reference instead of its value, because an earlier cdkd sent the text, and this property cannot be changed in place. cdkd leaves the resource as it is. To give it the value, replace the resource, which deletes this one with its data: ${replaceAdvice(logicalId, record)}.`
     );
 
   const texts: unknown[] = [];
@@ -425,26 +448,45 @@ async function healProperty(
     return { ...unchanged, reported: given };
   }
 
-  const encoded = await encodedAsText(stored, texts, input.resolve);
-  const encodedDesired = encoded.size > 0 ? await input.resolve(structuredClone(node)) : undefined;
-  // Equal where the template itself spells the encoded text: that is no reference sent as text.
-  if (encoded.size > 0 && !isDeepStrictEqual(encodedDesired, stored)) {
-    const moved = withEncodedMoved(stored, encodedDesired, encoded);
-    if (!isDeepStrictEqual(moved, encodedDesired)) return unchanged;
-    if (!(await replacing(encodedDesired))) return unchanged;
-    const seen =
-      observed !== undefined && Object.hasOwn(observed, key)
-        ? withEncodedMoved(observed[key], observed[key], encoded)
-        : undefined;
+  const encodedAt = await encodedReferenceLeaves(node, stored, {
+    template: input.template,
+    conditions: input.conditions,
+    parameter: (name) =>
+      input.passedTexts?.has(name) === true
+        ? input.passedTexts.get(name)
+        : input.parameters?.[name],
+    resolve: input.resolve,
+  });
+  if (encodedAt.length > 0) {
+    const desired = await input.resolve(structuredClone(node));
+    let moved = (await withPublicValues(input, stored, secret)).value;
+    for (const path of encodedAt) moved = withLeaf(moved, path, valueAtCoordinate(desired, path));
+    // Something else differs too: the ordinary comparison decides.
+    if (!isDeepStrictEqual(moved, desired) || !(await replacing(desired))) {
+      return { ...unchanged, sent: true };
+    }
     report();
+    // Masked whole, as a deploy records it: a part of a text is not compared by its inputs.
+    for (const path of encodedAt) {
+      const leaf = valueAtCoordinate(moved, path);
+      if (typeof leaf === 'string' && mentionsMask(leaf))
+        moved = withLeaf(moved, path, SECRET_MASK);
+    }
+    let seen: unknown = observed?.[key];
+    const [reference] = referenceTokensIn(texts);
+    for (const path of encodedAt) seen = withLeaf(seen, path, reference);
     return {
       ...unchanged,
+      warned: true,
       record: {
         ...record,
         properties: { ...properties, [key]: moved },
         // The reference itself, whose value differs from the encoded text AWS holds, so that
         // `cdkd drift` still reports it.
-        ...(seen !== undefined && { observedProperties: { ...observed, [key]: seen } }),
+        ...(observed !== undefined &&
+          Object.hasOwn(observed, key) && {
+            observedProperties: { ...observed, [key]: seen },
+          }),
         ...(await fingerprintsOfMoved(record, key, node, secret)),
       },
     };
@@ -464,23 +506,15 @@ async function healProperty(
       return resent(record, key);
     }
     input.warn(
-      safeMsg`${logicalId}.${key}: AWS may hold the text of a {{resolve:...}} reference instead of its value, if an earlier cdkd deployed it from a parameter or a mapping. cdkd leaves the property as it is. Run ${proseQuoted(cdkdRemedy('cdkd drift'))} to see what AWS holds; if it reports this property, ${fixed ? 'replace the resource by renaming its construct in the CDK app' : `${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} sends the value`}.`
+      safeMsg`${logicalId}.${key}: AWS may hold the text of a {{resolve:...}} reference instead of its value, if an earlier cdkd deployed it from a parameter or a mapping. cdkd leaves the property as it is. Run ${proseQuoted(cdkdRemedy('cdkd drift'))} to see what AWS holds; if it reports this property, ${fixed ? safeMsg`replace the resource: ${replaceAdvice(logicalId, record)}` : `${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} sends the value`}.`
     );
     return { ...unchanged, reported: tokens };
   }
 
-  const publicTokens = [...referenceTokensIn(stored)].filter(
-    (token) => token.startsWith('{{resolve:ssm:') && !secret.has(token)
-  );
-  if (publicTokens.length === 0) return unchanged;
-  const values = new Map<string, string>();
-  for (const token of publicTokens) {
-    const value = await input.resolve(token);
-    if (typeof value === 'string' && value !== token) values.set(token, value);
-  }
+  const { value: moved, values } = await withPublicValues(input, stored, secret);
+  if (values.size === 0) return unchanged;
   const desired = await input.resolve(structuredClone(node));
-  const moved = withTokensReplaced(stored, values);
-  if (values.size === 0 || !isDeepStrictEqual(moved, desired)) return unchanged;
+  if (!isDeepStrictEqual(moved, desired)) return unchanged;
   const awsRight = !awsHoldsText(values.keys());
   if (!awsRight) {
     if (!(await replacing(desired))) return resent(record, key);
@@ -525,6 +559,11 @@ async function fingerprintsOfMoved(
   };
 }
 
+/** `--replace-resource` is refused for a resource with no other change. */
+const replaceAdvice = (logicalId: string, record: ResourceState): string =>
+  `rename its construct in the CDK app and deploy, or, in a top-level stack, deploy with ` +
+  `--recreate-via-${record.provisionedBy === 'cc-api' ? 'sdk-provider' : 'cc-api'} ${displayIdent(logicalId)}`;
+
 const resent = (record: ResourceState, key: string): PropertyOutcome => ({
   record: withUnsettledProperties(record, [key]),
   reported: new Set(),
@@ -547,52 +586,28 @@ async function tokensResolvedBefore(
   return out;
 }
 
-/** The strings of `stored` that are the base64 of a reference's text, by that text. */
-async function encodedAsText(
+/** `stored` with each public reference it holds as text replaced by the value. */
+async function withPublicValues(
+  input: UnsentReferenceHealInput,
   stored: unknown,
-  texts: readonly unknown[],
-  resolve: Resolve
-): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  const leaves: string[] = [];
-  const walk = (value: unknown): void => {
-    if (typeof value === 'string') {
-      if (value.includes(ENCODED_OPENER)) leaves.push(value);
-    } else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
-  };
-  walk(stored);
-  for (const leaf of leaves) {
-    const text = Buffer.from(leaf, 'base64').toString('utf8');
-    if (Buffer.from(text).toString('base64') !== leaf) continue;
-    if (texts.includes(await resolve(text))) out.set(leaf, text);
+  secret: ReadonlySet<string>
+): Promise<{ value: unknown; values: ReadonlyMap<string, string> }> {
+  const values = new Map<string, string>();
+  for (const token of referenceTokensIn(stored)) {
+    if (!token.startsWith('{{resolve:ssm:') || secret.has(token)) continue;
+    const value = await input.resolve(token);
+    if (typeof value === 'string' && value !== token) values.set(token, value);
   }
-  return out;
+  return { value: values.size === 0 ? stored : withTokensReplaced(stored, values), values };
 }
 
-/** `stored` with each encoded text replaced by what `desired` holds there, or by its text. */
-function withEncodedMoved(
-  stored: unknown,
-  desired: unknown,
-  encoded: ReadonlyMap<string, string>
-): unknown {
-  if (typeof stored === 'string') {
-    const text = encoded.get(stored);
-    if (text === undefined) return stored;
-    return desired === stored ? text : typeof desired === 'string' ? desired : stored;
+/** `bag` with `value` at `path`, where `bag` has that position. */
+function withLeaf(bag: unknown, path: readonly (string | number)[], value: unknown): unknown {
+  const [head, ...rest] = path;
+  if (head === undefined) return value;
+  if (Array.isArray(bag)) {
+    return bag.map((item: unknown, i) => (i === head ? withLeaf(item, rest, value) : item));
   }
-  if (Array.isArray(stored)) {
-    return stored.map((item, i) =>
-      withEncodedMoved(item, Array.isArray(desired) ? desired[i] : undefined, encoded)
-    );
-  }
-  if (stored !== null && typeof stored === 'object') {
-    const other = isReadableBag(desired) ? (desired as Record<string, unknown>) : {};
-    return Object.fromEntries(
-      Object.entries(stored).map(([key, child]) => [
-        key,
-        withEncodedMoved(child, Object.hasOwn(other, key) ? other[key] : undefined, encoded),
-      ])
-    );
-  }
-  return stored;
+  if (bag === null || typeof bag !== 'object' || !Object.hasOwn(bag, head)) return bag;
+  return { ...bag, [head]: withLeaf((bag as Record<string, unknown>)[head], rest, value) };
 }

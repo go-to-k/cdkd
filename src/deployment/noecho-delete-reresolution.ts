@@ -293,6 +293,7 @@ export class TemplateNoEchoReresolver {
       .resolveParameters(this.options.template, this.options.parameters, {
         inheritedSecrets: this.newBag(),
         recordPseudoParameters: false,
+        asDeployed: true,
       })
       .catch(() => {
         this.logger.debug(

@@ -91,6 +91,8 @@ export class SecretsRunState {
   perResourceInputFingerprints = new Map<string, Record<string, string>>();
   perResourceReferenceFingerprints = new Map<string, Record<string, string>>();
   perResourceSpelledFingerprints = new Map<string, Record<string, string>>();
+  /** Masked keys whose record does not tell which reference was sent, by whether the plan shows them. */
+  unrecordedReferences = new Map<string, ReadonlyMap<string, boolean>>();
 }
 
 /**

@@ -174,14 +174,14 @@ export function passedSecretMacVerdict(
 
 export function withPassedSecretBackfill(
   record: ResourceState,
-  members: Readonly<Record<string, PassedSecretMacsMember>>
+  members: Readonly<Record<string, PassedSecretMacsMember & { ofText?: true }>>
 ): ResourceState {
   const inputs = maskedPropertyInputFingerprintsOf(record);
   const field = isPlainRecord(record.noEchoValueMacs) ? record.noEchoValueMacs : {};
   const next: Array<[string, unknown]> = Object.entries(field);
   let changed = false;
   for (const [key, member] of Object.entries(members)) {
-    if (rawPassedSecretMember(record, key) !== undefined) continue;
+    if (member.ofText !== true && rawPassedSecretMember(record, key) !== undefined) continue;
     if (inputs.get(key) !== member.fingerprint) continue;
     const at = next.findIndex(([k]) => k === key);
     const entry = at >= 0 && isPlainRecord(next[at]![1]) ? next[at]![1] : {};
@@ -204,7 +204,9 @@ export function withPassedSecretBackfill(
 export function passedSecretMacSources(
   parameters: ReadonlySet<string>,
   conditions: Readonly<Record<string, boolean>> | undefined,
-  macs: () => Promise<ReadonlyMap<string, NoEchoMac> | undefined>
+  macs: () => Promise<ReadonlyMap<string, NoEchoMac> | undefined>,
+  /** MACs of the reference texts an earlier cdkd handed down in place of the values. */
+  textMacs?: (parameters: readonly string[]) => Promise<ReadonlyMap<string, NoEchoMac> | undefined>
 ): PassedSecretMacSources {
   return {
     readBy: (templateValue) =>
@@ -212,8 +214,22 @@ export function passedSecretMacSources(
         parameters,
         ...(conditions !== undefined && { conditions }),
       }).sort(),
-    verdict: async ({ record, key, parameters: read, fingerprint }) =>
-      passedSecretMacVerdict(record, key, read, fingerprint, await macs()),
+    verdict: async ({ record, key, parameters: read, fingerprint }) => {
+      const current = await macs();
+      const verdict = passedSecretMacVerdict(record, key, read, fingerprint, current);
+      if (verdict !== 'changed') return verdict;
+      const texts = await textMacs?.(read);
+      if (texts === undefined) return verdict;
+      const sent = macsOfSentTexts(
+        passedSecretMacsOf(record).get(key)?.macs,
+        read,
+        new Map([...(current ?? []), ...texts])
+      );
+      return sent !== undefined &&
+        passedSecretMacVerdict(record, key, read, fingerprint, sent) === 'confirmed'
+        ? 'text'
+        : verdict;
+    },
     member: async (read, fingerprint) => {
       const made = noEchoValueMacsFor(read, await macs());
       return made === undefined ? undefined : { fingerprint, macs: made };
@@ -283,6 +299,25 @@ export function macsOfSentTexts(
       : [];
   });
   return sent.length === 0 ? undefined : new Map([...(current ?? []), ...sent]);
+}
+
+/** MACs of `texts` as an earlier cdkd made them, each under `cdkd:text:<parameter>`. */
+export async function noEchoMacsOfTexts(
+  texts: ReadonlyMap<string, unknown>,
+  args: Omit<
+    Parameters<typeof createNoEchoValueMacs>[0],
+    'template' | 'parameterValues' | 'inherited' | 'heldTexts' | 'passedSecret' | 'purpose'
+  >
+): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
+  const macs = await createNoEchoValueMacs({
+    ...args,
+    template: {},
+    parameterValues: Object.fromEntries(texts),
+    inherited: new Set(texts.keys()),
+    // Compared with what is recorded, so no key is made for it.
+    purpose: 'diff',
+  })?.macs();
+  return macs && new Map([...macs].map(([name, mac]) => [`${SENT_TEXT}${name}`, mac]));
 }
 
 export type NoEchoMacVerdict = 'confirmed' | 'changed' | 'none';

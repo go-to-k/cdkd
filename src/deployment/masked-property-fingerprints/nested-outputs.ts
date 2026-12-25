@@ -1,6 +1,7 @@
 import { mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import { createHash } from 'node:crypto';
 import type { CloudFormationTemplate } from '../../types/resource.js';
+import { readsReference, textForm } from '../encoded-reference-text.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import {
   canonicalJson,
@@ -438,14 +439,15 @@ export async function maskedInputWalk(
 
 export async function everyOtherInputConcrete(
   templateValue: unknown,
-  sources: MaskedInputSources
+  sources: MaskedInputSources,
+  textsCompared = true
 ): Promise<boolean> {
   try {
     return (
       await inputForm(templateValue, {
         ...newWalk(sources),
         tokensConcrete: true,
-        spelledConcrete: true,
+        ...(textsCompared && { spelledConcrete: true }),
       })
     ).concrete;
   } catch {
@@ -540,6 +542,21 @@ export async function passedParameterTextsFor(
     try {
       const { form } = await inputForm(expression, { ...newWalk(sources), spelledInForm: true });
       if (spellsReference(form)) texts.set(name, form);
+      else if (mentionsDynamicReference(canonicalJson(sources.template.Mappings ?? {}))) {
+        const earlier = {
+          template: sources.template,
+          conditions: sources.conditions,
+          parameter: (parameter: string) => {
+            const input = sources.parameterInput(parameter);
+            return input.kind === 'value' ? input.value : undefined;
+          },
+          resolve: async (node: unknown) => (await sources.resolve(node)).value,
+          asSent: true as const,
+        };
+        if (!readsReference(expression, earlier)) continue;
+        const { value } = await textForm(expression, earlier).catch(() => ({ value: undefined }));
+        if (value !== undefined) texts.set(name, value);
+      }
     } catch (error) {
       if (!(error instanceof UnknownInput)) throw error;
     }

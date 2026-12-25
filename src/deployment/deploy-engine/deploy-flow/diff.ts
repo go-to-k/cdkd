@@ -4,6 +4,7 @@ import { deploySecretCorpora } from '../coerce-resolved.js';
 import { healLegacyLiteralSpellings } from '../legacy-literal-heal.js';
 import { healZonelessDbInstanceRecords } from '../../zoneless-db-instance-heal.js';
 import { healUnsentReferences } from '../../unsent-reference-heal.js';
+import { settleEarlierInputs } from '../../earlier-masked-inputs.js';
 import { standsForInheritedSecret } from '../../secret-redaction/nested-stack/reread.js';
 import { healMovedCcIdentifiers } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -76,7 +77,7 @@ export async function calculateDeployDiff(
     readLiveZone: (identifier) => readDbInstanceAvailabilityZone(identifier, engine.stackRegion),
     log: (line, level) => engine.logger[level](line),
   });
-  await healUnsentReferences({
+  const unsent = await healUnsentReferences({
     resources: currentState.resources,
     stateVersion: currentState.version,
     template: effectiveTemplate,
@@ -86,6 +87,7 @@ export async function calculateDeployDiff(
     compareProperties: (...args) => engine.diffCalculator.compareProperties(...args),
     isInheritedSecret: (token) => standsForInheritedSecret(engine.options.inheritedSecrets, token),
     inheritedProvenance: engine.options.inheritedReferenceProvenance,
+    passedTexts: engine.options.passedParameterTexts,
     region: engine.stackRegion,
     warn: (line) => engine.logger.warn(line),
   });
@@ -101,10 +103,19 @@ export async function calculateDeployDiff(
     conditions,
     stackName
   );
+  await settleEarlierInputs({
+    resources: currentState.resources,
+    template: effectiveTemplate,
+    sources: maskedInputSourcesForDiff,
+    ...(engine.noEchoRun.passedTextMacs && { textMacs: engine.noEchoRun.passedTextMacs }),
+    warn: (line) => engine.logger.warn(line),
+  });
   const maskedInputs = maskedInputSourcesForDiff && {
     sources: maskedInputSourcesForDiff,
     members: { conditions, lookUpAfterFailure: false },
     rebaselined: new Map<string, Record<string, string>>(),
+    reportedKeys: unsent.reported,
+    pendingNotes: engine.secretsRun.unrecordedReferences,
     spelledBackfills: new Map<string, Record<string, string>>(),
     ...(engine.options.dryRun !== true && {
       passedSecretBackfills: new Map<string, Record<string, PassedSecretMacsMember>>(),

@@ -66,6 +66,7 @@ import {
   previewUnsentReferenceHeal,
   previewZonelessDbInstanceHeal,
 } from './preview-record-heals.js';
+import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
 import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
@@ -517,6 +518,12 @@ export async function computeStackDiff(
         inheritedSecrets,
       ]),
     } satisfies Partial<typeof maskedInputs>);
+    await settleEarlierInputs({
+      resources: stateForDiff.resources,
+      template: effectiveTemplate,
+      sources: maskedInputs.sources,
+      warn: (line) => logger.warn(line),
+    });
   }
   const diffWith = (forcedReplacements: ReadonlySet<string> | undefined, quiet?: boolean) =>
     (quiet === true ? withoutWarnings(diffCalculator) : diffCalculator).calculateDiff(

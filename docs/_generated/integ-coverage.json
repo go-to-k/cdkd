@@ -15307,6 +15307,7 @@
         "orphan-getatt-takeover",
         "output-never-resolved-diff",
         "outputs-only-export",
+        "parameter-held-reference",
         "pcs-cluster-serial-create",
         "perf-cross-backend-check",
         "profile-region-default",
@@ -15729,6 +15730,9 @@
         ],
         "outputs-only-export": [
           "l2"
+        ],
+        "parameter-held-reference": [
+          "literal"
         ],
         "pcs-cluster-serial-create": [
           "l1"

@@ -1,6 +1,7 @@
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import { displayIdent } from '../../../utils/display-safe.js';
+import { ssmTypeRefusal } from '../../../utils/parameter-types.js';
 import { type Parameter } from '@aws-sdk/client-cloudformation';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -312,13 +313,10 @@ async function resolveSsmParameterForChild(args: {
         `${quotedOrNotShown(parameterKey)}, and re-run.`;
     throw new SsmChildParameterRefusalError(`${context} The read failed (${errName}). ${remedy}`);
   }
-  if (got.type !== 'String' && got.type !== 'StringList') {
-    const what =
-      got.type === 'SecureString'
-        ? 'It is a SecureString, which CloudFormation does not accept for an SSM-typed Parameter'
-        : `Its type is ${got.type === undefined ? 'not reported' : displayIdent(got.type)}, not String or StringList`;
+  const refused = ssmTypeRefusal(got.type);
+  if (refused !== undefined) {
     throw new SsmChildParameterRefusalError(
-      `${context} ${what}; pass a String or StringList parameter instead.`
+      `${context} ${refused}; pass a String or StringList parameter instead.`
     );
   }
   return got.value;

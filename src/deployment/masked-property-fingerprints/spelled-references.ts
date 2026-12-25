@@ -3,6 +3,7 @@
  * secret moves only the text hashed here.
  */
 import type { ResourceState } from '../../types/state.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { boundSpelledFingerprints, SPELLED_FINGERPRINT_PREFIX } from './core.js';
 import { isPlainObject } from './input-walk.js';
 import type { SpelledTexts } from './nested-outputs.js';
@@ -65,6 +66,16 @@ export async function spelledReferencesVerdict(
   if (recorded === undefined) return 'unrecorded';
   const sent = recorded.slice(SPELLED_FINGERPRINT_PREFIX.length).split('+')[0]!.split(',');
   return now.used.every((digest) => sent.includes(digest)) ? 'same' : 'moved';
+}
+
+/** `updated`: the resource is sent in this deploy, with the property as it is now. */
+export function unrecordedReferencesNote(logicalId: string, key: string, updated: boolean): string {
+  return (
+    safeMsg`${logicalId}: ${key} is recorded masked by a cdkd version that did not record which secret its inputs refer to, so it cannot be proven unchanged and is ` +
+    (updated
+      ? 'not shown as a change. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, the update planned for this resource sends that change too.'
+      : "treated as unchanged. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, that change is not sent: edit the property's expression in the template to send it. A deploy records the references, and changes made after that deploy are sent.")
+  );
 }
 
 /** Adds the entries an older record lacks, so the next move is seen. Sends nothing. */

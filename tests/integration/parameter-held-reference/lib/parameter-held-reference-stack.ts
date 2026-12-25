@@ -83,6 +83,15 @@ export class ParameterHeldReferenceStack extends cdk.Stack {
     // Resolved by every earlier cdkd: the redeploy over an older record must not send it.
     row(this, 'Joined', role.roleArn, cdk.Fn.join('', ['joined-', secret.valueAsString]));
 
+    // CloudFormation refuses the type for a SecureString, and so must a deploy of the whole stack.
+    if (process.env.HELD_SSM_TYPED === 'secure') {
+      const typed = new cdk.CfnParameter(this, 'TypedSecure', {
+        type: 'AWS::SSM::Parameter::Value<String>',
+        default: `cdkd-held-ref-in-secure-${this.account}`,
+      });
+      row(this, 'Typed', role.roleArn, typed.valueAsString);
+    }
+
     // State holds a mask on both sides of a change of the reference.
     row(this, 'Encoded', role.roleArn, cdk.Fn.base64(moved.valueAsString));
 

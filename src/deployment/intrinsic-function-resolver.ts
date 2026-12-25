@@ -221,10 +221,12 @@ export class IntrinsicFunctionResolver {
    * Used for parameters with type AWS::SSM::Parameter::Value<...>.
    * @internal
    */
-  async resolveSSMParameter(parameterName: string): Promise<string> {
+  async resolveSSMParameter(
+    parameterName: string
+  ): Promise<{ value: string; type: string | undefined }> {
     const client = this.clients.clientsForRegion(this.explicitRegion).ssm;
     const response = await client.send(new GetParameterCommand({ Name: parameterName }));
-    return response.Parameter?.Value ?? '';
+    return { value: response.Parameter?.Value ?? '', type: response.Parameter?.Type };
   }
 
   /**

@@ -46,7 +46,11 @@ import {
   liveHoldsFreshLeaves,
 } from '../../deploy-value-equality.js';
 import { noEchoLeavesOf, valueAtCoordinate } from '../../secret-redaction.js';
-import { withRebaselinedFingerprints } from '../../masked-property-fingerprints.js';
+import {
+  unrecordedReferencesNote,
+  withRebaselinedFingerprints,
+  withSpelledBackfill,
+} from '../../masked-property-fingerprints.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { readsProducerReplacedThisRun, setAtCoordinate } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
@@ -190,7 +194,20 @@ export async function provisionUpdate(
       safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
     );
   }
+  const unrecordedReferences =
+    engine.secretsRun.unrecordedReferences.get(logicalId) ?? new Map<string, boolean>();
+  // Nothing is sent, so nothing else records them.
+  const recordSpelledReferences = (): void => {
+    for (const key of unrecordedReferences.keys()) {
+      engine.logger.warn(unrecordedReferencesNote(logicalId, key, false));
+    }
+    const spelled = engine.secretsRun.perResourceSpelledFingerprints.get(logicalId);
+    if (spelled === undefined) return;
+    const record = stateResources[logicalId] ?? currentResource;
+    stateResources[logicalId] = withSpelledBackfill(record, spelled);
+  };
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
+    if (!healRowReadsRedacted) recordSpelledReferences();
     if (provenanceUnchanged.length > 0) {
       stateResources[logicalId] = withRefreshedReadVersions(
         stateResources[logicalId] ?? currentResource,
@@ -703,6 +720,7 @@ export async function provisionUpdate(
         confirmedNow
       );
     }
+    recordSpelledReferences();
     engine.attemptedResolvedProps.delete(logicalId);
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);
@@ -713,6 +731,9 @@ export async function provisionUpdate(
   }
 
   if (unread !== undefined) throw unread.error;
+  for (const [key, shown] of unrecordedReferences) {
+    if (!shown) engine.logger.warn(unrecordedReferencesNote(logicalId, key, true));
+  }
 
   if (recordMatchesDesired && parameterUnreadablePaths.length > 0) {
     engine.logger.info(

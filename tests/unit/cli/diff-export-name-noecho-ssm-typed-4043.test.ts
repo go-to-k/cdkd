@@ -22,7 +22,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
-    ssm: { send: vi.fn().mockResolvedValue({ Parameter: { Value: 'lookedUpSsmSecret42' } }) },
+    ssm: { send: vi.fn().mockResolvedValue({ Parameter: { Value: 'lookedUpSsmSecret42', Type: 'String' } }) },
   }),
 }));
 vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {

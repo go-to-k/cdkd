@@ -29,6 +29,10 @@ export interface MaskedInputSources {
   ): Promise<{ value: unknown; secrets?: RecordedSecretValues; keepAsWritten?: boolean }>;
   childTemplate?: ChildTemplateLoader | undefined;
   passedSecretMacs?: PassedSecretMacSources | undefined;
+  /** Parameters whose parent passes the value of a public reference. */
+  passedPublic?: ReadonlySet<string> | undefined;
+  /** Keeps what an earlier cdkd kept as written where the text holds a public reference. */
+  asEarlier?: true;
 }
 
 export interface PassedSecretMacSources {
@@ -38,7 +42,7 @@ export interface PassedSecretMacSources {
     key: string;
     parameters: readonly string[];
     fingerprint: string;
-  }): Promise<'confirmed' | 'changed' | 'absent' | 'unavailable' | 'unusable'>;
+  }): Promise<'confirmed' | 'changed' | 'text' | 'absent' | 'unavailable' | 'unusable'>;
   member(
     parameters: readonly string[],
     fingerprint: string
@@ -484,7 +488,9 @@ async function nameInput(name: string, node: unknown, walk: Walk): Promise<Input
       if (input.passed === true) part.concrete = false;
       return walk.covered?.has(name) === true ? { ...part, proven: true } : part;
     }
-    return { form: input.value, concrete: true };
+    return walk.sources.asEarlier === true && walk.sources.passedPublic?.has(name) === true
+      ? { form: node, concrete: false }
+      : { form: input.value, concrete: true };
   }
   return { form: node, concrete: false };
 }
@@ -550,6 +556,20 @@ async function selectArguments(operand: unknown, walk: Walk): Promise<InputForm>
     concrete: parts.every((p) => p.concrete),
     ...proof(walk, () => parts.every(isProven)),
   };
+}
+
+/** A concrete input is its value, so a node left in a form is a kept one. */
+function keepsNode(form: unknown): boolean {
+  if (Array.isArray(form)) return form.some(keepsNode);
+  if (!isPlainObject(form)) return false;
+  return intrinsicKey(form) !== undefined || Object.values(form).some(keepsNode);
+}
+
+function entryAt(names: unknown, template: CloudFormationTemplate): unknown {
+  return (Array.isArray(names) ? names.slice(0, 3) : []).reduce<unknown>(
+    (at, name) => (isPlainObject(at) && Object.hasOwn(at, String(name)) ? at[String(name)] : ''),
+    template.Mappings
+  );
 }
 
 /** A lookup with a `DefaultValue`, which counts only where the mapping lacks the entry. */
@@ -713,7 +733,18 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
         key === 'Fn::FindInMap' && Array.isArray(operand) && operand.length === 4
           ? await lookupArguments(operand, walk)
           : await inputForm(operand, walk);
-      if (!args.concrete) return { form: { [key]: args.form }, concrete: false };
+      if (
+        !args.concrete ||
+        (key === 'Fn::FindInMap' &&
+          walk.sources.asEarlier === true &&
+          spellsReference(entryAt(args.form, walk.sources.template)))
+      ) {
+        return { form: { [key]: args.form }, concrete: false };
+      }
+      // The parameters bound to a resolve leave out one that holds a reference.
+      if (walk.spelledConcrete === true && key === 'Fn::FindInMap' && keepsNode(args.form)) {
+        return { form: { [key]: args.form }, concrete: true };
+      }
       const resolved = await resolvedInput(value, walk, true);
       if (resolved.concrete || (walk.spelledInForm === true && resolved.form !== value)) {
         return resolved;

@@ -10,6 +10,8 @@ import { childTemplateLoader } from './nested-output-templates.js';
 import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-check.js';
 import { heldNoEchoReadBy, heldNoEchoTexts, readsHeldTextAlone } from './held-noecho-references.js';
 import { createNoEchoValueMacs, macsOfSentTexts, noEchoValueMacsOf } from './noecho-value-macs.js';
+import { declaresNoEcho } from './noecho-declared.js';
+import { SECRET_MASK } from './secret-redaction.js';
 import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import { getCreateOnlyPropertyPaths } from '../provisioning/create-only-properties.js';
@@ -137,6 +139,18 @@ function ownParameters(
   return out;
 }
 
+function heldBack(
+  template: CloudFormationTemplate,
+  parameters: Record<string, unknown>
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(parameters).map(([name, value]) => [
+      name,
+      declaresNoEcho(template.Parameters?.[name]) ? SECRET_MASK : value,
+    ])
+  );
+}
+
 async function holdsSentText(
   args: LevelCheck,
   state: StackState,
@@ -154,18 +168,21 @@ async function holdsSentText(
     // The child's own run reports it.
     conditions = {};
   }
+  // As the record holds them.
+  const hidden = heldBack(template, parameters);
   const context: ResolverContext = {
     ...base,
+    parameters: hidden,
     conditions,
     skipDynamicReferences: true,
     recordedSecretValues: new Map(),
   };
   const resources = { ...state.resources };
-  await healUnsentReferences({
+  const { found } = await healUnsentReferences({
     resources,
     stateVersion: state.version,
     template,
-    parameters,
+    parameters: hidden,
     conditions,
     resolve: (value) => resolver.resolve(value, context),
     compareProperties: args.compareProperties,
@@ -175,7 +192,7 @@ async function holdsSentText(
     // The child's own run says it.
     warn: () => undefined,
   });
-  return Object.entries(resources).some(([id, record]) => record !== state.resources[id]);
+  return found.size > 0;
 }
 
 /** Compares MACs, as the record of a property that reads a NoEcho parameter holds only a mask. */

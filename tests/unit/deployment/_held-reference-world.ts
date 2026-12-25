@@ -2,7 +2,7 @@
  * Deploys and diffs over the real engine and nested stack provider. A test file mocks the modules
  * `_held-reference-doubles.ts` stands in for.
  */
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { buildDiffTree } from '../../../src/cli/commands/diff-recursive.js';
 import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js';
 import { renderChangeLines } from '../../../src/cli/commands/diff-recursive/render.js';
+import { runDriftForStack } from '../../../src/cli/commands/drift/detect.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import {
   formatNoEchoMac,
@@ -82,6 +83,7 @@ export class World {
       this.written.push(structuredClone(args.filter((a) => typeof a !== 'function')));
     },
     deleteRollbackJournal: async () => undefined,
+    popRollbackJournalSegment: async () => undefined,
   };
 
   async deploy(template: Bag, options: Bag = {}): Promise<unknown> {
@@ -99,8 +101,8 @@ export class World {
       create: async (id: string, _t: string, props: Bag) => {
         note('create', id, props);
         return {
-          physicalId: `${id}-1`,
-          attributes: id === 'Role' ? { Arn: `arn:aws:iam::123456789012:role/${id}-1` } : {},
+          physicalId: `${id}-${randomUUID()}`,
+          attributes: id === 'Role' ? { Arn: `arn:aws:iam::123456789012:role/${id}` } : {},
         };
       },
       update: async (id: string, physicalId: string, _t: string, props: Bag) => {
@@ -192,6 +194,47 @@ export class World {
     (state.resources[id] as unknown as Bag)['noEchoValueMacs'] = {
       [key]: { [parameter]: formatNoEchoMac({ keyArn: KEY_ARN, mac }) },
     };
+  }
+
+  /** What `cdkd drift` says of each resource that is no nested stack. */
+  async drift(): Promise<Array<{ id: string; kind: string; cause?: string | undefined }>> {
+    const provider = {
+      readCurrentState: async (_p: string, id: string) =>
+        structuredClone(
+          Object.fromEntries(
+            Object.entries(this.live.get(id) ?? {}).filter(([k]) => !this.unreported.includes(k))
+          )
+        ),
+    };
+    const out: Array<{ id: string; kind: string; cause?: string | undefined }> = [];
+    for (const [name, state] of this.states) {
+      const own = structuredClone(state);
+      for (const [id, { resourceType }] of Object.entries(own.resources)) {
+        if (resourceType === 'AWS::CloudFormation::Stack') delete own.resources[id];
+      }
+      const report = await runDriftForStack(
+        name,
+        REGION,
+        { getState: async () => ({ state: own, etag: 'e' }) } as never,
+        {
+          getProvider: () => provider,
+          getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+          shouldSkipResource: () => false,
+          ccRouteUnavailableReason: () => undefined,
+        } as never,
+        provider as never,
+        async () => undefined,
+        'repair',
+        (() => ({ kind: 'none' })) as never,
+        {} as never,
+        (async () => ({ siblings: {}, unreadableWriterStacks: [] })) as never
+      );
+      for (const outcome of report.outcomes) {
+        const cause = 'notComparedCause' in outcome ? outcome.notComparedCause : undefined;
+        out.push({ id: outcome.logicalId, kind: outcome.kind, ...(cause && { cause }) });
+      }
+    }
+    return out;
   }
 
   async diff(template: Bag) {

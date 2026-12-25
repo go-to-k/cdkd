@@ -373,7 +373,7 @@ describe('a parameter resolved live from SSM is not trusted (#4479)', () => {
   it('an SSM-typed parameter keeps FALSE even when its current value matches the record', async () => {
     const spy = vi
       .spyOn(IntrinsicFunctionResolver.prototype, 'resolveSSMParameter')
-      .mockResolvedValue('off');
+      .mockResolvedValue({ value: 'off', type: 'String' });
     try {
       const template: CloudFormationTemplate = {
         Parameters: {
