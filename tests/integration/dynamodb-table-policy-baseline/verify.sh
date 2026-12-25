@@ -258,7 +258,7 @@ rm -f "${SPELL_LOG}"
 export CDKD_TEST_SPELLING=base
 check_drift "the rollback of a failed table update"
 
-echo "==> The same failure under --no-rollback: drift --revert takes back what the read hides (#9327)"
+echo "==> The same failure under --no-rollback: the next deploy takes back what the read hides (#9327)"
 NR_RC=0
 CDKD_TEST_SPELLING=fail CDKD_TEST_REMOVAL=false CDKD_TEST_TAG=v2 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback || NR_RC=$?
@@ -266,12 +266,12 @@ CDKD_TEST_SPELLING=fail CDKD_TEST_REMOVAL=false CDKD_TEST_TAG=v2 node "${LOCAL_D
 await_stream_tag 1 "premise: the failed deploy"
 TABLE_ARN="${STREAM_ARN}" check_live_policy present dynamodb:GetRecords
 aws dynamodb tag-resource --region "${REGION}" --resource-arn "${STREAM_ARN}" --tags Key=by-hand,Value=1
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
-check_failed_update_gone "drift --revert"
+deploy_phase false v2
+check_failed_update_gone "the next deploy"
 HAND=$(aws dynamodb list-tags-of-resource --region "${REGION}" --resource-arn "${STREAM_ARN}" \
   --query 'length(Tags[?Key==`by-hand`])' --output text)
-[ "${HAND}" = 1 ] || { echo "FAIL: drift --revert removed the stream tag added by hand" >&2; exit 1; }
-check_drift "drift --revert of a failed table update"
+[ "${HAND}" = 1 ] || { echo "FAIL: the next deploy removed the stream tag added by hand" >&2; exit 1; }
+check_drift "the deploy after a failed table update"
 
 echo "==> Destroy and verify resources and state are gone"
 env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" destroy "${STACK}" \
