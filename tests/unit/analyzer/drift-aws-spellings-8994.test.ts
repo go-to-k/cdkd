@@ -152,6 +152,39 @@ describe('list-element values that follow another property (#9186)', () => {
   });
 
   it.each([
+    ['AWS::DynamoDB::GlobalTable', 'GlobalSecondaryIndexes.*.ReadOnDemandThroughputSettings'],
+    ['AWS::DynamoDB::GlobalTable', 'GlobalSecondaryIndexes.*.WriteOnDemandThroughputSettings'],
+    ['AWS::DynamoDB::GlobalTable', 'Replicas.*.GlobalSecondaryIndexes.*.ReadOnDemandThroughputSettings'],
+    ['AWS::DynamoDB::Table', 'GlobalSecondaryIndexes.*.OnDemandThroughput'],
+    ['AWS::ECS::Service', 'ServiceConnectConfiguration.Services.*.Timeout'],
+    ['AWS::Glue::Trigger', 'Actions.*.NotificationProperty'],
+  ])('%s: an empty %s, which AWS drops, is no drift', (type, path) => {
+    const beside = { Marker: 'kept' };
+    const [sent, read, set] = [{}, undefined, { Outside: 1 }].map((v) => bag(path.split('.'), v, beside));
+    expect(drift(type, sent!, read!)).toEqual([]);
+    expect(drift(type, sent!, set!)).not.toEqual([]);
+  });
+
+  it('an owner beside a CIDR is a change, and a rule added outside keeps its owner', () => {
+    const type = 'AWS::EC2::SecurityGroup';
+    const group = (...rules: object[]) => ({ SecurityGroupIngress: rules });
+    const cidr = { IpProtocol: 'tcp', CidrIp: '192.0.2.0/24' };
+    const owned = { ...cidr, SourceSecurityGroupOwnerId: ACCOUNT };
+    expect(drift(type, group(cidr), group(owned))).not.toEqual([]);
+    const [own, foreign] = ['sg-1', 'sg-9'].map((SourceSecurityGroupId) => ({
+      IpProtocol: 'tcp',
+      SourceSecurityGroupId,
+    }));
+    const added = { ...foreign, SourceSecurityGroupOwnerId: '999999999999' };
+    const read = group({ ...own, SourceSecurityGroupOwnerId: ACCOUNT }, added);
+    const [change] = calculateResourceDrift(group(own!), read, {
+      resourceType: type,
+      declaredProperties: group(own!),
+    });
+    expect(change?.awsValue).toEqual([own, added]);
+  });
+
+  it.each([
     [{ AvailabilityZoneName: 'us-west-2a' }, { Region: 'us-west-2' }, true],
     [{ AvailabilityZoneName: 'us-west-2a' }, { Region: 'us-east-2' }, false],
     [{ Region: 'us-west-2' }, { Region: 'us-east-2' }, false],

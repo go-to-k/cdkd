@@ -18,7 +18,6 @@ const EMR_FLEET_ENUMS: readonly (readonly string[])[] = [
   ],
   ['LaunchSpecifications', 'OnDemandSpecification', 'CapacityReservationOptions', 'UsageStrategy'],
   ['LaunchSpecifications', 'SpotSpecification', 'AllocationStrategy'],
-  ['LaunchSpecifications', 'SpotSpecification', 'TimeoutAction'],
   ['ResizeSpecifications', 'OnDemandResizeSpecification', 'AllocationStrategy'],
   [
     'ResizeSpecifications',

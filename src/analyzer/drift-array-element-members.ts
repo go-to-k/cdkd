@@ -86,6 +86,7 @@ const HLS_MANIFESTS = ['HlsPackage', 'HlsManifests', '*'] as const;
 const DLM_SCHEDULES = ['PolicyDetails', 'Schedules', '*'] as const;
 const DLM_SCRIPTS = [...DLM_SCHEDULES, 'CreateRule', 'Scripts', '*'] as const;
 const LIFECYCLE_HOOKS = ['DeploymentConfiguration', 'LifecycleHooks', '*'] as const;
+const HOOK_TIMEOUT = { Action: 'ROLLBACK', TimeoutInMinutes: 1440 };
 const CAPACITY_PROVIDER_DEFAULTS = { Base: 0, Weight: 0 };
 
 /** The read leaves out the replica's Availability Zone; a file system has one destination. */
@@ -95,6 +96,17 @@ const isRegionOfZone: FilledElementDefault['derived'] = (value, _destination, de
   const sent: unknown = Array.isArray(list) ? list[0] : undefined;
   const zone = isPlainObject(sent) ? sent['AvailabilityZoneName'] : undefined;
   return typeof zone === 'string' && typeof value === 'string' && zone.slice(0, -1) === value;
+};
+
+/** A group id implies its account; a rule the template does not have keeps it in the report. */
+const isOwnerOfDeclaredGroup: FilledElementDefault['derived'] = (_value, rule, declared) => {
+  const group = rule['SourceSecurityGroupId'];
+  const rules = isPlainObject(declared) ? declared['SecurityGroupIngress'] : undefined;
+  return (
+    typeof group === 'string' &&
+    Array.isArray(rules) &&
+    rules.some((own) => isPlainObject(own) && own['SourceSecurityGroupId'] === group)
+  );
 };
 
 const EMR_BLOCK_DEVICES = ['EbsConfiguration', 'EbsBlockDeviceConfigs', '*'] as const;
@@ -275,14 +287,13 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
   'AWS::ECS::Cluster': filled(['DefaultCapacityProviderStrategy', '*'], CAPACITY_PROVIDER_DEFAULTS),
   'AWS::ECS::Service': [
     ...filled(['CapacityProviderStrategy', '*'], CAPACITY_PROVIDER_DEFAULTS),
-    ...filled(LIFECYCLE_HOOKS, {
-      TargetType: 'AWS_LAMBDA',
-      TimeoutConfiguration: { Action: 'ROLLBACK', TimeoutInMinutes: 1440 },
-    }),
-    ...filled([...LIFECYCLE_HOOKS, 'TimeoutConfiguration'], {
-      Action: 'ROLLBACK',
-      TimeoutInMinutes: 1440,
-    }),
+    ...filled([...LIFECYCLE_HOOKS, 'TimeoutConfiguration'], HOOK_TIMEOUT),
+    ...filled(LIFECYCLE_HOOKS, { TargetType: 'AWS_LAMBDA' }),
+    {
+      // The rows above can leave any part of a default one.
+      path: [...LIFECYCLE_HOOKS, 'TimeoutConfiguration'],
+      values: [{}, { Action: HOOK_TIMEOUT.Action }, { TimeoutInMinutes: 1440 }, HOOK_TIMEOUT],
+    },
     ...filled(['GatewayConnectors', '*', 'HealthCheck'], { HealthCheckPath: '/' }),
     ...filled(['VolumeConfigurations', '*', 'ManagedEBSVolume', 'TagSpecifications', '*'], {
       Tags: [],
@@ -445,12 +456,10 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       Stages: ['POST', 'PRE'],
     }),
   ],
-  // AWS names the source group's account on every such rule; a group id already implies it.
   'AWS::EC2::SecurityGroup': [
     {
       path: ['SecurityGroupIngress', '*', 'SourceSecurityGroupOwnerId'],
-      derived: (value, rule) =>
-        typeof value === 'string' && typeof rule['SourceSecurityGroupId'] === 'string',
+      derived: isOwnerOfDeclaredGroup,
     },
   ],
   'AWS::EFS::FileSystem': [
@@ -470,11 +479,6 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
     ...filled(['InstanceTypeConfigs', '*'], {
       BidPriceAsPercentageOfOnDemandPrice: 100,
       WeightedCapacity: 1,
-      EbsConfiguration: {
-        EbsBlockDeviceConfigs: [
-          { VolumeSpecification: { VolumeType: 'gp2', SizeInGB: 32 }, VolumesPerInstance: 2 },
-        ],
-      },
     }),
     ...filled(['InstanceTypeConfigs', '*', ...EMR_BLOCK_DEVICES], { VolumesPerInstance: 1 }),
   ],

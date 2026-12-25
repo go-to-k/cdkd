@@ -278,4 +278,66 @@ describe('a member whose filled value is not one constant', () => {
     expect(drifted(type, rules(rule({ Id: 'a' })), rules(rule({ Id: 'b' })))).toEqual(reported);
     expect(drifted(type, rules(rule()), rules(rule({ Id: 'a' }), rule({ Id: 'b' })))).toEqual(reported);
   });
+
+  it('is the storage of an EMR fleet, which a snapshot keeps compared', () => {
+    const type = 'AWS::EMR::InstanceFleetConfig';
+    const fleet = (volume?: object, count = 2) => ({
+      InstanceTypeConfigs: [
+        {
+          InstanceType: 'm5.xlarge',
+          ...(volume && {
+            EbsConfiguration: {
+              EbsBlockDeviceConfigs: [{ VolumeSpecification: volume, VolumesPerInstance: count }],
+            },
+          }),
+        },
+      ],
+    });
+    const picked = fleet({ VolumeType: 'gp2', SizeInGB: 32 });
+    const grown = fleet({ VolumeType: 'gp3', SizeInGB: 500 }, 4);
+    expect(drifted(type, fleet(), picked)).toEqual(clean);
+    expect(drifted(type, picked, picked, fleet())).toEqual(clean);
+    expect(drifted(type, picked, grown, fleet())).toEqual(reported);
+    expect(drifted(type, picked, grown)).toEqual(reported);
+  });
+
+  it('is the timeout of a lifecycle hook, declared in part on a sibling', () => {
+    const type = 'AWS::ECS::Service';
+    const hooks = (...timeouts: Array<object | undefined>) => ({
+      DeploymentConfiguration: {
+        LifecycleHooks: timeouts.map((TimeoutConfiguration, i) => ({
+          HookTargetArn: `hook-${i}`,
+          ...(TimeoutConfiguration && { TimeoutConfiguration }),
+        })),
+      },
+    });
+    const full = { Action: 'ROLLBACK', TimeoutInMinutes: 1440 };
+    const sent = hooks(undefined, { TimeoutInMinutes: 1440 });
+    expect(drifted(type, sent, hooks(full, full))).toEqual(clean);
+    expect(drifted(type, sent, hooks({ ...full, TimeoutInMinutes: 5 }, full))).toEqual(reported);
+    expect(drifted(type, sent, hooks(full, { ...full, Action: 'CONTINUE' }))).toEqual(reported);
+  });
+
+  it('is the file system an EFS replication creates', () => {
+    const type = 'AWS::EFS::FileSystem';
+    const replica = (id?: string) => ({
+      ReplicationConfiguration: { Destinations: [{ Region: 'us-west-2', ...(id && { FileSystemId: id }) }] },
+    });
+    expect(drifted(type, replica(), replica('fs-1'))).toEqual(clean);
+    expect(drifted(type, replica('fs-1'), replica('fs-2'), replica())).toEqual(reported);
+  });
+});
+
+it('strips no member a snapshot has to keep', () => {
+  const both = Object.entries(FILLED_ON_READ).flatMap(([type, rows]) =>
+    rows.flatMap(({ path, members }) =>
+      Object.keys(members)
+        .map((member) => [...path, member].join('.'))
+        .filter((at) =>
+          (ARRAY_ELEMENT_FILLED_DEFAULTS[type] ?? []).some((row) => row.path.join('.') === at)
+        )
+        .map((at) => `${type} ${at}`)
+    )
+  );
+  expect(both).toEqual([]);
 });

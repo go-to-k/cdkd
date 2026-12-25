@@ -143,6 +143,10 @@ function writeSharedRuntimeMembers(
   }
 }
 
+const UNREAD_PATHS = [
+  'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides',
+] as const;
+
 export class AgentCoreRuntimeProvider implements ResourceProvider {
   client: BedrockAgentCoreControlClient;
   logger: ConsoleLogger = getLogger().child('AgentCoreRuntimeProvider');
@@ -765,7 +769,12 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
 
   /** GetAgentRuntime never returns these, on a ready runtime either. */
   getDriftUnknownPaths(): string[] {
-    return ['AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides'];
+    return [...UNREAD_PATHS];
+  }
+
+  /** UpdateAgentRuntime replaces the whole authorizer, so a revert has to send them again. */
+  getDriftSendOnlyPaths(): readonly string[] {
+    return UNREAD_PATHS;
   }
 
   readCurrentState(

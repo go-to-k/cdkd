@@ -183,8 +183,10 @@ drift either, with or without a snapshot:
   an ECS container or `Type: PLAINTEXT` on a CodeBuild environment variable
 - a value AWS picks for a list element that leaves it out: the start time of a
   DLM schedule, the Availability Zone of a load balancer target, the id of an
-  S3 replication rule and the file system an EFS replication creates. With a
-  snapshot, a later change of it is reported
+  S3 replication or S3 Express lifecycle rule, the file system an EFS
+  replication creates, the volumes of an EMR instance fleet, the version of a
+  document an SSM document requires, and the launch template name or id an Auto
+  Scaling override leaves out. With a snapshot, a later change of it is reported
 - a list AWS returns in its own order, such as the scopes of a Cognito app
   client or the headers of a CloudFront cache policy
 - a value in another letter case, such as an SES event type
@@ -217,11 +219,9 @@ Without a snapshot, a property you set that AWS never returns is not compared
 either, such as the `Comment` of a record set or the `Tags` of a virtual MFA
 device. If AWS does return a value there, it is compared.
 
-Three more are reported because the read cannot show whether the value is yours.
+Two more are reported because the read cannot show whether the value is yours.
 `cdkd state refresh-observed` clears them; an ordinary deploy does not:
 
-- an ECS service whose template names a task definition family without a
-  revision (naming the revision also clears it)
 - a state machine whose template names its definition by `DefinitionS3Location`
 - a KMS alias whose template names a multi-Region key by ARN: every Region's
   replica has the same key id

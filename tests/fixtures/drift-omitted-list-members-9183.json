@@ -74,6 +74,7 @@
    "NotificationsWithSubscribers.Notification.ThresholdType"
   ],
   "AWS::CertificateManager::Certificate": [
+   "DomainValidationOptions.DomainName",
    "DomainValidationOptions.HostedZoneId",
    "DomainValidationOptions.ValidationDomain"
   ],
@@ -926,9 +927,6 @@
  "reported": {
   "AWS::AutoScaling::AutoScalingGroup": [
    "MixedInstancesPolicy.LaunchTemplate.Overrides.InstanceRequirements.BaselinePerformanceFactors.Cpu.References.InstanceFamily"
-  ],
-  "AWS::CertificateManager::Certificate": [
-   "DomainValidationOptions.DomainName"
   ],
   "AWS::Cognito::UserPool": [
    "Schema.Name"
