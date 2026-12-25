@@ -207,6 +207,32 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     kind: 'partial',
     why: 'irreversible: nothing is sent',
   },
+  ...Object.fromEntries(
+    ['Connection', 'Crawler', 'Job', 'Trigger', 'Workflow'].map((type) => [
+      `AWS::Glue::${type}.Tags`,
+      { kind: 'partial', why: 'UntagResource removes the named keys alone' } as const,
+    ])
+  ),
+  'AWS::ApiGateway::RestApi.Policy': {
+    kind: 'partial',
+    why: 'UpdateRestApi patches /policy alone',
+  },
+  'AWS::DynamoDB::Table.ResourcePolicy': {
+    kind: 'partial',
+    why: 'DeleteResourcePolicy removes the policy alone',
+  },
+  'AWS::EC2::VPCEndpoint.PolicyDocument': {
+    kind: 'partial',
+    why: 'ModifyVpcEndpoint ResetPolicy resets the policy alone',
+  },
+  'AWS::Logs::LogGroup.ResourcePolicyDocument': {
+    kind: 'partial',
+    why: 'DeleteResourcePolicy removes the policy alone',
+  },
+  'AWS::EFS::FileSystem.FileSystemPolicy': {
+    kind: 'partial',
+    why: 'DeleteFileSystemPolicy removes the policy alone',
+  },
   'AWS::S3Vectors::VectorBucket.LoggingConfiguration': {
     kind: 'partial',
     why: 'PutVectorBucketLogging writes the logging status alone',

@@ -211,6 +211,15 @@ export const EXEMPTIONS: readonly Exemption[] = [
       '`withRefreshedObservedBaseline`',
   },
   {
+    file: 'src/provisioning/unread-keys.ts',
+    fn: 'settleUnreadKeysAtCapture',
+    count: 1,
+    reason:
+      'puts back the earlier stored baseline of a list element a read could not get, in state form already ' +
+      '(go-to-k/cdkd#9150); the deploy persists it through the choke point of bound (5), the other callers ' +
+      'redact the read first',
+  },
+  {
     file: 'src/deployment/rollback-executor/prior-baseline.ts',
     fn: 'withPriorSnapshot',
     count: 1,
@@ -278,6 +287,15 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     reason: 'cdkd import: a migrated row against its deployed properties (#8654), a plain row against its reconciled ones, a kept record against its earlier baseline',
   },
   {
+    file: 'src/deployment/rollback-executor/replay-masked-baseline.ts',
+    fn: 'withRevertedPlainKeys',
+    count: 1,
+    kind: 'post-own-write',
+    reason:
+      'the read right after a rollback\'s own revert, of a record with a NoEcho value: only a declared key both comparisons find back at the ' +
+      'template, or an undeclared one read as unset, replaces the earlier baseline (#9184)',
+  },
+  {
     file: 'src/deployment/deploy-engine/observed-capture-expected.ts',
     fn: 'installExpectedBaseline',
     count: 1,
@@ -292,6 +310,15 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 1,
     kind: 'expected-seeded',
     reason: 'an in-place update\'s sent keys the read still shows replaced (go-to-k/cdkd#9094)',
+  },
+  {
+    file: 'src/provisioning/unread-keys.ts',
+    fn: 'settleUnreadKeysAtCapture',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason:
+      'a list element the read could not get takes the earlier stored baseline, so it accepts nothing ' +
+      'AWS holds now (go-to-k/cdkd#9150)',
   },
   {
     file: 'src/deployment/rollback-executor/prior-baseline.ts',

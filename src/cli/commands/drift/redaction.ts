@@ -1,3 +1,4 @@
+import { unreadAtCaptureOf } from '../../../provisioning/unread-keys.js';
 import {
   valueMentionsDynamicReference,
   holdsMaskLeaf,
@@ -286,6 +287,19 @@ function isSecretBearingPath(path: string, secretPaths: SecretPathSet): boolean 
   return false;
 }
 
+function isAtOrUnderWriteOnlyPath(
+  change: PropertyDrift,
+  writeOnlyPaths: ReadonlyArray<readonly string[]>
+): boolean {
+  const keys = change.keys ?? change.path.split('.');
+  return writeOnlyPaths.some(
+    (path) =>
+      path.length > 0 &&
+      path.length <= keys.length &&
+      path.every((segment, index) => segment === keys[index])
+  );
+}
+
 /**
  * At a secret path show only the expression or the mask: a rotated or out-of-band secret matches
  * no recorded value. null/undefined disclose nothing.
@@ -352,7 +366,8 @@ export function redactDriftChanges(
   secretPaths: SecretPathSet,
   maskPaths: SecretPathSet,
   // The record's `properties`, never `observedProperties`.
-  recordedProperties: Record<string, unknown> = {}
+  recordedProperties: Record<string, unknown> = {},
+  writeOnlyPaths: ReadonlyArray<readonly string[]> = []
 ): { changes: PropertyDrift[]; maskedPaths: SecretPathSet } {
   // A NoEcho-only stack has no dynamic references, so masked state values must also defeat this
   // early return.
@@ -379,10 +394,15 @@ export function redactDriftChanges(
     // with `===`.
     const stateValueIsMask = holdsMaskLeaf(change.stateValue);
     const secretBearing = positionIsSecret || nameCarriesSecret || stateValueIsMask;
-    const positionIsSecretLeaf = secretPaths.has(change.path);
-    // Absent at an exact secret leaf means write-only, not drift; --accept would delete the
-    // reference. Ancestors and secret-named keys are still reported.
-    if (positionIsSecretLeaf && change.awsValue === undefined) continue;
+    // AWS never returns a write-only secret, so its absence is not drift; a readable one that
+    // came back absent was removed, and is reported.
+    if (
+      change.awsValue === undefined &&
+      secretPaths.has(change.path) &&
+      isAtOrUnderWriteOnlyPath(change, writeOnlyPaths)
+    ) {
+      continue;
+    }
     const literals = recordedLiteralsAt(recordedProperties, change.path);
     const stateValue = redactDriftValue(change.stateValue, secrets, secretBearing, literals);
     const awsValue = redactDriftValue(change.awsValue, secrets, secretBearing, literals);
@@ -405,13 +425,23 @@ export function redactDriftChanges(
   return { changes: redacted, maskedPaths };
 }
 
+/** A declared key the capture could not read is compared with what the template sent. */
+function withDeclaredForUnread(record: ResourceState): Record<string, unknown> {
+  const observed = record.observedProperties ?? {};
+  const properties = record.properties ?? {};
+  const keys = unreadAtCaptureOf(record).filter((key) => Object.hasOwn(properties, key));
+  return keys.length === 0
+    ? observed
+    : { ...observed, ...Object.fromEntries(keys.map((key) => [key, properties[key]])) };
+}
+
 /**
  * Older captures erased Method response status codes; fall back to the recorded template, never to
  * today's AWS read.
  */
 export function driftBaselineOf(record: ResourceState): Record<string, unknown> {
-  const observed = record.observedProperties;
-  if (observed === undefined) return record.properties ?? {};
+  if (record.observedProperties === undefined) return record.properties ?? {};
+  const observed = withDeclaredForUnread(record);
   if (record.resourceType !== 'AWS::ApiGateway::Method') return observed;
   const marked = noEchoLeavesOf(record);
   if (!marked?.length) return observed;

@@ -63,14 +63,17 @@ vi.mock('../../../src/utils/role-arn.js', () => ({
 
 /** Every `removeStack` on an exports-index store, as [indexRegion, stack, region]. */
 const indexRemovals = vi.hoisted(() => [] as string[][]);
+type IndexOptions = {
+  others?: () => Promise<Array<{ removeStack: (stack: string, region: string) => Promise<unknown> }>>;
+};
 vi.mock('../../../src/state/export-index-store.js', () => ({
   ExportIndexStore: vi.fn((...args: unknown[]) => ({
     region: args[3],
     removeStack: vi.fn(async (stack: string, region: string) => {
       indexRemovals.push([args[3] as string, stack, region]);
-    }),
-    removeStackIfPresent: vi.fn(async (stack: string, region: string) => {
-      indexRemovals.push([`${args[3] as string} (if present)`, stack, region]);
+      // As the real store does: the other regions' files after its own.
+      for (const other of ((await (args[5] as IndexOptions).others?.()) ?? [])) await other.removeStack(stack, region);
+      return { ok: true, heldIn: [], removed: [] };
     }),
   })),
 }));
@@ -89,6 +92,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     listStacks: vi.fn(async () => [{ stackName: 'MyStack' }]),
     getState: backend.getState,
     stateExistsOwnedBy: backend.stateExistsOwnedBy,
+    listRawKeys: vi.fn(async () => [...indexFiles]),
     rawObjectExists: vi.fn(async (key: string) => indexFiles.has(key)),
     verifyBucketExists: vi.fn(async () => undefined),
   })),
@@ -351,9 +355,9 @@ describe('the store a destroy hands down also clears the OTHER candidate file (r
     await runDestroy(['MyStack', '--force']);
     expect(indexRemovals).toEqual([
       ['us-east-1', 'MyStack', 'ap-northeast-1'],
-      ['ap-northeast-1 (if present)', 'MyStack', 'ap-northeast-1'],
+      ['ap-northeast-1', 'MyStack', 'ap-northeast-1'],
       ['us-east-1', 'MyStack~Child', 'ap-northeast-1'],
-      ['ap-northeast-1 (if present)', 'MyStack~Child', 'ap-northeast-1'],
+      ['ap-northeast-1', 'MyStack~Child', 'ap-northeast-1'],
     ]);
   });
 
@@ -366,13 +370,13 @@ describe('the store a destroy hands down also clears the OTHER candidate file (r
     expect(vi.mocked(ExportIndexStoreMock).mock.calls).toHaveLength(1);
   });
 
-  it('a NAMED region gets the plain store: only its own file', async () => {
+  it('a NAMED region clears every index file too', async () => {
     process.env['AWS_REGION'] = 'ap-northeast-1';
     indexFiles.add('cdkd/_index/us-east-1/exports.json');
     indexFiles.add('cdkd/_index/ap-northeast-1/exports.json');
     held.regions.add('ap-northeast-1');
     await runDestroy(['MyStack', '--force']);
-    expect(indexRemovals).toHaveLength(2);
-    expect(indexRemovals.every(([file]) => file === 'ap-northeast-1')).toBe(true);
+    expect(indexRemovals).toHaveLength(4);
+    expect(new Set(indexRemovals.map(([file]) => file))).toEqual(new Set(['ap-northeast-1', 'us-east-1']));
   });
 });

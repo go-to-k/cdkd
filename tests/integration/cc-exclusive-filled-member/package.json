@@ -1,0 +1,10 @@
+{
+  "name": "cdkd-integ-cc-exclusive-filled-member",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd fixture: Glue schemas whose compatibility changes while AWS fills in a member that excludes the declared one (go-to-k/cdkd#9180)",
+  "scripts": { "build": "tsc", "watch": "tsc -w" },
+  "devDependencies": { "@types/node": "^20.0.0", "typescript": "^5.0.0" },
+  "dependencies": { "aws-cdk-lib": "^2.260.0", "constructs": "^10.0.0" },
+  "type": "module"
+}

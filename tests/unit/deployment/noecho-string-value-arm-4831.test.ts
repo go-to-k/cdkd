@@ -131,6 +131,7 @@ describe('DeployEngine - the value arm for a string-declared NoEcho (go-to-k/cdk
       {
         updateForStack: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vite-plus/test';
 import {
   registerForceQuitFlush,
+  forceQuitFlushPending,
   registeredForceQuitFlushCount,
   startForceQuitFlushes,
   trackJournalWrite,
@@ -34,6 +35,26 @@ describe('force-quit journal registry', () => {
     expect(again.pending).toBe(0);
     expect(await again.done).toEqual([]);
     expect(a).toHaveBeenCalledOnce();
+  });
+
+  it('go-to-k/cdkd#9194: a second start while one is in flight settles only after it', async () => {
+    let land!: () => void;
+    registerForceQuitFlush(
+      () => new Promise<string>((resolve) => (land = () => resolve('StackA')))
+    );
+    const first = startForceQuitFlushes();
+    expect(forceQuitFlushPending()).toBe(true);
+    const second = startForceQuitFlushes();
+    expect(second.pending).toBe(0);
+    let secondDone = false;
+    void second.done.then(() => (secondDone = true));
+    await new Promise((r) => setImmediate(r));
+    expect(secondDone).toBe(false);
+    land();
+    expect(await second.done).toEqual(['StackA']);
+    expect(await first.done).toEqual(['StackA']);
+    await new Promise((r) => setImmediate(r));
+    expect(forceQuitFlushPending()).toBe(false);
   });
 
   it('never rejects: a throwing or rejecting flusher counts as recording nothing', async () => {

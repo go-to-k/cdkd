@@ -145,16 +145,18 @@ export function keepRemovalsUnsent(
     change: ResourceChange;
     record: ResourceState | undefined;
   }>,
-  why: 'failed' | 'interrupted' | 'consumer-failed' | 'cleanup-failed'
+  why: 'failed' | 'interrupted' | 'consumer-failed' | 'cleanup-failed' | 'unmarked'
 ): number {
   const reason =
-    why === 'failed'
-      ? 'the deploy failed before its cleanup deleted it'
-      : why === 'interrupted'
-        ? 'the deploy was interrupted before its cleanup deleted it'
-        : why === 'consumer-failed'
-          ? "a stack of this run that imports this stack's outputs did not deploy, and may still use it"
-          : "its nested stack's cleanup could not run";
+    why === 'unmarked'
+      ? 'cdkd could not record that its delete was starting'
+      : why === 'failed'
+        ? 'the deploy failed before its cleanup deleted it'
+        : why === 'interrupted'
+          ? 'the deploy was interrupted before its cleanup deleted it'
+          : why === 'consumer-failed'
+            ? "a stack of this run that imports this stack's outputs did not deploy, and may still use it"
+            : "its nested stack's cleanup could not run";
   for (const { logicalId, change, record } of removals) {
     getLiveRenderer().removeTask(logicalId);
     engine.logger.warn(

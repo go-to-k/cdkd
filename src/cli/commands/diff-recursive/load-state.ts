@@ -27,6 +27,11 @@ import {
 } from '../../../state/malformed-resources-bag.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { logger } from './logger.js';
+import {
+  destroySuspectsOf,
+  unsettledByDeploy,
+  unsettledRunHead,
+} from '../../../state/destroy-unsettled.js';
 import type { UnreadableContainer } from './types.js';
 import {
   deployRefusesPropertiesReason,
@@ -109,6 +114,17 @@ export async function loadStateOrEmpty(
       );
     }
     if (markerRefusal !== undefined) deployRefusals.push(markerRefusal);
+    // A possible refusal: the deploy refuses when it cannot read a suspect.
+    if (destroySuspectsOf(result.state) !== undefined) {
+      warnOfRefusal(
+        logger,
+        stackName,
+        unsettledRunHead(result.state, stackName) +
+          ': its state may name resources ' +
+          `that ${unsettledByDeploy(result.state) ? 'it' : 'destroy'} deleted, which this preview shows unchanged. cdkd deploy checks each one ` +
+          'in AWS first, re-creates what is gone, and refuses when it cannot read one.'
+      );
+    }
     const newerVersion = readOnlyStateVersionOf(result.state);
     if (newerVersion !== undefined) {
       deployRefusals.push(

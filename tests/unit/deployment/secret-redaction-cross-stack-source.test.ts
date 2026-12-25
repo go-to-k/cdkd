@@ -61,6 +61,7 @@ function mockIndex(
 ): ExportIndexStore {
   return {
     lookup: vi.fn(async (name: string) => hits[name]),
+    loadCount: 1,
     patchEntry: vi.fn(async () => undefined),
   } as unknown as ExportIndexStore;
 }

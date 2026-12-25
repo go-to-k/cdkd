@@ -22,13 +22,7 @@ import {
   type StackState,
   stackInstanceIdCarriedFrom,
 } from '../../../types/state.js';
-import {
-  withUnsettledProperties,
-  withoutUnsettledProperties,
-  unsettledPropertiesOf,
-  unsettledItemsField,
-  unsettledItemsOf,
-} from '../../../state/unsettled-properties.js';
+import { unsettledPropertiesOf, unsettledItemsOf } from '../../../state/unsettled-properties.js';
 import { secretNamePrintingBag } from '../../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outcome.js';
@@ -51,6 +45,7 @@ import {
   noteUnappliedRefusal,
   refuseUnappliedMarkChanges,
   unappliedMarkRefusal,
+  withRevertMarks,
 } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
@@ -447,7 +442,11 @@ export async function runRevert(
       const narrowedByLogicalId = new Map<string, Record<string, unknown>>();
       const reRecordedByLogicalId = new Map<
         string,
-        { physicalId: string; attributes: Record<string, unknown> | undefined }
+        {
+          physicalId: string;
+          attributes: Record<string, unknown> | undefined;
+          sameContentVersions?: ResourceState['sameContentVersions'];
+        }
       >();
       const settledByRevert = new Map<string, ResourceState>();
       // Resolve each secret reference in its origin region: the wrong region can succeed and
@@ -518,13 +517,7 @@ export async function runRevert(
           for (const [logicalId, settled] of settledByRevert) {
             const existing = resources[logicalId];
             if (!existing) continue;
-            resources[logicalId] = {
-              ...withUnsettledProperties(
-                withoutUnsettledProperties(existing),
-                unsettledPropertiesOf(settled)
-              ),
-              ...unsettledItemsField(settled, unsettledPropertiesOf(settled)),
-            };
+            resources[logicalId] = withRevertMarks(existing, settled);
             const left = unsettledPropertiesOf(settled);
             const before = unsettledPropertiesOf(existing);
             if ([...before].some((name) => !left.has(name))) settledCount++;
@@ -594,6 +587,9 @@ export async function runRevert(
               ...rest,
               physicalId: identity.physicalId,
               ...(identity.attributes !== undefined && { attributes: identity.attributes }),
+              ...(identity.sameContentVersions && {
+                sameContentVersions: identity.sameContentVersions,
+              }),
             };
           }
 
@@ -747,7 +743,11 @@ export interface RevertDriftedOutcomeArgs {
   narrowedByLogicalId: Map<string, Record<string, unknown>>;
   reRecordedByLogicalId: Map<
     string,
-    { physicalId: string; attributes: Record<string, unknown> | undefined }
+    {
+      physicalId: string;
+      attributes: Record<string, unknown> | undefined;
+      sameContentVersions?: ResourceState['sameContentVersions'];
+    }
   >;
   settledByRevert: Map<string, ResourceState>;
   outcome: DriftedOutcome;

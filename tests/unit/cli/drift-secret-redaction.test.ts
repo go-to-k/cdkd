@@ -1399,6 +1399,87 @@ describe('cdkd drift — secret dynamic references (issue #1914)', () => {
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
+  describe('a READABLE secret-reference leaf removed out of band (issue #9174)', () => {
+    const awsWithoutSecret = (): Record<string, unknown> => ({
+      FunctionName: 'fn',
+      Environment: { Variables: { PLAIN: 'ok' } },
+    });
+
+    for (const [label, resource] of [
+      ['observed baseline', (): ResourceState => lambdaResource()],
+      [
+        'properties baseline',
+        (): ResourceState => {
+          const { observedProperties: _observed, ...rest } = lambdaResource();
+          return rest;
+        },
+      ],
+    ] as const) {
+      it(`reports it as drift against the ${label}, showing only the expression`, async () => {
+        mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+        mockGetState.mockResolvedValueOnce(makeState({ Consumer: resource() }));
+        mockRegistryGetProvider.mockReturnValue({ readCurrentState: async () => awsWithoutSecret() });
+
+        const { output } = await runDrift(['TestStack', '--json']);
+
+        expect(exitSpy).toHaveBeenCalledWith(1);
+        const payload = JSON.parse(output) as Array<{
+          drifted: Array<{
+            logicalId: string;
+            changes: Array<{ path: string; stateValue: unknown; awsValue?: unknown }>;
+          }>;
+        }>;
+        const changes = payload[0]!.drifted.find((d) => d.logicalId === 'Consumer')!.changes;
+        const change = changes.find((c) => c.path === 'Environment.Variables.SECRET_PASSWORD');
+        expect(change?.stateValue).toBe(SECRET_EXPR);
+        expect(change?.awsValue).toBeUndefined();
+        expect(output).not.toContain(SECRET_PLAINTEXT);
+      });
+    }
+
+    it('--accept refuses it rather than erase the reference from state', async () => {
+      mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+      mockGetState.mockResolvedValueOnce(makeState({ Consumer: lambdaResource() }));
+      mockRegistryGetProvider.mockReturnValue({ readCurrentState: async () => awsWithoutSecret() });
+
+      await runDrift(['TestStack', '--accept', '--yes']);
+
+      for (const [, , saved] of mockSaveState.mock.calls) {
+        const variables = (
+          saved.resources['Consumer']!.observedProperties as {
+            Environment: { Variables: Record<string, unknown> };
+          }
+        ).Environment.Variables;
+        expect(variables['SECRET_PASSWORD']).toBe(SECRET_EXPR);
+      }
+      const refusal = warnSpy.mock.calls
+        .map((c) => (typeof c[0] === 'string' ? c[0] : ''))
+        .find((m) => m.includes('not accepting') && m.includes('SECRET_PASSWORD'));
+      expect(refusal).toContain('AWS no longer reports it');
+    });
+
+    it('--revert sends the RESOLVED value back', async () => {
+      const update = vi.fn().mockResolvedValue({ physicalId: 'fn' });
+      mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+      mockGetState.mockResolvedValueOnce(makeState({ Consumer: lambdaResource() }));
+      mockRegistryGetProvider.mockReturnValue({
+        readCurrentState: async () => awsWithoutSecret(),
+        update,
+      });
+
+      await runDrift(['TestStack', '--revert', '--yes']);
+
+      expect(update).toHaveBeenCalledTimes(1);
+      const sent = update.mock.calls[0]![3] as {
+        Environment: { Variables: Record<string, unknown> };
+      };
+      expect(sent.Environment.Variables).toEqual({
+        SECRET_PASSWORD: SECRET_PLAINTEXT,
+        PLAIN: 'ok',
+      });
+    });
+  });
+
   it('REPORTS a whole subtree vanishing from AWS, rather than dropping it as unreadable', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     mockGetState.mockResolvedValueOnce(makeState({ Consumer: lambdaResource() }));

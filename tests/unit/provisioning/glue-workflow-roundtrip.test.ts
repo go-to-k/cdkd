@@ -224,7 +224,7 @@ describe('GlueWorkflowProvider', () => {
     expect(result).toBe(RESOURCE_NOT_FOUND);
   });
 
-  it('readCurrentState() falls back to empty Tags array if GetTags fails', async () => {
+  it('readCurrentState() reports Tags as unread if GetTags fails', async () => {
     mockSend.mockImplementation((cmd) => {
       if (cmd instanceof GetWorkflowCommand) {
         return Promise.resolve({ Workflow: { Name: 'my-wf' } });
@@ -235,13 +235,13 @@ describe('GlueWorkflowProvider', () => {
       return Promise.resolve({});
     });
 
-    const result = await provider.readCurrentState('my-wf', 'L', 'AWS::Glue::Workflow');
-    expect(result).toEqual({
-      Name: 'my-wf',
-      Description: '',
-      DefaultRunProperties: {},
-      Tags: [],
+    const unreadKeys = new Set<string>();
+    const result = await provider.readCurrentState('my-wf', 'L', 'AWS::Glue::Workflow', undefined, {
+      siblings: {},
+      unreadKeys,
     });
+    expect(result).toEqual({ Name: 'my-wf', Description: '', DefaultRunProperties: {} });
+    expect([...unreadKeys]).toEqual(['Tags']);
   });
 
   it('handledProperties declares the full mutable surface', () => {

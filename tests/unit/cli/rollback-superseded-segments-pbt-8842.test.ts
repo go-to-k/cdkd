@@ -314,7 +314,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           region: REGION,
           bucket: 'b',
           prefix: 'cdkd',
-          exportIndexStore: {},
+          exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
           dispose: () => undefined,
         }));
         const info = vi.mocked(getLogger().info);

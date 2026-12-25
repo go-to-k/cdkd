@@ -1920,6 +1920,7 @@ describe('the engine Export.Name copy sees a concurrent sibling record (issue #2
         updateForStack: vi.fn().mockResolvedValue(undefined),
         prefetch: vi.fn().mockResolvedValue(undefined),
         lookup: vi.fn().mockResolvedValue(null),
+        loadCount: 1,
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );
@@ -2144,6 +2145,7 @@ describe('a record the drain cap stopped waiting for still reaches the engine re
       updateForStack: vi.fn().mockResolvedValue(undefined),
       prefetch: vi.fn().mockResolvedValue(undefined),
       lookup: vi.fn().mockResolvedValue(null),
+      loadCount: 1,
       patchEntry: vi.fn().mockResolvedValue(undefined),
     };
     const engine = new DeployEngine(

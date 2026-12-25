@@ -69,6 +69,13 @@ import {
   withRegeneratedVersions,
 } from './replay-props.js';
 import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
+import {
+  earlierValuesOfRefusedRemovals,
+  sendEarlierOrKeep,
+  sentByFailedUpdate,
+  withoutValues,
+  withValues,
+} from './replay-earlier-values.js';
 import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-removal-keep.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter } from './replay-put-back.js';
@@ -90,6 +97,7 @@ import {
 import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
+import { assertOldResourceIntact, replacedOldResource } from '../deleted-outside-cdkd.js';
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js';
@@ -597,7 +605,10 @@ export async function replayFailedOperationsUnbound(
           }
           const own = options.previousFromRecord?.get(op.logicalId);
           const fromRecord = own !== undefined;
-          const attemptedBag = fromRecord ? undefined : op.attemptedProperties;
+          const neverAttempted = replacedOldResource(op);
+          const attemptedBag = fromRecord || neverAttempted ? undefined : op.attemptedProperties;
+          const undoneOp = neverAttempted ? { ...op, attemptedProperties: undefined } : op;
+          if (neverAttempted) await assertOldResourceIntact(ctx, op, current, fromRecord);
           // Ownership needs ELB's read just before the update wrote: a saved observation can be stale.
           const preWrite =
             fromRecord &&
@@ -630,24 +641,31 @@ export async function replayFailedOperationsUnbound(
           });
           const keptWarnings: string[] = [];
           const kept: string[] = [];
-          const keepOp = { ...op, revertVia, unsettledNames: own?.names };
-          prev = await keepLiveCcRemovals(provider, keepOp, current.physicalId, prev, {
-            ...{ removedFrom: attemptedBag ?? current.properties, current, mask, held: kept },
-            warn: (message) => keptWarnings.push(message),
+          const keepOp = { ...undoneOp, revertVia, unsettledNames: own?.names };
+          const keepLive = (state: ResourceState, warn: (message: string) => void) =>
+            keepLiveCcRemovals(provider, keepOp, current.physicalId, state, { removedFrom: attemptedBag ?? current.properties, current, mask, held: kept, warn }); // prettier-ignore
+          const earlier = await earlierValuesOfRefusedRemovals({
+            ...{ provider, logicalId: op.logicalId, resourceType: op.resourceType },
+            ...{ restored: prev, current, revertVia },
+            removedFrom: sentByFailedUpdate(current, undoneOp, own),
           });
+          const sending = await keepLive(withValues(prev, earlier), (message) => {
+            keptWarnings.push(message);
+          });
+          prev = withoutValues(sending, earlier);
           const converge = withForwardRemovals(revertUnsettled, prev, attemptedBag ?? current.properties, revertVia); // prettier-ignore
           // The provider's previous side is the ATTEMPTED properties, not `prev`, so a patch-based
           // provider generates ops that undo what was partially applied.
           const noEcho = await substituteMarkedNoEchoLeaves({
             desired: await resolveReplayProps(
-              prev.properties,
+              sending.properties,
               resolver,
               secrets,
               ctx,
               op.logicalId,
-              prev
+              sending
             ),
-            baseline: prev,
+            baseline: sending,
             live: current,
             logicalId: op.logicalId,
             ctx,
@@ -655,8 +673,8 @@ export async function replayFailedOperationsUnbound(
             routedVia: [op.provisionedBy ?? current.provisionedBy, revertVia],
             stackName,
           });
-          const desiredProps = noEcho.desired;
-          refuseMaskedReplayBaseline(desiredProps, op.logicalId, noEcho.inert);
+          const resolvedProps = noEcho.desired;
+          refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert);
           const resolvedPrevious = noEcho.onPreviousSide(
             await resolveReplayProps(
               attemptedBag ?? current.properties,
@@ -673,7 +691,7 @@ export async function replayFailedOperationsUnbound(
           const attemptedProps =
             excludedKeys.length === 0 || resolvedPrevious === undefined
               ? resolvedPrevious
-              : withKeysFrom(resolvedPrevious, desiredProps, excludedKeys);
+              : withKeysFrom(resolvedPrevious, resolvedProps, excludedKeys);
           if (excludedKeys.length > 0) {
             const one = excludedKeys.length === 1;
             logger.warn(
@@ -683,13 +701,13 @@ export async function replayFailedOperationsUnbound(
           recordNestedStackParameterExpressions(
             secrets,
             op.resourceType,
-            desiredProps,
+            resolvedProps,
             prev.properties,
             'state-derived'
           );
           opMasker.addNamed({
             resourceType: op.resourceType,
-            properties: desiredProps,
+            properties: resolvedProps,
             logicalId: op.logicalId,
             physicalIds: [prev.physicalId],
           });
@@ -699,7 +717,7 @@ export async function replayFailedOperationsUnbound(
             logicalId: op.logicalId,
             physicalIds: [current.physicalId, op.physicalId],
           });
-          refuseKeptPlaintextSecrets(desiredProps, kept, mask, op.logicalId);
+          refuseKeptPlaintextSecrets(resolvedProps, kept, mask, op.logicalId);
           for (const message of keptWarnings) logger.warn(mask(message));
           const revertFailedClaimed = inlinePolicyWriters.claimedFor(
             op.resourceType,
@@ -710,7 +728,7 @@ export async function replayFailedOperationsUnbound(
           const inOriginalPrefix = replayPrefixScope(
             {
               resourceType: op.resourceType,
-              properties: desiredProps,
+              properties: resolvedProps,
               logicalId: op.logicalId,
               physicalId: current.physicalId,
               via: revertVia,
@@ -721,50 +739,63 @@ export async function replayFailedOperationsUnbound(
             false
           );
           const owed = owedMarks();
-          const revertFailedResult = await inOriginalPrefix(() =>
-            updateWithRollbackRetry(
-              provider,
-              [
+          const sendRevert = (desired: Record<string, unknown>) =>
+            inOriginalPrefix(() =>
+              updateWithRollbackRetry(
+                provider,
+                [
+                  op.logicalId,
+                  current.physicalId,
+                  op.resourceType,
+                  desired,
+                  attemptedProps ?? {},
+                  {
+                    maskSecrets: createSecretMasker(secrets),
+                    maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
+                    expectedRegion: ctx.region,
+                    replayingState: true,
+                    ...(attemptedBag !== undefined && { previousIsAttempted: ownMarksLost(op, current) ? ('marks-lost' as const) : (true as const) }), // prettier-ignore
+                    markAttempted: owed.markAttempted,
+                    recordedAttributes: current.attributes,
+                    recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+                    ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
+                    ...converge,
+                    unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined)), // prettier-ignore
+                    // A Classic ELB revert's forward values carry only what that update owned.
+                    ...(fromRecord &&
+                      op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE && {
+                        unsettledForwardValues: op.attemptedProperties,
+                      }),
+                    typedPayloadLeaves: prev.typedPayloadLeaves,
+                    recordedCustomResourceStackId: current.customResourceStackId,
+                    restoredObservedProperties: prev.observedProperties,
+                    ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
+                    ...revertUpdatePolicyContext(op.updatePolicy),
+                  },
+                ],
                 op.logicalId,
-                current.physicalId,
-                op.resourceType,
-                desiredProps ?? {},
-                attemptedProps ?? {},
-                {
-                  maskSecrets: createSecretMasker(secrets),
-                  maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
-                  expectedRegion: ctx.region,
-                  replayingState: true,
-                  ...(attemptedBag !== undefined && { previousIsAttempted: ownMarksLost(op, current) ? ('marks-lost' as const) : (true as const) }), // prettier-ignore
-                  markAttempted: owed.markAttempted,
-                  recordedAttributes: current.attributes,
-                  recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-                  ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
-                  ...converge,
-                  unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined)), // prettier-ignore
-                  // A Classic ELB revert's forward values carry only what that update owned.
-                  ...(fromRecord &&
-                    op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE && {
-                      unsettledForwardValues: op.attemptedProperties,
-                    }),
-                  typedPayloadLeaves: prev.typedPayloadLeaves,
-                  recordedCustomResourceStackId: current.customResourceStackId,
-                  restoredObservedProperties: prev.observedProperties,
-                  ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
-                  ...revertUpdatePolicyContext(op.updatePolicy),
-                },
-              ],
-              op.logicalId,
-              logger,
-              options.isInterrupted,
-              secrets,
-              mask,
-              ctx.logOnlyNeedlesFor?.(op.logicalId)
-            )
-          ).catch((error: unknown) => {
+                logger,
+                options.isInterrupted,
+                secrets,
+                mask,
+                ctx.logOnlyNeedlesFor?.(op.logicalId)
+              )
+            );
+          const reverted = await sendEarlierOrKeep({
+            ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },
+            ...{ desired: resolvedProps, record: prev },
+            ...{ isInterrupted: options.isInterrupted, mask, logger, send: sendRevert },
+            keep: (record) =>
+              keepLive(record, (message) => {
+                if (!keptWarnings.includes(message)) logger.warn(mask(message));
+              }),
+            refuseSecrets: (bag) => refuseKeptPlaintextSecrets(bag, kept, mask, op.logicalId),
+          }).catch((error: unknown) => {
             stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);
             throw error;
           });
+          const { result: revertFailedResult, desired: desiredProps } = reverted;
+          prev = reverted.record;
           // NoEcho needles from returned attributes must be recorded before the redaction below.
           if (revertFailedResult)
             recordNoEchoAttributeValues(revertFailedResult, secrets, desiredProps);
@@ -776,7 +807,8 @@ export async function replayFailedOperationsUnbound(
                     recordAfterRollbackUpdate(
                       restoredOnUpdatedId(prev, current),
                       revertFailedResult,
-                      warnIdentity
+                      warnIdentity,
+                      { held: op.previousState!, sent: desiredProps }
                     ),
                     resolver,
                     secrets,
@@ -785,9 +817,11 @@ export async function replayFailedOperationsUnbound(
                   {
                     provider,
                     routedTo: revertVia,
-                    op,
+                    providerRegistry: ctx.providerRegistry,
+                    op: undoneOp,
                     sent: own && { from: current.properties, names: own.names },
-                    desiredProps,
+                    desiredProps: reverted.template,
+                    sentBeside: reverted.beside,
                     restored: prev,
                     stateResources,
                     secrets,
@@ -800,7 +834,7 @@ export async function replayFailedOperationsUnbound(
                     publicTokens: new Set([ctx.region, stackName]),
                     ...putBackAfter(revertFailedResult, {
                       provider,
-                      op,
+                      op: undoneOp,
                       physicalId: current.physicalId,
                       forwardProps: attemptedProps,
                       applied: false,
@@ -835,8 +869,11 @@ export async function replayFailedOperationsUnbound(
               physicalId: stateResources[op.logicalId]!.physicalId,
               resourceType: op.resourceType,
               recordedProperties: current.properties ?? {},
-              names: namesToConfirm(converge.unsettledProperties, revertFailedResult),
-              desired: desiredProps ?? {},
+              names: namesToConfirm(
+                new Set([...(converge.unsettledProperties ?? []), ...reverted.unproven]),
+                revertFailedResult
+              ),
+              desired: desiredProps,
               ...(converge.unsettledItems !== undefined && {
                 attemptedItems: itemsNotReported(converge.unsettledItems, revertFailedResult),
               }),

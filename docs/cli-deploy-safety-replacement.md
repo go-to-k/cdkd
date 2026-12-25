@@ -33,6 +33,14 @@ part of [cdkd deploy: safety & compatibility flags](cli-deploy-safety.md).
 
 ## `--replace` (deploy)
 
+> [!WARNING]
+> Deprecated. cdkd warns when you pass it, and v1.0.0 removes it. From then on,
+> a change that cannot be made in place replaces the resource without a flag
+> where the new one can be created first. Where it cannot, such as when the old
+> resource holds a fixed name, the deploy fails: change the name or the construct
+> ID. To stop before a replacement, see
+> [Recommended setup](destructive-changes.md#recommended-setup).
+
 Some resource types cannot be updated, because AWS has no update call for
 them. A property change on such a type means a new physical resource. Examples
 are `AWS::EFS::AccessPoint`, `AWS::ECS::TaskDefinition`,

@@ -84,6 +84,8 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
   })),
 }));
 
+import { declaredMembers } from '../../../src/cli/commands/drift/baseline-keys.js';
+import { declaredAnywhere } from '../../../src/provisioning/cc-named-member-retry.js';
 import { createDriftCommand, declaredSetProperties } from '../../../src/cli/commands/drift.js';
 
 const DLQ = 'arn:aws:sqs:us-east-1:123:dlq';
@@ -198,8 +200,81 @@ describe('cdkd drift --revert threads declaredSetProperties to update() (go-to-k
     const context = update.mock.calls[0]![5] as {
       desiredFromAwsReadback?: boolean;
       declaredSetProperties?: ReadonlySet<string>;
+      declaredMembers?: Record<string, unknown>;
     };
     expect(context.desiredFromAwsReadback).toBe(true);
     expect(context.declaredSetProperties).toEqual(new Set(expected));
+    expect(context.declaredMembers).toEqual({
+      Name: true,
+      ...('DeadLetterConfig' in templateDeclares && {
+        DeadLetterConfig: 'Arn' in templateDeclares.DeadLetterConfig! ? { Arn: true } : {},
+      }),
+    });
+  });
+
+  it('gives the provider no recorded value, only names', async () => {
+    const update = vi.fn().mockResolvedValue({ physicalId: 'b-1' });
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      stateWith(
+        busRecord({
+          Description: '***',
+          DeadLetterConfig: { Arn: 'zz-recorded-arn' },
+          Tags: [{ Key: 'zz-recorded-key', Value: 987654 }, 'zz-recorded-item'],
+        })
+      )
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Name: 'b-1', DeadLetterConfig: { Arn: DLQ } }),
+      update,
+    });
+    await runRevert();
+    const context = update.mock.calls[0]![5] as { declaredMembers?: unknown };
+    expect(context.declaredMembers).toEqual({
+      Name: true,
+      Description: true,
+      DeadLetterConfig: { Arn: true },
+      Tags: [{ Key: true, Value: true }, true],
+    });
+    const passed = JSON.stringify(context, (_key, value: unknown) => (value instanceof Set ? [...value] : value));
+    for (const value of ['***', 'zz-recorded', '987654']) expect(passed).not.toContain(value);
+  });
+
+  it('decides which members are declared as the recorded values do', () => {
+    const recorded = {
+      Text: 'a', Empty: '', Zero: 0, Off: false, Null: null, NoMembers: {}, NoItems: [],
+      Nested: { Inner: { Leaf: 'b' }, NoMembers: {} },
+      List: [{ First: 1 }, { Second: { Leaf: null } }, 'scalar', [], [{ Deep: 1 }]],
+    };
+    const names = declaredMembers(recorded);
+    const steps = [...Object.keys(recorded), 'Inner', 'Leaf', 'First', 'Second', 'Deep', 'Other', '0', '4'];
+    let declared = 0;
+    for (const a of steps) {
+      for (const b of [undefined, ...steps]) {
+        for (const c of [undefined, ...steps]) {
+          for (const d of [undefined, 'Leaf', 'Deep', 'Other']) {
+            const path = [a, b, c, d].filter((step) => step !== undefined);
+            expect(declaredAnywhere(names, path), path.join('.')).toBe(declaredAnywhere(recorded, path));
+            if (declaredAnywhere(recorded, path)) declared++;
+          }
+        }
+      }
+    }
+    expect(declared).toBeGreaterThan(100);
+  });
+
+  it('gives no template while the record is unsettled, as it can lack a declared member', async () => {
+    const update = vi.fn().mockResolvedValue({ physicalId: 'b-1' });
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      stateWith({ ...busRecord({}), unsettledProperties: ['Name'] } as ResourceState)
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Name: 'b-1', DeadLetterConfig: { Arn: DLQ } }),
+      update,
+    });
+    await runRevert();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0]![5]).not.toHaveProperty('declaredMembers');
   });
 });

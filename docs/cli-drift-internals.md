@@ -361,15 +361,17 @@ What the report may show at a secret-bearing property is deliberately narrow:
   rotation**, where the deployed resource still carries the previous version,
   but an out-of-band console edit looks identical from here — cdkd cannot tell
   a stale secret from a non-secret edit, so it prints neither.
-- When AWS returns **nothing** for that exact property, it is reported as
+- When AWS returns **nothing** for that exact property and the resource
+  type's CloudFormation schema lists it as write-only, it is reported as
   neither clean nor drifted. A write-only credential (`MasterUserPassword` and
   friends) is not returned by any read-back, so an absence there means "cannot
   be checked", not "was removed"; reporting it would make `cdkd drift` exit `1`
-  forever on every stack with a templated credential. This applies to the
-  property itself only. A whole block disappearing — the console's "remove all
-  environment variables" — IS reported, and `--accept` refuses it, because
-  accepting an absence deletes the key and would take the `{{resolve:...}}`
-  reference with it. Use `--revert` for that shape.
+  forever on every stack with a templated credential.
+- A readable property AWS returns nothing for was removed — one environment
+  variable deleted in the console, or the whole block — and IS reported.
+  `--accept` refuses it, because accepting an absence deletes the key and
+  would take the `{{resolve:...}}` reference with it. Use `--revert`, which
+  writes the resolved value back.
 - `--accept` **refuses** such a property and says so: it will not write `***`
   into state, and it will not write a value it could not identify. The drift
   keeps being reported. Properties that are not secret-bearing are accepted
@@ -870,6 +872,17 @@ physical id counts as failed, with both ids named, and the record still takes
 the replacement's identity (attributes replaced wholesale), so a later
 `Fn::GetAtt` and `cdkd export` read what AWS holds. A `NoEcho` attribute is
 stored as `***`.
+
+Cloud Control sends its read model back with an update, so AWS can refuse a
+revert because of a member it filled in itself beside one the template declares
+([#9180](https://github.com/go-to-k/cdkd/issues/9180)). cdkd then sends the
+revert once more without the undeclared members of that nested object, and warns
+which it left out. The record's `properties` say what the template declares, so
+this does not run while the record holds unsettled properties, and it never
+leaves out a top-level property. Afterwards cdkd reads the resource again. If AWS
+changed a member that was left out, or the read fails, the resource counts as
+failed and the error names the member. The other reverted values are applied by
+then. Run `cdkd drift` to see what is left.
 
 ### Tags a revert preserves
 

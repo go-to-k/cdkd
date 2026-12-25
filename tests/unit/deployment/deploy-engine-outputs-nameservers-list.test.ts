@@ -86,6 +86,7 @@ describe('DeployEngine - bare Fn::GetAtt over HostedZone NameServers as an Outpu
     updateForStack: ReturnType<typeof vi.fn>;
     prefetch: ReturnType<typeof vi.fn>;
     lookup: ReturnType<typeof vi.fn>;
+    loadCount: 1,
     patchEntry: ReturnType<typeof vi.fn>;
   };
 
@@ -143,6 +144,7 @@ describe('DeployEngine - bare Fn::GetAtt over HostedZone NameServers as an Outpu
       updateForStack: vi.fn().mockResolvedValue(undefined),
       prefetch: vi.fn().mockResolvedValue(undefined),
       lookup: vi.fn().mockResolvedValue(null),
+      loadCount: 1,
       patchEntry: vi.fn().mockResolvedValue(undefined),
     };
   });

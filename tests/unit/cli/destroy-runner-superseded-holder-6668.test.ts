@@ -136,6 +136,7 @@ describe('runDestroyForStack compares a superseded entry holder first (#6668)', 
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
     };
   }

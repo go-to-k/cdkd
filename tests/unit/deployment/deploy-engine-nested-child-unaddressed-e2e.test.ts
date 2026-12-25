@@ -201,6 +201,7 @@ describe('a nested child skipped DELETE through the real engine and provider (#1
       updateForStack: vi.fn().mockResolvedValue(undefined),
       prefetch: vi.fn().mockResolvedValue(undefined),
       lookup: vi.fn().mockResolvedValue(null),
+      loadCount: 1,
       patchEntry: vi.fn().mockResolvedValue(undefined),
     };
     const dagBuilder = new DagBuilder();
@@ -464,6 +465,7 @@ describe('a grandchild skipped DELETE through two real nested levels (#4453)', (
       updateForStack: vi.fn().mockResolvedValue(undefined),
       prefetch: vi.fn().mockResolvedValue(undefined),
       lookup: vi.fn().mockResolvedValue(null),
+      loadCount: 1,
       patchEntry: vi.fn().mockResolvedValue(undefined),
     };
     const dagBuilder = new DagBuilder();

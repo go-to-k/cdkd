@@ -1065,6 +1065,7 @@ export async function destroy(world: World, s: fc.Scheduler, index: number, cmd:
       baseRegion: REGION,
       stateBucket: 'b',
       statePrefix: 'cdkd',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
       skipConfirmation: true,
       stackDestroy: true,
       noEchoReresolver: new TemplateNoEchoReresolver({ template, stackName: STACK, region: REGION }),
@@ -1141,7 +1142,7 @@ export async function cliRollback(
     region: REGION,
     bucket: 'b',
     prefix: 'cdkd',
-    exportIndexStore: {},
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: vi.fn(),
   };
   let error: unknown;

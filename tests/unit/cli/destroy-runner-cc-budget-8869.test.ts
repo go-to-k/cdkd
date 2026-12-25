@@ -109,6 +109,7 @@ async function destroy(
   let settled = false;
   const done = runDestroyForStack('S', state, {
     stateBackend: {
+      saveState: vi.fn(async () => '"e"'),
       deleteState: vi.fn(async () => undefined),
       getState: vi.fn(async () => ({ state, etag: 'e' })),
       loadCreateTokenLedger: vi.fn(async () => null),
@@ -124,6 +125,7 @@ async function destroy(
     baseAwsClients: {} as unknown as AwsClients,
     baseRegion: 'us-east-1',
     stateBucket: 'state-bucket',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     skipConfirmation: true,
     ...(viaContext && globalMs !== undefined && { resourceTimeoutMs: globalMs }),
     ...(viaContext && perTypeMs && { resourceTimeoutByType: perTypeMs }),

@@ -54,6 +54,7 @@ import {
 } from '../../../state/unsettled-properties.js';
 import {
   declaredEmptyProperties,
+  declaredMembers,
   declaredSetProperties,
   declaredTrueProperties,
 } from './baseline-keys.js';
@@ -243,6 +244,11 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
             declaredEmptyProperties: declaredEmptyProperties(stateResource.properties),
             declaredTrueProperties: declaredTrueProperties(stateResource.properties),
             declaredSetProperties: declaredSetProperties(stateResource.properties),
+            // An unsettled record can lack a member the template declares.
+            ...(unsettledPropertiesOf(stateResource).size === 0 &&
+              stateResource.properties && {
+                declaredMembers: declaredMembers(stateResource.properties),
+              }),
             ...(outcome.resourceType === 'AWS::EC2::SecurityGroup' && {
               siblingSgRuleIds: new Set(
                 siblingRecordedSgRuleIds(
@@ -328,7 +334,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           (isHeldBeforePath(path) && stillUnsettled.has(unsettledItemsTopKey(path)))
       );
       const settled = withUnsettledItems(
-        withUnsettledProperties(withUnappliedMarksKept(converged, keptMarks), owedNames),
+        withUnsettledProperties(
+          withUnappliedMarksKept(converged, keptMarks, stateResource),
+          owedNames
+        ),
         new Map([...keptItems, ...owed])
       );
       const unproven = new Set([...unsettledPropertiesOf(converged), ...owedNames]);
@@ -547,8 +556,12 @@ function recordReturnedIdentity(
       // Register NoEcho values as mask needles before redaction, or they land in state.json in the
       // clear.
       const noEchoDeclared = recordNoEchoAttributeValues(updateResult, secrets, newProperties);
-      const next = recordAfterRollbackUpdate(stateResource, updateResult, (key) =>
-        logger.warn(differingIdentityWarning(outcome.logicalId, outcome.resourceType, key))
+      const next = recordAfterRollbackUpdate(
+        stateResource,
+        updateResult,
+        (key) =>
+          logger.warn(differingIdentityWarning(outcome.logicalId, outcome.resourceType, key)),
+        { held: stateResource, sent: newProperties }
       );
       const keptAttributes =
         next.attributes === undefined
@@ -581,6 +594,7 @@ function recordReturnedIdentity(
         reRecordedByLogicalId.set(outcome.logicalId, {
           physicalId: next.physicalId,
           attributes,
+          ...(next.sameContentVersions && { sameContentVersions: next.sameContentVersions }),
         });
       }
     }

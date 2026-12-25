@@ -7,17 +7,16 @@ import { LockManager } from '../../../state/lock-manager.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { formatLockOperation, formatLockOwner } from '../../../state/lock-contention-message.js';
 import { type LockRecoveryContext } from '../../../state/lock-contention-message.js';
-import { ExportIndexStore } from '../../../state/export-index-store.js';
+import type { ExportIndexStore } from '../../../state/export-index-store.js';
+import { commandExportIndex } from '../../export-index.js';
 import { setAwsClients, AwsClients } from '../../../utils/aws-clients.js';
 import { applyRoleArnIfSet } from '../../../utils/role-arn.js';
 import {
   exportInferredRegionForSdk,
   foldRegionOption,
   legacyStateBucketFallbackRegion,
-  reconcileExportIndexRegion,
   resolveEffectiveRegion,
   stackRegionResolver,
-  withOtherIndexRemoval,
 } from '../../region-options.js';
 import { resolveStateBucketWithDefault } from '../../config-loader.js';
 import { describedStackRef } from './refs.js';
@@ -71,27 +70,13 @@ export async function setupStateBackend(options: {
 
   await stateBackend.verifyBucketExists();
 
-  const runIndexRegion = await reconcileExportIndexRegion({
+  const exportIndexStore = await commandExportIndex({
     effective: effectiveRegion,
-    probe: stateBackend,
-    statePrefix: prefix,
-    logger: getLogger(),
-  });
-  const newIndexStore = (indexRegion: string): ExportIndexStore =>
-    new ExportIndexStore(
-      awsClients.s3,
-      stateConfig.bucket,
-      stateConfig.prefix,
-      indexRegion,
-      stateBackend,
-      { profile: options.profile }
-    );
-  const exportIndexStore = withOtherIndexRemoval(newIndexStore(runIndexRegion), {
-    effective: effectiveRegion,
-    runIndexRegion,
-    statePrefix: prefix,
-    probe: stateBackend,
-    createStore: newIndexStore,
+    s3: awsClients.s3,
+    bucket: stateConfig.bucket,
+    prefix: stateConfig.prefix,
+    profile: options.profile,
+    stateBackend,
     logger: getLogger(),
   });
 

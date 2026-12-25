@@ -48,7 +48,8 @@ export async function deleteImpl(
   let stripped = false;
 
   // DeleteFunction does not release hyperplane ENIs promptly: detach VPC (empty subnets/SGs) first
-  // so Subnet/SG deletes can proceed.
+  // so Subnet/SG deletes can proceed. Lambda refuses the detach while an EFS mount remains, so the
+  // same call clears FileSystemConfigs.
   if (hasVpcConfig) {
     try {
       stripped = true;
@@ -56,6 +57,7 @@ export async function deleteImpl(
         new UpdateFunctionConfigurationCommand({
           FunctionName: physicalId,
           VpcConfig: { SubnetIds: [], SecurityGroupIds: [] },
+          FileSystemConfigs: [],
         })
       );
       this.logger.debug(`Detached VPC config from Lambda ${physicalId} before deletion`);

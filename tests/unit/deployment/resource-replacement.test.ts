@@ -10,7 +10,7 @@ const noteRetained = vi.hoisted(() =>
   vi.fn(async (_resourceType: string, _logicalId: string) => undefined)
 );
 const forgetRecorded = vi.hoisted(() =>
-  vi.fn(async (_logicalIds: readonly string[]) => undefined)
+  vi.fn(async (_settled: readonly unknown[], _unknown: readonly unknown[]) => undefined)
 );
 const noteDeployState = vi.hoisted(() => vi.fn((_exists: boolean) => undefined));
 vi.mock('../../../src/provisioning/providers/create-token-ledger.js', async () => {
@@ -93,6 +93,7 @@ describe('DeployEngine - Resource Replacement', () => {
     getState: ReturnType<typeof vi.fn>;
     saveState: ReturnType<typeof vi.fn>;
     stackInstanceIdForFirstWrite: ReturnType<typeof vi.fn>;
+    loadCreateTokenLedger: ReturnType<typeof vi.fn>;
   };
 
   let mockLockManager: {
@@ -172,6 +173,7 @@ describe('DeployEngine - Resource Replacement', () => {
       stackInstanceIdForFirstWrite: vi
         .fn()
         .mockResolvedValue('00000000-0000-4000-8000-000000000000'),
+      loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     };
 
     mockLockManager = {
@@ -607,6 +609,12 @@ describe('DeployEngine - Resource Replacement', () => {
       'us-east-1'
     );
 
+    mockStateBackend.loadCreateTokenLedger.mockResolvedValue({
+      ledgerVersion: 1,
+      nonce: 'n',
+      stateRecorded: true,
+      sent: { MyBucket: { base: 'adopt-by-name:AWS::S3::Bucket', token: 'tok', firstSentAt: 1 } },
+    });
     await engine.deploy(stackName, retainTemplate);
 
     // Replacement proceeded (guard did NOT fire): new bucket created, and the
@@ -617,7 +625,7 @@ describe('DeployEngine - Resource Replacement', () => {
     expect(noteRetained).toHaveBeenCalledWith('AWS::S3::Bucket', 'MyBucket', 'old-bucket-physical-id');
     // ...and the deploy SUCCEEDED, so the entries of what its final record
     // names are forgotten -- after that record is saved.
-    expect(forgetRecorded).toHaveBeenCalledWith(['MyBucket']);
+    expect(forgetRecorded).toHaveBeenCalledWith([{ logicalId: 'MyBucket', token: 'tok' }], []);
     expect(forgetRecorded.mock.invocationCallOrder[0]).toBeGreaterThan(
       mockStateBackend.saveState.mock.invocationCallOrder.at(-1)!
     );

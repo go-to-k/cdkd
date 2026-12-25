@@ -114,6 +114,7 @@ function makeCtx() {
       baseAwsClients: {} as AwsClients,
       baseRegion: REGION,
       stateBucket: 'test-bucket',
+      exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
       skipConfirmation: true,
       eventRecorder: {
         record: (event: DeploymentEvent) => {

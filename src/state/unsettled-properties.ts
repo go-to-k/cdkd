@@ -25,15 +25,87 @@ export function withUnsettledProperties<R extends ResourceState>(
   }
   if (merged.size === before && Array.isArray(record.unsettledProperties)) return record;
   if (merged.size === 0) return withoutUnsettledProperties(record);
-  return { ...record, unsettledProperties: [...merged].sort() };
+  return {
+    ...withoutStrayReplacedKeys(record),
+    unsettledProperties: [...merged].sort(),
+  };
+}
+
+/** An entry for a name no longer unsettled is stale (an older binary clears only the marks). */
+function withoutStrayReplacedKeys<R extends ResourceState>(record: R): R {
+  if (!Object.hasOwn(record, 'unsettledReplacedKeys')) return record;
+  const kept = [...unsettledReplacedKeysOf(record)].sort();
+  const { unsettledReplacedKeys: _stale, ...rest } = record;
+  return (kept.length > 0 ? { ...rest, unsettledReplacedKeys: kept } : rest) as R;
 }
 
 export function withoutUnsettledProperties<R extends ResourceState>(record: R): R {
-  if (!Object.hasOwn(record, 'unsettledProperties') && !Object.hasOwn(record, 'unsettledItems')) {
+  if (
+    !Object.hasOwn(record, 'unsettledProperties') &&
+    !Object.hasOwn(record, 'unsettledItems') &&
+    !Object.hasOwn(record, 'unsettledReplacedKeys')
+  ) {
     return record;
   }
-  const { unsettledProperties: _cleared, unsettledItems: _items, ...rest } = record;
+  const {
+    unsettledProperties: _cleared,
+    unsettledItems: _items,
+    unsettledReplacedKeys: _replaced,
+    ...rest
+  } = record;
   return rest as R;
+}
+
+export function unsettledReplacedKeysOf(record: unknown): ReadonlySet<string> {
+  if (record === null || typeof record !== 'object') return new Set();
+  const value = (record as { unsettledReplacedKeys?: unknown }).unsettledReplacedKeys;
+  if (!Array.isArray(value)) return new Set();
+  const unsettled = unsettledPropertiesOf(record);
+  return new Set(
+    value.filter((entry): entry is string => typeof entry === 'string' && unsettled.has(entry))
+  );
+}
+
+/** A rebuild that re-adds names by hand drops the field: carry `from`'s entries it still marks. */
+export function withUnsettledReplacedKeysOf<R extends ResourceState>(
+  record: R,
+  from: ResourceState
+): R {
+  const unsettled = unsettledPropertiesOf(record);
+  const keys = [...new Set([...unsettledReplacedKeysOf(record), ...unsettledReplacedKeysOf(from)])]
+    .filter((name) => unsettled.has(name))
+    .sort();
+  if (keys.length === 0) return record;
+  return { ...record, unsettledReplacedKeys: keys };
+}
+
+/**
+ * The names of `left` whose recorded value is not the one the update sent: AWS may still apply the
+ * sent value, which no field of the record holds.
+ */
+export function unsettledReplacedField(
+  left: readonly string[],
+  result: { wasReplaced?: boolean; leftUnsettled?: readonly string[] } | undefined,
+  sent: Readonly<Record<string, unknown>>,
+  recorded: Readonly<Record<string, unknown>>
+): { unsettledReplacedKeys?: string[] } {
+  const own = new Set(withLeftUnsettled([], result));
+  const keys = left
+    .filter(
+      (name) => own.has(name) && keyOrderFreeJson(sent[name]) !== keyOrderFreeJson(recorded[name])
+    )
+    .sort();
+  return keys.length > 0 ? { unsettledReplacedKeys: keys } : {};
+}
+
+function keyOrderFreeJson(value: unknown): string | undefined {
+  return JSON.stringify(value, (_key, node: unknown) => {
+    if (node === null || typeof node !== 'object' || Array.isArray(node)) return node;
+    const sorted = Object.create(null) as Record<string, unknown>;
+    for (const key of Object.keys(node).sort())
+      sorted[key] = (node as Record<string, unknown>)[key];
+    return sorted;
+  });
 }
 
 export const UNSETTLED_ITEMS_PER_PATH_CAP = 100;

@@ -67,6 +67,7 @@ function run(removeProtection: boolean, registry?: ProviderRegistry) {
   };
   const ctx = {
     stateBackend: {
+      saveState: vi.fn(async () => '"e"'),
       deleteState: vi.fn().mockResolvedValue(undefined),
       getState: vi.fn(async () => ({ state, etag: 'e' })),
     } as unknown as S3StateBackend,
@@ -84,6 +85,7 @@ function run(removeProtection: boolean, registry?: ProviderRegistry) {
     baseAwsClients: {} as unknown as AwsClients,
     baseRegion: 'us-east-1',
     stateBucket: 'state-bucket',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     skipConfirmation: true,
     resourceWarnAfterMs: 20,
     resourceTimeoutMs: 100,

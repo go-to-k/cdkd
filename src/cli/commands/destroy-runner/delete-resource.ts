@@ -71,6 +71,8 @@ import type { DestroyRunnerContext, DestroyRunnerResult, DestroyLogger } from '.
 import { NESTED_STACK_TYPE, maskedSnapshotLogger, recordDestroyEvent } from './helpers.js';
 import { protectionRefusalHint } from './protection-refusal-hint.js';
 import type { HeldStackLock } from '../stack-lock-guard.js';
+import { isMarkedNotGone } from '../../../provisioning/not-gone.js';
+import type { DeleteProgress } from './unsettled-marker.js';
 
 export interface DeleteResourceFrame {
   lock: HeldStackLock;
@@ -96,6 +98,7 @@ export interface DeleteResourceFrame {
   destroyAwsClients: AwsClients | undefined;
   secretPrincipalRegions: string[] | undefined;
   secretPrincipalRegionsIncomplete: boolean;
+  deleteProgress: DeleteProgress;
 }
 
 export async function deleteStackResource(
@@ -123,6 +126,7 @@ export async function deleteStackResource(
     destroyAwsClients,
     secretPrincipalRegions,
     secretPrincipalRegionsIncomplete,
+    deleteProgress,
   }: DeleteResourceFrame,
   logicalId: string,
   stackRegion: string
@@ -218,6 +222,7 @@ export async function deleteStackResource(
   }
 
   const baseLabel = `Deleting ${logicalId} (${resource.resourceType})`;
+  deleteProgress.inFlight.add(logicalId);
   renderer.addTask(logicalId, baseLabel);
   const resourceStartedAt = Date.now();
   const childSlot: NestedChildUnaddressedSlot = {};
@@ -585,6 +590,7 @@ export async function deleteStackResource(
       delete remainingResources[logicalId];
       persistStateAfterDelete(logicalId);
     } else if (error instanceof ResourceTimeoutError) {
+      deleteProgress.notGone.add(logicalId);
       const wrapped = new ProvisioningError(
         error.message,
         resource.resourceType,
@@ -608,6 +614,7 @@ export async function deleteStackResource(
         error: extractDeploymentEventError(wrapped),
       });
     } else {
+      if (isMarkedNotGone(error)) deleteProgress.notGone.add(logicalId);
       logger.error(`  ✗ Failed to delete ${displaySafe(logicalId)}:`, safeStringify(error));
       const protectionHint = protectionRefusalHint(
         error,
@@ -632,6 +639,7 @@ export async function deleteStackResource(
       });
     }
   } finally {
+    if (deleteProgress.inFlight.delete(logicalId)) deleteProgress.settled.add(logicalId);
     renderer.removeTask(logicalId);
   }
 }

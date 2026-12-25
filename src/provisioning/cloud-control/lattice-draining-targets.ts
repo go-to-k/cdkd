@@ -36,6 +36,7 @@ interface Group {
   debug: (message: string) => void;
   /** Told why AWS refused to register a target. */
   warn?: (message: string) => void;
+  notRead?: (error: unknown) => void;
 }
 
 const keyOf = ({ id, port }: { id?: string | undefined; port?: number | undefined }): string =>
@@ -51,6 +52,18 @@ function targetsOf(model: Model): Target[] {
     if (typeof entry['Id'] !== 'string') return [];
     return [{ id: entry['Id'], ...(port !== undefined && { port: Number(port) }) }];
   });
+}
+
+/**
+ * The ids of the targets `model` lists beside every one of `baseline`. None when one of those is
+ * missing: a revert then sends the whole list, so the drift must show all of it.
+ */
+export function targetIdsBeyond(model: Model, baseline: Model): string[] {
+  const live = new Set(targetsOf(model).map(keyOf));
+  const recorded = new Set(targetsOf(baseline).map(keyOf));
+  if ([...recorded].some((key) => !live.has(key))) return [];
+  const extra = targetsOf(model).filter((target) => !recorded.has(keyOf(target)));
+  return [...new Set(extra.map(({ id }) => id))];
 }
 
 /**
@@ -71,6 +84,7 @@ export async function withoutDrainingTargets(
     group.debug(
       `Could not read the target states of a target group: ${describeAwsFailure(error).detail}`
     );
+    group.notRead?.(error);
     return model;
   }
 }

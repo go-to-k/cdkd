@@ -1,4 +1,6 @@
+import { deleteChangedNothing } from '../../../provisioning/delete-started.js';
 import type { CompletedOperation } from '../../rollback-executor.js';
+import type { ReplacementAttempt } from '../../../types/rollback-journal.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import { abandonedRequestOf } from '../../../provisioning/wait-abandoned.js';
 import { isJournalRequestToken } from '../../../types/rollback-journal-pending-replacement.js';
@@ -48,6 +50,9 @@ export class ReplacementRunState {
 
   unaskedReplacements: UnaskedReplacements = new Map();
 
+  /** The replacements the question before the deploy named, or an `allowChange` rule approved. */
+  listedReplacements: ReadonlySet<string> = new Set();
+
   lateExports: LateExportWatch | undefined = undefined;
 
   plan: ReadonlyMap<string, ResourceChange> | undefined = undefined;
@@ -65,6 +70,34 @@ export class ReplacementRunState {
   oldDeletedBeforeCreate = new Set<string>();
 
   attemptedNameGeneration = new Map<string, number>();
+
+  /** Updates whose desired properties went to a replacement copy only, never to the recorded resource. */
+  private readonly replacementAttempts = new Map<string, ReplacementAttempt>();
+
+  noteReplacementAttempt(logicalId: string): void {
+    this.replacementAttempts.set(logicalId, 'old-untouched');
+  }
+
+  /** Before the old resource's delete is sent: a failed one may have removed or stripped it. */
+  noteOldDeleteSent(logicalId: string): void {
+    if (this.replacementAttempts.has(logicalId)) {
+      this.replacementAttempts.set(logicalId, 'old-delete-sent');
+    }
+  }
+
+  noteOldDeleteFailed(logicalId: string, error: unknown): void {
+    if (this.replacementAttempts.has(logicalId) && deleteChangedNothing(error)) {
+      this.replacementAttempts.set(logicalId, 'old-untouched');
+    }
+  }
+
+  replacementAttemptField(logicalId: string): { replacementAttempt?: ReplacementAttempt } {
+    const attempt = this.replacementAttempts.get(logicalId);
+    return attempt === undefined || this.oldDeletedBeforeCreate.has(logicalId)
+      ? {}
+      : { replacementAttempt: attempt };
+  }
+
   abandonedReplacementCreates = new Map<string, string>();
 
   async noteAbandonedCreate<T>(logicalId: string, create: () => Promise<T>): Promise<T> {

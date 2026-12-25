@@ -385,7 +385,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     context: UpdateContext | undefined
   ): Promise<ResourceUpdateResult> {
-    await context?.beforeReplace?.();
+    await context?.beforeReplace?.('delete-first');
     let deleteResult: void | ResourceDeleteResult = undefined;
     let deleteThrew = false;
     try {

@@ -81,6 +81,10 @@ export async function deleteImpl(
           (properties) => this.extractParameters(properties)
         );
 
+  const { exportIndexStore } = ctx;
+  if (exportIndexStore === undefined) {
+    throw new Error('Internal error: a nested stack cannot be deleted without the exports index.');
+  }
   const childResult = await withNestedStackContext(childCtx, () =>
     runDestroyForStack(childStackName, childStateData.state, {
       stateBackend: ctx.stateBackend,
@@ -93,7 +97,7 @@ export async function deleteImpl(
       }),
       stateBucket: ctx.stateBucket,
       skipConfirmation: true,
-      ...(ctx.exportIndexStore && { exportIndexStore: ctx.exportIndexStore }),
+      exportIndexStore,
       ...(ctx.destroyOptions?.profile && { profile: ctx.destroyOptions.profile }),
       ...(ctx.destroyOptions?.statePrefix !== undefined && {
         statePrefix: ctx.destroyOptions.statePrefix,

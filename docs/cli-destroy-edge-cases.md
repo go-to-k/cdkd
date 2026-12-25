@@ -35,14 +35,47 @@ That is why `--purge-events` does nothing for it.
 
 ### A second Ctrl-C quits at once
 
-A second {kbd:ctrl+c} quits without waiting for the running AWS call. The exit
-code is `130`, and the stack lock may be left behind. cdkd prints the command
-that clears the lock:
+A second {kbd:ctrl+c} quits without waiting for the running AWS call. cdkd
+spends up to a second saving the state record with the deletes it had in
+flight, then releases the lock and exits `130`. The stack lock may still be
+left behind. cdkd prints the command that clears the lock:
 
 ```bash
 cdkd force-unlock MyStack --stack-region us-east-1
 cdkd destroy MyStack
 ```
+
+### Deploying after an interrupted destroy
+
+A deploy can follow a destroy that was force-quit or killed, before the
+destroy was run again. A destroy records in the state, before its first
+delete, that it has not finished. The next `cdkd deploy` of that stack then
+checks in AWS each resource the destroy may have deleted, and handles each
+one by what AWS reports:
+
+| AWS reports | The deploy |
+| --- | --- |
+| The resource is gone | Re-creates it, printing `<id> (<type>) was deleted by an interrupted cdkd destroy; re-creating it.` |
+| The resource exists | Keeps its record. Until the longest time a cdkd delete may run has passed since the destroy, each later deploy checks it again. |
+| Nothing it can read | For a resource the template declares, refuses before any change and names it: run the destroy again, or drop the record with `cdkd state orphan <stack> --resource <id>` once it is confirmed gone. Otherwise keeps checking it. |
+
+A resource that is still being deleted counts as existing, so wait for the
+deletes the destroy sent to finish before you deploy. A refactor of such a
+stack is refused until a deploy has checked it in AWS, and after that for a
+resource that deploy found still in AWS while the window lasts. `cdkd diff` warns that
+the stack's last destroy was interrupted, and reads nothing in AWS.
+
+A deploy deletes the resources removed from its template the same way, once
+everything else succeeded. A deploy force-quit or killed during those deletes,
+or one whose delete stopped while AWS may still finish it, leaves the same kind
+of record. Before its first such delete it records them in the state, one extra
+state write for a deploy that removes something. The next deploy checks them as
+above and names the earlier deploy in its messages:
+
+| The resource | The deploy |
+| --- | --- |
+| Added back to the template, and gone from AWS | Re-creates it, printing `<id> (<type>) was deleted by an earlier cdkd deploy; re-creating it.` |
+| Still left out of the template | Plans its delete again. |
 
 ### Edge cases
 

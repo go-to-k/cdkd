@@ -247,7 +247,7 @@ belongs to. A nested stack is covered by its top-level stack's marker.
   is left alone (an endpoint without conditional deletes re-reads it right
   before an unconditional delete). The marker's delete (by the version this run
 already read) and the retained-list write run beside the exports-index
-update every destroy already makes, so they add no round trip of their own;
+update a destroy makes after the record's delete, so they add no round trip of their own;
 when this run claimed the marker itself, it re-reads it first.
 Every other path that removes a stack's record
   removes the marker after it the same way -- after the tombstone, and
@@ -281,8 +281,7 @@ naming its prefix and the `cdkd state orphan` command that removes it.
 the commands above (a destroy starts it beside its own state read); a first
 deploy adds one conditional write (no read when there is no marker),
 overlapped with its diff. A destroy ends with two writes, after its record
-is gone and under its lock, run beside the exports-index update it always
-made -- and, destroying several stacks (`destroy --all`, `state destroy`
+is gone and under its lock, run beside its last exports-index update -- and, destroying several stacks (`destroy --all`, `state destroy`
 A B), one after the other while the next stack is destroyed, its lock held
 until they finish -- so no round trip of their own: `retained.json` -- what it kept, or, kept nothing,
 the empty one (written only when there is none) -- and the marker's release, conditional on the version read earlier. Records written

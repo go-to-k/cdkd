@@ -231,6 +231,10 @@ const FILTERS: Record<string, StepFilter> = {
     reasons: {
       'destroy-tokens-last':
         "CODE ORDER: a destroy that settles a ledger-only create while a resource its record or journal names is still live: the code's destroy deletes those first, then settles ledger-only creates (ledger-only-creates.ts)",
+      'destroy-saves-first':
+        'CODE ORDER: a destroy that settles a ledger-only create or ends while a row names a resource AWS no longer holds: the code deletes every row it names (a gone one finds nothing) and flushes its incremental saves first (under-lock.ts#destroyStackUnderLock `await saveChain`)',
+      'destroy-save-whole':
+        "CODE ORDER: a destroy save that keeps a row of a resource already deleted: the save's snapshot drops every row whose delete returned (under-lock.ts#destroyStackUnderLock buildDestroySnapshot); the same state is reached with the save before that delete, which the sample keeps",
     },
     step: (auto, label, before, after) => {
       const open = auto === '' ? [] : auto.split(',');
@@ -246,6 +250,14 @@ const FILTERS: Record<string, StepFilter> = {
         const named = new Set(listOf(before['dsNamed']).map(String));
         if (listOf(before['aws']).some((p) => named.has(String(p)))) return { reject: 'destroy-tokens-last' };
       }
+      // The rows naming a resource AWS no longer holds (CdkdJournal's GoneRows).
+      const live = (st: TlaState): Set<string> => new Set(listOf(st['aws']).map(String));
+      const gone = (st: TlaState): string[] =>
+        Object.entries(mapOf(st['st'])).filter(([, p]) => Number(p) !== 0 && !live(st).has(String(p))).map(([r]) => r);
+      if (['DsToken', 'DsKeep'].includes(label) && gone(before).length > 0) {
+        return { reject: 'destroy-saves-first' };
+      }
+      if (label === 'DsSave' && gone(after).length > 0) return { reject: 'destroy-save-whole' };
       return { auto: label.startsWith('Fail') && !label.startsWith('FailSave') && !label.startsWith('FailJournal') || label === 'Crash' || label === 'DeployStart' ? '' : auto };
     },
   },

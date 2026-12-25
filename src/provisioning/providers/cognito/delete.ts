@@ -1,3 +1,4 @@
+import { markDeleteChangedNothing } from '../../delete-started.js';
 import { type DeleteContext, assertRegionMatch } from '../../region-check.js';
 import {
   type ProtectionFlipRecord,
@@ -10,6 +11,7 @@ import {
   type UserPoolType,
   DescribeUserPoolCommand,
   UpdateUserPoolCommand,
+  InvalidParameterException,
   ResourceNotFoundException,
   DeleteUserPoolCommand,
   type DeletionProtectionType,
@@ -313,21 +315,54 @@ export async function deleteOnce(
       return;
     }
     const cause = error instanceof Error ? error : undefined;
+    const domainAdvice = await attachedDomainAdvice.call(
+      this,
+      physicalId,
+      error,
+      maskerOrIdentity(context?.maskSecrets)
+    );
     const thrown = this.wrapCaughtError(
       context?.maskSecrets,
       error,
       (text) =>
         new ProvisioningError(
-          `Failed to delete Cognito User Pool ${logicalId}: ${text}`,
+          `Failed to delete Cognito User Pool ${logicalId}: ${text}${domainAdvice}`,
           resourceType,
           logicalId,
           physicalId,
           cause
         )
     );
+    if (domainAdvice !== '') markDeleteChangedNothing(thrown);
     // Only the typed not-found means the pool is gone; delete classifiers would read a NotFound
     // class name in the message as already deleted.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
+  }
+}
+
+/** AWS refuses to delete a pool that has a domain with a bare InvalidParameterException. */
+async function attachedDomainAdvice(
+  this: CognitoUserPoolProvider,
+  physicalId: string,
+  error: unknown,
+  mask: MaskerFn
+): Promise<string> {
+  if (!(error instanceof InvalidParameterException)) return '';
+  try {
+    const { UserPool: pool } = await this.getClient().send(
+      new DescribeUserPoolCommand({ UserPoolId: physicalId })
+    );
+    const domains = [pool?.Domain, pool?.CustomDomain]
+      .filter((domain): domain is string => typeof domain === 'string' && domain !== '')
+      .map((domain) => mask(domain));
+    if (domains.length === 0) return '';
+    return (
+      safeMsg` The pool still has the domain ${domains.join(', ')}, and AWS does not delete a pool ` +
+      `that has one. Remove the domain first: to replace the pool, take the domain out of the app ` +
+      `and deploy, replace the pool, then add the domain back.`
+    );
+  } catch {
+    return '';
   }
 }
 

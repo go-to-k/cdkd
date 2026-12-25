@@ -68,8 +68,7 @@ vi.mock('../../../src/utils/role-arn.js', () => ({
 
 vi.mock('../../../src/state/export-index-store.js', () => ({
   ExportIndexStore: vi.fn(() => ({
-    removeStack: vi.fn(async () => undefined),
-    removeStackIfPresent: vi.fn(async () => undefined),
+    removeStack: vi.fn(async () => ({ ok: true, removed: [] })),
   })),
 }));
 

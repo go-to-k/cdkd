@@ -149,6 +149,7 @@ describe('destroy holds what a retried delete depends on (CdkdDestroyHoldback)',
           baseAwsClients: {} as AwsClients,
           baseRegion: 'us-east-1',
           stateBucket: 'b',
+          exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
           skipConfirmation: true,
           // As `cdkd destroy` / `cdkd state destroy` pass it.
           stackDestroy: true,

@@ -1527,7 +1527,7 @@ sdk AWS::DLM::LifecyclePolicy 108 22403f359313718c
 sdk AWS::DocDB::DBCluster 4 dd55f4c8661edabb
 sdk AWS::DocDB::DBInstance 2 071d413b8856d3e8
 sdk AWS::DocDB::DBSubnetGroup 2 071d413b8856d3e8
-sdk AWS::DynamoDB::GlobalTable 92 5a59bf1c6f7513e9
+sdk AWS::DynamoDB::GlobalTable 91 fc5ad416a749a699
 sdk AWS::DynamoDB::Table 61 661023ec798ee19d
 sdk AWS::EC2::EIP 2 071d413b8856d3e8
 sdk AWS::EC2::Instance 54 fe3e769c020c1ac3
