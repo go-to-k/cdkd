@@ -7,6 +7,7 @@ import {
 } from '@aws-sdk/client-ecr';
 import type { DockerImageAsset } from '../types/assets.js';
 import {
+  dockerImageOperand,
   describeDockerFailure,
   redactedDockerCause,
   formatDockerLoginError,
@@ -203,7 +204,7 @@ export class DockerAssetPublisher {
     });
     if (actualTag !== tag) {
       this.logger.debug(`Re-tagging executable-built image '${actualTag}' → '${tag}'`);
-      const retagArgs = ['tag', actualTag, tag];
+      const retagArgs = ['tag', dockerImageOperand(actualTag), dockerImageOperand(tag)];
       try {
         await runDockerStreaming(retagArgs);
       } catch (err) {
@@ -272,7 +273,7 @@ export class DockerAssetPublisher {
   }
 
   private async tagImage(source: string, target: string): Promise<void> {
-    const tagArgs = ['tag', source, target];
+    const tagArgs = ['tag', dockerImageOperand(source), dockerImageOperand(target)];
     try {
       await runDockerStreaming(tagArgs);
     } catch (err) {
@@ -285,7 +286,7 @@ export class DockerAssetPublisher {
 
   private async pushImage(uri: string): Promise<void> {
     this.logger.debug(`Pushing: ${uri}`);
-    const pushArgs = ['push', uri];
+    const pushArgs = ['push', dockerImageOperand(uri)];
     try {
       await runDockerStreaming(pushArgs);
     } catch (err) {
