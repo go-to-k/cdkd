@@ -11126,6 +11126,7 @@
           "l2"
         ],
         "destroy-force-quit-inflight": [
+          "l1",
           "l2"
         ],
         "destroy-nested-cross-region": [
@@ -14808,6 +14809,7 @@
           "l2"
         ],
         "destroy-force-quit-inflight": [
+          "l1",
           "l2"
         ],
         "diff-cross-stack-ssm": [

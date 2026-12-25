@@ -28,6 +28,7 @@ import type { ReplayOpScope } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
+import { markedReplayDelete } from './replay-delete-marks.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 
 /** Each id under its own type: the record may hold another type than the op created. */
@@ -262,11 +263,8 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
         maskSecrets: mask,
       })
     );
-  const createRollbackDelete = await deleteWithRollbackRetry(
-    provider,
-    deleteCreated,
-    op.logicalId,
-    { ...s, removeProtection }
+  const createRollbackDelete = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
+    deleteWithRollbackRetry(provider, deleteCreated, op.logicalId, { ...s, removeProtection })
   );
   throwIfDeleteSkipped(
     createRollbackDelete,

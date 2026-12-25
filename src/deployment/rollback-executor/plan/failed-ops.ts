@@ -214,6 +214,17 @@ export function failedOpOwnRecord(
   return recordUnderIdIsNotOwn(op, stateResources) ? undefined : stateResources[op.logicalId];
 }
 
+export function keptAccessKeyRecord(op: FailedOperation): ResourceState | undefined {
+  if (op.resourceType !== 'AWS::IAM::AccessKey') return undefined;
+  if (typeof op.physicalId !== 'string' || op.physicalId === '') return undefined;
+  return {
+    physicalId: op.physicalId,
+    resourceType: op.resourceType,
+    properties: {},
+    ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
+  };
+}
+
 /** Settle-time proof only; deliberately never journaled. */
 const provenDistinctFrom = new WeakMap<
   FailedOperation,

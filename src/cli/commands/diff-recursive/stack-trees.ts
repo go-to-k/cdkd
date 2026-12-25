@@ -48,6 +48,7 @@ import { producerLookupOver } from '../../../deployment/intrinsic-resolver/cdk-c
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import type { EffectiveRegion } from '../../region-options.js';
 import type { ProviderClasses } from '../../../provisioning/register-providers.js';
+import { unsettledSuspectReader } from './unsettled-suspects.js';
 
 export interface StackTreeOptions {
   region?: string;
@@ -199,6 +200,13 @@ export function createStackTreeReader(args: {
       }).provider,
     inRegion: (healRegion, fn) => runWithStackAwsClients(stackRegionScope(healRegion).clients, fn),
   });
+  const readUnsettledSuspects = unsettledSuspectReader({
+    registryFor: (suspectRegion) => stackRegionScope(suspectRegion).registry,
+    inRegion: (suspectRegion, read) =>
+      runWithStackAwsClients(stackRegionScope(suspectRegion).clients, read),
+    stateBackend,
+    logger,
+  });
   const liveDbInstanceZoneReaderFor = (zoneRegion: string) => (identifier: string) =>
     runWithStackAwsClients(stackRegionScope(zoneRegion).clients, () =>
       readDbInstanceAvailabilityZone(identifier, zoneRegion)
@@ -323,6 +331,7 @@ export function createStackTreeReader(args: {
       previewOrphanAdoption,
       attributeHealerFor,
       liveDbInstanceZoneReaderFor,
+      readUnsettledSuspects,
       isNestedChild: false,
       refusalRecovery,
       keptOldCopiesFor: keptFor(stackInfo.stackName, stackRegion),

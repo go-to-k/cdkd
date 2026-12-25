@@ -26,6 +26,7 @@ export class ReplacementDeleteMarking {
   private host: MarkerHost | undefined;
   private save: MarkerSave | undefined;
   private stackName = '';
+  private by: 'replacement' | 'rollback' = 'replacement';
   private prior: StackState['destroyUnsettled'];
   private since: number | undefined;
   private readonly pending = new Set<string>();
@@ -39,10 +40,16 @@ export class ReplacementDeleteMarking {
   }
 
   /** Every state save of the deploy spreads `host`'s marker. */
-  bind(host: MarkerHost, save: MarkerSave, stackName: string): void {
+  bind(
+    host: MarkerHost,
+    save: MarkerSave,
+    stackName: string,
+    by: 'replacement' | 'rollback' = 'replacement'
+  ): void {
     this.host = host;
     this.save = save;
     this.stackName = stackName;
+    this.by = by;
     this.prior = host.destroyUnsettled;
   }
 
@@ -72,10 +79,13 @@ export class ReplacementDeleteMarking {
         this.pending.delete(logicalId);
         this.apply();
       }
+      const detail = asIsMessage(describeAwsFailure(error).detail);
       throw markDeleteChangedNothing(
         markNonRetryable(
           new CdkdError(
-            safeMsg`Could not record in the state of ${this.stackName} that the replacement of ${logicalId} deletes its old resource, so it was not deleted: ${asIsMessage(describeAwsFailure(error).detail)}. Re-run the deploy.`,
+            this.by === 'rollback'
+              ? safeMsg`Could not record in the state of ${this.stackName} that the rollback deletes a resource ${logicalId} names, so it was not deleted: ${detail}. State keeps its record.`
+              : safeMsg`Could not record in the state of ${this.stackName} that the replacement of ${logicalId} deletes its old resource, so it was not deleted: ${detail}. Re-run the deploy.`,
             MARKER_UNSAVED
           )
         )
