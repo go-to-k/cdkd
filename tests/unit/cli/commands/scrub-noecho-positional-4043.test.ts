@@ -72,6 +72,7 @@ describe('cdkd scrub - the NoEcho positional arm and migration rule (go-to-k/cdk
   let stateBackend: Record<string, ReturnType<typeof vi.fn>>;
   const lockManager = {
     acquireLockWithRetry: vi.fn(async () => undefined),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn(async () => undefined),
   };
 

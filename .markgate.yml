@@ -281,6 +281,11 @@ gates:
       - "src/deployment/deploy-engine/execute/cleanup-removals.ts"
       - "src/deployment/deploy-engine/execute/removal-marker.ts"
       - "src/deployment/deploy-engine/replacement/delete-marker.ts"
+      - "src/deployment/rollback-executor/replay-delete-marks.ts"
+      - "src/deployment/rollback-executor/revert-write-marks.ts"
+      - "src/deployment/deploy-engine/rollback/step-saves.ts"
+      - "src/deployment/deploy-engine/execute/rollback-step-save.ts"
+      - "src/cli/commands/diff-recursive/unsettled-suspects.ts"
       - "src/cli/commands/rollback/replay.ts"
       - "src/cli/commands/rollback/ledger-hold.ts"
       - "src/cli/commands/rollback/superseded-segments.ts"
@@ -526,8 +531,9 @@ gates:
       - "src/state/stack-record-removal.ts"
       - "src/state/export-index-store.ts"
       - "src/deployment/intrinsic-resolver/cross-stack/import-value.ts"
-      # import-destroy-race/CdkdImportDestroyRace.tla (#9203); its other cited files are listed above.
+      # import-destroy-race/CdkdImportDestroyRace.tla (#9203, #9308); its other cited files are listed above.
       - "src/deployment/deploy-engine/import-producer-recheck.ts"
+      - "src/deployment/deploy-engine/deploy-flow/plan-checks.ts"
       # events-index/CdkdEventsIndex.tla (#9293).
       - "src/state/deployment-events-store.ts"
       # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).

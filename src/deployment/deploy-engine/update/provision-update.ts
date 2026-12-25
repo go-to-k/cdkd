@@ -13,17 +13,14 @@ import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine
 import { recreateDirectionFor } from '../routing.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
+import { refuseUnaddressableUpdate } from './unaddressable-refusal.js';
 import { takeCurrentVersions } from '../../same-content-versions.js';
 import {
   findActionableSdkUnwired,
   findHandledUnwrittenCreateOnly,
   unwrittenCreateOnlyReplacement,
 } from '../../../provisioning/property-coverage.js';
-import {
-  STATE_RESOURCES_MALFORMED,
-  hasAddressablePhysicalId,
-  unaddressableUpdateRefusalMessage,
-} from '../../../state/malformed-resources-bag.js';
+import { hasAddressablePhysicalId } from '../../../state/malformed-resources-bag.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { readsChangedProperties } from '../../../provisioning/changed-properties-consumers.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
@@ -59,7 +56,11 @@ import { resolveUpdateInputs } from './resolve-inputs.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
-import { askUnaskedReplacement, lateReplacementApproval } from './late-approval.js';
+import {
+  askGrantsBeyondPlan,
+  askUnaskedReplacement,
+  lateReplacementApproval,
+} from './late-approval.js';
 import {
   emptiedKeys,
   filledInByDeploy,
@@ -295,32 +296,20 @@ export async function provisionUpdate(
   // Never send the mask; must stay AFTER the no-change skip.
   refuseUpdateRedactedReads(engine, stackName, logicalId, change, resolved, compared);
 
-  // Keep below the no-change skip and above every arm that hands the record to a provider. Nested
-  // stacks address by name unless on Cloud Control.
-  if (
-    !(
-      currentResource.resourceType === 'AWS::CloudFormation::Stack' &&
-      currentResource.provisionedBy !== 'cc-api'
-    ) &&
-    !hasAddressablePhysicalId(currentResource)
-  ) {
-    throw markRefusedBeforeApplying(
-      markNonRetryable(
-        new CdkdError(
-          unaddressableUpdateRefusalMessage(
-            stackName,
-            engine.stackRegion,
-            logicalId,
-            oldResourceType,
-            engine.options.refusalRecovery
-          ),
-          STATE_RESOURCES_MALFORMED
-        )
-      )
-    );
-  }
+  // Keep below the no-change skip and above every arm that hands the record to a provider.
+  refuseUnaddressableUpdate(engine, stackName, logicalId, currentResource, oldResourceType);
 
-  // Keep below the refusal: a refused UPDATE attempted nothing.
+  await askGrantsBeyondPlan(engine, {
+    stackName,
+    change,
+    resourceType,
+    currentProps,
+    resolvedProps,
+    stateResources,
+    template,
+  });
+
+  // Keep below the refusals: a refused UPDATE attempted nothing.
   engine.attemptedResolvedProps.set(logicalId, resolvedProps);
 
   // `requiresReplacement` may be only a ceiling; NoEcho is recorded as `***`, so only an AWS

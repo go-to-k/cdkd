@@ -114,7 +114,7 @@ describe('every cross-stack-read writer in the engine is accounted for (#2057)',
       };
       walk(sf);
     }
-    expect(calls.length, 'the engine save sites moved or vanished — re-derive').toBe(12);
+    expect(calls.length, 'the engine save sites moved or vanished — re-derive').toBe(14);
     for (const { where, stateArg } of calls) {
       expect(
         /^(this|engine)\.withParentInfo\(/.test(stateArg ?? ''),
@@ -182,9 +182,12 @@ describe('every cross-stack-read writer in the engine is accounted for (#2057)',
     const carriedBags = lines
       .map((raw, i) => ({ line: i + 1, text: raw.trim(), next: (lines[i + 1] ?? '').trim() }))
       .filter((l) =>
-        ['outputs: currentState.outputs,', 'outputs: rollbackOutputs(currentState),'].includes(l.text)
+        [
+          'outputs: currentState.outputs,',
+          "outputs: movedOutputs(currentState, parts.revisionMoves, stackName, engine.logger, 'rollback'),",
+        ].includes(l.text)
       );
-    expect(carriedBags.length, 'the carried-bag save sites moved — re-derive').toBe(5);
+    expect(carriedBags.length, 'the carried-bag save sites moved — re-derive').toBe(4);
     for (const bag of carriedBags) {
       expect(
         bag.next,
@@ -199,6 +202,6 @@ describe('every cross-stack-read writer in the engine is accounted for (#2057)',
     expect(
       calls.length,
       'the helper call count changed — if a save site was added or removed, update this number AND the count in the helper doc'
-    ).toBe(8);
+    ).toBe(7);
   });
 });

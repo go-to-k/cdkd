@@ -5,6 +5,7 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import {
   redactForState,
   scrubResourceRecord,
+  printingCorpusOf,
   withOffTemplateEchoesMasked,
   withSecretAttributeKeysDropped,
   withStoredReferencePositionsMasked,
@@ -199,6 +200,8 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
         {
           properties: healed.properties,
           ...(healed.observedProperties !== undefined && { readback: healed.observedProperties }),
+          source: templateProps,
+          secretTexts: secrets && [...printingCorpusOf(secrets).keys()],
         },
         publicTokens,
         [

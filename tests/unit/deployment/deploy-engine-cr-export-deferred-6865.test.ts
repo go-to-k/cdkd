@@ -75,9 +75,11 @@ async function deploy(opts: {
   updates: UpdateCall[];
   thrown: unknown;
   listStacks: ReturnType<typeof vi.fn>;
+  listRetiringExports: ReturnType<typeof vi.fn>;
   journalReasons: unknown[];
 }> {
   const updates: UpdateCall[] = [];
+  const listRetiringExports = vi.fn().mockResolvedValue(undefined);
   const provider = {
     create: vi.fn(async () => ({ physicalId: 'new-queue', attributes: {} })),
     update: vi.fn(
@@ -168,7 +170,11 @@ async function deploy(opts: {
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: vi.fn(),
     } as never,
-    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
+    {
+      acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      releaseLock: vi.fn(),
+      listRetiringExports,
+    } as never,
     {
       buildGraph: vi.fn().mockReturnValue({}),
       getExecutionLevels: vi
@@ -196,7 +202,7 @@ async function deploy(opts: {
   await engine.deploy('Producer', template).catch((e: unknown) => {
     thrown = e;
   });
-  return { provider, updates, thrown, listStacks, journalReasons };
+  return { provider, updates, thrown, listStacks, listRetiringExports, journalReasons };
 }
 
 beforeEach(() => {
@@ -254,6 +260,11 @@ describe('a custom resource feeding an imported export (#6865)', () => {
     const run = await deploy({ returns: 'v2', consumerImports: false });
     expect(run.thrown).toBeUndefined();
     expect(run.updates).toEqual([{ ts: '2', previousTs: '1' }]);
+    // #9308: the post-update scan lists the moved export in the lock before it reads consumers.
+    expect(run.listRetiringExports.mock.calls).toEqual([['Producer', 'us-east-1', [EXPORT]]]);
+    expect(run.listRetiringExports.mock.invocationCallOrder[0]).toBeLessThan(
+      run.listStacks.mock.invocationCallOrder[0]!
+    );
     expect(run.listStacks).toHaveBeenCalled();
   });
 });

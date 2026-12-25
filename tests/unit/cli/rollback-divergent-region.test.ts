@@ -263,14 +263,19 @@ function install(opts: {
   const getState = vi
     .fn()
     .mockResolvedValueOnce(readAtKeyRegion(record(opts.bodyRegion), KEY_REGION));
-  const saveState = vi.fn();
+  // The first step save loses (a rewrite under the run), which is the ONLY route to the re-read;
+  // the marker save before the first delete (go-to-k/cdkd#9242) lands.
+  let lost = opts.rereadBodyRegion === undefined;
+  const saveState = vi.fn(async (_stack: string, _region: string, state: StackState) => {
+    if (!lost && state.destroyUnsettled === undefined) {
+      lost = true;
+      throw new Error('PreconditionFailed');
+    }
+    return 'etag-2';
+  });
   if (opts.rereadBodyRegion !== undefined) {
-    // The first conditional save loses (a rewrite under the run), which is the
-    // ONLY route to the re-read; the second call is the one under test.
     getState.mockResolvedValueOnce(readAtKeyRegion(record(opts.rereadBodyRegion), KEY_REGION));
-    saveState.mockRejectedValueOnce(new Error('PreconditionFailed'));
   }
-  saveState.mockResolvedValue('etag-2');
   // go-to-k/cdkd#7523: the retry overwrites only this run's own write. An
   // agreeing re-read models that (the lost first save landed); a divergent
   // rewrite is never a body this run wrote.
@@ -448,12 +453,12 @@ describe('cdkd rollback does not write over a record rewritten mid-run with a di
     const thrown = await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
     // The re-read happened (so the case reached the site under test)...
     expect(h.getState).toHaveBeenCalledTimes(2);
-    // ...and only the LOST first attempt was a save: nothing wrote over the rewrite.
-    expect(h.saveState, 'the retry wrote the key region over a divergent rewrite').toHaveBeenCalledTimes(1);
-    // The segment in flight FINISHES: the flag is not an interrupt, which the
-    // executor would also hand to in-arm retries (and could strand a
-    // reverse-replacement between its delete and its re-create).
-    expect(replayProvider.delete).toHaveBeenCalledTimes(2);
+    // ...and only the marker save and the LOST step save were saves: nothing wrote over the rewrite.
+    expect(h.saveState, 'the retry wrote the key region over a divergent rewrite').toHaveBeenCalledTimes(2);
+    // The flag is not an interrupt, which the executor would also hand to in-arm retries (and
+    // could strand a reverse-replacement between its delete and its re-create); the next delete
+    // is not sent because its marker cannot be saved (go-to-k/cdkd#9242).
+    expect(replayProvider.delete).toHaveBeenCalledTimes(1);
     // The segment stays, so the re-run has something to replay and meets the refusal...
     expect(h.popRollbackJournalSegment).not.toHaveBeenCalled();
     // ...and the record the save declined to overwrite is not deleted either.
@@ -513,15 +518,15 @@ describe('cdkd rollback does not write over a record rewritten mid-run with a di
 
   it('declines during --revert-failed: the same segment\'s ops still run, unsaved, unpopped, unstripped', async () => {
     // The decline reached through `replayFailedOperations`' `afterOp`. The
-    // remaining ops finish (the flag is not an interrupt), no save lands, the
-    // segment stays, and the handled failed ops stay in the journal: their
+    // remaining ops send nothing (their markers cannot be saved, go-to-k/cdkd#9242), no save
+    // lands, the segment stays, and the handled failed ops stay in the journal: their
     // rows were never saved, so stripping them would strand the record.
     const h = install({ ...FAILED_AND_COMPLETED, bodyRegion: KEY_REGION, rereadBodyRegion: BODY_REGION });
     const thrown = await rollbackCommand(STACK, opts(true)).catch((e: unknown) => e);
     expect(h.getState).toHaveBeenCalledTimes(2);
-    // Failed ops replay newest-first, so the order is B, A, then the completed C.
-    expect(replayProvider.delete.mock.calls.map((c) => c[0])).toEqual(['B', 'A', 'C']);
-    expect(h.saveState, 'a save landed after the decline').toHaveBeenCalledTimes(1);
+    // Failed ops replay newest-first: B is deleted, then the decline stops A and the completed C.
+    expect(replayProvider.delete.mock.calls.map((c) => c[0])).toEqual(['B']);
+    expect(h.saveState, 'a save landed after the decline').toHaveBeenCalledTimes(2);
     expect(h.popRollbackJournalSegment).not.toHaveBeenCalled();
     expect(
       h.setRollbackJournalFailedOperations,
@@ -552,7 +557,8 @@ describe('cdkd rollback does not write over a record rewritten mid-run with a di
       const thrown = await rollbackCommand(STACK, opts(true)).catch((e: unknown) => e);
       expect(h.popRollbackJournalSegment).not.toHaveBeenCalled();
       expect((thrown as Error).message).toContain('Rollback stopped');
-      expect((thrown as Error).message).toContain('1 operation(s) also failed');
+      // A and C, whose markers the decline left unsaved.
+      expect((thrown as Error).message).toContain('2 operation(s) also failed');
     } finally {
       replayProvider.delete.mockReset();
     }
@@ -578,8 +584,8 @@ describe('cdkd rollback does not write over a record rewritten mid-run with a di
     // nothing else.
     expect(h.readOwnStateWrite).toHaveBeenCalledTimes(1);
     expect(h.getState).toHaveBeenCalledTimes(1);
-    // Lost first save + its retry, then the second op's save.
-    expect(h.saveState).toHaveBeenCalledTimes(3);
+    // Each op: its marker save, then its step save; the first step save is lost and retried.
+    expect(h.saveState).toHaveBeenCalledTimes(5);
     expect(replayProvider.delete).toHaveBeenCalledTimes(2);
     expect(h.popRollbackJournalSegment).toHaveBeenCalledTimes(1);
     expect(h.deleteState).toHaveBeenCalledTimes(1);

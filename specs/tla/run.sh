@@ -19,7 +19,7 @@ JAR="${TLA_JAR:-$HERE/.tools/tla2tools.jar}"
 
 # Configs whose invariants hold on main. CI runs these.
 CI_CONFIGS="lock/A lock/B lock/C lock/D lock/E journal/P1w journal/P3 journal/P3b
-journal/P2 journal/P2d journal/P4 journal/P24x journal/P5
+journal/P2 journal/P2d journal/P4 journal/P24x journal/P5 journal/P6
 dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/S9 dag/S10 dag/S10w dag/D1 dag/D2 dag/L1 dag/L2
 traits/R traits/R-7632 traits/R-7723 traits/R-7725 traits/R-7725b traits/R-7747 traits/R-8534 traits/R-8803 traits/R-9025 traits/R-9121
 rollback-order/O3 rollback-order/O3n rollback-order/O4
@@ -32,7 +32,7 @@ rollback-order/O3-8001 rollback-order/O3-8632 rollback-order/O3-8674"
 # reproducing with the fix switched off. Not in CI. When the fix for an issue
 # merges, move its configs to CI_CONFIGS and keep a `-prefix` copy here.
 BUG_CONFIGS="lock/B-prefix:NoLostUpdate lock/D-prefix:NoLostUpdate
-journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal journal/P1w-prefix:NoUntrackedOrphan journal/P5-prefix:NoUntrackedOrphan journal/P5j-prefix:NoStaleJournal journal/P5r-prefix:DeployConverges
+journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal journal/P1w-prefix:NoUntrackedOrphan journal/P5-prefix:NoUntrackedOrphan journal/P5j-prefix:NoStaleJournal journal/P5r-prefix:DeployConverges journal/P6-prefix:DeployConverges
 dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:NoLostLearnedResource dag/S10-prefix:NoLostLearnedResource traits/R-prefix:P2 traits/R-7619-prefix:RefusedReplacementKeepsOld traits/R-7653-prefix:P2
 traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiveCopy traits/R-7725-prefix:ReaderOnLiveCopy traits/R-7747-prefix:RerunConverges traits/R-7725b-prefix:LateRecreateConverges traits/R-8534-prefix:P2 traits/R-8803-prefix:DeployRefusalsRetried traits/R-9025-prefix:DeployRefusalsRetried traits/R-9106-prefix:P2 traits/R-9121-prefix:P2
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
@@ -187,9 +187,9 @@ BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-ident
 # destroy-holdback/CdkdDestroyHoldback.tla (#8756, recurrence of #5670).
 CI_CONFIGS="$CI_CONFIGS destroy-holdback/H"
 BUG_CONFIGS="$BUG_CONFIGS destroy-holdback/H-prefix:NoLostDependency"
-# destroy-interrupt/CdkdDestroyInterrupt.tla (#9194, #9207, #9227; D-flush-only: no marker before the first delete; D-finish-clears: an abandoned delete unmarked at the end; R: a replacement's old delete).
-CI_CONFIGS="$CI_CONFIGS destroy-interrupt/D destroy-interrupt/R"
-BUG_CONFIGS="$BUG_CONFIGS destroy-interrupt/D-prefix:DeployConverges destroy-interrupt/D-flush-only:DeployConverges destroy-interrupt/D-finish-clears:DeployConverges destroy-interrupt/R-prefix:DeployConverges"
+# destroy-interrupt/CdkdDestroyInterrupt.tla (#9194, #9207, #9227, #9242; D-flush-only: no marker before the first delete; D-finish-clears: an abandoned delete unmarked at the end; R: a replacement's old delete; B: the automatic rollback's steps, B-step-only: a save per step with no marks; B-no-overlay: no revert keys unsettled).
+CI_CONFIGS="$CI_CONFIGS destroy-interrupt/D destroy-interrupt/R destroy-interrupt/B"
+BUG_CONFIGS="$BUG_CONFIGS destroy-interrupt/D-prefix:DeployConverges destroy-interrupt/D-flush-only:DeployConverges destroy-interrupt/D-finish-clears:DeployConverges destroy-interrupt/R-prefix:DeployConverges destroy-interrupt/B-prefix:DeployConverges destroy-interrupt/B-step-only:DeployConverges destroy-interrupt/B-no-overlay:DeployConverges"
 # nested-detach/CdkdNestedDetach.tla (#9241; N-no-inert: no inert copy; N-no-complete: a copy live once its source is gone; N-no-mark: completing an unmarked copy; N-kill-window / N-partial-delete: no detachingTo mark on the sources; N-update-erases: a child UPDATE rewrites a marked source; N-delete-first: source before copy; N-no-refuse: no create refusal over a legacy record).
 CI_CONFIGS="$CI_CONFIGS nested-detach/N"
 BUG_CONFIGS="$BUG_CONFIGS nested-detach/N-prefix:NoAdoption nested-detach/N-no-inert:NoDeleteInUse nested-detach/N-no-complete:NoForeignDelete nested-detach/N-no-mark:NoForeignDelete nested-detach/N-kill-window:NoForeignDelete nested-detach/N-partial-delete:NoForeignDelete nested-detach/N-update-erases:NoForeignDelete nested-detach/N-delete-first:KeptNamed nested-detach/N-no-refuse:NoAdoption"
@@ -267,8 +267,10 @@ CI_CONFIGS="$CI_CONFIGS export-index-removal/E export-index-removal/K"
 CI_CONFIGS="$CI_CONFIGS events-index/E"
 BUG_CONFIGS="$BUG_CONFIGS events-index/E-prefix:EveryRunListed"
 BUG_CONFIGS="$BUG_CONFIGS export-index-removal/E-prefix:NoSilentStaleEntry export-index-removal/K-after-prefix:NoSilentStaleEntry export-index-removal/E-first-only:NoSilentStaleEntry export-index-removal/E-rewrite:NoSilentStaleEntry export-index-removal/E-guard:NoSilentStaleEntry export-index-removal/K-overlap:NoSilentStaleEntry"
-# import-destroy-race/CdkdImportDestroyRace.tla (#9203; I-lock-only, I-concurrent, I-skip-listed: weaker checks).
-CI_CONFIGS="$CI_CONFIGS import-destroy-race/I"
+# import-destroy-race/CdkdImportDestroyRace.tla (#9203; I-lock-only, I-concurrent, I-skip-listed: weaker checks;
+# #9308: the producer deploy, D-mark-after and D-renew-drops: wrong orderings).
+CI_CONFIGS="$CI_CONFIGS import-destroy-race/I import-destroy-race/D"
+BUG_CONFIGS="$BUG_CONFIGS import-destroy-race/D-prefix:NoImportOfRetiredExport import-destroy-race/D-mark-after:NoImportOfRetiredExport import-destroy-race/D-renew-drops:NoImportOfRetiredExport"
 BUG_CONFIGS="$BUG_CONFIGS import-destroy-race/I-prefix:NoImportOfDestroyedProducer import-destroy-race/I-lock-only:NoImportOfDestroyedProducer import-destroy-race/I-concurrent:NoImportOfDestroyedProducer import-destroy-race/I-skip-listed:NoImportOfDestroyedProducer"
 
 module_for() {

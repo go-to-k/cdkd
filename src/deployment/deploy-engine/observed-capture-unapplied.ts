@@ -26,6 +26,7 @@ import { withoutDroppedTags } from '../dropped-tags.js';
 import { neverAppliesUpdate } from '../../provisioning/cloud-control/never-applied-updates.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
+import { withoutUntouchedListEntries } from './untouched-list-entries.js';
 
 export function comparableRecordedValue(value: unknown): boolean {
   return (
@@ -131,8 +132,19 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
     const previous = prior!.properties!;
     const current = record.properties!;
     const sentCurrent = sentDesiredOf(cmp, current);
+    // An unsettled key's update starts from the live read, so it may remove entries neither
+    // template names.
+    const liveStart = unsettledPropertiesOf(prior!);
     const shows = (key: string): boolean =>
-      !sentValueUnheld(cmp, key, current, sentCurrent, readback);
+      !sentValueUnheld(
+        cmp,
+        key,
+        current,
+        sentCurrent,
+        liveStart.has(key)
+          ? readback
+          : withoutUntouchedListEntries(record.resourceType, key, readback, previous, current)
+      );
     if (candidates.length > 0) {
       const before = prior!.observedProperties!;
       // AWS may have removed the dropped tags already, and not have applied the rest.
@@ -204,7 +216,15 @@ async function sentUnheldMarkKeys(
       properties
     );
     const sent = sentDesiredOf(cmp, properties);
-    return keys.filter((key) => sentValueUnheld(cmp, key, properties, sent, baseline));
+    return keys.filter((key) =>
+      sentValueUnheld(
+        cmp,
+        key,
+        properties,
+        sent,
+        withoutUntouchedListEntries(record.resourceType, key, baseline, properties, properties)
+      )
+    );
   } catch {
     return keys;
   }

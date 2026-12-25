@@ -103,6 +103,7 @@ import {
 } from './passed-secret-display.js';
 import { subtreeTaintedNames } from './cross-stack-taint.js';
 import { computeStackDiff } from './compute-stack-diff.js';
+import type { SettledRead } from '../../../analyzer/moved-grants.js';
 import {
   type CrossStackPreview,
   orderProducersFirst,
@@ -112,11 +113,13 @@ import {
   noEchoFedChildParameters,
   changedChildParameters,
   childParametersReading,
+  passedParameter,
   resolveChildStackParameters,
   recordedTemplateResources,
   healerUnderRecordPrintingBag,
 } from './child-parameters.js';
 import { collectCcApiRoutes } from './routes.js';
+import type { UnsettledSuspectReader } from './unsettled-suspects.js';
 import { childPreflight, childRowRunsEngine } from './node-refusals.js';
 import { nestedTemplatesUnder, templatesMayWriteSsm, type MayWriteSsm } from './run-written-ssm.js';
 
@@ -132,6 +135,7 @@ export async function buildDiffTree(args: {
   ) => Promise<{ adopted: Record<string, ResourceState>; refusals: string[] }>;
   attributeHealerFor?: (stackName: string, region: string) => StaleAttributeHealer;
   liveDbInstanceZoneReaderFor?: (region: string) => LiveDbInstanceZoneReader;
+  readUnsettledSuspects?: UnsettledSuspectReader;
   template: CloudFormationTemplate;
   nestedTemplates: Record<string, string>;
   recursive: boolean;
@@ -140,6 +144,7 @@ export async function buildDiffTree(args: {
   parameters?: Record<string, unknown>;
   parentUnresolvedParameters?: ReadonlySet<string>;
   parentMovedParameters?: ReadonlySet<string>;
+  settledParentParameter?: (name: string) => Promise<SettledRead>;
   parentSecretParameters?: ReadonlySet<string>;
   /** Receives the names of the outputs this stack's deploy moves, once its subtree is walked. */
   onMovedOutputs?: (names: ReadonlySet<string>) => void;
@@ -207,6 +212,7 @@ export async function buildDiffTree(args: {
     parameters,
     parentUnresolvedParameters,
     parentMovedParameters,
+    settledParentParameter,
     parentSecretParameters,
     onMovedOutputs,
     parentRow,
@@ -227,6 +233,7 @@ export async function buildDiffTree(args: {
     previewOrphanAdoption,
     attributeHealerFor,
     liveDbInstanceZoneReaderFor,
+    readUnsettledSuspects,
     ancestorTemplatePaths,
     isNestedChild,
     ssmNameHeal,
@@ -257,6 +264,8 @@ export async function buildDiffTree(args: {
     refusalRecovery
   );
   const template = await stackTagged;
+  const unsettledRefusal = await readUnsettledSuspects?.(stackName, region, state, template);
+  if (unsettledRefusal !== undefined) deployRefusals.push(unsettledRefusal);
   const attributeHealer = unboundHealer;
   const createOnlyPrefetch = prefetchCreateOnlyPropertyPaths(
     templateResourceTypes(recordedTemplateResources(template, state))
@@ -337,6 +346,7 @@ export async function buildDiffTree(args: {
           ...(parameters && { parameters }),
           ...(parentUnresolvedParameters && { parentUnresolvedParameters }),
           ...(parentMovedParameters && { parentMovedParameters }),
+          ...(settledParentParameter && { settledParentParameter }),
           ...(parentSecretParameters && { parentSecretParameters }),
           ...(mayWriteSsm && { mayWriteSsm }),
           ssmWritesBefore,
@@ -428,6 +438,7 @@ export async function buildDiffTree(args: {
     region,
     constructPath: stackDiff.constructPath,
     checkChanges: stackDiff.checkChanges,
+    settledOutput: stackDiff.settledOutput,
     changes: maskPassedSecretChanges(
       changes,
       template,
@@ -693,6 +704,11 @@ export async function buildDiffTree(args: {
         : new Map<string, SsmWrites>();
     const precedingStacks = [...preceding].map((id) => `${stackName}~${id}`);
     const childPreview = crossStackPreview?.seenAfter(precedingStacks);
+    const movedByParent = childMovedParameters.size > 0 && {
+      parentMovedParameters: childMovedParameters,
+      settledParentParameter: (name: string) =>
+        stackDiff.settledValue(passedParameter(resource, name)),
+    };
     const buildChild = (): Promise<DiffTreeNode> =>
       buildDiffTree({
         stackName: childStackName,
@@ -705,7 +721,7 @@ export async function buildDiffTree(args: {
         diffCalculator,
         parameters: childParameters,
         parentUnresolvedParameters: childUnresolvedParameters,
-        ...(childMovedParameters.size > 0 && { parentMovedParameters: childMovedParameters }),
+        ...movedByParent,
         parentSecretParameters: childParametersReading(resource, stackDiff.readsSecret),
         onMovedOutputs: (names) => movedNestedOutputs.set(logicalId, names),
         parentRow: {
@@ -738,6 +754,7 @@ export async function buildDiffTree(args: {
         ...(previewOrphanAdoption && { previewOrphanAdoption }),
         ...(attributeHealerFor && { attributeHealerFor }),
         ...(liveDbInstanceZoneReaderFor && { liveDbInstanceZoneReaderFor }),
+        ...(readUnsettledSuspects && { readUnsettledSuspects }),
         ancestorTemplatePaths: childAncestorTemplatePaths,
         isNestedChild: true,
         ssmNameHeal:
@@ -766,12 +783,11 @@ export async function buildDiffTree(args: {
           inheritedMixedSecretTagKeys: childMixedSecretTagKeys,
         }),
       });
-    childNodes.set(
-      logicalId,
-      await (hasMaskableValues(childDerivedNames)
-        ? withPrintingSecrets(childDerivedNames, buildChild)
-        : buildChild())
-    );
+    const childNode = await (hasMaskableValues(childDerivedNames)
+      ? withPrintingSecrets(childDerivedNames, buildChild)
+      : buildChild());
+    childNodes.set(logicalId, childNode);
+    if (childNode.settledOutput) stackDiff.noteNestedOutputs(logicalId, childNode.settledOutput);
   }
   for (const logicalId of templateChildIds) node.children.push(childNodes.get(logicalId)!);
   onMovedOutputs?.(

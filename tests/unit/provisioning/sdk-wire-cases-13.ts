@@ -1934,6 +1934,7 @@ function nestedContext(topicProvider: SNSTopicProvider): NestedStackProviderCont
     stateBackend: nestedStateBackend as never,
     lockManager: {
       acquireLockWithRetry: async () => true,
+      listRetiringExports: async () => undefined,
       releaseLock: async () => undefined,
     } as never,
     providerRegistry: {

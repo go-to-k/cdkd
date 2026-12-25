@@ -1,3 +1,5 @@
+import { parsedYaml } from '../deployment/secret-redaction/yaml-text.js';
+
 /**
  * A document with a 16+ digit run or a 3-digit exponent keeps the exact string comparison:
  * JSON.parse rounding would make different values equal.
@@ -11,4 +13,12 @@ export function parseJsonDocument(text: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** As `parseJsonDocument`, for a text whose service returns it parsed, which may be YAML too. */
+export function parseDocumentText(text: string): unknown {
+  const json = parseJsonDocument(text);
+  if (json !== undefined || /\d{16}|\d[eE][+-]?\d{3}/.test(text)) return json;
+  const yaml = parsedYaml(text);
+  return yaml !== null && typeof yaml === 'object' ? yaml : undefined;
 }

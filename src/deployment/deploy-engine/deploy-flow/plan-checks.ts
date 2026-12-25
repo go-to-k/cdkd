@@ -649,6 +649,15 @@ export async function refuseInUseExports(
   const reasons = new Map(
     affected.map((a) => [a.exportName, a.reason === 'removed' ? 'removed' : 'changed'] as const)
   );
+  if (engine.options.dryRun !== true) {
+    // Listed before the scan: a consumer that saves its import after the scan then reads them
+    // (go-to-k/cdkd#9308).
+    await engine.lockManager.listRetiringExports(
+      stackName,
+      engine.stackRegion,
+      affected.map((a) => a.exportName)
+    );
+  }
   const inRun = engine.options.inRunStacks;
   const unreadable: Array<{ stackName: string; region: string }> = [];
   const consumers = await scanActiveConsumers(

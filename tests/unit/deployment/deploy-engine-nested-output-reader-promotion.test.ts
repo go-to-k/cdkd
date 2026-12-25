@@ -178,6 +178,7 @@ describe('DeployEngine - readers of a moved nested output (issue #3631)', () => 
       stateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       new DagBuilder(),

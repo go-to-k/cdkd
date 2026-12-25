@@ -544,3 +544,9 @@ function trustedConditionNames(
   for (const name of Object.keys(bag)) if (trusted(name, new Set())) names.add(name);
   return names;
 }
+
+export const conditionsWithout = (
+  conditions: Record<string, boolean>,
+  left: (name: string) => boolean
+): Record<string, boolean> =>
+  Object.fromEntries(Object.entries(conditions).filter(([name]) => !left(name)));

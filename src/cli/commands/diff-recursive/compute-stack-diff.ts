@@ -48,6 +48,8 @@ import {
   type MaskedInputSources,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
+import { movedPermissionReads, withoutInputs } from './moved-permissions.js';
+import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
 import { producerStatesFrom } from './producer-states-from.js';
@@ -77,6 +79,7 @@ import {
 } from './printing.js';
 import {
   bindParametersAndConditions,
+  conditionsWithout,
   unknownConditionNames,
   warnConditionsOverResolvedText,
   warnMovedConditions,
@@ -87,21 +90,17 @@ import { trustedResourceNames } from './trust.js';
 import { takenFnIfArms } from '../../../deployment/recreate-target-readers.js';
 import { createSecretReaders } from './secret-readers.js';
 import { namingJudges, recordNoEchoParameterNeedles } from './naming-judges.js';
-import { movedOutputsReader } from './moved-outputs.js';
 import { maskedForDisplay } from './masked-for-display.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { previewNoEchoMacChanges } from './noecho-macs.js';
 import {
-  markProducerTaint,
   type MovedInputs,
   type MovedValueInput,
   movedValueReader,
   namesCondition,
   readsPreviewedOutput,
-  recordProducerPreview,
 } from '../../../analyzer/cross-stack-preview.js';
-import { producerReadsSecretFedName } from './cross-stack-taint.js';
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
 import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
 import { memoizeCrossStackStateReads } from '../scrub/cross-stack-refusals.js';
@@ -119,12 +118,6 @@ import { noteNoEchoMoves, noteUnchangedNoEchoReaders } from './noecho-notes.js';
 import { heldVersionSources } from '../../../deployment/same-content-versions.js';
 
 type BoundInputs = Awaited<ReturnType<typeof bindParametersAndConditions>>;
-
-const conditionsWithout = (
-  conditions: Record<string, boolean>,
-  left: (name: string) => boolean
-): Record<string, boolean> =>
-  Object.fromEntries(Object.entries(conditions).filter(([name]) => !left(name)));
 
 function once<T>(run: () => Promise<T>): () => Promise<T> {
   let result: Promise<T> | undefined;
@@ -380,7 +373,9 @@ async function stackDiffOf(
       printingSecrets?: RecordedSecretValues,
       crossStackReads?: Map<string, CrossStackRead>,
       redactedAttributeReads?: RedactedAttributeRead[],
-      backend: S3StateBackend = stateBackend
+      backend: S3StateBackend = stateBackend,
+      records?: Readonly<Record<string, ResourceState>>,
+      inputs?: Readonly<Record<string, unknown>>
     ) =>
     async (value: unknown): Promise<unknown> => {
       const context: ResolverContext = {
@@ -397,17 +392,17 @@ async function stackDiffOf(
         ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
         ...(secretStandInTokens && { secretStandInTokens }),
         template: effectiveTemplate,
-        resources: currentState.resources,
+        resources: records ?? currentState.resources,
         stateBackend: backend,
         stackName,
         ...(crossStackPreview && { crossStackPreview }),
-        ...(movedInputs && { movedInputs }),
+        ...(movedInputs && { movedInputs: withoutInputs(movedInputs, inputs) }),
         stackIdTail: () => stackIdTailOf(currentState, stackName),
         stackIdOverride: () => currentState?.signalReceiverStackId,
         bestEffort: true,
         // Pass parameters and defaults as the deploy does, or `Ref`s to them diff as spurious
         // UPDATEs.
-        ...(mergedParameters && { parameters: mergedParameters }),
+        ...(mergedParameters && { parameters: { ...mergedParameters, ...inputs } }),
         ...(conditions && { conditions }),
         // Secret `{{resolve:...}}` refs stay unresolved: state stores the expression, and
         // resolving would print plaintext.
@@ -879,45 +874,51 @@ async function stackDiffOf(
     ...(movedInputs && { movedInputs }),
   };
   const holdsSecret = (text: string): boolean => printing.mask(text) !== text;
-  const noEchoOutputs = new Set(
-    compareNoEchoOutputs(currentState.outputs, resolved.outputs).masked
-  );
-  const movedOutputs = movedOutputsReader({
-    plannedMoves,
+  const ownOutputs = {
+    planned: plannedMoves,
     stackName,
-    template,
     desiredOutputs: resolved.outputs,
     storedOutputs: currentState.outputs,
-    outputTemplateValues,
     holdsSecret,
-    noEchoOutputs,
+    noEchoOutputs: new Set(compareNoEchoOutputs(currentState.outputs, resolved.outputs).masked),
     readsUnknownPreview: readsUnknownRunValue,
+  };
+  const movedOutputs = movedOutputsReader({
+    ...ownOutputs,
+    declaredTemplate: template,
+    outputTemplateValues,
+  });
+  await previewOutputsForOthers({
+    ...ownOutputs,
+    preview: crossStackPreview,
+    record: recordCrossStackPreview,
+    region,
+    resolve: resolveFn,
+    secretFedNames,
+    storedExportNames: currentState.exportNames,
   });
 
-  const readsSecretFed = producerReadsSecretFedName(secretFedNames);
-  const producer = {
-    stackName,
+  const { movedGrants, ...permissionReads } = movedPermissionReads({
+    changes,
+    records: stateForDiff.resources,
     template: effectiveTemplate,
-    desiredOutputs: resolved.outputs,
-    storedOutputs: currentState.outputs,
-    ...(readsSecretFed && { readsSecretFedName: readsSecretFed }),
-  };
-  if (crossStackPreview && recordCrossStackPreview) {
-    await recordProducerPreview(crossStackPreview, region, resolveFn, {
-      ...producer,
-      changes,
-      state: stateForDiff,
-      ...(knownConditions !== undefined && { conditions: knownConditions }),
-      ...(settledConditions !== undefined && { settledConditions }),
-      ...(movedInputs && { movedInputs }),
-      holdsSecret,
-      noEchoOutputs,
-      readsUnknownPreview: readsUnknownRunValue,
-      storedExportNames: currentState.exportNames,
-    });
-  } else if (crossStackPreview && readsSecretFed) {
-    await markProducerTaint(crossStackPreview, resolveFn, producer);
-  }
+    resolve: (value, records, inputs) =>
+      resolveRecordingInto(
+        diffSecrets,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        records,
+        inputs
+      )(value),
+    plannedOutputs: resolved.outputs,
+    movedInputs,
+    fromParent: options.settledParentParameter,
+    noEcho: noEchoParametersOf(template),
+    mask: printing.mask,
+    readsSecret: secretReaders.holds,
+  });
 
   for (const reason of removedReads) warnOfRefusal(logger, stackName, printing.mask(reason));
 
@@ -962,8 +963,10 @@ async function stackDiffOf(
       knownConditions,
       options.replaceResources,
       movedInputs && ((value) => namesCondition(value, movedInputs.conditions)),
-      secretReaders.holds
+      secretReaders.holds,
+      movedGrants
     ),
+    ...permissionReads,
     outputChanges: shown.outputChanges,
     adoptedOrphans,
     adoptedRecords,

@@ -259,6 +259,7 @@ function deps(client: AwsClients['cloudFormation']) {
     } as unknown as S3StateBackend,
     lockManager: {
       async acquireLockWithRetry() {},
+      async listRetiringExports() {},
       async releaseLock() {},
     } as unknown as LockManager,
     uploadOpts: { stateBucket: 'b' },

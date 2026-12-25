@@ -1659,6 +1659,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-revert-untouched-list-entries",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert-vpc",
       "annotated": true,
       "scenarios": [
@@ -3734,6 +3739,11 @@
       "scenarios": []
     },
     {
+      "name": "rendered-definition-secrets",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "replace-delete-first-failed-rollback",
       "annotated": false,
       "scenarios": []
@@ -5655,6 +5665,7 @@
     "drift-revert-nested-write-only",
     "drift-revert-readback-placeholders",
     "drift-revert-storage-lens",
+    "drift-revert-untouched-list-entries",
     "drift-rotation-schedule-revert",
     "drift-s3-fresh-bucket-baseline",
     "drift-sdk-unset-keys",
@@ -5909,6 +5920,7 @@
     "remove-protection-journaled-orphan",
     "rename-refactor",
     "renamed-named-table-create-advice",
+    "rendered-definition-secrets",
     "replace-delete-first-failed-rollback",
     "replace-predelete-snapshot-failed-rollback",
     "replace-resource-flag",

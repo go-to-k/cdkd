@@ -61,6 +61,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'transient',
     why: 'A comparison record for the diff, never saved.',
   },
+  'src/analyzer/moved-grants.ts#settleWithin': {
+    sites: 2,
+    kind: 'transient',
+    why: 'A copy that answers a moved attribute for the permission check, never saved.',
+  },
   'src/analyzer/orphan-rewriter/rewrite.ts#rewriteResourceReferences': {
     sites: 1,
     kind: 'rename',
@@ -151,7 +156,7 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'rename',
     why: 'Repoints moved dependency values of the existing bag.',
   },
-  'src/deployment/rollback-executor/replay-failed.ts#keptAccessKeyRecord': {
+  'src/deployment/rollback-executor/plan/failed-ops.ts#keptAccessKeyRecord': {
     sites: 1,
     kind: 'mask',
     why: 'The orphan row of a kept key no state held: an empty bag claims no value.',

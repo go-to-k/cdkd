@@ -41,14 +41,14 @@ export function notComparedReason(
         : `. ${refusedRemedy}`),
     noEchoParameter:
       `its state holds the value of a NoEcho parameter, or of a custom resource's attribute declared NoEcho, only as the redaction mask${noEchoPathsClause(record)}, ` +
-      'so that value was not compared — every other property was (permanent by design)',
+      'so that value, and any text around it, was not compared — every other property was (permanent by design)',
     maskedEcho:
       `AWS echoes a secret into a property the template does not set${maskedEchoPathsClause(record)}, ` +
-      'which its state holds only as the redaction mask, so that value was not compared — ' +
+      'which its state holds only as the redaction mask, so that value, and any text around it, was not compared — ' +
       'every other property was (permanent by design)',
     derivedSecret:
       `its state holds a secret value, or one built from a secret (an Fn::Split piece, an Fn::Base64 encoding, a join of several, an import from another stack) only as the redaction mask${derivedSecretPathsClause(record)}, ` +
-      'so that value was not compared — every other property was (permanent by design)',
+      'so that value, and any text around it, was not compared — every other property was (permanent by design)',
     secretInRecord:
       'its state holds a name or a value the comparison needs only as a secret reference or the ' +
       'redaction mask, so the property the warning names was not compared — every other property ' +

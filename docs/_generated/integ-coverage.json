@@ -1382,6 +1382,7 @@
         "parameter-held-reference",
         "recreate-nested-logical-id-collision",
         "remove-protection-journaled-orphan",
+        "require-approval-broadening",
         "rollback-invalid-refusal",
         "rollback-nested-cross-region-secret",
         "scrub-nested-child",
@@ -1466,6 +1467,9 @@
           "literal"
         ],
         "remove-protection-journaled-orphan": [
+          "literal"
+        ],
+        "require-approval-broadening": [
           "literal"
         ],
         "rollback-invalid-refusal": [
@@ -4791,6 +4795,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-cc-sg-rule-direction",
+        "drift-revert-untouched-list-entries",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-instance",
@@ -4837,6 +4842,7 @@
         "redshift-cluster-getatt",
         "remove-protection",
         "remove-protection-journaled-orphan",
+        "require-approval-broadening",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
@@ -4944,6 +4950,9 @@
         "drift-revert-cc-sg-rule-direction": [
           "l1",
           "literal"
+        ],
+        "drift-revert-untouched-list-entries": [
+          "l1"
         ],
         "drift-revert-vpc": [
           "l2"
@@ -5100,6 +5109,10 @@
           "l2"
         ],
         "remove-protection-journaled-orphan": [
+          "l1",
+          "literal"
+        ],
+        "require-approval-broadening": [
           "l1",
           "literal"
         ],
@@ -6573,6 +6586,7 @@
         "drift-revert-batch-fargate",
         "drift-revert-cc-sg-rule-direction",
         "drift-revert-create-only",
+        "drift-revert-untouched-list-entries",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "drift-sibling-recapture-subnet-ipv6",
@@ -6681,6 +6695,7 @@
         "remove-protection-journaled-orphan",
         "replace-snapshot-failed-rollback",
         "replacement-rename-onto-holder",
+        "require-approval-broadening",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-launch-template-version",
@@ -6882,6 +6897,9 @@
           "literal"
         ],
         "drift-revert-create-only": [
+          "l1"
+        ],
+        "drift-revert-untouched-list-entries": [
           "l1"
         ],
         "drift-revert-vpc": [
@@ -7236,6 +7254,9 @@
         "replacement-rename-onto-holder": [
           "l1",
           "literal"
+        ],
+        "require-approval-broadening": [
+          "l1"
         ],
         "resource-timeout-stops-retries": [
           "l2",
@@ -9850,6 +9871,7 @@
         "drift-revert",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
+        "drift-revert-untouched-list-entries",
         "drift-sdk-unset-keys",
         "drift-unread-properties",
         "drift-verbatim-readback",
@@ -9959,6 +9981,7 @@
         "recreate-via-cc-api",
         "recreate-via-sdk-provider",
         "ref-shape-compound-cc-ids",
+        "rendered-definition-secrets",
         "replace-delete-first-failed-rollback",
         "replaced-delete-failed-rollback",
         "require-approval-broadening",
@@ -10201,6 +10224,9 @@
           "l2"
         ],
         "drift-revert-readback-placeholders": [
+          "l2"
+        ],
+        "drift-revert-untouched-list-entries": [
           "l2"
         ],
         "drift-sdk-unset-keys": [
@@ -10550,6 +10576,10 @@
         "ref-shape-compound-cc-ids": [
           "l1"
         ],
+        "rendered-definition-secrets": [
+          "l2",
+          "literal"
+        ],
         "replace-delete-first-failed-rollback": [
           "l2",
           "literal"
@@ -10559,6 +10589,7 @@
           "literal"
         ],
         "require-approval-broadening": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -11085,6 +11116,7 @@
           "l2"
         ],
         "destroy-force-quit-inflight": [
+          "l1",
           "l2"
         ],
         "destroy-nested-cross-region": [
@@ -11451,6 +11483,7 @@
         "refactor-lambda-version",
         "rename-refactor",
         "replaced-user-of-removed-resource",
+        "require-approval-broadening",
         "rollback-deferred-old-gone",
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
@@ -11988,6 +12021,9 @@
           "literal"
         ],
         "replaced-user-of-removed-resource": [
+          "l2"
+        ],
+        "require-approval-broadening": [
           "l2"
         ],
         "rollback-deferred-old-gone": [
@@ -14768,6 +14804,7 @@
           "l2"
         ],
         "destroy-force-quit-inflight": [
+          "l1",
           "l2"
         ],
         "diff-cross-stack-ssm": [
@@ -15069,6 +15106,7 @@
           "literal"
         ],
         "require-approval-broadening": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -15344,6 +15382,7 @@
         "bench-ccapi",
         "cc-removal-end-states",
         "migrate-from-cfn",
+        "rendered-definition-secrets",
         "ssm-document-replace",
         "wide-independent"
       ],
@@ -15359,6 +15398,10 @@
         ],
         "migrate-from-cfn": [
           "l1"
+        ],
+        "rendered-definition-secrets": [
+          "l1",
+          "literal"
         ],
         "ssm-document-replace": [
           "l1",
@@ -15499,6 +15542,7 @@
         "replaced-queue-topic-failed-rollback",
         "replacement-fanout",
         "replacement-immutable-name",
+        "require-approval-broadening",
         "retain-orphan-redeploy",
         "retain-orphan-secret",
         "rollback-attribute-only-revert",
@@ -15983,6 +16027,10 @@
         "replacement-immutable-name": [
           "l1",
           "l2",
+          "literal"
+        ],
+        "require-approval-broadening": [
+          "l1",
           "literal"
         ],
         "retain-orphan-redeploy": [
@@ -16550,6 +16598,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "iam-propagation-stress",
         "import-attribute-readback-final",
+        "rendered-definition-secrets",
         "replacement-immutable-name",
         "rollback-launch-template-version",
         "secret-substring-literal",
@@ -16569,6 +16618,10 @@
         ],
         "import-attribute-readback-final": [
           "l1"
+        ],
+        "rendered-definition-secrets": [
+          "l1",
+          "literal"
         ],
         "replacement-immutable-name": [
           "l2",

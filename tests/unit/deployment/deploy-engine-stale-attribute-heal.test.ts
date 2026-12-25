@@ -143,7 +143,7 @@ describe('DeployEngine - heals a stale attribute map on a Fn::GetAtt miss (#1852
   const makeEngine = (options: Record<string, unknown> = {}) =>
     new DeployEngine(
       mockStateBackend as never,
-      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
+      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn(), listRetiringExports: vi.fn(async () => undefined) } as never,
       mockDagBuilder as never,
       mockDiffCalculator as never,
       mockProviderRegistry as never,

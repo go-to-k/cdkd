@@ -46,7 +46,8 @@ describe('orphans carry-through fence (#2934)', () => {
         const body = source.slice(from, end);
         // `resources: {}` is the seed for a stack with no state, so it has nothing to carry
         // forward.
-        if (body.includes('resources:') && !/resources:\s*\{\}/.test(body)) out.push(body);
+        // `resources,` is the shorthand form of the same field.
+        if (/\bresources\s*[:,]/.test(body) && !/resources:\s*\{\}/.test(body)) out.push(body);
       }
       from = source.indexOf(marker, from + marker.length);
     }

@@ -94,6 +94,8 @@ export function redactByPath(
   secretExpressions: ReadonlySet<string>,
   bagIsSameGeneration: boolean
 ): unknown {
+  // A snapshot masked there knew of no reference that stands for what AWS holds.
+  if (bag === SECRET_MASK && rules.sourceIsTemplate !== true) return bag;
   if (isDynamicReferenceString(source) && typeof bag === 'string') {
     // A TEMPLATE source can hold public ssm references, which must stay RESOLVED in state or every
     // diff differs.

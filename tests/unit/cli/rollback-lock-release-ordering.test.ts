@@ -193,6 +193,7 @@ function installReplayableSetup(
     },
     lockManager: {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock,
     },
     awsClients: {},
@@ -282,10 +283,13 @@ describe('rollbackCommand releases the lock BEFORE unregistering its signal hand
     const setup = await setupMock.mock.results[0]!.value;
     const saveState = setup.stateBackend.saveState as ReturnType<typeof vi.fn>;
     expect(saveState).toHaveBeenCalled();
-    const saved = saveState.mock.calls[0]![2] as Record<string, unknown>;
+    // The first save is the marker before the delete (go-to-k/cdkd#9242): every save drops it.
+    for (const call of saveState.mock.calls) {
+      expect('skippedOutputs' in (call[2] as Record<string, unknown>)).toBe(false);
+    }
+    const saved = saveState.mock.calls.at(-1)![2] as Record<string, unknown>;
     expect(saved['stackName']).toBe(STACK);
     expect(saved['resources']).toEqual({});
-    expect('skippedOutputs' in saved).toBe(false);
   });
 
   it('...and DROPS it on the fresh-ETag RETRY save too (issue #2740, round 6 n18)', async () => {
@@ -302,12 +306,12 @@ describe('rollbackCommand releases the lock BEFORE unregistering its signal hand
 
     await rollbackCommand(STACK, baseOpts);
 
-    expect(saveState).toHaveBeenCalledTimes(2);
+    // The marker save before the delete (lost, then retried), then the step's save.
+    expect(saveState).toHaveBeenCalledTimes(3);
     for (const call of saveState.mock.calls) {
-      const payload = call[2] as Record<string, unknown>;
-      expect(payload['resources']).toEqual({});
-      expect('skippedOutputs' in payload).toBe(false);
+      expect('skippedOutputs' in (call[2] as Record<string, unknown>)).toBe(false);
     }
+    expect((saveState.mock.calls.at(-1)![2] as Record<string, unknown>)['resources']).toEqual({});
   });
 
   it('DELIBERATE: a Ctrl-C landing during the release does not fail the rollback', async () => {

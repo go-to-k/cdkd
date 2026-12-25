@@ -105,6 +105,7 @@ describe('DeployEngine - a leaf EMBEDDING a NoEcho custom-resource value is posi
     };
     mockLockManager = {
       acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     };
     mockDagBuilder = {

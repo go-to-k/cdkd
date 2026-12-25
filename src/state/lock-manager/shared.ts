@@ -82,3 +82,11 @@ export function isLockInfoExpired(lockInfo: LockInfo): boolean {
   if (!Number.isFinite(lockInfo.expiresAt)) return true;
   return Date.now() >= lockInfo.expiresAt;
 }
+
+/** A `retiringExports` cdkd did not write, a list holding a non-string included, lists every name. */
+export function lockRetiresExport(lockInfo: LockInfo, exportName: string): boolean {
+  const listed: unknown = lockInfo.retiringExports;
+  if (listed === undefined) return false;
+  if (!Array.isArray(listed) || listed.some((name) => typeof name !== 'string')) return true;
+  return listed.includes(exportName);
+}

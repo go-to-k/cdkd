@@ -18,5 +18,13 @@ export class ProducerStack extends cdk.Stack {
         'Exported by Producer; imported by Consumer via Fn::ImportValue to ' +
         'exercise the strong-reference destroy refusal.',
     });
+
+    // #9308: a second export the verify script adds and then removes, so a deploy lists it in its lock.
+    if (process.env.CDKD_INTEG_RETIRING_PROBE === '1') {
+      new cdk.CfnOutput(this, 'IntegRetiringProbeOutput', {
+        value: bucket.bucketName,
+        exportName: 'IntegRetiringProbe',
+      });
+    }
   }
 }

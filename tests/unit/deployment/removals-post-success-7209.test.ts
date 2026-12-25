@@ -226,6 +226,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
         warmConnections: vi.fn().mockResolvedValue(undefined),
       } as unknown as never,
       {
+        listRetiringExports: vi.fn(async () => undefined),
         acquireLockWithRetry: vi.fn(async () => {
           if (lockFails) throw new Error('LockError: held by another deploy');
         }),

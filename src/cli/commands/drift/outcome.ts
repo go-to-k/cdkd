@@ -47,6 +47,8 @@ export type DriftOutcome =
       /** Deliberately unredacted for `provider.update`; never print or persist it raw. */
       awsProperties: Record<string, unknown>;
       withheld?: WithheldMembers;
+      /** Masks the first key of a readback path that may show a secret which left its place. */
+      withoutStrayKeys?: (path: string) => string;
       secrets: RecordedSecretValues;
       /** Display-only masking: `changes` stays raw because --accept writes `awsValue` into state. */
       printingNeedles?: RecordedSecretValues;
