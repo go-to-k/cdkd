@@ -1,3 +1,4 @@
+import { createOnlyReadFailed, createOnlyUnconfirmed } from './create-only-messages.js';
 import {
   heldKeyVerdicts,
   heldRotationNote,
@@ -41,7 +42,6 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { awaitPendingLambdaFunctionsReferencedBy } from '../../../provisioning/lambda-pending-functions.js';
 import {
   type FreshNoEchoCeilingVerdict,
-  grantSentence,
   isReplacementCeiling,
   keyOrderFreeJson,
   liveHoldsFreshLeaves,
@@ -609,14 +609,7 @@ export async function provisionUpdate(
       }
       if (verdict === 'read-failed') {
         const denied = read !== undefined && 'failure' in read ? read.denied : undefined;
-        throw markNonRetryable(
-          new CdkdError(
-            denied !== undefined
-              ? safeMsg`${logicalId}.${pc.path} is a create-only property a NoEcho parameter feeds, and reading the resource back from AWS to compare it failed. cdkd does not replace a resource on a failed read. ${grantSentence(denied)} the deploy.`
-              : safeMsg`${logicalId}.${pc.path} is a create-only property a NoEcho parameter feeds, and reading the resource back from AWS to compare it failed. cdkd does not replace a resource on a failed read: re-run the deploy.`,
-            'NOECHO_READBACK_FAILED'
-          )
-        );
+        throw createOnlyReadFailed(logicalId, pc.path, denied);
       }
       if (verdict === 'held') {
         parameterHeldKeys.add(pc.path);
@@ -647,11 +640,7 @@ export async function provisionUpdate(
           late.declined.add(pc.path);
         }
         const why = verdict === 'differs' ? late.differsWhy(pc.path) : verdict;
-        engine.logger.warn(
-          staleOnly
-            ? safeMsg`${logicalId}.${pc.path} is a create-only property whose recorded value is only the NoEcho mask, and cdkd cannot confirm AWS holds its current value (${why}). It is not replaced, so a change to that value is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
-            : safeMsg`${logicalId}.${pc.path} is a create-only property fed by a NoEcho parameter, and cdkd cannot confirm AWS holds its current value (${why}). It is not replaced, so a change to that value is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
-        );
+        engine.logger.warn(createOnlyUnconfirmed(logicalId, pc.path, why, staleOnly));
       }
       parameterSettledPaths.add(pc.path);
       lowered.push({ ...pc, requiresReplacement: false });

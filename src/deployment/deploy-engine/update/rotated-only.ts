@@ -10,6 +10,7 @@ import type { FreshNoEchoLeaf } from '../../secret-redaction/fresh-noecho.js';
 import type { RecordedSecretValues } from '../../secret-redaction/pairs.js';
 import { referenceTokensIn } from '../../reference-provenance-record.js';
 import { valueAtCoordinate } from '../../secret-redaction.js';
+import { mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 
 function decoded(text: string): string | undefined {
   const plain = Buffer.from(text, 'base64').toString('utf8');
@@ -17,8 +18,9 @@ function decoded(text: string): string | undefined {
 }
 
 const holdsReferenceText = (text: string): boolean => {
-  const inner = text.includes('{{resolve:') || text === '' ? undefined : decoded(text);
-  return inner === undefined ? text.includes('{{resolve:') : holdsReferenceText(inner);
+  if (mentionsDynamicReference(text)) return true;
+  const inner = text === '' ? undefined : decoded(text);
+  return inner !== undefined && holdsReferenceText(inner);
 };
 
 /** Whether `live` is the text around the secrets, with any value but a reference where they stand. */
@@ -48,7 +50,7 @@ async function heldParameterValues(
   const values: unknown[] = [];
   for (const [name, value] of Object.entries(parameterValues ?? {})) {
     if (engine.options.passedParameterClasses?.get(name) === 'held') values.push(value);
-    else if (typeof value === 'string' && value.includes('{{resolve:')) {
+    else if (typeof value === 'string' && mentionsDynamicReference(value)) {
       const own: ResolverContext = {
         ...context,
         recordedSecretValues: new Map(),
