@@ -245,6 +245,10 @@ describe('a member whose filled value is not one constant', () => {
     const sent = requires({ Name: 'a' });
     expect(drifted(type, sent, requires({ Name: 'a', Version: '2' }))).toEqual(clean);
     expect(drifted(type, sent, requires({ Name: 'b', Version: '2' }))).toEqual(reported);
+    const mixed = requires({ Name: 'a', Version: '1' }, { Name: 'b' });
+    const read = (a: string) => requires({ Name: 'b', Version: '3' }, { Name: 'a', Version: a });
+    expect(drifted(type, mixed, read('1'))).toEqual(clean);
+    expect(drifted(type, mixed, read('2'))).toEqual(reported);
     const [one, two] = [requires({ Name: 'a', Version: '1' }), requires({ Name: 'a', Version: '2' })];
     expect(drifted(type, one, two, sent)).toEqual(reported);
   });

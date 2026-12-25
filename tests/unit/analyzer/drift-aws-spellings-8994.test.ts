@@ -164,6 +164,19 @@ describe('list-element values that follow another property (#9186)', () => {
     expect(drift(type, sent!, set!)).not.toEqual([]);
   });
 
+  it('spells the strategies of each EMR task fleet as its own template entry', () => {
+    const fleets = (...strategies: string[]) => ({
+      Instances: {
+        TaskInstanceFleets: strategies.map((AllocationStrategy) => ({
+          LaunchSpecifications: { SpotSpecification: { AllocationStrategy } },
+        })),
+      },
+    });
+    const sent = fleets('lowest-price', 'diversified');
+    expect(drift('AWS::EMR::Cluster', sent, fleets('LOWEST_PRICE', 'DIVERSIFIED'))).toEqual([]);
+    expect(drift('AWS::EMR::Cluster', sent, fleets('LOWEST_PRICE', 'LOWEST_PRICE'))).not.toEqual([]);
+  });
+
   it('keeps the owner of every rule beside a change, which --accept records whole', () => {
     const type = 'AWS::EC2::SecurityGroup';
     const group = (...rules: object[]) => ({ SecurityGroupIngress: rules });
