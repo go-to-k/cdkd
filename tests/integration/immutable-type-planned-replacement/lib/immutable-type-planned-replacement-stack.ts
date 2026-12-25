@@ -20,7 +20,6 @@ export class ImmutableTypePlannedReplacementStack extends cdk.Stack {
         segmentDurationSeconds: process.env.CDKD_TEST_UPDATE === 'true' ? 4 : 6,
       },
     });
-    // Reads the replaced resource, so the deploy has to run it after the replacement.
     new ssm.CfnParameter(this, 'Reader', { type: 'String', value: config.attrArn });
   }
 }
