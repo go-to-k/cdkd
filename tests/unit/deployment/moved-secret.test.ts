@@ -29,6 +29,17 @@ describe('movedSecretTest', () => {
     expect(moved.name('Other', 'x-q7Z')).toBe(false);
   });
 
+  it('takes a public name for no secret, though a masked member has the same value', () => {
+    const publicTokens = new Set(['us-east-1']);
+    const live = { A: 'us-east-1', B: 'us-east-1', C: 'q7Z' };
+    const moved = testOf({ A: '***' }, live, { publicTokens });
+    expect(moved.value(['B'], 'us-east-1')).toBe(false);
+    expect(moved.name('A', 'us-east-1-x')).toBe(false);
+    const resolved = testOf({ A: REF }, live, { publicTokens, resolved: { A: 'us-east-1' } });
+    expect(resolved.value(['B'], 'us-east-1')).toBe(false);
+    expect(testOf({ A: '***' }, live).value(['B'], 'us-east-1')).toBe(true);
+  });
+
   it('takes an empty, null or public text for no secret', () => {
     for (const held of ['', null, 'b', {}]) {
       const moved = testOf({ Env: { A: '***', B: 'b' } }, { Env: { A: held, C: 'v' } });

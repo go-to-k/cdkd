@@ -64,6 +64,7 @@ import { withholdUnexplained } from './withheld-members.js';
 
 interface CompareDriftReadbackArgs {
   region: string;
+  stackName?: string;
   resolvePrincipalUniqueId: PrincipalUniqueIdResolver;
   outcomes: DriftOutcome[];
   logger: ConsoleLogger;
@@ -86,6 +87,7 @@ interface CompareDriftReadbackArgs {
 export async function compareDriftReadback(args: CompareDriftReadbackArgs): Promise<void> {
   const {
     region,
+    stackName,
     resolvePrincipalUniqueId,
     outcomes,
     logger,
@@ -263,6 +265,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       baseline,
       resolved: comparisonBaseline,
       properties: resource.properties ?? {},
+      publicTokens: new Set([region, ...(stackName === undefined ? [] : [stackName])]),
       ...(!useObserved && { neverRead: getSettledWriteOnlyPropertyPaths(resource.resourceType) }),
     },
     aws,

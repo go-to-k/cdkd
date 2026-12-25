@@ -610,7 +610,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
 
 /** Finds what may be a secret that left its place, if a caller asks for it. */
 function movedTestOf(
-  { bag, readback = bag, properties, moved }: OffTemplateEchoInput,
+  { bag, readback = bag, properties, moved, publicTokens }: OffTemplateEchoInput,
   isSecretReference: SecretReferenceTest
 ): MovedSecretTest | undefined {
   if (moved === undefined) return undefined;
@@ -620,6 +620,7 @@ function movedTestOf(
       baseline: snapshot ?? properties,
       properties,
       ...(snapshot === undefined && { neverRead }),
+      publicTokens,
       placed: new Set([...(isRenderedElsewhere(properties) ? RENDERED_DEFINITION_KEYS : [])]),
     },
     readback,

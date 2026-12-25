@@ -24,6 +24,8 @@ export interface MovedSecretRecord {
   readonly properties: Bag;
   /** Paths AWS never returns, so their absence tells nothing. */
   readonly neverRead?: ReadonlyArray<readonly string[]>;
+  /** Texts that are public even where a secret has the same value, such as the Region. */
+  readonly publicTokens?: ReadonlySet<string> | undefined;
   /** Properties whose secrets another pass finds by their place. */
   readonly placed?: ReadonlySet<string>;
 }
@@ -85,7 +87,14 @@ export function movedSecretTest(
   live: Bag,
   isSecretReference: (token: string) => boolean
 ): MovedSecretTest {
-  const { baseline, resolved = baseline, properties, neverRead = [], placed } = record;
+  const {
+    baseline,
+    resolved = baseline,
+    properties,
+    neverRead = [],
+    publicTokens,
+    placed,
+  } = record;
   const holdsReference = (text: string): boolean =>
     dynamicReferenceSpans(text).some(({ start, end }) => isSecretReference(text.slice(start, end)));
   const publicTexts = new Map<string, ReadonlySet<string>>();
@@ -120,6 +129,7 @@ export function movedSecretTest(
     if (typeof held === 'object') return isKnown;
     const text = String(held as string | number | boolean);
     if (text === '' || textsOf(key).has(text)) return false;
+    if (publicTokens?.has(text) === true) return true;
     (isKnown ? known : needles).add(text);
     return true;
   };
@@ -138,7 +148,12 @@ export function movedSecretTest(
       const leaf = valueAt(held, path);
       recorded.add(String(leaf));
       const value = valueAt(resolved[key], path);
-      if (typeof value === 'string' && value !== '' && !isSecretText(value)) {
+      if (
+        typeof value === 'string' &&
+        value !== '' &&
+        !isSecretText(value) &&
+        publicTokens?.has(value) !== true
+      ) {
         (mentionsMask(String(leaf)) ? needles : known).add(value);
       }
       const listed = path.findIndex((segment) => typeof segment === 'number');

@@ -382,7 +382,10 @@ export function acceptRefusalReason(
     );
   }
   if (!valueMentionsDynamicReference(change.stateValue)) {
-    return 'cdkd cannot tell whether it shows a secret of this property that moved';
+    return (
+      'cdkd cannot tell whether it shows the value of a secret dynamic reference, or a secret of ' +
+      'this property that moved'
+    );
   }
   return (
     'it carries a secret dynamic reference and the value AWS currently holds is not the one ' +
