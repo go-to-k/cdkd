@@ -26,6 +26,7 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { aws, kms, logged, resetDoubles } from './_held-reference-doubles.js';
+import type { Bag } from './_held-reference-harness.js';
 import {
   EVERY,
   keyOf,
@@ -75,10 +76,66 @@ describe.each(['y', 'yval', 'twin'] as const)('edit %s', (move) => {
 
 it('met edits that are not sent', () => expect(stale).toBeGreaterThan(300));
 
-it.each(['fnbYQ', 'udbY', 'tdXbYQ', 'ecb'])('%s: an unchanged stack gets no note', async (form) => {
-  const row: Row = { form, text: 'secret', level: 'outread', reported: true, usable: true };
-  const w = worldOf(row);
-  await deploy(w, row, 'same');
-  await deploy(w, row, 'same');
-  expect(logged.warn.filter((line) => line.includes('output of a nested stack'))).toEqual([]);
+describe('unchanged', () => {
+  it.each(rows.map((row) => [nameOf(row), row] as const))('%s', async (_name, row) => {
+    kms.usable = row.usable;
+    if (row.text.startsWith('short')) aws.secret.short = SHORT_VALUE;
+    const w = worldOf(row);
+    await deploy(w, row, 'same');
+    for (let i = 0; i < 2; i++) {
+      await deploy(w, row, 'same');
+      expect(logged.warn.filter((line) => line.includes('output of a nested stack'))).toEqual([]);
+    }
+  });
+});
+
+describe('the stack whose output is read takes', () => {
+  const SECRET = (field: string): string => `{{resolve:secretsmanager:app:SecretString:${field}::}}`;
+  const mixed = (field: string): string => `a ${SECRET(field)} b {{resolve:ssm:/app/public:1}}`;
+  const echo = (w: World, given: unknown, more: Bag = {}, declared: Bag = {}): Bag =>
+    w.nested(
+      {
+        Parameters: { Y: { Type: 'String' }, ...declared },
+        Resources: { W: { Type: 'AWS::CloudFormation::WaitConditionHandle', Properties: {} } },
+        Outputs: { YO: { Value: { Ref: 'Y' } } },
+      },
+      { Y: given, ...more }
+    );
+  const outputOf = (id: string): Bag => ({ 'Fn::GetAtt': [id, 'Outputs.YO'] });
+  const X = { Type: 'String', NoEcho: true };
+  const CASES: Record<string, (w: World) => Bag> = {
+    'the reference': (w) => ({ A: echo(w, { Ref: 'Y' }) }),
+    'a hidden output itself': (w) => ({ B: echo(w, { Ref: 'Y' }), A: echo(w, outputOf('B')) }),
+    'a `NoEcho` value beside it': (w) => ({
+      A: echo(w, { Ref: 'Y' }, { X: { Ref: 'X' } }, { X }),
+    }),
+  };
+  const notes = (): string[] => logged.warn.filter((l) => l.includes('output of a nested stack'));
+
+  it.each(
+    Object.keys(CASES).flatMap((name) => [true, false].map((usable) => [name, usable] as const))
+  )('%s, key %s: a note for an edit only', async (name, usable) => {
+    kms.usable = usable;
+    const w = new World();
+    const template = (field: string): Bag => ({
+      Parameters: { Y: { Type: 'String', Default: mixed(field) }, X: { ...X, Default: 'hidden' } },
+      Resources: {
+        ...CASES[name]!(w),
+        F: {
+          Type: 'AWS::RDS::DBInstance',
+          Properties: { MasterUsername: outputOf('A') },
+        },
+      },
+    });
+    for (let i = 0; i < 4; i++) {
+      expect(await w.deploy(template('long'))).toBeUndefined();
+      expect(notes()).toEqual([]);
+    }
+    expect(await w.deploy(template('short'))).toBeUndefined();
+    expect(notes()).toHaveLength(1);
+    for (let i = 0; i < 2; i++) {
+      expect(await w.deploy(template('short'))).toBeUndefined();
+      expect(notes()).toEqual([]);
+    }
+  });
 });

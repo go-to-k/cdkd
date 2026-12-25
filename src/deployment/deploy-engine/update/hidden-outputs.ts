@@ -30,7 +30,7 @@ function hidesA(reads: (node: unknown) => boolean, node: unknown, recorded: unkn
  * a nested stack stood for: nothing else tells that AWS can hold the value of the one before.
  */
 export function warnOfHiddenOutputs(
-  engine: Pick<DeployEngine, 'logger'>,
+  engine: Pick<DeployEngine, 'logger' | 'replacementRun'>,
   logicalId: string,
   rows: readonly PropertyChange[],
   record: ResourceState,
@@ -38,9 +38,20 @@ export function warnOfHiddenOutputs(
   template: CloudFormationTemplate | undefined
 ): void {
   const parser = new TemplateParser();
+  // An output stands for something else only where this deploy gave its stack other inputs.
+  const givenOthers = (id: string): boolean => {
+    const { plan, updateWasReplaced } = engine.replacementRun;
+    const row = plan?.get(id);
+    if (row?.changeType === 'CREATE') return true;
+    // A `NoEcho` value nothing can compare is sent every time.
+    return (
+      updateWasReplaced.has(id) &&
+      row?.propertyChanges?.some(({ noEchoPromoted }) => noEchoPromoted !== true) === true
+    );
+  };
   const readsNested = (node: unknown): boolean =>
     [...parser.extractReferences(node)].some(
-      (id) => template?.Resources?.[id]?.Type === 'AWS::CloudFormation::Stack'
+      (id) => template?.Resources?.[id]?.Type === 'AWS::CloudFormation::Stack' && givenOthers(id)
     );
   for (const { path, noEchoPromoted } of rows) {
     if (noEchoPromoted === true || !hidesA(readsNested, desired[path], record.properties[path])) {

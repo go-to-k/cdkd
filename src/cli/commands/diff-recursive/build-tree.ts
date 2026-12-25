@@ -15,6 +15,7 @@ import { ownNameHolderWarnings } from '../../../deployment/own-name-holder.js';
 import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
 import { deletedRowRecordTainted, maskDeletedSubtree } from './deleted-subtree-taint.js';
 import { childStackTags } from '../../../provisioning/stack-tags.js';
+import { previewResentUpdates } from './preview-resent-updates.js';
 import { hintSidesOf, rollbackOrphanIds } from '../../../analyzer/refactor-hints.js';
 import type { CreateRouteOf } from '../../../deployment/deploy-engine/update-policy.js';
 import { displayIdent, displayStackName } from '../../../utils/display-safe.js';
@@ -332,6 +333,9 @@ export async function buildDiffTree(args: {
       ? withPrintingSecrets(passedSecretRecordNeedles, run)
       : run();
   const runComputeStackDiff = underPassedSecretNeedles<StackDiffResult>;
+  const planResent = found
+    ? previewResentUpdates(stateBackend, stackName, region, state)
+    : undefined;
   let stackDiff: StackDiffResult;
   try {
     stackDiff = await runComputeStackDiff(() =>
@@ -411,6 +415,7 @@ export async function buildDiffTree(args: {
     settledConditions,
     trust,
   } = stackDiff;
+  await planResent?.(changes, effectiveTemplate);
   for (const row of unfinishedChildren ?? []) {
     if (changes.get(row)?.nestedChildUnfinished === true) logger.info(unfinishedChildNote(row));
   }

@@ -334,7 +334,10 @@ automatic rollback does on the run's marks. An absent value (an older binary's
 journal) leaves the record's unsettled names to decide. One with a write AWS
 accepted that its marks may not describe records `acceptedWrite: true`
 (additive, no bump; #9326): the next deploy sends the template's values again;
-absent, it sends only what differs from the record or is recorded unsettled. A create-first
+absent, it sends only what differs from the record or is recorded unsettled.
+Beside it, `sentAsChanged` lists the names of the properties the update sent as
+changed (additive, no bump; #9209): a value both the journal and the record hold
+as `***` is sent again only when it is listed, or when the list is absent. A create-first
 replacement of a resource with a create-only credential (an access key rotated
 by `Serial`) records `readersPresent` (whether anything in the template or
 state reads it), and its Outputs reading the credential as

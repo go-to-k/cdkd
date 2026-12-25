@@ -23,7 +23,14 @@ import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-r
 import { withNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
+import {
+  parseRollbackJournal,
+  ROLLBACK_JOURNAL_VERSION,
+  type RollbackJournal,
+  type RollbackJournalSegment,
+} from '../../../src/types/rollback-journal.js';
 import type { StackState } from '../../../src/types/state.js';
+import { noteAcceptedCall } from '../../../src/utils/accepted-writes.js';
 import { aws, KEY_ARN, logged } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
 
@@ -39,6 +46,11 @@ export class World {
   sent: Array<{ op: string; id: string; props: Bag }> = [];
   /** Resources whose next create or update fails. */
   readonly failing = new Set<string>();
+  /** Resources whose next update AWS accepts and then fails. */
+  readonly acceptedThenFailing = new Set<string>();
+  readonly journals = new Map<string, RollbackJournal>();
+  /** The properties the last deploy told a provider of `id` that changed. */
+  readonly toldChanged = new Map<string, string[]>();
   constructor(
     readonly unreported: readonly string[] = [],
     /** Resource types that Cloud Control writes. */
@@ -78,7 +90,10 @@ export class World {
     },
     listStacks: async () => [...this.states.keys()].map((stackName) => ({ stackName, region: REGION })),
     stackInstanceIdForFirstWrite: async () => '00000000-0000-4000-8000-000000000000',
-    loadRollbackJournal: async () => null,
+    loadRollbackJournal: async (name: string) => {
+      const journal = this.journals.get(name);
+      return journal === undefined ? null : parseRollbackJournal(JSON.stringify(journal), name);
+    },
     loadCreateTokenLedger: async () => null,
     purgeRollbackJournalVersions: async () => undefined,
     rollbackJournalReadAbsent: () => false,
@@ -86,13 +101,27 @@ export class World {
     saveRollbackJournal: async () => undefined,
     appendRollbackJournalSegment: async (...args: unknown[]) => {
       this.written.push(structuredClone(args.filter((a) => typeof a !== 'function')));
+      const [stackName, region, segment] = args as [string, string, RollbackJournalSegment];
+      const segments = this.journals.get(stackName)?.segments ?? [];
+      this.journals.set(stackName, {
+        journalVersion: ROLLBACK_JOURNAL_VERSION,
+        stackName,
+        region,
+        segments: [...segments, structuredClone(segment)],
+      });
     },
-    deleteRollbackJournal: async () => undefined,
-    popRollbackJournalSegment: async () => undefined,
+    deleteRollbackJournal: async (name: string) => void this.journals.delete(name),
+    popRollbackJournalSegment: async (name: string) => {
+      const journal = this.journals.get(name);
+      journal?.segments.pop();
+      if (journal?.segments.length === 0) this.journals.delete(name);
+      return journal?.segments.length ?? 0;
+    },
   };
 
   async deploy(template: Bag, options: Bag = {}): Promise<unknown> {
     this.sent = [];
+    this.toldChanged.clear();
     this.written.length = 0;
     logged.all.length = 0;
     logged.printed.length = 0;
@@ -102,6 +131,10 @@ export class World {
       if (this.failing.delete(id)) throw Object.assign(new Error('refused'), { name: 'ValidationException' });
       this.sent.push({ op, id, props: structuredClone(props) });
       this.live.set(id, structuredClone(props));
+      if (op === 'update' && this.acceptedThenFailing.delete(id)) {
+        noteAcceptedCall({ clientName: 'LambdaClient', commandName: 'InvokeCommand' });
+        throw Object.assign(new Error('the wait timed out'), { name: 'TimeoutError' });
+      }
     };
     /** A custom resource whose handler answers its own input, with `NoEcho`. */
     const answered = (id: string, props: Bag): Bag =>
@@ -117,7 +150,15 @@ export class World {
           ...answered(id, props),
         };
       },
-      update: async (id: string, physicalId: string, _t: string, props: Bag) => {
+      update: async (
+        id: string,
+        physicalId: string,
+        _t: string,
+        props: Bag,
+        _previous?: Bag,
+        context?: { changedProperties?: ReadonlySet<string> }
+      ) => {
+        this.toldChanged.set(id, [...(context?.changedProperties ?? [])].sort());
         note('update', id, props);
         return { physicalId, wasReplaced: false, attributes: {}, ...answered(id, props) };
       },
