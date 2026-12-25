@@ -142,6 +142,7 @@ export async function provisionUpdate(
   const {
     splitPieces,
     desiredForSkipCheck,
+    readsMovedVersion,
     desiredForSkipCheckAsWritten,
     allowedForRecord,
     createOnlyEvidence,
@@ -190,6 +191,7 @@ export async function provisionUpdate(
     unsettledNames.size === 0;
   const mayTakeNoChangeSkip =
     unchangedApartFromHeal &&
+    !readsMovedVersion &&
     change.nestedChildHeal !== true &&
     change.nestedStackTagsChanged !== true &&
     change.nestedOutputsRead !== true &&

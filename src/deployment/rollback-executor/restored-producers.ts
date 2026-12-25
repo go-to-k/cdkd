@@ -13,9 +13,10 @@ export function restoredProducers(
   resources: Readonly<Record<string, ResourceState>>
 ): Set<string> {
   return new Set(
-    ops.flatMap(({ logicalId, changeType, previousState, sentUnprovenMask }) =>
+    ops.flatMap(({ logicalId, changeType, previousState, sentUnprovenMask, producerMovedKeys }) =>
       changeType === 'UPDATE' &&
       sentUnprovenMask !== true &&
+      !producerMovedKeys?.length &&
       previousState !== undefined &&
       Object.hasOwn(resources, logicalId) &&
       resources[logicalId] !== before[logicalId] &&

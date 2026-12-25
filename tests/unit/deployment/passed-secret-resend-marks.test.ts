@@ -121,4 +121,79 @@ describe('the mark of a reader that was not sent', () => {
     expect(update).toHaveBeenCalled();
     expect(passedSecretSendFailed(state['R'], 'Value')).toBe(fails);
   });
+
+  const rollback = async (
+    state: Record<string, ResourceState>,
+    op: Partial<CompletedOperation>,
+    live?: Record<string, unknown>
+  ): Promise<{ failures: number; update: ReturnType<typeof vi.fn>; lines: string }> => {
+    const lines: string[] = [];
+    const push = vi.fn((line: unknown) => void lines.push(String(line)));
+    const logger = { debug: push, info: push, warn: push, error: push, setLevel: push, child: () => logger };
+    const update = vi.fn().mockResolvedValue({ physicalId: 'phys', wasReplaced: false });
+    const id = op.logicalId ?? 'P';
+    const result = await replayRollback(
+      [{ logicalId: id, changeType: 'UPDATE', resourceType: TYPE, physicalId: 'phys', ...op }],
+      state,
+      'S',
+      {
+        region: 'us-east-1',
+        logger,
+        providerRegistry: {
+          getProviderFor: () => ({
+            provider: { update, ...(live && { readCurrentState: () => Promise.resolve(live) }) },
+          }),
+        },
+        recordEvent: () => undefined,
+      } as unknown as RollbackExecutorContext
+    );
+    return { failures: result.failures, update, lines: lines.join('\n') };
+  };
+  const masked = (Description: string): ResourceState =>
+    ({ ...record({ Value: '***', Description }), noEchoLeaves: [['Value']] }) as ResourceState;
+
+  it.each([
+    [true, 'a masked value that may have moved', true],
+    [undefined, 'a masked value that stood still', false],
+  ] as const)('sentUnprovenMask %s: a producer restored with %s', async (unproven, _name, kept) => {
+    const state = { P: masked('new'), R: reader(resendPassedSecretMacs(['P'])) };
+    const { failures, update } = await rollback(
+      state,
+      { previousState: masked('old'), movedKeys: [], ...(unproven && { sentUnprovenMask: unproven }) },
+      { Value: 'what AWS holds now', Description: 'new' }
+    );
+    expect(failures).toBe(0);
+    expect(update).toHaveBeenCalled();
+    expect(passedSecretSendFailed(state.R, 'Value')).toBe(kept);
+  });
+
+  it.each([
+    ['its own edit', undefined],
+    ['its producer', ['Value']],
+  ])('a producer whose restore is refused still owes its readers: moved by %s', async (_name, producerMovedKeys) => {
+    // Its masks compare equal to the earlier record's.
+    const state = { P: masked('old'), R: reader(resendPassedSecretMacs(['P'])) };
+    const { failures, update } = await rollback(
+      state,
+      { previousState: masked('old'), movedKeys: ['Value'], producerMovedKeys },
+      { Value: 'what AWS holds now', Description: 'old' }
+    );
+    expect([failures, update.mock.calls.length]).toEqual([1, 0]);
+    expect(passedSecretSendFailed(state.R, 'Value')).toBe(true);
+  });
+
+  it('a reader that keeps what its producer returned is named and marked', async () => {
+    const held = (): ResourceState => ({ ...reader(), noEchoLeaves: [['Value']] }) as ResourceState;
+    const state = { R: held() };
+    const { failures, update, lines } = await rollback(state, {
+      logicalId: 'R',
+      previousState: held(),
+      movedKeys: ['Value'],
+      producerMovedKeys: ['Value'],
+    });
+    expect([failures, update.mock.calls.length]).toEqual([1, 0]);
+    expect(lines).toContain('the deploy changed Value');
+    expect(lines).not.toContain('already reverted');
+    expect(markOf(state.R)).toEqual(resendPassedSecretMacs([]));
+  });
 });

@@ -403,14 +403,21 @@ export async function compareWithRecord(
       keyOrderFreeJson(stored) === keyOrderFreeJson(valueAtCoordinate(todayAsWritten, full))
     );
   };
+  const readsSentMask = (key: string): boolean =>
+    [...engine.templateParser.extractReferences(desiredProps[key])].some((id) =>
+      engine.secretsRun.sentUnprovenMask.has(id)
+    );
   const unprovenCoordinates = unprovenSecretCoordinates(
     desiredProps,
     resolvedProps,
     updateSecrets,
+    readsSentMask
+  );
+  // The same reference, which its producer was sent at another version.
+  const readsMovedVersion = Object.keys(desiredProps).some(
     (key) =>
-      [...engine.templateParser.extractReferences(desiredProps[key])].some((id) =>
-        engine.secretsRun.sentUnprovenMask.has(id)
-      )
+      readsSentMask(key) &&
+      tokenVersionMoved(currentResource, tokensIn(desiredForSkipCheck[key]), updateSecrets)
   );
   const otherFreshAt = (key: string): FreshNoEchoLeaf[] => {
     const leaves = freshNoEchoLeafPositions(resolvedProps[key], updateSecrets, 'other');
@@ -687,6 +694,7 @@ export async function compareWithRecord(
     splitPieces,
     desiredForSkipCheck,
     desiredForSkipCheckAsWritten,
+    readsMovedVersion,
     allowedForRecord,
     createOnlyEvidence,
     witness,
