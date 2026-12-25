@@ -159,10 +159,11 @@ export async function listRetiringExports(
         `${why}. A consumer deploy could import one of them before this deploy drops it, so the ` +
         `deploy stops here. Re-run the deploy.`
     );
-  if (held === undefined || held.releasing !== undefined) {
-    throw refuse('this process does not hold that lock');
-  }
+  if (held === undefined) throw refuse('this process does not hold that lock');
   while (held.renewing !== undefined) await held.renewing.catch(() => undefined);
+  // Checked after the wait too: a write landing once the release has read the ETag would leave
+  // the lock in place.
+  if (held.releasing !== undefined) throw refuse('this process is releasing that lock');
   const listed = new Set(held.info.retiringExports ?? []);
   if (exportNames.every((name) => listed.has(name))) return;
   if (held.lost) throw refuse('this process lost the lock');
