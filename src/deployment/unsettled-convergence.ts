@@ -160,6 +160,16 @@ export async function settleUnsettledPrevious(
     if (substituted.size === 0) return previous;
     throw refusal(args, substituted, 'the resource could not be read to converge it');
   }
+  const nested = [...substituted].filter((name) =>
+    [args.recordedProperties[name], args.desired?.[name]].some(
+      (value) => typeof value === 'object' && value !== null
+    )
+  );
+  if (provider.unsettledReadHides !== undefined && sent.length === 0 && nested.length > 0) {
+    args.warn?.(
+      safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update left ${nested.sort().join(', ')} unsettled, and cdkd no longer has what it sent. A setting it added there that the template does not declare may still be in AWS: check for one and remove it, because cdkd drift does not show it.`
+    );
+  }
   if (sent.length > 0) {
     const own = withoutForeignMembers({
       live,

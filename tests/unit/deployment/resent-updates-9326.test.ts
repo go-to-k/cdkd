@@ -655,20 +655,20 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
     ).toEqual({ live, foreign: [], unsure: [] });
   });
 
-  it.each([
-    ['declares none', undefined],
-    ['declares one', [{ Key: 'new', Value: '1' }]],
-  ])('takes back only the hidden tags a failed update sent, when the template %s', (_title, Tags) => {
+  it('takes back only the hidden tags AWS holds as a failed update sent them', () => {
     const provider = new DynamoDBTableProvider();
     const hides = provider.unsettledReadHides.bind(provider);
     const recorded = { StreamSpecification: { StreamViewType: 'KEYS_ONLY' } };
-    const tag = (Key: string, Value: string) => ({ Key, Value });
-    const tried = { StreamViewType: 'KEYS_ONLY', Tags: [tag('a', '1'), tag('b', '2'), tag('s', '***')] };
+    const tag = (Key: string, Value?: string) => ({ Key, ...(Value !== undefined && { Value }) });
+    const tried = {
+      StreamViewType: 'KEYS_ONLY',
+      Tags: [tag('a', '1'), tag('b', '2'), tag('s', '***'), tag('empty')],
+    };
     const sent = [{ StreamSpecification: tried }];
     const names = ['StreamSpecification'];
     expect(withSentMembers(recorded, sent, names, hides)).toEqual({ StreamSpecification: tried });
-    const kept = (live: object[], known: Record<string, unknown> = recorded) =>
-      withoutForeignMembers({
+    const kept = (live: object[], known: Record<string, unknown> = recorded, Tags?: object[]) => {
+      const { live: out, ...rest } = withoutForeignMembers({
         live: { StreamSpecification: { StreamViewType: 'KEYS_ONLY', Tags: live } },
         recorded: known,
         desired: { StreamSpecification: { StreamViewType: 'KEYS_ONLY', ...(Tags && { Tags }) } },
@@ -676,15 +676,23 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
         names,
         hides,
       });
-    const live = [tag('a', '1'), tag('b', 'theirs'), tag('s', 'secret'), tag('theirs', 'x')];
-    expect(kept(live)).toEqual({
-      live: { StreamSpecification: { StreamViewType: 'KEYS_ONLY', Tags: [live[0], live[2]] } },
-      foreign: [],
+      return { tags: (out['StreamSpecification'] as { Tags?: object[] }).Tags, ...rest };
+    };
+    const live = [tag('a', '1'), tag('b', 'theirs'), tag('s', 'secret'), tag('empty', ''), tag('x', '')];
+    const at = (key: string) => `StreamSpecification.Tags[Key=${key}]`;
+    expect(kept(live)).toEqual({ tags: [live[0], live[3]], foreign: [at('b'), at('s')], unsure: [] });
+    expect(kept(live, recorded, [tag('b', 'new')])).toEqual({
+      tags: [live[0], live[3]],
+      foreign: [at('s')],
       unsure: [],
     });
-    expect(kept([tag('theirs', 'x')]).live).toEqual(recorded);
-    const declared = { StreamSpecification: { StreamViewType: 'KEYS_ONLY', Tags: [tag('own', '1')] } };
-    expect(kept(live, declared).live['StreamSpecification']).toHaveProperty('Tags', live);
+    expect(kept([tag('x', '')])).toEqual({ tags: undefined, foreign: [], unsure: [] });
+    const declared = { StreamSpecification: { StreamViewType: 'KEYS_ONLY', Tags: [tag('x', '1')] } };
+    expect(kept([...live, tag('hand', '1')], declared)).toEqual({
+      tags: [live[0], live[3], live[4]],
+      foreign: [at('b'), at('s')],
+      unsure: [],
+    });
   });
 
   it('takes back what a failed update sent into a map or an entry it made itself', () => {

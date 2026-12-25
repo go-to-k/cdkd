@@ -153,20 +153,31 @@ const memberOf = (bag: unknown, key: string): unknown => (isBag(bag) ? bag[key] 
 const entryOf = (list: unknown, name: string): unknown =>
   Array.isArray(list) ? (list as unknown[]).find((entry) => entryName(entry) === name) : undefined;
 
-/** The tags of a hidden list that a failed update sent; `undefined` for none. */
-function tagsAsSent(live: unknown, tried: readonly unknown[]): unknown[] | undefined {
-  if (!Array.isArray(live)) return undefined;
-  const sent = tried.flat().filter(isBag);
-  const own = (live as unknown[]).filter(
-    (tag) =>
-      isBag(tag) &&
-      sent.some(
-        (other) =>
-          other['Key'] === tag['Key'] &&
-          (other['Value'] === tag['Value'] || isRedactedRecordedValue(other['Value']))
-      )
-  );
-  return own.length > 0 ? own : undefined;
+const tagsIn = (value: unknown): Bag[] => (Array.isArray(value) ? value.filter(isBag) : []);
+
+/**
+ * The recorded tags of a hidden list, and those AWS holds as a failed update sent them. `others`
+ * has the keys it sent whose value AWS holds differently or cdkd kept only masked: another tool may
+ * have set them.
+ */
+function tagsAsSent(
+  live: unknown,
+  recorded: unknown,
+  tried: readonly unknown[],
+  wanted: unknown
+): { own: Bag[]; others: string[] } {
+  const sent = tried.flatMap(tagsIn);
+  const declared = new Set(tagsIn(wanted).map((tag) => tag['Key']));
+  const known = new Set(tagsIn(recorded).map((tag) => tag['Key']));
+  const own: Bag[] = [];
+  const others: string[] = [];
+  for (const tag of tagsIn(live)) {
+    const same = sent.filter((other) => other['Key'] === tag['Key']);
+    const asSent = same.some((other) => (other['Value'] ?? '') === (tag['Value'] ?? ''));
+    if (asSent || known.has(tag['Key'])) own.push(tag);
+    else if (same.length > 0 && !declared.has(tag['Key'])) others.push(String(tag['Key']));
+  }
+  return { own, others };
 }
 
 /**
@@ -231,9 +242,13 @@ export function withoutForeignMembers(args: {
       const want = memberOf(wanted, key);
       const type = `${shape}.${key}`;
       if (key === 'Tags') {
-        const hidden = known[key] === undefined && args.hides(type);
-        const own = hidden ? tagsAsSent(value, tried) : value;
-        if (own !== undefined) out[key] = own;
+        if (!args.hides(type)) {
+          out[key] = value;
+          continue;
+        }
+        const { own, others } = tagsAsSent(value, known[key], tried, want);
+        if (own.length > 0) out[key] = own;
+        foreign.push(...others.map((name) => `${at}[Key=${name}]`));
         continue;
       }
       if (known[key] !== undefined) {

@@ -1525,7 +1525,7 @@ describe('a member the read hides (go-to-k/cdkd#9327)', () => {
       return { [ENC]: { KeyType: 'B', ...(shown && { Hidden }) } };
     },
   });
-  const laterDeploy = async (Hidden: string): Promise<Run> => {
+  const laterDeploy = async (Hidden: string, journaled = true): Promise<Run> => {
     const first = await deploy({
       record: { properties: recorded },
       template: failing,
@@ -1535,7 +1535,7 @@ describe('a member the read hides (go-to-k/cdkd#9327)', () => {
     return deploy({
       record: first.saved!.resources['S']!,
       template: templateOf(recorded),
-      journal: first.segments,
+      ...(journaled && { journal: first.segments }),
       update: async () => undefined,
       ...hiding(Hidden),
     });
@@ -1555,6 +1555,15 @@ describe('a member the read hides (go-to-k/cdkd#9327)', () => {
   it('is undone by the next deploy after --no-rollback', async () => {
     const run = await laterDeploy('sent');
     expect(run.calls.map((call) => call.prev[ENC])).toEqual([{ KeyType: 'B', Hidden: 'sent' }]);
+  });
+
+  it('is named as possibly left when the journal is gone', async () => {
+    const run = await laterDeploy('sent', false);
+    expect(run.calls.map((call) => call.prev[ENC])).toEqual([{ KeyType: 'B' }]);
+    expect(warned(`left ${ENC} unsettled, and cdkd no longer has what it sent`)).toBe(true);
+    log.warn.mockClear();
+    await laterDeploy('sent');
+    expect(warned('no longer has what it sent')).toBe(false);
   });
 
   it('is left alone, with a warning, when AWS holds another value', async () => {

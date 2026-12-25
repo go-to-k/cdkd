@@ -111,12 +111,19 @@ does a property that cannot be set back in place; the next deploy names it,
 leaves it as it is, and goes on.
 
 Some settings of a DynamoDB table (an index's capacity limits, a stream's
-resource policy) show up only when cdkd asks for them, so cdkd asks for those
-the failed update sent. One that AWS holds at another value may belong to
-another tool: cdkd leaves it and warns. When cdkd cannot tell, because the
-value is a secret it keeps no copy of or a policy that differs only in its
-principal, the undo stops and says so: remove the setting in AWS, or declare
-it in the template to keep it, and deploy again.
+resource policy and tags) show up only when cdkd asks for them, so cdkd asks
+for those the failed update sent. For a stream, that needs
+`dynamodb:GetResourcePolicy` and `dynamodb:ListTagsOfResource`.
+
+- One that AWS holds at another value may belong to another tool: cdkd leaves
+  it and warns. It does the same for a tag whose value is a secret.
+- When cdkd cannot tell, because another value is a secret it keeps no copy of
+  or a policy differs only in its principal, the undo stops and says so.
+  Remove the setting in AWS, or declare it in the template to keep it, and
+  deploy again.
+- After the rollback journal is gone, for example after a plain
+  `cdkd rollback`, cdkd no longer knows what was sent. The next deploy names
+  the properties to check.
 
 An update AWS refused outright changed nothing, so nothing is reverted. A
 custom resource's failed update is not reverted either: do that with
