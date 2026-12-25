@@ -31,10 +31,27 @@ and the authorizer is not invoked. An `IdentityValidationExpression` is
 applied as the deployed API applies it: a header value that does not match
 the whole pattern gets 401 without invoking the authorizer.
 
-The authorizer must return a `policyDocument` with at least one
-`{ Effect: 'Allow', Resource: <methodArn> }` statement. cdkd matches
-`Resource` against the request's method ARN, either literally or with `*` and
-`?` wildcards.
+The authorizer returns a `policyDocument`, which cdkd evaluates as IAM does:
+
+- A statement applies only when its `Action` (or `NotAction`) covers
+  `execute-api:Invoke` and its `Resource` (or `NotResource`) matches the
+  request's method ARN.
+- An applying `Deny` wins over any `Allow`. With no applying `Allow`, the
+  request is denied.
+- A `Resource` is `*` or a full six-segment ARN. After the fifth `:`, `*`
+  also matches across `/`, so `.../prod/*` covers every method and path.
+- A `Condition` is never evaluated. An `Allow` that carries one never grants,
+  and a `Deny` that carries one always applies. cdkd warns the first time such
+  a policy comes back.
+- A malformed statement, such as one with no `Action`, denies the whole
+  policy, as the deployed API rejects it.
+
+The local method ARN's region and account are not the deployed ones, so build
+an `Allow` from `event.methodArn`: one that names the deployed region or
+account does not grant locally. A `Deny` that names them still applies. Its
+API id is the deployed one when `--from-state` or `--from-cfn-stack` records
+the API, and `local` otherwise; without it, a `Deny` applies whatever API id
+it names.
 
 - **Allowed:** the authorizer's context is passed to the handler under
   `event.requestContext.authorizer`.
@@ -49,23 +66,27 @@ The authorizer Lambda receives the whole request: headers, query string and
 path parameters. When it allows the request, its context is passed to the
 handler under `event.requestContext.authorizer`.
 
-On an HTTP API the authorizer may return either a `policyDocument` or the
-simple format:
+A `policyDocument` is evaluated as for a TOKEN authorizer. On an HTTP API
+the authorizer may instead return the simple format:
 
 ```json
 { "isAuthorized": true, "context": { "tenant": "acme" } }
 ```
 
-The two API kinds differ when the request carries no identity. A REST v1 API
-returns 401 without invoking the Lambda. An HTTP API falls through.
+When any identity source the authorizer declares is missing or empty, the
+request gets 401 without invoking the Lambda. An HTTP API checks this whenever
+identity sources are configured. A REST v1 API checks it only while result
+caching is on (`AuthorizerResultTtlInSeconds` above 0); with caching off, the
+Lambda is always invoked, as on the deployed API. A `$context` source never
+counts as missing.
 
 ## Cognito User Pool authorizer (REST v1)
 
 Declared with `Type: 'COGNITO_USER_POOLS'`.
 
-cdkd reads the token from the `Authorization` header (the `Bearer ` prefix is
-optional, as on the deployed API) and verifies its signature against the user
-pool's JWKS, the public keys the pool publishes. It checks the token type and
+cdkd reads the token from the header named by `IdentitySource`,
+`Authorization` by default (the `Bearer ` prefix is optional, as on the
+deployed API), and verifies its signature against the user pool's JWKS, the public keys the pool publishes. It checks the token type and
 the method's `AuthorizationScopes` as the deployed API does:
 
 | Method | Accepted token |
@@ -103,9 +124,14 @@ accepts every token.
 
 Declared with `AuthorizerType: 'JWT'`.
 
-cdkd reads the token from the `Authorization` header (the `Bearer ` prefix is
-optional) and verifies its signature against the issuer's JWKS. It also checks
-the token's `aud` or `client_id` claim against `JwtConfiguration.Audience`.
+cdkd reads the token from the `IdentitySource` header, `Authorization` by
+default (the `Bearer ` prefix is optional), or from the query parameter that
+`$request.querystring.<name>` names. It verifies the signature against the
+issuer's JWKS and checks the token's `aud` or `client_id` claim against
+`JwtConfiguration.Audience`.
+
+Both this and the Cognito authorizer reject a token whose `nbf` or `iat` is
+more than 60 seconds in the future, or is not a number.
 
 - **Allowed:** the token's claims are passed to the handler under
   `event.requestContext.authorizer.jwt.claims`.
@@ -217,9 +243,17 @@ handler that reads `.iam` sees no identity.
 | --- | --- | --- |
 | Missing or malformed `Authorization` header | 403 `{"message":"Missing Authentication Token"}` | 403 `{"Message":"Forbidden"}` |
 | Signature does not match | 403 `{"message":"Forbidden"}` | 403 `{"Message":"Forbidden"}` |
+| Signed for the wrong service or region | 403 `{"message":"Forbidden"}` | 403 `{"Message":"Forbidden"}` |
+| A signed `x-amz-content-sha256` that is not the body's SHA-256 | 403 `{"message":"Forbidden"}` | 403 `{"Message":"Forbidden"}` |
 
 The bodies match the deployed services, including the capital `M` on Function
 URLs.
+
+The signature must be made for service `execute-api` on a REST v1 route and
+`lambda` on a Function URL. When the region is known, it must be made for that
+region too: the stack's literal `env` region, else `--region`. An
+`x-amz-content-sha256` header counts only when it is signed. These checks
+deny the request even without `--strict-sigv4`.
 
 ### A signature made with an access key you do not hold
 

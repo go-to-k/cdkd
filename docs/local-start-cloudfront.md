@@ -159,6 +159,12 @@ Routing follows the distribution: a request is matched against the ordered
 `CacheBehaviors[]` and falls back to `DefaultCacheBehavior`, with the `*` and
 `?` wildcards CloudFront uses in path patterns.
 
+A cache behaviour with restricted viewer access (`TrustedKeyGroups` or
+`TrustedSigners`) answers every request 403 with CloudFront's `MissingKey`
+error, before any function or origin runs. Signed URLs and signed cookies are
+not verified locally, so cdkd denies the request rather than serving it
+unsigned. A warning at startup names the behaviour.
+
 `CustomErrorResponses` are what give a single-page app its fallback, where an
 unknown path returns `index.html`. That works locally as it does deployed.
 
@@ -221,6 +227,19 @@ the ID filled in.
 For an S3 bucket you can also pass `--from-state` or `--from-cfn-stack`, which
 reads the files from the deployed bucket. See [State sources](#state-sources).
 
+### Lambda Function URL origins with `AWS_IAM`
+
+A Function URL whose `AuthType` is not a literal `NONE` is served the way
+CloudFront can reach it:
+
+| Origin access control | Locally |
+| --- | --- |
+| None, or `SigningBehavior: never` | Every request gets 403 `{"Message":"Forbidden"}`, as from Lambda |
+| `always` | Every request is served |
+| Any other, or one whose `SigningBehavior` the template does not show | A request carrying its own `Authorization` header gets 403; one without is served |
+
+cdkd warns at startup about each such origin.
+
 ### Lambda Web Function endpoint origins
 
 An origin whose domain is an `AWS::Lambda::WebFunctionEndpoint`'s `DomainName`
@@ -231,8 +250,13 @@ endpoint's revision the way
 forwards each origin request to it:
 
 - The revision is the one the endpoint's weights pick. A weighted split across
-  revisions is not reproduced, and the endpoint's `AuthType` is not enforced;
-  cdkd warns about each at startup.
+  revisions is not reproduced; cdkd warns about it at startup.
+- An endpoint whose `AuthType` is not `ApplicationManaged` is served only
+  behind an origin access control that signs `always-amz-auth`, the one
+  signing behaviour Lambda supports for these origins, or behind one whose
+  `SigningBehavior` the template does not show, which is assumed to sign.
+  Otherwise every request to the origin gets 403
+  `{"Message":"Forbidden"}`, and cdkd warns at startup.
 - The container gets the revision's `ServiceConfig` environment and its code
   from `cdk.out`, including code uploaded with an `extract: false`
   `BucketDeployment`.

@@ -177,10 +177,25 @@ above picked the function's only endpoint.
 | Feature | Locally |
 | --- | --- |
 | Weighted routing across revisions | Every request goes to the one revision served. |
-| An endpoint `AuthType` other than `ApplicationManaged` | Not enforced; every request reaches the server. |
+| IAM policies on an endpoint whose `AuthType` is not `ApplicationManaged` | Not evaluated; the signature is checked, as below. |
 | An `EndpointType` other than `HomeRegion` | One endpoint on one local port. |
 | `ServiceConfig.EgressNetworkConnectorArn` | Not emulated; the container uses Docker's default network. |
 | `ServiceConfig.EnvironmentVariables` written as an intrinsic | None of its variables reach the container; use `--env-vars`. |
+
+## IAM-authenticated endpoints
+
+When the resolved endpoint's `AuthType` is not `ApplicationManaged`, the deployed
+endpoint authenticates every request with IAM. Locally, a gate on `--port`
+passes a request to the server only when:
+
+- its SigV4 signature verifies against your local AWS credentials, for service
+  `lambda` and, when one is known, the stack's literal region or `--region`;
+- its `X-Amz-Content-SHA256` header carries the body's SHA-256 in hex.
+  `UNSIGNED-PAYLOAD` is refused.
+
+Anything else gets 403 `{"Message":"Forbidden"}`: a request signed with an
+access key you do not hold, a SigV4a request and a WebSocket upgrade
+included.
 
 ## State sources and the execution role
 

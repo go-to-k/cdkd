@@ -79,8 +79,9 @@ echo "[verify] step 2: Docker available + base image present"
 docker version --format '{{.Server.Version}}' >/dev/null
 docker pull --platform linux/arm64 "${BASE_IMAGE}" >/dev/null
 
-echo "[verify] step 3: boot \`cdkd local start-agentcore ${TARGET}\` (warm serve)"
-boot_server
+echo "[verify] step 3: boot \`cdkd local start-agentcore ${TARGET}\` (warm serve, unsigned clients)"
+# The runtime has no customJwtAuthorizer, so the serve gates it with SigV4 unless --no-verify-auth.
+boot_server --no-verify-auth
 echo "[verify]   ready: ${HTTP_URL} (HTTP contract) / ${WS_URL} (ws bridge)"
 
 echo "[verify] step 4: warm HTTP contract — GET /ping (unauthenticated) returns 200"
@@ -118,7 +119,7 @@ if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
   [ -n "${CI:-}" ] && fail "no AWS credentials available to exercise --sigv4 signing (CI is set, expected creds)"
   echo "[verify]   SKIP step 8/9: no AWS credentials available to exercise --sigv4 signing"
 else
-  boot_server --sigv4
+  boot_server --sigv4 --no-verify-auth
   echo "[verify]   ready (sigv4): ${HTTP_URL}"
   SIGV4_RESP="$(curl -fsS -X POST "${HTTP_URL}/invocations" \
     -H 'Content-Type: application/json' -d '{"hello":"sigv4"}' || true)"
@@ -126,6 +127,21 @@ else
     || fail "--sigv4 did not sign the forwarded request's Authorization header: ${SIGV4_RESP}"
 
   echo "[verify] step 9: SIGTERM tears the --sigv4 container down (no orphan)"
+  stop_server
+  assert_orphan_free
+
+  echo "[verify] step 9b: the default serve requires SigV4 for bedrock-agentcore"
+  boot_server --region us-east-1
+  UNSIGNED_CODE="$(curl -sS -o /dev/null -w '%{http_code}' "${HTTP_URL}/ping" || true)"
+  [ "${UNSIGNED_CODE}" = "403" ] || fail "unsigned GET /ping returned '${UNSIGNED_CODE}', expected 403"
+  SIGV4_ARGS=(--user "${AWS_ACCESS_KEY_ID}:${AWS_SECRET_ACCESS_KEY}")
+  [ -z "${AWS_SESSION_TOKEN:-}" ] || SIGV4_ARGS+=(-H "x-amz-security-token: ${AWS_SESSION_TOKEN}")
+  WRONG_SVC_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --aws-sigv4 "aws:amz:us-east-1:lambda" \
+    "${SIGV4_ARGS[@]}" "${HTTP_URL}/ping" || true)"
+  [ "${WRONG_SVC_CODE}" = "403" ] || fail "GET /ping signed for lambda returned '${WRONG_SVC_CODE}', expected 403"
+  SIGNED_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --aws-sigv4 "aws:amz:us-east-1:bedrock-agentcore" \
+    "${SIGV4_ARGS[@]}" "${HTTP_URL}/ping" || true)"
+  [ "${SIGNED_CODE}" = "200" ] || fail "GET /ping signed for bedrock-agentcore returned '${SIGNED_CODE}', expected 200"
   stop_server
   assert_orphan_free
 fi
