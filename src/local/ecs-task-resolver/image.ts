@@ -56,7 +56,8 @@ export function parseContainerImage(
   const image = parseImage(raw, containerName, taskLogicalId, resources, stack, baseContext);
   if ((image.kind === 'public' || image.kind === 'ecr') && !isDockerImageOperand(image.uri)) {
     return unresolvedImage(
-      `Container '${containerName}' in task '${taskLogicalId}' has the Image ${displayIdent(image.uri)}, ` +
+      // cdkd-raw-beside-safe: `IMAGE_OPERAND_RULE` is a module constant.
+      `Container ${displayIdent(containerName)} in task ${displayIdent(taskLogicalId)} has the Image ${displayIdent(image.uri)}, ` +
         `which is not a valid image reference: ${IMAGE_OPERAND_RULE}. ` +
         'Fix the Image in the CDK app and re-synthesize, or pass --image-override <dockerfile> to build the image from local source.'
     );

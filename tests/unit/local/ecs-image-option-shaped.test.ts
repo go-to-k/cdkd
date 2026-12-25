@@ -59,7 +59,7 @@ describe('ECS container Image that docker would read as an option', () => {
     const task = resolveEcsTaskTarget('TD', [stackWithImage(image)]);
     expect(task.containers[0]!.image.kind).toBe('unresolved');
     expect(() => assertEcsTaskImagesResolvable(task)).toThrow(
-      /^Container 'cli' in task 'TD' has the Image .*not a valid image reference.*--image-override/s
+      /^Container cli in task TD has the Image .*not a valid image reference.*--image-override/s
     );
   });
 
