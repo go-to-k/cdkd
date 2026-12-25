@@ -141,11 +141,6 @@ wait_deletes_settle() {
     fi
     if [ "${table}" != "DELETING" ] && [ "${stream}" != "DELETING" ]; then
       echo "    table: ${table}, stream: ${stream}"
-      # Kinesis can refuse a deleted stream's name (ResourceInUseException) after it reads as gone.
-      if [ "${stream}" = "gone" ]; then
-        echo "    stream gone: waiting 60 s before its name is free again"
-        sleep 60
-      fi
       return 0
     fi
     if [ "${waited}" -ge 300 ]; then
