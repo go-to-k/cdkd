@@ -18,6 +18,9 @@ export interface ResourceChange {
   /** The engine must call the provider although no property changed (no no-change skip). */
   nestedChildHeal?: true;
 
+  /** Set with `nestedChildHeal` when an earlier deploy left the nested stack's update unfinished. */
+  nestedChildUnfinished?: true;
+
   /** The engine must call the provider although no property changed (no no-change skip). */
   nestedStackTagsChanged?: true;
 

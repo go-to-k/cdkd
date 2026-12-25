@@ -26,6 +26,8 @@ import {
   recordProvenPublicExpression,
 } from '../../secret-redaction/mask-only.js';
 import { markNonRetryable } from '../../retryable-errors.js';
+import { removedSsmReason } from '../previewed-ssm.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import {
   type DynamicReferenceSubstitution,
   SECRET_MASK,
@@ -183,6 +185,31 @@ export async function resolveDynamicReferencesWithLogTwin(
       // Plain `ssm` is refused after its lookup, which reveals its `Type`.
       if (!persistedText && (service === 'secretsmanager' || service === 'ssm-secure')) {
         refuseSecretAssembledReference(resolver, fullMatch, tokenLogText, context);
+      }
+
+      const previewed =
+        service === 'ssm'
+          ? resolver.previewedSsm?.(inner.split(':').slice(1).join(':'))
+          : undefined;
+      if (previewed !== undefined) {
+        const shown = logOperand(resolver, tokenLogText, context, { render: 'plain' });
+        if (previewed.kind !== 'known') {
+          const removed = previewed.kind === 'removed';
+          const reason = removed
+            ? removedSsmReason(shown, previewed.writerStack)
+            : safeMsg`${shown}: stack ${previewed.writerStack}, diffed in this run, writes a new value only when it deploys`;
+          if (removed) resolver.onRemovedRead?.(reason);
+          throw markNonRetryable(new IntrinsicResolutionRefusalError(reason));
+        }
+        const { value: written } = previewed;
+        result = result.replace(fullMatch, () => written);
+        twin = twin.replace(fullMatch, () => written);
+        if (context?.recordedSecretValues) {
+          recordProvenPublicExpression(context.recordedSecretValues, fullMatch, written);
+          noteReferenceConsumed(context.recordedSecretValues, fullMatch, false);
+        }
+        substitutions.push({ token: fullMatch, value: written, secret: false });
+        continue;
       }
 
       if (regionVerdict.kind === 'named-region') {

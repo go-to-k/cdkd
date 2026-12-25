@@ -12,9 +12,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **353**
+- Types: **354**
 - clean: **259**
-- refuses: **41**
+- refuses: **42**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **10**
@@ -24,11 +24,11 @@ Cloud Control-routed types measured against real AWS: one property served by the
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
 - Population: **1864**
-- Measured: **343**
+- Measured: **344**
 - Excluded from measurement (see each row for the missing prerequisite): **10**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
-- Not yet measured (baseline): **1170**
+- Not yet measured (baseline): **1169**
 
 <details><summary>No mutable property, read from the schema</summary>
 
@@ -615,6 +615,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::KMS::Key | clean | Description (UpdateKeyDescription) |  | #8310 | 2026-12-15 |  |
 | AWS::Kinesis::ResourcePolicy | clean | ResourcePolicy (PutResourcePolicy) |  | #7213 | 2026-11-29 |  |
 | AWS::Kinesis::Stream | clean | RetentionPeriodHours (IncreaseStreamRetentionPeriod) |  | #8310 | 2026-12-15 |  |
+| AWS::KinesisAnalyticsV2::Application | refuses | ApplicationConfiguration.ApplicationSnapshotConfiguration.SnapshotsEnabled (UpdateApplication) | `cc-read-back-default-paths` | #9304 | 2026-12-25 | the read-back spells out the values beside ConfigurationType: DEFAULT, which AWS refuses in an update; the same patch without them succeeds |
 | AWS::KinesisFirehose::DeliveryStream | refuses | Tags beside the legacy S3DestinationConfiguration (UpdateDestination) | `cc-read-back-exclusive-keys` | #8644 | 2026-12-19 | The read model holds an S3 destination only as ExtendedS3DestinationConfiguration; the re-added write-only S3DestinationConfiguration beside it is refused ("Exactly one of s3DestinationUpdate or extendedS3DestinationUpdate must be specified."), and the same patch plus `remove /ExtendedS3DestinationConfiguration` succeeds. ExtendedS3DestinationConfiguration.Prefix was clean (#8310) |
 | AWS::KinesisVideo::SignalingChannel | refuses | MessageTtlSeconds (UpdateSignalingChannel) | `cc-read-back-empty-keys` | #7798 | 2026-12-06 | A channel created without Tags reads back `Tags: []`; an UpdateResource of MessageTtlSeconds is refused by Cloud Control model validation (`#/Tags: expected minimum item count: 1, found: 0`), and the same patch plus `remove /Tags` succeeds |
 | AWS::KinesisVideo::Stream | refuses | DataRetentionInHours (UpdateDataRetention) | `cc-read-back-empty-keys` | #7798 | 2026-12-06 | A stream created without Tags reads back `Tags: []`, refused by Cloud Control model validation (`#/Tags: expected minimum item count: 1, found: 0`) on a deploy and on drift --revert; CloudFormation updates the same stream |

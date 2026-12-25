@@ -241,7 +241,11 @@ export function renderChangeLines(
             logFn(`          new: ${attrChange.newValue ?? '(unset)'}`);
           }
         }
-        if (change.nestedChildHeal === true) {
+        if (change.nestedChildUnfinished === true) {
+          logFn(
+            '      - [nested stack deployed again: an earlier deploy left its update unfinished]'
+          );
+        } else if (change.nestedChildHeal === true) {
           logFn(
             '      - [nested stack deployed to correct a resource below it; see the note above]'
           );

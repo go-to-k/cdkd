@@ -1,4 +1,5 @@
 import { withLogMuted } from '../../../utils/log-mute.js';
+import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { settleStackTagChildRuns } from '../../nested-stack-tags.js';
 import { numberParameterText } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
@@ -53,6 +54,7 @@ export async function calculateDeployDiff(
     conditions,
     clock,
     forcedNestedChildRuns,
+    unfinishedChildren,
   }: {
     stackName: string;
     currentState: StackState;
@@ -61,6 +63,7 @@ export async function calculateDeployDiff(
     conditions: Record<string, boolean>;
     clock: Pick<PhaseClock, 'lap'>;
     forcedNestedChildRuns?: ReadonlySet<string> | undefined;
+    unfinishedChildren?: ReadonlySet<string> | undefined;
   }
 ) {
   if (!engine.asEarlier) {
@@ -209,7 +212,7 @@ export async function calculateDeployDiff(
           engine.stateBackend
         ),
       },
-      forcedNestedChildRuns,
+      unionOfRows(forcedNestedChildRuns, unfinishedChildren),
       engine.options.updatePolicy === true,
       prefixRenameIdsForPlan(stackName, currentState),
       {
@@ -295,6 +298,7 @@ export async function calculateDeployDiff(
     if (changeType === 'NO_CHANGE')
       await earlier?.warnOfHiddenText?.(currentState.resources, logicalId);
   }
+  markUnfinishedChildRuns(changes, unfinishedChildren);
   const expectedChildTags = await settleStackTagChildRuns({
     changes,
     template: effectiveTemplate,

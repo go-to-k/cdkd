@@ -1,4 +1,8 @@
 import { standsForInheritedSecret } from '../../../deployment/secret-redaction/nested-stack/reread.js';
+import {
+  markUnfinishedChildRuns,
+  unionOfRows,
+} from '../../../deployment/unfinished-nested-children.js';
 import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { settleStackTagChildRuns } from '../../../deployment/nested-stack-tags.js';
 import { diffScalarConversion } from '../../../deployment/scalar-coerce.js';
@@ -97,6 +101,7 @@ import {
   movedValueReader,
   namesCondition,
   readsPreviewedOutput,
+  readsUnknownPreviewValue,
   recordProducerPreview,
 } from '../../../analyzer/cross-stack-preview.js';
 import { producerReadsSecretFedName } from './cross-stack-taint.js';
@@ -104,6 +109,16 @@ import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-
 import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
 import { memoizeCrossStackStateReads } from '../scrub/cross-stack-refusals.js';
 import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  holdsUnknownSsmWrite,
+  NO_SSM_WRITES,
+  plannedSsmWrites,
+  readsWrittenSsm,
+  ssmFedParameters,
+  ssmWritersOf,
+  ssmWriteLookup,
+} from '../../../analyzer/run-ssm-writes.js';
+import { templatesMayWriteSsm } from './run-written-ssm.js';
 import { heldVersionSources } from '../../../deployment/same-content-versions.js';
 
 type BoundInputs = Awaited<ReturnType<typeof bindParametersAndConditions>>;
@@ -172,6 +187,7 @@ async function stackDiffOf(
     parentUnresolvedParameters,
     parentMovedParameters,
     mayWriteSsm,
+    ssmWritesBefore = NO_SSM_WRITES,
     inheritedNoEchoParameters,
     inheritedNoEchoParametersAnyVerdict,
     ssmNameHeal = 'apply',
@@ -198,10 +214,21 @@ async function stackDiffOf(
       ? inheritedSecrets
       : undefined;
   const secretStandInTokens = standInTokensOf(inheritedSecretTokens);
+  const previewedSsm = ssmWriteLookup(
+    {
+      region,
+      account: consumerAccount,
+      mayWriteItself: templatesMayWriteSsm(() => [ssmWritersOf(template)]),
+    },
+    ssmWritesBefore
+  );
+  const removedReads = new Set<string>();
   const intrinsicResolver = new IntrinsicFunctionResolver(region, {
     cfnFallback: cfnFallback ?? true,
     ...(producerLookup && { producerLookup }),
     ...(consumerAccount && { consumerAccount }),
+    ...(previewedSsm && { previewedSsm }),
+    onRemovedRead: (reason) => removedReads.add(reason),
   });
 
   // Deep-copy before parameter binding or resolution, matching the deploy engine's snapshot so
@@ -243,11 +270,13 @@ async function stackDiffOf(
     unsettledConditions,
   } = asEarlier ?? (await bindWith(options.parameters));
 
+  const ssmFed = ssmFedParameters(template, parameters, previewedSsm);
+  const movedParameters = new Set([...(parentMovedParameters ?? []), ...ssmFed.unknown]);
   const movedInputs: MovedInputs | undefined =
-    parentMovedParameters !== undefined && parentMovedParameters.size > 0
+    movedParameters.size > 0
       ? {
-          parameters: parentMovedParameters,
-          conditions: unknownConditionNames(template, parentMovedParameters),
+          parameters: movedParameters,
+          conditions: unknownConditionNames(template, movedParameters),
         }
       : undefined;
   if (movedInputs !== undefined && Object.keys(currentState.resources ?? {}).length > 0) {
@@ -330,6 +359,23 @@ async function stackDiffOf(
         movedInputs?.conditions.has(name) !== true
     )
   );
+  const readsSsmFedParameter = movedValueReader({
+    changes: new Map(),
+    template,
+    movedInputs: {
+      parameters: ssmFed.previewed,
+      conditions: unknownConditionNames(template, ssmFed.previewed),
+    },
+  });
+  const readsSsmFed = (value: unknown): boolean =>
+    readsWrittenSsm(value, previewedSsm) || readsSsmFedParameter(value);
+  const readsUnknownSsm = (value: unknown): boolean =>
+    holdsUnknownSsmWrite(ssmWritesBefore) &&
+    readsWrittenSsm(value, previewedSsm, (write) => write.kind !== 'known');
+  const readsUnknownRunValue = (value: unknown): boolean =>
+    (crossStackPreview !== undefined &&
+      readsUnknownPreviewValue(crossStackPreview, region, value)) ||
+    readsUnknownSsm(value);
   const secretReaders = createSecretReaders(
     new IntrinsicFunctionResolver(region, {
       cfnFallback: false,
@@ -397,7 +443,9 @@ async function stackDiffOf(
         await secretReaders.note(
           value,
           { ...recorded, ...(crossStackPreview && { crossStackTaint: crossStackPreview }) },
-          readsMovedInput?.(value) === true || crossStackPreview?.holdsAnyUnknown() === true
+          readsMovedInput?.(value) === true ||
+            crossStackPreview?.holdsAnyUnknown() === true ||
+            holdsUnknownSsmWrite(ssmWritesBefore)
         );
         throw error;
       }
@@ -454,11 +502,12 @@ async function stackDiffOf(
   const maskedInputs: NonNullable<Parameters<DiffCalculator['calculateDiff']>[8]> = {
     members: { conditions: unmovedConditions, lookUpAfterFailure: true },
     readsMovedOutput: async (value) =>
-      crossStackPreview !== undefined &&
-      readsPreviewedOutput(crossStackPreview, region, stackName, value, {
-        conditions: unmovedConditions,
-        resolve: resolveFn,
-      }),
+      readsSsmFed(value) ||
+      (crossStackPreview !== undefined &&
+        readsPreviewedOutput(crossStackPreview, region, stackName, value, {
+          conditions: unmovedConditions,
+          resolve: resolveFn,
+        })),
   };
   const nestedChild = options.previewMaskedInputs !== true;
   const classified = parameterInputsFor({
@@ -570,7 +619,7 @@ async function stackDiffOf(
           stateBackend
         ),
       },
-      options.forcedNestedChildRuns,
+      unionOfRows(options.forcedNestedChildRuns, options.unfinishedChildren),
       options.updatePolicy === true,
       prefixRenameIdsForPlan(stackName, stateForDiff),
       scalarConversion,
@@ -643,6 +692,7 @@ async function stackDiffOf(
     warn: (message) => warnOfRefusal(logger, stackName, printing.mask(message)),
   });
   const { changes, settled: childStackTags } = planned;
+  markUnfinishedChildRuns(changes, options.unfinishedChildren);
   blocking = [...blocking, ...planned.blocking];
   warnLegacySpelling(changes, effectiveTemplate, stackName, logger);
   const macConditions =
@@ -882,14 +932,13 @@ async function stackDiffOf(
   const movedOutputs = movedOutputsReader({
     plannedMoves,
     stackName,
-    region,
     template,
     desiredOutputs: resolved.outputs,
     storedOutputs: currentState.outputs,
     outputTemplateValues,
     holdsSecret,
     noEchoOutputs,
-    crossStackPreview,
+    readsUnknownPreview: readsUnknownRunValue,
   });
 
   const readsSecretFed = producerReadsSecretFedName(secretFedNames);
@@ -907,12 +956,26 @@ async function stackDiffOf(
       state: stateForDiff,
       ...(knownConditions !== undefined && { conditions: knownConditions }),
       ...(settledConditions !== undefined && { settledConditions }),
+      ...(movedInputs && { movedInputs }),
       holdsSecret,
       noEchoOutputs,
+      readsUnknownPreview: readsUnknownRunValue,
+      storedExportNames: currentState.exportNames,
     });
   } else if (crossStackPreview && readsSecretFed) {
     await markProducerTaint(crossStackPreview, resolveFn, producer);
   }
+
+  // Asked again for every nested stack, and a failed read is not cached.
+  const ssmWriteValues = new Map<string, Promise<unknown>>();
+  const resolveSsmWriteOnce = (value: unknown): Promise<unknown> => {
+    const text = JSON.stringify(value);
+    const held = ssmWriteValues.get(text) ?? resolveFn(value);
+    ssmWriteValues.set(text, held);
+    return held;
+  };
+
+  for (const reason of removedReads) warnOfRefusal(logger, stackName, printing.mask(reason));
 
   const printingSecrets = printing.corpus();
   const shown = maskedForDisplay({
@@ -933,7 +996,24 @@ async function stackDiffOf(
       classes: await classifyPassedParameters(rowParameters, inputSources),
       texts: await passedParameterTextsFor(rowParameters, inputSources),
     }),
-    readsMoved: (nestedOutputs) => movedValueReader({ ...plannedMoves, nestedOutputs }),
+    readsMoved: (nestedOutputs) => {
+      const readsMoved = movedValueReader({ ...plannedMoves, nestedOutputs });
+      return (value) => readsMoved(value) || readsUnknownSsm(value);
+    },
+    ssmWrites: (nestedOutputs) => {
+      const readsMoved = movedValueReader({ ...plannedMoves, nestedOutputs });
+      return plannedSsmWrites({
+        stackName,
+        region,
+        changes,
+        template: effectiveTemplate,
+        resources: stateForDiff.resources,
+        resolve: resolveSsmWriteOnce,
+        readsUnknown: (value) => readsMoved(value) || readsUnknownRunValue(value),
+        holdsSecret,
+        mayWriteFrom: (rows) => templatesMayWriteSsm(() => [rows]),
+      });
+    },
     movedOutputs,
     readsSecret: secretReaders.holds,
     ...changeChecks(

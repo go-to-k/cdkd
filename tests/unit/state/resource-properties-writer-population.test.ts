@@ -26,7 +26,9 @@ import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
  *   `captureObservedForImportedResources`, whose required mode decides which
  *   records it reconciles with AWS (`src/cli/commands/import/pending-changes.ts`).
  *   This fences the ROUTE; what the mode does to a persisted record is
- *   `tests/unit/cli/import.test.ts`'s #8212 block.
+ *   `tests/unit/cli/import.test.ts`'s #8212 block. Each such function also
+ *   calls `recordImportedOutputs`, so no imported record skips the outputs
+ *   pass (#9198: a migrated nested stack's record had none).
  *
  * WHAT IS A WRITE, read type-aware through the compiler, not by spelling: an
  * assignment to a `properties` member that IS `ResourceState.properties` (the
@@ -216,8 +218,9 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
   },
 };
 
-/** The call an import writer's caller must also make. */
+/** The calls an import writer's caller must also make. */
 const RECONCILE = 'captureObservedForImportedResources';
+const RECORD_OUTPUTS = 'recordImportedOutputs';
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((f) => {
@@ -232,6 +235,8 @@ interface Scan {
   providerPathSites: number;
   /** `file#function` of each OUTERMOST function calling an import writer -> whether it also calls {@link RECONCILE}. */
   importCallers: Map<string, boolean>;
+  /** The same functions -> whether each also calls {@link RECORD_OUTPUTS}. */
+  outputsCallers: Map<string, boolean>;
 }
 
 function nameOf(node: ts.Node): string | undefined {
@@ -328,6 +333,9 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), onlyRoots?: read
   const reconcilers = new Set([
     declaredFunction('src/cli/commands/import/observed-capture.ts', RECONCILE),
   ]);
+  const outputsRecorders = new Set([
+    declaredFunction('src/cli/commands/import/outputs.ts', RECORD_OUTPUTS),
+  ]);
   const refersTo = (name: ts.Node, declarations: ReadonlySet<ts.Declaration>): boolean => {
     // `{ buildStackState }` names the object member; its VALUE is the function.
     let symbol =
@@ -366,6 +374,7 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), onlyRoots?: read
     return false;
   };
   const importCallers = new Map<string, boolean>();
+  const outputsCallers = new Map<string, boolean>();
 
   for (const abs of roots) {
     const sf = program.getSourceFile(abs)!;
@@ -427,19 +436,20 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), onlyRoots?: read
       ) {
         const fn = outermost(node);
         const key = `${rel}#${fn ? nameOf(fn) : '<module>'}`;
-        const reconciles =
+        const calls = (declarations: ReadonlySet<ts.Declaration>): boolean =>
           fn !== undefined &&
-          (function calls(n: ts.Node): boolean {
-            if (ts.isCallExpression(n) && isCallTo(n, reconcilers)) return true;
-            return ts.forEachChild(n, calls) ?? false;
+          (function walk(n: ts.Node): boolean {
+            if (ts.isCallExpression(n) && isCallTo(n, declarations)) return true;
+            return ts.forEachChild(n, walk) ?? false;
           })(fn);
-        importCallers.set(key, (importCallers.get(key) ?? true) && reconciles);
+        importCallers.set(key, (importCallers.get(key) ?? true) && calls(reconcilers));
+        outputsCallers.set(key, (outputsCallers.get(key) ?? true) && calls(outputsRecorders));
       }
       ts.forEachChild(node, visit);
     };
     visit(sf);
   }
-  return { writers, providerPathSites, importCallers };
+  return { writers, providerPathSites, importCallers, outputsCallers };
 }
 
 /** A member name however it is spelled: `properties`, `'properties'`, `['properties']`. */
@@ -466,7 +476,7 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
   it(
     'lists every writer outside the provider write path, and every import writer reconciles',
     () => {
-      const { writers, providerPathSites, importCallers } = scan();
+      const { writers, providerPathSites, importCallers, outputsCallers } = scan();
       // Literal floors, so a scan that reads nothing cannot pass.
       expect(providerPathSites).toBeGreaterThanOrEqual(10);
       expect(writers.size).toBeGreaterThanOrEqual(20);
@@ -481,6 +491,11 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
       expect(
         [...importCallers].filter(([, reconciles]) => !reconciles).map(([key]) => key),
         `a caller of an import writer must call ${RECONCILE}`
+      ).toEqual([]);
+      expect([...outputsCallers.keys()].sort()).toEqual([...importCallers.keys()].sort());
+      expect(
+        [...outputsCallers].filter(([, records]) => !records).map(([key]) => key),
+        `a caller of an import writer must call ${RECORD_OUTPUTS}`
       ).toEqual([]);
     },
     CONTENDED_CASE_TIMEOUT_MS
@@ -522,13 +537,19 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
         'await Promise.resolve('
       );
       expect(withoutReconcile).not.toBe(locked);
+      // The nested caller with its outputs pass removed (#9198).
+      const nestedFile = 'src/cli/commands/import/nested.ts';
+      const nested = read(nestedFile);
+      const withoutOutputs = nested.replace(/\brecordImportedOutputs\(/, 'Promise.resolve(');
+      expect(withoutOutputs).not.toBe(nested);
       const probed = scan(
         new Map([
           [writerFile, writersAdded],
           [callerFile, callersAdded],
           [lockedFile, withoutReconcile],
+          [nestedFile, withoutOutputs],
         ]),
-        [writerFile, callerFile, lockedFile]
+        [writerFile, callerFile, lockedFile, nestedFile]
       );
       for (const fn of [
         'probeAssign',
@@ -555,6 +576,12 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
         `${callerFile}#probeShorthand`,
         `${lockedFile}#runLockedImport`,
       ]);
+      expect(
+        [...probed.outputsCallers]
+          .filter(([, ok]) => !ok)
+          .map(([k]) => k)
+          .filter((k) => !k.startsWith(`${callerFile}#`))
+      ).toEqual([`${nestedFile}#importNestedStackChildrenRecursive`]);
     },
     CONTENDED_CASE_TIMEOUT_MS
   );

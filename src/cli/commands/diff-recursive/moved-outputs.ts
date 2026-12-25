@@ -2,12 +2,11 @@ import {
   type MovedValueInput,
   movedValueReader,
   previewProducerValues,
-  readsUnknownPreviewValue,
 } from '../../../analyzer/cross-stack-preview.js';
 import { isMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { unknownConditionNames } from './parameters-conditions.js';
-import type { ComputeStackDiffOptions, StackDiffResult } from './types.js';
+import type { StackDiffResult } from './types.js';
 
 const printable = (value: unknown): string =>
   typeof value === 'object' ? JSON.stringify(value) : String(value);
@@ -16,25 +15,23 @@ const printable = (value: unknown): string =>
 export function movedOutputsReader({
   plannedMoves,
   stackName,
-  region,
   template,
   desiredOutputs,
   storedOutputs,
   outputTemplateValues,
   holdsSecret,
   noEchoOutputs,
-  crossStackPreview,
+  readsUnknownPreview,
 }: {
   plannedMoves: MovedValueInput;
   stackName: string;
-  region: string;
   template: CloudFormationTemplate;
   desiredOutputs: Record<string, unknown>;
   storedOutputs: Record<string, unknown> | undefined;
   outputTemplateValues: Readonly<Record<string, unknown>>;
   holdsSecret: (text: string) => boolean;
   noEchoOutputs: Set<string>;
-  crossStackPreview: ComputeStackDiffOptions['crossStackPreview'];
+  readsUnknownPreview: (value: unknown) => boolean;
 }): StackDiffResult['movedOutputs'] {
   return (nestedOutputs, parentRow) => {
     const moved = new Set(
@@ -47,10 +44,7 @@ export function movedOutputsReader({
         exportNameOf: new Map(),
         holdsSecret,
         noEchoOutputs,
-        ...(crossStackPreview && {
-          readsUnknownPreview: (value: unknown) =>
-            readsUnknownPreviewValue(crossStackPreview, region, value),
-        }),
+        readsUnknownPreview,
       }).outputs.keys()
     );
     const readsChangedParameter = movedValueReader({

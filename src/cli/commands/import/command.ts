@@ -510,6 +510,7 @@ export async function importCommand(
         lockManager,
         stackInfo,
         targetRegion,
+        baseRegion: region,
         regionClients,
         providerRegistry,
         assetRedirect,

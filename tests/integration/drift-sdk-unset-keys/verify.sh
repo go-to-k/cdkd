@@ -279,6 +279,66 @@ wait_rdp unset || { echo "[verify] FAIL: RedrivePolicy not removed (${LIVE_RDP})
 [ "$(aws kms list-resource-tags --key-id "${KEY_ID}" --region "${REGION}" --query "Tags[?TagKey=='cdkd-8568'].TagKey" --output text)" = "" ] || { echo "[verify] FAIL: the key tag was not removed"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
+echo "[verify] step 6c: values the SDK reads return and drift used to leave out (#9286)"
+physical() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources'][sys.argv[1]]['physicalId'])" "$1"
+}
+EVENT_QUEUE="$(physical EventQueue)"; PIPE_QUEUE="$(physical PipeQueue)"
+POOL="$(physical Pool)"; PARAM="$(physical Param)"; ESM="$(physical Esm)"; PIPE="$(physical Pipe)"
+REST="$(physical Rest)"; CONSUMER="$(physical Consumer)"; WORKER_ROLE="$(physical WorkerRole)"
+HTTP_API="$(physical HttpApi)"; HTTP_AUTH="$(physical HttpAuthorizer)"
+ROOT_ID="$(aws apigateway get-resources --rest-api-id "${REST}" --region "${REGION}" --query "items[?path=='/'].id | [0]" --output text)"
+pipe_state() { aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query CurrentState --output text; }
+esm_state() { aws lambda get-event-source-mapping --uuid "${ESM}" --region "${REGION}" --query State --output text; }
+wait_value() { # usage: wait_value <want> <command...>
+  local want="$1" attempt got=""
+  shift
+  for attempt in $(seq 1 30); do
+    got="$("$@")" || return 1
+    [ "${got}" = "${want}" ] && return 0
+    sleep 3
+  done
+  echo "[verify] FAIL: $* is ${got}, expected ${want}"
+  exit 1
+}
+aws cognito-idp set-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" \
+  --mfa-configuration OPTIONAL --software-token-mfa-configuration Enabled=true </dev/null >/dev/null
+aws ssm put-parameter --name "${PARAM}" --type String --value v --tier Advanced --overwrite --region "${REGION}" \
+  --policies '[{"Type":"Expiration","Version":"1.0","Attributes":{"Timestamp":"2099-01-01T00:00:00.000Z"}}]' </dev/null >/dev/null
+aws lambda update-event-source-mapping --uuid "${ESM}" --region "${REGION}" \
+  --cli-input-json '{"FilterCriteria":{"Filters":[{"Pattern":"{\"body\":[\"cdkd-9286\"]}"}]}}' </dev/null >/dev/null
+PIPE_ROLE_ARN="$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query RoleArn --output text)"
+aws pipes update-pipe --name "${PIPE}" --cli-input-json "{\"RoleArn\":\"${PIPE_ROLE_ARN}\"}" \
+  --desired-state STOPPED --target-parameters InputTemplate=cdkd-9286 --region "${REGION}" </dev/null >/dev/null
+aws apigateway update-method --rest-api-id "${REST}" --resource-id "${ROOT_ID}" --http-method GET --region "${REGION}" \
+  --patch-operations op=add,path=/authorizationScopes,value=cdkd-9286 </dev/null >/dev/null
+aws apigateway update-stage --rest-api-id "${REST}" --stage-name v1 --region "${REGION}" \
+  --patch-operations op=replace,path=/~1/GET/throttling/rateLimit,value=1 </dev/null >/dev/null
+WORKER_ROLE_ARN="$(aws iam get-role --role-name "${WORKER_ROLE}" --query Role.Arn --output text)"
+aws apigatewayv2 update-authorizer --api-id "${HTTP_API}" --authorizer-id "${HTTP_AUTH}" --region "${REGION}" \
+  --cli-input-json "{\"AuthorizerCredentialsArn\":\"${WORKER_ROLE_ARN}\",\"EnableSimpleResponses\":true}" \
+  --authorizer-result-ttl-in-seconds 60 </dev/null >/dev/null
+wait_value Enabled esm_state
+wait_value STOPPED pipe_state
+expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+for needle in EnabledMfas Policies FilterCriteria TargetParameters AuthorizationScopes MethodSettings \
+  AuthorizerCredentialsArn AuthorizerResultTtlInSeconds EnableSimpleResponses; do
+  grep -qF "${needle}" "${LOG}" || { echo "[verify] FAIL: drift did not report ${needle} (#9286)"; exit 1; }
+done
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
+MFA="$(aws cognito-idp get-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" --query '[MfaConfiguration,SoftwareTokenMfaConfiguration.Enabled]' --output text | tr '\t' ' ')"
+case "${MFA}" in "OFF None" | "OFF False") ;; *) echo "[verify] FAIL: MFA is still on (${MFA}) (#9286)"; exit 1 ;; esac
+[ "$(aws ssm describe-parameters --parameter-filters "Key=Name,Values=${PARAM}" --region "${REGION}" --query 'length(Parameters[0].Policies || `[]`)' --output text)" = 0 ] || { echo "[verify] FAIL: the expiration policy is still set (#9286)"; exit 1; }
+wait_value Enabled esm_state
+[ "$(aws lambda get-event-source-mapping --uuid "${ESM}" --region "${REGION}" --query 'length(FilterCriteria.Filters || `[]`)' --output text)" = 0 ] || { echo "[verify] FAIL: the event filter is still set (#9286)"; exit 1; }
+TEMPLATE_LEFT="$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query TargetParameters.InputTemplate --output text)"
+case "${TEMPLATE_LEFT}" in None | "") ;; *) echo "[verify] FAIL: the pipe's input template is still set (${TEMPLATE_LEFT}) (#9286)"; exit 1 ;; esac
+[ "$(aws apigateway get-method --rest-api-id "${REST}" --resource-id "${ROOT_ID}" --http-method GET --region "${REGION}" --query 'length(authorizationScopes || `[]`)' --output text)" = 0 ] || { echo "[verify] FAIL: the method scope is still set (#9286)"; exit 1; }
+[ "$(aws apigateway get-stage --rest-api-id "${REST}" --stage-name v1 --region "${REGION}" --query 'length(keys(methodSettings || `{}`))' --output text)" = 0 ] || { echo "[verify] FAIL: the stage still holds the method setting (#9287)"; exit 1; }
+AUTH_LEFT="$(aws apigatewayv2 get-authorizer --api-id "${HTTP_API}" --authorizer-id "${HTTP_AUTH}" --region "${REGION}" --query '[AuthorizerCredentialsArn,AuthorizerResultTtlInSeconds,EnableSimpleResponses]' --output text | tr '\t' ' ')"
+[ "${AUTH_LEFT}" = "None 0 False" ] || { echo "[verify] FAIL: the HTTP API authorizer still holds ${AUTH_LEFT} (#9286)"; exit 1; }
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+
 echo "[verify] step 7: set one again; cdkd drift --accept records it; drift is clean"
 aws sqs set-queue-attributes --queue-url "${QUEUE_URL}" --region "${REGION}" \
   --attributes '{"RedriveAllowPolicy":"{\"redrivePermission\":\"denyAll\"}"}' </dev/null
@@ -312,6 +372,17 @@ assert_gone "user ${IAM_USER} leaked" aws iam get-user --user-name "${IAM_USER}"
 [ "$(aws kms describe-key --key-id "${KEY_ID}" --region "${REGION}" --query KeyMetadata.KeyState --output text)" = PendingDeletion ] || { echo "FAIL: key ${KEY_ID} not scheduled for deletion"; exit 1; }
 assert_gone "WebSocket API ${WS_API} leaked" aws apigatewayv2 get-api --api-id "${WS_API}" --region "${REGION}"
 assert_gone "delivery destination ${DEST} leaked" aws logs get-delivery-destination --name "${DEST}" --region "${REGION}"
+assert_gone "user pool ${POOL} leaked" aws cognito-idp describe-user-pool --user-pool-id "${POOL}" --region "${REGION}"
+assert_gone "parameter ${PARAM} leaked" aws ssm get-parameter --name "${PARAM}" --region "${REGION}"
+assert_gone "event source mapping ${ESM} leaked" aws lambda get-event-source-mapping --uuid "${ESM}" --region "${REGION}"
+assert_gone "pipe ${PIPE} leaked" aws pipes describe-pipe --name "${PIPE}" --region "${REGION}"
+for queue in "${EVENT_QUEUE}" "${PIPE_QUEUE}"; do
+  assert_gone "queue ${queue} leaked" aws sqs get-queue-attributes --queue-url "${queue}" --region "${REGION}"
+done
+assert_gone "REST API ${REST} leaked" aws apigateway get-rest-api --rest-api-id "${REST}" --region "${REGION}"
+assert_gone "HTTP API ${HTTP_API} leaked" aws apigatewayv2 get-api --api-id "${HTTP_API}" --region "${REGION}"
+assert_gone "function ${CONSUMER} leaked" aws lambda get-function --function-name "${CONSUMER}" --region "${REGION}"
+assert_gone "role ${WORKER_ROLE} leaked" aws iam get-role --role-name "${WORKER_ROLE}"
 # The Cloud Map namespace delete is asynchronous.
 for attempt in $(seq 1 24); do
   [ -z "$(aws servicediscovery list-namespaces --region "${REGION}" --query "Namespaces[?Name=='${SC_NAMESPACE}'].Id" --output text)" ] && break

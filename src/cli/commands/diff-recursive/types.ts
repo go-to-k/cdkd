@@ -1,4 +1,5 @@
 import type { PassedParameterClass } from '../../../deployment/masked-property-fingerprints.js';
+import type { SsmWrites } from '../../../analyzer/run-ssm-writes.js';
 import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import type { MovedTo, RefactorSides } from '../../../analyzer/refactor-hints.js';
 import type {
@@ -82,6 +83,8 @@ export interface StackDiffResult {
   /** What a nested stack is told of the parameters its row passes; no secret value. */
   passedInputs?: (rowParameters: unknown) => Promise<PassedInputs>;
   readsMoved: (nestedOutputs: MovedNestedOutputs) => (value: unknown) => boolean;
+  /** What this stack's own resources write to SSM, by logical ID. */
+  ssmWrites: (nestedOutputs: MovedNestedOutputs) => Promise<Map<string, SsmWrites>>;
   movedOutputs: (
     nestedOutputs: MovedNestedOutputs,
     parentRow: ParentRowInputs
@@ -123,6 +126,7 @@ export type SecretTokensByParameter = ReadonlyMap<string, ReadonlySet<string>>;
 export interface ComputeStackDiffOptions {
   ssmNameHeal?: 'apply' | 'pending';
   forcedNestedChildRuns?: ReadonlySet<string>;
+  unfinishedChildren?: ReadonlySet<string>;
   stackTags?: Readonly<Record<string, string>>;
   parameters?: Record<string, unknown>;
   canonicalizeProperties?: CanonicalizePropertiesFn;
@@ -163,6 +167,8 @@ export interface ComputeStackDiffOptions {
   parentMovedParameters?: ReadonlySet<string>;
   parentSecretParameters?: ReadonlySet<string>;
   mayWriteSsm?: MayWriteSsm;
+  /** What the deploy has written to SSM by the time it reaches this stack. */
+  ssmWritesBefore?: SsmWrites;
   /**
    * Set for the user-named stack only: a child's preview never resolves parent-supplied secrets
    * and could report a false change.

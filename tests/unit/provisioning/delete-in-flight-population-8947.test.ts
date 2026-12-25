@@ -67,6 +67,7 @@ const WAITS: Record<string, WaitClass> = {
       `${P}ec2/gateway-attachment.ts#detachVpcGateway`,
       `${P}ec2/igw-eip.ts#deleteInternetGateway`,
       `${P}ec2/igw-eip.ts#release`,
+      `${P}ec2/igw-eip.ts#releaseOnceLetGo`,
       `${P}glue/connection.ts#deleteOnceTested`,
       `${P}lambda-function/delete.ts#deleteImpl`,
       `${P}s3-bucket/adopt.ts#probeBucketRegion`,
