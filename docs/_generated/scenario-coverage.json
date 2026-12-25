@@ -1931,7 +1931,9 @@
     {
       "name": "efs-lambda",
       "annotated": true,
-      "scenarios": []
+      "scenarios": [
+        "vpc-lambda-eni-release"
+      ]
     },
     {
       "name": "efs-replication",
@@ -5404,6 +5406,7 @@
       "fixtures": [
         "bench-cdk-sample",
         "destroy-interrupt",
+        "efs-lambda",
         "lambda",
         "vpc-lambda"
       ]

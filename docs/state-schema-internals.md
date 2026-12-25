@@ -782,7 +782,11 @@ comparator has a real baseline to diff against. **`cdkd destroy` and
 `Retain` / `RetainExceptOnCreate` skip (the AWS resource is kept; the
 cdkd state record is dropped). Both read `state.deletionPolicy` only,
 never the template's attribute, so pre-v5 state has no signal to skip on
-(redeploy under v5 to populate the field). A deploy's DELETE of a resource
+(redeploy under v5 to populate the field). The one exception is a create
+whose record was never saved (only its create-token ledger entry names it):
+`cdkd destroy` takes the synthesized template's `DeletionPolicy` for it
+first, and the logical id's record only when no usable template declares
+it with that type. A deploy's DELETE of a resource
 removed from the template falls back to the template's `DeletionPolicy`
 when state has no recorded value. With no recorded policy, an `AWS::RDS::DBCluster` or a
 standalone `AWS::RDS::DBInstance` takes CloudFormation's default, `Snapshot`.
@@ -2515,7 +2519,7 @@ hash too, and edits to it are not seen through the mask.
 
 ```typescript
 interface StackState {
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13  // 1 = legacy, 2 = region-prefixed, 3 = +observedProperties, 4 = +imports[], 5 = +deletionPolicy/updateReplacePolicy, 6 = +parentStack/parentLogicalId/parentRegion (nested-stack adoption), 7 = +provisionedBy on ResourceState, 8 = +outputReads[], 9 = +exportNames[], 10 = +observedBaselineRefused on ResourceState, 11 = +noEchoLeaves/noEchoAttributeNames on ResourceState, 12 = +referenceProvenance on ResourceState and +outputReferenceProvenance, 13 = +stackInstanceId/retiredNameGenerations and +nameGeneration/nameGenerationHigh on ResourceState
+  version: 1 | 2 | ... | 19  // see Schema version history; 1 = legacy, 2 = region-prefixed, 3 = +observedProperties, 4 = +imports[], 5 = +deletionPolicy/updateReplacePolicy, 6 = +parentStack/parentLogicalId/parentRegion (nested-stack adoption), 7 = +provisionedBy on ResourceState, 8 = +outputReads[], 9 = +exportNames[], 10 = +observedBaselineRefused on ResourceState, 11 = +noEchoLeaves/noEchoAttributeNames on ResourceState, 12 = +referenceProvenance on ResourceState and +outputReferenceProvenance, 13 = +stackInstanceId/retiredNameGenerations and +nameGeneration/nameGenerationHigh on ResourceState
   stackName: string                        // Stack name
   region?: string                          // Required on version >= 2
   resources: Record<string, ResourceState> // Logical ID → Resource state

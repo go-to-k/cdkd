@@ -118,7 +118,7 @@ Values are `unknown`: a LIST `Fn::GetAtt` persists a JSON **array**. Without `--
 
 So an attribute-only flip is an UPDATE with no provider call.
 
-Destroy reads them through `shouldRetainResource(deletionPolicy)`: `cdkd destroy` takes `state.deletionPolicy ?? template...DeletionPolicy`; template-less `cdkd state destroy` reads state only (pre-v5: deletes all).
+Via `shouldRetainResource`, `destroy` / `state destroy` read the RECORD (CFn: deployed policy; pre-v5 deletes all), bar a ledger-only create (template first); a deploy's removal falls back to the template.
 
 `Snapshot` is honored by final-snapshot gating at both sites (`src/provisioning/final-snapshot.ts`, [provider-delete-path.md](provider-delete-path.md)); an uncovered shape refuses, `--skip-final-snapshot` opts out. `UpdateReplacePolicy: Snapshot` applies to replacement / recreate deletes.
 
