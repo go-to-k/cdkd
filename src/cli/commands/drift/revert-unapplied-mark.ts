@@ -92,8 +92,8 @@ export function unappliedMarkRefusal(
       ? []
       : [
           `${named(sent)}AWS holds what the last deploy sent there, and the drift baseline is ` +
-            `the read taken before AWS applied it, so this drift is the deploy itself and a ` +
-            `revert would undo it. ${accept} records what AWS holds (go-to-k/cdkd#9108).`,
+            `the read taken before AWS applied it, so a revert would undo the deploy. ` +
+            `${accept} records what AWS holds (go-to-k/cdkd#9108).`,
         ]),
   ];
   return (

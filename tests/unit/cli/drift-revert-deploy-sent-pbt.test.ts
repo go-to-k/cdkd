@@ -138,4 +138,38 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
       { numRuns: 200 }
     );
   });
+
+  it('an ELBv2 attribute list with an undeclared attribute changed out of band is not refused', async () => {
+    const declared = [{ Key: 'deregistration_delay.timeout_seconds', Value: '30' }];
+    const stickiness = (value: string) => ({ Key: 'stickiness.enabled', Value: value });
+    const record: ResourceState = {
+      physicalId: 'tg',
+      resourceType: 'AWS::ElasticLoadBalancingV2::TargetGroup',
+      properties: { TargetGroupAttributes: declared },
+      observedProperties: { TargetGroupAttributes: [...declared, stickiness('false')] },
+    };
+    const aws = { TargetGroupAttributes: [...declared, stickiness('true')] };
+    const changes = await computeDriftChanges({
+      resource: record,
+      logicalId: 'Tg',
+      provider,
+      comparisonBaseline: record.observedProperties!,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes.map((c) => c.path)).toEqual(['TargetGroupAttributes']);
+    const outcome: DriftedOutcome = {
+      kind: 'drifted',
+      logicalId: 'Tg',
+      resourceType: record.resourceType,
+      changes,
+      awsProperties: aws,
+      secrets: new Map(),
+      maskedPaths: new Set(),
+      uncertifiedPaths: [],
+      secretsIncomplete: false,
+      notComparedCause: undefined,
+    };
+    expect(await deploySentKeys(record, outcome, provider)).toEqual([]);
+  });
 });

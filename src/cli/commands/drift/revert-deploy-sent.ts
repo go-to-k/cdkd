@@ -7,6 +7,7 @@ import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { comparableRecordedValue } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
 import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
+import { elbv2AttributeKeys } from '../../../provisioning/elbv2-attributes-patch.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { computeDriftChanges } from './compare-changes.js';
 import type { DriftedOutcome } from './outcome.js';
@@ -83,8 +84,12 @@ export async function deploySentKeys(
   const removed = eligible
     .filter((change) => removedByLastDeploy(record, change, outcome.awsProperties))
     .map(topLevelKey);
+  // Against the template, an ELBv2 attribute list matching every declared attribute takes the
+  // template's list, so an undeclared attribute AWS changed would compare equal.
+  const aligned = elbv2AttributeKeys(record.resourceType);
   const candidates = eligible.filter((change) => {
     const segments = change.keys ?? change.path.split('.');
+    if (aligned.includes(segments[0]!)) return false;
     const sent = valueAt(record.properties, segments);
     return (
       sent.found && !holdsSecretText(sent.value) && valueAt(outcome.awsProperties, segments).found
