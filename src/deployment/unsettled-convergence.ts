@@ -434,7 +434,9 @@ export function sentValueUnheld(
         resourceType: cmp.resourceType,
         declaredProperties: sentDesired,
         sentScalarTypes: cmp.sentScalarTypes,
-        ...(cmp.physicalId !== undefined && { ownArns: [cmp.physicalId] }),
+        // A bare task definition family names the newest revision, which no read proves was applied.
+        ...(cmp.physicalId !== undefined &&
+          name !== 'TaskDefinition' && { ownArns: [cmp.physicalId] }),
       }
     ).length > 0
   );

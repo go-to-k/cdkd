@@ -27,7 +27,8 @@ const boolean = (value: unknown): unknown => coerceCfnBoolean(value) ?? value;
 
 /**
  * Create-time properties whose declaration with the AWS default changes nothing on AWS, keyed
- * `Type#Property`. A property CloudFormation itself replaces for does not belong here.
+ * `Type#Property`. A property CloudFormation replaces for does not belong here unless its
+ * replacement fails. A read must report another live value even when the template declares none.
  */
 export const DECLARED_DEFAULTS: ReadonlyMap<string, DeclaredDefault> = new Map<
   string,
@@ -66,12 +67,8 @@ export const DECLARED_DEFAULTS: ReadonlyMap<string, DeclaredDefault> = new Map<
     },
   ],
   [
-    'AWS::CertificateManager::Certificate#ValidationMethod',
-    {
-      value: 'EMAIL',
-      refs: [9339],
-      evidence: 'the documented default; CloudFormation unmeasured (validation cannot be probed)',
-    },
+    'AWS::IAM::ManagedPolicy#Path',
+    { value: '/', refs: [9339], evidence: 'CloudFormation keeps the policy ARN when it is added' },
   ],
   [
     'AWS::RDS::DBProxyEndpoint#TargetRole',
@@ -84,8 +81,8 @@ export const DECLARED_DEFAULTS: ReadonlyMap<string, DeclaredDefault> = new Map<
 ]);
 
 /**
- * Whether two different texts of a property name the value AWS already holds. False when both are
- * undeclared: that is the probe of a resource whose reference moves.
+ * Whether two different texts of a property name the value AWS already holds. False for two equal
+ * ones: that is the probe of a moved reference or of two masked values.
  */
 export function namesSameCreateTimeValue(
   resourceType: string,
@@ -95,13 +92,12 @@ export function namesSameCreateTimeValue(
   siblings?: ReplacementSiblings
 ): boolean {
   const row = DECLARED_DEFAULTS.get(`${resourceType}#${key}`);
-  if (row === undefined || (oldValue === undefined && newValue === undefined)) return false;
+  if (row === undefined || isDeepStrictEqual(oldValue, newValue)) return false;
   const fold = (value: unknown): unknown =>
     value === undefined ? row.value : row.spelling ? row.spelling(value, siblings) : value;
   if (!isDeepStrictEqual(fold(oldValue), fold(newValue))) return false;
-  // An imported record may leave the property undeclared while AWS holds another value.
-  const observed = siblings?.observedProperties?.[key];
-  return (
-    oldValue !== undefined || observed === undefined || isDeepStrictEqual(fold(observed), row.value)
-  );
+  if (oldValue !== undefined && newValue !== undefined) return true;
+  // The default is an assumption where a side declares nothing; AWS may hold another value.
+  const observed = siblings?.observed?.[key];
+  return observed === undefined || isDeepStrictEqual(fold(observed), row.value);
 }

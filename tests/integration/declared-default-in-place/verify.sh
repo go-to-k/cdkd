@@ -40,8 +40,15 @@ fi
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1 \
+    || echo "WARN: state destroy of ${STACK} failed; the sweep below covers fixed names only" >&2
   aws events delete-rule --name "${NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  local rule
+  for rule in $(aws events list-rules --event-bus-name "${NAME}" --region "${REGION}" \
+    --query 'Rules[].Name' --output text 2>/dev/null); do
+    aws events delete-rule --name "${rule}" --event-bus-name "${NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  aws events delete-event-bus --name "${NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   set -eu
 }
 trap cleanup EXIT
@@ -141,6 +148,7 @@ check_diff_in_place "Phase 3"
 cdkd deploy --yes
 check_kept "Phase 3"
 cdkd diff --fail >/dev/null || { echo "FAIL: Phase 3: a second diff is not clean" >&2; exit 1; }
+cdkd drift >/dev/null || { echo "FAIL: Phase 3: drift after the deploy" >&2; exit 1; }
 
 echo "==> Phase 4: destroy"
 cdkd destroy --force

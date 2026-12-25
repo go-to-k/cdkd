@@ -166,7 +166,7 @@ export async function compareProperties(
   currentProperties: Record<string, unknown>,
   desiredProperties: Record<string, unknown>,
   maskForLog?: MaskerFn,
-  resource?: Pick<ReplacementSiblings, 'physicalId' | 'generatedName' | 'observedProperties'>
+  resource?: Pick<ReplacementSiblings, 'physicalId' | 'generatedName' | 'observed'>
 ): Promise<PropertyChange[]> {
   const changes: PropertyChange[] = [];
 
