@@ -374,12 +374,13 @@ DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKE
 DRIFT_RC=$?
 set -e
 if [ "${DRIFT_RC}" != "1" ] || ! grep -q 'AutoRollbackConfiguration.Events' <<<"${DRIFT_OUT}" \
-  || grep -q 'Deployment:' <<<"${DRIFT_OUT}"; then
+  || grep -qE '^ *[-+]? *Deployment[.:]' <<<"${DRIFT_OUT}"; then
   echo "FAIL: expected drift (exit 1) on AutoRollbackConfiguration.Events alone, got ${DRIFT_RC}:" >&2
   printf '%s\n' "${DRIFT_OUT}" >&2
   exit 1
 fi
-P2B_BEFORE="$(count_lines "$(deployment_ids)")"
+P2B_IDS="$(deployment_ids)"
+P2B_BEFORE="$(count_lines "${P2B_IDS}")"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 EVENTS_AFTER="$(aws deploy get-deployment-group --application-name "${APP_NAME}" \
   --deployment-group-name "${DG_NAME}" --region "${REGION}" \
@@ -388,7 +389,8 @@ if [ "${EVENTS_AFTER}" != "${EVENTS_SORTED}" ]; then
   echo "FAIL: drift --revert did not restore the rollback events: '${EVENTS_AFTER}' (want '${EVENTS_SORTED}')" >&2
   exit 1
 fi
-if [ "$(count_lines "$(deployment_ids)")" != "${P2B_BEFORE}" ]; then
+P2B_IDS_AFTER="$(deployment_ids)"
+if [ "$(count_lines "${P2B_IDS_AFTER}")" != "${P2B_BEFORE}" ]; then
   echo "FAIL: drift --revert started a CodeDeploy deployment" >&2
   exit 1
 fi
