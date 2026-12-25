@@ -41,7 +41,8 @@ Unsupported state schema version 20 for stack MyStack. This cdkd binary supports
 cdkd writes the lowest version from 16 to 19 that holds everything the record
 carries: a record with none of what versions 17 to 19 added is written as 16.
 So once a newer cdkd has written a stack's record, an older cdkd fails on that
-stack (for versions 17 to 19, only while a record holds what they added). That includes an older cdkd reading the stack as a consumer: a
+stack (for versions 17 to 19, only while a record holds what they added).
+That includes an older cdkd reading the stack as a consumer: a
 `Fn::GetStackOutput` from another stack or account, or a nested stack's
 parent. Upgrade every machine and CI job that deploys a stack, or reads its
 outputs, at the same time.

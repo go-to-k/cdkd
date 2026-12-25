@@ -280,7 +280,7 @@ resource, keyed by its logical ID from the template.
 | `stackIdFromInstance` | `true` when the stack's `AWS::StackId` ends in a per-stack UUID ([schema version 16](state-management-schema-versions.md#what-each-version-added)) |
 | `terminationProtection` | `true` when the stack was last deployed with termination protection; [`cdkd destroy`](cli-destroy.md) and `cdkd state destroy` refuse it |
 | `pendingMovesOut` | Resources a [`cdkd refactor`](cli-refactor.md#if-a-refactor-is-interrupted) is still moving out of this stack; deploy and destroy refuse while it is present |
-| `destroyUnsettled` | A destroy, or a deploy's deletes, that [did not finish](cli-destroy-edge-cases.md#deploying-after-an-interrupted-destroy); the next deploy reads the records it may have deleted |
+| `destroyUnsettled` | A destroy, or a deploy's deletes of resources removed from its template, that [did not finish](cli-destroy-edge-cases.md#deploying-after-an-interrupted-destroy); the next deploy reads the records it may have deleted |
 | `signalReceiverStackId` | The CloudFormation stack cdkd created to receive `cfn-signal` and `cfn-init` calls, whose id `AWS::StackId` resolves to; `cdkd destroy` deletes it |
 | `supersededJournalSegments` | Rollback-journal segments a successful deploy replaced |
 | `lastModified` | Time of the last write, in Unix milliseconds |

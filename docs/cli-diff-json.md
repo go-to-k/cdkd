@@ -193,8 +193,7 @@ What each impact means is under
 
 `children` holds one record per nested stack, in the same shape as the record
 for a top-level stack. It is filled only with `--recursive`,
-`--fail-on=destructive`, `--fail-on=broadening` or `--security-only`, and is
-empty otherwise.
+`--fail-on=destructive` or `--fail-on=broadening`, and is empty otherwise.
 
 ## The three `unreadable` fields
 
