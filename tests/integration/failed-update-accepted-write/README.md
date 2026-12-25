@@ -17,6 +17,6 @@ still be there. It then destroys the stack and asserts the role is gone.
 
 A custom resource changed together with its handler, whose new code writes and
 then fails, checks that the handler is called again with the previous
-properties, by its old code: in the automatic rollback, in
+properties, by its old code, before the bucket it filled is deleted: in the automatic rollback, in
 `cdkd rollback --revert-failed`, and in a deploy of the old template
 (go-to-k/cdkd#9329).

@@ -63,6 +63,7 @@ import {
   unsettledMarkSinks,
 } from './update-in-place/unsettled-marks.js';
 import { withAcceptedWrites } from '../../utils/accepted-writes.js';
+import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 import { previousAsSent } from '../resent-updates.js';
 import { undoSent } from '../refused-undo.js';
 import { withPendingRemovalReadds } from './update-in-place/pending-removal-readds.js';
@@ -244,13 +245,17 @@ export async function updateInPlace(
   const resent = engine.replacementRun.resentUpdates.get(logicalId);
   const maskedLeftovers = new Set<string>();
   const previousAsRecorded = reattached?.previous ?? previousWithSecretsDropped;
-  const previousForUpdate = previousAsSent(previousAsRecorded, updateProps, resent, (key) =>
-    maskedLeftovers.add(key)
+  const previousForUpdate = previousAsSent(
+    previousAsRecorded,
+    updateProps,
+    resent,
+    (key) => maskedLeftovers.add(key),
+    isCustomResourceType(resourceType)
   );
   if (maskedLeftovers.size > 0) {
     const keys = [...maskedLeftovers].sort().join(', ');
     engine.logger.warn(
-      safeMsg`${logicalId} (${resourceType}): an earlier failed update may have added an entry to ${keys} that holds a secret. cdkd keeps no copy of it, so it cannot remove it: check ${keys} in AWS and remove by hand what the template does not declare.`
+      safeMsg`${logicalId} (${resourceType}): an earlier failed update may have added something to ${keys} that holds a secret. cdkd keeps no copy of it, so it cannot remove it, nor tell a custom resource's handler what it was: check ${keys} in AWS and remove by hand what the template does not declare.`
     );
   }
   const changedForProvider = new Set(changedProperties);

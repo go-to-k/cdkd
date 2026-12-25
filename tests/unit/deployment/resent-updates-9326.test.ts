@@ -135,6 +135,24 @@ describe('the previous side after failed updates (go-to-k/cdkd#9326)', () => {
     ]);
   });
 
+  it.each<[string, unknown, unknown, boolean]>([
+    ['a value the template dropped', '***', undefined, true],
+    ['a member the template dropped', { A: '1', Key: '***' }, { A: '2' }, true],
+    ['one in a dropped list', ['***'], undefined, true],
+    ['a value the template sets again', '***', 'secret', false],
+    ['no mask', { Key: 'plain' }, {}, false],
+  ])('names %s when the handler needs the value', (_name, attempt, desired, named) => {
+    const masked = vi.fn();
+    const run = (needsValues: boolean): unknown =>
+      previousAsSent({}, bagOf(desired), { attempts: [bagOf(attempt)], keys: new Set(['P']) }, masked, needsValues);
+    // A list entry only known masked is named for every type.
+    run(false);
+    expect(masked).toHaveBeenCalledTimes(Array.isArray(attempt) ? 1 : 0);
+    masked.mockClear();
+    run(true);
+    expect(masked.mock.calls).toEqual(named ? [['P']] : []);
+  });
+
   it('changes nothing without a failed update', () => {
     const bag = { P: 1 };
     expect(previousAsSent(bag, { P: 1 }, undefined, noMask)).toBe(bag);
@@ -826,5 +844,37 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
     const marked = { unsettledProperties: ['P'] };
     expect(sent(marked, { ownUpdateMarked: undefined })).toBeUndefined();
     expect(sent(marked, { ownUpdateMarked: undefined, acceptedWrite: true })).toBeDefined();
+  });
+});
+
+describe('whose whole policy AWS holds (go-to-k/cdkd#9333)', () => {
+  const policy = (Action: string) => ({
+    PolicyDocument: { Statement: [{ Effect: 'Allow', Principal: '*', Action }] },
+  });
+  const theirs = policy('a:theirs');
+  it.each<[string, unknown, unknown, unknown[], boolean]>([
+    ['another than sent', undefined, theirs, [policy('a:sent')], true],
+    ['another, where the template declares one', policy('a:declared'), theirs, [policy('a:sent')], false],
+    ['one a single attempt sent', undefined, theirs, [policy('a:sent'), theirs], false],
+    ['one a masked attempt may have sent', undefined, theirs, [{ PolicyDocument: '***' }], false],
+    ['one with no attempt known', undefined, theirs, [], false],
+    [
+      'a property with more members than a policy',
+      undefined,
+      theirs,
+      [{ ...policy('a:sent'), Other: 1 }],
+      false,
+    ],
+  ])('%s', (_label, declared, held, sent, foreign) => {
+    const run = withoutForeignMembers({
+      live: bagOf(held),
+      recorded: {},
+      desired: bagOf(declared),
+      sent: sent.map(bagOf),
+      names: ['P'],
+      hides: () => false,
+    });
+    expect(run.foreign).toEqual(foreign ? ['P'] : []);
+    expect(run.live).toEqual(foreign ? {} : { P: held });
   });
 });

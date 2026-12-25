@@ -1,47 +1,52 @@
 import type { ResourceState } from '../../types/state.js';
 import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
-import { attemptUsesCompletedCreate, readsRegeneratingSecret } from './regenerated-secrets.js';
+import { seedsDeleteFirstGuard } from './plan/delete-first.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
-/** Whether this segment changed what the resource's record depends on, at any distance. */
-function changedUpstream(
-  logicalId: string,
-  stateResources: Record<string, ResourceState>,
-  completedOps: readonly CompletedOperation[]
-): boolean {
-  const changed = new Set(
-    completedOps.filter((op) => op.changeType !== 'CREATE').map((op) => op.logicalId)
-  );
-  if (changed.size === 0) return false;
-  const seen = new Set([logicalId]);
+type Records = Record<string, ResourceState>;
+
+const recordOf = (records: Records, id: string): ResourceState | undefined =>
+  Object.hasOwn(records, id) ? records[id] : undefined;
+
+/** `ids` and everything their records depend on, at any distance. */
+function withDependencies(records: Records, ids: readonly string[]): Set<string> {
+  const seen = new Set(ids);
   for (const id of seen) {
-    const record = Object.hasOwn(stateResources, id) ? stateResources[id] : undefined;
-    for (const dependency of record?.dependencies ?? []) {
-      if (changed.has(dependency)) return true;
-      seen.add(dependency);
-    }
+    for (const dependency of recordOf(records, id)?.dependencies ?? []) seen.add(dependency);
   }
-  return false;
+  return seen;
+}
+
+function isTarget(record: ResourceState | undefined, serviceToken: string): boolean {
+  if (record === undefined) return false;
+  const { physicalId, attributes } = record;
+  if (physicalId === serviceToken || attributes?.['Arn'] === serviceToken) return true;
+  const name = /:function:([^:]+)/.exec(serviceToken)?.[1];
+  return name !== undefined && physicalId === name;
 }
 
 /**
- * Whether a failed UPDATE is reverted only after the completed operations: it reads a secret they
- * regenerate, or it is a custom resource whose handler they restore.
+ * For each failed custom resource Update, the completed operations that changed its handler. The
+ * revert calls the handler, so it waits for theirs.
  */
-export function revertsAfterCompleted(
-  op: FailedOperation,
-  stateResources: Record<string, ResourceState>,
+export function handlerChanges(
+  failedOps: readonly FailedOperation[],
+  stateResources: Records,
   completedOps: readonly CompletedOperation[]
-): boolean {
-  if (op.changeType !== 'UPDATE') return false;
-  if (
-    isCustomResourceType(op.resourceType) &&
-    changedUpstream(op.logicalId, stateResources, completedOps)
-  ) {
-    return true;
+): Map<FailedOperation, ReadonlySet<string>> {
+  const out = new Map<FailedOperation, ReadonlySet<string>>();
+  const changed = completedOps.filter((op) => op.changeType !== 'CREATE').map((op) => op.logicalId);
+  if (changed.length === 0) return out;
+  for (const op of failedOps) {
+    if (op.changeType !== 'UPDATE' || !isCustomResourceType(op.resourceType)) continue;
+    const token = recordOf(stateResources, op.logicalId)?.properties?.['ServiceToken'];
+    if (typeof token !== 'string' || seedsDeleteFirstGuard(op)) continue;
+    const handlers = [...withDependencies(stateResources, [op.logicalId])].filter((id) =>
+      isTarget(recordOf(stateResources, id), token)
+    );
+    const upstream = withDependencies(stateResources, handlers);
+    const own = new Set(changed.filter((id) => id !== op.logicalId && upstream.has(id)));
+    if (own.size > 0) out.set(op, own);
   }
-  return (
-    readsRegeneratingSecret(op.logicalId, stateResources, completedOps) &&
-    !attemptUsesCompletedCreate(op.attemptedProperties, completedOps)
-  );
+  return out;
 }

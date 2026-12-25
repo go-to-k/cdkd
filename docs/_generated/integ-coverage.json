@@ -13319,6 +13319,7 @@
         "drift-verbatim-readback",
         "event-driven",
         "export",
+        "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-msk-source",
@@ -13525,6 +13526,9 @@
         ],
         "export": [
           "l2"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "firehose-iceberg-destination": [
           "l1"

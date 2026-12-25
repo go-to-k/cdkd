@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
 /** Records what it was asked, then fails in version 2. Without log permissions it leaves no log group. */
@@ -9,15 +10,20 @@ const handlerCode = (version: number): string => `import boto3
 import cfnresponse
 def handler(event, context):
     try:
-        ssm, props = boto3.client('ssm'), event['ResourceProperties']
+        ssm, s3, props = boto3.client('ssm'), boto3.client('s3'), event['ResourceProperties']
+        before = event.get('OldResourceProperties', {})
         if event['RequestType'] == 'Delete':
             try:
                 ssm.delete_parameter(Name=props['Parameter'])
             except ssm.exceptions.ParameterNotFound:
                 pass
         else:
-            old = event.get('OldResourceProperties', {}).get('Value', 'none')
+            old = before.get('Value', 'none')
             value = 'value=%s old=%s handler=v${version}' % (props['Value'], old)
+            if 'Bucket' in props:
+                s3.put_object(Bucket=props['Bucket'], Key='cdkd-9329', Body=b'x')
+            elif 'Bucket' in before:
+                s3.delete_object(Bucket=before['Bucket'], Key='cdkd-9329')
             ssm.put_parameter(Name=props['Parameter'], Value=value, Type='String', Overwrite=True)
             if ${version} == 2:
                 raise Exception('cdkd-9329 handler v2 always fails')
@@ -32,7 +38,8 @@ const awsManaged = (name: string): string => `arn:aws:iam::aws:policy/${name}`;
  * `fail` and `failAgain` attach one policy and then fail on one that does not exist. Two sibling
  * resources attach policies of their own to the same role, which no revert may touch. `rules` opens
  * one port and then fails on a rule AWS cannot parse, so AWS also refuses to undo that rule. `handler`
- * changes a custom resource together with its handler, whose new code writes and then fails.
+ * changes a custom resource together with its handler, whose new code puts an object in a bucket the
+ * same deploy creates and then fails: only the handler empties that bucket again.
  */
 export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -87,6 +94,11 @@ export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
       roles: [role.ref],
       policyDocument: document,
     });
+    const bucketName = `cdkd-9329-${this.account}-${this.region}`;
+    const bucket =
+      mode === 'handler'
+        ? new s3.CfnBucket(this, 'Bucket', { bucketName })
+        : undefined;
     const parameter = `/cdkd/${this.stackName}/handler`;
     const handlerRole = new iam.CfnRole(this, 'HandlerRole', {
       assumeRolePolicyDocument: {
@@ -106,6 +118,11 @@ export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
                 Action: ['ssm:PutParameter', 'ssm:DeleteParameter'],
                 Resource: `arn:aws:ssm:${this.region}:${this.account}:parameter${parameter}`,
               },
+              {
+                Effect: 'Allow',
+                Action: ['s3:PutObject', 's3:DeleteObject'],
+                Resource: `arn:aws:s3:::${bucketName}/*`,
+              },
             ],
           },
         },
@@ -124,6 +141,7 @@ export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
         ServiceToken: handler.attrArn,
         Parameter: parameter,
         Value: mode === 'handler' ? 'two' : 'one',
+        ...(bucket && { Bucket: bucket.ref }),
       },
     });
     new cdk.CfnOutput(this, 'RoleName', { value: role.ref });

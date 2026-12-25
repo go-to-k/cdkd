@@ -38,6 +38,7 @@ cleanup() {
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_PREFIX}/${key}" >/dev/null 2>&1
     done
   fi
+  aws s3 rb "s3://cdkd-9329-$(aws sts get-caller-identity --query Account --output text)-${REGION}" --force >/dev/null 2>&1
   [ -n "${LOG:-}" ] && rm -f "${LOG}"
   set -eu
 }
@@ -94,6 +95,10 @@ expect_ports() { # usage: expect_ports <when> <port>...
 }
 
 PARAMETER="/cdkd/${STACK}/handler"
+BUCKET_9329="cdkd-9329-$(aws sts get-caller-identity --query Account --output text)-${REGION}"
+expect_no_bucket() { # usage: expect_no_bucket <when>
+  assert_gone "$1, the bucket only the handler empties is still there" aws s3api head-bucket --bucket "${BUCKET_9329}"
+}
 expect_asked() { # usage: expect_asked <when> <what the handler was last asked>
   local have
   have="$(aws ssm get-parameter --region "${REGION}" --name "${PARAMETER}" --query Parameter.Value --output text)" || return 1
@@ -146,13 +151,16 @@ echo "==> Phase 7: a custom resource fails with the handler the same deploy chan
 expect_asked "before" "value=one old=none handler=v1"
 deploy_failing handler
 expect_asked "after the automatic rollback" "value=one old=two handler=v1"
+expect_no_bucket "after the automatic rollback"
 deploy_failing handler --no-rollback
 expect_asked "after the failed deploy" "value=two old=one handler=v2"
 CDKD_TEST_MODE=handler node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 expect_asked "after rollback --revert-failed" "value=one old=two handler=v1"
+expect_no_bucket "after rollback --revert-failed"
 deploy_failing handler --no-rollback
 deploy base
 expect_asked "after the old template" "value=one old=two handler=v1"
+expect_no_bucket "after the old template"
 
 echo "==> Phase 8: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

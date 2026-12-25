@@ -3,6 +3,7 @@ import {
   isReplacedEvidencePath,
 } from '../../../provisioning/cloud-control/elb-classic-held-before.js';
 import { type DeployEngine } from '../../deploy-engine.js';
+import { isAmbiguousOutcomeError } from '../../retryable-errors/transient.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -106,7 +107,7 @@ export function acceptedWriteNoter(
     provider: ResourceProvider;
     provisionedBy: string | undefined;
   }
-): { note: ((commandName: string) => void) | undefined; stop: () => void } {
+): { note: ((commandName: string, error?: unknown) => void) | undefined; stop: () => void } {
   // The writes after a provider starts its own replacement go to the new copy.
   let replacing = false;
   const stop = (): void => {
@@ -117,7 +118,8 @@ export function acceptedWriteNoter(
   }
   const custom = isCustomResourceType(update.resourceType);
   return {
-    note: (commandName) => {
+    note: (commandName, error) => {
+      if (error !== undefined && !isAmbiguousOutcomeError(error)) return;
       if (custom && !HANDLER_CALLS.has(commandName)) return;
       if (
         update.provider.marksEveryWrite === true &&

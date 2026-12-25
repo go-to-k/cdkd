@@ -14,7 +14,11 @@ import {
   keptAfterHandled,
   seedsDeleteFirstGuard,
 } from '../../../deployment/rollback-executor/plan.js';
-import { revertsAfterCompleted } from '../../../deployment/rollback-executor/failed-after-completed.js';
+import { handlerChanges } from '../../../deployment/rollback-executor/failed-after-completed.js';
+import {
+  attemptUsesCompletedCreate,
+  readsRegeneratingSecret,
+} from '../../../deployment/rollback-executor/regenerated-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import {
@@ -74,22 +78,35 @@ export function remainingAfterFailedReplay(
   ];
 }
 
+/**
+ * A failed UPDATE reading a secret that a completed op's revert regenerates must replay after the
+ * completed ops, to see the new value.
+ */
 export function splitDeferredReaders(
   failedToReplay: readonly FailedOperation[],
   stateResources: Record<string, ResourceState>,
   completedOps: readonly CompletedOperation[]
-): { now: FailedOperation[]; deferred: FailedOperation[]; late: FailedOperation[] } {
-  const late = failedOpsAfterCompleted(failedToReplay, completedOps);
+): {
+  now: FailedOperation[];
+  deferred: FailedOperation[];
+  late: FailedOperation[];
+  awaits: ReturnType<typeof handlerChanges>;
+} {
+  const awaits = handlerChanges(failedToReplay, stateResources, completedOps);
+  const late = [...failedOpsAfterCompleted(failedToReplay, completedOps), ...awaits.keys()];
   const deferred = failedToReplay.filter(
     (op) =>
       !late.includes(op) &&
+      op.changeType === 'UPDATE' &&
       !seedsDeleteFirstGuard(op) &&
-      revertsAfterCompleted(op, stateResources, completedOps)
+      readsRegeneratingSecret(op.logicalId, stateResources, completedOps) &&
+      !attemptUsesCompletedCreate(op.attemptedProperties, completedOps)
   );
   return {
     now: failedToReplay.filter((op) => !deferred.includes(op) && !late.includes(op)),
     deferred,
     late,
+    awaits,
   };
 }
 

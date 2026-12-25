@@ -33,7 +33,10 @@ const update = new UpdateServiceCommand({ service: 's' });
 
 async function writesSeen(fn: () => Promise<unknown>): Promise<number> {
   let seen = 0;
-  await withAcceptedWrites(() => seen++, fn).catch(() => undefined);
+  const count = (_command: string, error?: unknown): void => {
+    if (error === undefined) seen++;
+  };
+  await withAcceptedWrites(count, fn).catch(() => undefined);
   return seen;
 }
 
@@ -44,6 +47,13 @@ describe('accepted writes, through a real SDK client built from the defaults', (
     expect(
       await writesSeen(() => client(200).send(new DescribeServicesCommand({ services: ['s'] })))
     ).toBe(0);
+  });
+
+  it('hands on the error of a call the SDK gave up on, for the caller to judge', async () => {
+    const seen: Array<[string, unknown]> = [];
+    const note = (command: string, error?: unknown): number => seen.push([command, error]);
+    await withAcceptedWrites(note, () => client(400).send(update)).catch(() => undefined);
+    expect(seen).toEqual([['UpdateServiceCommand', expect.any(Error)]]);
   });
 
   it('sees a write of the S3 client, which has a logger of its own', async () => {

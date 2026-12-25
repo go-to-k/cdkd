@@ -281,7 +281,7 @@ Restart ==
   /\ UNCHANGED <<exists, val, uns, stale, remarked, phase, outside, verdict, ok, refused, staleRefused, nextOk, whole, lag, respelled, handler>>
 
 \* The completed operations' replay puts a custom resource's handler back
-\* (failed-after-completed.ts#revertsAfterCompleted).
+\* (failed-after-completed.ts#handlerChanges).
 RestoreHandler ==
   /\ phase = "failed" /\ handler = "new"
   /\ handler' = "old"

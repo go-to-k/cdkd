@@ -127,13 +127,17 @@ for those the failed update sent. For a stream, that needs
   `cdkd rollback`, cdkd no longer knows what was sent. The next deploy names
   the properties to check.
 
-An update AWS refused outright changed nothing, so nothing is reverted.
+An update AWS refused outright changed nothing, so nothing is reverted. One
+whose answer never arrived (a dropped connection, a server error) may have, so
+it is.
 
 A custom resource whose handler failed its `Update`, or did not answer in time,
 gets another `Update` with the previous properties, as in CloudFormation;
 `OldResourceProperties` are those of the failed deploy. When the same deploy
 changed the handler, or something it depends on, that is rolled back first, so
-the old handler takes the call. If the call fails too, cdkd warns, and
+the old handler takes the call, and the resources that deploy created are
+deleted after it. cdkd keeps no copy of a `NoEcho` value, so the handler may get
+`***` for one in `OldResourceProperties`. If the call fails too, cdkd warns, and
 `cdkd rollback <stack> --revert-failed` tries again.
 
 When the failed update itself removed the resource (an API Gateway method's

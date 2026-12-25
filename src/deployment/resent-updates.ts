@@ -220,15 +220,30 @@ function listCovering(
   return out;
 }
 
+/** Whether `value` holds a masked value where `desired` has none. */
+function holdsLoneMask(value: unknown, desired: unknown): boolean {
+  if (isBag(value)) {
+    return Object.entries(value).some(([key, member]) =>
+      holdsLoneMask(member, isBag(desired) ? desired[key] : undefined)
+    );
+  }
+  if (Array.isArray(value)) {
+    return desired === undefined && value.some((entry) => holdsLoneMask(entry, undefined));
+  }
+  return desired === undefined && isRedactedRecordedValue(value);
+}
+
 /**
  * The provider compares both sides, so each key a failed update changed must still differ.
- * `onMasked` names a key where that update may have added an entry only known masked.
+ * `onMasked` names a key where that update may have added an entry only known masked, and with
+ * `needsValues` one where the previous side holds a mask the template has nothing for.
  */
 export function previousAsSent(
   previous: Record<string, unknown>,
   desired: Bag,
   resent: ResentUpdate | undefined,
-  onMasked: (key: string) => void
+  onMasked: (key: string) => void,
+  needsValues = false
 ): Record<string, unknown> {
   if (resent === undefined) return previous;
   const out = { ...previous };
@@ -238,6 +253,7 @@ export function previousAsSent(
       desired[key],
       () => onMasked(key)
     );
+    if (needsValues && holdsLoneMask(value, desired[key])) onMasked(key);
     if (value === undefined) delete out[key];
     else out[key] = value;
   }

@@ -254,9 +254,10 @@ REFUSED_RC=0
 CDKD_TEST_REFUSED=true deploy_phase true v2 >"${REFUSED_LOG}" 2>&1 || REFUSED_RC=$?
 cat "${REFUSED_LOG}"
 [ "${REFUSED_RC}" -ne 0 ] || { echo "FAIL: AWS took the policy naming no real action" >&2; exit 1; }
+grep -qiE 'polic[a-z]* .*(invalid|not valid)|(invalid|malformed)[a-z ]*polic|ValidationException' "${REFUSED_LOG}" || { echo "FAIL: the deploy did not fail on AWS refusing the policy" >&2; exit 1; }
 sleep 15
 check_live_policy present dynamodb:BatchGetItem
-grep -q 'ResourcePolicy' "${REFUSED_LOG}" || { echo "FAIL: the rollback did not name the policy it left" >&2; exit 1; }
+grep -q 'set ResourcePolicy, and AWS holds something other than what that update sent' "${REFUSED_LOG}" || { echo "FAIL: the rollback did not name the policy it left" >&2; exit 1; }
 UNSETTLED=$(state_json | jq -c --arg id "$(table_id)" '.resources[$id].unsettledProperties // []')
 [ "${UNSETTLED}" = '[]' ] || { echo "FAIL: ${UNSETTLED} stayed unsettled after the refused policy" >&2; exit 1; }
 rm -f "${REFUSED_LOG}"

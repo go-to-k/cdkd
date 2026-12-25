@@ -220,7 +220,7 @@ export async function settleUnsettledPrevious(
     const { foreign } = own;
     if (foreign.length > 0) {
       args.warn?.(
-        safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update set ${foreign.join(', ')}, and AWS holds another value there, so cdkd left it as it is. If it should not be there, remove it in AWS; drift detection may not show it.`
+        safeMsg`${args.logicalId} (${args.resourceType}): an earlier failed update set ${foreign.join(', ')}, and AWS holds something other than what that update sent, so cdkd left it as it is. If it should not be there, remove it in AWS; drift detection may not show it.`
       );
     }
   }

@@ -1554,7 +1554,7 @@ describe('an update that fails after AWS accepted a write, in a provider that ma
       journal: [{ ...segment, failedOperations: masked }],
       update: async () => undefined,
     });
-    expect(warned('may have added an entry to Keys that holds a secret')).toBe(true);
+    expect(warned('may have added something to Keys that holds a secret')).toBe(true);
   });
 
   it('stays journaled when AWS denies the undo, whatever the read shows', async () => {
@@ -1901,6 +1901,24 @@ describe('a custom resource whose handler fails its Update (go-to-k/cdkd#9329)',
     expect(run.calls[1]).toMatchObject({ props: before, prev: after });
     expect(run.saved?.resources['S']?.properties).toEqual(before);
     expect(keptForRevertFailed(run)).toBe(false);
+  });
+
+  it.each([
+    ['the connection dropped', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }), 2],
+    ['AWS answered 500', Object.assign(new Error('x'), { $metadata: { httpStatusCode: 500 } }), 2],
+    ['AWS refused the call', Object.assign(new Error('x'), { $metadata: { httpStatusCode: 403 } }), 1],
+  ])('when %s, the rollback calls the handler only if it may have run', async (_name, error, calls) => {
+    const run = await deploy({
+      type: CR,
+      record: { properties: before },
+      template,
+      update: async (call) => {
+        if (call > 0) return;
+        noteAcceptedCall({ clientName: 'LambdaClient', commandName: 'InvokeCommand', error });
+        throw failure('the call failed');
+      },
+    });
+    expect(run.calls).toHaveLength(calls);
   });
 
   it('is not called again when the request never reached the handler', async () => {

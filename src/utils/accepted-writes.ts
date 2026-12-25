@@ -5,7 +5,8 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-type OnWrite = (commandName: string) => void;
+/** `error`: the SDK gave up on the call, which AWS may still have made. */
+type OnWrite = (commandName: string, error?: unknown) => void;
 
 const scope = new AsyncLocalStorage<OnWrite | undefined>();
 
@@ -33,8 +34,8 @@ export function isWriteCommand(clientName: unknown, commandName: unknown): boole
 export function noteAcceptedCall(entry: unknown): void {
   const onWrite = scope.getStore();
   if (onWrite === undefined || entry === null || typeof entry !== 'object') return;
-  const { clientName, commandName } = entry as { clientName?: unknown; commandName?: unknown };
-  if (isWriteCommand(clientName, commandName)) onWrite(String(commandName));
+  const { clientName, commandName, error } = entry as Record<string, unknown>;
+  if (isWriteCommand(clientName, commandName)) onWrite(String(commandName), error);
 }
 
 export interface CallLogger {
@@ -55,6 +56,9 @@ export function notingAcceptedCalls(base: CallLogger): CallLogger {
       base.info(...args);
     },
     warn: base.warn,
-    error: base.error,
+    error: (...args) => {
+      noteAcceptedCall(args[0]);
+      base.error(...args);
+    },
   };
 }
