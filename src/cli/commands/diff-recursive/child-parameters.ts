@@ -72,6 +72,11 @@ export function childParametersReading(
   );
 }
 
+export function passedParameter(parentStackRow: TemplateResource, name: string): unknown {
+  const passed = parentStackRow.Properties?.['Parameters'] as Record<string, unknown> | undefined;
+  return passed !== undefined && Object.hasOwn(passed, name) ? passed[name] : undefined;
+}
+
 /** Compared by the parent's own diff, whose values are masked: a masked side counts as changed. */
 export function changedChildParameters(change: ResourceChange | undefined): Set<string> {
   const changed = new Set<string>();

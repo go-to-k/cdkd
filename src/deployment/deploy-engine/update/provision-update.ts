@@ -46,7 +46,11 @@ import { resolveUpdateInputs } from './resolve-inputs.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
-import { askUnaskedReplacement, lateReplacementApproval } from './late-approval.js';
+import {
+  askGrantsBeyondPlan,
+  askUnaskedReplacement,
+  lateReplacementApproval,
+} from './late-approval.js';
 import {
   emptiedKeys,
   filledInByDeploy,
@@ -232,7 +236,17 @@ export async function provisionUpdate(
     );
   }
 
-  // Keep below the refusal: a refused UPDATE attempted nothing.
+  await askGrantsBeyondPlan(engine, {
+    stackName,
+    change,
+    resourceType,
+    currentProps,
+    resolvedProps,
+    stateResources,
+    template,
+  });
+
+  // Keep below the refusals: a refused UPDATE attempted nothing.
   engine.attemptedResolvedProps.set(logicalId, resolvedProps);
 
   // `requiresReplacement` may be only a ceiling; NoEcho is recorded as `***`, so only an AWS

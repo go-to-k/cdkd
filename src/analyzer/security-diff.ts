@@ -14,6 +14,8 @@ import { shortConstructPath } from './destructive-changes.js';
 export interface SecurityDiff {
   broadening: boolean;
   rendered: string;
+  /** Grants that read a value only the deploy knows, as `<logical id> (<type>): <property>`. */
+  notJudged?: readonly string[];
 }
 
 export interface MaskedChange {
@@ -276,14 +278,14 @@ export async function diffSecurity(args: {
   }
 }
 
-function holdsSecret(value: unknown, mask: (text: string) => string): boolean {
+export function valueHoldsSecret(value: unknown, mask: (text: string) => string): boolean {
   if (typeof value === 'string') return mask(value) !== value;
   if (typeof value === 'number' || typeof value === 'boolean') {
     return mask(String(value)) !== String(value);
   }
-  if (Array.isArray(value)) return value.some((v) => holdsSecret(v, mask));
+  if (Array.isArray(value)) return value.some((v) => valueHoldsSecret(v, mask));
   if (value !== null && typeof value === 'object') {
-    return Object.entries(value).some(([k, v]) => mask(k) !== k || holdsSecret(v, mask));
+    return Object.entries(value).some(([k, v]) => mask(k) !== k || valueHoldsSecret(v, mask));
   }
   return false;
 }
@@ -299,7 +301,7 @@ function maskLeaves(value: unknown, mask: (text: string) => string, keys = true)
     if (new Set(entries.map(([k]) => k)).size < entries.length) return '***';
     return Object.fromEntries(entries);
   }
-  return holdsSecret(value, mask) ? '***' : value;
+  return valueHoldsSecret(value, mask) ? '***' : value;
 }
 
 /**
@@ -330,10 +332,11 @@ function withholdSecrets(
       const oldValue = oldProps?.[key];
       const newValue = newProps?.[key];
       const newHolds =
-        holdsSecret(newValue, mask) ||
-        holdsSecret(newResolved?.[key], mask) ||
+        valueHoldsSecret(newValue, mask) ||
+        valueHoldsSecret(newResolved?.[key], mask) ||
         readsSecret(newResolved?.[key]);
-      const oldHolds = holdsSecret(oldValue, mask) || holdsSecret(oldResolved?.[key], mask);
+      const oldHolds =
+        valueHoldsSecret(oldValue, mask) || valueHoldsSecret(oldResolved?.[key], mask);
       if (!newHolds && !oldHolds) continue;
       masked++;
       if (newProps !== undefined && newValue !== undefined) {
