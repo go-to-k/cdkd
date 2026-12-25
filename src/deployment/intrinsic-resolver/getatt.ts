@@ -71,6 +71,7 @@ import {
   leavesRepeatedReference,
   noteFreshSecretEcho,
   noteServedReferences,
+  sentAsReferenceText,
   settleLiveSecretEcho,
 } from './getatt/secret-echo.js';
 import { pushUnresolvedRead, referenceTokensIn } from './getatt/unresolved-reads.js';
@@ -454,7 +455,10 @@ async function servedFromRecord(
     sourceKey
   );
   noteServedReferences(value, context);
-  if (leavesRepeatedReference(served, context)) {
+  if (
+    leavesRepeatedReference(served, context) &&
+    !(await sentAsReferenceText(resolver, logicalId, served, context))
+  ) {
     pushUnresolvedRead(resolver, context, {
       kind: 'attribute',
       logicalId,

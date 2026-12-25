@@ -27,6 +27,7 @@ import {
   type RecordedSecretValues,
 } from '../../secret-redaction.js';
 import { resolvedPlaintextOf } from '../../secret-redaction/pairs.js';
+import { referenceTokensIn } from '../../reference-provenance-record.js';
 import { dynamicReferenceSpans } from '../../secret-redaction/redact-path.js';
 import {
   derivedSecretTextOf,
@@ -664,6 +665,39 @@ export function noteServedReferences(recorded: unknown, context: ResolverContext
 }
 
 /** Whether a read serves a recorded reference that cdkd could not resolve. */
+/**
+ * Whether the producer itself is sent the text of each reference `served` holds, as a `Ref` to a
+ * parameter holding one sends it: AWS then returns that text, which is no secret.
+ */
+export async function sentAsReferenceText(
+  resolver: IntrinsicFunctionResolver,
+  logicalId: string,
+  served: unknown,
+  context: ResolverContext
+): Promise<boolean> {
+  const resource = Object.hasOwn(context.resources, logicalId)
+    ? context.resources[logicalId]
+    : undefined;
+  if (resource === undefined || context.recordedSecretValues === undefined) return false;
+  const missing = referenceTokensIn(served);
+  for (const [name, recorded] of Object.entries(resource.properties ?? {})) {
+    const held = [...referenceTokensIn(recorded)].filter((token) => missing.has(token));
+    const properties = evaluableProperties(resource, logicalId, name, context);
+    if (held.length === 0 || properties === undefined || !Object.hasOwn(properties, name)) continue;
+    const evaluated = await evaluateSource(resolver, logicalId, name, properties[name], context, {
+      warn: false,
+    });
+    if (evaluated === undefined) return false;
+    const sent = referenceTokensIn(evaluated.value);
+    for (const token of held) {
+      // Beside a property that resolves it, the attribute may hold the secret.
+      if (!sent.has(token) || resolvedPlaintextOf(evaluated.own, token) !== undefined) return false;
+      missing.delete(token);
+    }
+  }
+  return missing.size === 0;
+}
+
 export function leavesRepeatedReference(served: unknown, context: ResolverContext): boolean {
   if (context.bestEffort === true || context.skipDynamicReferences || context.provenanceCapture) {
     return false;

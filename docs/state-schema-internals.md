@@ -2386,15 +2386,27 @@ CloudFormation does.
   also one the property does not take (the other `Fn::If` branch, a skipped
   `Fn::Select` element, an unused `Fn::Sub` variable or `DefaultValue`); the
   comparison then asks only about those it takes, so the entry does not tell
-  the verdict of a condition over a secret. The text is hashed, never stored. A resolved secret, a `NoEcho` parameter, a value a parent passed to
-  a nested stack and a condition's verdict never enter it, so a flip of a
+  the verdict of a condition over a secret. The text is hashed, never stored. A resolved secret, a `NoEcho` parameter's value, a value a parent passed to
+  a nested stack (only the text it is written from does) and a condition's verdict never enter it, so a flip of a
   condition over a reference is still not sent. A record without the entry (an
   older cdkd wrote it, or rewrote the input fingerprint) does not say which
   secret was sent: the property counts as unchanged, `cdkd diff` and the
   deploy warn that a retarget made since the last deploy is not sent, and that
   deploy records the entry. Where the plan updates the resource anyway, that
   update sends the retarget and records the entry. Later retargets are sent. An older cdkd ignores
-  the field.
+  the field. Two more hashes follow. The one marked `v` is of what the WHOLE
+  value is written from: parameters, the producer's property an attribute
+  repeats and nested stack outputs, followed down to references and public
+  text, and marked where a part (a `NoEcho` parameter, an attribute AWS
+  returns) stays a template node. Equal text with no such part is an equal
+  value however the template spells it now, and nothing is sent. Moved text is
+  sent, in a nested stack without the MAC key too. The one marked `p` is of
+  the texts a parent passed: where it moved and the `v` one did not, a
+  differing MAC shows only that the value was cut elsewhere, or that a secret
+  was rotated, which the versions in the parent's `referenceProvenance` tell.
+  A create-only property is never replaced over a move that is not proven: the
+  plan warns and names `--replace-resource`. A record without the `v` hash
+  gets it on a deploy that changes nothing.
 
 Secrets stay in their template form and never reach the hash, decided by
 where an input comes from, never by comparing its value with a secret it did

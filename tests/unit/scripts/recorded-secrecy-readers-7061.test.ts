@@ -1134,6 +1134,9 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'asks whether a value IS a persisted marker (the mask or a whole reference token): it needs the marker KIND',
   },
+  'src/deployment/deploy-engine/update/helpers.ts#readsAttributeSentThisRun#holdsMaskLeaf(was)': { count: 1, why: 'go-to-k/cdkd#9160: sends a reader again where its producer was sent another secret; it unmasks nothing' },
+  'src/deployment/deploy-engine/update/helpers.ts#readsAttributeSentThisRun#holdsMaskLeaf(is)': { count: 1, why: 'go-to-k/cdkd#9160: sends a reader again where its producer was sent another secret; it unmasks nothing' },
+  'src/deployment/deploy-engine/update/resolve-inputs.ts#resolveUpdateInputs#holdsMaskLeaf(currentResource.properties?.[path])': { count: 1, why: 'go-to-k/cdkd#9160: sends a reader again where its producer was sent another secret; it unmasks nothing' },
   'src/deployment/deploy-engine/update/helpers.ts#walk#mentionsDynamicReference(node)': {
     count: 1,
     why: 'finds a reference MIXED with other text: it needs the marker KIND',

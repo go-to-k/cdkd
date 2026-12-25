@@ -515,7 +515,7 @@ describe('an input whose text must not be hashed', () => {
     await h.deploy(parent(A), {}, child);
     const row = h.states.get(PARENT)!.resources['Child']!;
     expect(spelledOf(row)['Parameters']).toContain(digestOf([[REF_DB, A]]));
-    expect(spelledOf(recordOf(h, CHILD))['Value']).toMatch(/^spelled-sha256:v[0-9a-f]{64}\+/);
+    expect(spelledOf(recordOf(h, CHILD))['Value']).toMatch(/^spelled-sha256:v[0-9a-f]{64},p[0-9a-f]{64}\+/);
     expect((await h.diff(parent(A), child)).changes.get('Child')!.changeType).toBe('NO_CHANGE');
     expect((await h.diff(parent(B), child)).changes.get('Child')!.changeType).toBe('UPDATE');
   });
