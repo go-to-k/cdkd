@@ -70,6 +70,18 @@ export interface ResourceState {
   ccRemovalShownKeys?: string[];
 
   /**
+   * Keys an in-place SDK update removed but the read right after still showed; `drift --revert`
+   * refuses one AWS no longer holds. Key names only.
+   */
+  sdkRemovalShownKeys?: string[];
+
+  /**
+   * Changed or added keys whose read right after the write did not show the sent value; read via
+   * `sentUnshownKeysOf`. `drift --revert` refuses one and marks it unsettled. Key names only.
+   */
+  sentUnshownKeys?: string[];
+
+  /**
    * Late-added read paths found unset at capture. A path missing from both this list and the
    * baseline was never read, so drift compares it with the live value.
    */

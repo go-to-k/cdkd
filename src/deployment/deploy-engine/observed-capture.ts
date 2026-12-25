@@ -6,7 +6,7 @@ import {
   withoutStoppedBusStatements,
 } from '../../provisioning/event-bus-statements.js';
 import type { DeployEngineOptions } from './options.js';
-import { stampRemovalShownKeys } from './removal-shown-keys.js';
+import { stampRemovalShownKeys, stampSdkRemovalShownKeys } from './removal-shown-keys.js';
 import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js';
 import {
   captureMissedOf,
@@ -17,7 +17,7 @@ import type { RollbackJournalSegment } from '../../types/rollback-journal.js';
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
-import { markUnappliedSentKeys } from './observed-capture-unapplied.js';
+import { changedComparableKeys, markUnappliedSentKeys } from './observed-capture-unapplied.js';
 import { warnHeldRemovals } from './observed-capture-held-removals.js';
 import { installExpectedBaseline } from './observed-capture-expected.js';
 import { type JournaledBaseline, journaledBaselines } from './journaled-baseline.js';
@@ -55,6 +55,7 @@ import {
 } from '../../types/state.js';
 import type { DroppedRecords, OtherStackMembers } from '../other-stack-members.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
+import { setSentUnshownKeys } from '../../state/sent-unshown-keys.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import {
@@ -315,6 +316,10 @@ export class ObservedCapture {
       const ownRead = ownReads.get(logicalId);
       if (target && ownRead?.task === entries[i]![1] && observed === undefined) {
         settleOwnWriteRead(this.deps.logger, logicalId, target, ownRead.missed.value);
+        if (target.observedCaptureMissed === true) {
+          const { prior } = earlierOf(logicalId, entries[i]![1]);
+          setSentUnshownKeys(target, changedComparableKeys(prior, target));
+        }
       } else if (target && observed !== undefined) delete target.observedCaptureMissed;
       if (target && observed !== undefined) {
         installed++;
@@ -375,13 +380,11 @@ export class ObservedCapture {
         }
         const leaves = leavesInOrderOf(target.observedProperties, before);
         if (leaves.length > 0) target.observedMaskedLeaves = leaves;
-        if (
-          sent !== undefined &&
-          recapturedFrom === undefined &&
-          target.provisionedBy === 'cc-api'
-        ) {
-          target.ccReadModelOmittedKeys = readModelOmittedKeys(sent, observed, target.properties);
-          stampRemovalShownKeys(target, prior, observed);
+        if (sent !== undefined && recapturedFrom === undefined) {
+          if (target.provisionedBy === 'cc-api') {
+            target.ccReadModelOmittedKeys = readModelOmittedKeys(sent, observed, target.properties);
+            stampRemovalShownKeys(target, prior, observed);
+          } else stampSdkRemovalShownKeys(target, prior, observed);
         }
         if (recapturedFrom === undefined) {
           const route = stampProviderOf(this.deps.providerRegistry, target);

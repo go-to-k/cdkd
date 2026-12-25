@@ -1474,6 +1474,11 @@
       "scenarios": []
     },
     {
+      "name": "diff-cross-stack-ssm",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "diff-fail-on-destructive",
       "annotated": false,
       "scenarios": []
@@ -5597,6 +5602,7 @@
     "destroy-network-gaps",
     "detective-graph-tags",
     "diagnose-failed-deploy",
+    "diff-cross-stack-ssm",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
     "diff-prefix-migration",

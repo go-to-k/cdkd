@@ -18,7 +18,9 @@ import { referencedLogicalIds } from './refactor-pairing.js';
 
 export type PreviewedValue =
   | { kind: 'known'; value: string | number | boolean; producerStack: string }
-  | { kind: 'unknown'; producerStack: string };
+  | { kind: 'unknown'; producerStack: string }
+  /** The producer's deploy stops publishing it, so the read fails. */
+  | { kind: 'removed'; producerStack: string };
 
 export class CrossStackPreview {
   private readonly exports = new Map<string, PreviewedValue>();
@@ -30,25 +32,52 @@ export class CrossStackPreview {
   private readonly taintedExports = new Set<string>();
   private readonly taintedOutputs = new Set<string>();
   private readonly taintedTexts = new Set<string>();
-  private everyExportTainted = false;
-  private nestedOutputsTaintedOutside: ReadonlySet<string> | undefined;
+  private readonly shared: {
+    everyExportTainted: boolean;
+    nestedOutputsTaintedOutside: ReadonlySet<string> | undefined;
+  } = { everyExportTainted: false, nestedOutputsTaintedOutside: undefined };
+  private deployedBefore: ReadonlySet<string> | undefined;
+
+  /** The same preview for a stack the deploy starts only after `stacks` and those nested in them. */
+  seenAfter(stacks: Iterable<string>): CrossStackPreview {
+    const view = Object.create(this) as CrossStackPreview;
+    view.deployedBefore = new Set([...(this.deployedBefore ?? []), ...stacks]);
+    return view;
+  }
+
+  /** A removal or a nested stack's export counts only where the deploy orders it first. */
+  private visible(value: PreviewedValue | undefined): PreviewedValue | undefined {
+    if (value === undefined || this.deployedBefore === undefined) return value;
+    const path = value.producerStack.split('~');
+    if (path.some((_, i) => this.deployedBefore!.has(path.slice(0, i + 1).join('~')))) return value;
+    return path.length === 1 && value.kind !== 'removed' ? value : undefined;
+  }
+
+  /** Drop this stack's removals of what a nested stack the diff does not walk may publish. */
+  dropRemovedExports(stackName: string, mayPublish: (exportName: string) => boolean): void {
+    for (const [at, value] of this.exports) {
+      if (value.kind !== 'removed' || value.producerStack !== stackName) continue;
+      if (mayPublish((JSON.parse(at) as string[])[1]!)) this.exports.delete(at);
+    }
+  }
 
   holdsAnyUnknown(): boolean {
     for (const map of [this.exports, this.outputs]) {
-      for (const value of map.values()) if (value.kind === 'unknown') return true;
+      for (const value of map.values())
+        if (this.visible(value) && value.kind !== 'known') return true;
     }
     return false;
   }
 
   exportTainted(_region: string, name: string): boolean {
-    return this.everyExportTainted || this.taintedExports.has(name);
+    return this.shared.everyExportTainted || this.taintedExports.has(name);
   }
 
   stackOutputTainted(_region: string, stackName: string, outputName: string): boolean {
     return (
       this.taintedOutputs.has(JSON.stringify([stackName, outputName])) ||
-      (this.nestedOutputsTaintedOutside !== undefined &&
-        !this.nestedOutputsTaintedOutside.has(stackName))
+      (this.shared.nestedOutputsTaintedOutside !== undefined &&
+        !this.shared.nestedOutputsTaintedOutside.has(stackName))
     );
   }
 
@@ -57,7 +86,7 @@ export class CrossStackPreview {
    * (fail closed).
    */
   markNestedOutputsTainted(topLevelStackNames: ReadonlySet<string>): void {
-    this.nestedOutputsTaintedOutside = topLevelStackNames;
+    this.shared.nestedOutputsTaintedOutside = topLevelStackNames;
   }
 
   holdsAnyTaint(): boolean {
@@ -65,7 +94,7 @@ export class CrossStackPreview {
   }
 
   anyTainted(): boolean {
-    return this.everyExportTainted || this.taintedOutputs.size > 0;
+    return this.shared.everyExportTainted || this.taintedOutputs.size > 0;
   }
 
   taintedValues(): ReadonlySet<string> {
@@ -82,7 +111,7 @@ export class CrossStackPreview {
     const outputKey = JSON.stringify([stackName, outputName]);
     const added = !this.taintedOutputs.has(outputKey);
     this.taintedOutputs.add(outputKey);
-    if (exportName === null) this.everyExportTainted = true;
+    if (exportName === null) this.shared.everyExportTainted = true;
     else if (exportName !== undefined) this.taintedExports.add(exportName);
     for (const value of values) {
       if (isScalar(value) && value !== '' && !isMaskLeaf(value)) {
@@ -93,15 +122,20 @@ export class CrossStackPreview {
   }
 
   exportValue(region: string, name: string): PreviewedValue | undefined {
-    return this.exports.get(key(region, name));
+    return this.visible(this.exports.get(key(region, name)));
   }
 
   stackOutput(region: string, stackName: string, outputName: string): PreviewedValue | undefined {
-    return this.outputs.get(key(region, stackName, outputName));
+    return this.visible(this.outputs.get(key(region, stackName, outputName)));
   }
 
   record(region: string, stackName: string, values: ProducerPreview): void {
-    for (const [name, value] of values.exports) this.exports.set(key(region, name), value);
+    for (const [name, value] of values.exports) {
+      const at = key(region, name);
+      // An export moved to another stack of the run is still published.
+      if (value.kind === 'removed' && this.exports.has(at)) continue;
+      this.exports.set(at, value);
+    }
     for (const [name, value] of values.outputs) {
       this.outputs.set(key(region, stackName, name), value);
     }
@@ -110,6 +144,22 @@ export class CrossStackPreview {
 
 function key(region: string, ...parts: string[]): string {
   return JSON.stringify([canonicalizeRegion(region), ...parts]);
+}
+
+/** Whether one of these templates may publish an export: one it names, or any if a name is computed. */
+export function templatesMayExport(
+  templates: Iterable<CloudFormationTemplate>
+): (exportName: string) => boolean {
+  const names = new Set<string>();
+  let computed = false;
+  for (const template of templates) {
+    for (const output of Object.values(template.Outputs ?? {})) {
+      const name = (output as { Export?: { Name?: unknown } } | undefined)?.Export?.Name;
+      if (typeof name === 'string') names.add(name);
+      else computed ||= name !== undefined;
+    }
+  }
+  return (exportName) => computed || names.has(exportName);
 }
 
 export interface ProducerPreview {
@@ -354,17 +404,53 @@ export async function recordProducerPreview(
   preview: CrossStackPreview,
   region: string,
   resolve: (value: unknown) => Promise<unknown>,
-  input: Omit<ProducerPreviewInput, 'exportNameOf'> & Pick<ProducerTaintInput, 'readsSecretFedName'>
+  input: Omit<ProducerPreviewInput, 'exportNameOf'> &
+    Pick<ProducerTaintInput, 'readsSecretFedName'> & {
+      storedExportNames?: readonly string[] | undefined;
+    }
 ): Promise<void> {
   const exportNameOf = await resolvedExportNames(input.template, resolve);
   await markProducerTaint(preview, resolve, input, exportNameOf);
-  const readsUnknownPreview = (value: unknown): boolean =>
-    readsUnknownPreviewValue(preview, region, value);
-  preview.record(
-    region,
-    input.stackName,
-    previewProducerValues({ ...input, exportNameOf, readsUnknownPreview })
+  const readsUnknownPreview =
+    input.readsUnknownPreview ??
+    ((value: unknown): boolean => readsUnknownPreviewValue(preview, region, value));
+  const values = previewProducerValues({ ...input, exportNameOf, readsUnknownPreview });
+  addRemovedOutputs(values, { ...input, exportNameOf });
+  preview.record(region, input.stackName, values);
+}
+
+function addRemovedOutputs(
+  values: ProducerPreview,
+  input: Pick<
+    ProducerPreviewInput,
+    'stackName' | 'template' | 'storedOutputs' | 'exportNameOf' | 'conditions'
+  > & { storedExportNames?: readonly string[] | undefined }
+): void {
+  const published = new Set<string>();
+  const exported = new Set<string>();
+  let everyExportNamed = true;
+  for (const [name, definition] of Object.entries(input.template.Outputs ?? {})) {
+    const output = definition as { Condition?: unknown; Export?: unknown } | undefined;
+    const condition = output?.Condition;
+    if (typeof condition === 'string' && input.conditions?.[condition] === false) continue;
+    published.add(name);
+    if (output?.Export === undefined) continue;
+    const exportName = input.exportNameOf.get(name);
+    if (exportName === undefined) everyExportNamed = false;
+    else exported.add(exportName);
+  }
+  const removed: PreviewedValue = { kind: 'removed', producerStack: input.stackName };
+  // An old record does not say which of its keys are exports.
+  const storedExports = new Set(
+    Array.isArray(input.storedExportNames) ? input.storedExportNames : []
   );
+  for (const key of Object.keys(input.storedOutputs ?? {})) {
+    if (storedExports.has(key)) {
+      if (everyExportNamed && !exported.has(key)) values.exports.set(key, removed);
+    } else if (!published.has(key) && !exported.has(key)) {
+      values.outputs.set(key, removed);
+    }
+  }
 }
 
 export function readsUnknownPreviewValue(
@@ -379,7 +465,7 @@ export function readsUnknownPreviewValue(
         read.kind === 'export'
           ? preview.exportValue(region, read.name)
           : preview.stackOutput(read.region ?? region, read.stackName, read.outputName);
-      return found?.kind === 'unknown';
+      return found !== undefined && found.kind !== 'known';
     })
   );
 }
