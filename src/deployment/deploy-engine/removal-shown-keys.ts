@@ -17,16 +17,17 @@ function holdsSomething(value: unknown): boolean {
   return true;
 }
 
-export function stampRemovalShownKeys(
+/** A key the prior record sent, this one dropped, and the read still shows not at its default. */
+function shownRemovals(
   target: ResourceState,
   prior: ResourceState | undefined,
-  observed: Readonly<Record<string, unknown>>
-): void {
+  observed: Readonly<Record<string, unknown>>,
+  more: (name: string) => boolean
+): string[] {
   const before = prior?.properties ?? {};
   const after = target.properties ?? {};
-  const kept = CC_TOP_LEVEL_REMOVALS.get(target.resourceType) ?? {};
   const defaults = TOP_LEVEL_DEFAULTS.get(target.resourceType) ?? {};
-  const shown = Object.keys(before)
+  return Object.keys(before)
     .filter(
       (name) =>
         before[name] != null &&
@@ -34,10 +35,36 @@ export function stampRemovalShownKeys(
         after[name] == null &&
         holdsSomething(observed[name]) &&
         !(Object.hasOwn(defaults, name) && sameUncutValue(defaults[name], observed[name])) &&
-        !showsMeasuredRemovedShape(target.resourceType, name, observed[name]) &&
-        !(kept[name] && keepsRemovedValue(kept[name]))
+        more(name)
     )
     .sort();
+}
+
+export function stampRemovalShownKeys(
+  target: ResourceState,
+  prior: ResourceState | undefined,
+  observed: Readonly<Record<string, unknown>>
+): void {
+  const kept = CC_TOP_LEVEL_REMOVALS.get(target.resourceType) ?? {};
+  const shown = shownRemovals(
+    target,
+    prior,
+    observed,
+    (name) =>
+      !showsMeasuredRemovedShape(target.resourceType, name, observed[name]) &&
+      !(kept[name] && keepsRemovedValue(kept[name]))
+  );
   if (shown.length > 0) target.ccRemovalShownKeys = shown;
   else delete target.ccRemovalShownKeys;
+}
+
+/** The SDK route's twin: the Cloud Control removal rows do not apply there. */
+export function stampSdkRemovalShownKeys(
+  target: ResourceState,
+  prior: ResourceState | undefined,
+  observed: Readonly<Record<string, unknown>>
+): void {
+  const shown = shownRemovals(target, prior, observed, () => true);
+  if (shown.length > 0) target.sdkRemovalShownKeys = shown;
+  else delete target.sdkRemovalShownKeys;
 }
