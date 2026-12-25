@@ -691,20 +691,17 @@ describe('a rotation alone, beside a NoEcho value', () => {
   });
 
   it.each(rows)(
-    'without the key, %s, source %s, reported %s: as an inline reference',
+    'without the key, %s, source %s, reported %s: only an inline reference reaches its reader',
     async (other, source, reported) => {
       kms.usable = false;
-      const sentWith = async (spelling: string): Promise<string[]> => {
-        aws.secret = { long: 'plain-secret-value', short: 'q7' };
-        const w = new World(reported ? [] : ['Environment']);
-        const template = templateOf(w, spelling, source);
-        await w.deploy(template);
-        await w.deploy(template);
-        rotate();
-        expect(await w.deploy(template)).toBeUndefined();
-        return sentIds(w);
-      };
-      expect(await sentWith(other)).toEqual(await sentWith('inline'));
+      const w = new World(reported ? [] : ['Environment']);
+      const template = templateOf(w, other, source);
+      await w.deploy(template);
+      await w.deploy(template);
+      rotate();
+      expect(await w.deploy(template)).toBeUndefined();
+      const expected = [...(other === 'inline' ? ['F'] : []), ...(reported ? [] : ['H', 'Own'])];
+      expect(sentIds(w)).toEqual(expected);
     }
   );
 });
