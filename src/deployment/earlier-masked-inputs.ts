@@ -16,7 +16,12 @@ import {
   maskedPropertyFingerprintsOf,
   maskedPropertyInputFingerprintsOf,
 } from './masked-property-fingerprints/records.js';
-import { macsOfSentTexts, passedSecretMacsOf, type NoEchoMac } from './noecho-value-macs.js';
+import {
+  macsOfSentTexts,
+  passedSecretMacsOf,
+  withReboundPassedSecrets,
+  type NoEchoMac,
+} from './noecho-value-macs.js';
 import { noEchoLeavesOf, noEchoParametersReadBy } from './secret-redaction.js';
 import { derivedSecretLeavesOf } from './secret-redaction/derived-secret-leaves.js';
 import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
@@ -69,10 +74,15 @@ export async function settleEarlierInputs(input: EarlierInputs): Promise<void> {
       );
     }
     if (Object.keys(settled).length === 0) continue;
-    resources[logicalId] = {
-      ...record,
-      maskedPropertyInputFingerprints: { ...Object.fromEntries(bound), ...settled },
-    };
+    resources[logicalId] = withReboundPassedSecrets(
+      {
+        ...record,
+        maskedPropertyInputFingerprints: { ...Object.fromEntries(bound), ...settled },
+      },
+      bound,
+      settled,
+      passed
+    );
   }
 }
 

@@ -467,7 +467,9 @@ export async function calculateDiff(
                 maskedInputs.publicReferences,
                 maskedFingerprinter
               ))) ||
-            (await maskedInputs.readsMovedOutput?.(rawDesiredProps[key])) === true
+            (await maskedInputs.readsMovedOutput?.(rawDesiredProps[key])) === true ||
+            (await maskedInputs.readsOtherReference?.(currentResource, key, rawDesiredProps)) ===
+              true
           ) {
             moved.push(key);
             continue;

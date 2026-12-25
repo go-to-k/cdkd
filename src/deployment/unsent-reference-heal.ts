@@ -28,6 +28,8 @@ import {
 import {
   droppedReferenceLeaves,
   encodedReferenceLeaves,
+  encodedReferencesIn,
+  UNKNOWN_TEXT,
   holdsEncodedReference,
   type ReferenceTextSources,
 } from './encoded-reference-text.js';
@@ -51,7 +53,7 @@ export interface UnsentReferenceHealInput {
   isInheritedSecret: (token: string) => boolean;
   inheritedProvenance: ReadonlyMap<string, ReferenceProvenance> | undefined;
   region: string;
-  /** The expression a parent stack passed for a parameter, with the text of its references. */
+  /** What `referenceTextsPassed` gives for the parameters a parent stack passed. */
   passedTexts?: ReadonlyMap<string, unknown> | undefined;
   warn: (line: string) => void;
 }
@@ -408,9 +410,22 @@ async function healProperty(
         { ...properties, [key]: withMasksOf(from, await input.resolve(structuredClone(node))) }
       )
     ).some((change) => change.requiresReplacement);
-  const report = (): void =>
+  // A record keeps the reference of a secret, and the value of a public one.
+  const laterEdit = async (): Promise<string> => {
+    let holdsSecret = secret.size > 0;
+    for (const token of encodedReferencesIn(stored)) {
+      holdsSecret ||= !token.startsWith('{{resolve:ssm:') || (await input.resolve(token)) === token;
+    }
+    if (holdsSecret) {
+      return `A later deploy replaces the resource if a parameter that holds a secret is changed to the value itself or to another reference, even one with the same value.`;
+    }
+    return mentionsMask(stored)
+      ? `A later deploy can replace the resource if the parameter is changed to the value itself or to another reference with the same value.`
+      : `A later deploy does not replace it for a parameter changed to the value itself, or to another reference with the same value.`;
+  };
+  const report = async (): Promise<void> =>
     input.warn(
-      safeMsg`${logicalId}.${key}: AWS holds the text of a {{resolve:...}} reference instead of its value, because an earlier cdkd sent the text, and this property cannot be changed in place. cdkd leaves the resource as it is. To give it the value, replace the resource, which deletes this one with its data: ${replaceAdvice(logicalId, record)}. A later deploy does not replace it for a parameter changed to the value itself, or to another reference with the same value.`
+      safeMsg`${logicalId}.${key}: AWS holds the text of a {{resolve:...}} reference instead of its value, because an earlier cdkd sent the text, and this property cannot be changed in place. cdkd leaves the resource as it is. To give it the value, replace the resource, which deletes this one with its data: ${replaceAdvice(logicalId, record)}. ${await laterEdit()}`
     );
 
   const texts: unknown[] = [];
@@ -466,14 +481,18 @@ async function healProperty(
   const sources: ReferenceTextSources = {
     template: input.template,
     conditions: input.conditions,
-    parameter: (name) =>
-      input.passedTexts?.has(name) === true
-        ? input.passedTexts.get(name)
-        : input.parameters?.[name],
+    parameter: (name) => {
+      const passed = input.passedTexts?.get(name);
+      return passed === undefined || passed === UNKNOWN_TEXT ? input.parameters?.[name] : passed;
+    },
     resolve: input.resolve,
   };
   // The ordinary comparison decides those: what AWS holds is no longer what the template asks for.
-  const dropped = await droppedReferenceLeaves(node, stored, sources);
+  const dropped = await droppedReferenceLeaves(node, stored, {
+    ...sources,
+    resources: input.resources,
+    parameter: (name) => input.passedTexts?.get(name) ?? input.parameters?.[name],
+  });
   const encodedAt = (await encodedReferenceLeaves(node, stored, sources)).filter(
     (path) => !dropped.some((other) => isDeepStrictEqual(other, path))
   );
@@ -490,7 +509,7 @@ async function healProperty(
       const awsHolds = encodedAt.length > 0 || awsHoldsText(values.keys());
       const holdsText = awsHolds || (certain.size > 0 && awsHoldsText(unsent));
       if (holdsText && !(await replacedAnyway(moved))) {
-        report();
+        await report();
         settled.warned = true;
       }
       // Masked whole, as a deploy records it: a part of a text is not compared by its inputs.
@@ -529,7 +548,7 @@ async function healProperty(
     if (fixed && !inline && (await replacedAnyway(stored))) return unchanged;
     if (certain.size > 0) {
       if (!fixed) return resent(record, key);
-      report();
+      await report();
       return { ...unchanged, reported: tokens };
     }
     if (!fixed && !onlySpelled && !INTERRUPTED_BY_UPDATES.has(record.resourceType)) {

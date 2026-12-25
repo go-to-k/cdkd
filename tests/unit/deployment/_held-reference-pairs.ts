@@ -1,7 +1,7 @@
 /** Two values, each of any kind, in one create-only property. */
 import { PUBLIC, SECRET, SECURE, SHORT, type Bag } from './_held-reference-harness.js';
 
-export const KINDS = ['noEcho', 'response', 'secret', 'secure', 'public', 'literal'] as const;
+export const KINDS = ['noEcho', 'response', 'secret', 'secure', 'ssmSecure', 'public', 'literal'] as const;
 export type Kind = (typeof KINDS)[number];
 
 /** What each kind holds, and what it holds after a real change. */
@@ -10,6 +10,7 @@ const HELD: Record<Kind, readonly [string, string]> = {
   response: ['answer-one', 'answer-two'],
   secret: [SECRET, SHORT],
   secure: [SECURE, '{{resolve:ssm:/app/secure-other:1}}'],
+  ssmSecure: ['{{resolve:ssm-secure:/app/secure-key:1}}', '{{resolve:ssm-secure:/app/secure-key-other:1}}'],
   public: [PUBLIC, '{{resolve:ssm:/app/public-other:1}}'],
   literal: ['literal-one', 'literal-two'],
 };
@@ -54,7 +55,13 @@ export const FORMS: Record<string, (a: unknown, b: unknown) => Bag> = {
   'base64 of one text': () => scalar(b64({ Ref: 'Both' })),
   'one text beside a leaf': (a) => mapping({ Ref: 'Both' }, a),
 };
-export const LEVELS = ['the stack', 'a child with a default', 'a child given it'] as const;
+export const LEVELS = [
+  'the stack',
+  'a child with a default',
+  'a child given it',
+  'a child given a mapping',
+  'a grandchild given it',
+] as const;
 
 export interface Pair {
   form: string;
@@ -86,7 +93,7 @@ export const PAIRS: Pair[] = Object.keys(FORMS).flatMap((form) =>
 /** One row of each form and pair of kinds; the levels, readback and MAC key take turns. */
 export const SAMPLE: Pair[] = PAIRS.filter((p, at) => {
   const turn = Object.keys(FORMS).indexOf(p.form) + KINDS.indexOf(p.a) + 2 * KINDS.indexOf(p.b);
-  return at % 12 === (turn * 5) % 12;
+  return at % 20 === (turn * 7) % 20;
 });
 
 export const keyOf = (p: Pair): string =>
@@ -100,7 +107,16 @@ export const keyOf = (p: Pair): string =>
 
 /** `literal`: the parameter now holds the value itself; `twin`: another reference with that value. */
 export type Moved = '' | 'a' | 'b' | 'a literal' | 'b literal' | 'a twin' | 'b twin';
-const SAME_VALUE = { literal: 'public-text', twin: '{{resolve:ssm:/app/public-twin:1}}' } as const;
+const SAME_VALUE: Partial<Record<Kind, { literal: string; twin: string }>> = {
+  secret: {
+    literal: 'plain-secret-value',
+    twin: '{{resolve:secretsmanager:app-twin:SecretString:long::}}',
+  },
+  secure: { literal: 'plain-secure-value', twin: '{{resolve:ssm:/app/secure-twin:1}}' },
+  ssmSecure: { literal: 'key-plain-secure-value', twin: '{{resolve:ssm-secure:/app/secure-key-twin:1}}' },
+  public: { literal: 'public-text', twin: '{{resolve:ssm:/app/public-twin:1}}' },
+};
+export const holdsAReference = (kind: Kind): boolean => SAME_VALUE[kind] !== undefined;
 
 export function pairTemplate(
   nested: (template: Bag, parameters?: Bag) => Bag,
@@ -109,7 +125,7 @@ export function pairTemplate(
 ): Bag {
   const [which, to] = moved.split(' ') as ['' | 'a' | 'b', 'literal' | 'twin' | undefined];
   const held = (name: 'a' | 'b'): string =>
-    which !== name ? HELD[p[name]][0] : to === undefined ? HELD[p[name]][1] : SAME_VALUE[to];
+    which !== name ? HELD[p[name]][0] : to === undefined ? HELD[p[name]][1] : SAME_VALUE[p[name]]![to];
   const a = held('a');
   const b = held('b');
   const type = (kind: Kind | 'both', value?: string): Bag => ({
@@ -129,13 +145,20 @@ export function pairTemplate(
   if (p.level === 'the stack') return own;
   if (p.level === 'a child with a default') return { Resources: { C: nested(own) } };
   const given = { A: type(p.a), B: type(p.b), Both: type('both') };
+  const child = { Parameters: given, Resources };
+  const passed = { A: { Ref: 'A' }, B: { Ref: 'B' }, Both: { Ref: 'Both' } };
+  if (p.level === 'a grandchild given it') {
+    const middle = { Parameters: given, Resources: { D: nested(child, passed) } };
+    return { Parameters, Resources: { C: nested(middle, passed) } };
+  }
+  if (p.level === 'a child given it') return { Parameters, Resources: { C: nested(child, passed) } };
+  const entry = { ...(p.a !== 'noEcho' && { A: a }), ...(p.b !== 'noEcho' && { B: b }), Both: both };
+  const found = Object.fromEntries(
+    Object.keys(entry).map((name) => [name, { 'Fn::FindInMap': ['M', 'K', name] }])
+  );
   return {
     Parameters,
-    Resources: {
-      C: nested(
-        { Parameters: given, Resources },
-        { A: { Ref: 'A' }, B: { Ref: 'B' }, Both: { Ref: 'Both' } }
-      ),
-    },
+    Mappings: { M: { K: entry } },
+    Resources: { C: nested(child, { ...passed, ...found }) },
   };
 }

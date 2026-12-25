@@ -50,7 +50,7 @@ export const aws = {
   ssm: async (command: { input?: { Name?: string } }): Promise<unknown> => {
     aws.calls++;
     const name = command.input?.Name ?? '';
-    const other = name.includes('other') ? 'other-' : '';
+    const other = (name.includes('other') ? 'other-' : '') + (name.includes('key') ? 'key-' : '');
     return {
       Parameter: name.startsWith('/app/secure')
         ? { Value: `${other}plain-secure-value`, Type: 'SecureString', Version: 1 }

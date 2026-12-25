@@ -1,3 +1,4 @@
+import type { PassedParameterClass } from '../../../deployment/masked-property-fingerprints.js';
 import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import type { MovedTo, RefactorSides } from '../../../analyzer/refactor-hints.js';
 import type {
@@ -78,6 +79,8 @@ export interface StackDiffResult {
     destructiveChanges: DestructiveChange[];
   };
   childStackTags?: ReadonlyMap<string, Record<string, string> | undefined>;
+  /** What a nested stack is told of the parameters its row passes; no secret value. */
+  passedInputs?: (rowParameters: unknown) => Promise<PassedInputs>;
   readsMoved: (nestedOutputs: MovedNestedOutputs) => (value: unknown) => boolean;
   movedOutputs: (
     nestedOutputs: MovedNestedOutputs,
@@ -159,11 +162,18 @@ export interface ComputeStackDiffOptions {
    * and could report a false change.
    */
   previewMaskedInputs?: boolean;
+  /** Set for every nested stack, as its deploy gets them. */
+  inheritedInputs?: PassedInputs;
   nestedTemplates?: Readonly<Record<string, string>>;
   refusalRecovery?: LockRecoveryContext;
   inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
   /** Set for every nested stack: the parameters whose parent passes the text of a reference. */
   inheritedReferenceTexts?: ReadonlyMap<string, unknown>;
+}
+
+export interface PassedInputs {
+  classes: ReadonlyMap<string, PassedParameterClass>;
+  texts: ReadonlyMap<string, unknown>;
 }
 
 export interface NodeTrust {

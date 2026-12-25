@@ -50,6 +50,10 @@ const [common, ...rows] = readFileSync(
 
 /** What only the first deploy says. */
 const UPGRADE = /did not record which|AWS (?:may hold|holds) the text/;
+const HIDDEN: readonly string[] = ['secret', 'secure', 'ssmSecure'];
+/** State records a value that another part still reads as that reference: nothing tells an edit. */
+const stillHeld = (p: Pair): boolean => p.a === p.b && HIDDEN.includes(p.a);
+const isAnswer = (kind: string): boolean => kind === 'noEcho' || kind === 'response';
 const LEFT = /cdkd leaves the resource as it is/;
 const unreported = (p: Pair): string[] => (p.reported ? [] : [keyOf(p)]);
 /** Secret text built with a custom resource's answer is recorded masked, and never compared. */
@@ -110,7 +114,11 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
       // Nothing in the record of a nested stack that does not run tells the text from the value.
       if (!isRight && p.level !== 'a child with a default') expect(said).not.toEqual([]);
 
-      const { ops } = await run(moved);
+      const { shown, ops } = await run(moved);
+      // The plan names a replacement for another secret, in a nested stack too.
+      if (ops.length > 0 && HIDDEN.includes(p[moved]) && ![p.a, p.b].some(isAnswer)) {
+        expect(shown).toBe(true);
+      }
       if (main.replaces[moved] && !unprovable(p, moved)) expect(ops).toContain('create');
       if (main.replaces[moved] && ops.length === 0) expect(said).not.toEqual([]);
       if (ops.length > 0) expect(w.live.get('F')).toEqual(await fresh(p, moved));
@@ -119,7 +127,7 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
 
   const edits = own.flatMap(([p, main]) =>
     (['a literal', 'a twin', 'b literal', 'b twin'] as const).flatMap((moved) =>
-      main.replaces[moved] === undefined ? [] : [[`${label(p)}: ${moved}`, p, main, moved] as const]
+      main.replaces[moved] === undefined || stillHeld(p) ? [] : [[`${label(p)}: ${moved}`, p, main, moved] as const]
     )
   );
   it.each(edits)('%s with the same value', async (_label, p, main, moved) => {
@@ -144,12 +152,18 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
     expect(await later.deploy(pairTemplate(later.nested.bind(later), p, ''))).toBeUndefined();
     const warned = logged.warn.join('\n');
     expect(await later.deploy(pairTemplate(later.nested.bind(later), p, moved))).toBeUndefined();
-    const left = JSON.stringify(later.live.get('F')) !== JSON.stringify(right);
-    // The record already holds the value, so the first deploy says that such an edit sends nothing.
-    if (left && LEFT.test(warned)) {
-      expect(warned).toContain(
-        moved.endsWith('literal') ? 'the value itself' : 'another reference with the same value'
-      );
+    // The first deploy says what such an edit does later: it may delete the resource.
+    if (!LEFT.test(warned)) return;
+    const replaces = later.sent.some((s) => s.id === 'F' && s.op === 'create');
+    const secrets = [p.a, p.b].filter((kind) => HIDDEN.includes(kind));
+    if (secrets.length > 0) {
+      expect(warned).toContain('A later deploy replaces the resource if a parameter that holds a secret');
+      if (HIDDEN.includes(p[moved.startsWith('a') ? 'a' : 'b'])) expect(replaces).toBe(true);
+    } else if (warned.includes('A later deploy does not replace it')) {
+      expect(replaces).toBe(false);
+    } else {
+      expect(warned).toContain('A later deploy can replace the resource');
+      expect([p.a, p.b].some(isAnswer)).toBe(true);
     }
   });
 });

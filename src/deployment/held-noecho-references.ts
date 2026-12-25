@@ -26,7 +26,10 @@ export interface HeldNoEchoReferences {
 }
 
 /** What a parent stack hands a nested one beside the values: in memory only. */
-export type PassedHeldTexts = Pick<HeldNoEchoReferences, 'texts' | 'secure'>;
+export type PassedHeldTexts = Pick<HeldNoEchoReferences, 'texts' | 'secure'> & {
+  /** What `referenceTextsPassed` gives: an earlier cdkd handed those texts down unresolved. */
+  references: ReadonlyMap<string, unknown>;
+};
 
 export const NO_HELD_NOECHO: HeldNoEchoReferences = {
   own: new Map(),
@@ -148,7 +151,7 @@ const passedTexts = new WeakMap<object, PassedHeldTexts>();
 
 /** Lets the nested stack that `bag` goes to tell a rotated secret from another reference. */
 export function recordPassedHeldTexts(bag: object, passed: PassedHeldTexts): void {
-  if (passed.texts.size > 0) passedTexts.set(bag, passed);
+  if (passed.texts.size > 0 || passed.references.size > 0) passedTexts.set(bag, passed);
   else passedTexts.delete(bag);
 }
 

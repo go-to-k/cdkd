@@ -555,7 +555,7 @@ export async function passedParameterTextsFor(
         };
         if (!readsReference(expression, earlier)) continue;
         const { value } = await textForm(expression, earlier).catch(() => ({ value: undefined }));
-        if (value !== undefined) texts.set(name, value);
+        if (spellsReference(value)) texts.set(name, value);
       }
     } catch (error) {
       if (!(error instanceof UnknownInput)) throw error;

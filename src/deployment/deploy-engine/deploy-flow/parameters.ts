@@ -23,7 +23,7 @@ import {
   noEchoMacsOfTexts,
   passedSecretParametersOf,
 } from '../../noecho-value-macs.js';
-import { textForm } from '../../encoded-reference-text.js';
+import { textForm, UNKNOWN_TEXT } from '../../encoded-reference-text.js';
 
 export async function resolveDeployParameters(
   engine: DeployEngine,
@@ -178,7 +178,11 @@ export function setUpRunValueMacs(
     logger: engine.logger,
   });
   engine.noEchoRun.passedTextMacs = async (names) => {
-    const texts = await passedReferenceTexts(engine.options.passedParameterTexts, names, template);
+    const known = [...(engine.options.passedHeldTexts?.references ?? [])].filter(
+      ([, text]) => text !== UNKNOWN_TEXT
+    );
+    const passed = new Map([...(engine.options.passedParameterTexts ?? []), ...known]);
+    const texts = await passedReferenceTexts(passed, names, template);
     return texts.size === 0
       ? undefined
       : noEchoMacsOfTexts(texts, {
@@ -192,13 +196,13 @@ export function setUpRunValueMacs(
 
 /** What an earlier parent handed down for `names`: the text of a reference, not its value. */
 async function passedReferenceTexts(
-  passed: ReadonlyMap<string, unknown> | undefined,
+  passed: ReadonlyMap<string, unknown>,
   names: readonly string[],
   template: CloudFormationTemplate
 ): Promise<Map<string, unknown>> {
   const texts = new Map<string, unknown>();
   for (const name of names) {
-    if (passed?.has(name) !== true) continue;
+    if (!passed.has(name)) continue;
     const text = await textForm(passed.get(name), {
       template,
       conditions: undefined,

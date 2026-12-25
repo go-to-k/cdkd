@@ -165,6 +165,12 @@ export interface MaskedDiffInputs {
   members?: MemberResolution;
   /** Whether a value reads an output another stack of this `cdkd diff` changes. */
   readsMovedOutput?: (value: unknown) => Promise<boolean>;
+  /** For a stack without `sources`: whether a masked key is proven to read another reference now. */
+  readsOtherReference?: (
+    record: ResourceState,
+    key: string,
+    properties: Record<string, unknown>
+  ) => Promise<boolean>;
 }
 
 type SecretPieceFingerprinter = InputFingerprinter & {

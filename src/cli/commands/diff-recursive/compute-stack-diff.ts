@@ -48,8 +48,13 @@ import {
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import {
+  classifyPassedParameters,
+  inputFingerprinter,
   parameterInputsFor,
+  passedParameterTextsFor,
   publicReferencesOf,
+  spelledReferencesVerdict,
+  type MaskedInputSources,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
@@ -470,44 +475,63 @@ export async function computeStackDiff(
         resolve: resolveFn,
       }),
   };
-  if (options.previewMaskedInputs === true) {
-    const classified = parameterInputsFor({
-      template,
-      values: mergedParameters,
-      unbound: unboundParameterNames,
-    });
-    const resourcesForInputs = stateForDiff.resources;
-    Object.assign(maskedInputs, {
-      sources: {
+  const nestedChild = options.previewMaskedInputs !== true;
+  const classified = parameterInputsFor({
+    template,
+    values: mergedParameters,
+    unbound: unboundParameterNames,
+    ...(nestedChild && {
+      nestedChild,
+      supplied: Object.fromEntries(
+        [...(options.parentUnresolvedParameters ?? []), ...Object.keys(parameters ?? {})].map(
+          (name) => [name, parameters?.[name]]
+        )
+      ),
+      passedClasses: options.inheritedInputs?.classes,
+      passedTexts: options.inheritedInputs?.texts,
+    }),
+  });
+  const resourcesForInputs = stateForDiff.resources;
+  const inputSources: MaskedInputSources = {
+    template: effectiveTemplate,
+    parameterInput: classified.parameterInput,
+    conditions,
+    childTemplate: childTemplateLoader(options.nestedTemplates),
+    resolve: async (node: unknown) => {
+      const secrets: RecordedSecretValues = new Map();
+      const value = await intrinsicResolver.resolve(structuredClone(node), {
+        recordedSecretValues: secrets,
+        secretNameNeedles: stateSecretNameNeedles(
+          resourcesForInputs,
+          liveNamingJudge(resourcesForInputs)
+        ),
+        secretNameSink: derivedNames,
         template: effectiveTemplate,
-        parameterInput: classified.parameterInput,
-        conditions,
-        childTemplate: childTemplateLoader(options.nestedTemplates),
-        resolve: async (node: unknown) => {
-          const secrets: RecordedSecretValues = new Map();
-          const value = await intrinsicResolver.resolve(structuredClone(node), {
-            recordedSecretValues: secrets,
-            secretNameNeedles: stateSecretNameNeedles(
-              resourcesForInputs,
-              liveNamingJudge(resourcesForInputs)
-            ),
-            secretNameSink: derivedNames,
-            template: effectiveTemplate,
-            resources: resourcesForInputs,
-            stateBackend,
-            stackName,
-            stackIdTail: () => stackIdTailOf(currentState, stackName),
-            stackIdOverride: () => currentState?.signalReceiverStackId,
-            bestEffort: true,
-            ...(Object.keys(classified.bound).length > 0 && { parameters: classified.bound }),
-            ...(conditions && Object.keys(conditions).length > 0 && { conditions }),
-            skipDynamicReferences: true,
-            ...(crossStackPreview && { crossStackPreview }),
-            staleAttributeHeal: { phase: 'probe' },
-          });
-          return { value, secrets };
-        },
-      },
+        resources: resourcesForInputs,
+        stateBackend,
+        stackName,
+        stackIdTail: () => stackIdTailOf(currentState, stackName),
+        stackIdOverride: () => currentState?.signalReceiverStackId,
+        bestEffort: true,
+        ...(Object.keys(classified.bound).length > 0 && { parameters: classified.bound }),
+        ...(conditions && Object.keys(conditions).length > 0 && { conditions }),
+        skipDynamicReferences: true,
+        ...(crossStackPreview && { crossStackPreview }),
+        staleAttributeHeal: { phase: 'probe' },
+      });
+      return { value, secrets };
+    },
+  };
+  if (nestedChild) {
+    maskedInputs.readsOtherReference = async (record, key, properties) =>
+      (await spelledReferencesVerdict(
+        record,
+        key,
+        inputFingerprinter(properties, inputSources)
+      )) === 'moved';
+  } else {
+    Object.assign(maskedInputs, {
+      sources: inputSources,
       publicReferences: publicReferencesOf(diffSecrets, [
         diffSecrets,
         noEchoParameterValueSeed(
@@ -919,6 +943,10 @@ export async function computeStackDiff(
   return {
     changes: shownChanges,
     childStackTags,
+    passedInputs: async (rowParameters) => ({
+      classes: await classifyPassedParameters(rowParameters, inputSources),
+      texts: await passedParameterTextsFor(rowParameters, inputSources),
+    }),
     readsMoved: (nestedOutputs) => movedValueReader({ ...plannedMoves, nestedOutputs }),
     movedOutputs,
     readsSecret: secretReaders.holds,

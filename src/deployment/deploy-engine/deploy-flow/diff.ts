@@ -87,7 +87,7 @@ export async function calculateDeployDiff(
     compareProperties: (...args) => engine.diffCalculator.compareProperties(...args),
     isInheritedSecret: (token) => standsForInheritedSecret(engine.options.inheritedSecrets, token),
     inheritedProvenance: engine.options.inheritedReferenceProvenance,
-    passedTexts: engine.options.passedParameterTexts,
+    passedTexts: engine.options.passedHeldTexts?.references,
     region: engine.stackRegion,
     warn: (line) => engine.logger.warn(line),
   });

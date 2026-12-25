@@ -172,6 +172,23 @@ export function passedSecretMacVerdict(
   return verdict === 'none' ? 'unusable' : verdict;
 }
 
+/** Binds the MACs of the secrets that are left to the fingerprints `settled` gives the keys. */
+export function withReboundPassedSecrets(
+  record: ResourceState,
+  before: ReadonlyMap<string, string>,
+  settled: Readonly<Record<string, string>>,
+  passedPublic: ReadonlySet<string>
+): ResourceState {
+  const members: Record<string, PassedSecretMacsMember & { ofText: true }> = {};
+  for (const [key, { fingerprint, macs }] of passedSecretMacsOf(record)) {
+    if (!Object.hasOwn(settled, key) || fingerprint !== before.get(key)) continue;
+    const left = [...macs].filter(([name]) => !passedPublic.has(name));
+    if (left.length === 0) continue;
+    members[key] = { fingerprint: settled[key]!, macs: Object.fromEntries(left), ofText: true };
+  }
+  return withPassedSecretBackfill(record, members);
+}
+
 export function withPassedSecretBackfill(
   record: ResourceState,
   members: Readonly<Record<string, PassedSecretMacsMember & { ofText?: true }>>

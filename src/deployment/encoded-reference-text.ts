@@ -1,6 +1,7 @@
 /** What a property holds where an earlier cdkd encoded the text of a reference, not its value. */
 import { isDeepStrictEqual } from 'node:util';
 import type { CloudFormationTemplate } from '../types/resource.js';
+import type { ResourceState } from '../types/state.js';
 import { selectIndexPosition } from './intrinsic-resolver/context/refusals.js';
 import { dynamicReferenceTokens } from './secret-redaction.js';
 import { mentionsDynamicReference } from './secret-redaction/recorded-secrecy.js';
@@ -177,24 +178,37 @@ export function readsReference(node: unknown, from: ReferenceTextSources): boole
   );
 }
 
-/** The parameters of a nested stack whose expression gives the text of a reference, with it. */
+/** Stands for the text of a passed parameter that cannot be told from the template. */
+export const UNKNOWN_TEXT: unique symbol = Symbol('unknown text');
+
+/** The parameters of a nested stack that an earlier cdkd gave the text of a reference, or may have. */
 export async function referenceTextsPassed(
   parameters: unknown,
   from: Omit<ReferenceTextSources, 'resolve' | 'asSent'>
 ): Promise<Map<string, unknown>> {
   const texts = new Map<string, unknown>();
   if (!isPlain(parameters)) return texts;
-  const known = { ...from, asSent: true as const, resolve: async () => fail() };
+  const known: ReferenceTextSources = {
+    ...from,
+    asSent: true,
+    parameter: (name) => knownText(from.parameter(name)),
+    resolve: async () => fail(),
+  };
   for (const [name, expression] of Object.entries(parameters)) {
-    if (!readsReference(expression, known)) continue;
     const value = await textForm(expression, known).then(
       (form) => form.value,
-      () => undefined
+      () => UNKNOWN_TEXT
     );
-    if (value !== undefined) texts.set(name, value);
+    if (value === UNKNOWN_TEXT || spells(value)) texts.set(name, value);
   }
   return texts;
 }
+
+const spells = (value: unknown): boolean =>
+  mentionsDynamicReference(JSON.stringify(value) ?? '') ||
+  stringsIn(value).some(holdsEncodedReference);
+
+const knownText = (value: unknown): unknown => (value === UNKNOWN_TEXT ? fail() : value);
 
 /** The positions of `stored` that hold what `node` gives with its references encoded as text. */
 export const encodedReferenceLeaves = (
@@ -203,12 +217,47 @@ export const encodedReferenceLeaves = (
   from: ReferenceTextSources
 ): Promise<(string | number)[][]> => leavesWhere(holdsEncodedForm, node, stored, from);
 
-/** The positions of `stored` whose text holds a reference that `node` no longer gives there. */
+/** A read of an output, or of a recorded answer, that may give text an earlier cdkd stored. */
+function readsStoredText(node: unknown, from: DroppedSources): boolean {
+  if (Array.isArray(node)) return node.some((item) => readsStoredText(item, from));
+  if (!isPlain(node)) return false;
+  if (Object.hasOwn(node, 'Fn::ImportValue') || Object.hasOwn(node, 'Fn::GetStackOutput')) {
+    return true;
+  }
+  const attribute = node['Fn::GetAtt'];
+  const names = [
+    ...(attribute === undefined
+      ? []
+      : [String(Array.isArray(attribute) ? attribute[0] : attribute).split('.')[0]!]),
+    ...[...(JSON.stringify(node['Fn::Sub']) ?? '').matchAll(/\$\{([^}!.]+)\./g)].map((m) => m[1]!),
+  ];
+  return (
+    names.some(
+      (name) =>
+        from.template.Resources?.[name]?.Type === 'AWS::CloudFormation::Stack' ||
+        mentionsDynamicReference(JSON.stringify(from.resources[name]?.attributes) ?? '')
+    ) || Object.values(node).some((child) => readsStoredText(child, from))
+  );
+}
+
+interface DroppedSources extends ReferenceTextSources {
+  resources: Readonly<Record<string, ResourceState>>;
+}
+
+/**
+ * The positions of `stored` whose text holds a reference that `node` is known to give no longer.
+ * A position whose text cannot be told is not among them.
+ */
 export const droppedReferenceLeaves = (
   node: unknown,
   stored: unknown,
-  from: ReferenceTextSources
-): Promise<(string | number)[][]> => leavesWhere(dropsReference, node, stored, from);
+  from: DroppedSources
+): Promise<(string | number)[][]> =>
+  leavesWhere(dropsReference, node, stored, {
+    ...from,
+    parameter: (name) => knownText(from.parameter(name)),
+    resolve: async (value) => (readsStoredText(value, from) ? fail() : from.resolve(value)),
+  });
 
 type LeafTest = (node: unknown, stored: unknown, from: ReferenceTextSources) => Promise<boolean>;
 
@@ -247,19 +296,23 @@ async function leavesWhere(
   return (await test(node, stored, from).catch(() => false)) ? [[...path]] : [];
 }
 
-/** Every reference in the strings of `value`, once for each time it is there. */
-function referencesIn(value: unknown): string[] {
-  if (typeof value === 'string') {
-    const bytes = holdsEncodedReference(value) ? encodedRun(value).bytes : '';
-    return [
-      ...dynamicReferenceTokens(value),
-      ...dynamicReferenceTokens(bytes).map((token) => `encoded ${token}`),
-    ];
-  }
-  return value !== null && typeof value === 'object'
-    ? Object.values(value).flatMap((child) => referencesIn(child))
-    : [];
-}
+const stringsIn = (value: unknown): string[] =>
+  typeof value === 'string'
+    ? [value]
+    : value !== null && typeof value === 'object'
+      ? Object.values(value).flatMap((child) => stringsIn(child))
+      : [];
+
+/** Every reference whose text the strings of `value` encode, once for each time it is there. */
+export const encodedReferencesIn = (value: unknown): string[] =>
+  stringsIn(value).flatMap((text) =>
+    holdsEncodedReference(text) ? dynamicReferenceTokens(encodedRun(text).bytes) : []
+  );
+
+const referencesIn = (value: unknown): string[] => [
+  ...stringsIn(value).flatMap((text) => dynamicReferenceTokens(text)),
+  ...encodedReferencesIn(value).map((token) => `encoded ${token}`),
+];
 
 async function dropsReference(
   node: unknown,
