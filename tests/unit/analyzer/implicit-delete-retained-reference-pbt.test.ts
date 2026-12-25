@@ -305,6 +305,8 @@ describe('delete a retained reference before its target (#8260)', () => {
       })
     ),
     ['AWS::SageMaker::Domain', 'DomainSettings', { SecurityGroupIds: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
+    ['AWS::Redshift::Cluster', 'SnapshotCopyGrantName', 'Group-1', 'AWS::Redshift::SnapshotCopyGrant', arnOf('redshift', 'snapshotcopygrant:group-1')],
+    ['AWS::SageMaker::UserProfile', 'UserSettings', { SecurityGroups: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
     ['AWS::SageMaker::Domain', 'DefaultSpaceSettings', { SecurityGroups: ['sg-0a1b'] }, 'AWS::EC2::SecurityGroup', 'sg-0a1b'],
     ['AWS::Lambda::EventSourceMapping', 'SourceAccessConfigurations', [{ Type: 'VPC_SUBNET', URI: 'subnet:subnet-0a1b' }], 'AWS::EC2::Subnet', 'subnet-0a1b'],
     ['AWS::Lambda::EventSourceMapping', 'SourceAccessConfigurations', [{ Type: 'VPC_SECURITY_GROUP', URI: 'security_group:sg-0a1b' }], 'AWS::EC2::SecurityGroup', 'sg-0a1b'],

@@ -313,6 +313,10 @@ export const RETAINED_ID_MEMBERS: ReadonlyMap<
     ]),
   ],
   [
+    'AWS::SageMaker::UserProfile',
+    new Map<string, readonly IdMember[]>([['UserSettings', [['SecurityGroups', ...SG]]]]),
+  ],
+  [
     'AWS::WorkSpaces::Directory',
     new Map<string, readonly IdMember[]>([
       ['WorkspaceCreationProperties', [['CustomSecurityGroupId', ...SG]]],
