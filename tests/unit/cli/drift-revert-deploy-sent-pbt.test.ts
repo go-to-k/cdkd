@@ -4,7 +4,7 @@
  * refused exactly when AWS holds what the deploy sent (or, for a Cloud Control removal the record
  * names, holds nothing), and never at a masked position.
  */
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import { isDeepStrictEqual } from 'node:util';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
@@ -17,16 +17,27 @@ const TYPE = 'Custom::Unmodelled';
 const NAMES = ['A', 'B', 'C'] as const;
 const value = fc.oneof(
   fc.constant(undefined),
-  fc.constantFrom('x', 'y', '***'),
-  fc.constantFrom({ p: 'x' }, { p: 'y' }),
-  fc.constantFrom(['x'], ['y'])
+  fc.constantFrom('x', 'y', '', '***'),
+  fc.constantFrom({ p: 'x' }, { p: 'y' }, {}, { p: 'x', q: 'y' }, { p: 'y', q: 'x' }, { p: '***' }),
+  fc.constantFrom(['x'], ['y'], [])
 );
+const MASKABLE = ['A', 'B', 'C', 'A.p', 'B.p', 'C.q'];
 const bag = fc.record({ A: value, B: value, C: value }, { requiredKeys: [] });
 const defined = (b: Record<string, unknown>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined));
 const holdsMask = (v: unknown): boolean => JSON.stringify(v ?? null).includes('"***"');
+const overlaps = (a: string, b: string): boolean =>
+  a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
+const isBag = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+/** The template's members, read over the live value. */
+const contains = (sent: unknown, live: unknown): boolean =>
+  isBag(sent) && isBag(live)
+    ? Object.entries(sent).every(([k, v]) => v === undefined || contains(v, live[k]))
+    : isDeepStrictEqual(sent, live);
 const empty = (v: unknown): boolean =>
   v === undefined ||
+  v === '' ||
   (Array.isArray(v) && v.length === 0) ||
   (typeof v === 'object' && v !== null && Object.keys(v).length === 0);
 
@@ -40,9 +51,10 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
         bag,
         bag,
         fc.subarray([...NAMES]),
-        fc.subarray([...NAMES]),
+        fc.subarray(MASKABLE),
+        fc.subarray(MASKABLE),
         fc.boolean(),
-        async (sentBag, baselineBag, awsBag, shown, leaves, cc) => {
+        async (sentBag, baselineBag, awsBag, shown, leaves, maskedPaths, cc) => {
           const properties = defined(sentBag);
           const observedProperties = defined(baselineBag);
           const aws = defined(awsBag);
@@ -53,7 +65,7 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
             observedProperties,
             ...(cc && { provisionedBy: 'cc-api' as const }),
             ccRemovalShownKeys: [...shown],
-            noEchoLeaves: leaves.map((name) => [name]),
+            noEchoLeaves: leaves.map((path) => path.split('.')),
           };
           const changes = await computeDriftChanges({
             resource: record,
@@ -70,7 +82,7 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
             changes,
             awsProperties: aws,
             secrets: new Map(),
-            maskedPaths: new Set(),
+            maskedPaths: new Set(maskedPaths),
             uncertifiedPaths: [],
             secretsIncomplete: false,
             notComparedCause: undefined,
@@ -80,20 +92,25 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
           for (const name of NAMES) {
             const changesOf = changes.filter((c) => c.path.split('.')[0] === name);
             const masked =
-              leaves.includes(name) ||
-              changesOf.some((c) => holdsMask(c.stateValue) || holdsMask(c.awsValue));
+              holdsMask(properties[name]) ||
+              changesOf.some(
+                (c) =>
+                  [...leaves, ...maskedPaths].some((path) => overlaps(path, c.path)) ||
+                  holdsMask(c.stateValue) ||
+                  holdsMask(c.awsValue)
+              );
             const sent = properties[name];
             const live = aws[name];
-            const held =
-              sent !== undefined &&
-              live !== undefined &&
-              !holdsMask(sent) &&
-              changesOf.some((c) => {
-                const [, ...rest] = c.path.split('.');
-                const at = (v: unknown): unknown =>
-                  rest.reduce<unknown>((n, k) => (n as Record<string, unknown> | undefined)?.[k], v);
-                return at(sent) !== undefined && isDeepStrictEqual(at(sent), at(live));
-              });
+            const at = (v: unknown, rest: readonly string[]): unknown =>
+              rest.reduce<unknown>((n, k) => (isBag(n) ? n[k] : undefined), v);
+            const held = changesOf.some((c) => {
+              const [, ...rest] = c.path.split('.');
+              const sentAt = at(sent, rest);
+              const liveAt = at(live, rest);
+              return (
+                sentAt !== undefined && sentAt !== null && liveAt !== undefined && contains(sentAt, liveAt)
+              );
+            });
             const removed = cc && sent === undefined && shown.includes(name) && empty(live);
             const expected = drifted.has(name) && !masked && (held || removed);
             expect({ name, refused: refused.has(name) }).toEqual({ name, refused: expected });
@@ -171,5 +188,80 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
       notComparedCause: undefined,
     };
     expect(await deploySentKeys(record, outcome, provider)).toEqual([]);
+  });
+
+  describe('one held key', () => {
+    const record = (more: Partial<ResourceState> = {}): ResourceState => ({
+      physicalId: 'r',
+      resourceType: TYPE,
+      properties: { A: 'x' },
+      observedProperties: { A: 'y' },
+      ...more,
+    });
+    const aws = { A: 'x' };
+    async function refusedFor(
+      r: ResourceState,
+      p: ResourceProvider,
+      more: Partial<DriftedOutcome> = {}
+    ): Promise<string[]> {
+      const changes = await computeDriftChanges({
+        resource: r,
+        logicalId: 'R',
+        provider: {} as ResourceProvider,
+        comparisonBaseline: r.observedProperties!,
+        aws,
+        resolvePrincipalUniqueId: async () => undefined,
+      });
+      expect(changes.map((c) => c.path)).toEqual(['A']);
+      return deploySentKeys(
+        r,
+        {
+          kind: 'drifted',
+          logicalId: 'R',
+          resourceType: TYPE,
+          changes,
+          awsProperties: aws,
+          secrets: new Map(),
+          maskedPaths: new Set(),
+          uncertifiedPaths: [],
+          secretsIncomplete: false,
+          notComparedCause: undefined,
+          ...more,
+        },
+        p
+      );
+    }
+
+    it('is refused, without calling the provider\'s pair canonicalizer (it may read AWS)', async () => {
+      const canonicalizeDriftPair = vi.fn(async (_t: string, baseline: unknown, live: unknown) => ({
+        baseline,
+        aws: live,
+      }));
+      const p = { canonicalizeDriftPair } as unknown as ResourceProvider;
+      expect(await refusedFor(record(), p)).toEqual(['A']);
+      expect(canonicalizeDriftPair).not.toHaveBeenCalled();
+    });
+
+    it('is not refused when the comparison throws', async () => {
+      const p = {
+        canonicalizeDriftProperties: () => {
+          throw new Error('unexpected shape');
+        },
+      } as unknown as ResourceProvider;
+      expect(await refusedFor(record(), p)).toEqual([]);
+    });
+
+    it.each<[string, Partial<ResourceState>, Partial<DriftedOutcome>]>([
+      ['a NoEcho leaf', { noEchoLeaves: [['A']] }, {}],
+      ['a derived-secret leaf', { derivedSecretLeaves: [['A']] }, {}],
+      ['an observed masked leaf', { observedMaskedLeaves: [['A']] }, {}],
+      ['a masked path', {}, { maskedPaths: new Set(['A']) }],
+      ['an uncertified path', {}, { uncertifiedPaths: ['A'] }],
+      ['a NoEcho parameter path', {}, { noEchoParameterPaths: ['A'] }],
+      ['a masked echo path', {}, { maskedEchoPaths: ['A'] }],
+      ['a derived-secret path', {}, { derivedSecretPaths: ['A'] }],
+    ])('is not refused at %s', async (_what, more, outcomeMore) => {
+      expect(await refusedFor(record(more), provider, outcomeMore)).toEqual([]);
+    });
   });
 });

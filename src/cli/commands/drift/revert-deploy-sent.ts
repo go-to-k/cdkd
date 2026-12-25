@@ -50,10 +50,8 @@ function maskedPathsOf(record: ResourceState, outcome: DriftedOutcome): string[]
   ];
 }
 
-function removedByLastDeploy(record: ResourceState, change: PropertyDrift, aws: unknown): boolean {
-  const segments = change.keys ?? change.path.split('.');
-  if (segments.length !== 1 || record.provisionedBy !== 'cc-api') return false;
-  const key = segments[0]!;
+function removedByLastDeploy(record: ResourceState, key: string, aws: unknown): boolean {
+  if (record.provisionedBy !== 'cc-api') return false;
   if (valueAt(record.properties, [key]).found) return false;
   if (!(record.ccRemovalShownKeys ?? []).includes(key)) return false;
   const live = valueAt(aws, [key]);
@@ -75,24 +73,29 @@ export async function deploySentKeys(
 ): Promise<string[]> {
   if (record.observedProperties === undefined) return [];
   const masked = maskedPathsOf(record, outcome);
-  const eligible = outcome.changes.filter(
-    (change) =>
-      !masked.some((path) => overlaps(path, change.path)) &&
-      !holdsSecretText(change.stateValue) &&
-      !holdsSecretText(change.awsValue)
+  // A key with any masked or secret-bearing part is left alone as a whole.
+  const blocked = new Set(
+    outcome.changes
+      .filter(
+        (change) =>
+          masked.some((path) => overlaps(path, change.path)) ||
+          holdsSecretText(change.stateValue) ||
+          holdsSecretText(change.awsValue) ||
+          holdsSecretText(valueAt(record.properties, [topLevelKey(change)]).value)
+      )
+      .map(topLevelKey)
   );
-  const removed = eligible
-    .filter((change) => removedByLastDeploy(record, change, outcome.awsProperties))
-    .map(topLevelKey);
   // Against the template, an ELBv2 attribute list matching every declared attribute takes the
   // template's list, so an undeclared attribute AWS changed would compare equal.
-  const aligned = elbv2AttributeKeys(record.resourceType);
+  for (const key of elbv2AttributeKeys(record.resourceType)) blocked.add(key);
+  const eligible = outcome.changes.filter((change) => !blocked.has(topLevelKey(change)));
+  const removed = eligible
+    .map(topLevelKey)
+    .filter((key) => removedByLastDeploy(record, key, outcome.awsProperties));
   const candidates = eligible.filter((change) => {
     const segments = change.keys ?? change.path.split('.');
-    if (aligned.includes(segments[0]!)) return false;
-    const sent = valueAt(record.properties, segments);
     return (
-      sent.found && !holdsSecretText(sent.value) && valueAt(outcome.awsProperties, segments).found
+      valueAt(record.properties, segments).found && valueAt(outcome.awsProperties, segments).found
     );
   });
   if (candidates.length === 0) return removed;

@@ -9,6 +9,7 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
  * revert turning it back on.
  */
 
+const errorLines = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/logger.js', () => ({
   reserveStdoutForPayload: vi.fn(),
   getLogger: () => ({
@@ -16,7 +17,9 @@ vi.mock('../../../src/utils/logger.js', () => ({
     debug: vi.fn(),
     info: vi.fn(),
     warn: vi.fn(),
-    error: vi.fn(),
+    error: (...args: unknown[]) => {
+      errorLines.push(args.map(String).join(' '));
+    },
     child: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
   }),
 }));
@@ -200,6 +203,7 @@ describe('cdkd drift --revert threads the template side to update() (go-to-k/cdk
   });
 
   it('a template declaring it false, which AWS holds, is the deploy\'s own value: refused (go-to-k/cdkd#9108)', async () => {
+    errorLines.length = 0;
     const update = vi.fn().mockResolvedValue({ physicalId: 'c-1' });
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     mockGetState.mockResolvedValueOnce(stateWith(clusterRecord({ EnableHttpEndpoint: false })));
@@ -212,5 +216,8 @@ describe('cdkd drift --revert threads the template side to update() (go-to-k/cdk
 
     expect(update).not.toHaveBeenCalled();
     expect(exitSpy).toHaveBeenCalledWith(2);
+    expect(errorLines.join('\n')).toContain(
+      'refused to revert EnableHttpEndpoint: AWS holds what the last deploy sent there'
+    );
   });
 });

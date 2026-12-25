@@ -188,7 +188,9 @@ describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-
       expect(line).not.toContain(SENT);
       expect(line).not.toContain(STALE);
     }
-    expect(saved?.resources['Drifted']?.observedProperties?.[KIND] ?? STALE).toBe(STALE);
+    // Nothing reverted, so the record is not rewritten and keeps its baseline.
+    expect(saved).toBeUndefined();
+    expect(state.resources['Drifted']?.observedProperties?.[KIND]).toBe(STALE);
     expect(exitSpy.mock.calls.some((call: unknown[]) => call[0] !== 0)).toBe(true);
   });
 
@@ -258,7 +260,8 @@ describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-
     };
 
     it('reverts the other key, keeps AWS\'s value of the refused one, and refuses it again', async () => {
-      const first = await runDrift(stateOf(record()), ['--revert', '--yes'], live);
+      const initial = stateOf(record());
+      const first = await runDrift(initial, ['--revert', '--yes'], live);
       expect(first.sent).toHaveLength(1);
       expect(first.sent[0]?.[ENC]).toEqual({ KeyType: 'AWS_OWNED_CMK' });
       expect(first.sent[0]?.[KIND]).toBe(SENT);
@@ -267,7 +270,9 @@ describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-
       );
       expect(first.stdout).toContain('cdkd still tries to revert its other drifted properties.');
       expect(logLines.join('\n')).not.toContain('which did not drift before the revert');
-      const after = first.saved ?? stateOf(record());
+      // The revert's echo matches what it sent, so the record is not rewritten: its baseline stays.
+      expect(first.saved).toBeUndefined();
+      const after = initial;
       expect(after.resources['Drifted']?.observedProperties?.[KIND]).toBe(STALE);
 
       logLines.length = 0;
@@ -346,6 +351,35 @@ describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-
       expect(stdout).toContain(`refused to revert ${KIND}: ${REASON}`);
     });
 
+    it.each([
+      ['an empty string', ''],
+      ['an empty list', []],
+      ['an empty object', {}],
+    ])('is refused when AWS reads it back as %s', async (_what, empty) => {
+      const { sent, stdout } = await runDrift(
+        stateOf(removal({ ccRemovalShownKeys: [KIND] })),
+        ['--revert', '--yes'],
+        { DeliveryStreamName: 'drifted', [KIND]: empty }
+      );
+      expect(stdout).toContain(`refused to revert ${KIND}: ${REASON}`);
+      expect(sent).toEqual([]);
+    });
+
+    it('is refused for a dropped block AWS now holds empty', async () => {
+      const { sent, stdout } = await runDrift(
+        stateOf(
+          removal({
+            observedProperties: { DeliveryStreamName: 'drifted', [ENC]: { KeyType: 'AWS_OWNED_CMK' } },
+            ccRemovalShownKeys: [ENC],
+          })
+        ),
+        ['--revert', '--yes'],
+        { DeliveryStreamName: 'drifted', [ENC]: {} }
+      );
+      expect(stdout).toContain(`refused to revert ${ENC}: ${REASON}`);
+      expect(sent).toEqual([]);
+    });
+
     it('still reverts when AWS holds another value', async () => {
       const { sent } = await runDrift(
         stateOf(removal({ ccRemovalShownKeys: [KIND] })),
@@ -375,6 +409,26 @@ describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-
       expect(logLines.join('\n')).not.toContain(REASON);
       expect(sent).toHaveLength(1);
     });
+  });
+
+  it('a resource refused for a mark and for a sent value names each, counted as unapplied', async () => {
+    const { sent, stdout } = await runDrift(
+      stateOf({
+        properties: { DeliveryStreamName: 'renamed', [KIND]: SENT },
+        observedProperties: { DeliveryStreamName: 'drifted', [KIND]: STALE },
+        unsettledProperties: ['DeliveryStreamName'],
+      }),
+      ['--revert', '--yes'],
+      { DeliveryStreamName: 'drifted', [KIND]: SENT }
+    );
+    expect(sent).toEqual([]);
+    expect(stdout).toContain(
+      `refused to revert DeliveryStreamName, ${KIND}: DeliveryStreamName: the last deploy sent a value AWS was not seen taking`
+    );
+    expect(stdout).toContain(`(go-to-k/cdkd#8610). ${KIND}: ${REASON}`);
+    const log = logLines.join('\n');
+    expect(log).toContain('1 unapplied-write refused');
+    expect(log).not.toContain("holding the last deploy's value refused");
   });
 
   it('another resource of the stack still reverts', async () => {
