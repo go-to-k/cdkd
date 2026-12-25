@@ -4,7 +4,7 @@ import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.ge
 import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
-import { carriesSecretMask, splitGetAttStringForm } from '../../deployment/secret-redaction.js';
+import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
