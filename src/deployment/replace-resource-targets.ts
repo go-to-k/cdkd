@@ -92,6 +92,7 @@ export function planReplaceResourceTargets(
       return { ...forced, requiresReplacement: true };
     });
     delete change.providerReplacement;
+    delete change.updateUnsupported;
     replaced.push(logicalId);
   }
   return { replaced, unreplaced };

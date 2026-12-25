@@ -43,7 +43,7 @@ these refusals, the resource the message names has not been deleted.
 | `The following resource types are not supported by cdkd` | cdkd has no way to manage the type | [`--allow-unsupported-types`](cli-deploy-safety-routing.md#allow-unsupported-types-deploy-destroy) |
 | `STATEFUL_REPLACE_BLOCKED`, or `requires replacement ... but it is a stateful resource` | A template change replaces a resource that holds data | [Property-driven replacement](#property-driven-replacement-and-stateful-replace-blocked) |
 | `IN_PLACE_UPDATE_REFUSED`, or `cannot be changed this way on an existing resource` | The resource cannot take the change in place, such as a new key on a `TableV2` or a new `GroupName` on a schedule | Keep the deployed value, or do what the message names: declare another value, use [`--replace`](cli-deploy-safety-replacement.md#replace-deploy), or give a new logical ID, which deletes the old resource unless its deployed `DeletionPolicy` keeps it |
-| `cannot be updated in place by the provisioning layer` | A rejected update would replace a resource that holds data | [An update the route cannot apply in place](#an-update-the-route-cannot-apply-in-place) |
+| `cannot be updated in place by the provisioning layer` | An update AWS rejects would replace a resource that holds data | [An update the route cannot apply in place](#an-update-the-route-cannot-apply-in-place) |
 | `ResourceUpdateNotSupportedError` | AWS has no update call for the type | [`--replace`](cli-deploy-safety-replacement.md#replace-deploy) |
 | `Cloud Control cannot update ... in place (NotUpdatable)` | AWS refuses to update a property in place that cdkd does not know replaces | [`--replace-resource`](#replace-resource-deploy) |
 | `REPLACE_RESOURCE_REFUSED`, `REPLACE_RESOURCE_INVALID` | A `--replace-resource` target has no update to replace, is a nested stack, or does not name one resource of the deploy | [`--replace-resource`](#replace-resource-deploy) |
@@ -175,9 +175,9 @@ before you pass it:
 cdkd diff MyStack --recursive
 ```
 
-The diff shows the replacements that a template change causes. It cannot show
-a replacement that follows a rejected update, because cdkd decides that one
-during the deploy.
+The diff shows the replacements that a template change causes, and those of a
+resource Cloud Control manages whose type AWS cannot update at all. It cannot show a replacement that cdkd learns of
+only when AWS rejects the update during the deploy.
 
 The flag also lets a replacement empty the old resource. cdkd normally refuses
 to delete a non-empty S3 bucket or an ECR repository that has images, unless
@@ -201,7 +201,8 @@ them. Every path that consults this guard:
 | A create-only property whose value is known only during the deploy (any other moved reference, a secret or `NoEcho` value) | Mid-deploy, once the value is known |
 | An update the plan already knows AWS refuses, such as a new key on a `TableV2`; `--replace` is needed as well | Before anything is touched |
 | `--replace`, after any other update AWS has no call for | Mid-deploy |
-| The Cloud Control fallback, after an update it cannot perform | Mid-deploy |
+| A change to a resource Cloud Control manages whose type has no update handler, when the plan can settle the new value | Before anything is touched |
+| The Cloud Control fallback, after any other update it cannot perform | Mid-deploy |
 
 The template change and the Cloud Control fallback need no other flag, so a
 plain `cdkd deploy` can ask you for `--force-stateful-recreation`. `cdkd diff`
@@ -259,7 +260,7 @@ Three exemptions apply to this trigger specifically:
 
 ### An update the route cannot apply in place
 
-This refusal means the update itself was rejected, cdkd's fallback is a
+This refusal means AWS cannot make the update in place, cdkd's fallback is a
 replacement, and the resource holds data.
 
 ```text
@@ -270,9 +271,11 @@ with --force-stateful-recreation to confirm the data loss, or change the
 resource definition to avoid the update.
 ```
 
-A plain `cdkd deploy` reaches this refusal when Cloud Control rejects an
-update because the type has no update handler (`UnsupportedActionException`).
-cdkd then falls back to a replacement by itself. For a resource that is not
+A plain `cdkd deploy` reaches this refusal when Cloud Control manages the
+resource and its type has no update handler. cdkd refuses before it changes
+anything when the type's schema and the new values tell it so, and otherwise when
+Cloud Control rejects the update (`UnsupportedActionException`). Without the
+refusal, cdkd falls back to a replacement by itself. For a resource that is not
 stateful, the replacement goes ahead.
 
 [`--replace`](cli-deploy-safety-replacement.md#replace-deploy) is refused on
