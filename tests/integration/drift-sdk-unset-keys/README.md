@@ -43,6 +43,12 @@ the read left out (`ccUnsetKeysAtCapture`), and drift compares them.
    `cdkd drift --revert --yes` writes each recorded empty value back with no
    resource refused: no website, no out-of-band tag, no redrive policy.
    `cdkd drift` is then clean.
+   Then values the reads return and drift used to leave out (#9286): an
+   authenticator app on a user pool, an expiration policy on a parameter, a
+   filter on an event source mapping, an input template on a pipe, a role, a
+   cache time and simple responses on an HTTP API authorizer, a scope on
+   an API method and a method setting on a stage that declares none (#9287). `cdkd drift` reports each (exit 1), `--revert` clears
+   each, and `cdkd drift` is then clean.
 7. The queue's `RedriveAllowPolicy` is set again; `cdkd drift --accept --yes`
    records it and `cdkd drift` is clean.
 8. `cdkd destroy`; every resource and `state.json` are gone.

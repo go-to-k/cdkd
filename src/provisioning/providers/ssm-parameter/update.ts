@@ -65,7 +65,8 @@ export async function update(
     } else if (
       context?.desiredFromAwsReadback === true &&
       !['[]', undefined].includes(ssmPoliciesParameter(previousProperties['Policies'])) &&
-      context.declaredEmptyProperties?.has('Policies') === true
+      (context.declaredSetProperties?.has('Policies') === false ||
+        context.declaredEmptyProperties?.has('Policies') === true)
     ) {
       // PutParameter keeps omitted policies; `[{}]` removes them. Only revert with it when the
       // template declares none either.

@@ -33,7 +33,13 @@ import { deleteImpl } from './ssm-parameter/delete.js';
 import { readCurrentState } from './ssm-parameter/read-state.js';
 import { refuseUnwritableParameterId, importImpl } from './ssm-parameter/import.js';
 
-const SSM_PARAMETER_READBACK_KEYS: readonly string[] = ['DataType', 'Tags', 'Type', 'Value'];
+const SSM_PARAMETER_READBACK_KEYS: readonly string[] = [
+  'DataType',
+  'Policies',
+  'Tags',
+  'Type',
+  'Value',
+];
 
 export class SSMParameterProvider implements ResourceProvider {
   ssmClient: SSMClient;
