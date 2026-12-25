@@ -856,6 +856,7 @@ export async function applyUpdateInIdLogScope(
         desired: cleanProperties,
         live: withoutMaskedPlaceholders(resourceType, result.attributes),
         writeOnly: writeOnlyProperties,
+        update: { logicalId, context, warn: (message) => idLog.warn(message) },
       });
       ({ live: result.attributes, unapplied } = await settleLatticeTargets(
         resourceType,
@@ -877,8 +878,7 @@ export async function applyUpdateInIdLogScope(
       ) {
         unapplied = unapplied.filter((path) => path[0] !== 'Policies');
       }
-      // Also compare when undetected: a half-failed run or an out-of-band address leaves live
-      // differing from previous.
+      // Also compare when undetected: after a half-failed run or an out-of-band address.
       if (
         resourceType === NETWORK_INTERFACE_TYPE &&
         (unapplied.some((path) => path[0] === SECONDARY_ADDRESS_KEY) ||

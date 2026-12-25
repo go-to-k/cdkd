@@ -29,8 +29,24 @@ export interface CcReadBackDefault {
     readonly path: readonly string[];
     readonly supporting: readonly unknown[];
     readonly absent: unknown;
+    /** Leaves alone a patch that does not send the block: removing its members would update it. */
+    readonly onlyInSentBlock?: true;
   };
 }
+
+/** AWS refuses any value beside `ConfigurationType: DEFAULT`, and reads every value back. */
+const flinkDefaultMembers = (block: string, members: readonly string[]): CcReadBackDefault[] => {
+  const at = ['ApplicationConfiguration', 'FlinkApplicationConfiguration', block];
+  return members.map((member) => ({
+    path: [...at, member],
+    revertRefusedUnless: {
+      path: [...at, 'ConfigurationType'],
+      supporting: ['CUSTOM'],
+      absent: 'CUSTOM',
+      onlyInSentBlock: true,
+    },
+  }));
+};
 
 /** Add a path only after measuring AWS refusing its read-back value, never from the schema. */
 export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcReadBackDefault[]>> = {
@@ -149,6 +165,19 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
         absent: false,
       },
     },
+  ],
+  'AWS::KinesisAnalyticsV2::Application': [
+    ...flinkDefaultMembers('CheckpointConfiguration', [
+      'CheckpointingEnabled',
+      'CheckpointInterval',
+      'MinPauseBetweenCheckpoints',
+    ]),
+    ...flinkDefaultMembers('MonitoringConfiguration', ['MetricsLevel', 'LogLevel']),
+    ...flinkDefaultMembers('ParallelismConfiguration', [
+      'ParallelismPerKPU',
+      'Parallelism',
+      'AutoScalingEnabled',
+    ]),
   ],
   'AWS::RDS::DBCluster': [{ path: ['EnableGlobalWriteForwarding'], anyValueWhenUndeclared: true }],
   'AWS::ImageBuilder::DistributionConfiguration': [
@@ -344,6 +373,7 @@ export function withCcReadBackDefaultRemovals(
       // whole patch (RFC 6902).
       if (extra.some((op) => op.path === pointer || pointer.startsWith(`${op.path}/`))) continue;
       const ancestor = out.findIndex((op) => pointer.startsWith(`${op.path}/`));
+      if (ancestor === -1 && entry.revertRefusedUnless?.onlyInSentBlock === true) continue;
       if (ancestor === -1 && desiredFromAwsReadback && refusedBeside(entry, desired)) {
         const kept = out.filter((op) => op.path !== pointer && !op.path.startsWith(`${pointer}/`));
         if (kept.length !== out.length) out = kept;
