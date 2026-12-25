@@ -515,6 +515,49 @@ it.each(cross(FACTS, each('attribute', ['Value', 'Alias'])))(
   }
 );
 
+describe.each(Object.keys(SOURCES) as Source[])('a rollback killed inside a revert: %s', (source) => {
+  it.each(['Value', 'Alias'])('%s', async (attribute) => {
+    const at = (which: Which): object => {
+      const { value, parameters, resources } = SOURCES[source](which);
+      return {
+        ...(parameters && { Parameters: parameters }),
+        Resources: { ...resources, P: ssm(value), R: ssm(attr('P', attribute)), X: { ...ssm('x', which), DependsOn: 'R' } },
+      };
+    };
+    Object.assign(VALUES, { one: 'alphaalpha-alphaone', two: 'deltadelta-deltaone' });
+    const h = started({ kms: true, readsBack: true });
+    expect(await run(h, at('one'))).toBe('');
+    h.refused.has = (id) => {
+      if (id === 'X') h.killedAfter = 'R';
+      return id === 'X';
+    };
+    await run(h, at('two'));
+    // The kill comes in R's revert: its record must not be trusted.
+    expect(h.states.get(PARENT)!.resources['R']!.unsettledProperties).toEqual(['Value']);
+    h.refused = new Set();
+    delete h.killedAfter;
+    expect(await run(h, at('two'))).toBe('');
+    expect(held(h, ['R'])).toEqual([VALUES['two']]);
+    expectNoSecret(h);
+  });
+});
+
+it('a rollback killed inside a revert: a rotated reference its records spell alike is marked too', async () => {
+  VALUES['one'] = 'alphaalpha-alphaone';
+  const at = (now: string): object => ({
+    Resources: { P: ssm(reference('one'), now), R: ssm(attr('P', 'Value'), now), X: { ...ssm('x', now), DependsOn: 'R' } },
+  });
+  const h = started({ kms: true, readsBack: true });
+  expect(await run(h, at('a'))).toBe('');
+  VALUES['one'] = 'deltadelta-deltaone';
+  h.refused.has = (id) => {
+    if (id === 'X') h.killedAfter = 'R';
+    return id === 'X';
+  };
+  await run(h, at('b'));
+  expect(h.states.get(PARENT)!.resources['R']!.unsettledProperties).toEqual(['Description', 'Value']);
+});
+
 describe('a credential AWS returns only when it creates the key K', () => {
   const PLACES = ['in one stack', 'from a nested stack', 'into a nested stack'];
   const FAILURES = ['none', 'X refused', 'Rd refused', 'K refused', 'U refused', 'Rd lost', 'K lost', 'Rd killed', 'K killed'];
