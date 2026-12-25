@@ -11,6 +11,7 @@ import type { LockManager } from '../../../state/lock-manager.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import type { DeployEngineOptions } from '../../../deployment/deploy-engine/options.js';
 import type { StackState } from '../../../types/state.js';
 import type { Logger } from '../../../types/config.js';
 
@@ -36,7 +37,9 @@ export async function recordImportedOutputs(
   stackState: StackState,
   existingState: StackState | null,
   deployedTemplate?: CloudFormationTemplate,
-  nestedTemplates?: Readonly<Record<string, string>>
+  nestedTemplates?: Readonly<Record<string, string>>,
+  /** A nested child's: the parameters its parent passes. */
+  child?: Pick<DeployEngineOptions, 'parameters'>
 ): Promise<ImportedOutputs> {
   const engine = new DeployEngine(
     deps.stateBackend,
@@ -44,7 +47,7 @@ export async function recordImportedOutputs(
     new DagBuilder({ quiet: true }),
     new DiffCalculator(),
     deps.providerRegistry,
-    {},
+    { ...child },
     region,
     deps.exportIndexStore
   );

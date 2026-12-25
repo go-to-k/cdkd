@@ -92,6 +92,9 @@ BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
 # lost-child-readers/CdkdLostChildReaders.tla.
 CI_CONFIGS="$CI_CONFIGS lost-child-readers/L"
 BUG_CONFIGS="$BUG_CONFIGS lost-child-readers/L-prefix:ReaderOnLiveChild"
+# migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).
+CI_CONFIGS="$CI_CONFIGS migrate-nested-outputs/M"
+BUG_CONFIGS="$BUG_CONFIGS migrate-nested-outputs/M-prefix:ExportsServed migrate-nested-outputs/M-root-prefix:ExportsServed"
 # lost-resolvers/CdkdLostResolvers.tla.
 CI_CONFIGS="$CI_CONFIGS lost-resolvers/LR"
 BUG_CONFIGS="$BUG_CONFIGS lost-resolvers/LR-prefix:ResolverBackOrNamed"
@@ -227,6 +230,9 @@ BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld ge
 # create-intent/CdkdCreateIntent.tla (#9139).
 CI_CONFIGS="$CI_CONFIGS create-intent/I"
 BUG_CONFIGS="$BUG_CONFIGS create-intent/I-prefix:NoSilentLeak create-intent/I-cause-prefix:CauseNamed create-intent/I-warn-prefix:NoSilentLeak create-intent/I-rerun-prefix:NoSilentLeak"
+# unfinished-child/CdkdUnfinishedChild.tla (#9311).
+CI_CONFIGS="$CI_CONFIGS unfinished-child/UC"
+BUG_CONFIGS="$BUG_CONFIGS unfinished-child/UC-prefix:SuccessIsDeployed unfinished-child/UC-left-prefix:SuccessIsDeployed unfinished-child/UC-plain-prefix:SuccessIsDeployed unfinished-child/UC-clean-prefix:RevertedIsFinished unfinished-child/UC-strip-prefix:KeepsLaterChange"
 # unsent-update/CdkdUnsentUpdate.tla (#9195).
 CI_CONFIGS="$CI_CONFIGS unsent-update/U"
 BUG_CONFIGS="$BUG_CONFIGS unsent-update/U-prefix:RecordTruthful unsent-update/U-refused-prefix:RevertRestores unsent-update/U-resend-prefix:RevertRestores unsent-update/U-strip-prefix:NeverSilent"
@@ -300,6 +306,7 @@ module_for() {
     topic-recreate) echo CdkdTopicRecreate.tla ;;
     lost-child-readers) echo CdkdLostChildReaders.tla ;;
     lost-resolvers) echo CdkdLostResolvers.tla ;;
+    migrate-nested-outputs) echo CdkdMigrateNestedOutputs.tla ;;
     regenerated-secret) echo CdkdRegeneratedSecret.tla ;;
     band-recreate) echo CdkdBandRecreate.tla ;;
     gc-scan) echo CdkdGcScan.tla ;;
@@ -328,6 +335,7 @@ module_for() {
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     create-intent) echo CdkdCreateIntent.tla ;;
+    unfinished-child) echo CdkdUnfinishedChild.tla ;;
     unsent-update) echo CdkdUnsentUpdate.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;

@@ -15365,6 +15365,7 @@
         "nested-stack-3level",
         "nested-stack-deep",
         "nested-stack-replace-guard",
+        "nested-stack-rollback",
         "nested-stack-secret",
         "noecho-named-producer",
         "noecho-parameter-masking",
@@ -15776,6 +15777,9 @@
         "nested-stack-replace-guard": [
           "l2",
           "literal"
+        ],
+        "nested-stack-rollback": [
+          "l1"
         ],
         "nested-stack-secret": [
           "l2",
