@@ -55,9 +55,9 @@ import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { PARENT, World } from './_nested-failure-world.js';
 
 const SEED = Number(process.env['CDKD_PBT_SEED'] ?? 9311);
-const NUM_RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 80);
+const NUM_RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 150);
 
-const value = fc.constantFrom('one', 'two', 'three');
+const value = fc.constantFrom('one', 'two');
 const step = fc.oneof(
   { weight: 3, arbitrary: fc.record({ do: fc.constant('deploy' as const), value, withX: fc.boolean() }) },
   {
