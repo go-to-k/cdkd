@@ -22,7 +22,10 @@ The flags are listed under [`cdkd bootstrap`](cli-bootstrap.md#options).
 ## What the teardown does, in order
 
 1. It reads the asset bucket and repository names from the region's marker, so
-   custom names work.
+   custom names work. It then checks that cdkd owns that storage, and refuses
+   with `ASSET_STORAGE_NOT_OWNED` / `ASSET_STORAGE_OWNERSHIP_UNREAD` otherwise;
+   `--force` does not override this. See
+   [Existing storage and ownership](cli-bootstrap.md#existing-storage-and-ownership).
 2. It refuses with `ASSET_STORAGE_LOCKED` while any stack holds a lock, and
    with `ASSET_STORAGE_IN_USE` while the state of any deployed stack, or a
    pending rollback journal, still references the bucket or repository, or when

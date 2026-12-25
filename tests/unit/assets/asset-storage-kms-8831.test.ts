@@ -21,6 +21,8 @@ vi.mock('@aws-sdk/client-s3', () => ({
   PutBucketPolicyCommand: vi.fn((input) => ({ ...input, _type: 'PutBucketPolicy' })),
   GetBucketLifecycleConfigurationCommand: vi.fn((input) => ({ ...input, _type: 'GetBucketLifecycleConfiguration' })),
   PutBucketLifecycleConfigurationCommand: vi.fn((input) => ({ ...input, _type: 'PutBucketLifecycleConfiguration' })),
+  GetBucketTaggingCommand: vi.fn((input) => ({ ...input, _type: 'GetBucketTagging' })),
+  PutBucketTaggingCommand: vi.fn((input) => ({ ...input, _type: 'PutBucketTagging' })),
 }));
 
 vi.mock('@aws-sdk/client-ecr', () => ({
@@ -28,6 +30,8 @@ vi.mock('@aws-sdk/client-ecr', () => ({
   DescribeRepositoriesCommand: vi.fn((input) => ({ ...input, _type: 'DescribeRepositories' })),
   CreateRepositoryCommand: vi.fn((input) => ({ ...input, _type: 'CreateRepository' })),
   PutImageTagMutabilityCommand: vi.fn((input) => ({ ...input, _type: 'PutImageTagMutability' })),
+  ListTagsForResourceCommand: vi.fn((input) => ({ ...input, _type: 'ListTagsForResource' })),
+  TagResourceCommand: vi.fn((input) => ({ ...input, _type: 'TagResource' })),
 }));
 
 vi.mock('../../../src/utils/logger.js', () => ({
@@ -95,11 +99,11 @@ function run(opts: { force?: boolean; kmsKeyArn?: string; markerBody?: string } 
   return { promise, putRawObject };
 }
 
-/** S3 call types, without the lifecycle tail every run shares. */
+/** S3 call types, without the lifecycle and ownership-tag tails every run shares. */
 function bucketCalls(): string[] {
   return mockS3Send.mock.calls
     .map((c) => c[0]._type as string)
-    .filter((t) => !t.includes('Lifecycle'));
+    .filter((t) => !t.includes('Lifecycle') && !t.includes('Tagging'));
 }
 
 function encryptionPuts(): unknown[] {
@@ -218,7 +222,8 @@ describe('ensureAssetStorage with --bootstrap-kms-key-id (go-to-k/cdkd#8831)', (
     });
     expect(bucketCalls()).toEqual(['HeadBucket', 'GetBucketEncryption']);
     expect(putRawObject).not.toHaveBeenCalled();
-    expect(mockEcrSend).not.toHaveBeenCalled();
+    // The repository is only read (the ownership decision precedes every write), never changed.
+    expect(mockEcrSend.mock.calls.map((c) => c[0]._type)).toEqual(['DescribeRepositories']);
   });
 
   it('on a bucket it just created, hardens it before refusing an unreadable default', async () => {

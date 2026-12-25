@@ -422,7 +422,13 @@ and template references are rewritten to match — see the asset-destinations
 section in [`cdkd bootstrap`](cli-bootstrap.md#asset-destinations-after-opt-in-cdkd-assets-mode); no state schema
 change, the deployed `properties` simply carry the cdkd names); present but
 bucket/repo deleted → hard error
-(never a silent fallback). `cdkd bootstrap --destroy` removes the marker and
+(never a silent fallback). Two optional fields, `assetBucketTagged` and
+`containerRepoTagged`, record that the storage carries cdkd's
+`cdkd:asset-storage` ownership tag; `cdkd gc` and `cdkd bootstrap --destroy`
+then read the tag, and a marker without them is trusted as written. They are
+additive, so `assetSupportVersion` stays 1 and an older binary ignores them
+(see [Existing storage and ownership](cli-bootstrap.md#existing-storage-and-ownership)).
+`cdkd bootstrap --destroy` removes the marker and
 purges its noncurrent
 versions as well — the marker carries no secret (it names the region's asset
 bucket and container repo), so that is class completeness rather than a

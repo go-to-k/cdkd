@@ -27,6 +27,8 @@ import {
   parseBootstrapMarker,
   validateAssetBucketName,
   validateContainerRepoName,
+  ADOPT_EXISTING_ASSET_STORAGE_FLAG,
+  refuseCdkBootstrapName,
   type BootstrapMarker,
 } from '../../assets/asset-storage.js';
 import { S3StateBackend } from '../../state/s3-state-backend.js';
@@ -49,6 +51,7 @@ async function bootstrapCommand(options: {
   assets: boolean;
   assetBucket?: string;
   containerRepo?: string;
+  adoptExistingAssetStorage?: boolean;
   stateKmsKeyId?: string;
   bootstrapKmsKeyId?: string;
   verbose: boolean;
@@ -325,6 +328,8 @@ async function bootstrapCommand(options: {
           force: options.force,
           ...(options.assetBucket && { assetBucketName: options.assetBucket }),
           ...(options.containerRepo && { containerRepoName: options.containerRepo }),
+          ...(options.adoptExistingAssetStorage === true && { adoptExisting: true }),
+          stateBucketName: bucketName,
           ...(assetKmsKeyArn !== undefined && {
             kms: { keyArn: assetKmsKeyArn, stateBucketName: bucketName },
           }),
@@ -431,6 +436,7 @@ interface BootstrapCommandOptions {
   assets: boolean;
   assetBucket?: string;
   containerRepo?: string;
+  adoptExistingAssetStorage?: boolean;
   stateKmsKeyId?: string;
   bootstrapKmsKeyId?: string;
   destroy: boolean;
@@ -473,6 +479,13 @@ export function createBootstrapCommand(): Command {
       'Custom name for the container-asset ECR repository ' +
         '(default: cdkd-container-assets-{accountId}-{region}). Written into the ' +
         'bootstrap marker; re-bootstrapping a region with a different name is refused'
+    )
+    .option(
+      ADOPT_EXISTING_ASSET_STORAGE_FLAG,
+      'Adopt an existing asset bucket / container repo that cdkd did not create (no ' +
+        'cdkd:asset-storage tag, no marker naming it) and tag it as cdkd-owned. Without it such ' +
+        'storage is refused: cdkd gc and bootstrap --destroy delete what cdkd owns',
+      false
     )
     .option(
       '--state-kms-key-id <key>',
@@ -525,9 +538,13 @@ export function createBootstrapCommand(): Command {
               'INVALID_OPTIONS'
             );
           }
-          if (options.assetBucket !== undefined || options.containerRepo !== undefined) {
+          if (
+            options.assetBucket !== undefined ||
+            options.containerRepo !== undefined ||
+            options.adoptExistingAssetStorage === true
+          ) {
             throw new CdkdError(
-              '--asset-bucket / --container-repo cannot be combined with --destroy. ' +
+              `--asset-bucket / --container-repo / ${ADOPT_EXISTING_ASSET_STORAGE_FLAG} cannot be combined with --destroy. ` +
                 "The teardown reads the region's asset storage names from the " +
                 'bootstrap marker.',
               'INVALID_OPTIONS'
@@ -564,10 +581,12 @@ export function createBootstrapCommand(): Command {
         }
         if (
           !options.assets &&
-          (options.assetBucket !== undefined || options.containerRepo !== undefined)
+          (options.assetBucket !== undefined ||
+            options.containerRepo !== undefined ||
+            options.adoptExistingAssetStorage === true)
         ) {
           throw new CdkdError(
-            '--asset-bucket / --container-repo cannot be combined with --no-assets ' +
+            `--asset-bucket / --container-repo / ${ADOPT_EXISTING_ASSET_STORAGE_FLAG} cannot be combined with --no-assets ` +
               '(the flags name the asset storage that --no-assets skips).',
             'INVALID_OPTIONS'
           );
@@ -582,9 +601,14 @@ export function createBootstrapCommand(): Command {
         // `!== undefined`: explicit empty names must reach the validator and be rejected.
         if (options.assetBucket !== undefined) {
           validateAssetBucketName(options.assetBucket);
+          refuseCdkBootstrapName('bucket', options.assetBucket, '--asset-bucket');
         }
         if (options.containerRepo !== undefined) {
           validateContainerRepoName(options.containerRepo);
+          refuseCdkBootstrapName('repo', options.containerRepo, '--container-repo');
+        }
+        if (options.stateBucket !== undefined) {
+          refuseCdkBootstrapName('state-bucket', options.stateBucket, '--state-bucket');
         }
         if (options.stateKmsKeyId !== undefined && options.stateKmsKeyId.trim() === '') {
           throw new CdkdError(

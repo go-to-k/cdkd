@@ -42,6 +42,11 @@ export {
   assetKeyOnStateBucketError,
 } from './asset-storage/ensure.js';
 export type { EnsureAssetStorageOptions } from './asset-storage/ensure.js';
+export {
+  ADOPT_EXISTING_ASSET_STORAGE_FLAG,
+  assertAssetStorageOwned,
+  refuseCdkBootstrapName,
+} from './asset-storage/ownership.js';
 
 export interface AssetStorageRead {
   marker: Promise<BootstrapMarkerRead>;

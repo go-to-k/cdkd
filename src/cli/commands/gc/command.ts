@@ -16,6 +16,7 @@ import {
 } from '../../region-options.js';
 import { getDefaultStateBucketName } from '../../config-loader.js';
 import {
+  assertAssetStorageOwned,
   getBootstrapMarkerKey,
   parseBootstrapMarker,
   readBootstrapMarkerBody,
@@ -165,6 +166,19 @@ export async function gcCommand(options: GcOptions): Promise<void> {
     // List signal objects BEFORE reading state files, to avoid a race.
     const agedSignals = await listAgedSignalObjects(stateBackend, cutoffMs, logger);
     const marker = markerBody === null ? null : parseBootstrapMarker(markerBody, resolvedMarkerKey);
+    // Before the scan and the plan, so nothing is listed for deletion in storage cdkd does not own.
+    const ownership =
+      marker === null
+        ? null
+        : await assertAssetStorageOwned({
+            marker,
+            markerKey: resolvedMarkerKey,
+            stateBucket: bucketName,
+            accountId,
+            s3: awsClients.s3,
+            ecr: ecrClient,
+            command: 'cdkd gc',
+          });
 
     const referencedSignals = new Set<string>();
     let refs: AssetReferences | null = null;
@@ -207,21 +221,19 @@ export async function gcCommand(options: GcOptions): Promise<void> {
     let s3Candidates: S3Candidate[] = [];
     let ecrCandidates: EcrCandidate[] = [];
     if (marker !== null && refs !== null) {
-      s3Candidates = await listS3Candidates(
-        awsClients.s3,
-        marker.assetBucket,
-        accountId,
-        refs,
-        cutoffMs,
-        logger
-      );
-      ecrCandidates = await listEcrCandidates(
-        ecrClient,
-        marker.containerRepo,
-        refs,
-        cutoffMs,
-        logger
-      );
+      s3Candidates = ownership?.bucketAbsent
+        ? []
+        : await listS3Candidates(
+            awsClients.s3,
+            marker.assetBucket,
+            accountId,
+            refs,
+            cutoffMs,
+            logger
+          );
+      ecrCandidates = ownership?.repoAbsent
+        ? []
+        : await listEcrCandidates(ecrClient, marker.containerRepo, refs, cutoffMs, logger);
     }
 
     if (

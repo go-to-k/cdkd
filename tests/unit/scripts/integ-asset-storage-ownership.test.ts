@@ -22,7 +22,13 @@ import { tmpdir } from 'node:os';
  */
 
 const INTEG_ROOT = join(import.meta.dirname, '../../../tests/integration');
-const FIXTURES = ['asset-bootstrap', 'asset-auto-create', 'asset-migration', 'bootstrap-free-region'] as const;
+const FIXTURES = [
+  'asset-bootstrap',
+  'asset-auto-create',
+  'asset-migration',
+  'bootstrap-free-region',
+  'asset-storage-ownership',
+] as const;
 
 const STATE_BUCKET = 'cdkd-state-fake-4063';
 const SPAWN_TIMEOUT_MS = 30_000;
