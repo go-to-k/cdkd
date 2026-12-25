@@ -169,6 +169,11 @@ const SITES: Record<string, Site> = {
     why: 'copies a loaded record to its kept-stack name, only its parent fields rewritten',
     count: 1,
   },
+  ['src/deployment/retained-nested-child.ts#detachKeptNestedChild#{ ...entry.state, detachingTo: entry.target } as DetachedRecord']: {
+    kind: 'carry',
+    why: 'writes back the source record it read under If-Match, only marked with the copy it moves to',
+    count: 1,
+  },
   ['src/deployment/retained-nested-child.ts#markRemoving#{ ...read.state, detachedFrom: { ...from, removing: true } } as DetachedRecord']: {
     kind: 'carry',
     why: 'writes back the copy it read under If-Match, only its detachedFrom marked removing',

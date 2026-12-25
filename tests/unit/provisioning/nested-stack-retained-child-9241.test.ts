@@ -9,6 +9,8 @@ import {
   refuseInertDetachedCopy,
   retainedChildStackName,
   detachedFromOf,
+  detachingToOf,
+  refuseDetachingSource,
 } from '../../../src/deployment/retained-nested-child.js';
 import {
   withNestedStackContext,
@@ -16,6 +18,7 @@ import {
 } from '../../../src/provisioning/nested-stack-context.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import { moveRetainedEntries } from '../../../src/deployment/retained-readoption.js';
+import { buildCdkdStateStackTree } from '../../../src/cli/commands/export/stack-tree.js';
 import {
   FakeDetachBackend,
   REGION,
@@ -97,6 +100,8 @@ describe('detachKeptNestedChild', () => {
     expect(order).toEqual([
       `saveState ${target}`,
       `saveState ${target}~G`,
+      'saveState P~A',
+      'saveState P~A~G',
       `saveState ${target}`,
       `saveState ${target}~G`,
       'deleteState P~A~G',
@@ -299,7 +304,10 @@ describe('keepRetainedNestedChild', () => {
     } as unknown as NestedStackProviderContext;
     await withNestedStackContext(ctx, () => keepRetainedNestedChild('AWS::S3::Bucket', 'A'));
     expect(b.read('P~A', REGION)).toBeDefined();
-    await keepRetainedNestedChild('AWS::CloudFormation::Stack', 'A');
+    // Outside a nested-stack scope the row must not be dropped with its child left behind.
+    await expect(keepRetainedNestedChild('AWS::CloudFormation::Stack', 'A')).rejects.toThrow(
+      /outside a nested-stack scope/
+    );
     expect(b.read('P~A', REGION)).toBeDefined();
     await withNestedStackContext(ctx, () =>
       keepRetainedNestedChild('AWS::CloudFormation::Stack', 'A')
@@ -357,5 +365,102 @@ describe('moveRetainedEntries', () => {
     expect(b.retained.get(JSON.stringify(['P~A', REGION]))!.map((e) => e.physicalId)).toEqual([
       'AKIAKEPTEXAMPLE',
     ]);
+  });
+});
+
+describe('the move marks every source before the first removing mark (go-to-k/cdkd#9241)', () => {
+  let b: FakeDetachBackend;
+  beforeEach(() => {
+    b = new FakeDetachBackend();
+  });
+
+  it('a kill after the marks leaves each source refused to any other remover, and the copy without the mark', async () => {
+    const target = seed(b, true);
+    b.failOn = (op, name) => op === 'deleteState' && name === 'P~A';
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow();
+    b.failOn = undefined;
+    expect(detachingToOf(b.read('P~A', REGION))).toBe(target);
+    expect(() => refuseDetachingSource('P~A', b.read('P~A', REGION))).toThrow(
+      /Re-run the removal with Retain/
+    );
+    // A re-run rewrites the copy from the marked source: the mark stays on the source only.
+    await detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION);
+    expect(detachingToOf(b.read(target, REGION))).toBeUndefined();
+    expect(detachedFromOf(b.read(target, REGION))?.complete).toBe(true);
+    expect(() => refuseDetachingSource('P', childRecord('P', {}))).not.toThrow();
+  });
+
+  it('writes a new copy only where no record exists (If-None-Match)', async () => {
+    const target = seed(b);
+    const save = b.saveState.bind(b);
+    b.saveState = async (n, r, st, o) => {
+      // Another writer creates the record between the move's read and its write.
+      if (n === target && b.read(target, REGION) === undefined) b.put(childRecord(target, {}));
+      return save(n, r, st, o);
+    };
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
+      /PreconditionFailed/
+    );
+    expect(b.read('P~A', REGION)).toBeDefined();
+  });
+
+  for (const mark of ['removing', 'complete'] as const) {
+    it(`marks a copy ${mark} only under the etag it read`, async () => {
+      const target = seed(b);
+      const save = b.saveState.bind(b);
+      let marking = 0;
+      b.saveState = async (n, r, st, o) => {
+        const from = detachedFromOf(st);
+        if (n === target && (mark === 'removing' ? from?.removing && !from.complete : from?.complete)) {
+          marking++;
+          // The copy changes between the mark's read and its write.
+          const hit = b.states.get(JSON.stringify([target, REGION]))!;
+          hit.etag = `${hit.etag}-changed`;
+        }
+        return save(n, r, st, o);
+      };
+      await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
+        /PreconditionFailed/
+      );
+      expect(marking).toBe(1);
+    });
+  }
+
+  it('completes the copies below deepest first, and none in another region', async () => {
+    b.put(childRecord('P~A', { ...TABLE, G: NESTED_ROW }, { stackInstanceId: ID }));
+    b.put(childRecord('P~A~G', { ...TABLE, H: NESTED_ROW }));
+    b.put(childRecord('P~A~G~H', { ...TABLE }));
+    const target = retainedChildStackName('P', 'A', REGION, ID);
+    b.put({
+      ...childRecord(`${target}~X`, { ...TABLE }),
+      region: 'eu-west-1',
+      detachedFrom: { stackName: 'P~A~X', region: 'eu-west-1', removing: true },
+    } as never);
+    await detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION);
+    const completes = b.calls.filter((c) => c.startsWith('saveState')).slice(-3);
+    expect(completes).toEqual([
+      `saveState ${target}~G~H`,
+      `saveState ${target}~G`,
+      `saveState ${target}`,
+    ]);
+    expect(detachedFromOf(b.read(`${target}~X`, 'eu-west-1'))?.complete).toBeUndefined();
+  });
+
+  it('a failed listing on a re-run with no source fails the keep, so the row stays', async () => {
+    b.failOn = (op) => op === 'listStacks';
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
+      /injected listStacks/
+    );
+  });
+});
+
+describe('cdkd export of a stack whose nested source a move marked (go-to-k/cdkd#9241)', () => {
+  it('refuses to build the tree it would migrate and delete', async () => {
+    const b = new FakeDetachBackend();
+    b.put(childRecord('P', { A: { ...NESTED_ROW, physicalId: 'arn' } }));
+    b.put(childRecord('P~A', { ...TABLE }, { detachingTo: 'P-A-retained-0123456789ab' } as never));
+    await expect(buildCdkdStateStackTree('P', REGION, asBackend(b))).rejects.toThrow(
+      /being kept as the stack/
+    );
   });
 });

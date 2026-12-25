@@ -493,6 +493,22 @@ describe('cdkd state destroy', () => {
       );
     });
 
+    it('a source a move marked is refused before the runner', async () => {
+      mockListStacks.mockResolvedValue([{ stackName: 'P~A', region: 'us-east-1' }]);
+      mockGetState.mockResolvedValue({
+        state: {
+          ...makeStackState('P~A', 'us-east-1'),
+          detachingTo: 'P-A-retained-0123456789ab',
+        },
+        etag: '"abc"',
+      });
+      await expect(runStateDestroy(['destroy', 'P~A', '--yes'])).rejects.toThrow();
+      expect(mockRunDestroyForStack).not.toHaveBeenCalled();
+      expect(errorSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n')).toContain(
+        'Re-run the removal with Retain'
+      );
+    });
+
     it('CONTROL: a completed one destroys', async () => {
       mockListStacks.mockResolvedValue([{ stackName: 'P-A-retained-0123456789ab', region: 'us-east-1' }]);
       mockGetState.mockResolvedValue(copy(true));

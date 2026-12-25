@@ -1,3 +1,4 @@
+import { refuseDetachingSource } from '../../../deployment/retained-nested-child.js';
 import { refuseUnsettledKeyHoldsOf } from '../../../deployment/unsettled-key-holds.js';
 import { readFileSync } from 'node:fs';
 import { refuseImportOfKeysHeldElsewhere } from './held-key-elsewhere.js';
@@ -321,6 +322,7 @@ export async function importNestedStackChildrenRecursive(args: {
       );
 
       const childPrior = await stateBackend.getState(childStackName, childRegion);
+      refuseDetachingSource(childStackName, childPrior?.state);
       await refuseUnsettledKeyHoldsOf(
         stateBackend,
         childStackName,

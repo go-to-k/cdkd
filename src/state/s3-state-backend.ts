@@ -380,6 +380,7 @@ export class S3StateBackend {
     state: StackState,
     options: {
       expectedEtag?: string;
+      mustNotExist?: boolean;
       migrateLegacy?: boolean;
       deferCleanup?: (cleanup: Promise<void>) => void;
     } = {}

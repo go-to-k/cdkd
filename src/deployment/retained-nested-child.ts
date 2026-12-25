@@ -36,7 +36,27 @@ export interface DetachedFrom {
   complete?: true;
 }
 
-type DetachedRecord = StackState & { detachedFrom?: DetachedFrom };
+/** `detachingTo` marks a SOURCE being moved: nothing may delete or rewrite it but the move. */
+type DetachedRecord = StackState & { detachedFrom?: DetachedFrom; detachingTo?: string };
+
+export function detachingToOf(state: unknown): string | undefined {
+  const to: unknown = (state as { detachingTo?: unknown } | null)?.detachingTo;
+  return typeof to === 'string' && to !== '' ? to : undefined;
+}
+
+/**
+ * A source a move has marked is left to that move: a Delete removal would delete the resources
+ * its copy names, or, finding moved grandchildren gone, report them deleted and orphan them.
+ */
+export function refuseDetachingSource(stackName: string, state: unknown): void {
+  const copy = detachingToOf(state);
+  if (copy === undefined) return;
+  throw refusal(
+    safeMsg`Nested stack ${displayStackName(stackName)} is being kept as the stack ${displayStackName(copy)} ` +
+      `(DeletionPolicy: Retain), and that move did not finish. Re-run the removal with Retain ` +
+      safeMsg`to finish the move, then ${cdkdRemedy('cdkd state destroy')} on that stack deletes its resources.`
+  );
+}
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 const MAX_DEPTH = 32;
@@ -77,6 +97,7 @@ interface Entry {
   source: string;
   target: string;
   state: StackState;
+  sourceEtag: string;
   parent?: { stackName: string; logicalId: string };
   targetEtag?: string;
 }
@@ -158,7 +179,7 @@ async function collect(
         `that left them first. The row was not dropped.`
     );
   }
-  out.push({ source, target, state, ...(parent && { parent }) });
+  out.push({ source, target, state, sourceEtag: read.etag, ...(parent && { parent }) });
   for (const [id, row] of Object.entries(state.resources)) {
     if (row?.resourceType !== NESTED_STACK_TYPE || row.provisionedBy === 'cc-api') continue;
     await collect(
@@ -179,6 +200,7 @@ function copyOf(entry: Entry, region: string): DetachedRecord {
     parentStack: _parentStack,
     parentLogicalId: _parentLogicalId,
     parentRegion: _parentRegion,
+    detachingTo: _detachingTo,
     ...rest
   } = entry.state as DetachedRecord;
   return {
@@ -335,10 +357,23 @@ export async function detachKeptNestedChild(
     entry.targetEtag = existing.etag;
   }
   for (const entry of entries) {
-    await backend.saveState(entry.target, region, copyOf(entry, region), {
-      ...(entry.targetEtag !== undefined && { expectedEtag: entry.targetEtag }),
-    });
-    await moveRetainedEntries(backend, entry.source, entry.target, region);
+    await backend.saveState(
+      entry.target,
+      region,
+      copyOf(entry, region),
+      entry.targetEtag !== undefined ? { expectedEtag: entry.targetEtag } : { mustNotExist: true }
+    );
+  }
+  // Every source is marked before the first `removing` mark: from then on a Delete removal of a
+  // source refuses instead of leaving a copy a later re-run would complete.
+  for (const entry of entries) {
+    if (detachingToOf(entry.state) === entry.target) continue;
+    await backend.saveState(
+      entry.source,
+      region,
+      { ...entry.state, detachingTo: entry.target } as DetachedRecord,
+      { expectedEtag: entry.sourceEtag }
+    );
   }
   for (const entry of entries) await markRemoving(backend, entry.source, entry.target, region);
   // Deepest first: a grandchild source outliving its parent's would be adopted by a re-added row.
@@ -360,14 +395,19 @@ export async function detachKeptNestedChild(
   return target;
 }
 
-/** The Retain arms' hook: a no-op for any other type, or outside a nested-stack scope. */
+/** The Retain arms' hook: a no-op for any other type. */
 export async function keepRetainedNestedChild(
   resourceType: string,
   logicalId: string
 ): Promise<void> {
   if (resourceType !== NESTED_STACK_TYPE) return;
   const ctx = getCurrentNestedStackContext();
-  if (!ctx) return;
+  if (!ctx) {
+    throw new Error(
+      'Internal error: a nested stack row was kept outside a nested-stack scope, so its child ' +
+        'records cannot be moved. The row was not dropped.'
+    );
+  }
   await detachKeptNestedChild(
     ctx.stateBackend,
     ctx.exportIndexStore,

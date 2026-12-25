@@ -16,6 +16,7 @@ import {
   detachKeptNestedChild,
   refuseInertDetachedCopy,
   retainedChildStackName,
+  refuseDetachingSource,
 } from '../../../src/deployment/retained-nested-child.js';
 import { refuseKeptChildRecord } from '../../../src/provisioning/providers/nested-stack/kept-child-create.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -32,7 +33,7 @@ const ID = '0b9a1f4e-2c3d-4e5f-8a9b-0c1d2e3f4a5b';
 const WRITES = new Set(['saveState', 'deleteState', 'saveRetainedResources']);
 
 type Step =
-  | { kind: 'run'; killAt: number | undefined }
+  | { kind: 'run'; killAt: number | undefined; killOp?: 'deleteState' | 'saveAfterDelete' }
   | { kind: 'destroyCopy' }
   | { kind: 'reAdd' }
   | { kind: 'deleteOld' }
@@ -70,7 +71,15 @@ describe('nested-detach property (CdkdNestedDetach.tla)', () => {
         for (const s of steps) {
           if (s.kind === 'run' && !rowDropped) {
             let writes = 0;
-            b.failOn = (op) => WRITES.has(op) && s.killAt !== undefined && ++writes === s.killAt;
+            let deleted = false;
+            b.failOn = (op) => {
+              if (s.killOp === 'saveAfterDelete') {
+                if (op === 'deleteState') deleted = true;
+                return deleted && op === 'saveState';
+              }
+              if (s.killOp !== undefined) return op === s.killOp;
+              return WRITES.has(op) && s.killAt !== undefined && ++writes === s.killAt;
+            };
             try {
               await detachKeptNestedChild(backend, NO_EXPORTS, 'P', 'A', REGION);
               rowDropped = true;
@@ -83,6 +92,12 @@ describe('nested-detach property (CdkdNestedDetach.tla)', () => {
             // destroys the source and every resource it names.
             const source = b.read('P~A', REGION);
             if (source === undefined) continue;
+            // The nested delete refuses a source a move marked.
+            try {
+              refuseDetachingSource('P~A', source);
+            } catch {
+              continue;
+            }
             for (const name of ['P~A~G', 'P~A']) await b.deleteState(name, REGION);
             if (source.resources['T'] !== undefined) keptLive = false;
             rowDropped = true;
@@ -129,7 +144,39 @@ describe('nested-detach property (CdkdNestedDetach.tla)', () => {
           if (keptLive) expect(namesTable(b).length).toBeGreaterThan(0);
         }
       }),
-      { numRuns: 300 }
+      {
+        numRuns: 300,
+        examples: [
+          // The move's source delete fails after the removing marks; a Delete removal must then
+          // refuse the marked source, or the re-run completes a copy whose resources are gone.
+          [
+            false,
+            false,
+            [
+              { kind: 'run', killAt: undefined, killOp: 'deleteState' },
+              { kind: 'deleteOld' },
+              { kind: 'newLifetime' },
+              { kind: 'run', killAt: undefined, killOp: 'saveAfterDelete' },
+              { kind: 'run', killAt: undefined },
+              { kind: 'destroyCopy' },
+            ],
+          ],
+          // A stale copy (killed before any mark, then a Delete removal) beside a second
+          // lifetime whose move is killed after its source went: the re-run must not complete it.
+          [
+            false,
+            false,
+            [
+              { kind: 'run', killAt: 2 },
+              { kind: 'deleteOld' },
+              { kind: 'newLifetime' },
+              { kind: 'run', killAt: undefined, killOp: 'saveAfterDelete' },
+              { kind: 'run', killAt: undefined },
+              { kind: 'destroyCopy' },
+            ],
+          ],
+        ],
+      }
     );
   });
 });

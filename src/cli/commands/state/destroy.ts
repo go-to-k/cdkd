@@ -1,4 +1,7 @@
-import { refuseInertDetachedCopy } from '../../../deployment/retained-nested-child.js';
+import {
+  refuseDetachingSource,
+  refuseInertDetachedCopy,
+} from '../../../deployment/retained-nested-child.js';
 import {
   cdkdRemedy,
   commandHole,
@@ -253,6 +256,7 @@ async function stateDestroyCommand(
           continue;
         }
         try {
+          refuseDetachingSource(stackName, stateResult.state);
           await refuseInertDetachedCopy(setup.stateBackend, stackName, stateResult.state);
         } catch (err) {
           logger.error(

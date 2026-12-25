@@ -228,3 +228,21 @@ describe('nested delete of an inert detached copy (go-to-k/cdkd#9241)', () => {
     expect(runDestroyMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('nested delete of a source a move marked (go-to-k/cdkd#9241)', () => {
+  it('refuses before destroying anything, naming the copy', async () => {
+    const b = new FakeDetachBackend();
+    b.put(childRecord('P~A', { ...TABLE }, { detachingTo: 'P-A-retained-0123456789ab' } as never));
+    const ctx = { ...ctxFor(b), exportIndexStore: {} } as NestedStackProviderContext;
+    const error = await withNestedStackContext(ctx, () =>
+      new NestedStackProvider().delete('A', 'arn', TYPE, {})
+    ).then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+    expect(error?.message).toMatch(/being kept as the stack P-A-retained-0123456789ab/);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(runDestroyMock).not.toHaveBeenCalled();
+    expect(b.read('P~A', REGION)).toBeDefined();
+  });
+});

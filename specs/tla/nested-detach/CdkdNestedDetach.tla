@@ -2,21 +2,24 @@
 (* go-to-k/cdkd#9241. A nested stack row with DeletionPolicy: Retain keeps its
    child's resources when the row leaves the parent (a deploy's removal, a
    destroy, a rollback of its CREATE). The child's records sit at the fixed
-   key <parent>~<id>, so a re-added row's child deploy would load them as its
-   baseline (adopting the kept resources), and a rollback of that CREATE would
-   delete every resource they name.
+   keys <parent>~<id> (T) and <parent>~<id>~<g> (G, a nested stack of its
+   own), so a re-added row's child deploy would load them as its baseline
+   (adopting the kept resources), and a rollback of that CREATE would delete
+   every resource they name.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/retained-nested-child.ts
      src/provisioning/providers/nested-stack/kept-child-create.ts
 
    Code map:
-     Copy          retained-nested-child.ts#detachKeptNestedChild: the copy at
-                   the new name (every level), written before any source goes,
-                   pending; a re-run rewrites its own copy (isOwnCopy).
-     MarkRemoving  retained-nested-child.ts#markRemoving: each copy marked just
-                   before the sources go.
-     DeleteSource  the sources deleted, deepest first.
+     Copy          retained-nested-child.ts#detachKeptNestedChild: the copies
+                   at the new name (both levels), written before any source
+                   goes, pending; a re-run rewrites its own copy (isOwnCopy).
+     MarkSourceT/G `detachingTo` written on each source, top first, before the
+                   first removing mark.
+     MarkRemoving  retained-nested-child.ts#markRemoving on every copy.
+     DeleteG/T     the sources deleted deepest first (removeStackRecord); a
+                   kill or a failed S3 delete may stop between them.
      Complete      retained-nested-child.ts#markComplete: once every source
                    went, each copy is marked complete; a Retain arm finding no
                    child record completes this row's copies marked removing
@@ -27,16 +30,19 @@
                    delete-resource.ts, rollback-executor/replay-orphan-delete.ts,
                    all through noteRetainedResource in create-token-ledger.ts
                    or retained-nested-child.ts#keepRetainedNestedChild).
-     Crash         a kill at any point: the command stops, and the user re-runs
-                   it (its actions are enabled again) or does something else.
+     Crash         a kill, or a failed S3 call, at any point: the command
+                   stops, and the user re-runs it or does something else.
      DeleteOld     instead of re-running, the row is removed with a Delete
-                   policy: the nested delete destroys the source and its
-                   resources, leaving a pending copy that names them.
+                   policy: the nested delete (nested-stack/delete.ts) reads T
+                   and destroys it, then G; a source marked `detachingTo`
+                   refuses (retained-nested-child.ts#refuseDetachingSource).
+                   With G already moved, G's delete finds no record and
+                   reports success, leaving its resources to the copy.
      ReAddFails    a re-added row's CREATE fails before its child writes a
                    record, and its rollback keeps the row (Retain): the Retain
                    arm runs with no child record.
      ReAdd         a deploy CREATEs a row with the same logical id: its child
-                   engine loads the record at <parent>~<id>
+                   engine loads the record at T
                    (kept-child-create.ts#withKeptChildGuard refuses one that
                    holds resources no failed create of the row made); a fresh
                    child may re-create resources under the old names.
@@ -48,39 +54,34 @@
      Forget / DestroySource  the two remedies the ReAdd refusal names.
 
    Legacy = TRUE also starts from a record a cdkd before the fix left behind:
-   the row already dropped, the child record still at <parent>~<id>.
+   the row already dropped, the child records still at T and G.
 
-   KillWindow = FALSE assumes no kill between the last removing mark and the
-   top source's delete (the deepest-first source removals of one run). With it TRUE, a Delete
-   removal there, a re-added row failing before its child record, and a later
-   lifetime re-creating the names let a copy delete them: the recorded
-   residual (N-kill-window).
+   PartialOnly = TRUE stops the move only after G's delete (a failed delete of
+   T), the partial-delete state on its own.
 
    Mode = "none" is main before #9241 (the row dropped, the child left);
    "noInert" lets any copy be destroyed; "noComplete" lets a copy be destroyed
-   once its source is gone, marked complete or not; "deleteFirst" deletes the
-   source before writing the copy; "noRefuse" omits the ReAdd refusal; "noMark"
-   lets the Retain arm with no child record complete a copy never marked
-   removing. *)
+   once its sources are gone, marked complete or not; "deleteFirst" deletes the
+   sources before writing the copy; "noRefuse" omits the ReAdd refusal;
+   "noMark" lets the Retain arm with no child record complete a copy never
+   marked removing; "noSourceMark" writes no `detachingTo` on the sources. *)
 EXTENDS Naturals
 
-CONSTANTS Mode, Legacy, KillWindow
+CONSTANTS Mode, Legacy, PartialOnly
 
-VARIABLES row, src, copy, keptLive, newLive, forgotten, adopted, pc,
-          deletedInUse, foreignDeleted
-vars == <<row, src, copy, keptLive, newLive, forgotten, adopted, pc,
-          deletedInUse, foreignDeleted>>
+VARIABLES row, srcT, srcG, markT, markG, copy, keptT, keptG, newLive,
+          forgotten, adopted, pc, deletedInUse, foreignDeleted
+vars == <<row, srcT, srcG, markT, markG, copy, keptT, keptG, newLive,
+          forgotten, adopted, pc, deletedInUse, foreignDeleted>>
 
-(* row: the parent's row for the id ("old" = the Retain row, "dropped",
-   "new" = a re-added row). src: the record at <parent>~<id> ("old" = the kept
-   child, "new" = a re-added row's fresh child, "none"). copy: the detached
-   record ("pending", "removing" or "complete"). newLive: resources a re-added row's
-   child created under the kept child's names. *)
+Fixing == Mode \notin {"none", "deleteFirst"}
+
 Init ==
   /\ row \in (IF Legacy THEN {"old", "dropped"} ELSE {"old"})
-  /\ src = "old"
+  /\ srcT = "old" /\ srcG = "old"
+  /\ markT = FALSE /\ markG = FALSE
   /\ copy = "none"
-  /\ keptLive = TRUE
+  /\ keptT = TRUE /\ keptG = TRUE
   /\ newLive = FALSE
   /\ forgotten = FALSE
   /\ adopted = FALSE
@@ -90,117 +91,147 @@ Init ==
 
 TypeOK ==
   /\ row \in {"old", "dropped", "new"}
-  /\ src \in {"old", "new", "none"}
+  /\ srcT \in {"old", "new", "none"} /\ srcG \in {"old", "none"}
+  /\ markT \in BOOLEAN /\ markG \in BOOLEAN
   /\ copy \in {"none", "pending", "removing", "complete"}
-  /\ keptLive \in BOOLEAN /\ newLive \in BOOLEAN /\ forgotten \in BOOLEAN
-  /\ adopted \in BOOLEAN /\ deletedInUse \in BOOLEAN /\ foreignDeleted \in BOOLEAN
-  /\ pc \in {"idle", "copied", "marked", "moved"}
+  /\ keptT \in BOOLEAN /\ keptG \in BOOLEAN /\ newLive \in BOOLEAN
+  /\ forgotten \in BOOLEAN /\ adopted \in BOOLEAN
+  /\ deletedInUse \in BOOLEAN /\ foreignDeleted \in BOOLEAN
+  /\ pc \in {"idle", "copied", "markedT", "marked", "removing", "deletedG", "moved"}
 
+(* A re-run rewrites its own copies as pending (copyOf). *)
 Copy ==
-  /\ Mode \notin {"none", "deleteFirst"}
-  /\ row = "old" /\ pc = "idle" /\ src = "old"
+  /\ Fixing
+  /\ row = "old" /\ pc = "idle" /\ srcT = "old"
   /\ copy' = "pending" /\ pc' = "copied"
-  /\ UNCHANGED <<row, src, keptLive, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
+  /\ UNCHANGED <<row, srcT, srcG, markT, markG, keptT, keptG, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
+
+MarkSourceT ==
+  /\ Fixing /\ Mode # "noSourceMark"
+  /\ pc = "copied"
+  /\ markT' = TRUE /\ pc' = "markedT"
+  /\ UNCHANGED <<row, srcT, srcG, markG, copy, keptT, keptG, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
+
+MarkSourceG ==
+  /\ Fixing /\ Mode # "noSourceMark"
+  /\ pc = "markedT"
+  /\ markG' = (srcG = "old") /\ pc' = "marked"
+  /\ UNCHANGED <<row, srcT, srcG, markT, copy, keptT, keptG, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
+
+SkipSourceMarks ==
+  /\ Mode = "noSourceMark"
+  /\ pc = "copied"
+  /\ pc' = "marked"
+  /\ UNCHANGED <<row, srcT, srcG, markT, markG, copy, keptT, keptG, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
 
 MarkRemoving ==
-  /\ Mode \notin {"none", "deleteFirst"}
-  /\ row = "old" /\ pc = "copied" /\ src = "old"
-  /\ copy' = "removing" /\ pc' = "marked"
-  /\ UNCHANGED <<row, src, keptLive, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
+  /\ pc = "marked"
+  /\ copy' = "removing" /\ pc' = "removing"
+  /\ UNCHANGED <<row, srcT, srcG, markT, markG, keptT, keptG, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
 
-DeleteSource ==
-  /\ Mode \notin {"none", "deleteFirst"}
-  /\ row = "old" /\ pc = "marked" /\ src = "old"
-  /\ src' = "none" /\ pc' = "moved"
-  /\ UNCHANGED <<row, copy, keptLive, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
+DeleteG ==
+  /\ pc = "removing"
+  /\ srcG' = "none" /\ markG' = FALSE /\ pc' = "deletedG"
+  /\ UNCHANGED <<row, srcT, markT, copy, keptT, keptG, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
+
+DeleteT ==
+  /\ pc = "deletedG"
+  /\ srcT' = "none" /\ markT' = FALSE /\ pc' = "moved"
+  /\ UNCHANGED <<row, srcG, markG, copy, keptT, keptG, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
 
 DeleteFirst ==
   /\ Mode = "deleteFirst"
-  /\ row = "old" /\ pc = "idle" /\ src = "old"
-  /\ src' = "none" /\ pc' = "copied"
-  /\ UNCHANGED <<row, copy, keptLive, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
+  /\ row = "old" /\ pc = "idle" /\ srcT = "old"
+  /\ srcT' = "none" /\ srcG' = "none" /\ pc' = "copied"
+  /\ UNCHANGED <<row, markT, markG, copy, keptT, keptG, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
 
 CopyAfterDelete ==
   /\ Mode = "deleteFirst"
   /\ row = "old" /\ pc = "copied"
   /\ copy' = "complete" /\ pc' = "moved"
-  /\ UNCHANGED <<row, src, keptLive, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
+  /\ UNCHANGED <<row, srcT, srcG, markT, markG, keptT, keptG, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
 
 (* After the sources went: in the run, or in any Retain arm of the id that finds
    no child record. *)
 Complete ==
-  /\ Mode \notin {"none", "deleteFirst"}
-  /\ row \in {"old", "new"} /\ src = "none"
+  /\ Fixing
+  /\ row \in {"old", "new"} /\ srcT = "none" /\ srcG = "none"
   /\ copy \in (IF Mode = "noMark" THEN {"pending", "removing"} ELSE {"removing"})
   /\ copy' = "complete"
-  /\ UNCHANGED <<row, src, keptLive, newLive, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
+  /\ UNCHANGED <<row, srcT, srcG, markT, markG, keptT, keptG, newLive, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
 
 DropRow ==
   /\ row = "old"
   /\ \/ Mode = "none"
-     \/ Mode \notin {"none", "deleteFirst"} /\ src # "old" /\ copy \notin {"pending", "removing"}
+     \/ Fixing /\ srcT = "none" /\ copy \notin {"pending", "removing"}
      \/ Mode = "deleteFirst" /\ pc = "moved"
   /\ row' = "dropped" /\ pc' = "idle"
-  /\ UNCHANGED <<src, copy, keptLive, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
+  /\ UNCHANGED <<srcT, srcG, markT, markG, copy, keptT, keptG, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
 
 Crash ==
   /\ pc # "idle"
-  /\ (pc = "marked" => KillWindow)
+  /\ PartialOnly => pc = "deletedG"
   /\ pc' = "idle"
-  /\ UNCHANGED <<row, src, copy, keptLive, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
+  /\ UNCHANGED <<row, srcT, srcG, markT, markG, copy, keptT, keptG, newLive, forgotten, adopted, deletedInUse, foreignDeleted>>
 
+(* A marked source refuses; a moved G reports success and keeps nothing. *)
 DeleteOld ==
-  /\ row = "old" /\ src = "old" /\ pc = "idle"
-  /\ row' = "dropped" /\ src' = "none" /\ keptLive' = FALSE
-  /\ UNCHANGED <<copy, newLive, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
+  /\ row = "old" /\ srcT = "old" /\ pc = "idle"
+  /\ ~markT /\ ~markG
+  /\ row' = "dropped" /\ srcT' = "none" /\ srcG' = "none"
+  /\ keptT' = FALSE /\ keptG' = (keptG /\ srcG = "none")
+  /\ UNCHANGED <<markT, markG, copy, newLive, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
 
 ReAddFails ==
-  /\ row = "dropped" /\ src = "none"
+  /\ row = "dropped" /\ srcT = "none"
   /\ row' = "new"
-  /\ UNCHANGED <<src, copy, keptLive, newLive, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
+  /\ UNCHANGED <<srcT, srcG, markT, markG, copy, keptT, keptG, newLive, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
 
 ReAdd ==
   /\ row = "dropped"
-  /\ IF src = "old"
+  /\ IF srcT = "old"
        THEN /\ Mode \in {"none", "noRefuse"}
             /\ row' = "new" /\ adopted' = TRUE
-            /\ UNCHANGED <<src, copy, keptLive, newLive, forgotten, pc, deletedInUse, foreignDeleted>>
-       ELSE /\ row' = "new" /\ src' = "new" /\ newLive' = ~keptLive
-            /\ UNCHANGED <<copy, keptLive, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
+            /\ UNCHANGED <<srcT, srcG, markT, markG, copy, keptT, keptG, newLive, forgotten, pc, deletedInUse, foreignDeleted>>
+       ELSE /\ row' = "new" /\ srcT' = "new" /\ newLive' = ~keptT
+            /\ UNCHANGED <<srcG, markT, markG, copy, keptT, keptG, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
 
 Rollback ==
   /\ row = "new"
-  /\ row' = "dropped" /\ src' = "none" /\ adopted' = FALSE /\ newLive' = FALSE
-  /\ keptLive' = (keptLive /\ ~adopted)
-  /\ UNCHANGED <<copy, forgotten, pc, deletedInUse, foreignDeleted>>
+  /\ row' = "dropped" /\ srcT' = "none" /\ adopted' = FALSE /\ newLive' = FALSE
+  /\ srcG' = (IF adopted THEN "none" ELSE srcG)
+  /\ keptT' = (keptT /\ ~adopted) /\ keptG' = (keptG /\ ~adopted)
+  /\ UNCHANGED <<markT, markG, copy, forgotten, pc, deletedInUse, foreignDeleted>>
 
 CopyDestroyable ==
-  CASE Mode \in {"fixed", "noRefuse", "deleteFirst", "noMark"} -> copy = "complete"
-    [] Mode = "noComplete" -> copy # "none" /\ src # "old"
+  CASE Mode \in {"fixed", "noRefuse", "deleteFirst", "noMark", "noSourceMark"} -> copy = "complete"
+    [] Mode = "noComplete" -> copy # "none" /\ srcT # "old"
     [] OTHER -> copy # "none"
 
 (* The copy names the kept resources' physical ids; with them gone, a
    re-created resource under the same names is what it deletes. *)
 DestroyCopy ==
   /\ CopyDestroyable
-  /\ deletedInUse' = (deletedInUse \/ (keptLive /\ src = "old"))
-  /\ foreignDeleted' = (foreignDeleted \/ (~keptLive /\ newLive))
-  /\ copy' = "none" /\ keptLive' = FALSE /\ newLive' = (newLive /\ keptLive)
-  /\ UNCHANGED <<row, src, forgotten, adopted, pc>>
+  /\ deletedInUse' = (deletedInUse \/ (keptT /\ srcT = "old"))
+  /\ foreignDeleted' = (foreignDeleted \/ (~keptT /\ newLive))
+  /\ copy' = "none" /\ keptT' = FALSE /\ keptG' = FALSE /\ newLive' = (newLive /\ keptT)
+  /\ UNCHANGED <<row, srcT, srcG, markT, markG, forgotten, adopted, pc>>
 
 Forget ==
-  /\ row = "dropped" /\ src = "old" /\ copy = "none"
-  /\ src' = "none" /\ forgotten' = TRUE
-  /\ UNCHANGED <<row, copy, keptLive, newLive, adopted, pc, deletedInUse, foreignDeleted>>
+  /\ row = "dropped" /\ srcT = "old" /\ copy = "none"
+  /\ srcT' = "none" /\ srcG' = "none" /\ forgotten' = TRUE
+  /\ UNCHANGED <<row, markT, markG, copy, keptT, keptG, newLive, adopted, pc, deletedInUse, foreignDeleted>>
 
 DestroySource ==
-  /\ row = "dropped" /\ src = "old" /\ copy = "none"
-  /\ src' = "none" /\ keptLive' = FALSE
-  /\ UNCHANGED <<row, copy, newLive, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
+  /\ row = "dropped" /\ srcT = "old" /\ copy = "none"
+  /\ srcT' = "none" /\ srcG' = "none" /\ keptT' = FALSE /\ keptG' = FALSE
+  /\ UNCHANGED <<row, markT, markG, copy, newLive, forgotten, adopted, pc, deletedInUse, foreignDeleted>>
 
 Next ==
-  \/ Copy \/ MarkRemoving \/ DeleteSource \/ DeleteFirst \/ CopyAfterDelete \/ Complete \/ DropRow
-  \/ Crash \/ DeleteOld \/ ReAddFails \/ ReAdd \/ Rollback \/ DestroyCopy \/ Forget \/ DestroySource
+  \/ Copy \/ MarkSourceT \/ MarkSourceG \/ SkipSourceMarks \/ MarkRemoving
+  \/ DeleteG \/ DeleteT \/ DeleteFirst \/ CopyAfterDelete \/ Complete \/ DropRow
+  \/ Crash \/ DeleteOld \/ ReAddFails \/ ReAdd \/ Rollback \/ DestroyCopy
+  \/ Forget \/ DestroySource
 
 Spec == Init /\ [][Next]_vars
 
@@ -216,6 +247,8 @@ NoDeleteInUse == ~deletedInUse
 NoForeignDelete == ~foreignDeleted
 
 (* While they live, some record names the kept resources, or the user chose
-   to forget them. *)
-KeptNamed == keptLive => (src = "old" \/ copy # "none" \/ forgotten)
+   to forget them; a copy names them only while it may still complete. *)
+KeptNamed ==
+  /\ keptT => (srcT = "old" \/ copy # "none" \/ forgotten)
+  /\ keptG => (srcG = "old" \/ copy # "none" \/ forgotten)
 =============================================================================

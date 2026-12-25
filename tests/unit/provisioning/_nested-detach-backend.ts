@@ -42,13 +42,14 @@ export class FakeDetachBackend {
     stackName: string,
     region: string,
     state: StackState,
-    options: { expectedEtag?: string } = {}
+    options: { expectedEtag?: string; mustNotExist?: boolean } = {}
   ): Promise<string> {
     this.maybeFail('saveState', stackName);
     const hit = this.states.get(this.key(stackName, region));
     if (options.expectedEtag !== undefined && hit?.etag !== options.expectedEtag) {
       throw new Error('PreconditionFailed');
     }
+    if (options.mustNotExist === true && hit !== undefined) throw new Error('PreconditionFailed');
     const etag = `e${++this.n}`;
     this.states.set(this.key(stackName, region), {
       state: structuredClone({ ...state, stackName, region }),
