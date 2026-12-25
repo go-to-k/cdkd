@@ -19,7 +19,7 @@ import {
 } from '../../../src/provisioning/register-providers.js';
 import { TOP_LEVEL_REQUIRED } from '../../../src/provisioning/top-level-required.generated.js';
 
-/** The read holds a non-empty value even while the key is unset, so drift compares the value. */
+/** The read holds a value drift compares even while the key is unset. */
 const ALWAYS_READ: Readonly<Record<string, readonly string[]>> = {
   'AWS::ApiGateway::Method': ['AuthorizerId'],
   'AWS::ApiGatewayV2::Authorizer': [
@@ -30,7 +30,6 @@ const ALWAYS_READ: Readonly<Record<string, readonly string[]>> = {
     'EnableSimpleResponses',
   ],
   'AWS::ApiGatewayV2::Route': ['AuthorizerId'],
-  'AWS::CertificateManager::Certificate': ['ValidationMethod'],
   'AWS::CodeBuild::Project': ['Triggers'],
   'AWS::Cognito::UserPool': [
     'EmailAuthenticationMessage',
@@ -40,8 +39,7 @@ const ALWAYS_READ: Readonly<Record<string, readonly string[]>> = {
     'WebAuthnUserVerification',
   ],
   'AWS::DocDB::DBCluster': ['ManageMasterUserPassword'],
-  'AWS::DynamoDB::GlobalTable': ['DeletionProtectionEnabled', 'WarmThroughput'],
-  'AWS::DynamoDB::Table': ['PointInTimeRecoverySpecification', 'WarmThroughput'],
+  'AWS::DynamoDB::Table': ['PointInTimeRecoverySpecification'],
   'AWS::ElastiCache::SubnetGroup': ['CacheSubnetGroupDescription'],
   'AWS::Lambda::Function': ['RecursiveLoop', 'RuntimeManagementConfig', 'SnapStart'],
   'AWS::Neptune::DBInstance': ['DeletionProtection'],
@@ -49,7 +47,6 @@ const ALWAYS_READ: Readonly<Record<string, readonly string[]>> = {
   'AWS::RDS::DBInstance': ['Port'],
   'AWS::S3Tables::Table': ['Format', 'Name'],
   'AWS::SSM::Parameter': ['AllowedPattern', 'Description', 'Tier'],
-  'AWS::Scheduler::Schedule': ['GroupName'],
   'AWS::StepFunctions::StateMachine': ['Definition'],
 };
 
@@ -58,7 +55,7 @@ const NOT_READ: Readonly<Record<string, readonly string[]>> = {
   'AWS::AutoScaling::AutoScalingGroup': ['DefaultCooldown', 'SkipZonalShiftValidation'],
   'AWS::BedrockAgentCore::Runtime': ['ClientToken'],
   'AWS::CloudFormation::WaitCondition': ['Count', 'Handle', 'Timeout'],
-  'AWS::DynamoDB::GlobalTable': ['TableClass'],
+  'AWS::DynamoDB::GlobalTable': ['DeletionProtectionEnabled', 'TableClass'],
   'AWS::EFS::FileSystem': ['BypassPolicyLockoutSafetyCheck'],
   'AWS::Events::EventBus': ['EventSourceName'],
   'AWS::Glue::Trigger': ['StartOnCreation'],
@@ -72,9 +69,21 @@ const NOT_READ: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * Read, or read only while declared, and left out on purpose: another resource or service may write
- * it, it names what the resource is, a sibling key that is named changes with it, or it is no
- * CloudFormation property (the two Glue rows).
+ * Read only while the template declares it, so a change made to an undeclared one is NOT reported:
+ * AWS fills it in for every resource, or the read costs a call of its own.
+ */
+const READ_WHILE_DECLARED: Readonly<Record<string, readonly string[]>> = {
+  'AWS::CertificateManager::Certificate': ['ValidationMethod'],
+  'AWS::DynamoDB::GlobalTable': ['WarmThroughput'],
+  'AWS::DynamoDB::Table': ['WarmThroughput'],
+  'AWS::EC2::Instance': ['InstanceInitiatedShutdownBehavior'],
+  'AWS::EC2::VPCEndpoint': ['DnsOptions'],
+};
+
+/**
+ * Read and left out on purpose: another resource or service may write it, it names what the
+ * resource is, a sibling key that is named changes with it, or it is no CloudFormation property
+ * (the two Glue rows, a managed policy's Tags).
  */
 const LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
   'AWS::ApiGatewayV2::Stage': ['DeploymentId'],
@@ -84,14 +93,13 @@ const LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
     'ReadOnDemandThroughputSettings',
     'ReadProvisionedThroughputSettings',
   ],
-  'AWS::EC2::Instance': ['InstanceInitiatedShutdownBehavior', 'SsmAssociations', 'UserData'],
+  'AWS::EC2::Instance': ['SsmAssociations', 'UserData'],
   'AWS::EC2::NatGateway': [
     'AvailabilityZoneAddresses',
     'SecondaryAllocationIds',
     'SecondaryPrivateIpAddressCount',
     'SecondaryPrivateIpAddresses',
   ],
-  'AWS::EC2::VPCEndpoint': ['DnsOptions'],
   'AWS::ECR::Repository': ['RepositoryPolicyText'],
   'AWS::ECS::TaskDefinition': ['TrustedExecutionConfiguration'],
   'AWS::ElastiCache::CacheCluster': ['PreferredAvailabilityZone', 'PreferredAvailabilityZones'],
@@ -118,7 +126,10 @@ const LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
   ],
   'AWS::Route53::RecordSet': ['GeoProximityLocation'],
   'AWS::SNS::Subscription': ['FilterPolicyScope'],
+  'AWS::Scheduler::Schedule': ['GroupName'],
 };
+
+const TABLES = [ALWAYS_READ, NOT_READ, READ_WHILE_DECLARED, LEFT_OUT];
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
@@ -153,7 +164,7 @@ describe('every settable key an SDK provider handles is compared or left out for
   });
 
   it.each(READERS)('%s', (type, provider) => {
-    const rows = [ALWAYS_READ, NOT_READ, LEFT_OUT].flatMap((table) => [...(table[type] ?? [])]);
+    const rows = TABLES.flatMap((table) => [...(table[type] ?? [])]);
     expect(new Set(rows).size, `${type}: a key is listed twice`).toBe(rows.length);
     expect(
       undecided(type, provider),
@@ -163,7 +174,7 @@ describe('every settable key an SDK provider handles is compared or left out for
 
   it('has no row for a type without an SDK reader', () => {
     const known = new Set(READERS.map(([type]) => type));
-    const rows = [ALWAYS_READ, NOT_READ, LEFT_OUT].flatMap((table) => Object.keys(table));
+    const rows = TABLES.flatMap((table) => Object.keys(table));
     expect(rows.filter((type) => !known.has(type))).toEqual([]);
   });
 });
