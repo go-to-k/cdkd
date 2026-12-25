@@ -785,7 +785,8 @@ never the template's attribute, so pre-v5 state has no signal to skip on
 (redeploy under v5 to populate the field). The one exception is a create
 whose record was never saved (only its create-token ledger entry names it):
 `cdkd destroy` takes the synthesized template's `DeletionPolicy` for it
-first, and the logical id's record only when the template does not declare it. A deploy's DELETE of a resource
+first, and the logical id's record only when no usable template declares
+it with that type. A deploy's DELETE of a resource
 removed from the template falls back to the template's `DeletionPolicy`
 when state has no recorded value. With no recorded policy, an `AWS::RDS::DBCluster` or a
 standalone `AWS::RDS::DBInstance` takes CloudFormation's default, `Snapshot`.
