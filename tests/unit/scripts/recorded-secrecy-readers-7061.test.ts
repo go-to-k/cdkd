@@ -1183,6 +1183,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "a hit marks a reader for sending when its producer moved; it never unmasks",
   },
+  'src/deployment/deploy-engine/masking/noecho-attributes.ts#suppliersOf#holdsMaskLeaf(context.resources[target]?.attributes)': {
+    count: 1,
+    why: 'a hit names the resource a refusal tells the user to change; it never unmasks',
+  },
   'src/deployment/deploy-engine/producer-moves.ts#textOf#mentionsMask(stored)': {
     count: 1,
     why: 'a hit leaves the output out of the comparison of two readable texts, so nothing is claimed about it; it never unmasks',
