@@ -191,31 +191,30 @@ export function mayHaveChangedARecord(op: FailedOperation): boolean {
 }
 
 /**
- * Whether the failed update of `child` in this run left completed operations in its journal or in
- * one below it.
+ * Whether dropping the parent's record of the failed update of `child` would hide what that update
+ * left behind. `strict` throws when the child's journal cannot be read.
  */
-export async function childHoldsUnrevertedOperations(
-  child: string,
-  region: string,
-  runId: string | undefined,
-  loadJournal: JournalReader,
-  depth = 0
-): Promise<boolean> {
-  if (depth >= MAX_DEPTH) return false;
-  const own = ((await loadJournal(child, region))?.segments ?? []).filter(
-    (s) => s.runId === runId && s.reason !== NESTED_PENDING_PARENT_REASON
-  );
-  for (const segment of own) {
-    if (splitImportedOps(segment.operations, segment).replay.length > 0) return true;
-    for (const op of splitImportedOps(segment.failedOperations ?? [], segment).replay) {
-      if (op.resourceType !== NESTED_STACK_TYPE || op.changeType !== 'UPDATE') continue;
-      const grandchild = nestedChildStackName(child, op.logicalId);
-      if (await childHoldsUnrevertedOperations(grandchild, region, runId, loadJournal, depth + 1)) {
-        return true;
-      }
+export async function failedChildHoldsOperations(args: {
+  child: string;
+  region: string;
+  runId: string | undefined;
+  loadJournal: JournalReader;
+  strict: boolean;
+}): Promise<boolean> {
+  const { child, region, runId, loadJournal, strict } = args;
+  let unread: { error: unknown } | undefined;
+  const load: JournalReader = async (stackName, stackRegion) => {
+    try {
+      return await loadJournal(stackName, stackRegion);
+    } catch (error) {
+      unread ??= { error };
+      throw error;
     }
-  }
-  return false;
+  };
+  const runs = runId === undefined ? 'any' : new Set([runId]);
+  const holds = await childLeftUnfinished(child, region, runs, load, false);
+  if (strict && unread !== undefined) throw unread.error;
+  return holds;
 }
 
 export function unionOfRows(

@@ -219,6 +219,9 @@ BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld ge
 # create-intent/CdkdCreateIntent.tla (#9139).
 CI_CONFIGS="$CI_CONFIGS create-intent/I"
 BUG_CONFIGS="$BUG_CONFIGS create-intent/I-prefix:NoSilentLeak create-intent/I-cause-prefix:CauseNamed create-intent/I-warn-prefix:NoSilentLeak create-intent/I-rerun-prefix:NoSilentLeak"
+# unfinished-child/CdkdUnfinishedChild.tla (#9311).
+CI_CONFIGS="$CI_CONFIGS unfinished-child/UC"
+BUG_CONFIGS="$BUG_CONFIGS unfinished-child/UC-prefix:SuccessIsDeployed unfinished-child/UC-left-prefix:SuccessIsDeployed unfinished-child/UC-plain-prefix:SuccessIsDeployed"
 # unsent-update/CdkdUnsentUpdate.tla (#9195).
 CI_CONFIGS="$CI_CONFIGS unsent-update/U"
 BUG_CONFIGS="$BUG_CONFIGS unsent-update/U-prefix:RecordTruthful unsent-update/U-refused-prefix:RevertRestores unsent-update/U-resend-prefix:RevertRestores unsent-update/U-strip-prefix:NeverSilent"
@@ -318,6 +321,7 @@ module_for() {
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     create-intent) echo CdkdCreateIntent.tla ;;
+    unfinished-child) echo CdkdUnfinishedChild.tla ;;
     unsent-update) echo CdkdUnsentUpdate.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;

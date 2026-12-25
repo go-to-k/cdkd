@@ -1,4 +1,4 @@
-import { childHoldsUnrevertedOperations } from '../../../deployment/unfinished-nested-children.js';
+import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
 import { warnOfFailedReadersBehind } from '../../../deployment/rollback-executor/readers-behind.js';
 import {
   noteRegeneratedSecrets,
@@ -307,20 +307,19 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         const orphaned = options.orphan?.includes(logicalId) === true;
         if (options.revertFailed && !orphaned) continue;
         const child = nestedChildStackName(stackName, logicalId);
-        const unreverted = await childHoldsUnrevertedOperations(
+        const unreverted = await failedChildHoldsOperations({
           child,
           region,
-          segment.runId,
-          (name, childRegion) => setup.stateBackend.loadRollbackJournal(name, childRegion)
-        ).catch((error: unknown) => {
+          runId: segment.runId,
+          loadJournal: (name, childRegion) =>
+            setup.stateBackend.loadRollbackJournal(name, childRegion),
           // Without --orphan the child's own revert refuses an unreadable journal.
-          if (orphaned) throw error;
-          return false;
+          strict: orphaned,
         });
         if (unreverted) {
           throw new Error(
             `Nested stack ${plainOrDescribed(child, 'nested stack name')} failed during a deploy this journal records, and its ` +
-              `own journal still holds that deploy's completed operations. Re-run with ` +
+              `own journal still holds operations of that deploy that are not reverted. Re-run with ` +
               `--revert-failed${orphaned ? ' and without --orphan for it' : ''} so they are reverted in order with the parent's.`
           );
         }

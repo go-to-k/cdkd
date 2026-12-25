@@ -13,14 +13,14 @@ import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import { withNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
-import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
+import type { CloudFormationTemplate, ResourceProvider, UpdateContext } from '../../../src/types/resource.js';
 import { JournalS3, type Proc } from '../state/_journal-s3.js';
 
 export const PARENT = 'Parent';
 export const REGION = 'us-east-1';
 const NESTED = 'AWS::CloudFormation::Stack';
 
-/** How the fault hits a write of the value `bad`: before it reaches AWS, or after. */
+/** A write of the value `bad` fails before it reaches AWS, or after, which the provider marks. A create never does the latter. */
 export type Fault = 'refused' | 'applied';
 /** What a nested stack's value travels through. */
 export type Through = 'parameter' | 'template';
@@ -72,25 +72,40 @@ export class World {
   readonly leaf = {
     create: vi.fn((_id: string, _type: string, props: Record<string, unknown>) => {
       const name = String(props['Name']);
-      this.write(name, String(props['Value']));
+      this.write(name, String(props['Value']), 'refused');
       return Promise.resolve({ physicalId: name, attributes: {} });
     }),
-    update: vi.fn((_id: string, physicalId: string, _type: string, props: Record<string, unknown>) => {
-      this.write(physicalId, String(props['Value']));
-      return Promise.resolve({ physicalId, wasReplaced: false });
-    }),
+    update: vi.fn(
+      (
+        _id: string,
+        physicalId: string,
+        _type: string,
+        props: Record<string, unknown>,
+        _previous: Record<string, unknown>,
+        context?: UpdateContext
+      ) => {
+        if (this.fault === 'applied') context?.markUnsettled?.('Value');
+        this.write(physicalId, String(props['Value']), this.fault);
+        return Promise.resolve({ physicalId, wasReplaced: false });
+      }
+    ),
     delete: vi.fn((_id: string, physicalId: string) => {
       this.aws.delete(physicalId);
       return Promise.resolve(undefined);
     }),
     getAttribute: vi.fn(),
-    readCurrentState: vi.fn().mockResolvedValue(undefined),
+    readCurrentState: vi.fn((physicalId: string) => {
+      const value = this.aws.get(physicalId);
+      return Promise.resolve(
+        value === undefined ? undefined : { Name: physicalId, Type: 'String', Value: value }
+      );
+    }),
   } as unknown as ResourceProvider;
 
-  private write(name: string, value: string): void {
+  private write(name: string, value: string, fault: Fault | undefined): void {
     this.writes.push(`${name}=${value}`);
     const fails = value === 'bad' && this.fault !== undefined;
-    if (!fails || this.fault === 'applied') this.aws.set(name, value);
+    if (!fails || fault === 'applied') this.aws.set(name, value);
     if (fails) throw new Error(`refused ${name}`);
   }
 

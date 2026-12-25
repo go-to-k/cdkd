@@ -48,7 +48,15 @@ vi.mock('../../../src/cli/commands/state.js', async (importOriginal) => ({
   setupStateBackend: async () => cli.setup,
 }));
 
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import {
+  buildDiffTree,
+  diffTreeToJson,
+  renderChangeLines,
+} from '../../../src/cli/commands/diff-recursive.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
+import { nestedChildFailedOps } from '../../../src/deployment/nested-child-failed-ops.js';
+import { unfinishedNestedChildren } from '../../../src/deployment/unfinished-nested-children.js';
 import { PARENT, World, type Fault, type Shape, type Through } from './_nested-failure-world.js';
 
 type Failure = 'create' | 'update' | 'update applied';
@@ -119,10 +127,40 @@ describe.each(ROWS)('a nested $failure failure at depth $depth, changed through 
 
   it('the previous template puts every value back and settles the journals', async () => {
     await world.deploy(before(row));
-    expect(live()['/a']).toBe('one');
+    expect(live()).toEqual({ '/a': 'one', ...x('one') });
     expect(live()).toEqual(await flat(row, before(row)));
     expect(world.journals()).toEqual([]);
     expect(printed.join('\n')).toContain('an earlier deploy left its update unfinished');
+  });
+
+  it('cdkd diff of the previous template shows the nested stack, and only while it is unfinished', async () => {
+    const diff = () => {
+      const { parent, nested } = world.templates(before(row));
+      return buildDiffTree({
+        stackName: PARENT,
+        displayName: PARENT,
+        region: 'us-east-1',
+        template: parent,
+        nestedTemplates: nested,
+        recursive: true,
+        stateBackend: world.backend,
+        diffCalculator: new DiffCalculator(),
+        isNestedChild: false,
+      });
+    };
+    let node = await diff();
+    expect(diffTreeToJson(node).changes).toEqual([
+      expect.objectContaining({ logicalId: 'Child', changeType: 'UPDATE', nestedChildUnfinished: true }),
+    ]);
+    const lines: string[] = [];
+    renderChangeLines(node.changes, (line) => lines.push(line));
+    expect(lines.join('\n')).toContain('an earlier deploy left its update unfinished');
+    if (row.depth === 2) {
+      node = node.children[0]!;
+      expect(node.changes.get('Grand')?.nestedChildUnfinished).toBe(true);
+    }
+    await world.deploy(before(row));
+    expect(diffTreeToJson(await diff()).changes).toEqual([]);
   });
 
   it('the same template finishes the update', async () => {
@@ -157,9 +195,20 @@ describe.each(ROWS)('a nested $failure failure at depth $depth, changed through 
     }
     expect(live()['/a']).toBe('one');
     await world.deploy(before(row));
-    expect(live()['/a']).toBe('one');
+    expect(live()).toEqual({ '/a': 'one', ...x('one') });
     expect(world.journals()).toEqual([]);
   });
+});
+
+it('a plain rollback refuses over a nested update that failed first but reached AWS', async () => {
+  const shape: Shape = { depth: 1, through: 'parameter', value: 'one', x: 'one' };
+  await world.deploy(shape);
+  world.fault = 'applied';
+  await expect(world.deploy({ ...shape, x: 'bad' }, { noRollback: true })).rejects.toThrow();
+  world.fault = undefined;
+  await expect(rollback()).rejects.toThrow('--revert-failed');
+  await world.deploy(shape);
+  expect(live()).toEqual({ '/a': 'one', '/x': 'one' });
 });
 
 describe.each(ROWS)('an automatic rollback after a nested $failure failure at depth $depth, $through', (row) => {
@@ -172,7 +221,8 @@ describe.each(ROWS)('an automatic rollback after a nested $failure failure at de
     const wrote = world.writes.length;
     printed.length = 0;
     await world.deploy(before(row));
-    expect(live()['/a']).toBe('one');
+    expect(live()).toEqual({ '/a': 'one', ...(row.failure !== 'create' && { '/x': 'one' }) });
+    expect(world.journals()).toEqual([]);
     if (row.failure === 'create') {
       expect(world.writes).toHaveLength(wrote);
       expect(printed.join('\n')).not.toContain('left its update unfinished');
@@ -189,4 +239,109 @@ it('a deploy with no journal reads the journals below the root only to settle th
   expect(
     world.gets.filter((key) => key.includes('~') && key.endsWith('/rollback-journal.json'))
   ).toHaveLength(2);
+});
+
+const NESTED = 'AWS::CloudFormation::Stack';
+const record = { physicalId: 'c', resourceType: NESTED, properties: { TemplateURL: 'old' } };
+const op = (extra: Record<string, unknown> = {}) => ({
+  logicalId: 'A',
+  changeType: 'UPDATE',
+  resourceType: 'AWS::SSM::Parameter',
+  attemptedProperties: { Value: 'two' },
+  ...extra,
+});
+const row = (extra: Record<string, unknown> = {}) =>
+  op({ logicalId: 'Child', resourceType: NESTED, attemptedProperties: { TemplateURL: 'new' }, ...extra });
+const seg = (extra: Record<string, unknown> = {}) => ({
+  runId: 'r1',
+  timestamp: 1,
+  reason: 'no-rollback-failure',
+  operations: [] as unknown[],
+  failedOperations: [] as unknown[],
+  ...extra,
+});
+const failedParent = [seg({ failedOperations: [row()] })];
+
+describe('unfinishedNestedChildren', () => {
+  interface Case {
+    parent: unknown;
+    child?: unknown[] | Error;
+    grand?: unknown[];
+    state?: Record<string, unknown>;
+    template?: Record<string, unknown>;
+    unfinished: boolean;
+    reads?: number;
+  }
+  const cases: Array<[string, Case]> = [
+    ['no parent journal', { parent: undefined, unfinished: false, reads: 0 }],
+    ['an empty parent journal', { parent: [], unfinished: false, reads: 0 }],
+    ['a journal that names no nested stack', { parent: [seg({ failedOperations: [op()] })], unfinished: false, reads: 0 }],
+    ['a row that applied nothing', { parent: [seg({ failedOperations: [row({ attemptedProperties: undefined })] })], unfinished: false, reads: 0 }],
+    ['a failed delete of the row', { parent: [seg({ failedOperations: [row({ changeType: 'DELETE' })] })], unfinished: true, reads: 0 }],
+    ['a completed operation', { parent: failedParent, child: [seg({ operations: [op()] })], unfinished: true }],
+    ['a failed update', { parent: failedParent, child: [seg({ failedOperations: [op()] })], unfinished: true }],
+    ['a failed update that applied nothing', { parent: failedParent, child: [seg({ failedOperations: [op({ attemptedProperties: undefined })] })], unfinished: false }],
+    ['a failed create with no physical id', { parent: failedParent, child: [seg({ failedOperations: [op({ changeType: 'CREATE' })] })], unfinished: false }],
+    ['a failed create whose orphan the journal settles', { parent: failedParent, child: [seg({ failedOperations: [op({ changeType: 'CREATE', physicalId: 'x', physicalIdRecoveredFromError: true })] })], unfinished: false }],
+    ['a failed create left recorded', { parent: failedParent, child: [seg({ failedOperations: [op({ changeType: 'CREATE', physicalId: 'x' })] })], unfinished: true }],
+    ['a clean automatic rollback', { parent: failedParent, child: [seg({ reason: 'auto-rollback-clean' })], unfinished: false }],
+    ['a child that finished before its parent failed', { parent: failedParent, child: [seg({ reason: 'nested-pending-parent' })], unfinished: true }],
+    ['a child journal of another run only', { parent: failedParent, child: [seg({ runId: 'r0' })], unfinished: true }],
+    ['no child journal', { parent: failedParent, child: [], unfinished: true }],
+    ['an unreadable child journal', { parent: failedParent, child: new Error('denied'), unfinished: true }],
+    ['an unreadable parent journal over an unfinished child', { parent: null, child: [seg({ operations: [op()] })], unfinished: true }],
+    ['an unreadable parent journal over a child with none', { parent: null, child: [], unfinished: false }],
+    ['a failed grandchild with a completed operation', { parent: failedParent, child: [seg({ failedOperations: [row({ logicalId: 'Grand' })] })], grand: [seg({ operations: [op()] })], unfinished: true, reads: 2 }],
+    ['a failed grandchild that reverted itself', { parent: failedParent, child: [seg({ failedOperations: [row({ logicalId: 'Grand' })] })], grand: [seg({ reason: 'auto-rollback-clean' })], unfinished: false, reads: 2 }],
+    ['a nested stack the template no longer has', { parent: failedParent, template: {}, unfinished: false, reads: 0 }],
+    ['a segment a later success superseded', { parent: failedParent, state: { supersededJournalSegments: [{ timestamp: 1, runId: 'r1' }] }, unfinished: false, reads: 0 }],
+    [
+      'a later update of the row that stands',
+      {
+        parent: [...failedParent, seg({ runId: 'r2', operations: [row({ properties: { TemplateURL: 'old' }, previousState: { properties: { TemplateURL: 'older' } } })] })],
+        unfinished: false,
+        reads: 0,
+      },
+    ],
+    [
+      'a later update of the row that was reverted',
+      {
+        parent: [...failedParent, seg({ runId: 'r2', operations: [row({ properties: { TemplateURL: 'new' }, previousState: { properties: { TemplateURL: 'old' } } })] })],
+        child: [seg({ operations: [op()] })],
+        unfinished: true,
+      },
+    ],
+  ];
+  it.each(cases)('%s', async (_name, c) => {
+    const reads: string[] = [];
+    const found = await unfinishedNestedChildren({
+      segments: c.parent as never,
+      state: { resources: { Child: record }, ...c.state } as never,
+      template: { Resources: (c.template ?? { Child: { Type: NESTED } }) as never },
+      stackName: 'P',
+      region: 'us-east-1',
+      loadJournal: async (name) => {
+        reads.push(name);
+        const segments = name === 'P~Child' ? (c.child ?? []) : (c.grand ?? []);
+        if (segments instanceof Error) throw segments;
+        return { segments } as never;
+      },
+    });
+    expect([...found]).toEqual(c.unfinished ? ['Child'] : []);
+    expect(reads).toHaveLength(c.reads ?? 1);
+  });
+});
+
+describe('nestedChildFailedOps', () => {
+  it('reads the newest attempt of a run, and nothing older than one that finished', () => {
+    const older = seg({ failedOperations: [op({ logicalId: 'Older' }), op({ logicalId: 'A' })] });
+    const finished = seg({ reason: 'nested-pending-parent' });
+    const first = seg({ failedOperations: [op({ logicalId: 'A' }), op({ logicalId: 'B' }), row({ logicalId: 'Grand' })] });
+    const last = seg({ operations: [op({ logicalId: 'A' })], failedOperations: [row({ logicalId: 'Grand' })] });
+    const found = nestedChildFailedOps([older, finished, first, last] as never);
+    expect(found.left.map((o) => o.logicalId)).toEqual(['B']);
+    expect([...found.rows].map(([s, ops]) => [s === (last as never), ops.map((o) => o.logicalId)])).toEqual([
+      [true, ['Grand']],
+    ]);
+  });
 });

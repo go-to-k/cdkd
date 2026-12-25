@@ -27,6 +27,7 @@ export AWS_REGION="${REGION}"
 
 STACK="CdkdNestedRollback3754"
 CHILD_STACK="${STACK}~Child"
+GRAND_STACK="${CHILD_STACK}~Grand"
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/nested-stack-rollback"
@@ -41,10 +42,13 @@ PARENT_STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CHILD_STATE_KEY="cdkd/${CHILD_STACK}/${REGION}/state.json"
 PARENT_JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 CHILD_JOURNAL_KEY="cdkd/${CHILD_STACK}/${REGION}/rollback-journal.json"
+GRAND_STATE_KEY="cdkd/${GRAND_STACK}/${REGION}/state.json"
+GRAND_JOURNAL_KEY="cdkd/${GRAND_STACK}/${REGION}/rollback-journal.json"
 LOG_DIR="$(mktemp -d)"
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET} logs=${LOG_DIR}"
 
 CHILD_QUEUE_URL=""
+GRAND_PARAM=""
 
 read_state() { # usage: read_state <key>  -> body on stdout, or nothing when absent
   aws s3 cp "s3://${STATE_BUCKET}/$1" - 2>"${LOG_DIR}/s3-read.err" || true
@@ -53,6 +57,51 @@ read_state() { # usage: read_state <key>  -> body on stdout, or nothing when abs
 live_vt() { # usage: live_vt <queue-url>
   aws sqs get-queue-attributes --queue-url "$1" --attribute-names VisibilityTimeout \
     --region "${REGION}" --query 'Attributes.VisibilityTimeout' --output text
+}
+
+assert_nested() { # usage: assert_nested <where> <expected VisibilityTimeout>: both nested depths
+  local vt value
+  vt="$(live_vt "${CHILD_QUEUE_URL}")"
+  value="$(aws ssm get-parameter --name "${GRAND_PARAM}" --region "${REGION}" --query Parameter.Value --output text)"
+  if [ "${vt}" != "$2" ] || [ "${value}" != "vt-$2" ]; then
+    echo "[verify] FAIL: $1: child VisibilityTimeout=${vt} (expected $2), grandchild value=${value} (expected vt-$2)"
+    exit 1
+  fi
+}
+
+fail_in_grandchild() { # leaves both depths at 60 and a journal at all three levels
+  local rc=0
+  CHILD_VT=60 WITH_GRAND=true GRAND_FAIL=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --no-rollback > "${LOG_DIR}/grand-fail.log" 2>&1 || rc=$?
+  if [ "${rc}" -eq 0 ]; then
+    echo "[verify] FAIL: the GRAND_FAIL deploy unexpectedly SUCCEEDED"
+    exit 1
+  fi
+  assert_nested "premise: after the failure in the grandchild" 60
+  for key in "${PARENT_JOURNAL_KEY}" "${CHILD_JOURNAL_KEY}" "${GRAND_JOURNAL_KEY}"; do
+    if ! aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}" >/dev/null 2>&1; then
+      sed 's/^/  /' "${LOG_DIR}/grand-fail.log"
+      echo "[verify] FAIL: premise: ${key} is missing after the failure in the grandchild"
+      exit 1
+    fi
+  done
+}
+
+deploy_grand() { # usage: deploy_grand <log name>: the previous template
+  local rc=0
+  CHILD_VT=45 WITH_GRAND=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    > "${LOG_DIR}/$1.log" 2>&1 || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    sed 's/^/  /' "${LOG_DIR}/$1.log"
+    echo "[verify] FAIL: the $1 deploy exited ${rc}"
+    exit 1
+  fi
+}
+
+assert_no_journals() {
+  for key in "${PARENT_JOURNAL_KEY}" "${CHILD_JOURNAL_KEY}" "${GRAND_JOURNAL_KEY}"; do
+    assert_gone "$1: ${key} survived" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"
+  done
 }
 
 cleanup() {
@@ -66,10 +115,14 @@ cleanup() {
     if [ -n "${CHILD_QUEUE_URL}" ]; then
       aws sqs delete-queue --queue-url "${CHILD_QUEUE_URL}" --region "${REGION}" >/dev/null 2>&1 || true
     fi
+    if [ -n "${GRAND_PARAM}" ]; then
+      aws ssm delete-parameter --name "${GRAND_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
+    fi
   fi
   echo "[verify] cleanup: remove sidecars"
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${CHILD_STACK}/" --recursive >/dev/null 2>&1 || true
+  aws s3 rm "s3://${STATE_BUCKET}/cdkd/${GRAND_STACK}/" --recursive >/dev/null 2>&1 || true
   exit "${rc}"
 }
 trap cleanup EXIT
@@ -215,6 +268,68 @@ assert_gone "the child's pending journal survived the parent's successful deploy
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_JOURNAL_KEY}"
 echo "[verify] step 3d ok: no child journal after a successful deploy"
 
+UNFINISHED="an earlier deploy left its update unfinished"
+
+echo "[verify] step 3e: a failure two levels down, then the previous template"
+deploy_grand grand-baseline
+GRAND_PARAM="$(read_state "${GRAND_STATE_KEY}" | jq -r '.resources.GrandParam.physicalId // empty')"
+if [ -z "${GRAND_PARAM}" ]; then
+  echo "[verify] FAIL: no GrandParam physicalId in ${GRAND_STATE_KEY}"
+  exit 1
+fi
+assert_nested "premise: the baseline" 45
+fail_in_grandchild
+CHILD_VT=45 WITH_GRAND=true ${CLI} diff "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/diff.log" 2>&1
+if ! grep -q "${UNFINISHED}" "${LOG_DIR}/diff.log"; then
+  sed 's/^/  /' "${LOG_DIR}/diff.log"
+  echo "[verify] FAIL: cdkd diff of the previous template does not show the unfinished nested stack"
+  exit 1
+fi
+deploy_grand grand-previous
+if ! grep -q "${UNFINISHED}" "${LOG_DIR}/grand-previous.log"; then
+  sed 's/^/  /' "${LOG_DIR}/grand-previous.log"
+  echo "[verify] FAIL: the previous-template deploy did not say why it runs the nested stack again"
+  exit 1
+fi
+assert_nested "after deploying the previous template" 45
+assert_no_journals "after deploying the previous template"
+deploy_grand grand-again
+if ! grep -q "No changes detected" "${LOG_DIR}/grand-again.log"; then
+  sed 's/^/  /' "${LOG_DIR}/grand-again.log"
+  echo "[verify] FAIL: a second deploy of the previous template still finds something to do"
+  exit 1
+fi
+echo "[verify] step 3e ok: the previous template put back both nested depths"
+
+echo "[verify] step 3f: the same failure, then cdkd rollback"
+fail_in_grandchild
+set +e
+${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/rollback-plain.log" 2>&1
+RC3F=$?
+set -e
+if [ "${RC3F}" -eq 0 ] || ! grep -q -- "--revert-failed" "${LOG_DIR}/rollback-plain.log"; then
+  sed 's/^/  /' "${LOG_DIR}/rollback-plain.log"
+  echo "[verify] FAIL: a plain rollback over an unreverted grandchild exited ${RC3F} without naming --revert-failed"
+  exit 1
+fi
+assert_nested "after the refused plain rollback" 60
+set +e
+${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --revert-failed --force > "${LOG_DIR}/rollback-failed.log" 2>&1
+RC3F=$?
+set -e
+if [ "${RC3F}" -ne 0 ]; then
+  sed 's/^/  /' "${LOG_DIR}/rollback-failed.log"
+  echo "[verify] FAIL: cdkd rollback --revert-failed exited ${RC3F}"
+  exit 1
+fi
+assert_nested "after cdkd rollback --revert-failed" 45
+assert_gone "after --revert-failed: ${PARENT_JOURNAL_KEY} survived" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PARENT_JOURNAL_KEY}"
+deploy_grand grand-after-rollback
+assert_nested "after the deploy that follows the rollback" 45
+assert_no_journals "after the deploy that follows the rollback"
+echo "[verify] step 3f ok: --revert-failed reverted both nested depths"
+
 echo "[verify] step 4: destroy"
 set +e
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/destroy.log" 2>&1
@@ -225,7 +340,9 @@ if [ "${RC3}" -ne 0 ]; then
   echo "[verify] FAIL: destroy exited ${RC3}"
   exit 1
 fi
-for key in "${PARENT_STATE_KEY}" "${CHILD_STATE_KEY}"; do
+assert_gone "the grandchild parameter survived the destroy" \
+  aws ssm get-parameter --name "${GRAND_PARAM}" --region "${REGION}"
+for key in "${PARENT_STATE_KEY}" "${CHILD_STATE_KEY}" "${GRAND_STATE_KEY}"; do
   assert_gone "${key} survived the destroy" \
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"
 done

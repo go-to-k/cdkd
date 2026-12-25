@@ -266,19 +266,28 @@ Run the rollback on the top-level stack:
 cdkd rollback MyStack
 ```
 
-If the nested stack's own deploy failed in that run, a plain rollback of the
-parent refuses. Pass `--revert-failed`, which replays the nested stack's
-completed operations. The resource that failed inside the nested stack then
-needs its own rollback:
+If the nested stack's own deploy failed in that run and left something to
+revert, a plain rollback of the parent refuses. Pass `--revert-failed`, which
+replays the completed operations of the nested stack, and of any nested stack
+below it whose update failed:
 
 ```bash
 cdkd rollback MyStack --revert-failed
-cdkd rollback 'MyStack~MyNestedStack' --revert-failed
 ```
 
-A plain `cdkd rollback 'MyStack~MyNestedStack'` is enough for the second
-command when that resource is a
-[failed CREATE that made its resource](cli-rollback-failed-operations.md#failed-creates-that-made-their-resource).
+A resource whose update failed inside the nested stack is not reverted. When
+AWS may hold the failed deploy's values for it, the rollback names it, exits
+`2` and keeps the parent's journal. Run `cdkd deploy` on the top-level stack:
+it deploys that nested stack again even if the template has not changed, and
+clears the journals.
+
+A failed CREATE that made its resource is kept in the nested stack's journal.
+The next deploy, or `cdkd rollback 'MyStack~MyNestedStack'`,
+[deletes it](cli-rollback-failed-operations.md#failed-creates-that-made-their-resource).
+
+`cdkd deploy` works without a rollback too. After a nested stack's update
+failed partway, deploying the previous template runs the nested stack again and
+puts back what the failed update changed. `cdkd diff` shows it as an update.
 
 ### Edge cases
 

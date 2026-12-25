@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 
 // covers: AWS::CloudFormation::Stack
 class ChildNestedStack extends cdk.NestedStack {
@@ -13,6 +14,32 @@ class ChildNestedStack extends cdk.NestedStack {
     this.queue = new sqs.CfnQueue(this, 'ChildQueue', {
       visibilityTimeout: Number(process.env.CHILD_VT ?? '30'),
     });
+
+    if (process.env.WITH_GRAND === 'true') {
+      const grand = new GrandNestedStack(this, 'Grand');
+      grand.nestedStackResource!.node.addDependency(this.queue);
+    }
+  }
+}
+
+/** GrandDoomed must depend on GrandParam, so an update completes before the failure at this depth. */
+class GrandNestedStack extends cdk.NestedStack {
+  constructor(scope: Construct, id: string) {
+    super(scope, id);
+    (this.nestedStackResource as cdk.CfnResource).overrideLogicalId('Grand');
+
+    const param = new ssm.CfnParameter(this, 'GrandParam', {
+      type: 'String',
+      value: `vt-${process.env.CHILD_VT ?? '30'}`,
+    });
+    if (process.env.GRAND_FAIL === 'true') {
+      const doomed = new ssm.CfnParameter(this, 'GrandDoomed', {
+        type: 'String',
+        value: 'x',
+        allowedPattern: '^y$',
+      });
+      doomed.addDependency(param);
+    }
   }
 }
 
