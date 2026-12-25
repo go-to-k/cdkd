@@ -27,12 +27,14 @@ export {
   StackTerminationProtectionError,
   NestedStackChildDirectDestroyError,
   StackHasActiveImportsError,
+  ImportedProducerRetiredError,
   ExportInUseError,
 } from './error-handler/deploy-errors.js';
 export type {
   ActiveImportConsumer,
   InUseExportChange,
   UnreadableConsumer,
+  RetiringImport,
 } from './error-handler/deploy-errors.js';
 export {
   RouteDiscoveryError,

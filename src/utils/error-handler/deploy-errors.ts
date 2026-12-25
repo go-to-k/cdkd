@@ -279,6 +279,59 @@ export class StackHasActiveImportsError extends CdkdError {
   }
 }
 
+export interface RetiringImport {
+  exportName: string;
+  producerStack: string;
+  producerRegion: string;
+  reason: 'destroying' | 'gone' | 'export-removed' | 'unreadable';
+  detail?: string;
+}
+
+const RETIRING_REASON: Record<RetiringImport['reason'], string> = {
+  destroying: 'another cdkd process is destroying that stack',
+  gone: 'that stack has no cdkd state record any more',
+  'export-removed': 'that stack no longer exports it',
+  unreadable: "that stack's lock or state could not be read",
+};
+
+export class ImportedProducerRetiredError extends CdkdError {
+  public readonly consumerStack: string;
+  public readonly imports: RetiringImport[];
+
+  constructor(
+    consumerStack: string,
+    consumerRegion: string,
+    imports: RetiringImport[],
+    afterFinalSave: boolean
+  ) {
+    const lines = imports.map(
+      (i) =>
+        `  - ${exportNamePhrase(i.exportName)} of stack ${plainOrDescribed(i.producerStack, 'stack name')} ` +
+        `(${plainOrDescribed(i.producerRegion, 'region')}): ${RETIRING_REASON[i.reason]}` +
+        (i.detail === undefined ? '' : ` (${i.detail})`)
+    );
+    const unreadableOnly = imports.every((i) => i.reason === 'unreadable');
+    super(
+      `Stack ${quotedOrDescribed(consumerStack, 'stack name')} (${plainOrDescribed(consumerRegion, 'region')}) ` +
+        `recorded a Fn::ImportValue its producer may be retiring, so a producer destroy may not ` +
+        `have seen this import:\n${lines.join('\n')}\n\n` +
+        (afterFinalSave
+          ? `This deploy's changes are in place and its record names the import. `
+          : `This deploy stopped there and is handled as any failed deploy (rolled back unless ` +
+            `--no-rollback). `) +
+        (unreadableOnly
+          ? `Re-run the deploy.`
+          : `Once the producer's destroy has finished, deploy the producer again (or remove the ` +
+            `Fn::ImportValue from this stack's template), then re-run this deploy.`),
+      'IMPORTED_PRODUCER_RETIRED'
+    );
+    this.consumerStack = consumerStack;
+    this.imports = imports;
+    this.name = 'ImportedProducerRetiredError';
+    Object.setPrototypeOf(this, ImportedProducerRetiredError.prototype);
+  }
+}
+
 export interface InUseExportChange extends ActiveImportConsumer {
   reason: 'removed' | 'changed';
 }

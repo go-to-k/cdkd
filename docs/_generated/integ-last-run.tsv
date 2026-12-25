@@ -404,6 +404,8 @@ import-rule-event-bus	2026-12-23T16:48:03Z	PASS	65	verify.sh	rc ok, orph clean, 
 import-secret-observed	2026-12-24T04:06:20Z	PASS	155	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
 import-value-strong-ref	2026-12-25T08:49:23Z	PASS	214	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
 importvalue-chain	2026-12-25T08:49:23Z	PASS	119	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
+import-value-strong-ref	2026-12-25T10:15:23Z	PASS	341	verify.sh	PR 9309 at e28d059b86: rc ok, orph clean
+importvalue-chain	2026-12-25T02:39:30Z	PASS	125	verify.sh	rc ok, orph clean; PR #9200 after #9192
 infra-security	2026-11-29T11:19:39Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 inline-parent-move	2026-12-22T20:36:12Z	PASS	453	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 inplace-attr-propagation	2026-12-24T05:01:34Z	PASS	70	verify.sh	PR 9089 at 7eb96dda50: rc ok, orph clean

@@ -48,7 +48,7 @@
    exactly or refuses, as a record it cannot read counts as an importer
    (active-import-consumers.ts#refuseDestroyOfImportedProducer); a consumer deploy runs
    only while the destroy holds no lock on P (a consumer deploy racing the
-   destroy after its lock is outside the model); a deploy that changes P's
+   destroy after its lock is import-destroy-race/CdkdImportDestroyRace.tla); a deploy that changes P's
    resource rows is refused by the row comparison, which only removes
    behaviours, so it is left out; the prompt, --yes and --force share one
    path. *)

@@ -1041,6 +1041,25 @@ CloudFormation offers no force flag for this refusal and cdkd matches that.
 A producer that must be destroyable independently uses `Fn::GetStackOutput`
 at template-authoring time.
 
+The scan sees only imports a consumer record already lists, so the consumer
+side closes the race with a deploy that records the import later
+([`src/deployment/deploy-engine/import-producer-recheck.ts`](https://github.com/go-to-k/cdkd/blob/main/src/deployment/deploy-engine/import-producer-recheck.ts)).
+After the save that persists a new import of a cdkd producer, the deploy
+reads that producer's `lock.json` (and the top-level stack's for a nested
+producer) and, only after that read returns, its `state.json`. An unexpired
+lock with `operation: 'destroy'`, a record that is gone, a record that no
+longer exports the name, or a read that fails stops the deploy with
+`ImportedProducerRetiredError`. Because the destroy deletes the record before
+it releases the lock, one of the two reads sees it; read at the same time,
+both could miss it. During provisioning the refusal halts the DAG and the
+deploy is rolled back as any failed deploy; an import that only an Output or
+a no-change deploy records is checked after the final save, which then stays.
+Every cdkd import the deploy records is checked once, even one the record
+already lists: a refused deploy leaves it listed. An import a CloudFormation
+export answered is not checked, as no cdkd lock stands behind it, and neither
+is one `cdkd import` records, which sends nothing to AWS. A deploy that
+records no cdkd import makes no extra call.
+
 ## Strong-reference check at deploy
 
 `cdkd deploy '<producer>'` refuses with `ExportInUseError`
