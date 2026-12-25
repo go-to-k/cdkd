@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
@@ -18,12 +19,25 @@ export class DiffSupersededOldCopyStack extends cdk.Stack {
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
     });
 
+    // go-to-k/cdkd#9244: enforceSSL adds a BucketPolicy, recorded under the bucket's name.
+    const bucket = modes.has('bucket')
+      ? new s3.Bucket(this, 'PolicyBucket', {
+          bucketName: `cdkd-integ-9244-${this.account}-${this.region}-${modes.has('bucketb') ? 'b' : 'a'}`,
+          enforceSSL: true,
+          removalPolicy: cdk.RemovalPolicy.DESTROY,
+        })
+      : undefined;
+
     if (modes.has('fail')) {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', {
         queueName: `${this.stackName}-failing-queue`,
         messageRetentionPeriod: 9999999,
       });
       failing.addDependency(role.node.defaultChild as cdk.CfnResource);
+      // The policy moves to the new bucket before the deploy fails.
+      if (bucket?.policy !== undefined) {
+        failing.addDependency(bucket.policy.node.defaultChild as cdk.CfnResource);
+      }
     }
   }
 }

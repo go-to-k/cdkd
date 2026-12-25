@@ -1,3 +1,7 @@
+import {
+  markUnfinishedChildRuns,
+  unionOfRows,
+} from '../../../deployment/unfinished-nested-children.js';
 import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { settleStackTagChildRuns } from '../../../deployment/nested-stack-tags.js';
 import { diffScalarConversion } from '../../../deployment/scalar-coerce.js';
@@ -556,7 +560,7 @@ export async function computeStackDiff(
           stateBackend
         ),
       },
-      options.forcedNestedChildRuns,
+      unionOfRows(options.forcedNestedChildRuns, options.unfinishedChildren),
       options.updatePolicy === true,
       prefixRenameIdsForPlan(stackName, stateForDiff),
       scalarConversion,
@@ -582,6 +586,7 @@ export async function computeStackDiff(
     warn: (message) => warnOfRefusal(logger, stackName, printing.mask(message)),
   });
   const { changes, settled: childStackTags } = planned;
+  markUnfinishedChildRuns(changes, options.unfinishedChildren);
   blocking = [...blocking, ...planned.blocking];
   warnLegacySpelling(changes, effectiveTemplate, stackName, logger);
   const macConditions =

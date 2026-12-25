@@ -12,7 +12,7 @@ import { providerReplacementOldDeleted } from './diff-calculator/provider-replac
 import { hasReplacementCeiling, isCertainReplacement } from './replacement-certainty.js';
 import {
   isInlinePolicyType,
-  isSupersededHeld,
+  isSupersededHeldBySameType,
   supersededResourcesOf,
 } from '../deployment/superseded-resources.js';
 import { replacesDeleteFirst } from '../deployment/delete-first-replacement-types.js';
@@ -140,7 +140,8 @@ function oldCopiesOf(state: OldCopiesState): SupersededResourceRecord[] {
   return entries.filter(
     (entry) =>
       !IGNORED_RESOURCE_TYPES.has(entry.state.resourceType) &&
-      !isSupersededHeld(entry, resources) &&
+      // A record of another type may move off the id during the deploy, which then deletes it.
+      !isSupersededHeldBySameType(entry, resources) &&
       entry.heldForCredentialReaders === undefined &&
       !(entry.state.resourceType === 'AWS::IAM::User' && ownsKeptKey(entry.state.physicalId))
   );

@@ -56,6 +56,7 @@ export {
 } from './plan/failed-ops.js';
 export {
   markDeleteFirstBlocked,
+  keptAfterHandled,
   seedsDeleteFirstGuard,
   deleteFirstBlocker,
 } from './plan/delete-first.js';

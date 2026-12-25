@@ -103,6 +103,16 @@ describe('pendingOldCopyDeletes', () => {
     ).toEqual([]);
   });
 
+  // go-to-k/cdkd#9244: a bucket's policy is recorded under the bucket's name and moves with it.
+  it('lists an old copy whose id only a record of another type holds, which the deploy may delete', () => {
+    expect(
+      pendingOldCopyDeletes('S', {
+        resources: { Proj: record('proj-v2'), Policy: record('proj-v1', 'AWS::S3::BucketPolicy') },
+        supersededResources: [entry('Proj', record('proj-v1'))],
+      })
+    ).toEqual([OLD_COPY]);
+  });
+
   it('answers nothing for a record without the field, and skips a malformed entry', () => {
     expect(pendingOldCopyDeletes('S', { resources: {} })).toEqual([]);
     expect(pendingOldCopyDeletes('S', undefined)).toEqual([]);
