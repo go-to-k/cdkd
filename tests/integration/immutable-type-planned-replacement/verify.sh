@@ -41,7 +41,7 @@ fi
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >/dev/null 2>&1
+  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws mediapackage-vod delete-packaging-configuration --id "${CONFIG_ID}" --region "${REGION}" >/dev/null 2>&1 || true
   aws mediapackage-vod delete-packaging-group --id "${GROUP_ID}" --region "${REGION}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -52,6 +52,10 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
+created_at() {
+  aws mediapackage-vod describe-packaging-configuration --id "${CONFIG_ID}" --region "${REGION}" \
+    --query CreatedAt --output text
+}
 segment_duration() {
   aws mediapackage-vod describe-packaging-configuration --id "${CONFIG_ID}" --region "${REGION}" \
     --query 'HlsPackage.SegmentDurationSeconds' --output text
@@ -78,7 +82,7 @@ expect_output() { # usage: expect_output <needle> <output> <phase label>
 }
 
 echo "==> Precondition: the type still has no update handler, and HlsPackage is not create-only"
-TYPE_JSON="$(aws cloudformation describe-type --type RESOURCE \
+TYPE_JSON="$(AWS_RETRY_MODE=adaptive AWS_MAX_ATTEMPTS=10 aws cloudformation describe-type --type RESOURCE \
   --type-name AWS::MediaPackage::PackagingConfiguration --region "${REGION}" --output json)"
 node -e '
   const type = JSON.parse(process.argv[1]);
@@ -98,7 +102,7 @@ cleanup
 echo "==> Phase 1: deploy (SegmentDurationSeconds=6)"
 cdkd deploy --yes
 assert_duration 6 "Phase 1"
-FIRST_ARN="$(aws mediapackage-vod describe-packaging-configuration --id "${CONFIG_ID}" --region "${REGION}" --query Arn --output text)"
+FIRST_CREATED="$(created_at)"
 
 export CDKD_TEST_UPDATE=true
 
@@ -145,8 +149,9 @@ cdkd deploy --require-approval=destructive --force-stateful-recreation \
   --allow-change "${STACK}/Config" </dev/null
 assert_duration 4 "Phase 5"
 CONFIG_ARN="$(aws mediapackage-vod describe-packaging-configuration --id "${CONFIG_ID}" --region "${REGION}" --query Arn --output text)"
-if [ "${CONFIG_ARN}" = "${FIRST_ARN}" ]; then
-  echo "FAIL: Phase 5: the configuration kept its ARN ${FIRST_ARN}, so it was not replaced" >&2; exit 1
+SECOND_CREATED="$(created_at)"
+if [ -z "${FIRST_CREATED}" ] || [ "${FIRST_CREATED}" = "None" ] || [ "${SECOND_CREATED}" = "${FIRST_CREATED}" ]; then
+  echo "FAIL: Phase 5: the configuration was created at '${FIRST_CREATED}' before and '${SECOND_CREATED}' after, so it was not replaced" >&2; exit 1
 fi
 READER_NAME="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node -e '
   let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => console.log(JSON.parse(s).resources.Reader.physicalId));
