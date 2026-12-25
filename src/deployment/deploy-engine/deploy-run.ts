@@ -13,6 +13,7 @@ import {
 import { hasNoRegistrySchema } from '../../provisioning/describe-type.js';
 import type { DeployResult } from './options.js';
 import { OutputsRunState } from './outputs.js';
+import { ImportProducerRecheck } from './import-producer-recheck.js';
 import { SecretsRunState } from './masking.js';
 import { doDeployWithPrefetch } from './deploy-flow.js';
 import { NoEchoRunState } from './noecho.js';
@@ -26,6 +27,7 @@ export function deploy(
 ): Promise<DeployResult> {
   this.recordedImports = [];
   this.recordedOutputReads = [];
+  this.importRecheck = new ImportProducerRecheck(this);
   this.secretsRun = new SecretsRunState();
   this.noEchoRun = new NoEchoRunState();
   this.replacementRun = new ReplacementRunState();

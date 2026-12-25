@@ -218,7 +218,7 @@ async function deploy(opts: {
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: vi.fn(),
     } as never,
-    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
+    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn(), getLockInfo: async () => null, isLockExpired: () => false } as never,
     {
       buildGraph: vi.fn().mockReturnValue({}),
       getExecutionLevels: vi.fn().mockReturnValue(opts.levels),
@@ -789,6 +789,8 @@ describe('a cross-stack consumer (Fn::ImportValue)', () => {
     });
     // Its Description imports a plain export (a VPC id), beside the queue read.
     state.resources['Reader']!.properties['Description'] = 'vpc-123';
+    // Listed already, so the post-save producer check (#9203) reads nothing either.
+    state.imports = [{ exportName: 'p-vpc', sourceStack: 'p', sourceRegion: 'us-east-1' }];
     (template.Resources['Reader']!.Properties as Record<string, unknown>)['Description'] = {
       'Fn::ImportValue': 'p-vpc',
     };

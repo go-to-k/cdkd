@@ -6,7 +6,11 @@ import { markNonRetryable } from '../../retryable-errors.js';
 import { IntrinsicResolutionRefusalError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { ExportIndexEntry, ExportIndexStore } from '../../../state/export-index-store.js';
-import { importableOutputKeys, type StackState } from '../../../types/state.js';
+import {
+  importableOutputKeys,
+  type StackState,
+  type StateImportEntry,
+} from '../../../types/state.js';
 import { sameRegion } from '../../../utils/aws-partition.js';
 import { type ResolverContext, carriesDynamicReference, quotedRender } from '../support.js';
 import { crossStackSourceKey } from '../../secret-redaction.js';
@@ -262,7 +266,8 @@ export async function resolveImportValue(
           context,
           exportName,
           recordName ?? exportingStack,
-          resolver.resolverRegion
+          resolver.resolverRegion,
+          'cloudformation'
         );
       }
       // not-in-class(cfnExport.exportingStackId ? `; exporting stack:
@@ -287,24 +292,38 @@ export async function resolveImportValue(
   );
 }
 
+const cloudFormationImports = new WeakSet<StateImportEntry>();
+
+/** True for an import a CloudFormation export answered: no cdkd record or lock stands behind it. */
+export function isCloudFormationImport(entry: StateImportEntry): boolean {
+  return cloudFormationImports.has(entry);
+}
+
 export function recordImport(
   _resolver: IntrinsicFunctionResolver,
   context: ResolverContext,
   exportName: string,
   producerStack: string,
-  producerRegion: string
+  producerRegion: string,
+  source: 'cdkd' | 'cloudformation' = 'cdkd'
 ): void {
   if (!context.recordedImports) return;
-  const dup = context.recordedImports.some(
+  const dup = context.recordedImports.find(
     (e) =>
       e.exportName === exportName &&
       e.sourceStack === producerStack &&
       sameRegion(e.sourceRegion, producerRegion)
   );
-  if (dup) return;
-  context.recordedImports.push({
+  // A cdkd answer for the same import outranks a CloudFormation one: the producer is then checked.
+  if (dup !== undefined) {
+    if (source === 'cdkd') cloudFormationImports.delete(dup);
+    return;
+  }
+  const entry: StateImportEntry = {
     exportName,
     sourceStack: producerStack,
     sourceRegion: producerRegion,
-  });
+  };
+  if (source === 'cloudformation') cloudFormationImports.add(entry);
+  context.recordedImports.push(entry);
 }

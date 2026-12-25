@@ -179,6 +179,8 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
         releaseLock: vi.fn().mockResolvedValue(undefined),
+        getLockInfo: async () => null,
+        isLockExpired: () => false,
       } as never,
       new DagBuilder(),
       new DiffCalculator(),
@@ -1393,6 +1395,8 @@ describe('DeployEngine - a create-only consumer of a recovered NoEcho output', (
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
         releaseLock: vi.fn().mockResolvedValue(undefined),
+        getLockInfo: async () => null,
+        isLockExpired: () => false,
       } as never,
       new DagBuilder(),
       new DiffCalculator(),

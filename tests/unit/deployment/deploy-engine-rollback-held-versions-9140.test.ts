@@ -263,6 +263,8 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
       {
         acquireLockWithRetry: () => Promise.resolve(true),
         releaseLock: () => Promise.resolve(undefined),
+        getLockInfo: async () => null,
+        isLockExpired: () => false,
       } as never,
       new DagBuilder(),
       new DiffCalculator(),
