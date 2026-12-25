@@ -125,6 +125,14 @@ A destroy that exits `0` can still leave these behind:
 
 - **Resources with `DeletionPolicy: Retain`.** The policy asks cdkd to keep
   them. cdkd no longer tracks them, so delete them in AWS when you are done.
+- **A nested stack with `DeletionPolicy: Retain`.** Like CloudFormation, cdkd
+  keeps it as a stack of its own, named `<parent>-<id>-retained-<hash>`, and
+  prints that name. The same holds for a deploy that removes the row, or a
+  rollback of the row's create. Delete its resources with
+  `cdkd state destroy <that name>`. A row added back under the same id gets a
+  new, empty nested stack. A nested stack that exports values, or whose
+  rollback journal still records failed operations, is not kept. The destroy
+  or deploy fails, and the row stays.
 - **Final snapshots of `DeletionPolicy: Snapshot` resources.** AWS bills for
   them. Delete them in AWS, or pass `--skip-final-snapshot` next time. See
   [final snapshots](cli-destroy-guards.md#deletionpolicy-snapshot-final-snapshots-on-delete-skip-final-snapshot).

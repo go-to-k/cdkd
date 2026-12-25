@@ -200,7 +200,7 @@ export async function detachKeptNestedChild(
   getLogger().info(
     safeMsg`Kept nested stack ${displayStackName(source)} as the stack ${displayStackName(target)} ` +
       safeMsg`(DeletionPolicy: Retain); a new row ${logicalId} starts an empty nested stack. ` +
-      safeMsg`${cdkdRemedy('cdkd destroy')} on that stack deletes the kept resources.`
+      safeMsg`${cdkdRemedy('cdkd state destroy')} on that stack deletes the kept resources.`
   );
   return target;
 }
