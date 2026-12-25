@@ -86,6 +86,7 @@ import {
   wrapSteadyStateError,
   settleService,
 } from './ecs/service-create.js';
+import type { UnassumedRole } from '../../deployment/retryable-errors/late-role-refusal.js';
 import { updateService } from './ecs/service-update.js';
 import {
   deleteService,
@@ -244,6 +245,10 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
   ecsClient?: ECSClient;
   taskDefinitionCreateClient?: ECSClient;
   readonly providerRegion = ambientRegion();
+  /** ARNs of services deleted because ECS could not assume a role, for the engine's next create. */
+  readonly servicesToCreateAgain = new Set<string>();
+  /** Physical ids of services whose update failed for that reason, for the engine's next update. */
+  readonly servicesToRollOutAgain = new Set<string>();
   logger: ConsoleLogger = getLogger().child('ECSProvider');
 
   /**
@@ -544,9 +549,18 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     waitError: unknown,
     cluster: unknown,
     log: MaskedLogSinks,
-    offerNoWait = true
+    offerNoWait = true,
+    unassumed: readonly UnassumedRole[] = []
   ): Error {
-    return wrapSteadyStateError.call(this, logicalId, waitError, cluster, log, offerNoWait);
+    return wrapSteadyStateError.call(
+      this,
+      logicalId,
+      waitError,
+      cluster,
+      log,
+      offerNoWait,
+      unassumed
+    );
   }
 
   settleService(

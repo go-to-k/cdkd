@@ -37,6 +37,13 @@ import {
   mayHaveMadeUnnamed,
   speaksOfPermission,
 } from './retryable-errors/fresh-principal-provenance.js';
+import {
+  LATE_ROLE_REFUSAL_INITIAL_DELAY_MS,
+  LATE_ROLE_REFUSAL_MAX_DELAY_MS,
+  LATE_ROLE_REFUSAL_MAX_RETRIES,
+  lateRoleRefusalOf,
+  type UnassumedRole,
+} from './retryable-errors/late-role-refusal.js';
 import { isNeverClearingRoleRefusal } from './retryable-errors/fresh-role-patterns.js';
 import { isNameCollisionError } from './retryable-errors/name-collision.js';
 import { enclosingDeadlineExpired } from './resource-deadline.js';
@@ -97,6 +104,8 @@ export interface WithRetryOptions {
   replayAmbiguousSocketError?: boolean;
   /** Read at each failure, never up front: a policy can be written while the create is in flight. */
   freshPrincipalAtMs?: FreshPrincipalAtMs;
+  /** When this run last wrote the role AWS says it could not assume. Read at each failure. */
+  freshRoleAtMs?: (role: UnassumedRole) => number | undefined;
   now?: () => number;
 }
 
@@ -143,6 +152,8 @@ export async function withRetry<T>(
   let socketReplayRetries = 0;
   let freshPrincipalRetries = 0;
   let freshPrincipalSleptMs = 0;
+  let lateRoleRetries = 0;
+  let lateRoleSleptMs = 0;
   const now = opts.now ?? Date.now;
   // Latches once an attempt may have created the resource: a later "already exists" must not get a
   // live resource deleted.
@@ -197,17 +208,33 @@ export async function withRetry<T>(
       }
 
       const shapeRefused = isRequestShapeRefusal(error);
+      const lateRole = lateRoleRefusalOf(error);
+      const lateRoleRetry =
+        lateRole !== undefined &&
+        lateRoleRetries < LATE_ROLE_REFUSAL_MAX_RETRIES &&
+        !hasCreatedBeforeFailure(error) &&
+        !isAuxiliaryFailure(error) &&
+        !hasReplayMayCollide(error) &&
+        lateRole.roles.every((role) => {
+          const atMs = opts.freshRoleAtMs?.(role);
+          return (
+            atMs !== undefined && lateRole.acceptedAtMs - atMs < FRESH_PRINCIPAL_OPAQUE_WINDOW_MS
+          );
+        });
       const wordingRetryable =
-        (opts.isRetryable
+        // Only the role's age decides a late refusal: a wording match would repeat it 26 times.
+        lateRole === undefined &&
+        ((opts.isRetryable
           ? opts.isRetryable(classifyText, error)
           : // The refusal quotes the refused value, which can hold a retryable wording.
             !shapeRefused && isRetryableTransientError(error, classifyText)) ||
-        (opts.replayAmbiguousSocketError === true && isAmbiguousSocketError(error));
+          (opts.replayAmbiguousSocketError === true && isAmbiguousSocketError(error)));
       const isFresh = (options: Parameters<FreshPrincipalAtMs>[0]): boolean => {
         const atMs = opts.freshPrincipalAtMs?.(options);
         return atMs !== undefined && now() - atMs < FRESH_PRINCIPAL_OPAQUE_WINDOW_MS;
       };
       const freshPrincipalRefused =
+        lateRole === undefined &&
         !wordingRetryable &&
         !isNeverClearingRoleRefusal(classifyText) &&
         !isNameCollisionError(classifyText) &&
@@ -223,6 +250,7 @@ export async function withRetry<T>(
       const retryable = wordingRetryable || freshPrincipalRefused;
       const propagation =
         defaultSchedule &&
+        lateRole === undefined &&
         (freshPrincipalRefused ||
           isIamPropagationError(classifyText) ||
           isFreshRoleRefusalError(classifyText));
@@ -232,18 +260,20 @@ export async function withRetry<T>(
       const nameCooldown = defaultSchedule && !propagation && isNameCooldownError(classifyText);
       const freshPrincipalOpaque =
         !wordingRetryable &&
+        lateRole === undefined &&
         freshPrincipalRetries < FRESH_PRINCIPAL_OPAQUE_MAX_RETRIES &&
         isOpaqueHandlerFailure(error) &&
         isFresh({ indirect: true });
       if (freshPrincipalOpaque && mayHaveMadeUnnamed(error)) replayMayCollide = true;
       const attemptLimit = sawPropagation ? IAM_PROPAGATION_MAX_RETRIES : maxRetries;
-      if ((!retryable && !freshPrincipalOpaque) || attempt >= attemptLimit) {
+      if ((!retryable && !freshPrincipalOpaque && !lateRoleRetry) || attempt >= attemptLimit) {
         if (
           propagationRetries > 0 ||
           serverErrorRetries > 0 ||
           nameCooldownRetries > 0 ||
           socketReplayRetries > 0 ||
-          freshPrincipalRetries > 0
+          freshPrincipalRetries > 0 ||
+          lateRoleRetries > 0
         ) {
           // Key on the loop's exit condition, not the retry count: an interleaved throttle leaves
           // the count short.
@@ -288,6 +318,13 @@ export async function withRetry<T>(
                 `failure while an IAM principal it references was seconds old`
             );
           }
+          if (lateRoleRetries > 0) {
+            spent.push(
+              `${lateRoleRetries} ${lateRoleRetries === 1 ? 'retry' : 'retries'} over ` +
+                `${(lateRoleSleptMs / 1000).toFixed(2)}s of backoff for an IAM role that AWS ` +
+                `could not use yet`
+            );
+          }
           const summary = (): string =>
             `${shownId}: gave up after ${spent.join(' and ')} - ${message}` +
             formatRetryClassificationSignals(error);
@@ -307,22 +344,27 @@ export async function withRetry<T>(
         throw settle(error);
       }
 
-      const delay = propagation
+      const delay = lateRoleRetry
         ? Math.min(
-            IAM_PROPAGATION_INITIAL_DELAY_MS * Math.pow(2, attempt),
-            IAM_PROPAGATION_MAX_DELAY_MS
+            LATE_ROLE_REFUSAL_INITIAL_DELAY_MS * Math.pow(2, lateRoleRetries),
+            LATE_ROLE_REFUSAL_MAX_DELAY_MS
           )
-        : nameCooldown
+        : propagation
           ? Math.min(
-              NAME_COOLDOWN_INITIAL_DELAY_MS * Math.pow(2, attempt),
-              NAME_COOLDOWN_MAX_DELAY_MS
+              IAM_PROPAGATION_INITIAL_DELAY_MS * Math.pow(2, attempt),
+              IAM_PROPAGATION_MAX_DELAY_MS
             )
-          : freshPrincipalOpaque
+          : nameCooldown
             ? Math.min(
-                FRESH_PRINCIPAL_OPAQUE_INITIAL_DELAY_MS * Math.pow(2, freshPrincipalRetries),
-                FRESH_PRINCIPAL_OPAQUE_MAX_DELAY_MS
+                NAME_COOLDOWN_INITIAL_DELAY_MS * Math.pow(2, attempt),
+                NAME_COOLDOWN_MAX_DELAY_MS
               )
-            : Math.min(initialDelayMs * Math.pow(2, attempt), maxDelayMs);
+            : freshPrincipalOpaque
+              ? Math.min(
+                  FRESH_PRINCIPAL_OPAQUE_INITIAL_DELAY_MS * Math.pow(2, freshPrincipalRetries),
+                  FRESH_PRINCIPAL_OPAQUE_MAX_DELAY_MS
+                )
+              : Math.min(initialDelayMs * Math.pow(2, attempt), maxDelayMs);
       const backoffThroughThisAttemptMs = propagation
         ? propagationSleptMs + delay
         : propagationSleptMs;
@@ -343,6 +385,12 @@ export async function withRetry<T>(
         }) - ${message}`
       );
 
+      if (lateRoleRetry) {
+        opts.logger?.warn?.(
+          `${shownId}: AWS could not use an IAM role this deploy had just written; trying again in ${delay / 1000}s`
+        );
+      }
+
       for (let waited = 0; waited < delay; waited += 1000) {
         if (opts.isInterrupted?.()) {
           // The interrupt error must inherit the created-before-failure mark, or the resource is
@@ -357,7 +405,10 @@ export async function withRetry<T>(
       }
       if (pastDeadline()) throw settle(error);
 
-      if (propagation) {
+      if (lateRoleRetry) {
+        lateRoleRetries++;
+        lateRoleSleptMs += delay;
+      } else if (propagation) {
         propagationRetries++;
         propagationSleptMs = backoffThroughThisAttemptMs;
       } else if (nameCooldown) {

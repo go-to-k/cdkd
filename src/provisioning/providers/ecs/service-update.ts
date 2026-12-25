@@ -29,6 +29,8 @@ import {
 import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { markKeptRemovalRead } from './service-readback.js';
 import { readConfigString } from '../../config-shape.js';
+import { unassumedRolesOf } from './unassumed-roles.js';
+import { markLateRoleRefusal } from '../../../deployment/retryable-errors/late-role-refusal.js';
 import { withKeptServiceRemovals, type ServiceRemovedReferents } from './service-removal-keep.js';
 import { resetRemovedDeploymentAlarms } from './convert-service.js';
 import { sameServiceRole } from './service-readback.js';
@@ -490,6 +492,11 @@ async function updateServiceInPlace(
           forceNewDeployment,
         })
       );
+    const rollOutAgain =
+      this.servicesToRollOutAgain.delete(physicalId) && !replayingState && !desiredFromAwsReadback;
+    const deploymentsBefore = rollOutAgain
+      ? await deploymentIdsOf(client, properties['Cluster'] as string | undefined, physicalId)
+      : undefined;
     let response;
     try {
       response = await sendUpdate(forceNewDeploymentInput);
@@ -506,6 +513,13 @@ async function updateServiceInPlace(
       );
       response = await sendUpdate(true);
     }
+    // ECS starts no deployment for what the failed attempt already left on the service.
+    if (deploymentsBefore !== undefined && forceNewDeploymentInput !== true) {
+      const started = requestedRolloutOf(response.service)?.deploymentId;
+      if (started !== undefined && deploymentsBefore.has(started))
+        response = await sendUpdate(true);
+    }
+    const acceptedAtMs = Date.now();
 
     const service = response.service;
     if (
@@ -529,13 +543,14 @@ async function updateServiceInPlace(
       );
     }
 
+    const requested = requestedRolloutOf(service);
     try {
       await this.settleService(
         logicalId,
         service?.serviceName ?? physicalId,
         properties['Cluster'] as string | undefined,
         log,
-        requestedRolloutOf(service),
+        requested,
         desiredFromAwsReadback
           ? 'a drift revert does not wait for it'
           : controllerSkipsWait(properties)
@@ -548,7 +563,26 @@ async function updateServiceInPlace(
           `${this.wrapSteadyStateError(logicalId, waitError, properties['Cluster'], log, false).message} The rollback update was applied; continuing.`
         );
       } else {
-        throw this.wrapSteadyStateError(logicalId, waitError, properties['Cluster'], log);
+        const unassumed = await unassumedRolesOf.call(
+          this,
+          waitError,
+          requested,
+          properties['Cluster'] as string | undefined,
+          physicalId,
+          log
+        );
+        if (unassumed.length > 0 && waitError instanceof Error) {
+          markLateRoleRefusal(waitError, { roles: unassumed, acceptedAtMs });
+          this.servicesToRollOutAgain.add(physicalId);
+        }
+        throw this.wrapSteadyStateError(
+          logicalId,
+          waitError,
+          properties['Cluster'],
+          log,
+          true,
+          unassumed
+        );
       }
     }
 
@@ -583,6 +617,24 @@ function isForceNewDeploymentRefusal(error: unknown): boolean {
     error.name === 'InvalidParameterException' &&
     error.message.includes('must force a new deployment')
   );
+}
+
+/** An unreadable service counts as unchanged: the caller compares the answer with these. */
+async function deploymentIdsOf(
+  client: ReturnType<ECSProvider['getClient']>,
+  cluster: string | undefined,
+  service: string
+): Promise<{ has(id: string): boolean }> {
+  try {
+    const response = await client.send(
+      new DescribeServicesCommand({ cluster, services: [service] })
+    );
+    const deployments = response.services?.[0]?.deployments;
+    if (deployments !== undefined) return new Set(deployments.map((d) => d.id ?? ''));
+  } catch {
+    // fall through
+  }
+  return { has: () => true };
 }
 
 async function readLiveLaunchType(
