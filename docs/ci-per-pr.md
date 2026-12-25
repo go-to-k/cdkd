@@ -182,7 +182,7 @@ List every stack in the state bucket on a schedule, and compare the list with
 your open pull requests:
 
 ```bash
-cdkd state list --json
+npx @cdkd/cli state list --json
 ```
 
 ### Delete assets no stack uses
@@ -192,8 +192,8 @@ them. `cdkd gc` deletes them. Preview first, then delete; a scheduled job
 has no terminal for the confirmation prompt, so it passes `--yes`:
 
 ```bash
-cdkd gc --older-than 30d --dry-run
-cdkd gc --older-than 30d --yes
+npx @cdkd/cli gc --older-than 30d --dry-run
+npx @cdkd/cli gc --older-than 30d --yes
 ```
 
 `cdkd gc` stops without deleting anything while any stack is locked, so
@@ -204,7 +204,7 @@ schedule it outside the hours when deploys run.
 Publish the URL as a stack output, and read it back in the workflow:
 
 ```bash
-cdkd state show WebApp-pr-123 --json
+npx cdkd state show WebApp-pr-123 --json
 ```
 
 ### Check a PR without deploying
