@@ -48,6 +48,7 @@ describe('the injected credential chain is built with the agreed arguments', () 
   it('is not constructed at all on the unproxied path', () => {
     expect(awsClientDefaults({ profile: 'dev' })).toEqual({
       requestHandler: expect.any(NodeHttpHandler),
+      logger: expect.any(Object),
     });
     expect(defaultProviderSpy).not.toHaveBeenCalled();
   });

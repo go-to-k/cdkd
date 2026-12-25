@@ -87,6 +87,8 @@ export interface ApplyRevertUpdateArgs {
     }
   >;
   settledByRevert: Map<string, ResourceState>;
+  /** What failed updates sent, from the journal: a read hides some of it. */
+  sentByFailedUpdates: () => Promise<ReadonlyMap<string, ReadonlyArray<Record<string, unknown>>>>;
   outcome: DriftedOutcome;
   stateResource: ResourceState;
   provider: ResourceProvider;
@@ -615,6 +617,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       narrowedByLogicalId,
       reRecordedByLogicalId,
       settledByRevert,
+      sentByFailedUpdates: args.sentByFailedUpdates,
       outcome,
       stateResource,
       provider,

@@ -30,6 +30,8 @@ export interface UnsettledRevertHooks {
   };
   stillRunning: (logicalId: string) => Promise<boolean> | undefined;
   recordMarks: (logicalId: string) => void;
+  /** AWS accepted a write of the failed update that its marks may not describe. */
+  acceptedWrite?: (logicalId: string) => boolean;
   onReverted: (logicalId: string, settled: ReadonlySet<string>) => void;
 }
 
@@ -56,6 +58,8 @@ type RevertVerdict = 'settled' | 'moving' | 'interrupted' | 'call-running' | 'er
  * run's keys converge from AWS, and only an item its accepted calls added
  * (`unsettledItems`) and the restored bag does not declare is removed. The
  * arm's own post-check (`withUnprovenUnsettled`) clears a name only on proof.
+ * An update with a write no mark describes (`acceptedWrite`) is undone from
+ * what it sent, as `--revert-failed` does, except the keys it did mark.
  *
  * A key still moving at the bound, a call that has not returned, or a revert
  * that fails or is skipped keeps the record's names and the journal entry,
@@ -96,6 +100,8 @@ export async function revertUnsettledFailedUpdates(
     );
     return { names, items, lateSuccess: false };
   };
+  const asSent = (op: FailedOperation): boolean =>
+    op.attemptedProperties !== undefined && hooks.acceptedWrite?.(op.logicalId) === true;
   const candidates: Array<{
     index: number;
     op: FailedOperation;
@@ -107,7 +113,7 @@ export async function revertUnsettledFailedUpdates(
     if (failedOpOwnRecord(op, stateResources) === undefined) return;
     const own = ownMarks(op.logicalId);
     const running = hooks.stillRunning(op.logicalId);
-    if (own.names.size === 0 && running === undefined) return;
+    if (own.names.size === 0 && running === undefined && !asSent(op)) return;
     if (classifyFailedOp(op, stateResources, [...failedOperations]) !== 'revert-failed-update') {
       return;
     }
@@ -174,7 +180,7 @@ export async function revertUnsettledFailedUpdates(
         if (returned === 'interrupted') return returned;
         hooks.recordMarks(op.logicalId);
         candidate.own = { ...ownMarks(op.logicalId), lateSuccess: succeeded };
-        if (!succeeded && candidate.own.names.size === 0) return 'none';
+        if (!succeeded && candidate.own.names.size === 0 && !asSent(op)) return 'none';
       }
       try {
         return await waitForUnsettledSettled(identity());
@@ -216,7 +222,12 @@ export async function revertUnsettledFailedUpdates(
   if (ready.length === 0 || out.interrupted) return out;
 
   const ops = ready.map(({ op }) => ({ ...op }));
-  const own = new Map(ready.map(({ op, own: marks }) => [op.logicalId, marks]));
+  const marksOf = (sent: boolean): Map<string, OwnUnsettled> =>
+    new Map(
+      ready
+        .filter(({ op }) => asSent(op) === sent)
+        .map(({ op, own: marks }) => [op.logicalId, marks])
+    );
   const replay = await withPrintingSecrets(
     replayPrintingBag(
       deps,
@@ -228,7 +239,8 @@ export async function revertUnsettledFailedUpdates(
         emitEnvelope: options.emitEnvelope,
         inlinePolicyWriters: options.inlinePolicyWriters,
         isInterrupted,
-        previousFromRecord: own,
+        previousFromRecord: marksOf(false),
+        ownUpdateAsSent: marksOf(true),
         ...options.cleanup,
       })
   );

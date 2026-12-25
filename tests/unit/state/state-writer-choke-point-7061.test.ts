@@ -92,7 +92,7 @@ const SITES: Record<string, Site> = {
   },
   [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:41526ccfc9>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
   ['src/deployment/cc-pending-requests.ts#settlePending#<callback:c9c6248da5>']: { kind: 'carry', why: CC_SETTLE, count: 1 },
-  [`${ENGINE}/execute/own-update-marks.ts#journalOwnUpdateMarks#<callback:876f6cdfb3>`]: {
+  [`${ENGINE}/execute/own-update-marks.ts#journalOwnUpdateMarks#<callback:f35cfcec19>`]: {
     kind: 'carry',
     why: 'rewrites an operation already journaled: sets or clears ownUpdateMarked, a boolean',
     count: 1,

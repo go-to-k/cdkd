@@ -116,6 +116,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
   // A failed revert is asked for no other mark: a later --revert reads the rest from AWS.
   const owedByFailure = owedMarks();
   try {
+    const readsHidden = convergeNames.size > 0 && provider.unsettledReadHides !== undefined;
+    const sent = readsHidden
+      ? ((await args.sentByFailedUpdates()).get(outcome.logicalId) ?? [])
+      : [];
     const revertPrevious = await settleUnsettledPrevious({
       provider,
       logicalId: outcome.logicalId,
@@ -126,6 +130,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       attemptedItems: withoutHeldBeforeItems(unsettledItemsOf(stateResource)),
       previous: outcome.awsProperties,
       desired: newProperties,
+      sent,
+      warn: (message) => logger.warn(maskSecretsInText(message, secrets)),
     });
     // Cloud Control replaces each rule list it sends whole, dropping standalone sibling rules, so
     // refuse.

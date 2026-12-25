@@ -348,6 +348,16 @@ if [[ "${PRIMARY_V6_ENI}" != eni-?* ]] ||
   echo "FAIL: expected a primary IPv6 address before removal (#8040)" >&2
   exit 1
 fi
+COUNT_ENI=$(physical_id CountEni)
+PREFIX_COUNT_ENI=$(physical_id PrefixCountEni)
+assert_count_enis() { # usage: assert_count_enis <addresses> <prefixes>
+  local held
+  [ "$(physical_id CountEni) $(physical_id PrefixCountEni)" = "${COUNT_ENI} ${PREFIX_COUNT_ENI}" ] ||
+    { echo "FAIL: CountEni or PrefixCountEni was replaced (#9322)" >&2; exit 1; }
+  held="$(eni_field "${COUNT_ENI}" '.PrivateIpAddresses | length') $(eni_field "${PREFIX_COUNT_ENI}" '.Ipv4Prefixes | length')"
+  [ "${held}" = "$1 $2" ] || { echo "FAIL: the interfaces hold '${held}' addresses and prefixes, expected '$1 $2' (#9322)" >&2; exit 1; }
+}
+assert_count_enis 2 1
 PREFIX_ENI=$(physical_id PrefixEni)
 TRACKING_ENI=$(physical_id TrackingEni)
 if [[ "${PREFIX_ENI}" != eni-?* || "${TRACKING_ENI}" != eni-?* ]] ||
@@ -594,6 +604,8 @@ if [ "${P2B_PRE_ENI}" != "10.0.0.200:true 10.0.0.201:false" ] || [ "${P2B_PRE_RE
   echo "FAIL: Phase 2b premise: ${ENI_ID} must hold 10.0.0.201 live and in the record before the unassign, got live '${P2B_PRE_ENI}', record '${P2B_PRE_RECORD}' (issue #7099)" >&2
   exit 1
 fi
+assert_count_enis 3 2
+echo "    OK: ${COUNT_ENI} and ${PREFIX_COUNT_ENI} took a higher count in place (#9322)"
 echo "==> Phase 2b: drop the secondary 10.0.0.201 from SecondaryIpEni"
 P2B_CALLS_DIR="$(mktemp -d -t cdkd-ec2-vpc-p2b-calls.XXXXXX)"
 P2B_CALLS="${P2B_CALLS_DIR}/calls.jsonl"

@@ -152,6 +152,15 @@ export class Ec2VpcStack extends cdk.Stack {
       subnetId: allocationSubnet.ref,
       ...(!isRemoval && { ipv4PrefixCount: 1 }),
     });
+    // go-to-k/cdkd#9322: AWS assigns the addresses, so the read model lists them beside the count.
+    new ec2.CfnNetworkInterface(this, 'CountEni', {
+      subnetId: allocationSubnet.ref,
+      secondaryPrivateIpAddressCount: isRemoval ? 2 : 1,
+    });
+    new ec2.CfnNetworkInterface(this, 'PrefixCountEni', {
+      subnetId: allocationSubnet.ref,
+      ipv4PrefixCount: isRemoval ? 2 : 1,
+    });
     new ec2.CfnNetworkInterface(this, 'TrackingEni', {
       subnetId: allocationSubnet.ref,
       ...(!isRemoval && {

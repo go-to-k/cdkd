@@ -159,7 +159,7 @@ import {
 import { resolveDynamicReferences } from '../../../src/deployment/intrinsic-resolver/dynamic-refs.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler), logger: expect.anything() };
 
 const AMBIENT_REGION = 'us-east-1';
 const STACK_REGION = 'ap-northeast-1';

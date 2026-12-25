@@ -48,8 +48,10 @@ vi.mock('../../../src/utils/aws-clients.ts', () => ({
 }));
 const mockSaveState = vi.fn(async (..._args: unknown[]) => '"etag-2"');
 const mockGetState = vi.fn<() => Promise<{ state: StackState; etag: string } | null>>();
+const mockLoadJournal = vi.fn(async (): Promise<unknown> => null);
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
+    loadRollbackJournal: mockLoadJournal,
     destroyClient: vi.fn(),
     getState: mockGetState,
     listStacks: vi.fn(async () => [{ stackName: 'TestStack', region: 'us-east-1' }]),
@@ -125,7 +127,8 @@ async function runDrift(
     names: ReadonlySet<string>,
     recordedProperties?: Record<string, unknown>
   ) => Promise<ReadonlySet<string>>,
-  revertLands = true
+  revertLands = true,
+  overrides: Record<string, unknown> = {}
 ): Promise<{
   stdout: string;
   saved: StackState | undefined;
@@ -164,6 +167,7 @@ async function runDrift(
         recordedProperties?: Record<string, unknown>
       ) => inTransition(names, recordedProperties),
     }),
+    ...overrides,
   }));
   const chunks: string[] = [];
   const original = process.stdout.write.bind(process.stdout);
@@ -417,6 +421,94 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     );
     expect(unproven.updates).toBe(1);
     expect(unproven.saved).toBeUndefined();
+  });
+
+  describe('a member the read hides, which only a failed update sent (go-to-k/cdkd#9327)', () => {
+    const unsettled = {
+      drifted: {
+        properties: { DeliveryStreamName: 'drifted', DeliveryStreamType: 'DirectPut', [ENC]: { K: 1 } },
+        observedProperties: { DeliveryStreamName: 'drifted', DeliveryStreamType: 'DirectPut', [ENC]: { K: 1 } },
+        unsettledProperties: [ENC],
+      },
+    };
+    const run = async (hides: boolean, held = 'sent', record: object = unsettled) => {
+      const previous: unknown[] = [];
+      const update = vi.fn(async (...sent: unknown[]) => {
+        previous.push((sent[4] as Record<string, unknown>)[ENC]);
+        return { physicalId: 'drifted', attributes: {} };
+      });
+      const result = await runDrift(stateWith(record), ['--revert', '--yes'], undefined, undefined, true, {
+        readCurrentState: async (physicalId: string) => ({
+          DeliveryStreamName: physicalId,
+          DeliveryStreamType: physicalId === 'drifted' && previous.length === 0 ? 'Other' : 'DirectPut',
+          ...(physicalId === 'drifted' && { [ENC]: { K: 1 } }),
+        }),
+        readUnsettled: async (...args: unknown[]) => {
+          const declared = (args[4] as Record<string, Record<string, unknown>>)[ENC]!;
+          return { [ENC]: { K: 1, ...('Hidden' in declared && previous.length === 0 && { Hidden: held }) } };
+        },
+        ...(hides && { unsettledReadHides: (path: string) => path === `${ENC}.Hidden` }),
+        update,
+      });
+      return { ...result, previous };
+    };
+    const journal = {
+      segments: [
+        {
+          operations: [],
+          failedOperations: [
+            {
+              logicalId: 'Drifted',
+              changeType: 'UPDATE',
+              resourceType: TYPE,
+              physicalId: 'drifted',
+              previousState: {
+                physicalId: 'drifted',
+                resourceType: TYPE,
+                properties: unsettled.drifted.properties,
+              },
+              ownUpdateMarked: true,
+              attemptedProperties: { DeliveryStreamName: 'drifted', [ENC]: { K: 2, Hidden: 'sent' } },
+            },
+          ],
+        },
+      ],
+    };
+
+    it('--revert takes it back', async () => {
+      mockLoadJournal.mockResolvedValue(journal);
+      const { previous, saved } = await run(true);
+      expect(previous).toEqual([{ K: 1, Hidden: 'sent' }]);
+      expect(saved?.resources['Drifted']?.unsettledProperties).toBeUndefined();
+    });
+
+    it('--revert leaves one AWS holds at another value, and says so', async () => {
+      mockLoadJournal.mockResolvedValue(journal);
+      logLines.length = 0;
+      expect((await run(true, 'theirs')).previous).toEqual([{ K: 1 }]);
+      expect(logLines.join('\n')).toContain(`${ENC}.Hidden`);
+    });
+
+    it('--revert reads no journal for a resource with nothing unsettled', async () => {
+      mockLoadJournal.mockClear();
+      const { unsettledProperties: _none, ...drifted } = unsettled.drifted;
+      expect((await run(true, 'sent', { drifted })).previous).toHaveLength(1);
+      expect(mockLoadJournal).not.toHaveBeenCalled();
+    });
+
+    it('--revert reads no journal for a provider that hides nothing', async () => {
+      mockLoadJournal.mockClear();
+      expect((await run(false)).previous).toEqual([{ K: 1 }]);
+      expect(mockLoadJournal).not.toHaveBeenCalled();
+    });
+
+    it('--revert reverts nothing and keeps the mark when the journal cannot be read', async () => {
+      mockLoadJournal.mockRejectedValueOnce(new Error('no journal access'));
+      const { previous, saved } = await run(true);
+      expect(previous).toEqual([]);
+      expect(saved).toBeUndefined();
+      expect(logLines.join('\n')).toContain('no journal access');
+    });
   });
 
   it('a failed --revert writes nothing, so the record keeps the field', async () => {

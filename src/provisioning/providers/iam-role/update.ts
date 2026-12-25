@@ -1,3 +1,4 @@
+import { unlessGone } from '../iam-unless-gone.js';
 import { diffPrincipalNames } from '../../iam-policy-targets.js';
 import {
   prepareRespell,
@@ -443,11 +444,13 @@ export async function updateManagedPolicies(
 
   for (const policyArn of removed) {
     throwIfDeadlineExpired();
-    await this.iamClient.send(
-      new DetachRolePolicyCommand({
-        RoleName: roleName,
-        PolicyArn: policyArn,
-      })
+    await unlessGone(() =>
+      this.iamClient.send(
+        new DetachRolePolicyCommand({
+          RoleName: roleName,
+          PolicyArn: policyArn,
+        })
+      )
     );
     recordOwnWriteRemoval(ROLE_TYPE, roleName, 'ManagedPolicyArns', policyArn);
     log.debug(`Detached managed policy ${v(policyArn)}`);
@@ -533,11 +536,13 @@ export async function updateInlinePolicies(
       continue;
     }
     throwIfDeadlineExpired();
-    await this.iamClient.send(
-      new DeleteRolePolicyCommand({
-        RoleName: roleName,
-        PolicyName: policyName,
-      })
+    await unlessGone(() =>
+      this.iamClient.send(
+        new DeleteRolePolicyCommand({
+          RoleName: roleName,
+          PolicyName: policyName,
+        })
+      )
     );
     recordOwnWriteRemoval(ROLE_TYPE, roleName, 'Policies', policyName);
     log.debug(`Deleted inline policy ${v(policyName)}`);
