@@ -43,7 +43,7 @@ import type { AuthorizerCache } from '../../../local/authorizer-cache.js';
 import { createJwksCache } from '../../../local/cognito-jwt.js';
 import { defaultCredentialsLoader, type CredentialsLoader } from '../../../local/sigv4-verify.js';
 import { singleFlight } from '../../../utils/single-flight.js';
-import { safeMsg } from '../../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
   writeProfileCredentialsFile,
   type ProfileCredentialsFile,
@@ -85,7 +85,9 @@ export function formatServerListeningBanner(
   pathSuffix: string,
   label: string
 ): string {
-  return `Server listening on ${scheme}://${formatAuthority(host, port)}${pathSuffix}  (${label})\n`;
+  // cdkd-raw-beside-safe: `scheme` is one of four literals, and the authority is the bound host
+  // and numeric port; `label` and `pathSuffix` come from the template.
+  return `Server listening on ${scheme}://${formatAuthority(host, port)}${displaySafe(pathSuffix)}  (${displaySafe(label)})\n`;
 }
 
 export async function localStartApiCommand(
@@ -151,9 +153,6 @@ export async function localStartApiCommand(
   const inlineTmpDirs = new Set<string>();
   const layerTmpDirs = new Set<string>();
   let profileCredsFile: ProfileCredentialsFile | undefined;
-  // Set as soon as the tmpdir exists, so a force-exit mid-write can name it; cleared only when a
-  // failed write removed the dir, not on a normal dispose.
-  let credsHostPath: string | undefined;
   // One authorizer cache per stack: cdk-local keys verdicts by bare logical id, so sharing leaks
   // Allows across stacks.
   const authorizerCaches = new Map<string, AuthorizerCache>();
@@ -299,14 +298,7 @@ export async function localStartApiCommand(
     // never the `--role-arn` role. The same identity the env-var overlay writes;
     // the mounted file is the additive channel for `fromIni({ profile })`.
     if (options.profile && profileCredentials && !profileCredsFile) {
-      profileCredsFile = await writeProfileCredentialsFile(options.profile, profileCredentials, {
-        onDirCreated: (hostPath) => {
-          credsHostPath = hostPath;
-        },
-        onDirRemoved: () => {
-          credsHostPath = undefined;
-        },
-      });
+      profileCredsFile = await writeProfileCredentialsFile(options.profile, profileCredentials);
     }
 
     const specs = await buildServedLambdaSpecs(
@@ -562,7 +554,7 @@ export async function localStartApiCommand(
     if (shutdownStarted) {
       if (!forceExitArmed) {
         forceExitArmed = true;
-        logger.warn(forceExitShutdownWarning(signal, credsHostPath));
+        logger.warn(forceExitShutdownWarning(signal));
         process.exit(130);
       }
       return;
