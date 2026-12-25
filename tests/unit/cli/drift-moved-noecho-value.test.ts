@@ -815,6 +815,7 @@ describe('a secret that left its key in AWS', () => {
         one,
         typeof two === 'string' ? two : { ...two, [two.Key ? 'Key' : 'Id']: 'renamed' },
       ],
+      'the secret one removed': ([one]) => [one],
       'the secret one duplicated': ([one, two]) => [
         one,
         two,
@@ -1167,26 +1168,115 @@ describe('a secret that left its key in AWS', () => {
       expect((await verdictOf(h, saved)).exit).toBe(0);
     });
 
-    it.each(filledRows)('%s, %s: an edit by hand before the first snapshot leaves the property as recorded', async (name, kind) => {
+    it.each(filledRows)('%s, %s: an edit by hand before the first snapshot shows and saves no secret', async (name, kind) => {
       const { publicOf, member } = FILLED[name]!;
       const { secret } = KINDS[kind]!;
       const h = await deployFilled(name, kind);
       const before = structuredClone(h.live);
-      const byHand: Record<string, (items: any[]) => void> = {
-        'an item added': (items) => void items.push({ ...structuredClone(items.at(-1)), Name: 'added-by-hand', Id: 'added-by-hand' }),
-        'a declared text changed': (items) => void (publicOf(items)[member] = 'put by hand'),
-        'the secret in a key name': (items) => void (publicOf(items)[`k-${secret}`] = 5),
+      const replaced = (items: any[]): any[] => JSON.parse(JSON.stringify(items).replace(JSON.stringify(secret), JSON.stringify(publicOf(items)[member])));
+      const byHand: Record<string, { change: (items: any[]) => void; isKept: boolean }> = {
+        'an item added': { change: (items) => void items.push({ ...structuredClone(items.at(-1)), Name: 'added-by-hand', Id: 'added-by-hand' }), isKept: false },
+        'a declared text changed': { change: (items) => void (publicOf(items)[member] = 'put by hand'), isKept: false },
+        'the secret moved to a new member': { change: (items) => void Object.assign(items[0], replaced(items)[0], { Added: secret }), isKept: true },
+        'the secret in a key name': { change: (items) => void (publicOf(items)[`k-${secret}`] = 5), isKept: true },
+        'the item of the secret removed': { change: (items) => void items.splice(0, 1), isKept: true },
       };
-      for (const [what, change] of Object.entries(byHand)) {
+      for (const [what, { change, isKept }] of Object.entries(byHand)) {
         h.live = structuredClone(before);
         edit(h, (live) => change(live['Own'].Origins));
         for (const saver of SAVERS) {
           const saved = await savedBy(saver, h, h.states.get(STACK)!);
-          expect(log.lines.filter((line) => line.includes('Own left as recorded')), `${what}, ${saver}`).toHaveLength(1);
+          const note = isKept ? 'Own left as recorded' : 'Own saved with';
+          expect(log.lines.filter((line) => line.includes(note)), `${what}, ${saver}`).toHaveLength(1);
           expect(shows([log.lines, saved.resources['R']], secret), `${what}, ${saver}`).toBe(false);
-          expect((await verdictOf(h, saved)).exit, `${what}, ${saver}`).toBe(1);
+          expect((await verdictOf(h, saved)).exit, `${what}, ${saver}`).toBe(isKept ? 1 : 0);
         }
       }
+    });
+
+    /** Lists in which AWS spells a declared public text anew, or adds an item or a key itself. */
+    const RESPELLED: Record<string, { items: (secret: unknown) => any[]; read: (items: any[]) => any[]; later: (items: any[]) => void }> = {
+      'principal of a statement': {
+        items: (secret) => [{ Sid: 'one', Effect: 'Allow', Principal: { AWS: '111122223333' }, Action: 's3:GetObject', Condition: { StringLike: { 'aws:Referer': secret } } }],
+        read: ([one]) => [{ ...one, Principal: { AWS: 'arn:aws:iam::111122223333:root' } }],
+        later: ([one]) => void (one.Action = 's3:PutObject'),
+      },
+      'header of a rule in lower case': {
+        items: (secret) => [
+          { Name: 'one', Statement: { ByteMatchStatement: { SearchString: secret, FieldToMatch: { SingleHeader: { Name: 'X-Origin' } } } } },
+          { Name: 'two', Statement: { GeoMatchStatement: { CountryCodes: ['JP'] } } },
+        ],
+        read: ([one, two]) => {
+          const own = structuredClone(one);
+          own.Statement.ByteMatchStatement.FieldToMatch.SingleHeader.Name = 'x-origin';
+          return [own, two];
+        },
+        later: ([, two]) => void (two.Name = 'three'),
+      },
+      'hosts beside a header value, in one member': {
+        items: (secret) => [
+          { Field: 'host-header', Values: ['Www.Example.com', 'b.example.com'] },
+          { Field: 'http-header', Values: [secret] },
+        ],
+        read: ([one, two]) => [{ ...one, Values: one.Values.map((own: string) => own.toLowerCase()) }, two],
+        later: ([one]) => void (one.Field = 'path-pattern'),
+      },
+      'records with a trailing dot': {
+        items: (secret) => [{ Name: 'www.example.com', ResourceRecords: [secret] }, { Name: 'b.example.com.', ResourceRecords: ['1.2.3.4'] }],
+        read: ([one, two]) => [{ ...one, Name: 'www.example.com.' }, two],
+        later: ([, two]) => void (two.Name = 'c.example.com.'),
+      },
+      'an item AWS adds': {
+        items: (secret) => [{ Name: 'one', Value: 'as-is' }, { Name: 'token', Value: secret }],
+        read: (items) => [{ Name: 'added-by-aws', Value: 'a text' }, ...items],
+        later: (items) => void (items.at(-2).Value = 'put by hand'),
+      },
+      'keys of the options of a log': {
+        items: (secret) => [{ Name: 'web', LogConfiguration: { LogDriver: 'splunk', Options: { 'splunk-token': secret, 'splunk-url': 'https://s' } } }],
+        read: ([one]) => {
+          const own = structuredClone(one);
+          Object.assign(own.LogConfiguration.Options, { mode: 'non-blocking', 'max-buffer-size': '10m' });
+          return [{ ...own, S3Config: { URI: 's3://b', TTL: 86400 } }];
+        },
+        later: ([one]) => void (one.LogConfiguration.Options['splunk-url'] = 'https://t'),
+      },
+      'members in camel case': {
+        items: (secret) => [{ clientId: 'app', clientSecret: secret }],
+        read: ([one]) => [{ ...one, sessionName: 'by-aws', timeout: 86400 }],
+        later: ([one]) => void (one.clientId = 'other'),
+      },
+    };
+    const respelledRows = Object.keys(RESPELLED).flatMap((name) => FILLED_KINDS.map((kind) => [name, kind] as const));
+    it.each(respelledRows)('%s, %s: a first snapshot is no drift, though AWS spells the list anew', async (name, kind) => {
+      const { items, read, later: edited } = RESPELLED[name]!;
+      const { value, secret } = KINDS[kind]!;
+      const h = await movedReadbackHarness({
+        ...PLAIN_ROUTE,
+        render: ({ Own, ...rest }) => ({ ...rest, Own: { ...Own, Origins: read(Own.Origins) } }),
+      });
+      await h.deploy({ Own: { Origins: items(value), Comment: 'as-is' } }, { capture: false, extra: EXTRA });
+      const before = structuredClone(h.live);
+      const check = async (what: string, saved: StackState): Promise<void> => {
+        expect(log.lines.filter((line) => line.includes('left as recorded')), what).toEqual([]);
+        expect(shows([log.lines, saved.resources['R']], secret), what).toBe(false);
+        expect((await verdictOf(h, saved)).exit, what).toBe(0);
+        // The next re-read finds the snapshot, and still nothing to report.
+        const again = await savedBy('refresh-observed', h, saved);
+        expect(log.lines.filter((line) => line.includes('left as recorded')), `${what}, again`).toEqual([]);
+        expect((await verdictOf(h, again)).exit, `${what}, again`).toBe(0);
+        edit(h, (live) => edited(live['Own'].Origins));
+        const { output, exit } = await verdictOf(h, saved);
+        expect([exit, shows(output, secret)], `${what}, a later edit`).toEqual([1, false]);
+      };
+      for (const saver of SAVERS) {
+        h.live = structuredClone(before);
+        await check(saver, await savedBy(saver, h, h.states.get(STACK)!));
+      }
+      h.live = structuredClone(before);
+      edit(h, (live) => void (live['Own'].Comment = 'comment by hand'));
+      const output = await drift(h, h.states.get(STACK)!, ['--accept', '--yes']);
+      expect(shows(output, secret)).toBe(false);
+      await check('accept', mockSaveState.mock.calls.at(-1)![2]);
     });
 
     const ROTATIONS: Record<string, (items: any[], secret: string) => void> = {
@@ -1235,10 +1325,14 @@ describe('a secret that left its key in AWS', () => {
         for (const saver of SAVERS) {
           const saved = await savedBy(saver, h, state);
           expect(shows([log.lines, saved.resources['R']], secret), `${kind} ${saver}`).toBe(false);
-          // A first snapshot saves the text of a member that AWS can have added as the mask.
-          const isFilled = name === 'moved to a new member' && snapshot === 'none';
+          // A first snapshot masks each new text, and so does one that masks every item already.
+          const isFilled =
+            (snapshot === 'none' && name !== 'moved into a key name') ||
+            (isMasked && ['moved to a public item', 'its number and a public text edited'].includes(name));
           expect(log.lines.filter((line) => line.includes(isFilled ? 'Own saved with' : 'Own left as recorded')), `${kind} ${saver}`).toHaveLength(1);
-          if (!isMasked && !isFilled) expect((await verdictOf(h, saved)).exit, `${kind} ${saver}`).toBe(1);
+          const { exit } = await verdictOf(h, saved);
+          if (isFilled) expect(exit, `${kind} ${saver}`).toBe(0);
+          else if (!isMasked) expect(exit, `${kind} ${saver}`).toBe(1);
         }
       }
     });
@@ -1280,20 +1374,20 @@ describe('a secret that left its key in AWS', () => {
       expect((await verdictOf(h, masked)).exit).not.toBe(1);
       for (const saver of SAVERS) {
         await savedBy(saver, h, masked);
-        expect(log.lines.filter((line) => line.includes('Own left as recorded')), saver).toHaveLength(1);
+        expect(log.lines.filter((line) => line.includes('Own saved with')), saver).toHaveLength(1);
       }
     });
 
     const steps = (
       [
-        ['unnamed', 'one added last'],
-        ['unnamed', 'the secret one duplicated'],
-        ['texts', 'the public one edited'],
+        ['unnamed', 'one added last', true],
+        ['unnamed', 'the secret one duplicated', true],
+        ['unnamed', 'the secret one removed', false],
+        ['texts', 'the secret one removed', false],
       ] as const
-    ).flatMap(([list, name]) =>
-      ['accept', ...SAVERS].flatMap((saver) =>
-        [true, false].filter((capture) => !capture || (saver !== 'accept' && list !== 'texts')).map((capture) => [list, name, saver, capture] as const)
-      )
+    ).flatMap(([list, name, capture]) =>
+      // Against a snapshot an accept names each change it declines.
+      (capture ? SAVERS : (['accept', ...SAVERS] as const)).map((saver) => [list, name, saver, capture] as const)
     );
     it.each(steps)('%s, %s, %s, snapshot %s: names the steps that end the report', async (...row) => {
       const [listName, name, saver, capture] = row;
@@ -1332,8 +1426,8 @@ describe('a secret that left its key in AWS', () => {
       const h = await movedReadbackHarness(PLAIN_ROUTE);
       await h.deploy({ Own: { Origins: list.items(KINDS['NoEcho parameter']!.value), Comment: 'as-is' } }, { capture: false, extra: EXTRA });
       edit(h, (live) => {
-        live['Own'].Origins = FIRST['one added last']!(live['Own'].Origins, list);
-        live['Own'].Comment = 'comment by hand';
+        live['Own'].Origins = FIRST['the secret one removed']!(live['Own'].Origins, list);
+        live['Own'].Comment = 'public';
       });
       const state = h.states.get(STACK)!;
       state.resources['R']!.ccRemovalShownKeys = ['Own'];

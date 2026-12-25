@@ -255,16 +255,18 @@ state had it. New numbers under 4 digits, `true` and `false` are shown and saved
 A `{{resolve:...}}` reference that drift can resolve is told by its value, so
 drift shows the other texts beside it.
 
-When the first snapshot of a resource starts, AWS may return members in such a
-list that the template does not declare, such as the defaults of a container
-definition. cdkd saves their names and numbers as they are and their texts as
-`***`, the command says so, and drift lists those texts as not compared. It does
-so only while the list has the declared number of items and every declared text.
-A new key of a map, such as an environment variable, leaves the property as
-recorded. cdkd tells a member from the key of a map by its PascalCase spelling.
-So for a type whose members are spelled in another way, such as `camelCase`, an
-unchanged list that AWS filled can still show drift with exit code `1`, until
-the next deploy that changes the resource.
+When the first snapshot of a resource starts, AWS may return such a list in
+another form than the template: with defaults and items of its own, or with a
+name in lower case or a principal as an ARN. cdkd saves the names and numbers as
+they are and each text the template does not spell so as `***`. The command says
+so, and drift lists those texts as not compared. An edit made by hand before
+that snapshot is saved in the same way. The property is left as recorded only
+where the masked value is missing, or where a new key is one that AWS does not
+add, such as one with a digit in a map.
+
+An earlier version could save the value in the clear in such a list. A command
+that saves the snapshot again masks every text of the list that the template
+does not declare.
 
 While every masked value stands at its place, a key someone adds beside it is
 shown as it is. cdkd reads the value AWS holds there, so a copy of it is
@@ -284,8 +286,8 @@ reads AWS again can save it:
   once AWS no longer returns the value at the declared place.
 - In a first snapshot, a value that left its place in a list and is now a number
   at a member the template does not declare, or a new key spelled like a
-  property name, such as `DbToken`, in a map whose declared keys are spelled so
-  too. Both are saved in the clear.
+  property name, such as `DbToken`, or in a map as words without a digit. Both
+  are saved in the clear.
 - A secret that was rotated after the deploy, where the old value of its
   reference moved.
 

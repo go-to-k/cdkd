@@ -261,8 +261,8 @@ describe('movedSecretTest', () => {
       const own = { L: [{ Id: 'a', S: '***' }] };
       const live = { L: [{ Id: 'a', S: 'v' }, { Id: 'n', S: 'old' }] };
       const items = { L: [{ Id: 'a', S: '***' }, { Id: 'n', S: '***' }] };
-      // An item the template does not declare may show the secret.
-      expect(saved(own, live, items, []).bag).toEqual(own);
+      // An item the template does not declare may show the secret, so its texts are masked.
+      expect(saved(own, live, items, []).bag).toEqual({ L: [{ Id: 'a', S: '***' }, { Id: '***', S: '***' }] });
     });
 
     it.each<[string, Bag, Bag, Partial<MovedSecretRecord>, string[], string[]]>([
@@ -272,8 +272,8 @@ describe('movedSecretTest', () => {
         { L: [{ S: '***' }, { S: 'b', C: 'a' }, { C: 'a' }] },
         { L: [{ S: 'v' }, { S: 'b', C: 'a' }, { C: 'w' }] },
         { isTemplate: true },
-        ['L'],
         [],
+        ['L'],
       ],
       [
         'a member AWS added where another item declares it',
@@ -291,15 +291,28 @@ describe('movedSecretTest', () => {
         [],
         ['L'],
       ],
-      ...['Added', 'TOKEN', 'my-key'].map((name): [string, Bag, Bag, Partial<MovedSecretRecord>, string[], string[]] => [
-        `the new name ${name}`,
-        { L: [{ S: '***', Name: 'b' }] },
-        { L: [{ S: 'v', Name: 'b', [name]: 5 }] },
-        { isTemplate: true },
-        name === 'Added' ? [] : ['L'],
-        [],
-      ]),
-      ['a new name in a map', { L: [{ TOKEN: '***' }] }, { L: [{ TOKEN: 'v', Added: 5 }] }, { isTemplate: true }, ['L'], []],
+      ...(
+        [
+          ['Added', true, true],
+          ['TTL', true, true],
+          ['S3Config', true, true],
+          ['mode', false, true],
+          ['max-size', false, true],
+          ['my-key-9', false, false],
+          ['Has space', false, false],
+        ] as const
+      ).flatMap(([name, isMember, isKey]) =>
+        ([['a structure', 'Name', isMember], ['a map', 'the-name', isKey]] as const).map(
+          ([where, own, isTaken]): [string, Bag, Bag, Partial<MovedSecretRecord>, string[], string[]] => [
+            `the new name ${name} in ${where}`,
+            { L: [{ S: '***', [own]: 'b' }] },
+            { L: [{ S: 'v', [own]: 'b', [name]: 5 }] },
+            { isTemplate: true },
+            isTaken ? [] : ['L'],
+            [],
+          ]
+        )
+      ),
       ['one of two equal texts new', { L: ['***', 'a', 'a'] }, { L: ['v', 'a', 'w'] }, {}, ['L'], []],
       [
         'an item more, at members the snapshot masks',

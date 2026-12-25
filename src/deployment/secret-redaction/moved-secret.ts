@@ -141,30 +141,16 @@ function byMember<T extends { path: Path }>(leaves: readonly T[]): Map<string, T
 const memberAndText = ({ path, text }: { path: Path; text: string }): string =>
   JSON.stringify([memberOf(path), text]);
 
-/** A member name of a schema, `OriginShield` say, and no key such as `TOKEN` or `my-key`. */
-const SCHEMA_NAME = /^[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*$/;
-const PLAIN_NAME = /^[A-Z][A-Za-z0-9]*$/;
-
-/** How many items each list of `value` has, by its place. */
-function itemCounts(value: unknown, path: Path = [], counts = new Map<string, number>()) {
-  if (Array.isArray(value)) {
-    const own = memberOf(path);
-    counts.set(own, (counts.get(own) ?? 0) + value.length);
-    value.forEach((item, i) => itemCounts(item, [...path, i], counts));
-  } else if (isPlainObject(value)) {
-    for (const [key, child] of Object.entries(value)) itemCounts(child, [...path, key], counts);
-  }
-  return counts;
-}
+/** The name of a schema member, `S3Config` say. */
+const MEMBER_NAME = /^[A-Z][A-Za-z0-9]*$/;
+/** Words, as in the keys of a map that AWS fills: `mode`, `max-size`. */
+const WORDS = /^[A-Za-z]+(?:[-_.:][A-Za-z]+)*$/;
 
 /**
- * Whether AWS can have added each of `names` to the items the template declares. The keys of a map
- * are free, so there a new one may be the secret.
+ * Whether AWS can have added each of `names`. A name cannot be masked, so one that looks like
+ * nothing AWS adds may be a secret that someone moved there.
  */
-function areAddedMembers(
-  names: readonly { path: Path; text: string }[],
-  declared: unknown
-): boolean {
+function areNamesOfAws(names: readonly { path: Path; text: string }[], declared: unknown): boolean {
   const siblings = new Map<string, string[]>();
   eachText(declared, (text, path, isKey) => {
     const parent = memberOf(path.slice(0, -1));
@@ -172,10 +158,8 @@ function areAddedMembers(
   });
   return names.every(({ path, text }) => {
     const beside = siblings.get(memberOf(path.slice(0, -1)));
-    const isStructure =
-      beside === undefined ||
-      (beside.every((own) => PLAIN_NAME.test(own)) && beside.some((own) => SCHEMA_NAME.test(own)));
-    return isStructure && SCHEMA_NAME.test(text);
+    const isStructure = beside?.every((own) => MEMBER_NAME.test(own)) === true;
+    return MEMBER_NAME.test(text) || (!isStructure && WORDS.test(text));
   });
 }
 
@@ -378,13 +362,7 @@ export function movedSecretTest(
     const liveMembers = byMember(live.filter(({ isKey }) => !isKey));
     const growthOf = (member: string): number =>
       (liveMembers.get(member)?.length ?? 0) - (heldMembers.get(member)?.length ?? 0);
-    const [declaredCounts, liveCounts] = [itemCounts(held), itemCounts(now)];
-    const isFilledByAws =
-      isTemplate && [...declaredCounts].every(([place, count]) => liveCounts.get(place) === count);
-    let isSure = names.length === 0 || (isFilledByAws && areAddedMembers(names, declared));
-    /** Whether `count` new texts stand beside all that the template declares at `member`. */
-    const isAdded = (member: string, count: number): boolean =>
-      isFilledByAws && count <= growthOf(member);
+    let isSure = names.length === 0 || (isTemplate && areNamesOfAws(names, declared));
     const isMaskedBefore = (member: string, count: number): boolean =>
       growthOf(member) <= 0 && count <= masksAt(member);
     const liveTexts = new Set(live.filter(({ isKey }) => !isKey).map(memberAndText));
@@ -398,25 +376,26 @@ export function movedSecretTest(
         isSure = false;
       }
       if (found.filter(({ text }) => isSecretText(text)).length < count) found.forEach(find);
-      const isMasked = masksAt(member) > count;
-      const isMissing = [
-        ...(heldMembers.get(member) ?? []),
-        ...(isMasked ? (templateMembers.get(member) ?? []) : []),
-      ].some((leaf) => !isSecretText(leaf.text) && !liveTexts.has(memberAndText(leaf)));
       if (found.length === 0) continue;
+      // A first snapshot masks what AWS added or spelled anew, so it saves no secret.
+      if (isTemplate) {
+        if (found.length > count) filled.add(key);
+        continue;
+      }
+      const isMissing = (heldMembers.get(member) ?? []).some(
+        (leaf) => !isSecretText(leaf.text) && !liveTexts.has(memberAndText(leaf))
+      );
       if (isMissing) isSure = false;
       else if (found.length > count) {
-        if (isAdded(member, found.length - count) || isMaskedBefore(member, found.length)) {
-          filled.add(key);
-        } else isSure = false;
+        if (isMaskedBefore(member, found.length)) filled.add(key);
+        else isSure = false;
       }
     }
     for (const [member, leaves] of values) {
       if (secrets.has(member)) continue;
-      const isNewHere = isAdded(member, leaves.length);
-      if (!isNewHere && !isMaskedBefore(member, leaves.length)) isSure = false;
+      if (!isTemplate && !isMaskedBefore(member, leaves.length)) isSure = false;
       else {
-        const texts = leaves.filter((leaf) => !(isNewHere && isPlainNumber(leaf)));
+        const texts = leaves.filter((leaf) => !(isTemplate && isPlainNumber(leaf)));
         texts.forEach(({ path }) => foundInLists.add(JSON.stringify([key, ...at, ...path])));
         if (texts.length > 0) filled.add(key);
       }
@@ -424,7 +403,7 @@ export function movedSecretTest(
     const shown = unproven.get(key) ?? new Set<string>();
     if (!isSure) unsure.add(key);
     for (const leaf of fresh) {
-      const isOwn = secrets.has(memberOf(leaf.path)) || (isFilledByAws && isPlainNumber(leaf));
+      const isOwn = secrets.has(memberOf(leaf.path)) || (isTemplate && isPlainNumber(leaf));
       if (!isSure || (!leaf.isKey && !isOwn)) shown.add(leaf.text);
     }
     unproven.set(key, shown);
