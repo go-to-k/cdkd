@@ -172,7 +172,7 @@ export async function update(
     });
     let orphanReason: string | undefined;
     try {
-      context?.beforeOldDelete?.();
+      await context?.beforeOldDelete?.();
       const deleteResult = await this.delete(
         logicalId,
         physicalId,
