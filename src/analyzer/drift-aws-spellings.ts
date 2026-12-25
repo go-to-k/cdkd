@@ -128,6 +128,7 @@ export const RESOURCE_NAME_KEYS: Readonly<
   'AWS::CodeBuild::Project': { EncryptionKey: ['key/', ''] },
   'AWS::EC2::Instance': { IamInstanceProfile: ['instance-profile/'] },
   'AWS::ECS::Service': { Cluster: ['cluster/'], TaskDefinition: ['task-definition/'] },
+  'AWS::Events::Rule': { EventBusName: ['event-bus/'] },
   'AWS::Glue::Crawler': { Role: ['role/'] },
   'AWS::KMS::Alias': { TargetKeyId: ['key/'] },
   'AWS::Lambda::Alias': { FunctionName: ['function:'] },

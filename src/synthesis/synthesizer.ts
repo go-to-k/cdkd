@@ -322,7 +322,7 @@ export class Synthesizer {
         );
       }
       if (!nestedWithMacros.has(stack)) continue;
-      await expandNestedTemplateMacros(stack, async (template, templatePath) => {
+      await expandNestedTemplateMacros(stack, async (template, templatePath, passed) => {
         const macros = enumerateMacros(template);
         const name = displayAssemblyPath(basename(templatePath));
         const stackName = displayStackName(stack.stackName);
@@ -331,7 +331,7 @@ export class Synthesizer {
           safeMsg`[macros] Expanding CloudFormation macros for nested template ${name} of stack ${stackName} via CFn round-trip (transforms: ${transforms}; may take 30-60s)...`
         );
         const before = Date.now();
-        const expanded = await expandMacros(template, expandOptions);
+        const expanded = await expandMacros(template, { ...expandOptions, nested: passed });
         const elapsedSec = Math.round((Date.now() - before) / 1000);
         const count = Object.keys(expanded.Resources ?? {}).length;
         this.logger.info(
