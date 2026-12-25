@@ -206,7 +206,7 @@ export function isAccessDeniedName(error: unknown): boolean {
 export function notOwnedAtBootstrapError(
   kind: 'bucket' | 'repo',
   name: string,
-  cause: 'untagged' | 'unreadable',
+  cause: 'untagged' | 'tag-lost' | 'unreadable',
   error?: Error
 ): CdkdError {
   const subject =
@@ -218,8 +218,11 @@ export function notOwnedAtBootstrapError(
     cause === 'untagged'
       ? `already exists in this account, but cdkd did not create it: it has no ${OWNERSHIP_TAG} tag ` +
         `and no bootstrap marker for this region names it.`
-      : `already exists in this account, and its tags cannot be read (${permission} was denied), ` +
-        `so cdkd cannot tell whether it created it.`;
+      : cause === 'tag-lost'
+        ? `is named by this region's bootstrap marker but no longer carries the ${OWNERSHIP_TAG} ` +
+          `tag cdkd put on it, so it may not be the one cdkd created.`
+        : `already exists in this account, and its tags cannot be read (${permission} was denied), ` +
+          `so cdkd cannot tell whether it created it.`;
   const consequence =
     kind === 'bucket'
       ? `${gcCommand()} deletes every object in it that no cdkd stack references, and ` +
@@ -267,7 +270,11 @@ export async function adoptionBasis(args: {
   }
   if (read.status === 'tagged') return 'tagged';
   if (args.adopt) return 'flag';
-  throw notOwnedAtBootstrapError(args.kind, args.name, 'untagged');
+  throw notOwnedAtBootstrapError(
+    args.kind,
+    args.name,
+    args.markerNamesIt && args.markerClaimsTag ? 'tag-lost' : 'untagged'
+  );
 }
 
 /** Whether the marker may claim the tag: only when it is known to be on the resource now. */
@@ -386,11 +393,14 @@ function unverifiedError(
       ? `asset bucket ${quotedIfPlain(name, 'named by the marker')}`
       : `container-asset repository ${quotedIfPlain(name, 'named by the marker')}`;
   if (isAccessDeniedName(error)) {
-    const permission = kind === 'bucket' ? 's3:GetBucketTagging' : 'ecr:ListTagsForResource';
+    const permission =
+      kind === 'bucket'
+        ? 's3:GetBucketTagging'
+        : 'ecr:DescribeRepositories and ecr:ListTagsForResource';
     const denied =
       kind === 'bucket'
         ? `${permission} was denied (or the bucket is not this account's)`
-        : `${permission} was denied`;
+        : `${permission} were denied`;
     return new CdkdError(
       `Cannot verify that cdkd owns the ${subject}: ${denied}. Refusing to run ` +
         `${commandShown(command)} on it. Grant ${permission} to the identity running it and re-run.`,

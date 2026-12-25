@@ -32,7 +32,8 @@ later rollback, may reference the same content hash.
 
 `cdkd gc` collects only the storage the region's marker names, and refuses a
 marker that names CDK bootstrap storage (`cdk-<qualifier>-assets-*`,
-`cdk-hnb659fds-*`) or the state bucket, so it does not touch CDK bootstrap
+`cdk-<qualifier>-container-assets-*`, `cdk-hnb659fds-*`,
+`cdktoolkit-stagingbucket-*`) or the state bucket, so it does not touch CDK bootstrap
 storage. That stays the job of `cdk gc`, which in turn cannot reach cdkd-owned
 storage. See [Guards](#guards) for the ownership check.
 
@@ -124,7 +125,8 @@ gc deletes data, so it stops or keeps the item whenever something is unclear.
   (`ASSET_STORAGE_NOT_OWNED`). When the marker records cdkd's
   `cdkd:asset-storage` tag (storage bootstrapped by this version), gc reads the
   tag and refuses if it is missing, or `ASSET_STORAGE_OWNERSHIP_UNREAD` if
-  `s3:GetBucketTagging` / `ecr:ListTagsForResource` is denied. A marker from an
+  `s3:GetBucketTagging` / `ecr:DescribeRepositories` /
+  `ecr:ListTagsForResource` is denied. A marker from an
   earlier cdkd is trusted and needs no extra permission. See
   [Existing storage and ownership](cli-bootstrap.md#existing-storage-and-ownership).
 

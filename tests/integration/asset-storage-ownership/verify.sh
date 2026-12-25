@@ -87,7 +87,8 @@ cleanup() {
   done
   # Everything this run creates is created after the guard.
   if [ "${1:-}" != "prerun" ] && [ "${STORAGE_OWNED}" = "1" ]; then
-    for b in "${CUSTOM_BUCKET}" "${UNMANAGED_BUCKET}"; do
+    # CDK_SHAPED_BUCKET is asserted absent before use: it exists only if a refusal regressed.
+    for b in "${CUSTOM_BUCKET}" "${UNMANAGED_BUCKET}" "${CDK_SHAPED_BUCKET}"; do
       aws s3 rb "s3://${b}" --force --region "${REGION}" >/dev/null 2>&1 || true
     done
     for r in "${CUSTOM_REPO}" "${UNMANAGED_REPO}"; do
@@ -96,7 +97,7 @@ cleanup() {
     if [ -n "${STATE_BUCKET:-}" ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${MARKER_KEY}" >/dev/null 2>&1 || true
     fi
-    aws s3 rb "s3://${ASSET_BUCKET}" --force >/dev/null 2>&1 || true
+    aws s3 rb "s3://${ASSET_BUCKET}" --force --region "${REGION}" >/dev/null 2>&1 || true
     aws ecr delete-repository --repository-name "${CONTAINER_REPO}" \
       --region "${REGION}" --force >/dev/null 2>&1 || true
   fi
@@ -207,7 +208,7 @@ read_marker() {
   aws s3 cp "s3://${STATE_BUCKET}/${MARKER_KEY}" - 2>/dev/null
 }
 
-expect_marker() { # usage: expect_marker <bucket> <repo> <assetBucketTagged: true|absent>
+expect_marker() { # usage: expect_marker <bucket> <repo> <both *Tagged fields: true|absent>
   local marker
   if ! marker=$(read_marker) || [ -z "${marker}" ]; then
     echo "FAIL: bootstrap marker missing at s3://${STATE_BUCKET}/${MARKER_KEY}" >&2
@@ -215,8 +216,9 @@ expect_marker() { # usage: expect_marker <bucket> <repo> <assetBucketTagged: tru
   fi
   if [ "$(jq -r '.assetBucket' <<<"${marker}")" != "$1" ] ||
     [ "$(jq -r '.containerRepo' <<<"${marker}")" != "$2" ] ||
-    [ "$(jq -r '.assetBucketTagged // "absent"' <<<"${marker}")" != "$3" ]; then
-    echo "FAIL: marker body unexpected (want $1 / $2 / assetBucketTagged=$3): ${marker}" >&2
+    [ "$(jq -r '.assetBucketTagged // "absent"' <<<"${marker}")" != "$3" ] ||
+    [ "$(jq -r '.containerRepoTagged // "absent"' <<<"${marker}")" != "$3" ]; then
+    echo "FAIL: marker body unexpected (want $1 / $2 / *Tagged=$3): ${marker}" >&2
     exit 1
   fi
 }
@@ -363,7 +365,20 @@ run_refused "no longer carries the cdkd:asset-storage=true tag" gc --state-bucke
 run_refused "no longer carries the cdkd:asset-storage=true tag" bootstrap --destroy \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 aws s3api head-object --bucket "${UNMANAGED_BUCKET}" --key "${KEEP_KEY}" --region "${REGION}" >/dev/null
-echo "    OK: both refused; the object is intact"
+# A plain re-bootstrap does not take it back either: the marker claims a tag that is gone.
+run_refused "no longer carries the cdkd:asset-storage=true tag" bootstrap \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    OK: gc, bootstrap --destroy and a plain re-bootstrap refused; the object is intact"
+
+echo "==> A3b: the same for a repository that lost its tag"
+node "${LOCAL_DIST}" bootstrap --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --adopt-existing-asset-storage
+aws ecr untag-resource --resource-arn "$(repo_arn "${UNMANAGED_REPO}")" --region "${REGION}" \
+  --tag-keys "${OWNER_TAG_KEY}"
+run_refused "no longer carries the cdkd:asset-storage=true tag" gc --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --older-than 0.0002h --yes
+aws s3api head-object --bucket "${UNMANAGED_BUCKET}" --key "${KEEP_KEY}" --region "${REGION}" >/dev/null
+echo "    OK: gc refused; nothing deleted"
 
 echo "==> A4: re-adopt, then tear the adopted storage down"
 node "${LOCAL_DIST}" bootstrap --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -388,7 +403,7 @@ assert_gone "a refused bootstrap wrote the marker" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${MARKER_KEY}"
 assert_gone "a refused bootstrap created ${CDK_SHAPED_BUCKET}" \
   aws s3api head-bucket --bucket "${CDK_SHAPED_BUCKET}" --region "${REGION}"
-echo "    OK: refused before any AWS call"
+echo "    OK: refused; no marker written, no bucket created"
 
 echo "==> C2: a legacy marker naming CDK bootstrap storage is refused by gc and bootstrap --destroy"
 printf '{"assetBucket":"%s","containerRepo":"%s","assetSupportVersion":1,"createdAt":""}\n' \

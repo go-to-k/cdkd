@@ -185,7 +185,7 @@ In addition to the state bucket, create in `--region`:
 3. **Marker write** (§4.1) — last, only after both resources exist.
 
 Idempotent like the state-bucket path (exists → reconfigure only under
-`--force`). `--no-assets` skips 1–3. Bootstrap output states loudly that
+`--force`), for storage bootstrap may take (see the ownership bullet below). `--no-assets` skips 1–3. Bootstrap output states loudly that
 asset mode is now ON for the region and what the first deploy will do (§9).
 
 **Bucket-squatting defense.** The bucket name is predictable (the same

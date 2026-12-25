@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   calls: [] as string[],
   bucketTags: [] as { Key: string; Value: string }[] | Error,
   repoTags: [] as { Key: string; Value: string }[] | Error,
+  repoExists: true,
 }));
 
 vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
@@ -71,6 +72,9 @@ vi.mock('@aws-sdk/client-ecr', async (importOriginal) => {
         const name = cmd.constructor.name;
         h.calls.push(`ecr:${name}`);
         if (name === 'DescribeRepositoriesCommand') {
+          if (!h.repoExists) {
+            throw Object.assign(new Error('x'), { name: 'RepositoryNotFoundException' });
+          }
           return { repositories: [{ repositoryArn: 'arn:aws:ecr:us-east-1:123456789012:repository/r' }] };
         }
         if (name === 'ListTagsForResourceCommand') {
@@ -153,6 +157,11 @@ const commands = {
 
 const DELETE_CALL = /Delete|BatchDeleteImage|state:delete/;
 const deletes = () => h.calls.filter((c) => DELETE_CALL.test(c));
+/** The deletes that reach the asset storage itself, per command. */
+const ASSET_DELETES = {
+  gc: ['s3:DeleteObjectsCommand', 'ecr:BatchDeleteImageCommand'],
+  destroy: ['s3:DeleteObjectsCommand', 's3:DeleteBucketCommand', 'ecr:DeleteRepositoryCommand'],
+};
 const assetListings = () =>
   h.calls.filter((c) => /ListObjectsV2|ListObjectVersions|DescribeImages/.test(c));
 
@@ -161,6 +170,7 @@ beforeEach(() => {
   h.calls.length = 0;
   h.bucketTags = OWNED;
   h.repoTags = OWNED;
+  h.repoExists = true;
 });
 
 describe.each(Object.keys(commands) as (keyof typeof commands)[])('cdkd %s', (command) => {
@@ -172,7 +182,7 @@ describe.each(Object.keys(commands) as (keyof typeof commands)[])('cdkd %s', (co
     h.repoTags = denied();
     await runIt();
     expect(h.calls.filter((c) => /Tagging|ListTagsForResource/.test(c))).toEqual([]);
-    expect(deletes().length).toBeGreaterThan(0);
+    expect(h.calls).toEqual(expect.arrayContaining(ASSET_DELETES[command]));
   });
 
   it('a tagged marker with the tag present deletes as before', async () => {
@@ -180,7 +190,16 @@ describe.each(Object.keys(commands) as (keyof typeof commands)[])('cdkd %s', (co
     await runIt();
     expect(h.calls).toContain('s3:GetBucketTaggingCommand');
     expect(h.calls).toContain('ecr:ListTagsForResourceCommand');
-    expect(deletes().length).toBeGreaterThan(0);
+    expect(h.calls).toEqual(expect.arrayContaining(ASSET_DELETES[command]));
+  });
+
+  it('skips a tag-verified bucket and repository that are gone, touching neither', async () => {
+    h.objects.set(MARKER_KEY, marker({ assetBucketTagged: true, containerRepoTagged: true }));
+    h.bucketTags = Object.assign(new Error('x'), { name: 'NoSuchBucket' });
+    h.repoExists = false;
+    await runIt();
+    expect(h.calls.filter((c) => ASSET_DELETES[command].includes(c))).toEqual([]);
+    expect(assetListings()).toEqual([]);
   });
 
   // The population: every refusal leaves every delete (and every asset listing) unsent.
@@ -241,6 +260,22 @@ describe.each(Object.keys(commands) as (keyof typeof commands)[])('cdkd %s', (co
     await expect(runIt()).rejects.toMatchObject({ code });
     expect(deletes()).toEqual([]);
     expect(assetListings()).toEqual([]);
+  });
+});
+
+describe('bootstrap --destroy --include-state-bucket', () => {
+  it('refuses a CDK-shaped state bucket before any AWS call past the identity', async () => {
+    await expect(
+      bootstrapDestroyCommand({
+        stateBucket: 'cdk-hnb659fds-assets-123456789012-us-east-1',
+        region: 'us-east-1',
+        force: true,
+        includeStateBucket: true,
+        yes: true,
+        verbose: false,
+      })
+    ).rejects.toMatchObject({ code: 'ASSET_STORAGE_CDK_BOOTSTRAP_NAME' });
+    expect(h.calls).toEqual([]);
   });
 });
 

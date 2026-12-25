@@ -385,7 +385,10 @@ export async function ensureAssetStorage(
     try {
       const created = await createRepository(ecrClient, containerRepo);
       repoArn = created.arn;
-      if (created.tagged) repoTagWrite = { ok: true };
+      // An untagged retry means tagging was denied; a TagResource would be denied the same way.
+      repoTagWrite = created.tagged
+        ? { ok: true }
+        : { ok: false, reason: 'ecr:TagResource was denied at create' };
       logger.info(`✓ Created container-asset ECR repository: ${shownName(containerRepo)}`);
     } catch (error) {
       const err = error as { name?: string };

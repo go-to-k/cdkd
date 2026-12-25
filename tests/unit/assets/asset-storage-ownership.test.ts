@@ -294,6 +294,85 @@ describe('an existing bucket / repository nobody vouches for is refused', () => 
     expect(writes()).toEqual([]);
   });
 
+  it('a marker that claims the tag does not vouch for a bucket that lost it', async () => {
+    const body = JSON.stringify({
+      assetBucket: CUSTOM_BUCKET,
+      containerRepo: CUSTOM_REPO,
+      assetSupportVersion: 1,
+      createdAt: '',
+      assetBucketTagged: true,
+    });
+    script({ bucketExists: true, repoExists: true, bucketTags: [], repoTags: [OWNED_TAG] });
+    const { promise, putRawObject } = run({ markerBody: body });
+    await expect(promise).rejects.toMatchObject({
+      code: 'ASSET_STORAGE_NOT_OWNED',
+      message: expect.stringMatching(/no longer carries the cdkd:asset-storage=true tag/),
+    });
+    expect(writes()).toEqual([]);
+    expect(putRawObject).not.toHaveBeenCalled();
+  });
+
+  it('rethrows a tag-read failure that is not AccessDenied, before any write', async () => {
+    script({ bucketExists: true, repoExists: false, bucketTags: awsError('InternalError', 500), repoTags: [] });
+    const { promise } = run({ assetBucketName: CUSTOM_BUCKET, adoptExisting: true });
+    await expect(promise).rejects.not.toMatchObject({ code: 'ASSET_STORAGE_NOT_OWNED' });
+    expect(writes()).toEqual([]);
+  });
+
+  it('with the flag, adopts a bucket whose tags cannot be read', async () => {
+    script({ bucketExists: true, repoExists: false, bucketTags: awsError('AccessDenied', 403), repoTags: [] });
+    const { promise, marker } = run({ assetBucketName: CUSTOM_BUCKET, adoptExisting: true });
+    await promise;
+    // The merge cannot read the existing tags either, so nothing is written over them.
+    expect(writes()).not.toContain('PutBucketTagging');
+    expect(marker().assetBucketTagged).toBeUndefined();
+  });
+
+  it('refuses on the BucketAlreadyOwnedByYou race too', async () => {
+    script({ bucketExists: false, repoExists: false, bucketTags: [], repoTags: [] });
+    const base = mockS3Send.getMockImplementation()!;
+    mockS3Send.mockImplementation(async (c: { _type: string }) => {
+      if (c._type === 'CreateBucket') throw awsError('BucketAlreadyOwnedByYou', 409);
+      return base(c);
+    });
+    const { promise, putRawObject } = run({ assetBucketName: CUSTOM_BUCKET });
+    await expect(promise).rejects.toMatchObject({ code: 'ASSET_STORAGE_NOT_OWNED' });
+    expect(writes()).toEqual(['CreateBucket']);
+    expect(putRawObject).not.toHaveBeenCalled();
+  });
+
+  it('refuses on the RepositoryAlreadyExists race too', async () => {
+    script({ bucketExists: false, repoExists: false, bucketTags: [], repoTags: [] });
+    let describes = 0;
+    mockEcrSend.mockImplementation(async (c: { _type: string }) => {
+      if (c._type === 'DescribeRepositories') {
+        if (describes++ === 0) throw awsError('RepositoryNotFoundException');
+        return { repositories: [{ repositoryArn: REPO_ARN }] };
+      }
+      if (c._type === 'CreateRepository') throw awsError('RepositoryAlreadyExistsException');
+      if (c._type === 'ListTagsForResource') return { tags: [] };
+      return {};
+    });
+    const { promise, putRawObject } = run({ containerRepoName: CUSTOM_REPO });
+    await expect(promise).rejects.toMatchObject({ code: 'ASSET_STORAGE_NOT_OWNED' });
+    expect(mockEcrSend.mock.calls.map((c) => c[0]._type)).not.toContain('TagResource');
+    expect(putRawObject).not.toHaveBeenCalled();
+  });
+
+  it('a bucket already at the 50-tag cap is adopted untagged, with a warning', async () => {
+    const full = Array.from({ length: 50 }, (_, i) => ({ Key: `k${i}`, Value: 'v' }));
+    script({ bucketExists: true, repoExists: true, bucketTags: full, repoTags: [] });
+    const { promise, marker } = run({
+      assetBucketName: CUSTOM_BUCKET,
+      containerRepoName: CUSTOM_REPO,
+      adoptExisting: true,
+    });
+    await promise;
+    expect(writes()).not.toContain('PutBucketTagging');
+    expect(marker().assetBucketTagged).toBeUndefined();
+    expect(mockLoggerWarn.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/already has 50 tags/);
+  });
+
   it('takes an existing bucket that already carries the tag, without the flag', async () => {
     script({ bucketExists: true, repoExists: true, bucketTags: [OWNED_TAG], repoTags: [OWNED_TAG] });
     const { promise, marker } = run({ assetBucketName: CUSTOM_BUCKET, containerRepoName: CUSTOM_REPO });
@@ -350,15 +429,23 @@ describe('storage an earlier cdkd bootstrapped keeps working (grandfathered)', (
       if (c._type === 'TagResource') throw awsError('AccessDeniedException', 400);
       return {};
     });
-    const { promise, putRawObject } = run({ markerBody: legacyMarker });
+    const { promise, putRawObject, marker } = run({ markerBody: legacyMarker });
     await promise;
     expect(putRawObject).toHaveBeenCalledTimes(1);
+    expect(marker().assetBucketTagged).toBeUndefined();
+    expect(marker().containerRepoTagged).toBeUndefined();
+    const warned = mockLoggerWarn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warned).toMatch(/Could not tag the asset bucket/);
+    expect(warned).toMatch(/Could not tag the container-asset repository/);
   });
 
   it("the default names are cdkd's own: an existing default-named bucket is taken without the flag", async () => {
     script({ bucketExists: true, repoExists: true, bucketTags: [], repoTags: [] });
     const { promise, marker } = run();
     await promise;
+    expect(mockEcrSend.mock.calls.map((c) => c[0]._type)).not.toContain('ListTagsForResource');
+    expect(writes()).toEqual(expect.arrayContaining(['PutBucketTagging', 'TagResource']));
     expect(marker().assetBucketTagged).toBeUndefined();
+    expect(marker().containerRepoTagged).toBeUndefined();
   });
 });

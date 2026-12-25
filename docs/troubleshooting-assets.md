@@ -179,6 +179,12 @@ Without these permissions the automatic creation fails. The deploy warns and
 publishes to the CDK bootstrap bucket instead, and the upload then fails if
 that bucket does not exist.
 
+cdkd also tags the storage it creates with `cdkd:asset-storage=true`, which
+needs `s3:GetBucketTagging`, `s3:PutBucketTagging` and `ecr:TagResource` on
+the same resources. Without them the creation still succeeds with a warning,
+and the region's marker stays the only record that cdkd owns the storage (see
+[Existing storage and ownership](cli-bootstrap.md#existing-storage-and-ownership)).
+
 ### Fix the Docker asset's region or account
 
 cdkd builds the ECR registry's host name from the account id and the region,

@@ -303,6 +303,40 @@ describe('cdkd bootstrap', () => {
     const call = mockEnsureAssetStorage.mock.calls[0]![0] as Record<string, unknown>;
     expect(call).not.toHaveProperty('assetBucketName');
     expect(call).not.toHaveProperty('containerRepoName');
+    expect(call).not.toHaveProperty('adoptExisting');
+    expect(call['stateBucketName']).toBe('cdkd-state-123456789012');
+  });
+
+  it('threads --adopt-existing-asset-storage into ensureAssetStorage', async () => {
+    scriptStateBucket(false);
+
+    await runBootstrap(['--region', 'us-east-1', '--adopt-existing-asset-storage']);
+
+    expect(mockEnsureAssetStorage).toHaveBeenCalledWith(
+      expect.objectContaining({ adoptExisting: true })
+    );
+  });
+
+  it('rejects --adopt-existing-asset-storage with --destroy or --no-assets before any AWS call', async () => {
+    for (const other of ['--destroy', '--no-assets']) {
+      await expect(
+        runBootstrap(['--region', 'us-east-1', other, '--adopt-existing-asset-storage'])
+      ).rejects.toMatchObject({ code: 'INVALID_OPTIONS' });
+    }
+    expect(mockS3Send).not.toHaveBeenCalled();
+    expect(mockStsSend).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['--asset-bucket', 'cdk-hnb659fds-assets-123456789012-us-east-1'],
+    ['--container-repo', 'cdk-hnb659fds-container-assets-123456789012-us-east-1'],
+    ['--state-bucket', 'cdk-hnb659fds-assets-123456789012-us-east-1'],
+  ])('refuses a CDK bootstrap name for %s before any AWS call', async (flag, name) => {
+    await expect(
+      runBootstrap(['--region', 'us-east-1', flag, name, '--adopt-existing-asset-storage'])
+    ).rejects.toMatchObject({ code: 'ASSET_STORAGE_CDK_BOOTSTRAP_NAME' });
+    expect(mockS3Send).not.toHaveBeenCalled();
+    expect(mockStsSend).not.toHaveBeenCalled();
   });
 
   it('bootstraps the PROFILE region when the user names none (issue #2029)', async () => {
