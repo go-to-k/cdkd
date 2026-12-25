@@ -18,7 +18,7 @@ export function destroySuspectsOf(state: Pick<StackState, 'destroyUnsettled'>): 
   return new Set(inFlight as string[]);
 }
 
-/** A marker naming only a deploy's removal deletes: its messages name that deploy. */
+/** A marker naming only a deploy's removal or replacement deletes: its messages name that deploy. */
 export function unsettledByDeploy(state: Pick<StackState, 'destroyUnsettled'>): boolean {
   const marker: unknown = state.destroyUnsettled;
   return (
@@ -35,7 +35,7 @@ export function unsettledRunHead(
   stackName: string
 ): string {
   return unsettledByDeploy(state)
-    ? safeMsg`The last cdkd deploy of ${stackName} did not confirm deleting the resources removed from its template`
+    ? safeMsg`The last cdkd deploy of ${stackName} did not confirm deleting the resources it removed from its template or replaced`
     : safeMsg`The last cdkd destroy of ${stackName} was interrupted`;
 }
 

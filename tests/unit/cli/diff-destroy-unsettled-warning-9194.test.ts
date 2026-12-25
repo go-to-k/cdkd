@@ -59,7 +59,7 @@ describe('cdkd diff after an interrupted destroy (go-to-k/cdkd#9194)', () => {
       backend(record({ destroyUnsettled: { since: 1, inFlight: ['Q'], by: 'deploy' } })),
       undefined
     );
-    expect(warned()).toContain('The last cdkd deploy of S did not confirm deleting the resources removed from its template: its state may name resources that it deleted');
+    expect(warned()).toContain('The last cdkd deploy of S did not confirm deleting the resources it removed from its template or replaced: its state may name resources that it deleted');
     expect(warned()).not.toContain('cdkd destroy');
   });
 
