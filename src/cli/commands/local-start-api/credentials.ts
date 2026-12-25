@@ -8,7 +8,6 @@ import { assertSendableRoleArn, sendableAssumeRoleCommand } from '../../../utils
 import { CdkdError } from '../../../utils/error-handler.js';
 import { displayIdent, ROLE_ARN_MAX_CODE_POINTS } from '../../../utils/display-safe.js';
 import { isPasteableIdent } from '../state-file-keys.js';
-import { strandedProfileCredentialsNotice } from '../local-profile-credentials-file.js';
 import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
 
 export async function resolveProfileCredentials(
@@ -74,12 +73,11 @@ export async function resolveProfileCredentials(
   }
 }
 
-export function forceExitShutdownWarning(signal: string, hostPath: string | undefined): string {
-  const stranded = strandedProfileCredentialsNotice(hostPath);
+/** The credentials file needs no sentence here: its exit listener removes it, or names it. */
+export function forceExitShutdownWarning(signal: string): string {
   return (
     `Received second ${signal}; force-exiting. Orphan containers may remain — run ` +
-    `'docker ps --filter name=cdkd-local-' and 'docker rm -f' to clean up.` +
-    (stranded === undefined ? '' : ` ${stranded}`)
+    `'docker ps --filter name=cdkd-local-' and 'docker rm -f' to clean up.`
   );
 }
 
