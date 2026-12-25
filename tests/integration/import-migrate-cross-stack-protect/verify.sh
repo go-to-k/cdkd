@@ -18,6 +18,9 @@
 #   5b. Pair C, consumer first: the producer declares a parameter with no
 #      Default, so the import cannot resolve its Outputs; its record must leave
 #      the export set unknown (no exportNames) over an empty outputs bag.
+#   5c. Pair D, consumer first (#9170): the export lives in the producer's
+#      nested stack; the consumer's read must be recorded under the migrated
+#      child record's name, CdkdMigXsDProd~<logicalId>.
 #   6. For each pair, before any producer deploy: `cdkd deploy -e <consumer>`
 #      succeeds (pairs A and B: C's producer publishes nothing until it deploys);
 #      `cdkd state destroy <producer>` and `cdkd destroy -e <producer>` are
@@ -60,10 +63,12 @@ ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 
 # Consumers first: the order every teardown takes.
-STACKS="CdkdMigXsACons CdkdMigXsBCons CdkdMigXsCCons CdkdMigXsAProd CdkdMigXsBProd CdkdMigXsCProd"
-ORDERS="A B C"
-queue_name() { echo "cdkd-integ-migxs-$(echo "$1" | tr 'ABC' 'abc')-${REGION}"; }
-param_name() { echo "/cdkd-integ/migxs/$(echo "$1" | tr 'ABC' 'abc')/queue-url"; }
+STACKS="CdkdMigXsACons CdkdMigXsBCons CdkdMigXsCCons CdkdMigXsDCons CdkdMigXsAProd CdkdMigXsBProd CdkdMigXsCProd CdkdMigXsDProd"
+ORDERS="A B C D"
+queue_name() { echo "cdkd-integ-migxs-$(echo "$1" | tr 'ABCD' 'abcd')-${REGION}"; }
+param_name() { echo "/cdkd-integ/migxs/$(echo "$1" | tr 'ABCD' 'abcd')/queue-url"; }
+# Pair D's nested stack logical id, read from CloudFormation before its migration.
+D_CHILD=""
 # Set once the pre-flight proved no name is taken: cleanup touches only what this run made.
 OWNS_NAMES=0
 state_key() { echo "cdkd/$1/${REGION}/state.json"; }
@@ -110,7 +115,7 @@ cleanup() {
     fi
   done
   # A producer destroy refused over a consumer record that could not be destroyed leaves records.
-  for stack in ${STACKS}; do
+  for stack in ${STACKS} ${D_CHILD:+"CdkdMigXsDProd~${D_CHILD}"}; do
     if aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "${stack}")" --region "${REGION}" >/dev/null 2>&1; then
       echo "[verify] cleanup: removing leftover state $(state_key "${stack}")"
       aws s3 rm "s3://${STATE_BUCKET}/$(state_key "${stack}")" --region "${REGION}" || true
@@ -165,7 +170,7 @@ echo "[verify] step 3: cdk deploy the three pairs"
   --no-path-metadata \
   --region "${REGION}")
 aws cloudformation list-exports --region "${REGION}" --output json > "${WORK}/exports.json"
-for order in ${ORDERS}; do
+for order in A B C; do
   EXPORTS="$(python3 -c '
 import json, sys
 rows = json.load(open(sys.argv[1])).get("Exports", [])
@@ -176,7 +181,33 @@ print(len([e for e in rows if (":stack/" + sys.argv[2] + "/") in e.get("Exportin
     exit 1
   fi
 done
-echo "[verify] step 3 ok"
+# Pair D's export must come from the nested stack, not from CdkdMigXsDProd itself.
+D_EXPORTER="$(python3 -c '
+import json, sys
+rows = [e for e in json.load(open(sys.argv[1])).get("Exports", []) if e.get("Name") == "CdkdMigXsDQueueUrl"]
+print(rows[0].get("ExportingStackId", "") if rows else "")
+' "${WORK}/exports.json")"
+case "${D_EXPORTER}" in
+  *":stack/CdkdMigXsDProd-"*) ;;
+  *)
+    echo "[verify] FAIL: export CdkdMigXsDQueueUrl is not published by a nested stack of CdkdMigXsDProd (exporter: ${D_EXPORTER:-none}); the #9170 premise does not hold"
+    exit 1
+    ;;
+esac
+D_CHILD_ID="$(aws cloudformation describe-stack-resources --stack-name CdkdMigXsDProd --region "${REGION}" \
+  --query "StackResources[?ResourceType=='AWS::CloudFormation::Stack'].LogicalResourceId" --output text)"
+if [ -z "${D_CHILD_ID}" ] || [ "$(wc -w <<<"${D_CHILD_ID}" | tr -d ' ')" != "1" ]; then
+  echo "[verify] FAIL: CdkdMigXsDProd should hold exactly one nested stack, found '${D_CHILD_ID}'"
+  exit 1
+fi
+# Checked before D_CHILD is set, so cleanup never deletes a record an earlier run left.
+if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" \
+    --key "$(state_key "CdkdMigXsDProd~${D_CHILD_ID}")" --region "${REGION}"; then
+  echo "[verify] FAIL: cdkd state $(state_key "CdkdMigXsDProd~${D_CHILD_ID}") already exists — clean up first"
+  exit 1
+fi
+D_CHILD="${D_CHILD_ID}"
+echo "[verify] step 3 ok (pair D's nested stack: ${D_CHILD})"
 
 # python3 verdict over a state record: prints "ok" or the problem.
 record_verdict() { # usage: record_verdict <stack> <mode: producer|consumer> <producer-stack>
@@ -270,6 +301,21 @@ assert_gone "CloudFormation stack CdkdMigXsCProd still exists after its migratio
 assert_record CdkdMigXsCProd unknown-producer -
 echo "[verify] step 5b ok: the producer's export set is recorded as unknown"
 
+echo "[verify] step 5c: pair D — the export lives in the producer's nested stack (#9170)"
+(cd "${TEST_DIR}" && ${CLI} import CdkdMigXsDCons --state-bucket "${STATE_BUCKET}" \
+  --migrate-from-cloudformation --yes) 2>&1 | tee "${WORK}/import-d-cons.log"
+assert_record CdkdMigXsDCons consumer "CdkdMigXsDProd~${D_CHILD}"
+(cd "${TEST_DIR}" && ${CLI} import CdkdMigXsDProd --state-bucket "${STATE_BUCKET}" \
+  --migrate-from-cloudformation --yes) 2>&1 | tee "${WORK}/import-d-prod.log"
+assert_gone "CloudFormation stack CdkdMigXsDProd still exists after its migration" \
+  aws cloudformation describe-stacks --stack-name CdkdMigXsDProd --region "${REGION}"
+if gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" \
+    --key "$(state_key "CdkdMigXsDProd~${D_CHILD}")" --region "${REGION}"; then
+  echo "[verify] FAIL: the migration wrote no record named CdkdMigXsDProd~${D_CHILD}"
+  exit 1
+fi
+echo "[verify] step 5c ok: the read names the migrated nested stack's record"
+
 # StackHasActiveImportsError: exit 2, its message opening, and the consumer it names.
 assert_refused() { # usage: assert_refused <label> <rc> <output> <consumer-stack>
   local label="$1" rc="$2" out="$3" consumer="$4"
@@ -277,7 +323,7 @@ assert_refused() { # usage: assert_refused <label> <rc> <output> <consumer-stack
   if [ "${rc}" -ne 2 ] || ! grep -q 'Cannot destroy stack' <<<"${out}" \
       || ! grep -q "still import its outputs via Fn::ImportValue" <<<"${out}" \
       || ! grep -q -- "- ${consumer} " <<<"${out}"; then
-    echo "[verify] FAIL: ${label} was not refused with StackHasActiveImportsError (exit ${rc}, want 2) (issue #9138)"
+    echo "[verify] FAIL: ${label} was not refused with StackHasActiveImportsError (exit ${rc}, want 2) (issues #9138, #9170)"
     exit 1
   fi
   echo "[verify]   ${label} refused (exit ${rc})"
@@ -287,7 +333,8 @@ echo "[verify] step 6: the consumer deploys and the producer cannot be destroyed
 for order in ${ORDERS}; do
   PROD="CdkdMigXs${order}Prod"
   CONS="CdkdMigXs${order}Cons"
-  if [ "${order}" != "C" ]; then
+  # D: the migrated nested stack's record carries no outputs yet (#9198).
+  if [ "${order}" != "C" ] && [ "${order}" != "D" ]; then
     (cd "${TEST_DIR}" && ${CLI} deploy "${CONS}" -e --state-bucket "${STATE_BUCKET}") 2>&1 | tee "${WORK}/deploy-${order}-cons.log"
   fi
   set +e
@@ -317,6 +364,10 @@ for order in ${ORDERS}; do
   assert_gone "parameter $(param_name "${order}") still exists after destroy" \
     aws ssm get-parameter --name "$(param_name "${order}")" --region "${REGION}"
 done
+# CloudFormation refuses a `~` name outright, so the nested record gets the S3 probe only; its
+# CloudFormation stack went with CdkdMigXsDProd's (a stack id would still describe as deleted).
+assert_gone "cdkd state $(state_key "CdkdMigXsDProd~${D_CHILD}") still present" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "CdkdMigXsDProd~${D_CHILD}")" --region "${REGION}"
 for stack in ${STACKS}; do
   assert_gone "cdkd state $(state_key "${stack}") still present" \
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "${stack}")" --region "${REGION}"
@@ -327,4 +378,4 @@ echo "[verify] step 7 ok: every queue, parameter, state file and CloudFormation 
 
 trap - EXIT INT TERM
 rm -rf "${WORK}"
-echo "[verify] PASS — an imported producer is protected from a destroy while its consumer imports its export, in both import orders"
+echo "[verify] PASS — an imported producer is protected from a destroy while its consumer imports its export, in both import orders and from a nested stack"

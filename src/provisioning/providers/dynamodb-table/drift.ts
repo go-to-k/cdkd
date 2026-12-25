@@ -8,7 +8,7 @@ import { coerceCfnBoolean } from '../../config-shape.js';
 import type { ResourceNotFound } from '../../../types/resource.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import {
-  canonicalizeStaleIndexDescription,
+  canonicalizeStaleIndexList,
   declaresIndexList,
   desiredIndexEntriesByName,
   projectIndexesOnto,
@@ -83,15 +83,8 @@ export function canonicalizeDriftProperties(
     result = { ...result, DeletionProtectionEnabled: protection };
   }
   for (const listKey of ['GlobalSecondaryIndexes', 'LocalSecondaryIndexes']) {
-    const list = result[listKey];
-    if (!Array.isArray(list)) continue;
-    let changed = false;
-    const canonical = list.map((element) => {
-      const next = canonicalizeStaleIndexDescription(element);
-      if (next !== element) changed = true;
-      return next;
-    });
-    if (changed) result = { ...result, [listKey]: canonical };
+    const canonical = canonicalizeStaleIndexList(result[listKey]);
+    if (canonical !== result[listKey]) result = { ...result, [listKey]: canonical };
   }
   return result;
 }

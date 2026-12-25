@@ -1,4 +1,5 @@
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import {
@@ -17,6 +18,13 @@ import {
 } from './masking-display.js';
 import { positionalNameMask } from './stack-output.js';
 import { DescribeStacksCommand, ListExportsCommand } from '@aws-sdk/client-cloudformation';
+import {
+  type CfnStackPlacement,
+  NestedStackNotListedError,
+  cdkdRecordNameOfCfnStack,
+  cfnStackNameOfStackId,
+  describeStacksPlacementReader,
+} from './cfn-record-name.js';
 import type { Export as CfnExport } from '@aws-sdk/client-cloudformation';
 
 export interface CfnFallbackCacheDeps {
@@ -26,16 +34,16 @@ export interface CfnFallbackCacheDeps {
   readonly resolver: ResolverMasker;
 }
 
-/** The stack name of a CloudFormation `ExportingStackId` ARN, or `undefined` when it is not one. */
-export function cfnStackNameOfStackId(stackId: string | undefined): string | undefined {
-  if (stackId === undefined) return undefined;
-  const match = /^arn:[^:]+:cloudformation:[^:]*:[^:]*:stack\/([^/]+)\/[^/]+$/.exec(stackId);
-  return match?.[1];
-}
+export { cfnStackNameOfStackId };
 
 export class CfnFallbackCache {
   readonly cfnExportsPromises = new Map<string, Promise<CfnExport[]>>();
   readonly cfnStackOutputsCache = new Map<string, Promise<Record<string, string> | undefined>>();
+  readonly cfnRecordNames = new Map<string, Promise<string | undefined>>();
+  /** A failed walk is retried on the next read, but warned once per stack. */
+  readonly warnedRecordNames = new Set<string>();
+  /** The placement each successful outputs read saw, keyed as `cfnStackOutputsCache`. */
+  readonly cfnOutputsPlacements = new Map<string, CfnStackPlacement>();
 
   private readonly deps: CfnFallbackCacheDeps;
 
@@ -105,11 +113,7 @@ export class CfnFallbackCache {
     context: ResolverContext | undefined,
     loggedRegionText: string
   ): Promise<Record<string, string> | undefined> {
-    const cacheKey = injectiveKey(
-      canonicalizeRegion(region),
-      stackName,
-      credentialFingerprint(ambientCredentialConfig())
-    );
+    const cacheKey = stackReadKey(region, stackName);
     let fetch = this.cfnStackOutputsCache.get(cacheKey);
     if (!fetch) {
       fetch = this.fetchCfnStackOutputs(stackName, region);
@@ -143,6 +147,87 @@ export class CfnFallbackCache {
     }
   }
 
+  /**
+   * The cdkd record name of the stack an outputs read found: no further call unless it is nested.
+   * `undefined` when the read named no stack id or the walk failed (warned).
+   */
+  async recordNameOfReadStack(
+    stackName: string,
+    region: string,
+    subject: string
+  ): Promise<string | undefined> {
+    const placement = this.cfnOutputsPlacements.get(stackReadKey(region, stackName));
+    if (placement === undefined) return undefined;
+    return this.recordNameOfCfnStack(placement.stackId, region, subject, placement);
+  }
+
+  /**
+   * The cdkd record name `cdkd import --migrate-from-cloudformation` gives this stack, so a read
+   * of a nested child's export matches the migrated `<root>~<logicalId>` record. Never throws: a
+   * failed walk warns and answers `undefined`.
+   */
+  async recordNameOfCfnStack(
+    stackId: string,
+    region: string,
+    subject: string,
+    placement?: CfnStackPlacement
+  ): Promise<string | undefined> {
+    if (
+      placement !== undefined &&
+      (placement.parentId === undefined || placement.parentId === '')
+    ) {
+      return cfnStackNameOfStackId(placement.stackId);
+    }
+    const key = stackReadKey(region, stackId);
+    let walk = this.cfnRecordNames.get(key);
+    if (!walk) {
+      walk = (async () => {
+        const client = this.deps.clients.getCfnClient(region);
+        const readPlacement = describeStacksPlacementReader(client);
+        return cdkdRecordNameOfCfnStack(
+          placement ?? (await readPlacement(stackId)),
+          client,
+          readPlacement
+        );
+      })();
+      this.cfnRecordNames.set(key, walk);
+      const settled = walk;
+      walk.catch(() => {
+        if (this.cfnRecordNames.get(key) === settled) this.cfnRecordNames.delete(key);
+      });
+    }
+    try {
+      return await walk;
+    } catch (error) {
+      if (this.warnedRecordNames.has(key)) return undefined;
+      this.warnedRecordNames.add(key);
+      if (error instanceof NestedStackNotListedError) {
+        // not-in-class(subject): the caller's masked display of the export or stack it read.
+        this.deps
+          .logger()
+          .warn(
+            `The CloudFormation stack behind ${subject} is a nested stack its parent does not list ` +
+              `(${describeAwsFailure(error).summary}), so the read is recorded under its own name and ` +
+              `does not protect it once its root stack is migrated with ` +
+              `${proseQuoted(cdkdRemedy('cdkd import', '--migrate-from-cloudformation'), '`')}. If the parent stack is being updated, ` +
+              `deploy this stack again once that update finishes.`
+          );
+      } else {
+        // not-in-class(subject): the caller's masked display of the export or stack it read.
+        this.deps
+          .logger()
+          .warn(
+            `Could not tell whether the CloudFormation stack behind ${subject} is a nested stack ` +
+              `(${describeAwsFailure(error).summary}). The read is recorded under that stack's own ` +
+              `name, so once its root stack is migrated with ${proseQuoted(cdkdRemedy('cdkd import', '--migrate-from-cloudformation'), '`')}, ` +
+              `destroying the root is not refused while this stack reads it. Grant ` +
+              `cloudformation:DescribeStacks and cloudformation:DescribeStackResources.`
+          );
+      }
+      return undefined;
+    }
+  }
+
   async fetchCfnStackOutputs(
     stackName: string,
     region: string
@@ -152,6 +237,12 @@ export class CfnFallbackCache {
       const res = await client.send(new DescribeStacksCommand({ StackName: stackName }));
       const stack = res.Stacks?.[0];
       if (!stack) return undefined;
+      if (stack.StackId !== undefined) {
+        this.cfnOutputsPlacements.set(stackReadKey(region, stackName), {
+          stackId: stack.StackId,
+          parentId: stack.ParentId,
+        });
+      }
       const outputs: Record<string, string> = {};
       for (const out of stack.Outputs ?? []) {
         if (out.OutputKey && out.OutputValue !== undefined) {
@@ -177,6 +268,14 @@ export class CfnFallbackCache {
       throw error;
     }
   }
+}
+
+function stackReadKey(region: string, stack: string): string {
+  return injectiveKey(
+    canonicalizeRegion(region),
+    stack,
+    credentialFingerprint(ambientCredentialConfig())
+  );
 }
 
 /** Producer output keys can hold plaintext secrets and reach CI logs: keep them masked and capped. */

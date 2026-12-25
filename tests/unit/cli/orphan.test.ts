@@ -391,6 +391,66 @@ describe('cdkd orphan (per-resource)', () => {
     expect(mockSaveState).not.toHaveBeenCalled();
   });
 
+  describe('with an old copy an earlier deploy left (#9266)', () => {
+    const arrange = (over: object = {}, value: unknown = 'x') => {
+      mockSynthesize.mockResolvedValue({
+        stacks: [
+          {
+            stackName: 'MyStack',
+            displayName: 'MyStack',
+            template: templateWith({ Bucket: 'MyStack/Bucket', Other: 'MyStack/Other' }),
+            region: 'us-east-1',
+          },
+        ],
+      });
+      mockListStacks.mockResolvedValue([{ stackName: 'MyStack', region: 'us-east-1' }]);
+      const bucket = (physicalId: string, properties: object = {}) => ({
+        physicalId,
+        resourceType: 'AWS::S3::Bucket',
+        properties,
+        attributes: {},
+        dependencies: [],
+      });
+      mockGetState.mockResolvedValue({
+        state: {
+          version: 2,
+          stackName: 'MyStack',
+          region: 'us-east-1',
+          resources: { Bucket: bucket('b-new'), Other: bucket('o', { V: value }) },
+          supersededResources: [
+            { logicalId: 'Bucket', supersededAt: 1, state: bucket('b-old'), ...over },
+          ],
+          outputs: {},
+          lastModified: 0,
+        },
+        etag: '"e"',
+      });
+    };
+    const infos = (): string => infoSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    const args = ['MyStack/Bucket', '--app', 'noop', '--yes'];
+
+    it('releases it and says so', async () => {
+      arrange();
+      await runOrphan(args);
+      expect(mockSaveState.mock.calls[0]![2]).not.toHaveProperty('supersededResources');
+      expect(infos()).toMatch(/b-old .* will not delete it/);
+    });
+
+    it('says a key kept for its readers is still deleted by a destroy', async () => {
+      arrange({ heldForCredentialReaders: { readers: [] } });
+      await runOrphan(args);
+      expect(mockSaveState.mock.calls[0]![2]).toHaveProperty('supersededResources');
+      expect(infos()).toMatch(/b-old .* stays recorded .* cdkd destroy deletes it/);
+    });
+
+    it('an aborted orphan does not say it was released', async () => {
+      arrange({}, { 'Fn::GetAtt': ['Bucket', 'NoSuchAttribute'] });
+      await expect(runOrphan(args)).rejects.toThrow();
+      expect(errorSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain('Orphan aborted');
+      expect(infos()).not.toContain('b-old');
+    });
+  });
+
   it('succeeds, releases lock, and writes new state under --yes', async () => {
     mockSynthesize.mockResolvedValue({
       stacks: [

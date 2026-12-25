@@ -515,6 +515,8 @@ gates:
       - "src/state/stack-record-removal.ts"
       - "src/state/export-index-store.ts"
       - "src/deployment/intrinsic-resolver/cross-stack/import-value.ts"
+      # events-index/CdkdEventsIndex.tla (#9293).
+      - "src/state/deployment-events-store.ts"
       # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).
       - "src/cli/commands/state/destroy.ts"
       - "src/cli/commands/state/destroy-order.ts"
