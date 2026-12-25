@@ -23,6 +23,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 cd "$(dirname "$0")"
+. ../s3-versions.sh
 
 STACK=CdkdFailedUpdateAcceptedWrite
 REGION="${AWS_REGION:-us-east-1}"
@@ -43,6 +44,7 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     # The record stays when that destroy failed: it is the only list of what is left.
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_PREFIX}/lock.json" >/dev/null 2>&1
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}/" noncurrent
   fi
   aws s3 rb "s3://cdkd-9329-$(aws sts get-caller-identity --query Account --output text)-${REGION}" --force >/dev/null 2>&1
   aws secretsmanager delete-secret --region "${REGION}" --secret-id "${CDKD_TEST_SECRET}" --force-delete-without-recovery >/dev/null 2>&1
@@ -227,4 +229,6 @@ assert_gone "the second role is still there after destroy" aws iam get-role --ro
 assert_gone "the security group is still there after destroy" aws ec2 describe-security-groups --region "${REGION}" --group-ids "${GROUP}"
 assert_gone "the custom resource's parameter is still there after destroy" aws ssm get-parameter --region "${REGION}" --name "${PARAMETER}"
 assert_gone "the state is still there after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/state.json"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}/" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}/" "failed-update-accepted-write state teardown"
 echo "PASS: ${STACK}"

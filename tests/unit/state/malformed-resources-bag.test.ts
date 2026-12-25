@@ -141,6 +141,7 @@ const DIFF_RECURSIVE_ORDER = [
   'noecho-macs.ts',
   'noecho-notes.ts',
   'preview-record-heals.ts',
+  'preview-resent-updates.ts',
   'replace-resource-preview.ts',
   'allow-change.ts',
   'naming-judges.ts',
