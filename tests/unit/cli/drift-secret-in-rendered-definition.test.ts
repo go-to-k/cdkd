@@ -1037,6 +1037,94 @@ describe('a secret in a definition the service reads back rendered', () => {
     }
   });
 
+  const LISTS: Record<string, (value: unknown) => unknown[]> = {
+    texts: (value) => ['--pin', value, 'as-is'],
+    'named objects': (value) => [{ Name: 'A', Value: value }, { Name: 'B', Value: 'as-is' }],
+    options: (value) => [
+      { Namespace: 'n', OptionName: 'A', Value: value },
+      { Namespace: 'n', OptionName: 'B', Value: 'as-is' },
+    ],
+    'unnamed objects': (value) => [{ V: value }, { V: 'as-is' }],
+    statements: (value) => [
+      { Effect: 'Allow', Condition: { S: { k: value } } },
+      { Effect: 'Deny', Condition: { S: { k: 'as-is' } } },
+    ],
+  };
+  const RETURNED: Record<string, (list: unknown[]) => unknown[]> = {
+    'as sent': (list) => list,
+    reordered: (list) => [...list].reverse(),
+    'with an item added': (list) => [
+      ...list,
+      JSON.parse(JSON.stringify(list[0]), (_key, item) => (typeof item === 'string' ? 'made' : item)),
+    ],
+    'with the value hashed': (list) => list,
+  };
+  it.each(Object.keys(LISTS).flatMap((list) => Object.keys(RETURNED).map((as) => [list, as] as const)))(
+    'keeps a public item of a list beside a secret: %s, returned %s',
+    async (list, as) => {
+      const wrong: string[] = [];
+      for (const [name, kind] of Object.entries(KINDS)) {
+        for (const before of ['', 'pin=']) {
+          const text = before + (name === 'joined piece' ? 'u:' : '') + kind.secret;
+          const route: Route = {
+            ...scalarRoute('""'),
+            render: ({ Own, ...rest }) => ({
+              ...rest,
+              Own: RETURNED[as]!(
+                JSON.parse(JSON.stringify(Own), (_key, item) =>
+                  as === 'with the value hashed' && item === text ? '0a1b2c3d' : item
+                )
+              ),
+            }),
+          };
+          const h = await movedReadbackHarness(route);
+          let isPublicSaved: boolean | undefined;
+          for (const other of ['one', 'two', 'three']) {
+            const at = `${name}, '${before}', save ${other}`;
+            const value = before === '' ? kind.value : { 'Fn::Join': ['', [before, kind.value]] };
+            await h.deploy({ Own: LISTS[list]!(value) }, { extra: EXTRA, other });
+            const state = h.states.get(STACK)!;
+            const saved = JSON.stringify(state.resources['R']!.observedProperties);
+            isPublicSaved ??= saved.includes('as-is');
+            if (saved.includes('as-is') !== isPublicSaved) wrong.push(`${at}: public item hidden`);
+            const live = structuredClone(h.live);
+            const { exit, output } = await verdictOf(h, route, state);
+            // A later save records the reference, which a hash never equals.
+            if (as === 'with the value hashed' ? exit === 2 : exit !== 0) wrong.push(`${at}: ${exit}`);
+            h.live = JSON.parse(JSON.stringify(live).replace('as-is', 'changed')) as typeof live;
+            const edited = await verdictOf(h, route, state);
+            h.live = live;
+            if (edited.exit !== (isPublicSaved ? 1 : 0)) wrong.push(`${at}: edit ${edited.exit}`);
+            if ([state, output, edited.output].some((shown) => shows(shown, kind.secret))) {
+              wrong.push(`${at}: shown`);
+            }
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+    }
+  );
+
+  it('puts the reference back over a mask only where AWS returns what it resolves to', async () => {
+    const route = scalarRoute('""');
+    const h = await movedReadbackHarness(route);
+    const own = { Own: LISTS['options']!({ 'Fn::Join': ['', ['pin=', ref('pin')]] }) };
+    await h.deploy(own, { extra: EXTRA });
+    const masked = structuredClone(h.states.get(STACK)!);
+    (masked.resources['R']!.observedProperties!['Own'] as Bag[])[0]!.Value = '***';
+    const live = JSON.stringify(h.live);
+    for (const [held, recorded] of [
+      ['pin=q7Z', `pin=${ref('pin')}`],
+      ['pin=other', '***'],
+    ] as const) {
+      h.live = JSON.parse(live.replace('pin=q7Z', held)) as typeof h.live;
+      h.states.set(STACK, structuredClone(masked));
+      await h.deploy(own, { extra: EXTRA, other: held });
+      const { Own } = h.states.get(STACK)!.resources['R']!.observedProperties as Bag;
+      expect(Own[0].Value).toBe(recorded);
+    }
+  });
+
   /** Each record a journal holds. */
   const recordsIn = (value: unknown): [string, Bag][] =>
     value === null || typeof value !== 'object'

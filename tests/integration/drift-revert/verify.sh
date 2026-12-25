@@ -556,6 +556,17 @@ only_mapping_failed_6i() {
     && grep -qF "  ✓ ${STACK}/${LID_6I_TABLE} (AWS::DynamoDB::Table): reverted." <<<"${plain}"
 }
 if only_mapping_failed_6i; then
+  ESM_ID_6I="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+    | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const id=(JSON.parse(b).state??JSON.parse(b)).resources[process.argv[1]]?.physicalId;if(typeof id!=="string"||id==="")throw new Error("no mapping id in state");process.stdout.write(id);})' "${LID_6I_ESM}")" || exit 1
+  ESM_STATE_6I="$(aws lambda get-event-source-mapping --uuid "${ESM_ID_6I}" --query State --output text)" \
+    || { echo "[verify] FAIL step 6i: get-event-source-mapping ${ESM_ID_6I} failed" >&2; exit 1; }
+  case "${ESM_STATE_6I}" in
+    Disabled | Disabling) ;;
+    *)
+      echo "[verify] FAIL step 6i: the revert of the mapping failed although it is ${ESM_STATE_6I}, not disabled" >&2
+      exit 1
+      ;;
+  esac
   echo "[verify] step 6i: Lambda had disabled the mapping already, so its revert failed as expected"
 else
   revert_run_assert 6i || exit 1

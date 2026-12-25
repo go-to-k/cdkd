@@ -81,13 +81,15 @@ describe('a document read back in another form', () => {
       ).map(({ T }) => T);
     expect(masked(['as-is', 'x-q7Z'])).toEqual(['as-is', '***']);
     // Neither item can be paired once AWS respells the public one.
-    expect(masked(['As-Is', 'x-q7Z', 'made'])).toEqual(['***', '***', '***']);
+    expect(masked(['As-Is', 'x-q7Z', 'made'])).toEqual(['As-Is', '***', 'made']);
+    expect(masked(['As-Is', '0a1b2c', 'made'])).toEqual(['As-Is', '0a1b2c', 'made']);
     for (const placed of [`x-${REF}`, 'x-***']) {
       expect(masked(['As-Is', placed, 'made'])).toEqual(['As-Is', placed, 'made']);
     }
     // This run resolved the value, so the walks by value judge the text.
     const resolved = { L: [{ T: 'as-is' }, { T: 'x-q7Z' }] };
     expect(masked(['as-is', 'edited'], resolved)).toEqual(['as-is', 'edited']);
+    expect(masked(['As-Is', 'x-q7Z', 'made'], resolved)).toEqual(['As-Is', `x-${REF}`, 'made']);
   });
 
   it('keeps a member the service adds to what was sent, and none it cannot vouch for', () => {
