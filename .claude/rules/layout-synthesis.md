@@ -28,10 +28,9 @@ parses `manifest.json`; **context-providers/** resolves missing context.
   a `stackName`, a template key, a `Metadata['aws:asset:path']`, a
   `directoryName`-derived path, a `readFileSync` failure text (not
   `JSON.parse`'s, #5254) — through `displaySafe`, in messages AND log lines
-  ([#3277](https://github.com/go-to-k/cdkd/issues/3277)). Synthesis is the first
-  layer reached, so on a hand-modified assembly these ARE the lines a
-  user is asked to trust, and `formatError` sanitizes and bounds only an
-  error's `cause`, never the message a thrower builds.
+  ([#3277](https://github.com/go-to-k/cdkd/issues/3277)): `formatError`
+  sanitizes and bounds only an error's `cause`, never the message a thrower
+  builds.
   The split is by what the value IS, not by where it came from: a PATH or
   free-form text takes `displaySafe`, which must leave a legitimate asset path
   untruncated and unquoted; an IDENTIFIER interpolated into prose takes
@@ -56,15 +55,13 @@ parses `manifest.json`; **context-providers/** resolves missing context.
   manifest cannot be read), `renderStagePath` and `stageScopedError` (the
   re-raise that names the Stage, marked so only the innermost one is named). A
   Stage path is rendered through `renderStagePath` (`displayIdent`, capped at
-  `STACK_REF_MAX_CODE_POINTS` so a deep path is not cut), never `displaySafe`:
-  it is interpolated into prose, where a denylist's tolerance of quotes and
-  spaces is a spoof surface.
+  `STACK_REF_MAX_CODE_POINTS`), never `displaySafe`: it is an identifier in
+  prose.
 - **Nothing is tolerated while reading a Stage** (`cdk:cloud-assembly`). A
   Stage whose own `manifest.json` cannot be read throws `stageLoadError`, FATAL
   for every command as in the AWS CDK CLI
-  ([#3507](https://github.com/go-to-k/cdkd/issues/3507)): tolerating it once
-  (#3482) let `--all`, bare and wildcard runs act on the stacks that loaded and
-  exit 0. Its reason is BUILT here — an errno `code`, `invalid JSON` or
+  ([#3507](https://github.com/go-to-k/cdkd/issues/3507)), so `--all`, bare and
+  wildcard runs never act on the stacks that loaded. Its reason is BUILT here — an errno `code`, `invalid JSON` or
   `unreadable`, plus the rendered directory — never the caught text, which
   embeds a path carrying the assembly-chosen `directoryName` twice, nor a
   `JSON.parse` snippet, which echoes the file's own bytes. Every refusal raised
@@ -90,8 +87,11 @@ parses `manifest.json`; **context-providers/** resolves missing context.
   transient `CreateChangeSet --change-set-type CREATE` auto-creates the stack in
   `REVIEW_IN_PROGRESS`; `GetTemplate --template-stage Processed` is typed
   `string | undefined` but may arrive parsed — handle both; cleanup runs in a
-  NotFound-tolerant `finally`. `Parameters` without `Default` get synthetic
-  placeholders, which do NOT leak into the Processed template. Inline up to
+  NotFound-tolerant `finally`. `AWS::LanguageExtensions` writes the stack
+  name, ID and parameter values in as literals: a parameter cdkd cannot know
+  (no `Default`, nested) or must mask (`NoEcho`) goes as a sentinel, which
+  `transient-stack-values.ts` turns back into a `Ref` with the name and ID,
+  failing closed on any residue (#9319). Inline up to
   51,200 bytes, `TemplateURL` up to 1 MB, refusal above; a still-macro-carrying
   expansion hard-errors. A changeset FAILED by an `AWS::EarlyValidation::*` hook
   (deterministic once a template-NAMED resource exists, #6077) still serves the

@@ -280,6 +280,10 @@ Measured comparisons with CloudFormation are in [Benchmarks](benchmarks.md).
 - A CloudFormation macro whose output contains another macro is not supported.
   A single-stage macro is expanded through a temporary CloudFormation change
   set.
+- A macro that writes the stack name, the stack ID or a parameter value in as
+  a literal (`AWS::LanguageExtensions` does) has each one turned back into a
+  reference. cdkd refuses the deploy when one lands in a key, or only part of
+  one remains, such as `Fn::Select` over the stack ID.
 
 ## Related
 
