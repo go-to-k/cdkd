@@ -1370,6 +1370,11 @@
       "scenarios": []
     },
     {
+      "name": "declared-default-in-place",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "deep-getatt-chains",
       "annotated": true,
       "scenarios": [
@@ -2822,6 +2827,13 @@
       "name": "lambda-web-function-revision-replace",
       "annotated": false,
       "scenarios": []
+    },
+    {
+      "name": "language-extensions",
+      "annotated": true,
+      "scenarios": [
+        "cfn-macro-expansion"
+      ]
     },
     {
       "name": "launchtemplate-asg-inplace",
@@ -4754,6 +4766,7 @@
       "scenario": "cfn-macro-expansion",
       "description": "CloudFormation macro / `Fn::Transform` expansion via transient CFn changeset round-trip (SAM, AWS::Include, AWS::LanguageExtensions, custom macros). See `docs/design/463-cfn-macros.md`.",
       "fixtures": [
+        "language-extensions",
         "macro-expansion"
       ]
     },
@@ -5624,6 +5637,7 @@
     "custom-resource-physid-replace",
     "custom-resource-service-token-change",
     "datasync-location-role",
+    "declared-default-in-place",
     "depends-on-flip",
     "deploy-first-force-quit",
     "deploy-force-quit-rollback",

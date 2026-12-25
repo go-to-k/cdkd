@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+export AWS_PAGER=""
+export AWS_CLI_AUTO_PROMPT=off
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+cd "$(dirname "$0")"
+
+STACK="CdkdIntegLangExt"
+REGION="${AWS_REGION:-us-east-1}"
+TOKEN="cdkd-integ-langext-token-value"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+
+strip_ansi() { sed $'s/\x1b\\[[0-9;]*m//g'; }
+
+state_prefixes() { # every state prefix of STACK and its nested children
+  aws s3 ls "s3://${STATE_BUCKET:-}/cdkd/" --region "${REGION}" | awk '{print $2}' | grep -E "^($1|$1~.*)/$" || true
+}
+
+cleanup() {
+  echo "==> Cleanup: dropping any leftover state + AWS resources"
+  set +eu
+  if [ -f "${LOCAL_DIST}" ]; then
+    node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  fi
+  set -eu
+}
+
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+if [ -z "${STATE_BUCKET:-}" ]; then
+  echo "FAIL: STATE_BUCKET env var is required" >&2
+  exit 1
+fi
+
+if [ ! -f "${LOCAL_DIST}" ]; then
+  echo "FAIL: local binary not built at ${LOCAL_DIST} — run 'vp run build' from repo root first" >&2
+  exit 1
+fi
+
+echo "==> Installing fixture deps"
+if [ ! -d node_modules ]; then
+  npm install
+fi
+
+echo "==> Pre-run cleanup"
+cleanup
+
+deploy_logged() { # usage: deploy_logged <stack> -> prints the plain log, keeps the rc
+  local out rc=0
+  out="$(node "${LOCAL_DIST}" deploy "$1" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || rc=$?
+  printf '%s\n' "${out}" | strip_ansi
+  return "${rc}"
+}
+
+queue_url() { # usage: queue_url <name> -> the URL, or rc 1
+  aws sqs get-queue-url --region "${REGION}" --queue-name "$1" --query QueueUrl --output text
+}
+
+ssm_value() { # usage: ssm_value <name>
+  aws ssm get-parameter --region "${REGION}" --name "$1" --query Parameter.Value --output text
+}
+
+state_json() { # usage: state_json <record name>
+  aws s3 cp "s3://${STATE_BUCKET}/cdkd/$1/${REGION}/state.json" - --region "${REGION}"
+}
+
+echo "==> Phase 1: deploy ${STACK} (AWS::LanguageExtensions root + nested child)"
+P1="$(CDKD_TEST_UPDATE= deploy_logged "${STACK}")" || {
+  printf '%s\n' "${P1}" >&2
+  echo "FAIL: deploy failed" >&2
+  exit 1
+}
+printf '%s\n' "${P1}"
+if ! grep -qE '^\[macros\] Expanding CloudFormation macros for stack '"${STACK}"' .*transforms: AWS::LanguageExtensions' <<<"${P1}"; then
+  echo "FAIL: no [macros] line for the root template (wording changed, or it was not expanded)" >&2
+  exit 1
+fi
+if grep -qE 'cdkd-macro-expand|cdkdmx[0-9a-f]{16}' <<<"${P1}"; then
+  echo "FAIL: #9319: a transient stack name or parameter sentinel reached the deploy" >&2
+  exit 1
+fi
+for q in Alpha Beta Gamma anchor; do
+  queue_url "${STACK}-${q}" >/dev/null || {
+    echo "FAIL: #9319: queue ${STACK}-${q} is missing (AWS::StackName resolved to the transient stack?)" >&2
+    exit 1
+  }
+done
+URL_ALPHA="$(queue_url "${STACK}-Alpha")"
+SUMMARY="$(ssm_value "/${STACK}/summary")"
+node -e '
+  const [json, stack, region] = process.argv.slice(1);
+  const v = JSON.parse(json);
+  const want = new RegExp(`^arn:aws[a-z-]*:cloudformation:${region}:\\d{12}:stack/${stack}/`);
+  if (v.count !== 3 || v.stack !== stack || !want.test(v.id)) {
+    console.error(`FAIL: #9319: summary ${json} does not name ${stack} with count 3`);
+    process.exit(1);
+  }' "${SUMMARY}" "${STACK}" "${REGION}"
+if [ "$(ssm_value "/${STACK}/token")" != "token=${TOKEN}" ]; then
+  echo "FAIL: the NoEcho parameter did not reach /${STACK}/token" >&2
+  exit 1
+fi
+
+ROOT_STATE="$(state_json "${STACK}")"
+if grep -q "${TOKEN}" <<<"${ROOT_STATE}"; then
+  echo "FAIL: #9319: the NoEcho parameter's value is stored in ${STACK}'s state in the clear" >&2
+  exit 1
+fi
+FROM_PARENT_NAME="/${STACK}-anchor/from-parent"
+FROM_PARENT="$(ssm_value "${FROM_PARENT_NAME}")" || {
+  echo "FAIL: #9319: the child's parameter ${FROM_PARENT_NAME} is missing" >&2
+  exit 1
+}
+case "${FROM_PARENT}" in
+  *cdkd-macro-expand*|*cdkdmx*|"|"*)
+    echo "FAIL: #9319: the child's AWS::StackName resolved to '${FROM_PARENT%%|*}'" >&2
+    exit 1
+    ;;
+  *"|${STACK}-anchor") ;;
+  *)
+    echo "FAIL: #9319: the child's parameter from its parent holds '${FROM_PARENT}', expected '<child stack>|${STACK}-anchor'" >&2
+    exit 1
+    ;;
+esac
+echo "    names carry ${STACK}; the child received ${STACK}-anchor; the NoEcho value is masked"
+
+echo "==> Phase 2: an unchanged diff and redeploy change nothing"
+DIFF_OUT="$(CDKD_TEST_UPDATE= node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 | strip_ansi)"
+if ! grep -q "No changes detected for stack ${STACK}" <<<"${DIFF_OUT}" || grep -q 'requires replacement' <<<"${DIFF_OUT}"; then
+  printf '%s\n' "${DIFF_OUT}" >&2
+  echo "FAIL: #9319: an unchanged diff reported changes" >&2
+  exit 1
+fi
+P2="$(CDKD_TEST_UPDATE= deploy_logged "${STACK}")" || {
+  printf '%s\n' "${P2}" >&2
+  echo "FAIL: no-op redeploy failed" >&2
+  exit 1
+}
+if ! grep -q 'No changes detected' <<<"${P2}"; then
+  printf '%s\n' "${P2}" >&2
+  echo "FAIL: #9319: the unchanged redeploy did not report 'No changes detected'" >&2
+  exit 1
+fi
+echo "    no changes"
+
+echo "==> Phase 3: drop Beta from the Fn::ForEach collection"
+DIFF_OUT="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 | strip_ansi)"
+if ! grep -qE '\[-\] QueueBeta \(AWS::SQS::Queue\)' <<<"${DIFF_OUT}" \
+  || ! grep -qE '0 to create, 1 to update, 1 to delete' <<<"${DIFF_OUT}"; then
+  printf '%s\n' "${DIFF_OUT}" >&2
+  echo "FAIL: the diff did not forecast exactly QueueBeta's delete plus Summary's update" >&2
+  exit 1
+fi
+P3="$(CDKD_TEST_UPDATE=true deploy_logged "${STACK}")" || {
+  printf '%s\n' "${P3}" >&2
+  echo "FAIL: update deploy failed" >&2
+  exit 1
+}
+if grep -qE '(created|replaced)' <<<"$(grep -E '^\s*✓ ' <<<"${P3}" || true)"; then
+  printf '%s\n' "${P3}" >&2
+  echo "FAIL: the update created or replaced a resource" >&2
+  exit 1
+fi
+assert_gone "queue ${STACK}-Beta still exists after it left the collection" aws sqs get-queue-url --region "${REGION}" --queue-name "${STACK}-Beta"
+if [ "$(queue_url "${STACK}-Alpha")" != "${URL_ALPHA}" ]; then
+  echo "FAIL: ${STACK}-Alpha changed identity" >&2
+  exit 1
+fi
+node -e '
+  const v = JSON.parse(process.argv[1]);
+  if (v.count !== 2) { console.error(`FAIL: summary ${process.argv[1]} count is not 2`); process.exit(1); }
+' "$(ssm_value "/${STACK}/summary")"
+echo "    Beta deleted; Alpha kept; summary counts 2"
+
+echo "==> Phase 4: destroy ${STACK}"
+RECORDS="$(state_prefixes "${STACK}" | tr -d '/')"
+case "${RECORDS}" in
+  *"${STACK}~"*) ;;
+  *)
+    echo "FAIL: expected ${STACK} and its nested child among the state records, got: ${RECORDS}" >&2
+    exit 1
+    ;;
+esac
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+for q in Alpha Gamma anchor; do
+  assert_gone "queue ${STACK}-${q} still exists after destroy" aws sqs get-queue-url --region "${REGION}" --queue-name "${STACK}-${q}"
+done
+for p in "/${STACK}/summary" "/${STACK}/token" "${FROM_PARENT_NAME}"; do
+  assert_gone "parameter ${p} still exists after destroy" aws ssm get-parameter --region "${REGION}" --name "${p}"
+done
+for record in ${RECORDS}; do
+  assert_gone "state ${record}/${REGION}/state.json still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${record}/${REGION}/state.json"
+done
+echo "    queues, parameters and state gone"
+
+trap - EXIT INT TERM
+echo "[verify] PASS — language-extensions"

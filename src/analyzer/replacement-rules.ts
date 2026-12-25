@@ -1,5 +1,6 @@
 import { getLogger, type ConsoleLogger } from '../utils/logger.js';
 import type { ReplacementRule, ReplacementSiblings } from './replacement-rules/types.js';
+import { namesSameCreateTimeValue } from './replacement-rules/declared-defaults.js';
 import { initializeRules } from './replacement-rules/rules.js';
 
 export type { ReplacementSiblings } from './replacement-rules/types.js';
@@ -63,6 +64,9 @@ export class ReplacementRulesRegistry {
     }
 
     if (rule.replacementProperties.has(propertyPath)) {
+      if (namesSameCreateTimeValue(resourceType, propertyPath, oldValue, newValue, siblings)) {
+        return false;
+      }
       this.logger.debug(`Property ${propertyPath} of ${resourceType} requires replacement`);
       return true;
     }

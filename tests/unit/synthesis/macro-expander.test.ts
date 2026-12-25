@@ -272,9 +272,258 @@ describe('expandMacros — happy path', () => {
       ParameterValue: string;
     }>;
     expect(params).toEqual([
-      { ParameterKey: 'EnvName', ParameterValue: 'cdkd-macro-expand-placeholder' },
+      { ParameterKey: 'EnvName', ParameterValue: expect.stringMatching(/^cdkdmx[0-9a-f]{16}p0x$/) },
       { ParameterKey: 'StageName', ParameterValue: 'prod' },
     ]);
+  });
+
+  it('turns the transient stack name, stack ID and parameter sentinels back into references', async () => {
+    waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
+    let processed: unknown;
+    const { client, calls } = buildCfnClient({
+      CreateChangeSet: { Id: 'cs', StackId: 's' },
+      GetTemplate: () => ({ TemplateBody: processed }),
+    });
+    client.send.mockImplementationOnce(async (cmd: FakeCommand) => {
+      calls.push({ name: cmd._name, input: cmd.input });
+      const name = cmd.input['StackName'] as string;
+      const params = cmd.input['Parameters'] as Array<{ ParameterKey: string; ParameterValue: string }>;
+      const v = (k: string) => params.find((p) => p.ParameterKey === k)!.ParameterValue;
+      const id = `arn:aws:cloudformation:us-east-1:123456789012:stack/${name}/34182080-0065-11f2-a9f7-0ee6188a468b`;
+      processed = {
+        Parameters: { Ref1: { Type: 'String' } },
+        Resources: {
+          Q: {
+            Type: 'AWS::SQS::Queue',
+            Properties: {
+              QueueName: `${name}-Alpha`,
+              Whole: name,
+              Id: `${id}|${name}`,
+              Secret: v('Secret'),
+              Child: `x${v('Ref1')}y`,
+              Count: Number(v('Count')),
+              Sub: { 'Fn::Sub': [`{"s":"${name}","p":"${v('Ref1')}","a":"\${H}"}`, { H: 'h' }] },
+              Keep: 'cdkd-macro-expand',
+              Default: v('Plain'),
+            },
+          },
+        },
+      };
+      return { Id: 'cs', StackId: id };
+    });
+    const tpl = {
+      Transform: 'AWS::LanguageExtensions',
+      Parameters: {
+        Ref1: { Type: 'String' },
+        Secret: { Type: 'String', NoEcho: true, Default: 'hunter2' },
+        Count: { Type: 'Number' },
+        Plain: { Type: 'String', Default: 'dev' },
+      },
+      Resources: { Q: { Type: 'AWS::SQS::Queue', Properties: {} } },
+    };
+    const result = await expandMacros(tpl, { ...OPTS, cfnClient: client as never });
+    const sent = calls[0]!.input['Parameters'] as Array<{ ParameterKey: string; ParameterValue: string }>;
+    expect(sent.find((p) => p.ParameterKey === 'Secret')!.ParameterValue).not.toBe('hunter2');
+    expect(result.Resources!['Q']!.Properties).toEqual({
+      QueueName: { 'Fn::Join': ['', [{ Ref: 'AWS::StackName' }, '-Alpha']] },
+      Whole: { Ref: 'AWS::StackName' },
+      Id: { 'Fn::Join': ['', [{ Ref: 'AWS::StackId' }, '|', { Ref: 'AWS::StackName' }]] },
+      Secret: { Ref: 'Secret' },
+      Child: { 'Fn::Join': ['', ['x', { Ref: 'Ref1' }, 'y']] },
+      Count: { Ref: 'Count' },
+      Sub: { 'Fn::Sub': ['{"s":"${AWS::StackName}","p":"${Ref1}","a":"${H}"}', { H: 'h' }] },
+      Keep: 'cdkd-macro-expand',
+      Default: 'dev',
+    });
+    expect(result.Parameters).toEqual({ Ref1: { Type: 'String' } });
+  });
+
+  async function expandWith(
+    tpl: Record<string, unknown>,
+    build: (name: string, v: (k: string) => string, id: string) => unknown,
+    opts: Record<string, unknown> = {}
+  ) {
+    waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
+    let processed: unknown;
+    const { client, calls } = buildCfnClient({ GetTemplate: () => ({ TemplateBody: processed }) });
+    client.send.mockImplementationOnce(async (cmd: FakeCommand) => {
+      calls.push({ name: cmd._name, input: cmd.input });
+      const name = cmd.input['StackName'] as string;
+      const params = (cmd.input['Parameters'] ?? []) as Array<{
+        ParameterKey: string;
+        ParameterValue: string;
+      }>;
+      const v = (k: string) => params.find((p) => p.ParameterKey === k)!.ParameterValue;
+      const id = `arn:aws:cloudformation:us-east-1:123456789012:stack/${name}/34182080-0065-11f2-a9f7-0ee6188a468b`;
+      processed = build(name, v, id);
+      return { Id: 'cs', StackId: id };
+    });
+    return {
+      run: () => expandMacros(tpl, { ...OPTS, ...opts, cfnClient: client as never }),
+      calls,
+    };
+  }
+
+  const LE = { Transform: 'AWS::LanguageExtensions', Resources: {} };
+  const one = (value: unknown) => ({ Resources: { Q: { Type: 'T', Properties: { V: value } } } });
+
+  it.each([
+    { name: 'a quote', secret: 'pa"ss' },
+    { name: 'a backslash', secret: 'pa\\ss' },
+    { name: 'a newline', secret: 'pa\nss' },
+  ])('refuses a NoEcho value with $name inside a JSON document', async ({ secret }) => {
+    const tpl = { ...LE, Parameters: { Pw: { Type: 'String', NoEcho: true, Default: secret } } };
+    for (const shape of [
+      (s: string) => `{"password":"${s}"}`,
+      (s: string) => ({ 'Fn::Sub': [`[{"p":"${s}","a":"\${A}"}]`, { A: 'x' }] }),
+    ]) {
+      const { run } = await expandWith(tpl, (_n, v) => one(shape(v('Pw'))));
+      await expect(run()).rejects.toThrow(/parameter Pw into the JSON document at Resources\.Q\.Properties\.V/);
+    }
+  });
+
+  it('restores a NoEcho value inside JSON when it needs no escaping, or outside JSON', async () => {
+    const tpl = { ...LE, Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'pa"ss' } } };
+    let built = await expandWith(tpl, (_n, v) => one(`prefix-${v('Pw')}`));
+    expect((await built.run()).Resources!['Q']!.Properties).toEqual({
+      V: { 'Fn::Join': ['', ['prefix-', { Ref: 'Pw' }]] },
+    });
+    const safe = { ...LE, Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'plain' } } };
+    built = await expandWith(safe, (_n, v) => one(`{"password":"${v('Pw')}"}`));
+    expect((await built.run()).Resources!['Q']!.Properties).toEqual({
+      V: { 'Fn::Join': ['', ['{"password":"', { Ref: 'Pw' }, '"}']] },
+    });
+  });
+
+  it.each([
+    { what: "the transient name's random part", pick: (n: string, _id: string) => n.slice(18) },
+    { what: "the transient stack ID's GUID", pick: (_n: string, id: string) => id.split('/')[2]! },
+  ])('refuses a value derived from $what', async ({ pick }) => {
+    const { run } = await expandWith(LE, (n, _v, id) => one(`x-${pick(n, id)}`));
+    await expect(run()).rejects.toThrow(/derived from cdkd's transient expansion stack .* into Resources/);
+  });
+
+  it('refuses a value derived from a parameter sentinel', async () => {
+    const tpl = { ...LE, Parameters: { P: { Type: 'String' } } };
+    const { run } = await expandWith(tpl, (_n, v) => one(v('P').slice(0, 22)));
+    await expect(run()).rejects.toThrow(/derived from cdkd's transient expansion stack/);
+  });
+
+  it.each([
+    { name: 'AllowedValues', extra: { AllowedValues: ['hunter22'] } },
+    { name: 'an AllowedPattern no stand-in matches', extra: { AllowedPattern: '[a-z0-9]{8}' } },
+    { name: 'a MaxLength', extra: { MaxLength: 8 } },
+  ])('refuses a NoEcho Default the transform wrote in, constrained by $name', async ({ extra }) => {
+    const tpl = {
+      ...LE,
+      Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'hunter22', ...extra } },
+    };
+    const { run, calls } = await expandWith(tpl, (_n, v) => one(`token=${v('Pw')}`));
+    const err = (await run().catch((e: unknown) => e)) as Error;
+    expect(err).toBeInstanceOf(MacroExpansionError);
+    expect(err.message).toMatch(/value of NoEcho parameter Pw into the template/);
+    expect(err.message).not.toContain('hunter22');
+    const sent = calls[0]!.input['Parameters'] as Array<{ ParameterValue: string }>;
+    expect(sent[0]!.ParameterValue).toBe('hunter22');
+  });
+
+  it('accepts a constrained NoEcho Default the transform did not write in', async () => {
+    const tpl = {
+      ...LE,
+      Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'hunter22', MaxLength: 8 } },
+    };
+    const { run } = await expandWith(tpl, () => one({ Ref: 'Pw' }));
+    expect((await run()).Resources!['Q']!.Properties).toEqual({ V: { Ref: 'Pw' } });
+  });
+
+  it('sends a sentinel for a NoEcho parameter whose AllowedPattern accepts one', async () => {
+    const tpl = {
+      ...LE,
+      Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'hunter22', AllowedPattern: '[a-z0-9]+' } },
+    };
+    const { run } = await expandWith(tpl, (_n, v) => one(`token=${v('Pw')}`));
+    expect((await run()).Resources!['Q']!.Properties).toEqual({
+      V: { 'Fn::Join': ['', ['token=', { Ref: 'Pw' }]] },
+    });
+  });
+
+  it('sends every unconstrained parameter of a nested template as a sentinel', async () => {
+    const tpl = {
+      ...LE,
+      Parameters: {
+        Env: { Type: 'String', Default: 'dev' },
+        Size: { Type: 'Number', Default: 3 },
+        Picked: { Type: 'String', Default: 'a', AllowedValues: ['a', 'b'] },
+      },
+    };
+    const { run, calls } = await expandWith(
+      tpl,
+      (_n, v) => one(`${v('Env')}-${v('Size')}-${v('Picked')}`),
+      { nested: new Set(['Env', 'Size', 'Picked']) }
+    );
+    expect((await run()).Resources!['Q']!.Properties).toEqual({
+      V: { 'Fn::Join': ['', [{ Ref: 'Env' }, '-', { Ref: 'Size' }, '-a']] },
+    });
+    const sent = calls[0]!.input['Parameters'] as Array<{ ParameterKey: string; ParameterValue: string }>;
+    expect(sent.find((p) => p.ParameterKey === 'Picked')!.ParameterValue).toBe('a');
+    const root = await expandWith(tpl, (_n, v) => one(v('Env')));
+    expect((await root.run()).Resources!['Q']!.Properties).toEqual({ V: 'dev' });
+    const notPassed = await expandWith(tpl, (_n, v) => one(v('Env')), { nested: new Set(['Size']) });
+    expect((await notPassed.run()).Resources!['Q']!.Properties).toEqual({ V: 'dev' });
+    const unknown = await expandWith(tpl, (_n, v) => one(v('Env')), { nested: 'unknown' });
+    expect((await unknown.run()).Resources!['Q']!.Properties).toEqual({ V: { Ref: 'Env' } });
+  });
+
+  it('refuses a JSON-unsafe NoEcho value between quotes in a piece that is not a whole document', async () => {
+    const tpl = { ...LE, Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'pa"ss' } } };
+    const { run } = await expandWith(tpl, (_n, v) =>
+      one({ 'Fn::Join': ['', [`{"password":"${v('Pw')}","arn":"`, { 'Fn::GetAtt': ['X', 'Arn'] }, '"}']] })
+    );
+    await expect(run()).rejects.toThrow(/parameter Pw into the JSON document/);
+  });
+
+  it('refuses a value derived from a Number parameter sentinel', async () => {
+    const tpl = { ...LE, Parameters: { N: { Type: 'Number' } } };
+    const { run } = await expandWith(tpl, (_n, v) => one(`x${v('N').slice(1, 12)}`));
+    await expect(run()).rejects.toThrow(/derived from cdkd's transient expansion stack/);
+  });
+
+  it('refuses a constrained NoEcho Default only where the expansion wrote it in, under any transform', async () => {
+    const params = { Pw: { Type: 'String', NoEcho: true, Default: 'admin', AllowedValues: ['admin'] } };
+    const already = {
+      Transform: 'AWS::Serverless-2016-10-31',
+      Parameters: params,
+      Resources: { Q: { Type: 'T', Properties: { V: '/admin' } } },
+    };
+    const kept = await expandWith(already, () => one('/admin'));
+    expect((await kept.run()).Resources!['Q']!.Properties).toEqual({ V: '/admin' });
+    const sam = await expandWith(
+      { Transform: ['AWS::Serverless-2016-10-31', 'Custom'], Resources: {}, Parameters: params },
+      () => one('/admin')
+    );
+    await expect(sam.run()).rejects.toThrow(
+      /NoEcho parameter Pw .* out of what AWS::Serverless-2016-10-31, Custom resolves/
+    );
+  });
+
+  it('refuses a processed template that wrote the transient stack name into a key', async () => {
+    waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
+    let processed: unknown;
+    const { client, calls } = buildCfnClient({
+      GetTemplate: () => ({ TemplateBody: processed }),
+    });
+    client.send.mockImplementationOnce(async (cmd: FakeCommand) => {
+      calls.push({ name: cmd._name, input: cmd.input });
+      const name = cmd.input['StackName'] as string;
+      processed = { Resources: { Q: { Type: 'T', Properties: { Tags: { [name]: 'v' } } } } };
+      return { Id: 'cs', StackId: 's' };
+    });
+    await expect(
+      expandMacros(
+        { Transform: 'AWS::LanguageExtensions', Resources: {} },
+        { ...OPTS, cfnClient: client as never }
+      )
+    ).rejects.toThrow(/value of AWS::StackName into a key under Resources\.Q\.Properties\.Tags/);
   });
 
   it('returns the template unchanged when no macro is detected (no-op short-circuit)', async () => {
@@ -697,8 +946,6 @@ describe('expandMacros — Type-aware Parameter placeholders', () => {
   // validator.
   const CASES: ParamCase[] = [
     // Scalar / list scalar.
-    { name: 'String', type: 'String', expected: 'cdkd-macro-expand-placeholder' },
-    { name: 'Number', type: 'Number', expected: '0' },
     { name: 'List<Number>', type: 'List<Number>', expected: '0' },
     { name: 'CommaDelimitedList', type: 'CommaDelimitedList', expected: '' },
     { name: 'List<String>', type: 'List<String>', expected: '' },
@@ -834,6 +1081,36 @@ describe('expandMacros — Type-aware Parameter placeholders', () => {
       expected: 'placeholder',
     },
   ];
+
+  it.each([
+    { def: { Type: 'String' }, sent: /^cdkdmx[0-9a-f]{16}p0x$/ },
+    { def: { Type: 'Number' }, sent: /^9\d{14}$/ },
+    { def: { Type: 'String', NoEcho: 'true', Default: 's3cret' }, sent: /^cdkdmx[0-9a-f]{16}p0x$/ },
+    { def: { Type: 'Number', NoEcho: true, Default: 7 }, sent: /^9\d{14}$/ },
+    { def: { Type: 'String', AllowedValues: ['a'] }, sent: /^cdkd-macro-expand-placeholder$/ },
+    { def: { Type: 'String', AllowedPattern: '.*' }, sent: /^cdkdmx[0-9a-f]{16}p0x$/ },
+    { def: { Type: 'String', AllowedPattern: '[a-z]{3}' }, sent: /^cdkd-macro-expand-placeholder$/ },
+    { def: { Type: 'String', AllowedPattern: '(' }, sent: /^cdkd-macro-expand-placeholder$/ },
+    { def: { Type: 'Number', AllowedPattern: '.*' }, sent: /^0$/ },
+    { def: { Type: 'String', MaxLength: 5 }, sent: /^cdkd-macro-expand-placeholder$/ },
+    { def: { Type: 'Number', MinValue: 1 }, sent: /^0$/ },
+    { def: { Type: 'String', NoEcho: true, Default: 'x', MaxLength: 5 }, sent: /^x$/ },
+    { def: { Type: 'String', Default: 'dev' }, sent: /^dev$/ },
+  ])('sends $def as a value matching $sent', async ({ def, sent }) => {
+    waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
+    const { client, calls } = buildCfnClient({
+      CreateChangeSet: { Id: 'cs', StackId: 's' },
+      GetTemplate: { TemplateBody: EXPANDED_TEMPLATE },
+    });
+    const tpl = {
+      Transform: ['AWS::LanguageExtensions'],
+      Parameters: { P: def },
+      Resources: { Fn: { Type: 'AWS::SQS::Queue', Properties: {} } },
+    };
+    await expandMacros(tpl, { ...OPTS, cfnClient: client as never });
+    const params = calls[0]!.input['Parameters'] as Array<{ ParameterValue: string }>;
+    expect(params[0]!.ParameterValue).toMatch(sent);
+  });
 
   it.each(CASES)(
     'emits the right placeholder for $name when no Default is set',

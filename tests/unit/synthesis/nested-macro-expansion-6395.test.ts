@@ -107,6 +107,46 @@ describe('nested-template macro expansion (go-to-k/cdkd#6395)', () => {
     expect(fs.readFileSync(childPath, 'utf-8')).toBe(original);
   });
 
+  it('hands each expansion the parameter names its parents pass, unknown for an intrinsic map', async () => {
+    const withParams = (assetPath: string, params: unknown) => {
+      const row = nestedRow(assetPath) as { Properties: Record<string, unknown> };
+      row.Properties['Parameters'] = params;
+      return row;
+    };
+    const grandPath = write('Grand.nested.template.json', {
+      Transform: [SAM],
+      Resources: { Fn: { Type: 'AWS::Serverless::Function', Properties: {} } },
+    });
+    const otherPath = write('Other.nested.template.json', {
+      Transform: [SAM],
+      Resources: { Fn: { Type: 'AWS::Serverless::Function', Properties: {} } },
+    });
+    const childPath = write('Child.nested.template.json', {
+      Transform: [SAM],
+      Resources: {
+        GrandRow: withParams('Grand.nested.template.json', { Size: '3' }),
+        OtherRow: withParams('Other.nested.template.json', { 'Fn::If': ['C', {}, {}] }),
+      },
+    });
+    const stack = {
+      nestedTemplates: { ChildRow: childPath, AgainRow: childPath },
+      template: {
+        Resources: {
+          ChildRow: withParams('Child.nested.template.json', { Env: 'prod' }),
+          AgainRow: withParams('Child.nested.template.json', { Stage: 'b' }),
+        },
+      },
+    };
+    const seen = new Map<string, unknown>();
+    await expandNestedTemplateMacros(stack, async (t, p, passed) => {
+      seen.set(path.basename(p), passed);
+      return fakeExpand(t);
+    });
+    expect(seen.get('Child.nested.template.json')).toEqual(new Set(['Env', 'Stage']));
+    expect(seen.get('Grand.nested.template.json')).toEqual(new Set(['Size']));
+    expect(seen.get('Other.nested.template.json')).toBe('unknown');
+  });
+
   it('re-points a parent row at an expanded grandchild, through the parent copy', async () => {
     const grandPath = write('Grand.nested.template.json', {
       Transform: [SAM],
@@ -302,6 +342,7 @@ describe('nested-template macro expansion (go-to-k/cdkd#6395)', () => {
     // The stack's own template had no macro, so only the child went through.
     expect(mockExpandMacros).toHaveBeenCalledTimes(1);
     expect(mockExpandMacros.mock.calls[0]![0]).toEqual(read(childPath));
+    expect(mockExpandMacros.mock.calls[0]![1]).toMatchObject({ nested: new Set() });
     expect(stack.template).toBe(ownTemplate);
     expect(stack.nestedTemplates!['ChildRow']).toBe(
       path.join(dir, `Child.nested.template${EXPANDED_TEMPLATE_SUFFIX}`)

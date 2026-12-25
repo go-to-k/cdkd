@@ -1056,6 +1056,7 @@
         "cc-patch-read-back-paths",
         "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-8",
+        "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "export",
@@ -1083,6 +1084,9 @@
         "cc-to-sdk-reroute-common-types-8": [
           "l1",
           "literal"
+        ],
+        "declared-default-in-place": [
+          "l1"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -3594,6 +3598,7 @@
       "resourceType": "AWS::EC2::NetworkAcl",
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
+        "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "ec2-route-targets",
         "ec2-vpc",
@@ -3606,6 +3611,9 @@
         "cc-to-sdk-reroute-common-types-2": [
           "l1",
           "literal"
+        ],
+        "declared-default-in-place": [
+          "l1"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -3634,12 +3642,16 @@
     {
       "resourceType": "AWS::EC2::NetworkAclEntry",
       "integs": [
+        "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "ec2-route-targets",
         "ec2-vpc",
         "getatt-vpc-managed-policy"
       ],
       "signals": {
+        "declared-default-in-place": [
+          "l1"
+        ],
         "drift-no-snapshot-spellings": [
           "l1"
         ],
@@ -6564,6 +6576,7 @@
         "codebuild-project",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "declared-default-in-place",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "destroy-network-gaps",
@@ -6836,6 +6849,9 @@
         ],
         "creation-policy-cfn-init": [
           "l2"
+        ],
+        "declared-default-in-place": [
+          "l1"
         ],
         "deletion-ordering-complex": [
           "l2"
@@ -9005,6 +9021,7 @@
         "cc-to-sdk-reroute-common-types-12",
         "cc-to-sdk-reroute-common-types-4",
         "cc-update-read-back-defaults",
+        "declared-default-in-place",
         "drift-verbatim-readback",
         "eventbridge",
         "eventbridge-archive",
@@ -9036,6 +9053,9 @@
           "literal"
         ],
         "cc-update-read-back-defaults": [
+          "l1"
+        ],
+        "declared-default-in-place": [
           "l1"
         ],
         "drift-verbatim-readback": [
@@ -9083,6 +9103,7 @@
     {
       "resourceType": "AWS::Events::Rule",
       "integs": [
+        "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "ecs-schedule-targets",
@@ -9106,6 +9127,9 @@
         "ssm-secure-dynamic-ref"
       ],
       "signals": {
+        "declared-default-in-place": [
+          "l1"
+        ],
         "drift-no-snapshot-spellings": [
           "l1"
         ],
@@ -9585,6 +9609,7 @@
       "resourceType": "AWS::IAM::ManagedPolicy",
       "integs": [
         "cc-to-sdk-reroute-common-types",
+        "declared-default-in-place",
         "diff-prefix-migration",
         "drift-revert",
         "drift-verbatim-readback",
@@ -9611,6 +9636,9 @@
         "cc-to-sdk-reroute-common-types": [
           "l1",
           "literal"
+        ],
+        "declared-default-in-place": [
+          "l1"
         ],
         "diff-prefix-migration": [
           "literal"
@@ -9852,6 +9880,7 @@
         "cross-stack-replace-consumer-rollback",
         "custom-resource-payload-types",
         "datasync-location-role",
+        "declared-default-in-place",
         "deep-getatt-chains",
         "destroy-force-quit-inflight",
         "destroy-interrupt",
@@ -10173,6 +10202,9 @@
         ],
         "datasync-location-role": [
           "l2"
+        ],
+        "declared-default-in-place": [
+          "l1"
         ],
         "deep-getatt-chains": [
           "l1"
@@ -14505,6 +14537,7 @@
         "cross-stack-replace-consumer-rollback",
         "cross-stack-secret-import",
         "data-pipeline",
+        "declared-default-in-place",
         "depends-on-flip",
         "deploy-first-force-quit",
         "deploy-force-quit-rollback",
@@ -14566,6 +14599,7 @@
         "lambda-esm-self-managed-kafka",
         "lambda-event-invoke-config-update",
         "lambda-url-authtype-replay",
+        "language-extensions",
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
         "microservices",
@@ -14780,6 +14814,9 @@
         "data-pipeline": [
           "l2"
         ],
+        "declared-default-in-place": [
+          "l1"
+        ],
         "depends-on-flip": [
           "l1",
           "literal"
@@ -14985,6 +15022,10 @@
         ],
         "lambda-url-authtype-replay": [
           "l1"
+        ],
+        "language-extensions": [
+          "l1",
+          "literal"
         ],
         "local-aws-emulator": [
           "l2",
@@ -15484,6 +15525,7 @@
         "ivs-ad-configuration-name-replace",
         "lakeformation-data-lake-settings",
         "lambda-web-function-revision-replace",
+        "language-extensions",
         "legacy-bucket-name-fallback",
         "legacy-state-migration",
         "list-parameters",
@@ -15855,6 +15897,10 @@
           "l1"
         ],
         "lambda-web-function-revision-replace": [
+          "l1",
+          "literal"
+        ],
+        "language-extensions": [
           "l1",
           "literal"
         ],
