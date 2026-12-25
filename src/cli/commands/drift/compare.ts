@@ -1,4 +1,5 @@
 import { stripRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
+import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import type { Logger } from '../../../types/config.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -16,7 +17,10 @@ import {
 } from '../../../deployment/secret-redaction.js';
 import { secretReferenceTest } from '../../../deployment/secret-redaction/off-template-echo.js';
 import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
-import { definitionSecretBreaksOut } from '../../../deployment/secret-redaction/rendered-definition.js';
+import {
+  definitionSecretBreaksOut,
+  strayDefinitionTextTest,
+} from '../../../deployment/secret-redaction/rendered-definition.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
 import {
@@ -266,6 +270,26 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   ) {
     for (const key of RENDERED_DEFINITION_KEYS) maskSecretPaths.add(key);
   }
+  const strayTests = new Map(
+    [...RENDERED_DEFINITION_KEYS].map((key) => [
+      key,
+      strayDefinitionTextTest(
+        key,
+        { properties: resource.properties ?? {}, isObserved: useObserved },
+        baseline,
+        {
+          baseline: comparisonBaseline,
+          properties: useObserved ? resolvedProperties : comparisonBaseline,
+        },
+        aws,
+        secretReferenceTest()
+      ),
+    ])
+  );
+  const isStray = (change: PropertyDrift): boolean => {
+    const [key] = change.keys ?? change.path.split('.');
+    return strayTests.get(key!)?.(change.stateValue, change.awsValue) ?? false;
+  };
   const { changes: shown, withheld } = withholdUnexplained(
     resource,
     { baseline: comparisonBaseline, aws },
@@ -279,7 +303,12 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     secretResolutionFailed ? seededSecretPaths : secretPaths,
     maskSecretPaths,
     resource.properties ?? {},
-    getSettledWriteOnlyPropertyPaths(resource.resourceType)
+    // A definition that came back shows that a member of it is gone.
+    getSettledWriteOnlyPropertyPaths(resource.resourceType).filter(
+      ([key, ...below]) =>
+        below.length > 0 || !RENDERED_DEFINITION_KEYS.has(key!) || aws[key!] === undefined
+    ),
+    isStray
   );
   // Order matters: causes that affect the exit code must rank above the exit-0 ones.
   const notComparedCause: NotComparedCause | undefined = secretResolutionFailed

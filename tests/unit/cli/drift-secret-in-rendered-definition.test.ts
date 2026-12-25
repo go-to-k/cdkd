@@ -274,6 +274,69 @@ const EDITS: Record<string, (h: MovedHarness, secret: string) => void> = {
   'public text edited in AWS': (h) => editLive(h, (t) => t.split('as-is').join('changed')),
 };
 
+/** Edits in AWS after which the secret stands where the record has none. */
+const move =
+  (change: (body: Bag) => void) =>
+  (h: MovedHarness): void => {
+    const edit = (body: string): string => {
+      const parsed = JSON.parse(body) as Bag;
+      change(parsed);
+      return JSON.stringify(parsed);
+    };
+    if (h.live.definition !== undefined) h.live.definition = edit(h.live.definition);
+    const { model } = h.live;
+    if (typeof model?.['DefinitionString'] === 'string') {
+      model['DefinitionString'] = edit(model['DefinitionString']);
+    } else if (model?.['Definition'] !== undefined) change(model['Definition'] as Bag);
+  };
+const MOVES: Record<string, (h: MovedHarness, secret: string) => void> = {
+  'state renamed': move(({ States }) => {
+    States.Ren = States.A;
+    delete States.A;
+  }),
+  'state copied': move(({ States }) => {
+    States.Ren = structuredClone(States.A);
+  }),
+  'state copied, text beside changed': move(({ States }) => {
+    States.Ren = { Comment: String(States.A.Result.token).replace('x-', 'w ') };
+  }),
+  'state renamed and another put in its place': move(({ States }) => {
+    States.Ren = States.A;
+    States.A = { Type: 'Pass', Result: { token: 'x-other-y', plain: 'as-is' }, End: true };
+  }),
+  'member renamed': move(({ States: { A } }) => {
+    A.Result.moved = A.Result.token;
+    delete A.Result.token;
+  }),
+  'members swapped': move(({ States: { A } }) => {
+    [A.Result.token, A.Result.plain] = [A.Result.plain, A.Result.token];
+  }),
+  'member moved over public text': move(({ States: { A } }) => {
+    A.Result.plain = A.Result.token;
+    delete A.Result.token;
+  }),
+  'member copied over public text': move(({ States: { A } }) => {
+    A.Result.plain = A.Result.token;
+  }),
+  'value copied alone over public text': (h, secret) =>
+    move(({ States: { A } }) => {
+      // A flow with an object body holds the placeholder, not the value.
+      if (!shows(h.live, secret)) return;
+      A.Result.plain = secret;
+    })(h),
+  'member moved up': move((body) => {
+    body['StartAt'] = body['States'].A.Result.token;
+    delete body['States'].A.Result;
+  }),
+  'member put in a list': move(({ States: { A } }) => {
+    A.Result = [{ first: 1 }, A.Result];
+  }),
+  'list item inserted': move(({ States: { A } }) => {
+    if (Array.isArray(A.Result.listed)) A.Result.listed.unshift('new');
+    else A.Result.listed = ['new', A.Result.token];
+  }),
+};
+
 const shows = (value: unknown, secret: string): boolean =>
   (typeof value === 'string' ? value : (JSON.stringify(value) ?? '')).includes(secret);
 
@@ -285,7 +348,7 @@ describe('a secret in a definition the service reads back rendered', () => {
     const { setTimeout: later } = globalThis;
     timer = vi
       .spyOn(globalThis, 'setTimeout')
-      .mockImplementation(((run: () => void, ms = 0) => later(run, ms >= 1000 ? 0 : ms)) as never);
+      .mockImplementation(((run: () => void, ms = 0) => later(run, ms >= 1000 && ms <= 60_000 ? 0 : ms)) as never);
     exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     mockRegistryShouldSkip.mockImplementation((type) => type === 'AWS::SSM::Parameter');
     mockVerifyBucketExists.mockResolvedValue(undefined);
@@ -322,11 +385,12 @@ describe('a secret in a definition the service reads back rendered', () => {
     h: MovedHarness,
     { route }: Shape,
     kind: Kind,
-    state: StackState
+    state: StackState,
+    edits = EDITS
   ): Promise<string[]> => {
     const leaks: string[] = [];
     const live = structuredClone(h.live);
-    for (const [name, edit] of Object.entries(EDITS)) {
+    for (const [name, edit] of Object.entries(edits)) {
       for (const mode of MODES) {
         h.live = structuredClone(live);
         edit(h, kind.secret);
@@ -374,6 +438,190 @@ describe('a secret in a definition the service reads back rendered', () => {
     expect(shows(h.journal, kind.secret)).toBe(false);
     expect(h.states.get(STACK)!.resources['R']!.observedProperties).toBeDefined();
     expect(await leaksOfDrift(h, shape, kind, h.states.get(STACK)!)).toEqual([]);
+  });
+
+  const SHOWN = ROWS.filter(([, , shape]) => shape.route !== ROUTES.echo);
+  it.each(SHOWN)('%s, %s: drift prints none that moved in AWS', async (...row) => {
+    const [, , shape, kind] = row;
+    const leaks: string[] = [];
+    for (const capture of [true, false]) {
+      const h = await movedReadbackHarness(shape.route);
+      await h.deploy(shape.declare(kind.value), { capture, extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      const live = structuredClone(h.live);
+      const found = await leaksOfDrift(h, shape, kind, state, MOVES);
+      leaks.push(...found.map((leak) => `capture ${capture}: ${leak}`));
+      for (const [name, edit] of Object.entries(MOVES)) {
+        h.live = structuredClone(live);
+        edit(h, kind.secret);
+        if (JSON.stringify(h.live) === JSON.stringify(live)) continue;
+        const { isDrifted, cause } = await verdictOf(h, shape.route, state);
+        // Without a snapshot, drift compares only what the template declares.
+        if (capture && !isDrifted && cause === undefined) leaks.push(`${name}: silent`);
+      }
+    }
+    expect(leaks).toEqual([]);
+  });
+
+  it.each(SHOWN)('%s, %s: a removed member is reported or named', async (...row) => {
+    const [, , shape, kind] = row;
+    // Without a snapshot, only this route compares a definition under the key it reads back.
+    const isCompared = shape.route === ROUTES.sfn && !('DefinitionS3Location' in shape.declare('v'));
+    for (const capture of isCompared ? [true, false] : [true]) {
+      const h = await movedReadbackHarness(shape.route);
+      await h.deploy(shape.declare(kind.value), { capture, extra: EXTRA });
+      move(({ States: { A } }) => {
+        delete A.Result.token;
+      })(h);
+      const { isDrifted, cause } = await verdictOf(h, shape.route, h.states.get(STACK)!);
+      expect(isDrifted || cause !== undefined, `capture ${capture}`).toBe(true);
+    }
+  });
+
+  // The version before this one compared these as incomplete already.
+  const INCOMPLETE: Record<string, string[]> = {
+    'flow, S3 body and substitutions': ['base64'],
+    'state machine on Cloud Control, S3 body and substitutions': ['base64'],
+    'state machine, text': ['value that ends its text'],
+    'state machine, Fn::Join': ['whole', 'short', 'digits', 'value that ends its text'],
+    'state machine, Fn::Join with a list': ['whole', 'short', 'digits', 'value that ends its text'],
+    'state machine, text and substitutions': ['value that ends its text'],
+    'state machine, object and substitutions': ['value that ends its text'],
+    'flow, text': [
+      'piece',
+      'joined piece',
+      'digit piece',
+      'base64',
+      'NoEcho parameter',
+      'short piece',
+      'value that ends its text',
+    ],
+    'flow, Fn::Join': [
+      'whole',
+      'piece',
+      'joined piece',
+      'short',
+      'digits',
+      'digit piece',
+      'base64',
+      'NoEcho parameter',
+      'short piece',
+      'value that ends its text',
+    ],
+    'flow, text and substitutions': ['base64', 'value that ends its text'],
+    'state machine on Cloud Control, text and substitutions': [
+      'base64',
+      'NoEcho parameter',
+      'NoEcho value that ends its text',
+    ],
+  };
+  it.each(SHOWN)('%s, %s: an unchanged stack keeps its exit code', async (...row) => {
+    const [shapeName, kindName, shape, kind] = row;
+    const h = await movedReadbackHarness(shape.route);
+    const exit = INCOMPLETE[shapeName]?.includes(kindName) ? 2 : 0;
+    for (const other of ['one', 'two', 'three']) {
+      await h.deploy(shape.declare(kind.value), { extra: EXTRA, other });
+      expect(await verdictOf(h, shape.route, h.states.get(STACK)!), other).toMatchObject({
+        exit,
+        isDrifted: false,
+      });
+    }
+  });
+
+  it('shows a definition whole once a deploy takes its secret out', async () => {
+    for (const shape of Object.values(SHAPES).filter(({ route }) => route !== ROUTES.echo)) {
+      const h = await movedReadbackHarness(shape.route);
+      await h.deploy(shape.declare({ Ref: 'Pin' }), { extra: EXTRA });
+      await h.deploy(shape.declare('public'), { extra: EXTRA });
+      const { observedProperties, observedMaskedLeaves } = h.states.get(STACK)!.resources['R']!;
+      expect(JSON.stringify(observedProperties)).not.toContain('***');
+      expect(observedMaskedLeaves).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ['a list of digits', '[9075, 3127]', [9075, 3127]],
+    ['two numbers', '9075,3127', [9075, 3127]],
+  ])('masks an S3 body whole over %s outside quotes', async (_name, value, filled) => {
+    const extra = {
+      Parameters: { P: { Type: 'String', NoEcho: true, Default: value } },
+    };
+    const route: Route = {
+      ...ROUTES.flow,
+      render: (sent) => ({ ...ROUTES.flow.render(sent), Definition: { n: filled } }),
+    };
+    const own = await movedReadbackHarness(route);
+    await own.deploy(s3Filled(route).declare({ Ref: 'P' }), { extra });
+    expect(own.states.get(STACK)!.resources['R']!.observedProperties!['Definition']).toBe('***');
+  });
+
+  it('shows a state added in AWS while each reference is seen at its place', async () => {
+    const added = move(({ States }) => {
+      States.New = { Type: 'Pass', Comment: 'by hand' };
+    });
+    for (const shape of [
+      SHAPES['state machine, text']!,
+      SHAPES['state machine, text and substitutions']!,
+      SHAPES['flow, object and substitutions']!,
+    ]) {
+      const h = await movedReadbackHarness(shape.route);
+      const outputs: string[] = [];
+      for (const value of [ref('pin'), { Ref: 'Pin' }]) {
+        await h.deploy(shape.declare(value), { extra: EXTRA });
+        added(h);
+        outputs.push((await verdictOf(h, shape.route, h.states.get(STACK)!)).output);
+      }
+      expect(outputs[0]).toContain('by hand');
+      // Only AWS could tell whether the new state repeats a value that state does not hold.
+      if (shape.route === ROUTES.sfn) expect(outputs[1]).not.toContain('by hand');
+    }
+  });
+
+  it('withholds an item inserted in a public list beside a NoEcho value', async () => {
+    const h = await movedReadbackHarness(ROUTES.sfn);
+    const properties = { DefinitionString: joined({ Ref: 'Pin' }, asl('x-@-y', { tags: ['a'] })) };
+    await h.deploy(properties, { extra: EXTRA });
+    move(({ States: { A } }) => {
+      A.Result.tags = ['inserted', 'a'];
+    })(h);
+    const { output, isDrifted } = await verdictOf(h, ROUTES.sfn, h.states.get(STACK)!);
+    expect(isDrifted).toBe(true);
+    expect(output).not.toContain('inserted');
+  });
+
+  it('says why it does not accept a text', async () => {
+    const h = await movedReadbackHarness(ROUTES.sfn);
+    const body = { a: ref('pin'), b: 'as-is' };
+    await h.deploy({ DefinitionString: JSON.stringify(body) }, { extra: EXTRA });
+    const refusalOf = async (live: Bag): Promise<string> => {
+      h.live.definition = JSON.stringify(live);
+      await drift(h, ROUTES.sfn, h.states.get(STACK)!, ['--accept', '--yes']);
+      return log.lines.filter((line) => line.includes('not accepting')).join();
+    };
+    expect(await refusalOf({ a: 'q7Z', b: 'w q7Z' })).toContain('that moved');
+    expect(await refusalOf({ a: 'edited', b: 'as-is' })).toContain(
+      'it carries a secret dynamic reference'
+    );
+  });
+
+  it('keeps an earlier snapshot incomplete until a deploy changes the resource', async () => {
+    const h = await movedReadbackHarness(ROUTES.flow);
+    const properties = s3Filled(ROUTES.flow).declare(ref('pin'));
+    await h.deploy(properties, { extra: EXTRA });
+    const record = h.states.get(STACK)!.resources['R']!;
+    record.observedProperties = structuredClone(h.live.model!);
+    delete record.provenDefinitionHash;
+    delete record.observedMaskedLeaves;
+    const exits: number[] = [];
+    const deploy = async (more: Bag, other: string): Promise<void> => {
+      await h.deploy({ ...properties, ...more }, { extra: EXTRA, other });
+      expect(shows(h.states.get(STACK), 'q7Z')).toBe(false);
+      exits.push((await verdictOf(h, ROUTES.flow, h.states.get(STACK)!)).exit);
+    };
+    // This deploy resolves nothing for `R`.
+    await deploy({}, 'two');
+    await deploy({ Description: 'new' }, 'two');
+    expect(exits).toEqual([2, 0]);
   });
 
   it('covers every type that takes a definition as text', () => {

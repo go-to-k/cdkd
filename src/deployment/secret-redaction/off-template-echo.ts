@@ -17,8 +17,16 @@ import {
   removedKeyOf,
   type PriorSecretRecord,
 } from './removed-secret-keys.js';
-import { maskRenderedDefinition, provenDefinitionHashOf } from './rendered-definition.js';
+import { RENDERED_DEFINITION_KEYS } from './redact-path/definition.js';
+import {
+  isRenderedElsewhere,
+  maskRenderedDefinition,
+  provenDefinitionHashOf,
+} from './rendered-definition.js';
 import { priorUnderKeysOf } from '../../provisioning/readback-key-aliases.js';
+
+const isRenderedKey = ([key]: NoEchoCoordinate): boolean =>
+  RENDERED_DEFINITION_KEYS.has(String(key));
 
 export interface OffTemplateEchoRecord {
   resourceType?: unknown;
@@ -436,13 +444,14 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   const resolved = input.resolvedProperties ?? properties;
   const physicalId = typeof input.physicalId === 'string' ? input.physicalId : '';
   const isSecretReference = secretReferenceTest(input.provenPublic);
-  const { bag, isProven: isDefinitionProven } = maskRenderedDefinition(input.bag, properties, {
+  const definition = maskRenderedDefinition(input.bag, properties, {
     isSecretReference,
     sent: input.resolvedProperties,
     source: input.sourceProperties,
     secretTexts: input.secretTexts,
     proof: input.provenDefinitionHash,
   });
+  const { bag } = definition;
   const needles = new Set<string>();
   const exact = new Set<string>();
   // `whole: false`: a readback value differing from the held plaintext is often an AWS placeholder
@@ -457,16 +466,15 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   };
   const corroborated = (live: unknown, held: unknown): boolean =>
     typeof held !== 'string' || mentionsMask(held) || held === live;
-  for (const coordinate of [
-    ...(noEchoLeavesOf({ noEchoLeaves: input.noEchoLeaves }) ?? []),
-    // A value derived from a secret, such as one part of a split, is recorded as the mask only.
-    ...maskedStringLeaves(properties, isMaskLeaf),
-  ]) {
-    const live = readbackValueAt(readback, resolved, coordinate, isSecretReference);
-    const held = valueAtCoordinate(resolved, coordinate);
-    learn(live, corroborated(live, held));
-    learn(held);
-  }
+  const learnMasked = (coordinates: readonly NoEchoCoordinate[]): void => {
+    for (const coordinate of coordinates) {
+      const live = readbackValueAt(readback, resolved, coordinate, isSecretReference);
+      const held = valueAtCoordinate(resolved, coordinate);
+      learn(live, corroborated(live, held));
+      learn(held);
+    }
+  };
+  learnMasked(noEchoLeavesOf({ noEchoLeaves: input.noEchoLeaves }) ?? []);
   for (const { coordinate, text } of secretReferenceLeaves(properties, isSecretReference)) {
     const live = plaintextFor(
       text,
@@ -646,6 +654,14 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       }
     }
   }
+  const isNamedWithout = ((): ((leaf: unknown) => boolean) => {
+    const [inside, whole] = [[...needles], new Set(exact)];
+    return (leaf) =>
+      typeof leaf === 'string' &&
+      (whole.has(leaf) || inside.some((needle) => leaf.includes(needle)));
+  })();
+  // A value derived from a secret, such as one part of a split, is recorded as the mask only.
+  learnMasked(maskedStringLeaves(properties, isMaskLeaf));
   const found =
     needles.size === 0 && exact.size === 0
       ? []
@@ -654,6 +670,13 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     ...found.filter((coordinate) => {
       const leaf = valueAtCoordinate(bag, coordinate);
       if (leaf === undefined) return false;
+      if (
+        isRenderedKey(coordinate) &&
+        isMaskLeaf(leaf) &&
+        !isNamedWithout(valueAtCoordinate(readback, coordinate))
+      ) {
+        return false;
+      }
       return !(
         typeof leaf === 'string' &&
         !mentionsMask(leaf) &&
@@ -663,6 +686,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     // Name removed keys even if the scan rewrote them: the next pass resolves nothing, so only the
     // name keeps them masked.
     ...removedHits.filter((coordinate) => valueAtCoordinate(bag, coordinate) !== undefined),
+    ...definition.hidden,
   ];
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
   // Recorded entries never lapse on a changed leaf: nothing proves AWS dropped the secret, and its
@@ -681,6 +705,10 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     isOffTemplate(masked, properties, at, isSecretReference) ||
     (mayBeUnsent(input, properties, at) && differsFromTemplate(at));
   const kept = [...previous, ...unread].flatMap((coordinate): NoEchoCoordinate[] => {
+    if (isRenderedKey(coordinate) && isRenderedElsewhere(properties)) {
+      const isHidden = shown(coordinate) && holdsMaskAbove(coordinate);
+      if (isHidden || definition.isSettled) return isHidden ? [coordinate] : [];
+    }
     if (!shown(coordinate)) {
       return isOffTemplateByProperties(properties, coordinate) ? [coordinate] : [];
     }
@@ -697,7 +725,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   return {
     bag: remasked,
     leaves: canonicalCoordinates([...kept, ...hits]),
-    isDefinitionProven,
+    isDefinitionProven: definition.isProven,
   };
 }
 

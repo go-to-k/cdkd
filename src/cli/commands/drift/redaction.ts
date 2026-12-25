@@ -378,6 +378,12 @@ export function acceptRefusalReason(
       'encoding of a secret value, cdkd never records the value, so no deploy replaces the mask'
     );
   }
+  if (
+    RENDERED_DEFINITION_KEYS.has(change.path.split('.', 1)[0]!) &&
+    !valueMentionsDynamicReference(change.stateValue)
+  ) {
+    return 'cdkd cannot tell whether it shows a secret of this definition that moved';
+  }
   return (
     'it carries a secret dynamic reference and the value AWS currently holds is not the one ' +
     'the reference resolves to'
@@ -392,7 +398,9 @@ export function redactDriftChanges(
   maskPaths: SecretPathSet,
   // The record's `properties`, never `observedProperties`.
   recordedProperties: Record<string, unknown> = {},
-  writeOnlyPaths: ReadonlyArray<readonly string[]> = []
+  writeOnlyPaths: ReadonlyArray<readonly string[]> = [],
+  /** Whose AWS value may show a secret, while the recorded one is public. */
+  isStray: (change: PropertyDrift) => boolean = () => false
 ): { changes: PropertyDrift[]; maskedPaths: SecretPathSet } {
   // A NoEcho-only stack has no dynamic references, so masked state values must also defeat this
   // early return.
@@ -430,10 +438,11 @@ export function redactDriftChanges(
     }
     const literals = recordedLiteralsAt(recordedProperties, change.path);
     const stateValue = redactDriftValue(change.stateValue, secrets, secretBearing, literals);
-    const awsValue = redactDriftValue(change.awsValue, secrets, secretBearing, literals);
+    const stray = isStray(change);
+    const awsValue = redactDriftValue(change.awsValue, secrets, secretBearing || stray, literals);
     if (
       maskedPath !== change.path ||
-      (secretBearing && isMaskLeaf(awsValue)) ||
+      ((secretBearing || stray) && isMaskLeaf(awsValue)) ||
       // A vanished subtree at or above a secret is drift, but --accept would delete its
       // `{{resolve:...}}` reference.
       (secretBearing && change.awsValue === undefined)

@@ -288,6 +288,24 @@ drift
 assert_eq "Phase 2c drift exit code after the revert" "0" "${DRIFT_RC}"
 assert_no_version_holds_a_secret "Phase 2c"
 
+echo "==> Phase 2d: a secret that left its place by hand is not shown"
+for id in FilledMachine TextMachine; do
+  arn="$(physical_id "${id}")"
+  BEFORE="$(machine_definition "${arn}")"
+  for edit in \
+    '.StartAt = "Ren" | .States = {Ren: .States.A}' \
+    '.States.A.Result.plain = .States.A.Result.pin' \
+    'del(.States.A.Result.pin)'; do
+    set_definition "${arn}" "$(jq -c "${edit}" <<<"${BEFORE}")"
+    assert_drift_shows_no_secret "Phase 2d ${id} after ${edit}"
+    drift
+    assert_eq "Phase 2d drift exit code of ${id} after ${edit}" "1" "${DRIFT_RC}"
+  done
+  set_definition "${arn}" "${BEFORE}"
+done
+drift
+assert_eq "Phase 2d drift exit code with the definitions put back" "0" "${DRIFT_RC}"
+
 echo "==> Phase 3: after a rotation drift shows neither the old nor the new value"
 set_secrets "${NEW_PIN}" "cdkdinteg-${NEW_PIECE}"
 assert_drift_shows_no_secret "Phase 3"

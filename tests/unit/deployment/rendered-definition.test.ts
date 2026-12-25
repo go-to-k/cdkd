@@ -98,9 +98,20 @@ describe('maskRenderedDefinition', () => {
       n: '***',
       f: '***',
       q: '***',
-      m: 8,
+      // A number that is no plain digits may stand in any other.
+      m: '***',
       g: false,
     });
+    const digits = { sent: { DefinitionSubstitutions: { N: '907531' } } };
+    const one = { DefinitionSubstitutions: { N: '***' } };
+    expect(mask({ n: 55907531, d: 0.907531, m: 8 }, one, digits)).toEqual({
+      n: '***',
+      d: '***',
+      m: 8,
+    });
+    for (const N of ['[9,0]', '9,0', '{"k":1}']) {
+      expect(mask({ n: [9, 0] }, one, { sent: { DefinitionSubstitutions: { N } } })).toBe('***');
+    }
     const ends = { DefinitionSubstitutions: { N: 'q","leak":"tail', F: 'true', Q: 'a' } };
     expect(mask({ n: 'q', leak: 'tail' }, recorded, { sent: ends })).toBe('***');
   });
@@ -259,6 +270,19 @@ describe('maskRenderedDefinition', () => {
           secretTexts: ['secaret'],
         })
       ).toEqual({ a: '***' });
+      // The first match of each literal would leave the start of the value in the clear.
+      const value = 'x","b":"k';
+      expect(
+        mask({ a: 'x', b: 'kk' }, recorded, {
+          sent: { DefinitionString: `{"a":"${value}","b":"kk"}` },
+          source: {
+            DefinitionString: {
+              'Fn::Join': ['', ['{"a":"', { Ref: 'P' }, '","b":"', { Ref: 'Q' }, '"}']],
+            },
+          },
+          secretTexts: [value, 'kk'],
+        })
+      ).toEqual({ a: '***', b: '***' });
     });
 
     it('masks everything when nothing tells the place, unless an earlier pass proved it', () => {
