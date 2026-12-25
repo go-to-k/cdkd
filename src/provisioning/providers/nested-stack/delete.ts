@@ -21,7 +21,7 @@ import { nestedStackChildFailureMessage } from '../../nested-stack-messages.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { displaySafe } from '../../../utils/display-safe.js';
 import { runAccountOf } from './shared.js';
-import { refuseInertDetachedCopy } from './detach.js';
+import { refuseInertDetachedCopy } from '../../../deployment/retained-nested-child.js';
 
 export async function deleteImpl(
   this: NestedStackProvider,

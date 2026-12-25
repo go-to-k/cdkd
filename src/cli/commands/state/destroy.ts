@@ -1,4 +1,4 @@
-import { refuseInertDetachedCopy } from '../../../provisioning/providers/nested-stack/detach.js';
+import { refuseInertDetachedCopy } from '../../../deployment/retained-nested-child.js';
 import {
   cdkdRemedy,
   commandHole,

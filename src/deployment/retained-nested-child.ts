@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
-import type { S3StateBackend } from '../../../state/s3-state-backend.js';
-import { importableOutputKeys, isReadableBag, type StackState } from '../../../types/state.js';
-import { getCurrentNestedStackContext } from '../../nested-stack-context.js';
-import { markNonRetryable } from '../../../deployment/retryable-errors.js';
-import { moveRetainedEntries } from '../../../deployment/retained-readoption.js';
-import { CdkdError } from '../../../utils/error-handler.js';
-import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
-import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { getLogger } from '../../../utils/logger.js';
+import type { S3StateBackend } from '../state/s3-state-backend.js';
+import { importableOutputKeys, isReadableBag, type StackState } from '../types/state.js';
+import { getCurrentNestedStackContext } from '../provisioning/nested-stack-context.js';
+import { markNonRetryable } from './retryable-errors.js';
+import { moveRetainedEntries } from './retained-readoption.js';
+import { CdkdError } from '../utils/error-handler.js';
+import { displayStackName, safeMsg } from '../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
+import { getLogger } from '../utils/logger.js';
+import { removeStackRecord, type StackExportsRemover } from '../state/stack-record-removal.js';
 
 type DetachBackend = Pick<
   S3StateBackend,
@@ -163,6 +164,7 @@ function isOwnCopy(existing: StackState, entry: Entry, region: string): boolean 
  */
 export async function detachKeptNestedChild(
   backend: DetachBackend,
+  exportIndex: StackExportsRemover | undefined,
   parentStackName: string,
   logicalId: string,
   region: string
@@ -170,6 +172,9 @@ export async function detachKeptNestedChild(
   const source = `${parentStackName}~${logicalId}`;
   const head = await backend.getState(source, region);
   if (!head) return undefined;
+  if (exportIndex === undefined) {
+    throw new Error('Internal error: a nested stack cannot be kept without the exports index.');
+  }
   const target = retainedChildStackName(
     parentStackName,
     logicalId,
@@ -196,7 +201,15 @@ export async function detachKeptNestedChild(
     });
     await moveRetainedEntries(backend, entry.source, entry.target, region);
   }
-  for (const entry of [...entries].reverse()) await backend.deleteState(entry.source, region);
+  // Deepest first: a grandchild source outliving its parent's would be adopted by a re-added row.
+  for (const entry of [...entries].reverse()) {
+    const { indexSettled } = await removeStackRecord(backend, exportIndex, {
+      stackName: entry.source,
+      region,
+      mayPublish: true,
+    });
+    await indexSettled;
+  }
   getLogger().info(
     safeMsg`Kept nested stack ${displayStackName(source)} as the stack ${displayStackName(target)} ` +
       safeMsg`(DeletionPolicy: Retain); a new row ${logicalId} starts an empty nested stack. ` +
@@ -213,7 +226,13 @@ export async function keepRetainedNestedChild(
   if (resourceType !== NESTED_STACK_TYPE) return;
   const ctx = getCurrentNestedStackContext();
   if (!ctx) return;
-  await detachKeptNestedChild(ctx.stateBackend, ctx.parentStackName, logicalId, ctx.parentRegion);
+  await detachKeptNestedChild(
+    ctx.stateBackend,
+    ctx.exportIndexStore,
+    ctx.parentStackName,
+    logicalId,
+    ctx.parentRegion
+  );
 }
 
 /**

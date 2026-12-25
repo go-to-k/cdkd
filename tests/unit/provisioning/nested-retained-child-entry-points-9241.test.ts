@@ -15,9 +15,16 @@ import {
   withNestedStackContext,
   type NestedStackProviderContext,
 } from '../../../src/provisioning/nested-stack-context.js';
-import { retainedChildStackName } from '../../../src/provisioning/providers/nested-stack/detach.js';
+import { retainedChildStackName } from '../../../src/deployment/retained-nested-child.js';
 import type { ResourceState } from '../../../src/types/state.js';
-import { FakeDetachBackend, REGION, TABLE, NESTED_ROW, childRecord } from './_nested-detach-backend.js';
+import {
+  FakeDetachBackend,
+  REGION,
+  TABLE,
+  NESTED_ROW,
+  childRecord,
+  NO_EXPORTS,
+} from './_nested-detach-backend.js';
 
 const NESTED = 'AWS::CloudFormation::Stack';
 const ID = '0b9a1f4e-2c3d-4e5f-8a9b-0c1d2e3f4a5b';
@@ -141,6 +148,7 @@ describe('Retain arms detach a nested row child (go-to-k/cdkd#9241)', () => {
           stateBackend: b,
           parentStackName: 'P',
           parentRegion: REGION,
+          exportIndexStore: NO_EXPORTS,
         } as unknown as NestedStackProviderContext;
         await withNestedStackContext(ctx, () => arm(b, resources, 'A'));
 

@@ -70,7 +70,7 @@ import type { DestroyPrintingBags } from './under-lock-steps.js';
 import type { DestroyRunnerContext, DestroyRunnerResult, DestroyLogger } from './types.js';
 import { NESTED_STACK_TYPE, maskedSnapshotLogger, recordDestroyEvent } from './helpers.js';
 import { protectionRefusalHint } from './protection-refusal-hint.js';
-import { keepRetainedNestedChild } from '../../../provisioning/providers/nested-stack/detach.js';
+import { keepRetainedNestedChild } from '../../../deployment/retained-nested-child.js';
 import type { HeldStackLock } from '../stack-lock-guard.js';
 import { isMarkedNotGone } from '../../../provisioning/not-gone.js';
 import type { DeleteProgress } from './unsettled-marker.js';

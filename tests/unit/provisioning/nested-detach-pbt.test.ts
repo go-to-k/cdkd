@@ -15,10 +15,17 @@ import {
   detachKeptNestedChild,
   refuseInertDetachedCopy,
   retainedChildStackName,
-} from '../../../src/provisioning/providers/nested-stack/detach.js';
+} from '../../../src/deployment/retained-nested-child.js';
 import { refuseKeptChildRecord } from '../../../src/provisioning/providers/nested-stack/kept-child-create.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
-import { FakeDetachBackend, REGION, TABLE, NESTED_ROW, childRecord } from './_nested-detach-backend.js';
+import {
+  FakeDetachBackend,
+  REGION,
+  TABLE,
+  NESTED_ROW,
+  childRecord,
+  NO_EXPORTS,
+} from './_nested-detach-backend.js';
 
 const ID = '0b9a1f4e-2c3d-4e5f-8a9b-0c1d2e3f4a5b';
 const WRITES = new Set(['saveState', 'deleteState', 'saveRetainedResources']);
@@ -56,7 +63,7 @@ describe('nested-detach property (CdkdNestedDetach.tla)', () => {
             let writes = 0;
             b.failOn = (op) => WRITES.has(op) && s.killAt !== undefined && ++writes === s.killAt;
             try {
-              await detachKeptNestedChild(backend, 'P', 'A', REGION);
+              await detachKeptNestedChild(backend, NO_EXPORTS, 'P', 'A', REGION);
               rowDropped = true;
             } catch {
               // A kill: the row stays, the command may be re-run.

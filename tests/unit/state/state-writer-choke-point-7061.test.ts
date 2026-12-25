@@ -164,6 +164,11 @@ const SITES: Record<string, Site> = {
     { kind: 'carry', why: "rewrites only the loaded records' dependency lists", count: 1 },
   ['src/cli/commands/orphan.ts#orphanCommand#rewriteResult.state']: { kind: 'scrubbed', via: ORPHAN_VIA, count: 1 },
   ['src/cli/commands/state/orphan.ts#stateOrphanResources#rewriteResult.state']: { kind: 'scrubbed', via: ORPHAN_VIA, count: 1 },
+  ['src/deployment/retained-nested-child.ts#detachKeptNestedChild#copyOf(entry, region)']: {
+    kind: 'carry',
+    why: 'copies a loaded record to its kept-stack name, only its parent fields rewritten',
+    count: 1,
+  },
   ['src/cli/commands/refactor/apply.ts#applyStackRefactor#renamed']: {
     kind: 'carry',
     why: 'renames loaded records and rewrites references to the new logical ids',

@@ -9,7 +9,7 @@ import {
   refuseInertDetachedCopy,
   retainedChildStackName,
   detachedFromOf,
-} from '../../../src/provisioning/providers/nested-stack/detach.js';
+} from '../../../src/deployment/retained-nested-child.js';
 import {
   withNestedStackContext,
   type NestedStackProviderContext,
@@ -21,6 +21,7 @@ import {
   TABLE,
   NESTED_ROW,
   childRecord,
+  NO_EXPORTS,
 } from './_nested-detach-backend.js';
 
 const ID = '0b9a1f4e-2c3d-4e5f-8a9b-0c1d2e3f4a5b';
@@ -62,7 +63,7 @@ describe('detachKeptNestedChild', () => {
     b.retained.set(JSON.stringify(['P~A', REGION]), [
       { logicalId: 'Old', resourceType: 'AWS::S3::Bucket', physicalId: 'kept-bucket' },
     ]);
-    expect(await detachKeptNestedChild(asBackend(b), 'P', 'A', REGION)).toBe(target);
+    expect(await detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).toBe(target);
     expect(b.read('P~A', REGION)).toBeUndefined();
     expect(b.read('P~A~G', REGION)).toBeUndefined();
     const top = b.read(target, REGION)!;
@@ -90,7 +91,7 @@ describe('detachKeptNestedChild', () => {
   });
 
   it('is a no-op when the row has no child record', async () => {
-    expect(await detachKeptNestedChild(asBackend(b), 'P', 'A', REGION)).toBeUndefined();
+    expect(await detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).toBeUndefined();
     expect(b.states.size).toBe(0);
   });
 
@@ -103,13 +104,13 @@ describe('detachKeptNestedChild', () => {
       const [op, nth] = step.split('#') as [string, string | undefined];
       let seen = 0;
       b.failOn = (o) => o === op && ++seen === Number(nth ?? 1);
-      await expect(detachKeptNestedChild(asBackend(b), 'P', 'A', REGION)).rejects.toThrow(
+      await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
         /injected/
       );
       const named = [...b.states.values()].some((s) => s.state.resources['T']?.physicalId === 'kept-table');
       expect(named).toBe(true);
       b.failOn = undefined;
-      await detachKeptNestedChild(asBackend(b), 'P', 'A', REGION);
+      await detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION);
       expect(b.read('P~A', REGION)).toBeUndefined();
       expect(b.read('P~A~G', REGION)).toBeUndefined();
       expect(b.read(target, REGION)!.resources['T']!.physicalId).toBe('kept-table');
@@ -120,7 +121,7 @@ describe('detachKeptNestedChild', () => {
   it('refuses, writing nothing, when the new name holds a record that is not its copy', async () => {
     const target = seed(b);
     b.put(childRecord(target, {}, { stackInstanceId: 'another' }));
-    await expect(detachKeptNestedChild(asBackend(b), 'P', 'A', REGION)).rejects.toThrow(
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
       /already exists and is not a copy of it/
     );
     expect(b.read('P~A', REGION)).toBeDefined();
@@ -129,11 +130,11 @@ describe('detachKeptNestedChild', () => {
 
   it('refuses a child that may export values', async () => {
     b.put(childRecord('P~A', { ...TABLE }, { outputs: { X: 'v' }, exportNames: ['X'] }));
-    await expect(detachKeptNestedChild(asBackend(b), 'P', 'A', REGION)).rejects.toThrow(
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
       /may export values/
     );
     b.put(childRecord('P~A', { ...TABLE }, { outputs: { X: 'v' }, exportNames: undefined }));
-    await expect(detachKeptNestedChild(asBackend(b), 'P', 'A', REGION)).rejects.toThrow(
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
       /may export values/
     );
     expect(b.read('P~A', REGION)).toBeDefined();
@@ -153,7 +154,7 @@ describe('detachKeptNestedChild', () => {
         },
       ],
     } as never);
-    await expect(detachKeptNestedChild(asBackend(b), 'P', 'A', REGION)).rejects.toThrow(
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow(
       /failed operations/
     );
     expect(b.read('P~A', REGION)).toBeDefined();
@@ -168,7 +169,8 @@ describe('keepRetainedNestedChild', () => {
       stateBackend: asBackend(b),
       parentStackName: 'P',
       parentRegion: REGION,
-    } as NestedStackProviderContext;
+      exportIndexStore: NO_EXPORTS,
+    } as unknown as NestedStackProviderContext;
     await withNestedStackContext(ctx, () => keepRetainedNestedChild('AWS::S3::Bucket', 'A'));
     expect(b.read('P~A', REGION)).toBeDefined();
     await keepRetainedNestedChild('AWS::CloudFormation::Stack', 'A');
@@ -186,7 +188,7 @@ describe('refuseInertDetachedCopy', () => {
     const b = new FakeDetachBackend();
     const target = seed(b);
     b.failOn = (op) => op === 'deleteState';
-    await expect(detachKeptNestedChild(asBackend(b), 'P', 'A', REGION)).rejects.toThrow();
+    await expect(detachKeptNestedChild(asBackend(b), NO_EXPORTS, 'P', 'A', REGION)).rejects.toThrow();
     b.failOn = undefined;
     const copy = b.read(target, REGION)!;
     await expect(refuseInertDetachedCopy(asBackend(b), target, copy)).rejects.toThrow(

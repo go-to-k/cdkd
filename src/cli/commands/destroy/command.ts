@@ -1,5 +1,5 @@
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
-import { refuseInertDetachedCopy } from '../../../provisioning/providers/nested-stack/detach.js';
+import { refuseInertDetachedCopy } from '../../../deployment/retained-nested-child.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { validateResourceTimeouts, type ResourceTimeoutOption } from '../../options.js';
 import { getLogger } from '../../../utils/logger.js';

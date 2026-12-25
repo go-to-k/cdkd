@@ -7,11 +7,11 @@
    delete every resource they name.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
-     src/provisioning/providers/nested-stack/detach.ts
+     src/deployment/retained-nested-child.ts
      src/provisioning/providers/nested-stack/kept-child-create.ts
 
    Code map:
-     Copy          detach.ts#detachKeptNestedChild: the copy at the new name
+     Copy          retained-nested-child.ts#detachKeptNestedChild: the copy at the new name
                    (every level), written before any source goes; a re-run
                    rewrites its own copy (isOwnCopy).
      DeleteSource  the sources deleted, deepest first.
@@ -19,7 +19,7 @@
                    after the move (deploy-engine/delete.ts, destroy-runner/
                    delete-resource.ts, rollback-executor/replay-orphan-delete.ts,
                    all through noteRetainedResource in create-token-ledger.ts
-                   or detach.ts#keepRetainedNestedChild).
+                   or retained-nested-child.ts#keepRetainedNestedChild).
      Crash         a kill at any point: the command stops, and the user re-runs
                    it (its actions are enabled again) or does something else.
      ReAdd         a deploy CREATEs a row with the same logical id: its child
@@ -29,7 +29,7 @@
      Rollback      the re-added row's CREATE rolls back: the nested stack
                    delete destroys every resource its child record names.
      DestroyCopy   `cdkd destroy` / `cdkd state destroy` of the copy
-                   (detach.ts#refuseInertDetachedCopy refuses while its source
+                   (retained-nested-child.ts#refuseInertDetachedCopy refuses while its source
                    of the same lifetime exists).
      Forget / DestroySource  the two remedies the ReAdd refusal names.
 

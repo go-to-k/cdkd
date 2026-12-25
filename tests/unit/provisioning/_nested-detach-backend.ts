@@ -128,3 +128,8 @@ export const NESTED_ROW = {
   resourceType: 'AWS::CloudFormation::Stack',
   properties: {},
 };
+
+/** An exports index with nothing to drop: a kept child exports nothing. */
+export const NO_EXPORTS = {
+  removeStack: async () => ({ ok: true, heldIn: [] as string[] }),
+};
