@@ -482,6 +482,8 @@ describe('when a key counts as restored to its baseline (go-to-k/cdkd#9327)', ()
 });
 
 describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
+  const nested = (path: string): boolean => path.includes('.');
+
   it('adds what failed updates sent to an entry the record holds, never an entry of its own', () => {
     const recorded = {
       I: [{ IndexName: 'a', K: 1 }],
@@ -499,7 +501,7 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       M: { View: 'OLD', Policy: { Open: true }, Tags: [{ Key: 'planned' }] },
       Added: { x: 1 },
     };
-    expect(withSentMembers(recorded, [newest, older], ['I', 'R', 'L', 'S', 'M', 'Added'])).toEqual({
+    expect(withSentMembers(recorded, [newest, older], ['I', 'R', 'L', 'S', 'M', 'Added'], nested)).toEqual({
       I: [{ IndexName: 'a', K: 1, C: { Max: 10, W: 1 } }],
       R: [{ Region: 'r', I: [{ IndexName: 'a', On: true }] }],
       L: [{ V: 1 }],
@@ -507,12 +509,12 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       M: { View: 'NEW', Policy: { Open: true } },
       Added: undefined,
     });
-    expect(withSentMembers(recorded, [newest], ['R'])).toEqual(recorded);
+    expect(withSentMembers(recorded, [newest], ['R'], nested)).toEqual(recorded);
   });
 
   it('leaves what AWS holds at another value, and takes back what it holds as sent', () => {
-    const policy = (AWS: string) => ({
-      PolicyDocument: { Statement: [{ Effect: 'Allow', Principal: { AWS }, Action: 'a:b' }] },
+    const policy = (AWS: string, Action = 'a:b') => ({
+      PolicyDocument: { Statement: [{ Effect: 'Allow', Principal: { AWS }, Action }] },
     });
     const account = '1'.repeat(12);
     const recorded = {
@@ -538,13 +540,14 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
         desired: recorded,
         sent: [newest, older],
         names: ['S', 'I', 'R'],
+        hides: nested,
       });
       return { same: JSON.stringify(left) === JSON.stringify(live), left, foreign };
     };
     const root = policy(`arn:aws:iam::${account}:root`);
     expect(read(root, 10, true)).toMatchObject({ same: true, foreign: [] });
     expect(read(root, 5, true)).toMatchObject({ same: true, foreign: [] });
-    expect(read(policy('2'.repeat(12)), 7, false)).toMatchObject({
+    expect(read(policy(account, 'a:other'), 7, false)).toMatchObject({
       left: {
         S: { View: 'NEW' },
         I: [{ IndexName: 'a' }, { IndexName: 'theirs' }],
@@ -555,9 +558,9 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
   });
 
   it.each<[string, unknown, unknown, unknown, object]>([
-    ['undoes a whole map AWS holds as sent', { D: 'mine' }, { D: 'mine', W: 1 }, undefined, { kept: true }],
-    ["leaves another tool's whole map", { D: 'mine' }, { D: 'theirs' }, undefined, { foreign: ['P.D'] }],
-    ['cannot tell where a secret was sent', { D: '***' }, { D: 'x' }, undefined, { unsure: ['P.D'] }],
+    ['takes back a map AWS holds as sent', { D: 'mine' }, { D: 'mine', W: 1 }, undefined, { kept: true }],
+    ["leaves another tool's map", { D: 'mine' }, { D: 'theirs' }, undefined, { foreign: ['P.M'] }],
+    ['cannot tell where a secret was sent', { D: '***' }, { D: 'x' }, undefined, { unsure: ['P.M'] }],
     [
       'takes a key ARN for the alias that was sent',
       { K: 'alias/mine' },
@@ -577,7 +580,7 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       { K: 'k-2' },
       { K: 'arn:aws:kms:us-east-1:<ACCOUNT_ID>:key/k-1' },
       undefined,
-      { foreign: ['P.K'] },
+      { foreign: ['P.M'] },
     ],
     [
       'ignores order and what the read leaves out',
@@ -586,16 +589,48 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       undefined,
       { kept: true },
     ],
+    ...(
+      [
+        [{ Condition: { Bool: { x: 'true' } } }, {}],
+        [{}, { Condition: { Bool: { x: 'true' } } }],
+        [{ Sid: 'mine' }, {}],
+        [{ Principal: undefined, NotPrincipal: 'a' }, {}],
+      ] as const
+    ).flatMap(([sent, held]) =>
+      [JSON.stringify, (doc: unknown) => doc].map(
+        (spell): [string, unknown, unknown, unknown, object] => {
+          const policy = (more: object) => ({
+            D: spell({ Statement: [{ Effect: 'Allow', Principal: 'b', Action: 'a:b', ...more }] }),
+          });
+          return [
+            `leaves a policy that differs in ${Object.keys({ ...sent, ...held }).join()}`,
+            policy(sent),
+            policy(held),
+            undefined,
+            { foreign: ['P.M'] },
+          ];
+        }
+      )
+    ),
+    [
+      'cannot tell a policy whose principal AWS may have respelled',
+      { D: { Statement: { Effect: 'Allow', Principal: { AWS: 'role' }, Action: 'a:b' } } },
+      { D: { Statement: [{ Effect: 'Allow', Principal: { AWS: 'AROA' }, Action: 'a:b' }] } },
+      undefined,
+      { unsure: ['P.M'] },
+    ],
     ['keeps what the template declares', { D: '***' }, { D: 'x' }, { D: 'y' }, { kept: true }],
   ])('%s', (_title, sent, held, declared, expected) => {
+    const memberOf = (bag: unknown): unknown => (bag as { M?: unknown }).M;
     const { live, foreign, unsure } = withoutForeignMembers({
-      live: { P: held },
-      recorded: {},
-      desired: declared === undefined ? {} : { P: declared },
-      sent: [{ P: sent }],
+      live: { P: { M: held } },
+      recorded: { P: {} },
+      desired: { P: declared === undefined ? {} : { M: declared } },
+      sent: [{ P: { M: sent } }],
       names: ['P'],
+      hides: nested,
     });
-    expect({ kept: live['P'] !== undefined, foreign, unsure }).toEqual({
+    expect({ kept: memberOf(live['P']) !== undefined, foreign, unsure }).toEqual({
       kept: false,
       foreign: [],
       unsure: [],
@@ -603,10 +638,24 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
     });
   });
 
+  it('leaves alone what the read shows whatever the record declares', () => {
+    const args = {
+      live: { P: { M: 'theirs' }, Whole: { M: 'theirs' } },
+      recorded: { P: {} },
+      desired: {},
+      sent: [{ P: { M: '***' }, Whole: { M: 'x' } }],
+      names: ['P', 'Whole'],
+    };
+    const shown = withoutForeignMembers({ ...args, hides: () => false });
+    expect(shown).toEqual({ live: args.live, foreign: [], unsure: [] });
+    expect(withoutForeignMembers({ ...args, hides: nested }).live['Whole']).toEqual({ M: 'theirs' });
+    expect(withSentMembers({ P: {} }, args.sent, ['P'], () => false)).toEqual({ P: {} });
+  });
+
   it('refuses to go on where a secret hides whose value AWS holds', async () => {
     const converge = settleUnsettledPrevious({
       provider: {
-        unsettledReadHidesUndeclared: true,
+        unsettledReadHides: () => true,
         readUnsettled: async () => ({ A: { B: 'x' } }),
       } as never,
       logicalId: 'R',
@@ -618,7 +667,7 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       desired: { A: {} },
       sent: [{ A: { B: '***' } }],
     });
-    await expect(converge).rejects.toThrow(/left A\.B unsettled, and what it sent there holds a secret/);
+    await expect(converge).rejects.toThrow(/left A\.B unsettled, and cdkd cannot tell whether AWS still holds what it sent there/);
   });
 
   it('tells only a provider whose reads hide them, and names what it leaves', async () => {
@@ -628,7 +677,7 @@ describe('what a read of declared members is told (go-to-k/cdkd#9327)', () => {
       const warn = vi.fn();
       const previous = await settleUnsettledPrevious({
         provider: {
-          ...(hides && { unsettledReadHidesUndeclared: true }),
+          ...(hides && { unsettledReadHides: () => true }),
           readUnsettled: async (...args: unknown[]) => {
             asked.push(args.find((arg) => typeof arg === 'object' && arg !== null && 'A' in arg));
             return { A: live };

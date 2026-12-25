@@ -152,10 +152,10 @@ export interface ResourceProvider {
   marksEveryWrite?: true;
 
   /**
-   * `readUnsettled` leaves out nested members the given record does not declare, so a caller adds
-   * those a failed update sent.
+   * Whether `readUnsettled` leaves out the nested member at `path` (dotted, without entry names)
+   * unless the given record declares it, so a caller adds what a failed update sent there.
    */
-  readonly unsettledReadHidesUndeclared?: true;
+  unsettledReadHides?(path: string): boolean;
 
   /** Must throw, not omit the key, when a read fails. */
   readUnsettled?(

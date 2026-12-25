@@ -12,41 +12,87 @@ const entryName = (entry: unknown): string | undefined => {
   return key === undefined ? undefined : `${key}=${String(entry[key])}`;
 };
 
+/** Whether a provider's read leaves out the member at a path (no entry names) unless declared. */
+type Hides = (path: string) => boolean;
+
 /**
- * The record with the members failed updates added to its maps and named entries, for a read that
- * shows only declared members. A top-level entry only an update named stays out: another tool may own it.
+ * The record with the hidden members failed updates added to its maps and named entries, so the
+ * read shows them. A top-level entry only an update named stays out: another tool may own it.
  */
 export function withSentMembers(
   recorded: Bag,
   sent: readonly Bag[],
-  names: Iterable<string>
+  names: Iterable<string>,
+  hides: Hides
 ): Record<string, unknown> {
-  const merge = (held: unknown, other: unknown, top: boolean): unknown => {
+  const merge = (held: unknown, other: unknown, path: string, top: boolean): unknown => {
     if (Array.isArray(held) && Array.isArray(other)) {
       const list = held as unknown[];
       const added = other as unknown[];
       if (![...list, ...added].every((entry) => entryName(entry) !== undefined)) return held;
       const merged = list.map((entry) => {
         const match = added.find((o) => entryName(o) === entryName(entry));
-        return match === undefined ? entry : merge(entry, match, false);
+        return match === undefined ? entry : merge(entry, match, path, false);
       });
       const known = new Set(list.map(entryName));
-      return top ? merged : [...merged, ...added.filter((o) => !known.has(entryName(o)))];
+      return top || !hides(path)
+        ? merged
+        : [...merged, ...added.filter((o) => !known.has(entryName(o)))];
     }
     if (!isBag(held) || !isBag(other)) return held;
     const out: Record<string, unknown> = { ...held };
     for (const [key, value] of Object.entries(other)) {
       // Some reads take tags from the record, so a planned tag would look like one AWS holds.
       if (key === 'Tags') continue;
-      out[key] = out[key] === undefined ? value : merge(out[key], value, false);
+      const at = `${path}.${key}`;
+      if (out[key] !== undefined) out[key] = merge(out[key], value, at, false);
+      else if (hides(at)) out[key] = value;
     }
     return out;
   };
   const out: Record<string, unknown> = { ...recorded };
   for (const name of names) {
-    for (const bag of sent) out[name] = merge(out[name], bag[name], true);
+    for (const bag of sent) out[name] = merge(out[name], bag[name], name, true);
   }
   return out;
+}
+
+function policyDocumentOf(value: unknown): Bag | undefined {
+  let document = value;
+  if (typeof value === 'string' && value.trimStart().startsWith('{')) {
+    try {
+      document = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  }
+  return isBag(document) && document['Statement'] !== undefined ? document : undefined;
+}
+
+/** AWS respells principals (a deleted role's becomes its unique id), so they alone prove nothing. */
+function differsInPrincipalOnly(live: unknown, sent: unknown): boolean {
+  const [a, b] = [policyDocumentOf(live), policyDocumentOf(sent)];
+  if (a === undefined || b === undefined) {
+    return (
+      isBag(live) &&
+      isBag(sent) &&
+      Object.keys(sent).every(
+        (key) => mayHold(live[key], sent[key]) || differsInPrincipalOnly(live[key], sent[key])
+      )
+    );
+  }
+  const rest = (document: Bag): string =>
+    policyContentKey({
+      ...document,
+      Statement: [document['Statement']]
+        .flat()
+        .map((statement: unknown) =>
+          isBag(statement) && statement['Principal'] !== undefined
+            ? { ...statement, Principal: '' }
+            : statement
+        ),
+    });
+  return rest(a) === rest(b);
 }
 
 const KMS_KEY_ARN = /^arn:[^:]+:kms:[^:]*:[^:]*:key\/(.+)$/;
@@ -57,6 +103,8 @@ const KMS_KEY_ARN = /^arn:[^:]+:kms:[^:]*:[^:]*:key\/(.+)$/;
  */
 function mayHold(live: unknown, sent: unknown): boolean {
   if (live === undefined || policyContentKey(live) === policyContentKey(sent)) return true;
+  // Two policies that differ anywhere grant different things.
+  if (policyDocumentOf(live) !== undefined || policyDocumentOf(sent) !== undefined) return false;
   if (Array.isArray(live) && Array.isArray(sent)) {
     return (
       live.length === sent.length &&
@@ -78,9 +126,9 @@ const entryOf = (list: unknown, name: string): unknown =>
   Array.isArray(list) ? (list as unknown[]).find((entry) => entryName(entry) === name) : undefined;
 
 /**
- * The read without the members only a failed update named and AWS holds at another value: AWS may
- * have refused that update's write, so another tool may have set them. `foreign` has their paths,
- * `unsure` those of members sent with a secret. What `desired` declares stays: the update writes it.
+ * The read without the hidden members only a failed update named and AWS holds at another value: AWS
+ * may have refused that write, so another tool may have set them. `foreign` has their paths,
+ * `unsure` those cdkd cannot judge. What `desired` declares stays: the update writes it.
  */
 export function withoutForeignMembers(args: {
   live: Bag;
@@ -88,6 +136,7 @@ export function withoutForeignMembers(args: {
   desired: Bag | undefined;
   sent: readonly Bag[];
   names: Iterable<string>;
+  hides: Hides;
 }): { live: Record<string, unknown>; foreign: string[]; unsure: string[] } {
   const foreign: string[] = [];
   const unsure: string[] = [];
@@ -100,7 +149,10 @@ export function withoutForeignMembers(args: {
     if (wanted !== undefined || tried.length === 0 || tried.some((sent) => mayHold(held, sent))) {
       return true;
     }
-    (tried.some(isRedactedRecordedValue) ? unsure : foreign).push(path);
+    const unclear = tried.some(
+      (sent) => isRedactedRecordedValue(sent) || differsInPrincipalOnly(held, sent)
+    );
+    (unclear ? unsure : foreign).push(path);
     return false;
   };
   const walk = (
@@ -109,6 +161,7 @@ export function withoutForeignMembers(args: {
     wanted: unknown,
     attempts: readonly unknown[],
     path: string,
+    shape: string,
     top: boolean
   ): unknown => {
     if (Array.isArray(held) && Array.isArray(known)) {
@@ -119,9 +172,11 @@ export function withoutForeignMembers(args: {
         const tried = undefinedless(attempts.map((list) => entryOf(list, name)));
         const at = `${path}[${name}]`;
         if (own !== undefined) {
-          return [walk(entry, own, entryOf(wanted, name), tried, at, false)];
+          return [walk(entry, own, entryOf(wanted, name), tried, at, shape, false)];
         }
-        return top || isOwn(entry, tried, entryOf(wanted, name), at) ? [entry] : [];
+        return top || !args.hides(shape) || isOwn(entry, tried, entryOf(wanted, name), at)
+          ? [entry]
+          : [];
       });
     }
     if (!isBag(held) || !isBag(known)) return held;
@@ -130,25 +185,26 @@ export function withoutForeignMembers(args: {
       const tried = undefinedless(attempts.map((bag) => memberOf(bag, key)));
       const at = `${path}.${key}`;
       const want = memberOf(wanted, key);
-      if (known[key] !== undefined) out[key] = walk(value, known[key], want, tried, at, false);
-      else if (isOwn(value, tried, want, at)) out[key] = value;
+      const type = `${shape}.${key}`;
+      if (known[key] !== undefined) {
+        out[key] = walk(value, known[key], want, tried, at, type, false);
+      } else if (!args.hides(type) || isOwn(value, tried, want, at)) out[key] = value;
     }
     return out;
   };
   const live: Record<string, unknown> = { ...args.live };
   for (const name of args.names) {
-    const held = live[name];
-    const wanted = args.desired?.[name];
+    if (args.recorded[name] === undefined) continue;
     const tried = undefinedless(args.sent.map((bag) => bag[name]));
-    if (args.recorded[name] !== undefined) {
-      live[name] = walk(held, args.recorded[name], wanted, tried, name, true);
-    } else if (isBag(held) && wanted === undefined && tried.some(isBag)) {
-      const own = walk(held, {}, undefined, tried, name, true) as Bag;
-      // With no member left that was sent, nothing here is the failed update's.
-      if (tried.some((sent) => Object.keys(own).some((key) => memberOf(sent, key) !== undefined))) {
-        live[name] = own;
-      } else delete live[name];
-    }
+    live[name] = walk(
+      live[name],
+      args.recorded[name],
+      args.desired?.[name],
+      tried,
+      name,
+      name,
+      true
+    );
   }
   return { live, foreign, unsure };
 }

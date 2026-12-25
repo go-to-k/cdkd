@@ -217,7 +217,11 @@ const GLOBAL_TABLE_READBACK_KEYS = [
 
 export class DynamoDBGlobalTableProvider implements ResourceProvider {
   readonly marksEveryWrite = true;
-  readonly unsettledReadHidesUndeclared = true;
+
+  /** `projectNamed` keeps only the nested members the record or the template declares. */
+  unsettledReadHides(path: string): boolean {
+    return path.includes('.');
+  }
   dynamoDBClient: DynamoDBClient;
 
   createClient: Promise<DynamoDBClient> | undefined;

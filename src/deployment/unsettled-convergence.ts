@@ -114,7 +114,8 @@ export async function settleUnsettledPrevious(
 ): Promise<Record<string, unknown>> {
   const { names, previous, provider } = args;
   if (names.size === 0) return previous;
-  const sent = provider.unsettledReadHidesUndeclared === true ? (args.sent ?? []) : [];
+  const hides = provider.unsettledReadHides?.bind(provider) ?? ((): boolean => false);
+  const sent = provider.unsettledReadHides === undefined ? [] : (args.sent ?? []);
   if (provider.unsettledInTransition !== undefined) {
     const inTransition = provider.unsettledInTransition.bind(provider);
     const moving = await withGuardReadRetry(
@@ -141,7 +142,7 @@ export async function settleUnsettledPrevious(
   if (substituted.size === 0 && !mergeNeedsLive) return previous;
   let live: Awaited<ReturnType<typeof readLive>>;
   try {
-    const recordedProperties = withSentMembers(args.recordedProperties, sent, substituted);
+    const recordedProperties = withSentMembers(args.recordedProperties, sent, substituted, hides);
     live = await readLive(
       { ...args, recordedProperties },
       substituted.size > 0 ? substituted : new Set(['Tags'])
@@ -165,12 +166,13 @@ export async function settleUnsettledPrevious(
       desired: args.desired,
       sent,
       names: substituted,
+      hides,
     });
     if (own.unsure.length > 0) {
       throw refusal(
         args,
         own.unsure,
-        'what it sent there holds a secret, so cdkd cannot tell whether AWS still holds it'
+        'cdkd cannot tell whether AWS still holds what it sent there'
       );
     }
     live = own.live;
