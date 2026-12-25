@@ -13,7 +13,7 @@ import {
   withUnsettledReplacedKeysOf,
 } from '../../../state/unsettled-properties.js';
 import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
-import { deploySentKeys } from './revert-deploy-sent.js';
+import { deploySentKeys, sentUnshownDriftKeys } from './revert-deploy-sent.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
@@ -42,12 +42,19 @@ export function stripUnappliedMarkChanges(
 const replacedByOutcome = new WeakMap<DriftedOutcome, ReadonlySet<string>>();
 /** Per refused outcome, the keys AWS holds at the deploy's sent value; these carry no mark. */
 const sentByOutcome = new WeakMap<DriftedOutcome, ReadonlySet<string>>();
+/** Per refused outcome, the keys whose read right after the deploy did not show the sent value. */
+const unshownByOutcome = new WeakMap<DriftedOutcome, readonly string[]>();
 /** Per outcome, every path a refusal took out of its changes. */
 const refusedByOutcome = new WeakMap<DriftedOutcome, readonly string[]>();
 
 /** The drifted paths a refusal took out, which the post-revert re-read still finds drifted. */
 export function refusedChangePaths(outcome: DriftedOutcome): readonly string[] {
   return refusedByOutcome.get(outcome) ?? [];
+}
+
+/** The refused keys the revert's state write marks unsettled, so `cdkd deploy` sends them again. */
+export function promotedKeysOf(outcome: DriftedOutcome): readonly string[] {
+  return unshownByOutcome.get(outcome) ?? [];
 }
 
 function refusesOnlySentValues(outcome: DriftedOutcome, keys: readonly string[]): boolean {
@@ -59,14 +66,18 @@ export function unappliedMarkRefusal(
   stack: string,
   outcome: DriftedOutcome,
   keys: readonly string[],
-  blocked: ReadonlySet<DriftedOutcome>
+  blocked: ReadonlySet<DriftedOutcome>,
+  dryRun = false
 ): string {
   const replaced = replacedByOutcome.get(outcome) ?? new Set<string>();
   const sentHeld = sentByOutcome.get(outcome) ?? new Set<string>();
-  const sent = keys.filter((key) => sentHeld.has(key));
-  const late = keys.filter((key) => !sentHeld.has(key) && replaced.has(key));
-  const unheld = keys.filter((key) => !sentHeld.has(key) && !replaced.has(key));
-  const groups = [unheld, late, sent].filter((group) => group.length > 0).length;
+  const unshownKeys = new Set(unshownByOutcome.get(outcome) ?? []);
+  const unshown = keys.filter((key) => unshownKeys.has(key));
+  const rest = keys.filter((key) => !unshownKeys.has(key));
+  const sent = rest.filter((key) => sentHeld.has(key));
+  const late = rest.filter((key) => !sentHeld.has(key) && replaced.has(key));
+  const unheld = rest.filter((key) => !sentHeld.has(key) && !replaced.has(key));
+  const groups = [unheld, late, unshown, sent].filter((group) => group.length > 0).length;
   const named = (group: readonly string[]): string => (groups > 1 ? `${group.join(', ')}: ` : '');
   const accept = proseQuoted(cdkdRemedy('cdkd drift', '--accept'));
   const reasons = [
@@ -87,6 +98,19 @@ export function unappliedMarkRefusal(
             `record still holds the ${late.length === 1 ? 'value' : 'values'} the deploy replaced, ` +
             `so a revert would undo the deploy. ${proseQuoted(cdkdRemedy('cdkd deploy'))} sends ` +
             `the template's value again; ${accept} records what AWS holds (go-to-k/cdkd#9108).`,
+        ]),
+    ...(unshown.length === 0
+      ? []
+      : [
+          `${named(unshown)}the read right after the last deploy did not show what it left ` +
+            `there, so AWS may have applied the deploy late and a revert would undo it. ` +
+            (dryRun
+              ? `Run ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} without --dry-run to mark ` +
+                `${unshown.length === 1 ? 'it' : 'them'} so ${proseQuoted(cdkdRemedy('cdkd deploy'))} ` +
+                `sends the template's value again, or ${accept} to keep AWS's (go-to-k/cdkd#9108).`
+              : `cdkd marks ${unshown.length === 1 ? 'it' : 'them'} unsettled: ` +
+                `${proseQuoted(cdkdRemedy('cdkd deploy'))} sends the template's value again; ` +
+                `${accept} keeps AWS's (go-to-k/cdkd#9108).`),
         ]),
     ...(sent.length === 0
       ? []
@@ -145,13 +169,15 @@ export async function refuseUnappliedMarkChanges(
         unsettledPropertiesOf(record).size === 0
           ? []
           : stripUnappliedMarkChanges(o, await unappliedMarkKeys(record, provider));
+      const unshown = stripUnappliedMarkChanges(o, sentUnshownDriftKeys(record, o));
       const sent = stripUnappliedMarkChanges(o, await deploySentKeys(record, o, provider));
-      const refused = [...marked, ...sent];
+      const refused = [...marked, ...unshown, ...sent];
       if (refused.length === 0) continue;
       refusals.set(o, { stack: report.stackName, keys: refused });
       const replaced = unsettledReplacedKeysOf(record);
       if (marked.some((key) => replaced.has(key))) replacedByOutcome.set(o, replaced);
       if (sent.length > 0) sentByOutcome.set(o, new Set(sent));
+      if (unshown.length > 0) unshownByOutcome.set(o, unshown);
     }
   }
   return refusals;

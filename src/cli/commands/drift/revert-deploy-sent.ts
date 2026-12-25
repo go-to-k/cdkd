@@ -7,7 +7,11 @@ import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { comparableRecordedValue } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
 import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
-import { elbv2AttributeKeys } from '../../../provisioning/elbv2-attributes-patch.js';
+import {
+  elbv2AttributeKeys,
+  elbv2AttributeValues,
+} from '../../../provisioning/elbv2-attributes-patch.js';
+import { sentUnshownKeysOf } from '../../../state/sent-unshown-keys.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { computeDriftChanges } from './compare-changes.js';
 import type { DriftedOutcome } from './outcome.js';
@@ -50,21 +54,73 @@ function maskedPathsOf(record: ResourceState, outcome: DriftedOutcome): string[]
   ];
 }
 
-function removedByLastDeploy(record: ResourceState, key: string, aws: unknown): boolean {
-  if (record.provisionedBy !== 'cc-api') return false;
-  if (valueAt(record.properties, [key]).found) return false;
-  if (!(record.ccRemovalShownKeys ?? []).includes(key)) return false;
+function removalShownKeysOf(record: ResourceState): readonly unknown[] {
+  const keys =
+    record.provisionedBy === 'cc-api' ? record.ccRemovalShownKeys : record.sdkRemovalShownKeys;
+  return Array.isArray(keys) ? keys : [];
+}
+
+function removalShown(record: ResourceState, key: string): boolean {
+  return !valueAt(record.properties, [key]).found && removalShownKeysOf(record).includes(key);
+}
+
+function holdsNothing(aws: unknown, key: string): boolean {
   const live = valueAt(aws, [key]);
   return !live.found || live.value === '' || isCapturedEmpty(live.value);
+}
+
+function removedByLastDeploy(record: ResourceState, key: string, aws: unknown): boolean {
+  return removalShown(record, key) && holdsNothing(aws, key);
 }
 
 function topLevelKey(change: PropertyDrift): string {
   return (change.keys ?? change.path.split('.'))[0]!;
 }
 
+/** An attribute AWS holds at the value the deploy sent where the baseline holds another. */
+function sentAttributeHeld(record: ResourceState, key: string, aws: unknown): boolean {
+  const sent = elbv2AttributeValues(valueAt(record.properties, [key]).value);
+  const live = elbv2AttributeValues(valueAt(aws, [key]).value);
+  if (sent === undefined || live === undefined) return false;
+  const baseline = elbv2AttributeValues(valueAt(record.observedProperties, [key]).value);
+  return [...sent].some(
+    ([name, value]) => live.get(name) === value && baseline?.get(name) !== value
+  );
+}
+
+async function compareAgainstTemplate(
+  record: ResourceState,
+  outcome: DriftedOutcome,
+  provider: ResourceProvider
+): Promise<PropertyDrift[]> {
+  return computeDriftChanges({
+    resource: record,
+    logicalId: outcome.logicalId,
+    provider,
+    comparisonBaseline: record.properties ?? {},
+    aws: outcome.awsProperties,
+    resolvePrincipalUniqueId: async () => undefined,
+    againstTemplate: true,
+  });
+}
+
 /**
- * Whole top-level keys: a revert sends a drifted key's whole baseline value. Never calls AWS, and
- * never compares a masked or secret-referencing value.
+ * Drifted top-level keys whose read right after the last write did not show what it left: a sent
+ * value, or a removal its read still showed while AWS now holds another value.
+ */
+export function sentUnshownDriftKeys(record: ResourceState, outcome: DriftedOutcome): string[] {
+  const unshown = sentUnshownKeysOf(record);
+  return [...new Set(outcome.changes.map(topLevelKey))]
+    .filter(
+      (key) =>
+        unshown.has(key) || (removalShown(record, key) && !holdsNothing(outcome.awsProperties, key))
+    )
+    .sort();
+}
+
+/**
+ * Whole top-level keys: a revert sends a drifted key's whole baseline value. Never compares a
+ * masked or secret-referencing value.
  */
 export async function deploySentKeys(
   record: ResourceState,
@@ -86,36 +142,38 @@ export async function deploySentKeys(
       .map(topLevelKey)
   );
   // Against the template, an ELBv2 attribute list matching every declared attribute takes the
-  // template's list, so an undeclared attribute AWS changed would compare equal.
-  for (const key of elbv2AttributeKeys(record.resourceType)) blocked.add(key);
+  // template's list, so it is compared per attribute instead.
+  const attributeKeys = new Set(elbv2AttributeKeys(record.resourceType));
   const eligible = outcome.changes.filter((change) => !blocked.has(topLevelKey(change)));
   const removed = eligible
     .map(topLevelKey)
-    .filter((key) => removedByLastDeploy(record, key, outcome.awsProperties));
+    .filter(
+      (key) =>
+        removedByLastDeploy(record, key, outcome.awsProperties) ||
+        (attributeKeys.has(key) && sentAttributeHeld(record, key, outcome.awsProperties))
+    );
   const candidates = eligible.filter((change) => {
     const segments = change.keys ?? change.path.split('.');
     return (
-      valueAt(record.properties, segments).found && valueAt(outcome.awsProperties, segments).found
+      !attributeKeys.has(segments[0]!) &&
+      valueAt(record.properties, segments).found &&
+      valueAt(outcome.awsProperties, segments).found
     );
   });
-  if (candidates.length === 0) return removed;
+  if (candidates.length === 0) return [...new Set(removed)];
   let differing: PropertyDrift[];
   try {
-    // A pair canonicalizer may read AWS; without it this comparison only finds more differences.
-    const offline = Object.create(provider, {
-      canonicalizeDriftPair: { value: undefined },
-    }) as ResourceProvider;
-    differing = await computeDriftChanges({
-      resource: record,
-      logicalId: outcome.logicalId,
-      provider: offline,
-      comparisonBaseline: record.properties ?? {},
-      aws: outcome.awsProperties,
-      resolvePrincipalUniqueId: async () => undefined,
-      againstTemplate: true,
-    });
+    // A pair canonicalizer may read AWS; an "equal" verdict only refuses.
+    differing = await compareAgainstTemplate(record, outcome, provider);
   } catch {
-    return removed;
+    try {
+      const offline = Object.create(provider, {
+        canonicalizeDriftPair: { value: undefined },
+      }) as ResourceProvider;
+      differing = await compareAgainstTemplate(record, outcome, offline);
+    } catch {
+      return [...new Set(removed)];
+    }
   }
   const held = candidates
     .filter((change) => !differing.some((d) => overlaps(d.path, change.path)))

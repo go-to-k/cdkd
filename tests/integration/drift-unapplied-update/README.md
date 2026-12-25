@@ -24,7 +24,15 @@ unsettled and drift compares it against the record.
 3c. **drift --revert**: sends `DnsConfig` again, says that AWS did not apply it
    (exit 2) and keeps the mark.
 4. **Phase 4 (drift --accept)**: the mark is cleared and drift is clean.
-5. **Phase 5 (destroy)**: the service, namespace, VPC and state file are gone.
+5. **Phase 5 (SDK-route removal, go-to-k/cdkd#9108)**: a deploy with
+   `CDKD_TEST_DESC=true` sets `Description`, the next drops it; the record is
+   then seeded as a capture whose read still showed it leaves it (the old value
+   in `observedProperties`, `sdkRemovalShownKeys: ["Description"]`).
+   5a. With no description in AWS, `drift --revert` refuses `Description`
+   (exit 2) and puts nothing back.
+   5b. After an out-of-band description, `drift --revert` refuses it again,
+   marks it unsettled, and the next deploy removes it.
+6. **Phase 6 (destroy)**: the service, namespace, VPC and state file are gone.
 
 ## Run
 

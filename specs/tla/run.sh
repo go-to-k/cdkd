@@ -121,10 +121,12 @@ observed-restore/LL-prefix:RollbackRestoresPreDeploy
 observed-restore/RX-prefix:RevertCompletes"
 # late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493, #8509; DR: #8610; LV: #9108).
 CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-add late-apply/LV"
-BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful late-apply/LV-prefix:RevertKeepsDeploy late-apply/LV-partial-prefix:RevertKeepsDeploy late-apply/LV-removal:RevertKeepsRemoval"
+BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful late-apply/LV-prefix:RevertKeepsDeploy late-apply/LV-partial-prefix:RevertKeepsDeploy late-apply/LV-removal-cc-prefix:RevertKeepsRemoval"
 # #9108 cases 2-4: the revert refuses a key AWS holds at the value the deploy sent.
 CI_CONFIGS="$CI_CONFIGS late-apply/LV-sent late-apply/LV-removal-sent"
 BUG_CONFIGS="$BUG_CONFIGS late-apply/LV-sent-prefix:RevertKeepsDeploy"
+CI_CONFIGS="$CI_CONFIGS late-apply/LV-removal late-apply/LV-full"
+BUG_CONFIGS="$BUG_CONFIGS late-apply/LV-removal-prefix:RevertKeepsRemoval late-apply/LV-full-none-prefix:RevertKeepsDeploy late-apply/LV-full-resend-prefix:OobRestoresAccepted late-apply/LV-full-force-prefix:UnsExplained"
 # ecs-rollout-wait/CdkdEcsRolloutWait.tla (#9024, #9029).
 CI_CONFIGS="$CI_CONFIGS ecs-rollout-wait/E"
 BUG_CONFIGS="$BUG_CONFIGS ecs-rollout-wait/E-prefix:NoBrokenPassed ecs-rollout-wait/E-drain-prefix:DrainWaitedOut"

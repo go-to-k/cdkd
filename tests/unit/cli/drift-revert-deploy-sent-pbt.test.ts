@@ -1,14 +1,17 @@
 /**
  * go-to-k/cdkd#9108 cases 2-4, the property twin of the late-apply model's `RevertKeepsDeploy` /
  * `RevertKeepsRemoval` under `DriftRevertMode = "sent"`: over generated records, a drifted key is
- * refused exactly when AWS holds what the deploy sent (or, for a Cloud Control removal the record
- * names, holds nothing), and never at a masked position.
+ * refused exactly when AWS holds what the deploy sent (or, for a removal the record names on its
+ * route's list, holds nothing), and never at a masked position.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import { isDeepStrictEqual } from 'node:util';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
-import { deploySentKeys } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
+import {
+  deploySentKeys,
+  sentUnshownDriftKeys,
+} from '../../../src/cli/commands/drift/revert-deploy-sent.js';
 import type { DriftedOutcome } from '../../../src/cli/commands/drift/outcome.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -54,10 +57,11 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
         bag,
         bag,
         fc.subarray([...NAMES]),
+        fc.subarray([...NAMES]),
         fc.subarray(MASKABLE),
         fc.subarray(MASKABLE),
         fc.boolean(),
-        async (sentBag, baselineBag, awsBag, shown, leaves, maskedPaths, cc) => {
+        async (sentBag, baselineBag, awsBag, shown, sdkShown, leaves, maskedPaths, cc) => {
           const properties = defined(sentBag);
           const observedProperties = defined(baselineBag);
           const aws = defined(awsBag);
@@ -68,6 +72,7 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
             observedProperties,
             ...(cc && { provisionedBy: 'cc-api' as const }),
             ccRemovalShownKeys: [...shown],
+            sdkRemovalShownKeys: [...sdkShown],
             noEchoLeaves: leaves.map((path) => path.split('.')),
           };
           const changes = await computeDriftChanges({
@@ -114,13 +119,62 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
                 sentAt !== undefined && sentAt !== null && liveAt !== undefined && contains(sentAt, liveAt)
               );
             });
-            const removed = cc && sent === undefined && shown.includes(name) && empty(live);
+            const removed =
+              sent === undefined && (cc ? shown : sdkShown).includes(name) && empty(live);
             const expected = drifted.has(name) && !masked && (held || removed);
             expect({ name, refused: refused.has(name) }).toEqual({ name, refused: expected });
           }
         }
       ),
       { numRuns: 400 }
+    );
+  });
+
+  it('marks exactly the drifted keys the capture named unshown, or whose removal it still showed', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        bag,
+        bag,
+        bag,
+        fc.subarray([...NAMES]),
+        fc.subarray([...NAMES]),
+        fc.subarray([...NAMES]),
+        fc.boolean(),
+        async (sentBag, baselineBag, awsBag, unshown, shown, sdkShown, cc) => {
+          const properties = defined(sentBag);
+          const aws = defined(awsBag);
+          const record: ResourceState = {
+            physicalId: 'r',
+            resourceType: TYPE,
+            properties,
+            observedProperties: defined(baselineBag),
+            ...(cc && { provisionedBy: 'cc-api' as const }),
+            ccRemovalShownKeys: [...shown],
+            sdkRemovalShownKeys: [...sdkShown],
+            sentUnshownKeys: [...unshown],
+          };
+          const changes = await computeDriftChanges({
+            resource: record,
+            logicalId: 'R',
+            provider,
+            comparisonBaseline: record.observedProperties!,
+            aws,
+            resolvePrincipalUniqueId: async () => undefined,
+          });
+          const outcome = { logicalId: 'R', changes, awsProperties: aws } as unknown as DriftedOutcome;
+          const drifted = new Set(changes.map((c) => c.path.split('.')[0]!));
+          const expected = NAMES.filter(
+            (name) =>
+              drifted.has(name) &&
+              (unshown.includes(name) ||
+                (properties[name] === undefined &&
+                  (cc ? shown : sdkShown).includes(name) &&
+                  !empty(aws[name])))
+          );
+          expect(sentUnshownDriftKeys(record, outcome)).toEqual(expected);
+        }
+      ),
+      { numRuns: 300 }
     );
   });
 
@@ -193,6 +247,54 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
     expect(await deploySentKeys(record, outcome, provider)).toEqual([]);
   });
 
+  it('an ELBv2 attribute list is refused exactly when AWS holds a sent attribute the baseline lacks', async () => {
+    const NAMES_ATTR = ['a', 'b', 'c'];
+    const list = fc
+      .record({ a: fc.constantFrom(undefined, '1', '2'), b: fc.constantFrom(undefined, '1', '2'), c: fc.constantFrom(undefined, '1', '2') })
+      .map((m) =>
+        NAMES_ATTR.filter((k) => m[k as 'a'] !== undefined).map((k) => ({ Key: k, Value: m[k as 'a']! }))
+      );
+    const KEY = 'TargetGroupAttributes';
+    const valueOf = (l: Array<{ Key: string; Value: string }>, k: string): string | undefined =>
+      l.find((e) => e.Key === k)?.Value;
+    await fc.assert(
+      fc.asyncProperty(list, list, list, async (sent, baseline, live) => {
+        const record: ResourceState = {
+          physicalId: 'tg',
+          resourceType: 'AWS::ElasticLoadBalancingV2::TargetGroup',
+          properties: { [KEY]: sent },
+          observedProperties: { [KEY]: baseline },
+        };
+        const aws = { [KEY]: live };
+        const changes = await computeDriftChanges({
+          resource: record,
+          logicalId: 'Tg',
+          provider,
+          comparisonBaseline: record.observedProperties!,
+          aws,
+          resolvePrincipalUniqueId: async () => undefined,
+        });
+        const outcome: DriftedOutcome = {
+          kind: 'drifted',
+          logicalId: 'Tg',
+          resourceType: record.resourceType,
+          changes,
+          awsProperties: aws,
+          secrets: new Map(),
+          maskedPaths: new Set(),
+          uncertifiedPaths: [],
+          secretsIncomplete: false,
+          notComparedCause: undefined,
+        };
+        const expected =
+          changes.length > 0 &&
+          sent.some((e) => valueOf(live, e.Key) === e.Value && valueOf(baseline, e.Key) !== e.Value);
+        expect(await deploySentKeys(record, outcome, provider)).toEqual(expected ? [KEY] : []);
+      }),
+      { numRuns: 300 }
+    );
+  });
+
   describe('one held key', () => {
     const record = (more: Partial<ResourceState> = {}): ResourceState => ({
       physicalId: 'r',
@@ -235,14 +337,23 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
       );
     }
 
-    it('is refused, without calling the provider\'s pair canonicalizer (it may read AWS)', async () => {
+    it("is refused, through the provider's pair canonicalizer", async () => {
       const canonicalizeDriftPair = vi.fn(async (_t: string, baseline: unknown, live: unknown) => ({
         baseline,
         aws: live,
       }));
       const p = { canonicalizeDriftPair } as unknown as ResourceProvider;
       expect(await refusedFor(record(), p)).toEqual(['A']);
-      expect(canonicalizeDriftPair).not.toHaveBeenCalled();
+      expect(canonicalizeDriftPair).toHaveBeenCalled();
+    });
+
+    it('is still refused when the pair canonicalizer throws', async () => {
+      const p = {
+        canonicalizeDriftPair: vi.fn(async () => {
+          throw new Error('read failed');
+        }),
+      } as unknown as ResourceProvider;
+      expect(await refusedFor(record(), p)).toEqual(['A']);
     });
 
     it('is not refused when the comparison throws', async () => {
