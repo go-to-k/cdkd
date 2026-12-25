@@ -10,7 +10,7 @@ import { dirname, join, relative, sep } from 'node:path';
  * `writeSync` to fd 1 / 2 (a literal or `process.stdout.fd` / `process.stderr.fd`) is a sink too,
  * sanitized under the same rule for the argument after the fd. Invisible to this scan: an aliased
  * stream (`const out = process.stdout`), a write through an injected stream parameter
- * (`out.write`), a `writeSync` whose fd is a variable; a regex literal holding a paren can mislead
+ * (`out.write`), a `writeSync` whose fd is a variable or that is imported under an alias; a regex literal holding a paren can mislead
  * the paren match.
  */
 
