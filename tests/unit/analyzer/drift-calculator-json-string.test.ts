@@ -27,6 +27,8 @@ describe('calculateResourceDrift — JSON-string content (issue #7496)', () => {
     expect(calculateResourceDrift({ D: parsed }, { D: text })).toEqual([]);
     expect(calculateResourceDrift({ D: text }, { D: { a: [1, 'u'] } })).toHaveLength(1);
     expect(calculateResourceDrift({ D: { a: [1, 'u'] } }, { D: text })).toHaveLength(1);
+    const own = { D: 'a: &x\n  b: *x\n' };
+    expect(calculateResourceDrift(own, { D: parsed })).toHaveLength(1);
     expect(calculateResourceDrift({ D: `${text}*` }, { D: parsed })).toHaveLength(1);
   });
 

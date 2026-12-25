@@ -1,4 +1,3 @@
-import { parse as parseYaml } from 'yaml';
 import { isScalar, spellsScalar } from './scalar-text.js';
 import { SECRET_MASK } from './pairs.js';
 import { dynamicReferenceTokens } from './redact-path/reference-tokens.js';
@@ -20,6 +19,7 @@ import {
   valueAt,
   type Placing,
 } from './rendered-definition/places.js';
+import { parsedYaml } from './yaml-text.js';
 
 /**
  * A service that takes a document as text may read it back parsed or spelled anew, so the
@@ -29,16 +29,7 @@ import {
 type SecretTest = (token: string) => boolean;
 
 function parsedDocument(text: string): unknown {
-  const json = parsedJson(text);
-  if (json !== undefined) return json;
-  try {
-    const yaml = parseYaml(text, { logLevel: 'error' }) as unknown;
-    // Refuses an alias that stands inside its own anchor.
-    JSON.stringify(yaml);
-    return yaml;
-  } catch {
-    return undefined;
-  }
+  return parsedJson(text) ?? parsedYaml(text);
 }
 
 /** `declared` parsed, with a mark for each secret; undefined when it holds none. */

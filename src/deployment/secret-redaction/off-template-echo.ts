@@ -304,6 +304,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     secretTexts: input.secretTexts,
     proof: input.provenDefinitionHash,
     isEditable: input.isEditable,
+    isStored: input.readback === undefined && input.resolvedProperties === undefined,
   };
   const hiddenDocuments: (readonly (string | number)[])[] = [];
   const definition = maskRenderedDefinition(

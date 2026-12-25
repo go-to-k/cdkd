@@ -383,7 +383,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     unionWalkObjects: useObserved,
     sentScalarTypes: withReferenceScalars(
       useObserved ? undefined : await scalarTypeTreeFor(resource.resourceType),
-      args.recordedBaseline ?? {}
+      args.recordedBaseline ?? {},
+      args.comparisonBaseline
     ),
     unorderedPaths,
     unionWalkPaths: verbatimEchoDriftKeys(resource.resourceType),

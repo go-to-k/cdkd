@@ -1,4 +1,4 @@
-import { parse as parseYaml } from 'yaml';
+import { parsedYaml } from '../deployment/secret-redaction/yaml-text.js';
 
 /**
  * A document with a 16+ digit run or a 3-digit exponent keeps the exact string comparison:
@@ -19,13 +19,6 @@ export function parseJsonDocument(text: string): unknown {
 export function parseDocumentText(text: string): unknown {
   const json = parseJsonDocument(text);
   if (json !== undefined || /\d{16}|\d[eE][+-]?\d{3}/.test(text)) return json;
-  try {
-    const yaml = parseYaml(text, { logLevel: 'error' }) as unknown;
-    if (yaml === null || typeof yaml !== 'object') return undefined;
-    // Refuses an alias that stands inside its own anchor.
-    JSON.stringify(yaml);
-    return yaml;
-  } catch {
-    return undefined;
-  }
+  const yaml = parsedYaml(text);
+  return yaml !== null && typeof yaml === 'object' ? yaml : undefined;
 }

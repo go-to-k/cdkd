@@ -7,7 +7,7 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 const log = vi.hoisted(() => ({ lines: [] as string[] }));
 const VALUES = vi.hoisted(
   () =>
-    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531', shortpiece: 'someuser-w6V', breaker: 'q","leak":"tail9999', port: '5432', shortport: '80', flag: 'true', portpiece: 'x-5432', newline: 'a\nleak: tail7777', float: '17.50', negative: '-4417', long6: '640917' }) as Record<string, string>
+    ({ long: 'alphaalpha-alphaone', pin: 'q7Z', digits: '907531', digitpiece: 'user-907531', shortpiece: 'someuser-w6V', breaker: 'q","leak":"tail9999', port: '5432', shortport: '80', flag: 'true', portpiece: 'x-5432', newline: 'a\nleak: tail7777', float: '17.50', negative: '-4417', long6: '640917', word: 'yes' }) as Record<string, string>
 );
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -106,6 +106,7 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 
+import { withDefinitionsMasked } from '../../../src/deployment/secret-redaction/off-template-echo.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
 function captureStdout(): { output: string[]; restore: () => void } {
   const output: string[] = [];
@@ -949,6 +950,93 @@ describe('a secret in a definition the service reads back rendered', () => {
     expect([...new Set(wrong)]).toEqual([]);
   });
 
+  const VALUE_LISTS: Record<string, (items: Bag[]) => Bag> = {
+    'AWS::ECS::TaskDefinition': (items) => ({
+      ContainerDefinitions: [{ Name: 'c', Image: 'i', Environment: items }],
+    }),
+    'AWS::ElasticBeanstalk::Environment': (items) => ({
+      ApplicationName: 'a',
+      OptionSettings: items.map(({ Name, Value }) => ({ Namespace: 'n', OptionName: Name, Value })),
+    }),
+    'AWS::Amplify::App': (items) => ({ Name: 'a', EnvironmentVariables: items }),
+  };
+  it.each(
+    Object.keys(VALUE_LISTS).flatMap((type) =>
+      [[], ['long'], ['port'], ['port', 'long']].map((secrets) => [type, secrets] as const)
+    )
+  )('%s with the secrets %j in a list: a number beside them is no drift', async (type, secrets) => {
+    const declare = VALUE_LISTS[type]!;
+    const asRead = (value: unknown): unknown =>
+      JSON.parse(JSON.stringify(value), (_key, item: unknown) =>
+        typeof item === 'number' ? String(item) : item
+      ) as unknown;
+    const h = await movedReadbackHarness({
+      type,
+      provisionedBy: 'cc-api',
+      render: (sent) => asRead(sent) as Bag,
+    });
+    const items = [
+      ...secrets.map((name) => ({ Name: `Z${name}`, Value: ref(name) as unknown })),
+      { Name: 'B', Value: 3000 },
+      { Name: 'A', Value: '007' },
+    ];
+    await h.deploy(declare(items), { capture: false });
+    const state = h.states.get(STACK)!;
+    const route = { type, provisionedBy: 'cc-api', render: (sent: Bag) => sent } as Route;
+    const live = h.live.model!;
+    expect(await verdictOf(h, route, state)).toMatchObject({ exit: 0, isDrifted: false });
+    // AWS may return the items in another order, or a literal it holds as a number.
+    h.live.model = JSON.parse(JSON.stringify(live).replace('"3000"', '"3001"')) as Bag;
+    expect((await verdictOf(h, route, state)).isDrifted).toBe(true);
+    h.live.model = JSON.parse(JSON.stringify(live).replace('"007"', '7')) as Bag;
+    expect((await verdictOf(h, route, state)).isDrifted).toBe(true);
+  });
+
+  it('takes a word for the boolean AWS returns for it', async () => {
+    const route = scalarRoute('yes');
+    const own: Route = {
+      ...route,
+      render: (sent) =>
+        JSON.parse(JSON.stringify(sent), (_key, item) => (item === 'yes' ? true : item)) as Bag,
+    };
+    for (const capture of [true, false]) {
+      const h = await movedReadbackHarness(own);
+      await h.deploy({ Flag: ref('word') }, { capture, extra: EXTRA });
+      const state = await acceptedBeside(h, own, h.states.get(STACK)!);
+      expect(state.resources['R']!.observedProperties!['Flag']).toBe(ref('word'));
+      expect(await verdictOf(h, own, state)).toMatchObject({ exit: 0, isDrifted: false });
+      h.live.model = { ...h.live.model, Flag: false };
+      expect((await verdictOf(h, own, state)).isDrifted).toBe(true);
+    }
+  });
+
+  it.each(Object.keys(KINDS))('heals a plain text an earlier version saved with a %s', async (name) => {
+    const kind = KINDS[name]!;
+    const texts: [Route, (value: unknown) => Bag][] = [
+      [
+        ROUTES.document,
+        (value) => ({ Content: { 'Fn::Join': ['', ['run x-', value, '-y now']] }, DocumentFormat: 'TEXT' }),
+      ],
+      [scalarRoute('""'), (value) => ({ Own: { Text: { 'Fn::Join': ['', ['run x-', value, '-y now']] } } })],
+      [
+        scalarRoute('""'),
+        (value) => ({ Own: [{ Text: 'as-is' }, { Text: { 'Fn::Join': ['', ['run x-', value, '-y now']] } }] }),
+      ],
+    ];
+    for (const [route, declare] of texts) {
+      const h = await movedReadbackHarness(route);
+      await h.deploy(declare(kind.value), { extra: EXTRA });
+      const old = await savedInClear(h, route, h.states.get(STACK)!);
+      expect(shows(old.resources['R']!.observedProperties, kind.secret)).toBe(true);
+      if (old.resources['R']!.properties!['Own'] !== undefined && name.includes('iece')) {
+        expect(shows(withDefinitionsMasked(old.resources), kind.secret)).toBe(false);
+      }
+      expect(await leaksOfSaves(h, () => declare(kind.value), kind.secret, old)).toEqual([]);
+      const { exit, isDrifted } = await verdictOf(h, route, h.states.get(STACK)!);
+      expect({ exit, isDrifted }).toEqual({ exit: 0, isDrifted: false });
+    }
+  });
+
   /** Each record a journal holds. */
   const recordsIn = (value: unknown): [string, Bag][] =>
     value === null || typeof value !== 'object'
@@ -1046,7 +1134,12 @@ describe('a secret in a definition the service reads back rendered', () => {
       old.observedProperties!['Definition'] = JSON.parse(h.live.definition!);
       delete old.provenDefinitionHash;
       state.resources['Old'] = old;
-      own.observedProperties!['RoleArn'] = 'arn:aws:iam::123456789012:role/other';
+      const provider = h.provider as ResourceProvider;
+      const read = provider.readCurrentState!.bind(provider);
+      provider.readCurrentState = async (...args) => ({
+        ...((await read(...args)) as Bag),
+        RoleArn: 'arn:aws:iam::123456789012:role/other',
+      });
       // A revert saves the record only when the update left something to record.
       (h.provider as ResourceProvider).update = vi.fn().mockResolvedValue({
         physicalId: own.physicalId,

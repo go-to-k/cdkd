@@ -123,6 +123,9 @@ export function documentProofOf(
     .digest('hex');
 }
 
+const hidesOrSpells = (held: string, tokens: readonly string[]): boolean =>
+  mentionsMask(held) || spellsEach(tokens, held);
+
 /** Returns its first argument, with a mask or a recorded reference where a document holds a secret. */
 export function withDocumentsMasked(
   bag: Record<string, unknown>,
@@ -130,7 +133,7 @@ export function withDocumentsMasked(
   evidence: DefinitionEvidence,
   onHidden: (path: readonly (string | number)[]) => void = () => undefined
 ): Record<string, unknown> {
-  const { isSecretReference, sent, source, secretTexts, isEditable, proof } = evidence;
+  const { isSecretReference, sent, source, secretTexts, isEditable, isStored, proof } = evidence;
   const isProven =
     proof !== undefined && proof === documentProofOf(properties, bag, isSecretReference);
   let out = bag;
@@ -176,18 +179,32 @@ export function withDocumentsMasked(
       isEditable,
       isProven,
     };
-    if (at !== undefined) {
-      put(at, placedDocument(text, valueAtCoordinate(out, at), own));
-      continue;
-    }
     const isDocument = isMarkedTree(markedDocumentOf(text, isSecretReference));
     // Nothing names the item, so each one that may hold the document or value is taken for it.
-    for (const place of possiblePathsOf(out, properties, coordinate, isSecretReference, true)) {
+    const places =
+      at === undefined
+        ? possiblePathsOf(out, properties, coordinate, isSecretReference, true)
+        : [at];
+    for (const place of places) {
       const held = valueAtCoordinate(out, place);
-      if (typeof held === 'number' || typeof held === 'boolean') put(place, SECRET_MASK);
+      if (at !== undefined) put(place, placedDocument(text, held, own));
+      else if (typeof held === 'number' || typeof held === 'boolean') put(place, SECRET_MASK);
       else if (isDocument && held !== null && typeof held === 'object') {
         put(place, placedDocument(text, held, own));
       }
+    }
+    // The walks by value leave a text of a list alone when this run did not resolve it.
+    const isListed = coordinate.some((segment) => typeof segment === 'number');
+    if (!isListed || own.sent !== undefined) continue;
+    const tokens = dynamicReferenceTokens(text).filter(isSecretReference);
+    const texts = places.flatMap((place) => {
+      const held = valueAtCoordinate(out, place);
+      return typeof held === 'string' ? [{ place, held }] : [];
+    });
+    if (texts.some(({ held }) => hidesOrSpells(held, tokens))) continue;
+    const declared = JSON.stringify(properties[coordinate[0]!]);
+    for (const { place, held } of texts) {
+      if (!declared.includes(JSON.stringify(held))) put(place, SECRET_MASK);
     }
   }
   for (const coordinate of maskedStringLeaves(properties, isMaskLeaf)) {
@@ -203,13 +220,15 @@ export function withDocumentsMasked(
         ? possiblePathsOf(out, properties, coordinate, isSecretReference, true)
         : [at];
     const raw = valueAtCoordinate(sent, coordinate);
-    const isSent = typeof raw === 'string' && !isMaskLeaf(raw);
+    const isUnresolved = isStored || isMaskLeaf(raw);
+    const isSent = typeof raw === 'string' && !isUnresolved;
     for (const place of places) {
       const held = valueAtCoordinate(out, place);
-      // The walks by value mask any other text.
       if (!isScalar(held)) continue;
-      if (typeof held === 'string' && (isSent || mentionsMask(held) || !isDocumentText(held))) {
-        continue;
+      if (typeof held === 'string') {
+        if (isSent || mentionsMask(held)) continue;
+        // The walks by value mask a text whose secret this run resolved.
+        if (!isUnresolved && !isDocumentText(held)) continue;
       }
       out = replaceAtCoordinates(out, [{ coordinate: place, value: SECRET_MASK }]);
       if (sent !== undefined) onHidden(place);

@@ -4,7 +4,12 @@
  */
 
 import { hasPlainPrototype, nullPrototypeRecord } from '../utils/own-keys.js';
-import { scalarChildNode, type ScalarNode, type ScalarNodeTree } from './drift-scalar-text.js';
+import {
+  scalarChildNode,
+  schemaTypeOf,
+  type ScalarNode,
+  type ScalarNodeTree,
+} from './drift-scalar-text.js';
 
 export function canonicalizeTagListsDeep(
   v: unknown,
@@ -313,7 +318,7 @@ function typedScalarList(tree: ScalarNodeTree | undefined, segments: readonly st
     node = direct !== undefined ? direct : scalarChildNode(scalarChildNode(node, '[]'), segment);
     if (node === undefined) return false;
   }
-  return typeof scalarChildNode(node, '[]') === 'string';
+  return schemaTypeOf(scalarChildNode(node, '[]')) !== undefined;
 }
 
 function walkUnorderedAt(

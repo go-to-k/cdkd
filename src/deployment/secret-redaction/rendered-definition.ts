@@ -51,6 +51,8 @@ export interface DefinitionEvidence {
   readonly secretTexts?: readonly string[] | undefined;
   /** The record's `provenDefinitionHash`. */
   readonly proof?: string | undefined;
+  /** Whether the bag is the snapshot of a record, with no read behind it. */
+  readonly isStored?: boolean | undefined;
   /** Whether the readback is a live one that no write of the record made. */
   readonly isEditable?: boolean | undefined;
 }
