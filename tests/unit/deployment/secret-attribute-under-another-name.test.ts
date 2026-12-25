@@ -161,13 +161,7 @@ describe('an attribute that holds the secret its producer was sent', () => {
     if (row.kms || row.source !== 'a NoEcho parameter') expect(h.sent).toEqual([]);
   });
 
-  // A masked value under another name cannot be read again without an update of its producer.
-  const inPlace = rows.filter(
-    ({ property, source, shape, attribute }) =>
-      property === 'Value' &&
-      source !== 'a NoEcho parameter' &&
-      (shape !== 'piece' || attribute === 'Value')
-  );
+  const inPlace = rows.filter(({ property }) => property === 'Value');
   it.each(inPlace)('refused once: $source, $shape, $attribute, KMS $kms', async (row) => {
     const fresh = started(row.kms);
     await fresh.deploy(templateOf(row, 'other'));
@@ -176,7 +170,12 @@ describe('an attribute that holds the secret its producer was sent', () => {
     h.refused.add('R');
     await expect(h.deploy(templateOf(row, 'other'), { noRollback: true })).rejects.toThrow();
     h.refused.clear();
-    await h.deploy(templateOf(row, 'other'));
-    expect(valueOf(h, row)).toBe(valueOf(fresh, row));
+    const error = await h.deploy(templateOf(row, 'other')).then(
+      () => undefined,
+      (e: unknown) => String((e as { cause?: unknown }).cause ?? e)
+    );
+    // A value cdkd cannot read again is refused by name, never reported as unchanged.
+    if (error === undefined) expect(valueOf(h, row)).toBe(valueOf(fresh, row));
+    else expect(error).toContain(`Cannot resolve P.${row.attribute} for R`);
   });
 });

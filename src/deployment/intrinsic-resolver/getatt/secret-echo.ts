@@ -516,6 +516,10 @@ export async function evaluateRecordedSecretEcho(
   const bag = context.recordedSecretValues;
   if (bag === undefined || context.provenanceCapture) return undefined;
   const hidden = carriesSecretMask(recorded) || valueMentionsDynamicReference(recorded);
+  // A piece cut from a reference compares as a masked one, though nothing is looked up.
+  const noteUnreadReference = (): void => {
+    if (hidden && !carriesSecretMask(recorded)) noteSecretEcho(bag, undefined);
+  };
   // Served from a readback of AWS or refused, never from today's parameter value.
   if (declaresNoEchoAttribute(resource, attributeName)) return undefined;
   const properties = evaluableProperties(resource, logicalId, attributeName, context);
@@ -526,17 +530,14 @@ export async function evaluateRecordedSecretEcho(
       return { value: recorded };
     }
     // The deploy resolves the reference before it cuts, whatever the attribute's name.
-    if (properties !== undefined && context.skipDynamicReferences) {
-      if (hidden && !carriesSecretMask(recorded)) noteSecretEcho(bag, undefined);
-    }
+    if (properties !== undefined && context.skipDynamicReferences) noteUnreadReference();
     return undefined;
   }
   // An older cdkd recorded this in the clear: keep it out of the lines until a deploy repairs it.
   const older = !hidden && repeatsSecret(logicalId, attributeName, context);
   if (older) hideFromLines(resolver, scalarLeaves(recorded), bag, context);
   if (context.skipDynamicReferences) {
-    // A piece cut from a reference compares as a masked one, though nothing is looked up.
-    if (hidden && !carriesSecretMask(recorded)) noteSecretEcho(bag, undefined);
+    noteUnreadReference();
     return undefined;
   }
   if (!hidden && context.bestEffort !== true) {

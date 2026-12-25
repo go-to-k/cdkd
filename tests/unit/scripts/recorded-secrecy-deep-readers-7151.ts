@@ -717,8 +717,12 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: an attribute that is already stored text is left to the recorded path; it records no secret from it",
   },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#noteUnreadReference#carriesSecretMask(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: in the diff phase a piece cut from a recorded reference is noted as a masked one; it never unmasks",
+  },
   "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#evaluateRecordedSecretEcho#carriesSecretMask(recorded)": {
-    count: 2,
+    count: 1,
     why: "go-to-k/cdkd#9160: a hit re-evaluates the producer property's template source, and the result is used only when its stored form equals the record",
   },
   "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#evaluateRecordedSecretEcho#valueMentionsDynamicReference(recorded)": {
