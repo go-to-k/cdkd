@@ -244,4 +244,30 @@ describe('loadEverRecordedPhysicalIds over a killed run (go-to-k/cdkd#9293)', ()
     expect(ids.has(`kept-${id(0)}`)).toBe(true);
     expect(ids.size).toBe(20);
   });
+
+  it('rejects when an unindexed run file cannot be read, rather than skipping it as unfinished', async () => {
+    const dir = 'cdkd/App/us-east-1/deployments/';
+    const backend = {
+      prefix: 'cdkd',
+      getRawObject: async (key: string) => {
+        if (key === `${dir}r1.jsonl`) throw new Error('SlowDown: please reduce your request rate');
+        return null;
+      },
+      listRawKeys: async () => [`${dir}r1.jsonl`],
+    } as unknown as S3StateBackend;
+    const reader = new DeploymentEventsReader(backend);
+    const runs = await reader.listRuns('App', 'us-east-1');
+    expect(runs.map((r) => r.result)).toEqual(['UNKNOWN']);
+    await expect(
+      loadEverRecordedPhysicalIds(
+        {
+          earlierStateResources: async () => [],
+          listRuns: (s, r) => reader.listRuns(s, r),
+          readRunEvents: (s, r, runId) => reader.readRunEvents(s, r, runId),
+        },
+        'App',
+        'us-east-1'
+      )
+    ).rejects.toThrow('SlowDown');
+  });
 });
