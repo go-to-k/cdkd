@@ -135,7 +135,10 @@ export function holdsSameResourcesAs(snapshot: StackState, current: StackState):
   );
 }
 
-export { scanActiveConsumers } from '../../../state/active-import-consumers.js';
+export {
+  refuseDestroyOfImportedProducer,
+  scanActiveConsumers,
+} from '../../../state/active-import-consumers.js';
 
 /** Fail closed: an unknown or malformed export set may still be imported by a consumer. */
 export function mayPublishImportedExports(
