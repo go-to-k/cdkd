@@ -4348,7 +4348,9 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       };
       // go-to-k/cdkd#9227 marks B's deleted old copy, so the next deploy would re-create it; this
       // case drives the reused engine through a replacement of a live B instead.
-      delete (await internals.stateBackend.getState()).state.destroyUnsettled;
+      const loaded = (await internals.stateBackend.getState()).state;
+      expect(loaded.destroyUnsettled).toMatchObject({ inFlight: ['B'], by: 'deploy' });
+      delete loaded.destroyUnsettled;
       const change = [...(await internals.diffCalculator.calculateDiff()).values()][0]!;
       (change.propertyChanges as Array<{ requiresReplacement: boolean }>)[0]!.requiresReplacement = true;
       await expect(engine.deploy(stackName, replaceTemplate())).rejects.toThrow();
