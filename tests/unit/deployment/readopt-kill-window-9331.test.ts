@@ -22,6 +22,7 @@ import {
   NEW,
   OLD,
   TYPE,
+  warnings,
   type ReadoptEntry,
 } from './_replay-kill-driver.js';
 
@@ -131,6 +132,24 @@ describe('a killed re-adopt leaves every live copy named (#9331)', () => {
     expect(state.Topic.physicalId).toBe(OLD);
     expect(d.deleted).not.toContain(FN);
     expect(state).toHaveProperty('Fn');
+  });
+
+  it('a failed delete still warns of a survivor whose identity was not proven, and keeps the copy', async () => {
+    const seen: Record<string, string[]> = {};
+    for (const fail of [false, true]) {
+      const d = driver(new Set([OLD, NEW]), { Topic: rec(NEW) }, {
+        ...(fail && {
+          deleteError: markNonRetryable(
+            new ProvisioningError('InternalFailure: the delete failed', TYPE, 'Topic', NEW)
+          ),
+        }),
+      });
+      await d.run([readoptOp('deferred')]);
+      seen[String(fail)] = warnings.filter((w) => w.includes('could not prove'));
+    }
+    expect(seen['false']!.length).toBeGreaterThan(0);
+    expect(seen['true']).toEqual(seen['false']);
+    expect(warnings.some((w) => w.includes('was not deleted') && w.includes('next `cdkd deploy`'))).toBe(true);
   });
 
   it('a re-point save that does not land sends no delete', async () => {
