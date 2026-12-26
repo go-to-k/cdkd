@@ -97,7 +97,6 @@ export async function replayRollbackUnbound(
     failedOperations?: readonly FailedOperation[] | undefined;
     onSuperseded?: (entry: SupersededResourceRecord) => void;
     onSupersededSettled?: (entry: SupersededResourceRecord) => void;
-    supersededNaming?: (state: ResourceState) => SupersededResourceRecord[];
     movedIdCleanups?: MovedIdCleanupQueue;
     revisionMoves?: RevisionMoves;
     reversalUpstreams?: readonly string[];
@@ -139,7 +138,6 @@ export async function replayRollbackUnbound(
     newMovedIdCleanupQueue({
       onSuperseded,
       onSupersededSettled: options.onSupersededSettled,
-      supersededNaming: options.supersededNaming,
     });
   const runCleanups = (): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
