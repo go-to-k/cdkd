@@ -221,6 +221,7 @@ export async function replayRollbackUnbound(
   const failedOps = new Set<CompletedOperation>();
   // A skipped restore generates nothing, now or on a re-run: only a failed one is worth waiting for.
   const failedReverts = new Set<CompletedOperation>();
+  const skippedHere = new Set<CompletedOperation>();
   const unrestoredHere = (): string[] =>
     [...failedReverts]
       .filter((op) => revertRegeneratesSecret(op, stateResources))
@@ -478,6 +479,7 @@ export async function replayRollbackUnbound(
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
       if (result.failures > failuresBefore) failedReverts.add(op);
+      else skippedHere.add(op);
       if (settledLostIds.has(op.logicalId) || settledHeldIds.has(op.logicalId)) {
         supersededSkips.add(op);
         settledSkips.add(op);
@@ -676,8 +678,10 @@ export async function replayRollbackUnbound(
         movedIdCleanups,
         (peek) => newCopyReaders(op, peek)
       );
-      if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
-      else if (
+      if (result.failures > failuresBefore || result.skipped > skippedBefore) {
+        failedOps.add(op);
+        if (result.failures === failuresBefore) skippedHere.add(op);
+      } else if (
         typeof op.physicalId === 'string' &&
         Object.hasOwn(stateResources, op.logicalId) &&
         stateResources[op.logicalId]?.physicalId === op.physicalId
@@ -809,7 +813,27 @@ export async function replayRollbackUnbound(
     ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
   }
   if (unrestoredSecrets.size > 0) result.unrestoredSecrets = unrestoredSecrets;
+  // Only once the segment is done: a skip leaves the record on the failed deploy's copy, and the
+  // segment still pops, so an older segment must count it as a reader.
+  for (const op of skippedHere) {
+    if (leftOnFailedCopy(op, stateResources)) keptCreates.add(op.logicalId);
+  }
   return result;
+}
+
+/** A record whose id is another copy's (a later attempt's) is not this op's to keep. */
+function leftOnFailedCopy(
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>
+): boolean {
+  if (!Object.hasOwn(stateResources, op.logicalId)) return false;
+  const recorded = stateResources[op.logicalId]?.physicalId;
+  return (
+    typeof op.physicalId !== 'string' ||
+    typeof recorded !== 'string' ||
+    recorded === '' ||
+    recorded === op.physicalId
+  );
 }
 
 const REVERSAL_ACTIONS: ReadonlySet<string> = new Set([

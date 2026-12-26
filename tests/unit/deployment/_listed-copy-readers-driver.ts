@@ -149,6 +149,54 @@ export interface Scenario {
   rerunAfter?: number;
   /** With `segments`: each replay keeps its own kept set, as before the run shared one. */
   unsharedSegments?: boolean;
+  /** With the `create` arm: T's op is one the replay skips, leaving T's record where it is. */
+  targetSkip?: TargetSkip;
+}
+
+/**
+ * `gone` is the control: T has no record left. The others leave T's record on the failed
+ * deploy's copy: a CREATE with no journaled id, an UPDATE with no previous state, an in-place
+ * revert or a reversal with no previous properties, and a record with no usable id.
+ */
+export type TargetSkip =
+  | 'create-no-id'
+  | 'no-previous-state'
+  | 'absent-baseline'
+  | 'replacement-absent-baseline'
+  | 'unaddressable'
+  | 'gone';
+
+export const TARGET_SKIPS: readonly TargetSkip[] = [
+  'create-no-id',
+  'no-previous-state',
+  'absent-baseline',
+  'replacement-absent-baseline',
+  'unaddressable',
+  'gone',
+];
+
+function skippedTarget(skip: TargetSkip): CompletedOperation {
+  const update = (previousState?: ResourceState): CompletedOperation => ({
+    logicalId: 'T',
+    changeType: 'UPDATE',
+    resourceType: TYPE,
+    provisionedBy: 'sdk',
+    physicalId: T_NEW,
+    ...(previousState && { previousState }),
+  });
+  switch (skip) {
+    case 'create-no-id':
+      return { logicalId: 'T', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk' };
+    case 'no-previous-state':
+      return update();
+    case 'absent-baseline':
+      return update({ ...rec(T_NEW), properties: undefined as never });
+    case 'replacement-absent-baseline':
+      return update({ ...rec('t-old'), properties: undefined as never });
+    case 'unaddressable':
+    case 'gone':
+      return update({ ...rec(T_NEW), properties: { DisplayName: 't-before' } });
+  }
 }
 
 export const T_NEW = 't-new';
@@ -326,6 +374,12 @@ export async function runScenario(sc: Scenario) {
     undoSaveFails = sc.source === 'residue';
   }
 
+  if (sc.targetSkip !== undefined) {
+    const at = ops.findIndex((op) => op.logicalId === 'T');
+    ops[at] = skippedTarget(sc.targetSkip);
+    if (sc.targetSkip === 'unaddressable') state['T'] = { ...state['T']!, physicalId: '' };
+    if (sc.targetSkip === 'gone') delete state['T'];
+  }
   const host: Pick<StackState, 'destroyUnsettled'> = {};
   const base: Pick<StackState, 'supersededResources'> =
     baseRows.length === 0 ? {} : { supersededResources: [...baseRows] };

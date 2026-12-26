@@ -3,12 +3,13 @@
  * is kept, and every way the journal splits `T` and `A` into segments (one segment, two, two with
  * an unrelated one between) and runs them (one run, or a re-run after each segment boundary):
  * no copy the failed deploy made that state or the list still names reads a new copy the rollback
- * deleted, and no new copy is left live without a name.
+ * deleted, and no new copy is left live without a name. The same holds for `T` left in state by
+ * every skip arm a segment still pops after.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import type { ResourceState } from '../../../src/types/state.js';
-import { runScenario, type Scenario } from './_listed-copy-readers-driver.js';
+import { runScenario, TARGET_SKIPS, type Scenario } from './_listed-copy-readers-driver.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -127,5 +128,64 @@ describe('no kept copy reads a new copy an older segment deleted (#9400)', () =>
       }
     }
     expect(broken).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('no record a newer segment skipped reads a new copy an older segment deleted (#9400)', () => {
+  let cases = 0;
+  const layouts = Object.entries(LAYOUTS).filter(([, segments]) => segments !== undefined);
+  for (const skip of TARGET_SKIPS) {
+    for (const how of HOWS) {
+      for (const [layoutName, segments] of layouts) {
+        for (const rerunAfter of runsOf(segments)) {
+          cases++;
+          const runName = rerunAfter === undefined ? 'one run' : `re-run after ${rerunAfter}`;
+          it(`T skipped (${skip}), ${how} A, ${layoutName}, ${runName}`, async () => {
+            const run = await runScenario({
+              arm: 'create',
+              source: 'loaded',
+              shape: 'settled',
+              automatic: false,
+              targetReadsReplaced: how,
+              targetSkip: skip,
+              segments: segments!,
+              ...(rerunAfter !== undefined && { rerunAfter }),
+            });
+            expect(run.result.failures).toBe(0);
+            const namedIds = new Set(named(run).map((r) => r.physicalId));
+            if (skip === 'gone') {
+              expect(run.deleted).toContain('a-new');
+            } else {
+              expect(run.state['T']).toBeDefined();
+              expect(run.live.has('a-new') && namedIds.has('a-new')).toBe(true);
+            }
+          });
+        }
+      }
+    }
+  }
+
+  it('covers every skip arm, A arm, layout and run split', () => {
+    expect(cases).toBe(TARGET_SKIPS.length * HOWS.length * (2 + 3));
+  });
+
+  it('sees the defect: replays that keep their own sets delete the copy a skipped record reads', async () => {
+    let broken = 0;
+    for (const skip of TARGET_SKIPS.filter((s) => s !== 'gone')) {
+      for (const how of HOWS) {
+        const run = await runScenario({
+          arm: 'create',
+          source: 'loaded',
+          shape: 'settled',
+          automatic: false,
+          targetReadsReplaced: how,
+          targetSkip: skip,
+          segments: LAYOUTS['T newer']!,
+          unsharedSegments: true,
+        });
+        if (!run.live.has('a-new')) broken++;
+      }
+    }
+    expect(broken).toBe((TARGET_SKIPS.length - 1) * HOWS.length);
   });
 });
