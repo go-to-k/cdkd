@@ -158,7 +158,7 @@ describe('a Number parameter as an Fn::Select index in a condition', () => {
     expect(got['C']).toBe(true);
   });
 
-  it('a template evaluated again at another index reads that evaluation’s position', async () => {
+  it('evaluations of one template at other indexes each read their own position', async () => {
     const template = {
       Parameters: { L: { Type: 'List<Number>' }, Key: { Type: 'String' } },
       Mappings: { At: { A: { I: 0 }, B: { I: 1 } } },
@@ -180,7 +180,9 @@ describe('a Number parameter as an Fn::Select index in a condition', () => {
         })
       )['C'];
     };
-    expect([await verdict('A'), await verdict('B'), await verdict('A')]).toEqual([true, false, true]);
+    expect([await verdict('A'), await verdict('B')]).toEqual([true, false]);
+    // Concurrent evaluations of one template node must not read each other's positions.
+    expect(await Promise.all([verdict('A'), verdict('B'), verdict('A')])).toEqual([true, false, true]);
   });
 
   it('a List<Number> member given "01" selects by its value too', async () => {
