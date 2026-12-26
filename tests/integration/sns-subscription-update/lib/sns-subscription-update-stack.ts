@@ -65,6 +65,10 @@ export class SnsSubscriptionUpdateStack extends cdk.Stack {
         : undefined,
     });
 
+    if (modes.includes('retain-replace')) {
+      subscription.cfnOptions.updateReplacePolicy = cdk.CfnDeletionPolicy.RETAIN;
+    }
+
     // allow-mode-gated-drop: failure-injection parameter that never succeeds at CREATE; the rollback and every later step correctly omit it.
     if (modes.includes('fail-after')) {
       const breaker = new ssm.CfnParameter(this, 'Breaker', {

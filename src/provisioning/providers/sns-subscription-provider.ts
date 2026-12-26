@@ -44,7 +44,7 @@ import type {
   ResourceNotFound,
   ReadCurrentStateContext,
 } from '../../types/resource.js';
-import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { CFN_UPDATES_IN_PLACE, RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { sendAttributePlan } from './sns-subscription/filter-policy-swap.js';
 
 /**
@@ -54,7 +54,13 @@ import { sendAttributePlan } from './sns-subscription/filter-policy-swap.js';
 export const SNS_SUBSCRIPTION_DELETE_THREW_REASON =
   'the Unsubscribe call did not complete, so the old subscription is unproven';
 
-const CREATE_ONLY_FIELDS = ['TopicArn', 'Protocol', 'Endpoint'] as const;
+export const CREATE_ONLY_FIELDS = ['TopicArn', 'Protocol', 'Endpoint'] as const;
+
+/** `old`: where the subscription a replacement re-creates stands against the copy. */
+interface PlannedReplacement {
+  replace: string;
+  old: 'absent' | 'elsewhere' | 'same-endpoint' | 'unknown';
+}
 
 export class SNSSubscriptionProvider implements ResourceProvider {
   private snsClient: SNSClient;
@@ -239,7 +245,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     physicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
-    _previousProperties: Record<string, unknown>,
+    previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
     this.logger.debug(`Updating SNS subscription ${logicalId}: ${physicalId}`);
@@ -254,7 +260,15 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       if (isDriftRevert(context)) {
         throw revertReplacementRefusal(resourceType, logicalId, plan.replace);
       }
-      return this.replace(logicalId, physicalId, resourceType, properties, context);
+      return this.replace(
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        previousProperties,
+        plan,
+        context
+      );
     }
     const mask = maskerOrIdentity(context?.maskSecrets);
     const sendOne = async ([name, value]: (typeof plan)[number]): Promise<void> => {
@@ -299,10 +313,11 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     resourceType: string,
     properties: Record<string, unknown>,
     context: UpdateContext | undefined
-  ): Promise<Array<[string, string]> | { replace: string }> {
+  ): Promise<Array<[string, string]> | PlannedReplacement> {
     if (physicalId === 'PendingConfirmation' || physicalId === 'pending confirmation') {
       return {
         replace: 'its record names the PendingConfirmation placeholder, not a subscription',
+        old: 'absent',
       };
     }
     let current: Record<string, string> | undefined;
@@ -313,7 +328,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       current = response?.Attributes;
     } catch (error) {
       if (error instanceof NotFoundException) {
-        return { replace: 'AWS no longer has the subscription' };
+        return { replace: 'AWS no longer has the subscription', old: 'absent' };
       }
       throw this.wrapMaskedAwsCallError(
         maskerOrIdentity(context?.maskSecrets),
@@ -324,11 +339,13 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         physicalId
       );
     }
-    if (current === undefined) return { replace: 'AWS returned no attributes for it' };
+    if (current === undefined) {
+      return { replace: 'AWS returned no attributes for it', old: 'unknown' };
+    }
     for (const field of CREATE_ONLY_FIELDS) {
       const desired = properties[field];
       if (desired !== undefined && stringifyValue(desired) !== current[field]) {
-        return { replace: `its ${field} differs from the live subscription's` };
+        return { replace: `its ${field} differs from the live subscription's`, old: 'elsewhere' };
       }
     }
     const pendingConfirmation = current['PendingConfirmation'] === 'true';
@@ -346,7 +363,9 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         )
       );
     }
-    return planned.kind === 'replace' ? { replace: planned.reason } : planned.calls;
+    return planned.kind === 'replace'
+      ? { replace: planned.reason, old: 'same-endpoint' }
+      : planned.calls;
   }
 
   /**
@@ -378,52 +397,84 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     );
   }
 
+  /**
+   * CloudFormation replaces a subscription only on a create-only change, so only then does
+   * `retainOldOnReplace` keep the old one; any other re-create is how cdkd applies an update.
+   * SNS keys a subscription on its topic, protocol and endpoint: a kept one's copy cannot share
+   * them.
+   */
   private async replace(
     logicalId: string,
     physicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
+    previousProperties: Record<string, unknown>,
+    plan: PlannedReplacement,
     context: UpdateContext | undefined
   ): Promise<ResourceUpdateResult> {
-    await context?.beforeReplace?.('delete-first');
-    let deleteResult: void | ResourceDeleteResult = undefined;
-    let deleteThrew = false;
-    try {
-      deleteResult = await this.delete(logicalId, physicalId, resourceType, undefined, {
-        expectedRegion: context?.expectedRegion,
-        ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
-      });
-    } catch (error) {
-      deleteThrew = true;
-      this.logger.warn(
-        `Failed to delete old subscription ${physicalId} during update: ${safeStringify(error)}`
+    const retain = context?.retainOldOnReplace === true;
+    const keepOld =
+      retain &&
+      CREATE_ONLY_FIELDS.some(
+        (field) => stringifyValue(previousProperties[field]) !== stringifyValue(properties[field])
       );
-    }
-
-    const notDeletedReason = deleteThrew
-      ? SNS_SUBSCRIPTION_DELETE_THREW_REASON
-      : deleteResult?.outcome === 'skipped'
-        ? deleteResult.reason
-        : undefined;
-    if (notDeletedReason !== undefined) {
-      this.logger.warn(
-        `Cannot replace SNS subscription ${logicalId}: the old subscription ${physicalId} was not deleted — ` +
-          `${notDeletedReason}`
-      );
+    if (keepOld && (plan.old === 'same-endpoint' || plan.old === 'unknown')) {
       throw markNonRetryable(
         new ProvisioningError(
-          `Cannot replace SNS subscription ${logicalId}: cdkd could not delete the old subscription, and ` +
-            `creating the replacement would leave both subscribed to the topic and deliver every message ` +
-            `twice. See the warning naming ${logicalId} for the recorded physical id and the cause. ` +
-            `Usually the Unsubscribe itself failed (a throttle, a denied sns:Unsubscribe) and the ` +
-            `state record is FINE — clear that cause and re-run, or remove the old subscription in ` +
-            `AWS by hand. Repair the state record only when the warning says the recorded physical ` +
-            `id is malformed, which is the latent skip arm rather than this one.`,
+          `Cannot replace SNS subscription ${logicalId}: ${plan.replace}, so it must be ` +
+            `re-created, and UpdateReplacePolicy: Retain keeps the old subscription, beside which ` +
+            `SNS will not subscribe the same endpoint again. Nothing was changed. Remove ` +
+            `UpdateReplacePolicy: Retain to let cdkd unsubscribe and subscribe again, or ` +
+            `unsubscribe the old subscription yourself and re-run.`,
           resourceType,
           logicalId,
           physicalId
         )
       );
+    }
+    if (!retain) await context?.beforeReplace?.('delete-first');
+    else if (!keepOld) await context?.beforeReplace?.('delete-first', CFN_UPDATES_IN_PLACE);
+    else await context?.beforeReplace?.('create-first');
+    if (!keepOld) {
+      let deleteResult: void | ResourceDeleteResult = undefined;
+      let deleteThrew = false;
+      try {
+        deleteResult = await this.delete(logicalId, physicalId, resourceType, undefined, {
+          expectedRegion: context?.expectedRegion,
+          ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
+        });
+      } catch (error) {
+        deleteThrew = true;
+        this.logger.warn(
+          `Failed to delete old subscription ${physicalId} during update: ${safeStringify(error)}`
+        );
+      }
+
+      const notDeletedReason = deleteThrew
+        ? SNS_SUBSCRIPTION_DELETE_THREW_REASON
+        : deleteResult?.outcome === 'skipped'
+          ? deleteResult.reason
+          : undefined;
+      if (notDeletedReason !== undefined) {
+        this.logger.warn(
+          `Cannot replace SNS subscription ${logicalId}: the old subscription ${physicalId} was not deleted — ` +
+            `${notDeletedReason}`
+        );
+        throw markNonRetryable(
+          new ProvisioningError(
+            `Cannot replace SNS subscription ${logicalId}: cdkd could not delete the old subscription, and ` +
+              `creating the replacement would leave both subscribed to the topic and deliver every message ` +
+              `twice. See the warning naming ${logicalId} for the recorded physical id and the cause. ` +
+              `Usually the Unsubscribe itself failed (a throttle, a denied sns:Unsubscribe) and the ` +
+              `state record is FINE — clear that cause and re-run, or remove the old subscription in ` +
+              `AWS by hand. Repair the state record only when the warning says the recorded physical ` +
+              `id is malformed, which is the latent skip arm rather than this one.`,
+            resourceType,
+            logicalId,
+            physicalId
+          )
+        );
+      }
     }
 
     const createResult = await this.create(
@@ -436,7 +487,11 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     return {
       physicalId: createResult.physicalId,
       wasReplaced: true,
-      oldDeletedBeforeCreate: true,
+      // The old one is gone too when absent: a rollback re-subscribing it must delete the copy first.
+      ...(keepOld && plan.old !== 'absent'
+        ? { oldRetained: true as const }
+        : { oldDeletedBeforeCreate: true as const }),
+      ...(keepOld && plan.old === 'absent' && { nothingRetained: true as const }),
       attributes: createResult.attributes ?? {},
     };
   }

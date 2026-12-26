@@ -52,12 +52,23 @@ record_protection() {
   ' "${PWD}/../../../package.json" "${REGION}" "$@"
 }
 
+KEPT_RECORD_NAME="kept.cdkd-test-${ACCOUNT_ID}.internal."
+# Set from this run's state only: cleanup deletes the kept record in this zone.
+ZONE_ID=""
+# The Retain survivor of RetainRenameRecord's rename (#9407): no record tracks it, and the zone's
+# delete refuses while it is there.
+delete_kept_record() { # usage: delete_kept_record <hosted zone id> [record name]
+  aws route53 change-resource-record-sets --hosted-zone-id "$1" --region "${REGION}" \
+    --change-batch "{\"Changes\":[{\"Action\":\"DELETE\",\"ResourceRecordSet\":{\"Name\":\"${2:-${KEPT_RECORD_NAME}}\",\"Type\":\"A\",\"TTL\":60,\"ResourceRecords\":[{\"Value\":\"192.0.2.10\"}]}}]}" \
+    --output json
+}
+
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   rm -f "${LIVE_NS_STDERR:-}" 2>/dev/null || true
   rm -f "${IMPORT_MAP:-}" "${IMPORT_STDERR:-}" "${IMPORT_STDOUT:-}" 2>/dev/null || true
   rm -f "${PIPE_DRIFT_JSON:-}" 2>/dev/null || true
-  rm -f "${DESTROY_LOG:-}" 2>/dev/null || true
+  rm -f "${DESTROY_LOG:-}" "${RENAME_LOG:-}" 2>/dev/null || true
   case "${INSYNC_DIR:-}" in
     */cdkd-route53-7132.?*) rm -rf "${INSYNC_DIR}" 2>/dev/null || true ;;
   esac
@@ -65,6 +76,18 @@ cleanup() {
   local destroy_rc=0
   if [ -n "${PROTECTED_RECORD_NAME:-}" ]; then
     record_protection delete "${ZONE_ID}" "${PROTECTED_RECORD_NAME}" A >/dev/null 2>&1 || true
+  fi
+  # The pre-run sweep has no zone yet: take a previous run's from its state.
+  local kept_zone="${ZONE_ID:-}"
+  if [ -z "${kept_zone}" ] && [ -n "${STATE_BUCKET:-}" ]; then
+    kept_zone=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null \
+      | jq -r '.outputs.HostedZoneId // empty' 2>/dev/null)
+    kept_zone="${kept_zone##*/}"
+  fi
+  if [ -n "${kept_zone}" ]; then
+    delete_kept_record "${kept_zone}" >/dev/null 2>&1 || true
+    # A failed run can leave the renamed record untracked too; state destroy reads a gone one as deleted.
+    delete_kept_record "${kept_zone}" "kept-renamed.cdkd-test-${ACCOUNT_ID}.internal." >/dev/null 2>&1 || true
   fi
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     # `state destroy` rejects `--force`. A failed destroy must keep state, or AWS resources are
@@ -853,13 +876,56 @@ case "${A_REASON}" in
 esac
 echo "    OK: the renamed record previews as a certain replacement beside the zone's"
 
-echo "==> Phase 2.7a: RENAME redeploy (Name, #3741)"
+echo "==> Phase 2.7a: RENAME redeploy (Name, #3741; under UpdateReplacePolicy: Retain, #9407)"
+RENAME_LOG=$(mktemp)
 CDKD_TEST_RENAME=name node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --yes
+  --yes 2>&1 | tee "${RENAME_LOG}"
 
 NAME_RENAMED_RECORDS=$(list_zone_records)
+expect_records "${NAME_RENAMED_RECORDS}" "${KEPT_RECORD_NAME}" A "" 1 "the Retain record's OLD name was deleted by its rename (#9407)"
+expect_records "${NAME_RENAMED_RECORDS}" "kept-renamed.${ZONE_NAME}" A "" 1 "the Retain record's NEW name is not live (#9407)"
+# Parsed: the logical id, the policy and "no longer tracked" on one line. Sentinel: a line naming
+# the record with "RETAINED", the warning's other marker, means the parsed wording drifted.
+RENAME_PLAIN=$(sed $'s/\x1b\\[[0-9;]*m//g' "${RENAME_LOG}")
+KEPT_LINE=$(printf '%s\n' "${RENAME_PLAIN}" \
+  | grep -F 'RetainRenameRecord has UpdateReplacePolicy: Retain' \
+  | grep -F 'no longer tracked by cdkd' || true)
+if [ -z "${KEPT_LINE}" ]; then
+  if grep -F 'RetainRenameRecord' <<<"${RENAME_PLAIN}" | grep -F 'RETAINED' >/dev/null; then
+    echo "FAIL: the Retain warning for RetainRenameRecord changed wording; update this needle (#9407):" >&2
+    printf '%s\n' "${RENAME_PLAIN}" | grep -F 'RetainRenameRecord' >&2
+  else
+    echo "FAIL: the rename did not report RetainRenameRecord's old record as kept (#9407)" >&2
+  fi
+  rm -f "${RENAME_LOG}"
+  exit 1
+fi
+case "${KEPT_LINE}" in
+  *"|kept.cdkd-test-"*) ;;
+  *)
+    echo "FAIL: the Retain warning does not name the old record ('${KEPT_LINE}', #9407)" >&2
+    rm -f "${RENAME_LOG}"
+    exit 1
+    ;;
+esac
+rm -f "${RENAME_LOG}"
+KEPT_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+KEPT_RECORD_ID=$(printf '%s' "${KEPT_STATE}" | jq -r '.resources.RetainRenameRecord.physicalId // empty')
+case "${KEPT_RECORD_ID}" in
+  *"|kept-renamed.cdkd-test-"*"|A") ;;
+  *)
+    echo "FAIL: state's RetainRenameRecord is '${KEPT_RECORD_ID}', not the renamed record (#9407)" >&2
+    exit 1
+    ;;
+esac
+KEPT_LISTED=$(printf '%s' "${KEPT_STATE}" | jq '[(.supersededResources // [])[] | select(.logicalId == "RetainRenameRecord")] | length')
+if [ "${KEPT_LISTED}" != "0" ]; then
+  echo "FAIL: the kept record is listed superseded, so a later deploy would delete it (#9407)" >&2
+  exit 1
+fi
+echo "    OK: the rename under Retain kept the old record, reported it kept and tracks the new one (#9407)"
 expect_records "${NAME_RENAMED_RECORDS}" "test.${ZONE_NAME}" A "" 0 "the renamed A record's OLD name is still live (#3741)"
 expect_records "${NAME_RENAMED_RECORDS}" "test-renamed.${ZONE_NAME}" A "" 1 "the renamed A record's NEW name is not live"
 expect_records "${NAME_RENAMED_RECORDS}" "swap.${ZONE_NAME}" A "" 1 "the swap A record changed before its own phase"
@@ -1197,6 +1263,15 @@ if grep -F 'PipeRecord' "${DESTROY_LOG}" | grep -qiE 'skip|warn|already deleted|
 fi
 rm -f "${DESTROY_LOG}"
 echo "    OK: destroy deleted PipeRecord with no skip or already-gone report"
+expect_records "${LIVE_AFTER_JSON}" "${KEPT_RECORD_NAME}" A "" 1 "destroy deleted the Retain survivor, which no record tracks (#9407)"
+expect_records "${LIVE_AFTER_JSON}" "kept-renamed.${ZONE_NAME}" A "" 0 "destroy left RetainRenameRecord's tracked record live (#9407)"
+echo "    OK: destroy left the Retain survivor and deleted the tracked record (#9407)"
+delete_kept_record "${ZONE_ID}" >/dev/null
+if [ "$(list_zone_records | count_records "${KEPT_RECORD_NAME}" A "")" != "0" ]; then
+  echo "FAIL: the Retain survivor ${KEPT_RECORD_NAME} is still live after its delete (#9407)" >&2
+  exit 1
+fi
+echo "    OK: the fixture deleted the Retain survivor before the zone's delete"
 
 echo "==> Phase 3b: lift the protection, destroy again"
 record_protection delete "${ZONE_ID}" "${PROTECTED_RECORD_NAME}" A
@@ -1227,4 +1302,4 @@ assert_gone "reusable delegation set ${CDKD_TEST_DELEGATION_SET_ID} still exists
 echo "    OK: reusable delegation set is gone"
 
 echo ""
-echo "==> route53 test passed (HostedZoneFeatures + GeoProximityLocation + CidrRoutingConfig + AZAffinity backfills closed + #1160 HostedZoneTags / QueryLoggingConfig removal resets + #3741 record renames + #3890 '|' in a record name + #2762 DelegationSetId + #6549 protected record fails destroy + clean destroy)"
+echo "==> route53 test passed (HostedZoneFeatures + GeoProximityLocation + CidrRoutingConfig + AZAffinity backfills closed + #1160 HostedZoneTags / QueryLoggingConfig removal resets + #3741 record renames + #3890 '|' in a record name + #2762 DelegationSetId + #6549 protected record fails destroy + #9407 Retain rename keeps the old record + clean destroy)"

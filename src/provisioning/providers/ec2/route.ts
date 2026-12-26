@@ -34,6 +34,8 @@ import {
 import type { EC2Provider } from '../ec2-provider.js';
 import { sameCidrSpelling } from './cidr-spelling.js';
 import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
+import { CFN_UPDATES_IN_PLACE, RESOURCE_NOT_FOUND } from '../../../types/resource.js';
+import { isEc2NotFoundCode } from './common.js';
 
 /**
  * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
@@ -391,25 +393,36 @@ export async function updateRoute(
       'its route table or destination differs from the route its physical id names'
     );
   }
-  await context?.beforeReplace?.('delete-first');
+  // CloudFormation replaces a route only when a create-only key changed; then Retain keeps the
+  // old one, in another table or destination. AWS refuses a create where a route already is.
+  const retain = context?.retainOldOnReplace === true;
+  const keepOld =
+    retain && ROUTE_CREATE_ONLY_KEYS.some((key) => previousProperties[key] !== properties[key]);
+  if (!retain) await context?.beforeReplace?.('delete-first');
+  else if (!keepOld) await context?.beforeReplace?.('delete-first', CFN_UPDATES_IN_PLACE);
+  else await context?.beforeReplace?.('create-first');
   try {
-    await this.deleteRoute(
-      logicalId,
-      physicalId,
-      resourceType,
-      maskSecrets ? { maskSecrets } : undefined
-    );
+    if (!keepOld) {
+      await this.deleteRoute(
+        logicalId,
+        physicalId,
+        resourceType,
+        maskSecrets ? { maskSecrets } : undefined
+      );
+    }
+    const oldGone = keepOld && (await routeReadsGone(this, physicalId));
     const createResult = await this.createRoute(
       logicalId,
       resourceType,
       properties,
-      // The route is already deleted, so these guards must warn rather than throw.
+      // Without Retain the route is already deleted, so these guards must warn rather than throw.
       (message) => this.logger.warn(message),
       maskSecrets
     );
     return {
       physicalId: createResult.physicalId,
       wasReplaced: true,
+      ...(oldGone && { nothingRetained: true as const }),
       ...(createResult.attributes && { attributes: createResult.attributes }),
       ...(createResult.effectiveProperties && {
         effectiveProperties: createResult.effectiveProperties,
@@ -637,4 +650,20 @@ function routeIdNames(physicalId: string, routeTableId: string, destination: str
     idDestination !== undefined &&
     sameCidrSpelling(idDestination, destination)
   );
+}
+
+export const ROUTE_CREATE_ONLY_KEYS = [
+  'RouteTableId',
+  'DestinationCidrBlock',
+  'DestinationIpv6CidrBlock',
+  'DestinationPrefixListId',
+] as const;
+
+/** Only a conclusive not-found reads gone: any other answer keeps reporting the route retained. */
+async function routeReadsGone(provider: EC2Provider, physicalId: string): Promise<boolean> {
+  try {
+    return (await provider.readRouteCurrentState(physicalId)) === RESOURCE_NOT_FOUND;
+  } catch (error) {
+    return isEc2NotFoundCode(error);
+  }
 }

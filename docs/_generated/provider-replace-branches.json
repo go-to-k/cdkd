@@ -2,9 +2,9 @@
   "summary": {
     "sites": 19,
     "types": 10,
-    "triggers": 92,
+    "triggers": 93,
     "replacement": 70,
-    "conditional": 3,
+    "conditional": 4,
     "providerMarked": 7,
     "exempt": 12,
     "gap": 0,
@@ -552,6 +552,10 @@
       "function": "updateRecordSet",
       "signal": "was-replaced",
       "triggers": [
+        {
+          "property": "HostedZoneId",
+          "verdict": "conditional"
+        },
         {
           "property": "HostedZoneName",
           "verdict": "conditional"

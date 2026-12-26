@@ -6,7 +6,8 @@ import ts from 'typescript-v6';
 type Order =
   /**
    * Deletes, then creates under the same AWS identity: must report oldDeletedBeforeCreate, or
-   * rollback collides.
+   * rollback collides. An arm reporting `oldRetained` instead created first under Retain and kept
+   * the old resource (go-to-k/cdkd#9407).
    */
   | 'delete-first-shared-key'
   /** Deletes, then creates a different identity: must NOT report oldDeletedBeforeCreate. */
@@ -46,6 +47,8 @@ interface Site {
   file: string;
   line: number;
   reportsDeleteFirst: boolean | undefined;
+  /** Only some arms report it: a conditional spread names it, and another arm `oldRetained`. */
+  retainArm: boolean;
 }
 
 const isFalse = (e: ts.Expression): boolean => e.kind === ts.SyntaxKind.FalseKeyword;
@@ -65,11 +68,30 @@ function sitesIn(file: string): Site[] {
             nameOf(p.name) === 'oldDeletedBeforeCreate'
         )
       : undefined;
+  /** `...(c ? { oldRetained: true } : { oldDeletedBeforeCreate: true })`: the Retain keep arm. */
+  const retainArmOf = (lit: ts.Node): boolean => {
+    if (!ts.isObjectLiteralExpression(lit)) return false;
+    return lit.properties.some((p) => {
+      if (!ts.isSpreadAssignment(p)) return false;
+      let e: ts.Expression = p.expression;
+      while (ts.isParenthesizedExpression(e)) e = e.expression;
+      if (!ts.isConditionalExpression(e)) return false;
+      const names = (x: ts.Expression): string[] =>
+        ts.isObjectLiteralExpression(x)
+          ? x.properties.flatMap((q) => (ts.isPropertyAssignment(q) ? [nameOf(q.name) ?? ''] : []))
+          : [];
+      const [a, b] = [names(e.whenTrue), names(e.whenFalse)];
+      return (
+        (a.includes('oldRetained') && b.includes('oldDeletedBeforeCreate')) ||
+        (b.includes('oldRetained') && a.includes('oldDeletedBeforeCreate'))
+      );
+    });
+  };
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyAssignment(node) && nameOf(node.name) === 'wasReplaced' && !isFalse(node.initializer)) {
-      sites.push({ file: rel, line: sf.getLineAndCharacterOfPosition(node.getStart()).line + 1, reportsDeleteFirst: literalReports(node.parent) });
+      sites.push({ file: rel, line: sf.getLineAndCharacterOfPosition(node.getStart()).line + 1, reportsDeleteFirst: literalReports(node.parent), retainArm: retainArmOf(node.parent) });
     } else if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'wasReplaced') {
-      sites.push({ file: rel, line: sf.getLineAndCharacterOfPosition(node.getStart()).line + 1, reportsDeleteFirst: literalReports(node.parent) });
+      sites.push({ file: rel, line: sf.getLineAndCharacterOfPosition(node.getStart()).line + 1, reportsDeleteFirst: literalReports(node.parent), retainArm: retainArmOf(node.parent) });
     } else if (
       ts.isBinaryExpression(node) &&
       node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
@@ -77,7 +99,7 @@ function sitesIn(file: string): Site[] {
       node.left.name.text === 'wasReplaced' &&
       !isFalse(node.right)
     ) {
-      sites.push({ file: rel, line: sf.getLineAndCharacterOfPosition(node.getStart()).line + 1, reportsDeleteFirst: undefined });
+      sites.push({ file: rel, line: sf.getLineAndCharacterOfPosition(node.getStart()).line + 1, reportsDeleteFirst: undefined, retainArm: false });
     }
     ts.forEachChild(node, visit);
   };
@@ -111,11 +133,17 @@ describe('provider update() replacements declare their order (go-to-k/cdkd#8001)
       .filter((s) => s.file in ORDER)
       .filter((s) =>
         ORDER[s.file] === 'delete-first-shared-key'
-          ? s.reportsDeleteFirst !== true
-          : s.reportsDeleteFirst === true
+          ? s.reportsDeleteFirst !== true && !s.retainArm
+          : s.reportsDeleteFirst === true || s.retainArm
       )
       .map((s) => `${s.file}:${s.line}`);
     expect(wrong).toEqual([]);
+  });
+
+  it('sees the Retain keep arm it exempts (go-to-k/cdkd#9407)', () => {
+    expect(
+      sites.filter((s) => s.retainArm).map((s) => s.file)
+    ).toEqual(['src/provisioning/providers/sns-subscription-provider.ts']);
   });
 
   it('every delete-first-shared-key site is an object literal the engine reads', () => {

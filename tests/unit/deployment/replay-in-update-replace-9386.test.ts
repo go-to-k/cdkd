@@ -85,7 +85,7 @@ function replacing(
 }
 
 /** As the delete-first providers do: delete the record's resource, then create the copy. */
-function deletingFirst(d: ReturnType<typeof driver>, live: Set<string>) {
+function deletingFirst(d: ReturnType<typeof driver>, live: Set<string>, cfnInPlace = false) {
   const provider = d.provider as typeof d.provider & { update?: unknown };
   provider.update = vi.fn(
     async (
@@ -99,7 +99,10 @@ function deletingFirst(d: ReturnType<typeof driver>, live: Set<string>) {
       if (desired['DisplayName'] === previous['DisplayName']) {
         return { physicalId, wasReplaced: false, attributes: {} };
       }
-      await context?.beforeReplace?.('delete-first');
+      await context?.beforeReplace?.(
+        'delete-first',
+        cfnInPlace ? { cfnUpdatesInPlace: true } : undefined
+      );
       await d.provider.delete(logicalId, physicalId);
       live.add(COPY);
       return { physicalId: COPY, attributes: { TopicArn: COPY }, wasReplaced: true };
@@ -312,14 +315,68 @@ describe('a killed revert whose update() replaces create-first leaves every copy
     expect(warned.join('\n')).not.toContain('Retain kept the');
   });
 
-  it('a delete-first replacement under Retain reports nothing kept: the old resource is gone', async () => {
+  it('a delete-first provider ignoring Retain is refused before it deletes anything (#9407)', async () => {
+    const live = new Set([OLD]);
+    const d = driver(live, { Topic: retainedRecord() });
+    deletingFirst(d, live);
+    expect((await d.run([revertOp()])).failures).toBe(1);
+    expect(d.deleted).toEqual([]);
+    expect(live).toEqual(new Set([OLD]));
+    expect(d.store.saved.resources['Topic']?.physicalId).toBe(OLD);
+  });
+
+  it('a delete-first re-create CloudFormation updates in place still deletes first under Retain (#9407)', async () => {
+    const live = new Set([OLD]);
+    const d = driver(live, { Topic: retainedRecord() });
+    deletingFirst(d, live, true);
+    expect((await d.run([revertOp()])).failures).toBe(0);
+    expect(d.deleted).toEqual([OLD]);
+    expect(d.store.saved.resources['Topic']?.physicalId).toBe(COPY);
+  });
+
+  it('a delete-first replacement without Retain still deletes first', async () => {
+    const live = new Set([OLD]);
+    const d = driver(live, { Topic: forwardRecord() });
+    deletingFirst(d, live);
+    expect((await d.run([revertOp()])).failures).toBe(0);
+    expect(d.deleted).toEqual([OLD]);
+    expect(d.store.saved.resources['Topic']?.physicalId).toBe(COPY);
+  });
+
+  it('a Retain replacement whose copy shares the old id reports the old one kept (#9407)', async () => {
+    const live = new Set([OLD]);
+    const d = driver(live, { Topic: retainedRecord() });
+    const warned = capturingWarnings(d);
+    const provider = d.provider as typeof d.provider & { update?: unknown };
+    provider.update = vi.fn(async (_l: string, physicalId: string, _t: string, desired: Record<string, unknown>, previous: Record<string, unknown>, context?: UpdateContext) => {
+      if (desired['DisplayName'] === previous['DisplayName']) {
+        return { physicalId, wasReplaced: false, attributes: {} };
+      }
+      await context?.beforeReplace?.('create-first');
+      return { physicalId: OLD, attributes: {}, wasReplaced: true, oldRetained: true as const };
+    });
+    expect((await d.run([revertOp()])).failures).toBe(0);
+    expect(d.provider.delete).not.toHaveBeenCalled();
+    expect(warned.join('\n')).toContain(
+      `UpdateReplacePolicy: Retain kept the ${TYPE} (${OLD}) this rollback replaced`
+    );
+  });
+
+  it('a Retain replacement that found nothing to keep reports nothing kept (#9407)', async () => {
     const live = new Set([OLD]);
     const d = driver(live, { Topic: retainedRecord() });
     const warned = capturingWarnings(d);
     const retained = vi.spyOn(CcCreateKeys.prototype, 'retain');
-    deletingFirst(d, live);
+    const provider = d.provider as typeof d.provider & { update?: unknown };
+    provider.update = vi.fn(async (_l: string, physicalId: string, _t: string, desired: Record<string, unknown>, previous: Record<string, unknown>, context?: UpdateContext) => {
+      if (desired['DisplayName'] === previous['DisplayName']) {
+        return { physicalId, wasReplaced: false, attributes: {} };
+      }
+      await context?.beforeReplace?.('create-first');
+      live.add(COPY);
+      return { physicalId: COPY, attributes: {}, wasReplaced: true, nothingRetained: true as const };
+    });
     expect((await d.run([revertOp()])).failures).toBe(0);
-    expect(d.deleted).toEqual([OLD]);
     expect(warned.join('\n')).not.toContain('Retain kept the');
     expect(retained).not.toHaveBeenCalled();
     expect(d.store.saved.resources['Topic']?.physicalId).toBe(COPY);

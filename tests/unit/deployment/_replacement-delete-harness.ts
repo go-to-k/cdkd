@@ -71,8 +71,12 @@ export interface Harness {
   createFailsOnce: boolean;
   /** A provider's create-first `update()` throws after its old delete. */
   throwsAfterOldDelete: boolean;
-  /** A provider's create-first `update()` ignores `UpdateContext.retainOldOnReplace`. */
+  /** A provider's own replacing `update()` ignores `UpdateContext.retainOldOnReplace`. */
   ignoresRetain: boolean;
+  /** A delete-first provider's first `update()` is throttled before it asks `beforeReplace`. */
+  deleteFirstThrottledOnce: boolean;
+  /** A delete-first provider's change is one CloudFormation updates in place. */
+  deleteFirstCfnInPlace: boolean;
   provider: ResourceProvider;
   deploy(opts?: {
     entry?: Entry;
@@ -103,6 +107,8 @@ export function replacementHarness(): Harness {
     createFailsOnce: false,
     throwsAfterOldDelete: false,
     ignoresRetain: false,
+    deleteFirstThrottledOnce: false,
+    deleteFirstCfnInPlace: false,
     createLeavesCopyOnce: false,
     handOver: new Set<string>(),
     skip: new Set<string>(),
@@ -181,7 +187,18 @@ export function replacementHarness(): Harness {
           throw error;
         }
         if (entry === 'provider-delete-first' && replacedIds.has(logicalId)) {
-          await context?.beforeReplace?.('delete-first');
+          if (h.deleteFirstThrottledOnce) {
+            h.deleteFirstThrottledOnce = false;
+            throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+          }
+          if (h.deleteFirstCfnInPlace) {
+            await context?.beforeReplace?.('delete-first', { cfnUpdatesInPlace: true });
+          } else if (context?.retainOldOnReplace === true && !h.ignoresRetain) {
+            await context.beforeReplace?.('create-first');
+            return { ...(await create(logicalId, _type, props)), wasReplaced: true };
+          } else {
+            await context?.beforeReplace?.('delete-first');
+          }
           await del(logicalId, physicalId);
           const made = await create(logicalId, _type, props);
           return { ...made, wasReplaced: true, oldDeletedBeforeCreate: true as const };

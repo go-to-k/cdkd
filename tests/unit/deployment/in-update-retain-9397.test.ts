@@ -10,6 +10,7 @@ import type { UpdateContext } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
 import { keepRetainedInUpdateOld } from '../../../src/deployment/deploy-engine/update-in-place/retain-on-replace.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 
 const printed = vi.hoisted(() => ({
   info: [] as string[],
@@ -133,19 +134,81 @@ describe("a provider's own create-first replacement under UpdateReplacePolicy: R
     expect(printed.warn.join('\n')).not.toContain('UpdateReplacePolicy: Retain');
   });
 
-  it('a delete-first replacement under Retain is not reported kept: its old resource is gone', async () => {
+  it('a delete-first provider honouring Retain creates first and keeps the old resource (#9407)', async () => {
     const { state, completedOperations } = await h.deploy({
       entry: 'provider-delete-first',
       updateReplacePolicy: 'Retain',
     });
-    expect(h.order).toContain('delete Link-a');
+    expect(h.order).not.toContain('delete Link-a');
+    expect(h.live.has('Link-a')).toBe(true);
     expect(state.resources['Link']!.physicalId).toBe('Link-b');
-    expect(completedOperations.find((o) => o.logicalId === 'Link')!.oldResourceRetained).toBe(
-      false
-    );
-    expect(printed.warn.join('\n')).not.toContain('UpdateReplacePolicy: Retain');
+    expect(completedOperations.find((o) => o.logicalId === 'Link')!.oldResourceRetained).toBe(true);
+    expect(printed.warn.join('\n')).toContain('UpdateReplacePolicy: Retain');
   });
+
+  it('a delete-first provider ignoring Retain is refused before it sends anything (#9407)', async () => {
+    h.ignoresRetain = true;
+    const error = await h
+      .deploy({ entry: 'provider-delete-first', updateReplacePolicy: 'Retain' })
+      .then(() => undefined, (e: unknown) => e);
+    expect(errorText(error)).toMatch(/UpdateReplacePolicy: Retain, but its update replaces it by deleting it first/);
+    expect(h.order).not.toContain('delete Link-a');
+    expect(h.order).not.toContain('create Link-b');
+    expect(h.live.has('Link-a')).toBe(true);
+  });
+
+  it("a first attempt's refusal is journaled as refused before applying; a later one's is not (#9407)", async () => {
+    h.ignoresRetain = true;
+    const first = await h
+      .deploy({ entry: 'provider-delete-first', updateReplacePolicy: 'Retain' })
+      .then(() => undefined, (e: unknown) => e);
+    expect(isRefusedBeforeApplying(first, 'Link')).toBe(true);
+
+    h = replacementHarness();
+    h.ignoresRetain = true;
+    h.deleteFirstThrottledOnce = true;
+    (h.provider as { disableOuterRetry?: boolean }).disableOuterRetry = false;
+    const later = await h
+      .deploy({ entry: 'provider-delete-first', updateReplacePolicy: 'Retain' })
+      .then(() => undefined, (e: unknown) => e);
+    expect(errorText(later)).toMatch(/replaces it by deleting it first/);
+    expect(h.deleteFirstThrottledOnce).toBe(false);
+    expect(isRefusedBeforeApplying(later, 'Link')).toBe(false);
+  });
+
+  it('a delete-first re-create CloudFormation updates in place deletes first under Retain (#9407)', async () => {
+    h.deleteFirstCfnInPlace = true;
+    const { state, completedOperations } = await h.deploy({
+      entry: 'provider-delete-first',
+      updateReplacePolicy: 'Retain',
+    });
+    expect(h.order.indexOf('create Link-b')).toBeGreaterThan(h.order.indexOf('delete Link-a'));
+    expect(h.order.indexOf('delete Link-a')).toBeGreaterThanOrEqual(0);
+    expect(state.resources['Link']!.physicalId).toBe('Link-b');
+    expect(completedOperations.find((o) => o.logicalId === 'Link')!.oldResourceRetained).toBe(false);
+  });
+
+  it.each([undefined, 'Delete', 'Snapshot'] as const)(
+    'a delete-first provider under %s still deletes first',
+    async (policy) => {
+      await h.deploy({
+        entry: 'provider-delete-first',
+        ...(policy !== undefined && { updateReplacePolicy: policy }),
+      });
+      expect(h.order.indexOf('delete Link-a')).toBeGreaterThanOrEqual(0);
+      expect(h.order.indexOf('create Link-b')).toBeGreaterThan(h.order.indexOf('delete Link-a'));
+    }
+  );
 });
+
+/** The error and every `cause` it wraps. */
+function errorText(error: unknown): string {
+  const parts: string[] = [];
+  for (let e = error, depth = 0; e instanceof Error && depth < 8; e = e.cause, depth++) {
+    parts.push(e.message);
+  }
+  return parts.join('\n');
+}
 
 describe('keepRetainedInUpdateOld (#9397)', () => {
   const old = { physicalId: 'old-id', resourceType: 'AWS::IAM::Role' } as ResourceState;
@@ -160,12 +223,26 @@ describe('keepRetainedInUpdateOld (#9397)', () => {
     expect(e.replacementRun.retainedOldOnReplacement.has('R')).toBe(true);
   });
 
+  it('keeps an old resource the copy shares its id with, when the provider says so (#9407)', async () => {
+    const e = engine();
+    await keepRetainedInUpdateOld(e, 'R', old, {
+      physicalId: 'old-id',
+      wasReplaced: true,
+      oldRetained: true,
+    });
+    expect(e.replacementRun.retainedOldOnReplacement.has('R')).toBe(true);
+  });
+
   const notKept: Array<[string, Parameters<typeof keepRetainedInUpdateOld>[3]]> = [
     ['an update in place', { physicalId: 'old-id', wasReplaced: false }],
     ['a replacement under the same id', { physicalId: 'old-id', wasReplaced: true }],
     [
       "the provider's own partial survivor",
       { physicalId: 'new-id', wasReplaced: true, outcome: 'partial', reason: 'not deleted' },
+    ],
+    [
+      'a replacement whose old resource was gone (#9407)',
+      { physicalId: 'new-id', wasReplaced: true, nothingRetained: true },
     ],
   ];
   it.each(notKept)('keeps nothing for %s', async (_name, result) => {

@@ -1268,3 +1268,78 @@ describe('unproven-copy refusal inside a nested child revert (parent review N3)'
     expect(warn).not.toContain('To orphan it');
   });
 });
+
+describe('re-adopt a retained ingress rule whose copy kept its id (#9407)', () => {
+  const INGRESS = 'AWS::EC2::SecurityGroupIngress';
+  const ID = 'sg-1|tcp|22|22';
+  const rule = { GroupId: 'sg-1', IpProtocol: 'tcp', FromPort: 22, ToPort: 22 };
+
+  function ingressOp(): CompletedOperation {
+    return {
+      logicalId: 'Q',
+      changeType: 'UPDATE',
+      resourceType: INGRESS,
+      physicalId: ID,
+      properties: { ...rule, CidrIp: '10.0.0.0/8' },
+      previousState: res(ID, {
+        resourceType: INGRESS,
+        properties: { ...rule, CidrIp: '0.0.0.0/0' },
+        attributes: { Id: 'sgr-old' },
+      }),
+      oldResourceRetained: true,
+    } as CompletedOperation;
+  }
+
+  it('under Retain on the current record keeps both rules and restores the old record', async () => {
+    const provider = makeProvider();
+    const state: Record<string, ResourceState> = {
+      Q: res(ID, {
+        resourceType: INGRESS,
+        properties: { ...rule, CidrIp: '10.0.0.0/8' },
+        attributes: { Id: 'sgr-new' },
+        updateReplacePolicy: 'Retain',
+      }),
+    };
+
+    const result = await replayRollback([ingressOp()], state, 'S', makeCtx(provider));
+
+    expect(result.failures).toBe(0);
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect(state['Q']!.properties).toMatchObject({ CidrIp: '0.0.0.0/0' });
+    expect(state['Q']!.attributes).toMatchObject({ Id: 'sgr-old' });
+  });
+
+  it('deletes the new rule by its own record and restores the old one', async () => {
+    const provider = makeProvider();
+    const state: Record<string, ResourceState> = {
+      Q: res(ID, {
+        resourceType: INGRESS,
+        properties: { ...rule, CidrIp: '10.0.0.0/8' },
+        attributes: { Id: 'sgr-new' },
+      }),
+    };
+    const op = {
+      logicalId: 'Q',
+      changeType: 'UPDATE',
+      resourceType: INGRESS,
+      physicalId: ID,
+      properties: { ...rule, CidrIp: '10.0.0.0/8' },
+      previousState: res(ID, {
+        resourceType: INGRESS,
+        properties: { ...rule, CidrIp: '0.0.0.0/0' },
+        attributes: { Id: 'sgr-old' },
+      }),
+      oldResourceRetained: true,
+    } as CompletedOperation;
+
+    const result = await replayRollback([op], state, 'S', makeCtx(provider));
+
+    expect(result.failures).toBe(0);
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(provider.delete).toHaveBeenCalledTimes(1);
+    expect(provider.delete.mock.calls[0]![3]).toMatchObject({ CidrIp: '10.0.0.0/8' });
+    expect(state['Q']!.properties).toMatchObject({ CidrIp: '0.0.0.0/0' });
+    expect(state['Q']!.attributes).toMatchObject({ Id: 'sgr-old' });
+  });
+});

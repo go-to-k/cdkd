@@ -208,12 +208,14 @@ export async function updateRecordSet(
     context?.desiredFromAwsReadback !== true &&
     recordIdentityChanged(previousProperties, properties);
   // An export can read only the name; a Type or SetIdentifier change keeps it.
-  if (
+  const renamed =
     identityChanged &&
-    normalizeRecordName(String(previousProperties['Name'])) !== normalizeRecordName(recordName)
-  ) {
-    await context?.beforeReplace?.('delete-first');
-  }
+    normalizeRecordName(String(previousProperties['Name'])) !== normalizeRecordName(recordName);
+  // CloudFormation replaces a renamed record and, under Retain, keeps the old one; the two names
+  // never collide.
+  const keepOld = renamed && context?.retainOldOnReplace === true;
+  if (renamed && !keepOld) await context?.beforeReplace?.('delete-first');
+  else if (keepOld) await context?.beforeReplace?.('create-first');
 
   try {
     const resourceRecordSet = stateBorne
@@ -236,12 +238,34 @@ export async function updateRecordSet(
         safeMsg`Record set ${logicalId}: the previous record is not live in ${hostedZoneId}; writing the renamed record only`
       );
     }
-    const changes: Change[] = liveOldRecord
-      ? [
-          { Action: 'DELETE', ResourceRecordSet: liveOldRecord },
-          { Action: 'CREATE', ResourceRecordSet: resourceRecordSet },
-        ]
-      : [{ Action: 'UPSERT', ResourceRecordSet: resourceRecordSet }];
+    // A rollback revert of a Retain rename whose own name is live, kept by Retain: a CREATE would
+    // collide, and the renamed record may be another owner's, so nothing is sent.
+    if (
+      keepOld &&
+      context?.replayingState === true &&
+      (await this.findLiveRecordSet(hostedZoneId, properties)) !== undefined
+    ) {
+      const mask = context.maskSecrets ?? ((text: string) => text);
+      this.logger.warn(
+        mask(
+          safeMsg`Record set ${logicalId}: ${recordName} is live, kept by UpdateReplacePolicy: Retain, so the rollback sent no change.` +
+            (liveOldRecord
+              ? safeMsg` ${String(previousProperties['Name'])} is left as it is, tracked by no record: delete it yourself if this deploy created it.`
+              : '')
+        )
+      );
+      return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };
+    }
+    // Under Retain a CREATE, never an UPSERT: the new name may be a record Retain kept earlier.
+    const changes: Change[] =
+      liveOldRecord || keepOld
+        ? [
+            ...(keepOld || !liveOldRecord
+              ? []
+              : [{ Action: 'DELETE' as const, ResourceRecordSet: liveOldRecord }]),
+            { Action: 'CREATE', ResourceRecordSet: resourceRecordSet },
+          ]
+        : [{ Action: 'UPSERT', ResourceRecordSet: resourceRecordSet }];
 
     const updated = await this.getClient().send(
       new ChangeResourceRecordSetsCommand({
@@ -253,12 +277,17 @@ export async function updateRecordSet(
       })
     );
 
-    await waitForRoute53ChangeInsync(
-      this.getClient(),
-      changeIdOf(updated),
-      `record set ${logicalId}`,
-      createMaskedLogSinks(this.logger, context?.maskSecrets)
-    );
+    try {
+      await waitForRoute53ChangeInsync(
+        this.getClient(),
+        changeIdOf(updated),
+        `record set ${logicalId}`,
+        createMaskedLogSinks(this.logger, context?.maskSecrets)
+      );
+    } catch (error) {
+      // Under Retain the CREATE made the new record, which no record tracks yet.
+      throw keepOld ? markCreatedBeforeFailure(error, logicalId, resourceType, compositeId) : error;
+    }
 
     this.logger.debug(`Successfully updated record set ${logicalId}`);
 
@@ -268,6 +297,7 @@ export async function updateRecordSet(
       physicalId: context?.desiredFromAwsReadback === true ? physicalId : compositeId,
       // A SetIdentifier-only rename is a replacement although the composite id is unchanged.
       wasReplaced: identityChanged,
+      ...(keepOld && !liveOldRecord && { nothingRetained: true as const }),
       attributes: {},
     };
   } catch (error) {
