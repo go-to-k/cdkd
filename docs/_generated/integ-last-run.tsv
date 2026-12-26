@@ -7,7 +7,7 @@
 # file byte-for-byte instead of appending a duplicate row (issue #1112).
 access-key-cloudmap-fix-forward-orphan	2026-12-24T03:04:20Z	PASS	170	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
 access-key-foreign-user	2026-12-24T03:00:59Z	PASS	90	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
-acm-certificate	2026-12-25T21:49:56Z	FAIL	125	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=1 bucket=own; class b/pre-existing #9351: fails identically on origin/main 01fbcb5ee (drift N2Certificate not clean, #6799); 2 runs here; orph clean
+acm-certificate	2026-12-26T01:17:24Z	PASS	156	verify.sh	us-east-1, PR 9353; rc=0, orph clean, phase 5 (#6799) and phase 6 (#8510) incl.
 agentcore-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	110	verify.sh	#9025; rc 0, orph clean
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-12-25T21:18:58Z	PASS	757	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=own, orph clean
