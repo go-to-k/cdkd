@@ -5,6 +5,7 @@ const NAMED_ARN = /^arn:[^:]+:([^:]+:[^:]+:\d+):([^:/]+)[:/]([^:/]+)$/;
 
 /** Whether a property refers to that kind of resource, as `Queue` or `QueueArn` does `queues/<name>`. */
 const names = (key: string, kind: string): boolean =>
+  /^[A-Za-z]+$/.test(key) &&
   key
     .replace(/(?:Arn|Name|Id)$/, '')
     .toLowerCase()

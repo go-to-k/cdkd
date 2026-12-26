@@ -74,10 +74,13 @@ export class Ec2VpcEndpointStack extends cdk.Stack {
 
     new ssm.StringParameter(this, 'EndpointNetwork', {
       parameterName: `/cdkd-integ/${this.stackName}/endpoint-network`,
-      stringValue: cdk.Fn.join('|', [
-        cdk.Fn.join(',', interfaceEndpoint.attrNetworkInterfaceIds),
-        cdk.Fn.select(0, interfaceEndpoint.attrDnsEntries),
-      ]),
+      // Reading the endpoint would make this deploy wait until it left pending.
+      stringValue: isOneSubnet
+        ? 'none'
+        : cdk.Fn.join('|', [
+            cdk.Fn.join(',', interfaceEndpoint.attrNetworkInterfaceIds),
+            cdk.Fn.select(0, interfaceEndpoint.attrDnsEntries),
+          ]),
     });
 
     new cdk.CfnOutput(this, 'InterfaceEndpointId', { value: interfaceEndpoint.ref });

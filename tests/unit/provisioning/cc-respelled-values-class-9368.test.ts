@@ -95,6 +95,7 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
     ['an added element', [{ A: 'x' }], [{ A: 'x' }, { A: 'y' }]],
     ['a missing element', [{ A: 'x' }, { A: 'y' }], [{ A: 'x' }]],
     ['a tag that names a queue', { Tags: { Queue: 'one' } }, { Tags: { Queue: `${ARN}one` } }],
+    ['a condition key', { 'aws:PrincipalTag/queue': 'one' }, { 'aws:PrincipalTag/queue': `${ARN}one` }],
     ['a label', { QueueLabel: 'one' }, { QueueLabel: `${ARN}one` }],
     ['a text that ends an ARN of another kind', { Description: 'one' }, { Description: `${ARN}one` }],
     ['an ARN below a path', { Queue: 'one' }, { Queue: `${ARN}a/one` }],
