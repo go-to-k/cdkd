@@ -37,7 +37,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
         if (H.denied) {
           throw Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' });
         }
-        return { Parameter: { Value: 'pw-secret-value', Type: 'SecureString' } };
+        return { Parameter: { Value: 'pw-secret-value', Type: 'SecureString', Version: 1 } };
       },
     },
   }),

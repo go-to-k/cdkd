@@ -8,6 +8,7 @@ import {
 import type { ResourceState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { pushRedactedAttributeRead } from './secrecy.js';
 import { rememberLogTwin } from '../masking.js';
 import { displayMasked, logOperand } from '../masking-display.js';
 import { NESTED_STACK_RESOURCE_TYPE, type ResolverContext } from '../support.js';
@@ -637,8 +638,20 @@ export async function evaluateRecordedSecretEcho(
       return undefined;
     }
   }
-  if (hidden && !(await stillHeldByProducer(value, stored, attributeName, resource, unsure))) {
-    return undefined;
+  if (hidden) {
+    const held = await stillHeldByProducer(value, stored, attributeName, resource);
+    if (held === false) return undefined;
+    // Today's value, which the producer may not hold: a reader that holds it is left as it is, and
+    // no other is sent it.
+    if (unsure && held !== 'proven') {
+      const key = displayMasked(resolver, attributeName, context);
+      pushRedactedAttributeRead(resolver, context, {
+        kind: 'attribute',
+        logicalId,
+        key,
+        display: `${displayMasked(resolver, logicalId, context)}.${key}`,
+      });
+    }
   }
   carryStoredForm(resolver, value, stored, source.value, own, bag, context, sourceKey);
   return { value: hidden ? value : recorded };
@@ -701,14 +714,12 @@ async function stillHeldByProducer(
   value: unknown,
   stored: unknown,
   attributeName: string,
-  resource: ResourceState,
-  unsure: boolean
-): Promise<boolean> {
+  resource: ResourceState
+): Promise<boolean | 'proven'> {
   const leaves = derivedTextIn(value, stored) ?? scalarLeaves(value);
   if (leaves.length > 0 && leaves.every((leaf) => namesResource(resource.physicalId, leaf))) {
-    return true;
+    return 'proven';
   }
-  if (unsure) return false;
   const property = attributeName.split('.')[0];
   const paths = await (
     cachedCreateOnlyPropertyPaths(resource.resourceType) ??

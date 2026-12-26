@@ -292,6 +292,9 @@ export type OldTypeSources = Pick<
   'resourceType' | 'previousResourceType' | 'previousState'
 >;
 
-export function holdsReplayValues(ctx: RollbackExecutorContext, logicalId: string): boolean {
+export function holdsReplayValues(
+  ctx: Pick<RollbackExecutorContext, 'heldValuesFor'>,
+  logicalId: string
+): boolean {
   return (ctx.heldValuesFor?.(logicalId)?.size ?? 0) > 0;
 }

@@ -13,7 +13,11 @@ import {
 import { runAgainForOwed } from '../secret-resends.js';
 import { hiddenMovesOf } from './secret-moves.js';
 import { deepEqual } from './plan/classify.js';
-import type { CompletedOperation } from './types.js';
+import {
+  holdsReplayValues,
+  type CompletedOperation,
+  type RollbackExecutorContext,
+} from './types.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
@@ -27,8 +31,15 @@ export class RevertWriteMarks {
   private movesSecret = false;
   private readonly nested = new Set<string>();
 
-  /** Read before the replay changes `resources`. */
-  constructor(ops: readonly CompletedOperation[], resources: Record<string, ResourceState>) {
+  /**
+   * Read before the replay changes `resources`. `holds`: whether the replay still has values the
+   * records mask; one without them skips a row that only such a value moved.
+   */
+  constructor(
+    ops: readonly CompletedOperation[],
+    resources: Record<string, ResourceState>,
+    holds: Pick<RollbackExecutorContext, 'heldValuesFor'> | 'all' = {}
+  ) {
     for (const op of ops) {
       if (op.changeType !== 'UPDATE') continue;
       const record = Object.hasOwn(resources, op.logicalId) ? resources[op.logicalId] : undefined;
@@ -42,16 +53,18 @@ export class RevertWriteMarks {
       );
       const hidden = [
         ...hiddenPropertyMoves(previous, record),
-        ...hiddenMovesOf(op).map(([key]) => key),
+        ...(holds === 'all' || holdsReplayValues(holds, op.logicalId)
+          ? hiddenMovesOf(op).map(([key]) => key)
+          : []),
       ];
       this.movesSecret ||=
         hidden.length > 0 || shown.some((key) => holdsSecret(now[key]) || holdsSecret(before[key]));
+      const names = [...shown, ...hidden];
+      if (names.length === 0) continue;
       if (op.resourceType === NESTED_STACK_TYPE) {
         this.nested.add(op.logicalId);
         continue;
       }
-      const names = [...shown, ...hidden];
-      if (names.length === 0) continue;
       const held = this.pending.get(op.logicalId) ?? new Set<string>();
       for (const name of names) held.add(name);
       this.pending.set(op.logicalId, held);
@@ -76,9 +89,11 @@ export class RevertWriteMarks {
     this.sent.add(logicalId);
   }
 
-  /** The revert failed: before anything was sent, AWS still holds what the record names. */
+  /** The revert failed or was skipped: before anything was sent, AWS holds what the record names. */
   failed(logicalId: string): void {
-    if (!this.sent.has(logicalId)) this.pending.delete(logicalId);
+    if (this.sent.has(logicalId)) return;
+    this.pending.delete(logicalId);
+    this.nested.delete(logicalId);
   }
 
   /** The step rewrote the record, or left it as the revert found it. */

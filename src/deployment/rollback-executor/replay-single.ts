@@ -131,6 +131,7 @@ export async function replaySingle(
             safeMsg`  Rollback: ${safe(op.logicalId)} was not sent${keptValueNote(kept.map((key) => ({ coordinate: [key] })))}`
           );
         } else logger.debug(`  Rollback: ${safe(op.logicalId)} already reverted, skipping`);
+        ctx.revertFailed?.(op.logicalId);
         return;
       }
 

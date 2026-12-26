@@ -826,7 +826,7 @@ async function revertNestedChildScoped(args: {
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
-      reverts = new RevertWriteMarks(split.replay, stateResources);
+      reverts = new RevertWriteMarks(split.replay, stateResources, execCtx);
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
