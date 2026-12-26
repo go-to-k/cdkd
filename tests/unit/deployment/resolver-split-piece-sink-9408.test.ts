@@ -446,6 +446,17 @@ describe('a NoEcho value cut below the floor prints no piece (#9408)', () => {
     }
   });
 
+  it('GetAZs zones of a public region print in the clear', async () => {
+    pin.zones = true;
+    try {
+      const result = await run('property', 'unused', { 'Fn::GetAZs': 'us-east-2' });
+      expect(result.value).toEqual(['us-east-2a']);
+      expect(result.lines).toContain('Resolved Fn::GetAZs: us-east-2 resolved to ["us-east-2a"]');
+    } finally {
+      pin.zones = false;
+    }
+  });
+
   it('a cut mark alone hands no bag on, so persisted state is unchanged', () => {
     const bag = new Map<string, string>();
     markCutSecretParameter(bag, 'P');
