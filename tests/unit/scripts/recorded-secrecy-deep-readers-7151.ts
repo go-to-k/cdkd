@@ -20,6 +20,30 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/deploy-engine/update/create-only-moves.ts#followsItsReads#mentionsMask(recorded)': {
+    count: 1,
+    why: 'a hit follows what the property reads: the replacement needs a proven move, else the property is kept with a warning',
+  },
+  'src/deployment/deploy-engine/update/create-only-moves.ts#followsItsReads#valueMentionsDynamicReference(recorded)': {
+    count: 1,
+    why: 'a hit follows what the property reads: the replacement needs a proven move, else the property is kept with a warning',
+  },
+  'src/deployment/deploy-engine/update/finish.ts#unmaskedUnchangedKeys#mentionsMask(previous[key] ?? null)': {
+    count: 1,
+    why: 'a hit fills the mask of a key this update does not change, in memory, for the provider call only',
+  },
+  'src/deployment/deploy-engine/update/rotated-only.ts#holdsReferenceText#mentionsDynamicReference(text)': {
+    count: 1,
+    why: 'the live value read from AWS, no record bag: a hit sends the property again',
+  },
+  'src/deployment/rollback-executor/revert-write-marks.ts#holdsSecret#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'a hit marks more readers of a restored secret as unsettled; it never unmasks',
+  },
+  'src/deployment/rollback-executor/revert-write-marks.ts#holdsSecret#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a hit marks more readers of a restored secret as unsettled; it never unmasks',
+  },
   'src/deployment/deploy-engine/update/resolve-inputs.ts#resolveUpdateInputs#holdsMaskLeaf(currentProps[key])': {
     count: 1,
     why: 'a hit lets the key count as moved when the nested output it reads moved, so it is sent; it never unmasks',

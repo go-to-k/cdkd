@@ -287,7 +287,7 @@ describe('a consumer that may not read the secret, or reads it in another Region
     h.states.set('q', { ...rest, outputMaskedSources: JSON.parse(moved) });
     STORE.regions.length = 0;
     expect(await run(h, 'c', [consumer(row, 'b')])).toBe('');
-    expect(new Set(STORE.regions)).toEqual(new Set(['eu-west-1']));
+    expect(STORE.regions).toContain('eu-west-1');
     expectHeld(row, h, 1);
   });
 

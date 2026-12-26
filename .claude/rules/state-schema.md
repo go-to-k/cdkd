@@ -30,6 +30,7 @@ interface StackState {
   parentLogicalId?: string; // v6+: the child's row logical id in the parent
   parentRegion?: string; // v6+: = `region`
   outputReferenceProvenance?: Record<string, Record<string, ReferenceProvenance>>; // v12+: key -> token
+  outputMaskedSources?: MaskedLeafSource[]; // no bump: `maskedSources` for `outputs` (#9160)
   stackInstanceId?: string; // v13+: this lifetime's id; absent = legacy
   stackIdFromInstance?: true; // v16+: see stackIdTailOf
   migratedStackName?: string; // no bump: migrated child's CFn name = AWS::StackName (#9357)

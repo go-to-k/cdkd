@@ -2430,6 +2430,14 @@ the reference at that version and registers the result as a secret. A missing
 entry means that nothing rebuilds the value, and the reader is refused or named
 as before. An older cdkd ignores the field.
 
+`outputMaskedSources` on the stack is the same for `outputs`: its `path` starts
+with the output or export name. A stack that reads the output with
+`Fn::GetStackOutput` or `Fn::ImportValue`, in this Region or another one of the
+same account, builds the value from it, and is sent the new value when the
+entry no longer equals the one its own record was made from. It is written and
+left out together with `outputs`. A rollback of a nested stack that was cut
+short leaves `[]`, and the next deploy of that stack writes the entries again.
+
 ### `maskedPropertyFingerprints` / `maskedPropertyInputFingerprints` (no version bump)
 
 A property whose resolved value carries a secret in a form state cannot
@@ -2676,6 +2684,7 @@ interface StackState {
   parentLogicalId?: string                 // v6+: child's AWS::CloudFormation::Stack logical id in the parent's template
   parentRegion?: string                    // v6+: parent's region (always equals `region` until cross-region nested stacks ship)
   outputReferenceProvenance?: Record<string, Record<string, ReferenceProvenance>> // v12+: outputs key → token → where and at which version it was resolved; absent = not known
+  outputMaskedSources?: { path: (string | number)[]; source: MaskedSource }[] // optional, no bump: `maskedSources` for `outputs`, the path starting at the outputs key (issue #9160)
   stackInstanceId?: string                 // v13+: the id of this lifetime of the stack, minted at its first state write; absent = a legacy stack, which stays one
   retiredNameGenerations?: Record<string, number> // v13+, id stacks only: logical id → the name generation its record left the stack at; a re-added id starts at that + 1; absent = none
   lastModified: number                     // Unix timestamp (milliseconds)
