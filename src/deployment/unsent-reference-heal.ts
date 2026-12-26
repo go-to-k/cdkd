@@ -226,7 +226,7 @@ export function withTokensThroughParameter(
     const direct = reads.filter((read) => read.kind === 'direct');
     if (direct.length === 0) continue;
     const handedDown = direct.every((read) =>
-      readsHandedDown(read.node, parent.handedDownParameters)
+      readsHandedDown(read.node, parent.handedDownParameters, parent.template)
     );
     for (const token of tokens) {
       if (
@@ -437,7 +437,7 @@ async function healProperty(
       const spelled = referenceTokensIn(read.node).has(token);
       const verdict = verdictFor(pass, before, token, {
         direct: read.kind === 'direct',
-        handedDown: readsHandedDown(read.node, input.handedDownParameters),
+        handedDown: readsHandedDown(read.node, input.handedDownParameters, input.template),
         spelled,
         resolvedElsewhere: resolvedBefore.has(token),
         stored: read.stored,
@@ -604,17 +604,31 @@ const replaceAdvice = (logicalId: string, record: ResourceState): string =>
   `--recreate-via-${record.provisionedBy === 'cc-api' ? 'sdk-provider' : 'cc-api'} ${displayIdent(logicalId)}`;
 
 /**
- * A direct read whose value can come from the parent: a `Ref` to a parameter it passes, or a
- * mapping's `DefaultValue` reading one. A mapping's keys pick the child's own entry.
+ * A direct read whose value comes from the parent: a `Ref` to a parameter it passes, or the
+ * `DefaultValue` of a lookup the template's own mapping provably misses. Unsure is the child's own.
  */
-function readsHandedDown(node: unknown, passed: ReadonlySet<string>): boolean {
+function readsHandedDown(
+  node: unknown,
+  passed: ReadonlySet<string>,
+  template: CloudFormationTemplate
+): boolean {
   if (node === null || typeof node !== 'object' || Array.isArray(node)) return false;
   const record = node as Record<string, unknown>;
   if (typeof record['Ref'] === 'string') return passed.has(record['Ref']);
   const lookup = record['Fn::FindInMap'];
-  const options = Array.isArray(lookup) ? lookup[3] : undefined;
+  if (!Array.isArray(lookup)) return false;
+  const [map, top, second, options] = lookup as unknown[];
   const fallback = isPlainBag(options) ? options['DefaultValue'] : undefined;
-  return fallback !== undefined && readsHandedDown(fallback, passed);
+  if (fallback === undefined || ![map, top, second].every((key) => typeof key === 'string')) {
+    return false;
+  }
+  const entries = template.Mappings?.[map as string] as Record<string, unknown> | undefined;
+  const row =
+    entries !== undefined && Object.hasOwn(entries, top as string)
+      ? entries[top as string]
+      : undefined;
+  if (isPlainBag(row) && Object.hasOwn(row, second as string)) return false;
+  return readsHandedDown(fallback, passed, template);
 }
 
 const resent = (record: ResourceState, key: string): PropertyOutcome => ({

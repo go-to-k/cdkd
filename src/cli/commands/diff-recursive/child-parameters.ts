@@ -120,8 +120,6 @@ export async function resolveChildStackParameters(
   consumerAccount?: string,
   secretTokens?: {
     inherited: SecretTokensByParameter | undefined;
-    /** Every reference this stack's parent hands it: its deploy resolves them. */
-    handedDown?: ReadonlySet<string> | undefined;
     child: Map<string, ReadonlySet<string>>;
   },
   crossStackPreview?: CrossStackPreview,
@@ -133,7 +131,7 @@ export async function resolveChildStackParameters(
   if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) {
     return {};
   }
-  const inheritedStandIns = standInTokensOf(secretTokens?.inherited, secretTokens?.handedDown);
+  const inheritedStandIns = standInTokensOf(secretTokens?.inherited);
   const resolver = new IntrinsicFunctionResolver(region, {
     cfnFallback: cfnFallback ?? true,
     ...(producerLookup && { producerLookup }),

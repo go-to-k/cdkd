@@ -23,6 +23,11 @@ const READS: Record<string, { node: unknown; stored: string; handedDown: boolean
     stored: SECRET,
     handedDown: false,
   },
+  "its own mapping, beside a default reading a passed parameter": {
+    node: { 'Fn::FindInMap': ['M', 'a', 'b', { DefaultValue: { Ref: 'P' } }] },
+    stored: SECRET,
+    handedDown: false,
+  },
   "a mapping's default reading a passed parameter": {
     node: { 'Fn::FindInMap': ['M', 'a', 'none', { DefaultValue: { Ref: 'P' } }] },
     stored: PASSED,
@@ -90,7 +95,7 @@ const CASES = Object.keys(READS).flatMap((read) =>
 
 describe('a nested stack read the parent hands down, beside reads of its own (#9438)', () => {
   it('covers every read, with and without an inline read and a handed-down token', () => {
-    expect(CASES).toHaveLength(5 * 2 * 2);
+    expect(CASES).toHaveLength(6 * 2 * 2);
   });
 
   it.each(CASES)('$read, inline read: $inline, handed down: $inherited', async ({ read, inline, inherited }) => {
@@ -118,10 +123,14 @@ describe("a row's parameter read of a reference its stack was handed, or holds i
     expect(marked({ Ref: 'Own' })).toBe(true);
     expect(marked({ 'Fn::FindInMap': ['M', 'a', 'b'] })).toBe(true);
     expect(marked({ 'Fn::FindInMap': ['M', { Ref: 'P' }, 'b'] })).toBe(true);
+    expect(marked({ 'Fn::FindInMap': ['M', 'a', 'b', { DefaultValue: { Ref: 'P' } }] })).toBe(true);
+    // One read of its own among several is enough.
+    expect(marked(['x', { Ref: 'P' }, { Ref: 'Own' }])).toBe(true);
   });
 
   it('a parameter its parent passed was resolved by the parent', () => {
     expect(marked({ Ref: 'P' })).toBe(false);
+    expect(marked({ 'Fn::FindInMap': ['M', 'a', 'none', { DefaultValue: { Ref: 'P' } }] })).toBe(false);
   });
 });
 

@@ -603,11 +603,7 @@ export async function buildDiffTree(args: {
         rowDerivedNames,
         producerLookup,
         consumerAccount,
-        {
-          inherited: inheritedSecretTokens,
-          handedDown: handedDownTokens,
-          child: childSecretTokens,
-        },
+        { inherited: inheritedSecretTokens, child: childSecretTokens },
         crossStackPreview,
         childMovedParameters,
         undefined,
