@@ -63,6 +63,14 @@ const READS: Record<string, Bag> = {
   },
 };
 
+/** Reads only an ARN can take: the part after the account, as `Arn.extractResourceName` reads it. */
+const NAME = { 'Fn::Select': [5, { 'Fn::Split': [':', P] }] };
+const ARN_READS: Record<string, Bag> = {
+  'split out of the ARN': { Value: NAME },
+  'split out of the ARN, beside the secret inline': { Value: NAME, Description: SECRET },
+};
+const ATTRIBUTE = 'an attribute of a resource named from it';
+
 const DEPTHS = [1, 2];
 
 /** `depth` nested stacks, the last holding the reader; each level passes `P` and `Other` on. */
@@ -71,7 +79,7 @@ function templateOf(w: World, source: string, read: string, depth: number, other
   let level: Bag = {
     Parameters: parameters,
     Resources: {
-      Reader: { Type: 'AWS::SSM::Parameter', Properties: { Name: '/r', Type: 'String', ...READS[read] } },
+      Reader: { Type: 'AWS::SSM::Parameter', Properties: { Name: '/r', Type: 'String', ...(READS[read] ?? ARN_READS[read]) } },
       Plain: {
         Type: 'AWS::SSM::Parameter',
         Properties: { Name: '/o', Type: 'String', Value: { Ref: 'Other' } },
@@ -100,12 +108,18 @@ const leafIds = (ids: readonly string[]): string[] =>
 beforeEach(() => resetDoubles());
 
 const CASES = Object.keys(SOURCES).flatMap((source) =>
-  Object.keys(READS).flatMap((read) => DEPTHS.map((depth) => ({ source, read, depth })))
+  [...Object.keys(READS), ...(source === ATTRIBUTE ? Object.keys(ARN_READS) : [])].flatMap((read) =>
+    DEPTHS.map((depth) => ({ source, read, depth }))
+  )
 );
+
+/** What a reader created beside its source records, the next deploy writes again, once (#9441). */
+const rewrittenOnce = (source: string, read: string): string[] =>
+  source === ATTRIBUTE && !/beside/.test(read) ? ['Reader'] : [];
 
 describe('a nested stack reading a value its parent resolved from a secret (#9438)', () => {
   it('covers every source, read and depth', () => {
-    expect(CASES).toHaveLength(5 * 5 * 2);
+    expect(CASES).toHaveLength((5 * 5 + 2) * 2);
   });
 
   it.each(CASES)('$source, read $read, at depth $depth', async ({ source, read, depth }) => {
@@ -115,6 +129,8 @@ describe('a nested stack reading a value its parent resolved from a secret (#943
     // A reader created in the deploy that creates its source keeps what that deploy read; the next
     // writes the record a long-lived stack holds, read from the source's record.
     expect(await w.deploy(first)).toBeUndefined();
+    const leaves = (): string[] => w.sent.map((s) => s.id).filter((id) => !['Child', 'Inner'].includes(id));
+    expect(leaves()).toEqual(rewrittenOnce(source, read));
 
     // Nothing changed: the diff shows nothing, and the deploy sends nothing.
     expect((await w.diff(first)).changed).toEqual([]);
@@ -127,8 +143,6 @@ describe('a nested stack reading a value its parent resolved from a secret (#943
     expect(preview.text).not.toMatch(/sent again|may hold the text|holds the text/);
     expect(leafIds(preview.changed)).toEqual(['Plain']);
     expect(await w.deploy(second)).toBeUndefined();
-    expect(w.sent.map((s) => s.id).filter((id) => !['Child', 'Inner'].includes(id))).toEqual([
-      'Plain',
-    ]);
+    expect(leaves()).toEqual(['Plain']);
   });
 });

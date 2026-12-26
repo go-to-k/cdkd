@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { healUnsentReferences, withTokensThroughParameter } from '../../../src/deployment/unsent-reference-heal.js';
+import { handedDownInputs } from '../../../src/cli/commands/diff-recursive/preview-record-heals.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -113,5 +114,26 @@ describe("a row's parameter read of a reference its stack was handed, or holds i
 
   it('a parameter its parent passed was resolved by the parent', () => {
     expect(marked({ Ref: 'P' })).toBe(false);
+  });
+});
+
+describe("what `cdkd diff` counts as handed down (#9438)", () => {
+  const OTHER = '{{resolve:secretsmanager:app:SecretString:other::}}';
+
+  it('a nested stack: the references and parameters its parent passes, and nothing else', () => {
+    const inputs = handedDownInputs(
+      { handedDownTokens: new Set([SECRET]), parameters: { P: PASSED } },
+      new Set([SECRET]),
+      undefined
+    );
+    expect(inputs.isInheritedSecret(SECRET)).toBe(true);
+    expect(inputs.isInheritedSecret(OTHER)).toBe(false);
+    expect([...inputs.handedDownParameters]).toEqual(['P']);
+  });
+
+  it('a top-level stack is handed nothing, its --parameters included', () => {
+    const inputs = handedDownInputs({ parameters: { P: SECRET } }, undefined, undefined);
+    expect(inputs.isInheritedSecret(SECRET)).toBe(false);
+    expect([...inputs.handedDownParameters]).toEqual([]);
   });
 });

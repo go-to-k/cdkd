@@ -86,9 +86,7 @@ export function handedDownInputs(
   const tokens = options.handedDownTokens;
   return {
     isInheritedSecret: (token) =>
-      tokens?.has(token) === true ||
-      standIns?.has(token) === true ||
-      standsForInheritedSecret(inherited, token),
+      standIns?.has(token) === true || standsForInheritedSecret(inherited, token),
     handedDownParameters: new Set(
       [tokens, standIns, inherited].some((set) => set !== undefined)
         ? Object.keys(options.parameters ?? {})

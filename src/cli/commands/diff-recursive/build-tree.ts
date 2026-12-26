@@ -252,7 +252,7 @@ export async function buildDiffTree(args: {
     inheritedMixedSecretTagKeys,
     keptOldCopiesFor,
   } = args;
-  const handedDownTokens = isNestedChild ? referenceTokensIn(parameters) : undefined;
+  const handedDownTokens = isNestedChild ? referenceTokensIn([parameters, stackTags]) : undefined;
   const unboundHealer = attributeHealerFor?.(stackName, region);
   const stackTagged = applyStackTagsToTemplate(synthTemplate, stackTags, (line) =>
     logger.warn(line)
@@ -603,7 +603,11 @@ export async function buildDiffTree(args: {
         rowDerivedNames,
         producerLookup,
         consumerAccount,
-        { inherited: inheritedSecretTokens, child: childSecretTokens },
+        {
+          inherited: inheritedSecretTokens,
+          handedDown: handedDownTokens,
+          child: childSecretTokens,
+        },
         crossStackPreview,
         childMovedParameters,
         undefined,
