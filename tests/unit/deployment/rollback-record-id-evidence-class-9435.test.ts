@@ -200,6 +200,20 @@ describe('an arm acts on a record with another id only on re-create evidence (#9
     expect(done).toEqual([]);
   });
 
+  it('a replacement reads a third copy as its old one put back only on a stamp from its old id', () => {
+    const done = all
+      .filter(
+        (c) =>
+          (c.shape === 'create-first' || c.shape === 'delete-first') &&
+          c.action === 'skip-already-done' &&
+          c.current.physicalId !== c.op.previousState?.physicalId &&
+          !(c.current.recreatedFrom?.from === c.op.previousState?.physicalId &&
+            c.current.recreatedFrom?.to === c.current.physicalId)
+      )
+      .map((c) => c.label);
+    expect(done).toEqual([]);
+  });
+
   it('an in-place UPDATE that owns its record and has work left still reverts', () => {
     const overSkipped = all
       .filter(

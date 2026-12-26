@@ -68,6 +68,11 @@ describe('classifyRollbackOp reads a newer segment\'s copy only with id evidence
       ...producerMoved,
       ['R', new Map([['rtbassoc-r-0000000000a', 'rtbassoc-r-000000a-re']])],
     ]);
-    expect(classifyRollbackOp(op, state, new Set(), replayMoves(withEvidence))).toBe('skip-already-done');
+    // The rollback that re-created it stamped its record (#9435).
+    const stamped = {
+      R: { ...state.R, recreatedFrom: { from: 'rtbassoc-r-0000000000a', to: 'rtbassoc-r-000000a-re' } },
+    };
+    expect(classifyRollbackOp(op, state, new Set(), replayMoves(withEvidence))).toBe('skip-mismatch');
+    expect(classifyRollbackOp(op, stamped, new Set(), replayMoves(withEvidence))).toBe('skip-already-done');
   });
 });

@@ -96,7 +96,9 @@ Five of these rows have more to them:
   record is restored as usual.
 - **Replaced.** The old resource is usually still in AWS, because its delete
   waits for the deploy to succeed, so it comes back with its data. One deleted
-  right away, or deleted first, comes back empty. See
+  right away, or deleted first, comes back empty. A retained old resource whose
+  record now names a copy this rollback did not re-create is not re-adopted: the
+  step fails and the journal is kept, since it is that resource's only record. See
   [Reversing a replacement](cli-rollback-limitations.md#reversing-a-replacement).
 - **Deleted.** A deleted resource cannot be restored, as under CloudFormation.
   A deploy runs its deletes after its creates and updates, so a typical

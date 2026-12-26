@@ -396,9 +396,10 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     expect(journal.markRollbackJournalSuperseded).toHaveBeenCalledWith(stackName, 'us-east-1', ['A']);
   });
 
-  // go-to-k/cdkd#9435: a success supersedes every journal segment a record's re-create evidence
-  // could serve, so its final save drops the evidence.
-  it("a successful deploy's final save drops every record's re-create evidence", async () => {
+  // go-to-k/cdkd#9435: a success keeps a record's re-create evidence. A nested child's success
+  // appends a segment its parent's revert still replays, and a stamp vouches only for the copy it
+  // names, so keeping it is safe.
+  it("a successful deploy's final save keeps a record's re-create evidence", async () => {
     const kept: ResourceState = {
       physicalId: 'copy-b',
       resourceType: 'AWS::S3::Bucket',
@@ -417,8 +418,7 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     const saves = (engine as unknown as { stateBackend: { saveState: ReturnType<typeof vi.fn> } })
       .stateBackend.saveState.mock.calls;
     const last = saves.at(-1)![2] as StackState;
-    expect(last.resources['K']?.physicalId).toBe('copy-b');
-    expect(Object.hasOwn(last.resources['K']!, 'recreatedFrom')).toBe(false);
+    expect(last.resources['K']?.recreatedFrom).toEqual({ from: 'copy-a', to: 'copy-b' });
   });
 
   it('a successful deploy whose journal delete succeeds writes no marker', async () => {

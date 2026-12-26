@@ -54,7 +54,7 @@ import {
   withMovedDependencyValues,
   type RevisionMoves,
 } from './revision-readers.js';
-import { withRecreatedFrom } from './recreated-from.js';
+import { listedSupersededIds, withRecreatedFrom } from './recreated-from.js';
 import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 
@@ -341,7 +341,11 @@ export async function recreateFailedReplacedDeleted(
   withRecreatedFrom(
     op.logicalId,
     stateResources,
-    (id) => [...(moved?.values() ?? [])].some((pairs) => [...pairs.values()].includes(id)),
+    {
+      isMoveTarget: (id) =>
+        [...(moved?.values() ?? [])].some((pairs) => [...pairs.values()].includes(id)),
+      listedIds: listedSupersededIds(ctx),
+    },
     {
       fromId: op.previousState?.physicalId,
       createdId: createResult.physicalId,

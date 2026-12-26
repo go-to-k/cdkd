@@ -107,7 +107,7 @@ export interface ReplayMoves {
   isMoveTarget: (physicalId: string) => boolean;
 }
 
-const NO_MOVES: ReplayMoves = {
+export const NO_MOVES: ReplayMoves = {
   withMoves: (record) => record.properties,
   movedTo: () => undefined,
   isMoveTarget: () => false,
@@ -337,6 +337,8 @@ export function classifyRollbackOp(
     if (op.physicalId !== undefined && current.physicalId !== op.physicalId) {
       if (
         sameTypeAsOld &&
+        // A third copy is the old one put back only if a rollback re-created it from it (#9435).
+        recreatedFromOp({ physicalId: op.previousState!.physicalId }, current) &&
         (deepEqual(current.properties, op.previousState!.properties) ||
           ((moves.movedTo(op.previousState!.physicalId) === current.physicalId ||
             moves.isMoveTarget(current.physicalId)) &&
@@ -376,6 +378,30 @@ function staleInPlaceId(op: CompletedOperation, current: ResourceState): boolean
     current.physicalId !== op.physicalId &&
     current.physicalId !== op.previousState?.physicalId &&
     !recreatedFromOp(op, current)
+  );
+}
+
+/**
+ * A retained replacement this rollback reads as `skip-mismatch` only for want of a re-create stamp,
+ * where a move or equal old properties used to tie the record to it (#9435). The journal is the only
+ * record of the retained old copy, so the replay must keep it rather than pop it.
+ */
+export function unprovenRetainedCopy(
+  op: CompletedOperation,
+  current: ResourceState | undefined,
+  moves: ReplayMoves = NO_MOVES
+): boolean {
+  if (current === undefined || !isReplacementOp(op) || op.previousState === undefined) return false;
+  const retained = op.oldResourceRetained ?? op.previousState.updateReplacePolicy === 'Retain';
+  if (!retained || !hasAddressablePhysicalId(current) || typeof op.physicalId !== 'string') {
+    return false;
+  }
+  if (current.physicalId === op.physicalId || current.physicalId === op.previousState.physicalId) {
+    return false;
+  }
+  return (
+    moves.movedTo(op.physicalId) === current.physicalId ||
+    (recordIsOldType(op, current) && deepEqual(current.properties, op.previousState.properties))
   );
 }
 

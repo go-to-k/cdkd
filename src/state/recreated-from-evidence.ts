@@ -44,13 +44,3 @@ export function withoutStaleEvidence(
 ): Record<string, ResourceState> {
   return mapRecords(resources, withoutStaleRecreatedFrom);
 }
-
-/** A successful deploy supersedes every journal segment the evidence could serve. */
-export function withoutRecreatedEvidence(
-  resources: Record<string, ResourceState>
-): Record<string, ResourceState> {
-  return mapRecords(resources, (record) => {
-    const { recreatedFrom: _done, ...rest } = record;
-    return rest;
-  });
-}

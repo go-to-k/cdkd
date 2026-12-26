@@ -666,9 +666,9 @@ describe('cdkd rollback leaves a resource cdkd import adopted after the deploy a
     expect(infoLines().some((l) => l.startsWith('  - revert   Topic'))).toBe(true);
   });
 
-  // A re-run after a failed run: the newer segment's reversal re-created the copy, but that run
-  // stopped before its pop wrote the evidence. Nothing durable proves the copy is either op's.
-  it('re-run after a failed segment: neither segment acts on a copy no evidence ties to it', async () => {
+  // Two kept segments over a copy whose record carries no `recreatedFrom` (one an older cdkd
+  // wrote, or another attempt's copy): nothing proves the copy is either op's, so neither acts.
+  it('two kept segments: neither acts on a copy no re-create stamp ties to it', async () => {
     const before = 'arn:aws:sns:us-east-1:123456789012:topic-before-0001';
     const newer = 'arn:aws:sns:us-east-1:123456789012:topic-newer-0002';
     const recreated = 'arn:aws:sns:us-east-1:123456789012:topic-recreated-0003';

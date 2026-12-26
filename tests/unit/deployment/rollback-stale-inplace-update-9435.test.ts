@@ -11,6 +11,7 @@ import {
   replayRollback,
   replayFailedOperations,
   classifyRollbackOp,
+  planRollback,
   type CompletedOperation,
   type FailedOperation,
   type RollbackExecutorContext,
@@ -377,9 +378,15 @@ describe('withRecreatedFrom stamps only a copy the re-create made (#9435)', () =
   const stamp = (
     state: Record<string, ResourceState>,
     over: Partial<{ fromId: unknown; createdId: unknown; replacedId: unknown }> = {},
-    isMoveTarget?: (id: string) => boolean
+    isMoveTarget: (id: string) => boolean = () => false,
+    listedIds: string[] = []
   ) => {
-    withRecreatedFrom('T', state, isMoveTarget, { fromId: T0, createdId: T_NEW, replacedId: N, ...over });
+    withRecreatedFrom(
+      'T',
+      state,
+      { isMoveTarget, listedIds },
+      { fromId: T0, createdId: T_NEW, replacedId: N, ...over }
+    );
     return state['T']!.recreatedFrom;
   };
 
@@ -389,6 +396,10 @@ describe('withRecreatedFrom stamps only a copy the re-create made (#9435)', () =
 
   it('an id a re-point move already targets is not', () => {
     expect(stamp({ T: record(T_NEW, 'v2') }, {}, (id) => id === T_NEW)).toBeUndefined();
+  });
+
+  it('an id `supersededResources` lists is not', () => {
+    expect(stamp({ T: record(T_NEW, 'v2') }, {}, undefined, [T_NEW])).toBeUndefined();
   });
 
   it('an id another record names is not', () => {
@@ -434,5 +445,200 @@ describe("a failed delete-first replacement's re-create stamps the evidence too 
     expect(provider.create).toHaveBeenCalledTimes(1);
     expect(state['T']!.physicalId).toBe(T_RE);
     expect(state['T']!.recreatedFrom).toEqual({ from: T0, to: T_RE });
+  });
+});
+
+describe('round 3 (#9435): the stamp outlives an in-place revert, and every arm reads it', () => {
+  const X = 'arn:aws:sns:us-east-1:123456789012:t-x';
+  const T_RE = 'arn:aws:sns:us-east-1:123456789012:t-recreated-3';
+  let provider: {
+    create: ReturnType<typeof vi.fn>;
+    update: ReturnType<typeof vi.fn>;
+    delete: ReturnType<typeof vi.fn>;
+  };
+  let ctx: RollbackExecutorContext;
+  beforeEach(() => {
+    warned.length = 0;
+    provider = {
+      create: vi.fn(async () => ({ physicalId: T_RE, attributes: {} })),
+      update: vi.fn(async (_l: string, physicalId: string) => ({
+        physicalId,
+        wasReplaced: false,
+        attributes: {},
+      })),
+      delete: vi.fn(async () => undefined),
+    };
+    ctx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+      } as unknown as RollbackExecutorContext['providerRegistry'],
+    };
+  });
+
+  it('two older in-place ops on a re-created copy both revert, and the stamp stays', async () => {
+    const state: Record<string, ResourceState> = { T: recreated('v3') };
+    const second = { ...olderUpdate, properties: { DisplayName: 'v3' }, previousState: record(T0, 'v2') };
+    await replayRollback([second], state, 'S', ctx);
+    expect(state['T']!.recreatedFrom).toEqual({ from: T0, to: T_NEW });
+    await replayRollback([olderUpdate], state, 'S', ctx);
+    expect(provider.update).toHaveBeenCalledTimes(2);
+    expect(state['T']!.properties).toEqual({ DisplayName: 'v1' });
+    expect(state['T']!.recreatedFrom).toEqual({ from: T0, to: T_NEW });
+  });
+
+  it('a same-copy revert keeps the record\'s stamp, not the journaled one', async () => {
+    const state: Record<string, ResourceState> = {
+      T: { ...record(T_NEW, 'v3'), recreatedFrom: { from: T0, to: T_NEW } },
+    };
+    const sameCopy: CompletedOperation = {
+      ...olderUpdate,
+      physicalId: T_NEW,
+      properties: { DisplayName: 'v3' },
+      previousState: { ...record(T_NEW, 'v2'), recreatedFrom: { from: X, to: T_NEW } },
+    };
+    await replayRollback([sameCopy], state, 'S', ctx);
+    expect(state['T']!.recreatedFrom).toEqual({ from: T0, to: T_NEW });
+  });
+
+  it.each([
+    ['a re-point move takes its id there', 'v9', true],
+    ['the copy holds its old properties', 'v1', false],
+  ])(
+    'a retained replacement whose record no stamp ties to it fails, keeping the journal (%s)',
+    async (_what, displayName, moved) => {
+      const retained: CompletedOperation = {
+        ...olderUpdate,
+        physicalId: T0,
+        previousState: record(X, 'v1'),
+        wasReplaced: true,
+        oldResourceRetained: true,
+      };
+      const state: Record<string, ResourceState> = { T: record(T_NEW, displayName) };
+      const out = await replayRollback([retained], state, 'S', ctx, {
+        ...(moved && { revisionMoves: new Map([['T', new Map([[T0, T_NEW]])]]) }),
+      });
+      expect({ failures: out.failures, skipped: out.skipped }).toEqual({ failures: 1, skipped: 0 });
+      expect(provider.create).not.toHaveBeenCalled();
+      expect(provider.delete).not.toHaveBeenCalled();
+      expect(state['T']!.physicalId).toBe(T_NEW);
+    }
+  );
+
+  it('a retained replacement over another attempt\'s unrelated copy is a skip, as before', async () => {
+    const retained: CompletedOperation = {
+      ...olderUpdate,
+      physicalId: T0,
+      previousState: record(X, 'v1'),
+      wasReplaced: true,
+      oldResourceRetained: true,
+    };
+    const out = await replayRollback([retained], { T: record(T_NEW, 'v9') }, 'S', ctx);
+    expect({ failures: out.failures, skipped: out.skipped }).toEqual({ failures: 0, skipped: 1 });
+  });
+
+  it('a retained replacement over its stamped copy still re-adopts', () => {
+    const retained: CompletedOperation = {
+      ...olderUpdate,
+      physicalId: T0,
+      previousState: record(X, 'v1'),
+      wasReplaced: true,
+      oldResourceRetained: true,
+    };
+    expect(classifyRollbackOp(retained, { T: recreated('v2') }, new Set())).toBe(
+      'reverse-replacement-readopt'
+    );
+  });
+
+  it('the plan reads a re-created CREATE copy as the replay does, with no moves', () => {
+    const create: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T0,
+      properties: { DisplayName: 'v2' },
+    };
+    expect(planRollback([create], { T: recreated('v2') }).map((i) => i.action)).toEqual(['delete']);
+    expect(planRollback([create], { T: record(T_NEW, 'v2') }).map((i) => i.action)).toEqual([
+      'skip-mismatch',
+    ]);
+  });
+
+  it('a replacement reads a third copy with its old properties as done only on a stamp from its old id', () => {
+    const replacement: CompletedOperation = {
+      ...olderUpdate,
+      physicalId: T0,
+      previousState: record(X, 'v1'),
+      wasReplaced: true,
+      oldResourceRetained: false,
+    };
+    expect(classifyRollbackOp(replacement, { T: record(T_NEW, 'v1') }, new Set())).toBe(
+      'skip-mismatch'
+    );
+    const fromOld = { ...record(T_NEW, 'v1'), recreatedFrom: { from: X, to: T_NEW } };
+    expect(classifyRollbackOp(replacement, { T: fromOld }, new Set())).toBe('skip-already-done');
+  });
+
+  it('a reversal whose create answers a re-point move target stamps nothing', async () => {
+    const reversal: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_NEW,
+      properties: { DisplayName: 'v3' },
+      previousState: record(T0, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    const state: Record<string, ResourceState> = { T: record(T_NEW, 'v3') };
+    await replayRollback([reversal], state, 'S', ctx, {
+      revisionMoves: new Map([['H', new Map([['arn:aws:sns:us-east-1:123456789012:h-0', T_RE]])]]),
+    });
+    expect(state['T']!.physicalId).toBe(T_RE);
+    expect(state['T']!.recreatedFrom).toBeUndefined();
+  });
+
+  it('a failed delete-first re-create answering a re-point move target stamps nothing', async () => {
+    const failed = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T0,
+      previousState: record(T0, 'v1'),
+      oldDeletedBeforeCreate: true,
+      attemptedProperties: { DisplayName: 'v2' },
+    } as FailedOperation;
+    const state: Record<string, ResourceState> = { T: record(T0, 'v1') };
+    await replayFailedOperations([failed], state, 'S', ctx, {
+      revisionMoves: new Map([['H', new Map([['arn:aws:sns:us-east-1:123456789012:h-0', T_RE]])]]),
+    });
+    expect(state['T']!.physicalId).toBe(T_RE);
+    expect(state['T']!.recreatedFrom).toBeUndefined();
+  });
+
+  it('a reversal whose create answers a listed superseded copy stamps nothing', async () => {
+    const reversal: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_NEW,
+      properties: { DisplayName: 'v3' },
+      previousState: record(T0, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    const state: Record<string, ResourceState> = { T: record(T_NEW, 'v3') };
+    await replayRollback([reversal], state, 'S', {
+      ...ctx,
+      supersededResources: [{ logicalId: 'H', state: record(T_RE, 'h') }],
+    } as unknown as RollbackExecutorContext);
+    expect(state['T']!.recreatedFrom).toBeUndefined();
   });
 });
