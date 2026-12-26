@@ -540,7 +540,7 @@ describe('cdkd import keeps the template value for a key its read could not read
   it('records the template value and warns by key', async () => {
     const { properties, log } = await importWith(true);
     expect(properties).toEqual({ VisibilityTimeout: 45, DelaySeconds: 0 });
-    expect(log.text()).toContain('AWS did not return VisibilityTimeout');
+    expect(log.text()).toContain('cdkd could not read VisibilityTimeout from AWS');
     expect(log.text()).not.toMatch(/\b(0|45)\b/);
   });
 

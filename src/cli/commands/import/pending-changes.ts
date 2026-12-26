@@ -217,10 +217,10 @@ export function reportImportedPendingChanges(
     if (unreadKeys.length > 0) {
       const keys = unreadKeys.map((u) => u.key).join(', ');
       logger.warn(
-        safeMsg`${logicalIdShown(id)} (${resourceTypeShown(o.resourceType)}) in ${stackLabel}: AWS did not ` +
-          safeMsg`return ${keys}, so 'cdkd import' did not compare it and State records the template's ` +
-          `value. If AWS holds another value there, 'cdkd diff' does not show it and 'cdkd deploy' ` +
-          `will not apply it.`
+        safeMsg`${logicalIdShown(id)} (${resourceTypeShown(o.resourceType)}) in ${stackLabel}: cdkd could ` +
+          safeMsg`not read ${keys} from AWS, so 'cdkd import' did not compare it and State keeps what the ` +
+          `template declares there. If AWS holds another value, 'cdkd diff' does not show it and ` +
+          `'cdkd deploy' will not apply it.`
       );
     }
     if (notCompared.length > 0) {
@@ -258,6 +258,6 @@ function reasonText(reason: UnrecordedReason): string {
     case 'tags-shape':
       return 'tags in a shape cdkd cannot merge';
     case 'not-read':
-      return 'not returned by AWS';
+      return 'not read from AWS';
   }
 }

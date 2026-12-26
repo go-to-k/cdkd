@@ -374,6 +374,20 @@ describe('a Lambda read after its Environment removal (go-to-k/cdkd#9359)', () =
       { desiredFromAwsReadback: true }
     );
     expect(reverted?.Environment).toEqual({ Variables: { A: '1' } });
+    const unreadable = { ...live, Environment: { Variables: {}, Error: { ErrorCode: 'KMSAccessDeniedException' } } };
+    mockLambdaSend.mockClear();
+    await new LambdaFunctionProvider().update(
+      'Fn',
+      FN,
+      LAMBDA,
+      { ...live, Timeout: 3 },
+      unreadable,
+      { desiredFromAwsReadback: true } as never
+    );
+    const overUnread = mockLambdaSend.mock.calls.find(
+      ([command]) => command instanceof UpdateFunctionConfigurationCommand
+    )?.[0] as UpdateFunctionConfigurationCommand | undefined;
+    expect(overUnread?.input).not.toHaveProperty('Environment', expect.anything());
     const deployed = await sent({ ...live, Timeout: 3 }, {});
     expect(deployed?.Environment).toEqual({ Variables: {} });
   });

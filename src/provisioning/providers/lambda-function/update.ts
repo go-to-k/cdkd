@@ -265,9 +265,11 @@ export async function update(
         MemorySize: properties['MemorySize'] as number | undefined,
         Description: properties['Description'] as string | undefined,
         // `Environment: {}` must become `{Variables: {}}`, or the API keeps the old env vars. A
-        // revert leaves out an unchanged one: the read may have held variables it could not see.
+        // revert sends it only to change variables its read could see.
         Environment:
-          context?.desiredFromAwsReadback === true && !changedConfigFields.includes('Environment')
+          context?.desiredFromAwsReadback === true &&
+          (!changedConfigFields.includes('Environment') ||
+            Object.hasOwn(Object(previousProperties['Environment']), 'Error'))
             ? undefined
             : this.normalizeEnvironmentForUpdate(
                 properties['Environment'] as { Variables?: Record<string, string> } | undefined
