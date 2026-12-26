@@ -22,7 +22,7 @@ A delete bag CAN hold plaintext: `maskSecrets` any line naming a bag value or th
 
 ## Outcomes
 
-Returning normally means THE RESOURCE IS GONE. An arm that issued no AWS call, or whose call failed, must not: the runner would print a deleted row, DROP the record and exit 0, as would a lenient `catch`. The one exception is a resource ANOTHER record of the stack still holds past the operation (a shared `SecurityGroupIngress` rule, #4492): dropping this record is the delete, so it returns normally without a call.
+Returning normally means THE RESOURCE IS GONE. An arm that issued no AWS call, or whose call failed, must not (nor a lenient `catch`): the runner would DROP the record and exit 0. The one exception is a resource ANOTHER record of the stack still holds past the operation (a shared `SecurityGroupIngress` rule, #4492): dropping the record is its delete.
 
 - `{ outcome: 'skipped', reason }` (`compositeIdSkipResult()`, `composite-id.ts`) — the premise is "NOT destroyed", never "no AWS call was issued". The runner warns, counts `skippedCount`, emits `RESOURCE_SKIPPED`, KEEPS the record and exits 2 (a deploy too, unless `--allow-unaddressed`); never skip when the resource is known gone. A skip whose re-run needs what it depends on (a custom-resource handler) sets `retryNeedsDependencies`; a destroy keeps those (#8756).
 - `{ outcome: 'partial', reason }` on `ResourceUpdateResult` — a create-then-delete replacement whose delete did not land; the engine records the survivor.
@@ -36,7 +36,7 @@ A thrown failure that is not the resource's own not-found but may spell a needle
 
 `NestedStackProvider.delete` returns `skipped` on `interrupted` or a child skip a record holds, and THROWS on `errorCount > 0` (a failed child fails the parent's row). On a `stackDestroy`, journaled-orphan-only skips: `deleted` + `leftInPlace`, count via `childUnaddressed` (#4738). The child name is template-controlled, so the throw avoids the already-deleted needles (`deleteSkippedMessage` lists them) AND is `markNonRetryable` (#1889). Its remedy must name the CHILD's state file.
 
-A DELEGATING delete must `return await`. A REPLACE inside `update()` splits on ORDERING: create-then-delete cannot abort: it warns in orphan wording and reports `partial`, or under `retainOldOnReplace` returns once the copy exists (#9397); delete-then-create ABORTS before creating, on both arms.
+A DELEGATING delete must `return await`. A REPLACE inside `update()` splits on ORDERING: create-then-delete cannot abort: it warns in orphan wording and reports `partial`, or under `retainOldOnReplace` returns once the copy exists (#9397); delete-then-create ABORTS before creating on both arms, or under the flag creates first or refuses unsent (#9407).
 
 Never interpolate a provider-supplied `reason` into a thrown message: `retryable-errors.ts` classifies by SUBSTRING, so `does not exist` or `Rate exceeded` in it burns the backoff. Interpolate the TEMPLATE logical id only, and `markNonRetryable` it.
 

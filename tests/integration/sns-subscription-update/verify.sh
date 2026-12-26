@@ -507,7 +507,10 @@ fi
 rm -f "${DIFF_LOG_2C}"
 echo "    OK: cdkd diff reports the replacement and --fail-on=destructive fails"
 
-CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,filter-c node "${LOCAL_DIST}" deploy "${STACK}" \
+
+# UpdateReplacePolicy: Retain on this deploy (#9407): CloudFormation updates a filter change in
+# place, so Retain keeps nothing and the re-create below still leaves one subscription.
+CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,filter-c,retain-replace node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
