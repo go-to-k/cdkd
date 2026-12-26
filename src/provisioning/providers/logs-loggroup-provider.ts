@@ -63,6 +63,7 @@ const LOG_GROUP_READBACK_KEYS = [
 ] as const;
 
 export class LogsLogGroupProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::Logs::LogGroup']);
   logsClient: CloudWatchLogsClient;
   stsClient: STSClient;
   logger: ConsoleLogger = getLogger().child('LogsLogGroupProvider');

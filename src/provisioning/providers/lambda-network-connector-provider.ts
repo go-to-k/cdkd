@@ -69,6 +69,7 @@ const MAX_POLL_ATTEMPTS = 1200;
  * connector.
  */
 export class LambdaNetworkConnectorProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::Lambda::NetworkConnector']);
   private client: LambdaCoreClient;
   private lambda: LambdaClient;
   private logger = getLogger().child('LambdaNetworkConnectorProvider');

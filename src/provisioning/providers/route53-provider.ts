@@ -122,6 +122,7 @@ const ROUTE53_READBACK_KEYS: Record<string, readonly string[]> = {
 };
 
 export class Route53Provider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::Route53::HostedZone']);
   route53Client?: Route53Client;
   readonly providerRegion = ambientRegion();
   logger: ConsoleLogger = getLogger().child('Route53Provider');

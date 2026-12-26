@@ -55,6 +55,7 @@ import { withPrintingSecrets } from '../../../src/deployment/resource-secrets-sc
 import { recordLogOnlyValue, SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { currentLogLineMasker } from '../../../src/utils/log-line-masker.js';
 import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
+import { replaysCreatedResource } from '../../../src/deployment/idempotent-create.js';
 
 // go-to-k/cdkd#7269: a throttled identity read is retried; no real waits.
 beforeEach(() => {
@@ -422,7 +423,13 @@ describe("the created-before-failure mark carries CreateRole's RoleId (go-to-k/c
           return provider.create('Orphan', TYPE, PROPS);
         },
         'Orphan',
-        { sleep: async () => {}, maxRetries: 2, initialDelayMs: 1, maxDelayMs: 1 }
+        {
+            sleep: async () => {},
+            maxRetries: 2,
+            initialDelayMs: 1,
+            maxDelayMs: 1,
+            replayCreatedResource: replaysCreatedResource(provider, TYPE),
+          }
       )
     );
     expect(createdBeforeFailure(error, 'Orphan', TYPE)).toBe('role-a');

@@ -35,7 +35,7 @@ import type { DiffCalculator } from '../analyzer/diff-calculator.js';
 import { ProviderRegistry } from '../provisioning/provider-registry.js';
 import { TemplateParser } from '../analyzer/template-parser.js';
 import { withRetry, type RetryLogger } from './retry.js';
-import { replaysAmbiguousCreate } from './idempotent-create.js';
+import { replaysAmbiguousCreate, replaysCreatedResource } from './idempotent-create.js';
 import { maskingRetryLogger } from './masking-retry-logger.js';
 import {
   DEFAULT_RESOURCE_TIMEOUT_MS,
@@ -538,7 +538,8 @@ export class DeployEngine {
     initialDelayMs?: number,
     provider?: ResourceProvider,
     interruptOnlyByUser?: boolean,
-    createOfType?: string
+    createOfType?: string,
+    updateOfType?: string
   ): Promise<T> {
     // An attempt past the deadline would mutate AWS after its outcome is decided; the refusal must
     // not read as resource gone.
@@ -563,6 +564,10 @@ export class DeployEngine {
         ),
       ...(initialDelayMs !== undefined && { initialDelayMs }),
       ...(replaysAmbiguousCreate(provider, createOfType) && { replayAmbiguousSocketError: true }),
+      // An update() that re-creates marks its error too; only a resuming type may replay it.
+      ...(replaysCreatedResource(provider, createOfType ?? updateOfType) && {
+        replayCreatedResource: true,
+      }),
       logger: this.maskingRetryLogger(logicalId),
       isInterrupted: () => (interruptOnlyByUser === true ? this.userInterrupted : this.interrupted),
       onInterrupted: () =>

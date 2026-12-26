@@ -103,6 +103,11 @@ export interface WithRetryOptions {
    * twice.
    */
   replayAmbiguousSocketError?: boolean;
+  /**
+   * Set only for creates declared idempotent: otherwise an error marked created-before-failure is
+   * thrown, as a replay would send again a create that already returned.
+   */
+  replayCreatedResource?: boolean;
   /** Read at each failure, never up front: a policy can be written while the create is in flight. */
   freshPrincipalAtMs?: FreshPrincipalAtMs;
   /** When this run last wrote the role AWS says it could not assume. Read at each failure. */
@@ -194,6 +199,12 @@ export async function withRetry<T>(
       // Must precede every classifier: a custom isRetryable replaces the default one, which is
       // what checks the marker.
       if (isMarkedNonRetryable(error)) {
+        throw settle(error);
+      }
+      if (opts.replayCreatedResource !== true && hasCreatedBeforeFailure(error)) {
+        opts.logger?.debug(
+          safeMsg`  ${shownId}: not retrying - its create returned before this failure, and a retry would send it again`
+        );
         throw settle(error);
       }
       // Do not log the physical id: it can be secret-derived and this logger has no mask.

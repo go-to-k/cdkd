@@ -402,10 +402,9 @@ describe("the created-before-failure mark carries CreateTable's TableId (go-to-k
     expect(createdResourceIdentityBeforeFailure(error, 'Orphan', TYPE)).toBe('tid-CREATED');
   });
 
-  // The retry the AccessDenied triggers replays the create, which fails with
-  // ResourceInUseException: the error finally thrown keeps the FIRST
-  // attempt's mark, identity included.
-  it("a replay failing with ResourceInUseException keeps the first attempt's TableId", async () => {
+  // The retry the AccessDenied triggers sends no second create: the
+  // error thrown keeps the attempt's mark, identity included.
+  it("the retry sends no second create (go-to-k/cdkd#9344) and keeps the first attempt's TableId", async () => {
     aws({ tableId: 'tid-CREATED' });
     const provider = new DynamoDBGlobalTableProvider();
     let attempts = 0;
@@ -419,7 +418,7 @@ describe("the created-before-failure mark carries CreateTable's TableId (go-to-k
         { sleep: async () => {}, maxRetries: 2, initialDelayMs: 1, maxDelayMs: 1 }
       )
     );
-    expect(attempts).toBeGreaterThan(1);
+    expect(attempts).toBe(1);
     expect(createdBeforeFailure(error, 'Orphan', TYPE)).toBe('orders-a');
     expect(createdResourceIdentityBeforeFailure(error, 'Orphan', TYPE)).toBe('tid-CREATED');
   });

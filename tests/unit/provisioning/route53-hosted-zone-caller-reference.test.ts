@@ -40,6 +40,7 @@ import { HostedZoneAlreadyExists } from '@aws-sdk/client-route-53';
 import { Route53Provider } from '../../../src/provisioning/providers/route53-provider.js';
 import { resetIdempotencyTokensForTests } from '../../../src/provisioning/providers/idempotency-token.js';
 import { withRetry } from '../../../src/deployment/retry.js';
+import { replaysCreatedResource } from '../../../src/deployment/idempotent-create.js';
 
 const transient500 = (): Error =>
   Object.assign(new Error('We encountered an internal error. Please try again.'), {
@@ -195,7 +196,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
     const result = await withRetry(
       () => provider.create('Zone', 'AWS::Route53::HostedZone', { Name: 'example.com' }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::Route53::HostedZone') }
     );
 
     expect(aws.zones.size).toBe(1);
@@ -208,7 +209,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
     const result = await withRetry(
       () => provider.create('Zone', 'AWS::Route53::HostedZone', { Name: 'example.com' }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::Route53::HostedZone') }
     );
 
     // The NameServers assertion alone is NOT a discriminator: a per-attempt
@@ -255,7 +256,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
           HostedZoneFeatures: { EnableAcceleratedRecovery: true },
         }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::Route53::HostedZone') }
     );
 
     // One zone alive, and it is the SECOND one: the first was rolled back.
@@ -296,7 +297,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
           HostedZoneFeatures: { EnableAcceleratedRecovery: true },
         }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::Route53::HostedZone') }
     );
 
     expect(aws.zones.size).toBe(1);
@@ -324,7 +325,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
     const result = await withRetry(
       () => provider.create('Zone', 'AWS::Route53::HostedZone', { Name: 'example.com' }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::Route53::HostedZone') }
     );
 
     expect(result.physicalId).toBe('Z0001');
@@ -406,7 +407,7 @@ describe('Route53Provider hosted-zone CallerReference (issue #2039)', () => {
     const result = await withRetry(
       () => provider.create('Zone', 'AWS::Route53::HostedZone', { Name: 'example.com' }),
       'Zone',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::Route53::HostedZone') }
     );
 
     expect(result.physicalId).toBe('Z0001');

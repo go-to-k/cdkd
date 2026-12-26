@@ -102,6 +102,7 @@ const ID_LISTS = [
  * groups until gone.
  */
 export class EC2VPCEndpointProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::EC2::VPCEndpoint']);
   private readonly ec2Client: EC2Client;
   private logger = getLogger().child('EC2VPCEndpointProvider');
 
