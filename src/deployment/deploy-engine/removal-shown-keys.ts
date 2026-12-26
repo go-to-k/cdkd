@@ -12,7 +12,10 @@ import {
   showsMeasuredRemovedShape,
 } from '../../provisioning/cc-read-only-removal-proof.js';
 
-type UnsetSpellingReader = Pick<ResourceProvider, 'readUnsetSpellings'> | undefined;
+type UnsetSpellingReader =
+  | ResourceProvider
+  | Pick<ResourceProvider, 'readUnsetSpellings'>
+  | undefined;
 
 function holdsSomething(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return false;
