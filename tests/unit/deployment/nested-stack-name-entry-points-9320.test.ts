@@ -3,6 +3,8 @@
  * `${AWS::StackName}` inside `Fn::Sub` or `AWS::StackId` serves the one helper's value,
  * CloudFormation's `<Parent>-<LogicalId>-<SUFFIX>`, never the `<Parent>~<LogicalId>` record name.
  * Each row drives the entry point's own input selection over a child and a grandchild.
+ * go-to-k/cdkd#9363: a stack migrated from CloudFormation, root or child, keeps its CloudFormation
+ * StackId.
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
 
@@ -111,8 +113,18 @@ const MIGRATED_NAMES: Record<string, string> = {
   'Root~Mig': 'Root-Mig-1A2B3C4D5E6F7',
   'Root~Mig~Leaf': 'Root-Mig-1A2B3C4D5E6F7-Leaf-QWERTY123456',
 };
+// Pinned: each entry point must serve the recorded CloudFormation StackId's tail (#9363).
+const MIGRATED_IDS: Record<string, string> = {
+  Root: 'arn:aws:cloudformation:us-east-1:123456789012:stack/Root/0a1b2c3d-1111-4222-8333-444455556666',
+  'Root~Mig': `arn:aws:cloudformation:us-east-1:123456789012:stack/${MIGRATED_NAMES['Root~Mig']}/1b2c3d4e-2222-4333-8444-555566667777`,
+  'Root~Mig~Leaf': `arn:aws:cloudformation:us-east-1:123456789012:stack/${MIGRATED_NAMES['Root~Mig~Leaf']}/2c3d4e5f-3333-4444-8555-666677778888`,
+};
 const RECORDS: Record<string, StackState> = {
-  Root: stateOf('Root', {}),
+  Root: stateOf('Root', {
+    stackInstanceId: '99999999-8888-4777-8666-555555555555',
+    stackIdFromInstance: true,
+    migratedStackId: MIGRATED_IDS['Root'],
+  }),
   'Root~Kid': stateOf('Root~Kid', {
     stackInstanceId: '11111111-2222-4333-8444-555555555555',
     stackIdFromInstance: true,
@@ -133,6 +145,7 @@ const RECORDS: Record<string, StackState> = {
     stackInstanceId: 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff',
     stackIdFromInstance: true,
     migratedStackName: MIGRATED_NAMES['Root~Mig'],
+    migratedStackId: MIGRATED_IDS['Root~Mig'],
     parentStack: 'Root',
     parentLogicalId: 'Mig',
     parentRegion: REGION,
@@ -141,6 +154,7 @@ const RECORDS: Record<string, StackState> = {
     stackInstanceId: 'cccccccc-dddd-4eee-8fff-000000000000',
     stackIdFromInstance: true,
     migratedStackName: MIGRATED_NAMES['Root~Mig~Leaf'],
+    migratedStackId: MIGRATED_IDS['Root~Mig~Leaf'],
     parentStack: 'Root~Mig',
     parentLogicalId: 'Leaf',
     parentRegion: REGION,
@@ -160,6 +174,7 @@ const NESTED = [
   'Root~Mig~Leaf',
   'Root~Mig~New',
 ] as const;
+const ROWS = ['Root', ...NESTED] as const;
 
 function stateOf(stackName: string, extra: Partial<StackState>): StackState {
   return {
@@ -177,6 +192,7 @@ const recordOf = (name: string): StackState | undefined => RECORDS[name];
 const expectedName = (recordName: string): string =>
   MIGRATED_NAMES[recordName] ?? resolvedStackNameFrom(recordName, recordOf);
 const expectedId = (recordName: string): string =>
+  MIGRATED_IDS[recordName] ??
   `arn:aws:cloudformation:${REGION}:123456789012:stack/${expectedName(recordName)}/${stackIdTailOf(RECORDS[recordName], recordName)}`;
 
 const backend = {
@@ -495,14 +511,16 @@ describe('a nested child resolves AWS::StackName / AWS::StackId to the one helpe
 
   it("a run's identity keeps a migrated name beside a first-deploy instance id (#9357)", () => {
     const identity = engineRunIdentity(
-      { migratedStackName: MIGRATED_NAMES['Root~Mig'] },
+      { migratedStackName: MIGRATED_NAMES['Root~Mig'], migratedStackId: MIGRATED_IDS['Root~Mig'] },
       { stackInstanceId: 'eeeeeeee-ffff-4000-8111-222222222222', stackIdFromInstance: true }
     );
     expect(identity).toEqual({
       stackInstanceId: 'eeeeeeee-ffff-4000-8111-222222222222',
       stackIdFromInstance: true,
       migratedStackName: MIGRATED_NAMES['Root~Mig'],
+      migratedStackId: MIGRATED_IDS['Root~Mig'],
     });
+    expect(stackIdTailOf(identity, 'Root~Mig')).toBe(MIGRATED_IDS['Root~Mig']!.split('/')[2]);
     expect(engineResolvedStackName(
       { parentStack: 'Root', parentLogicalId: 'Mig', parentRegion: REGION },
       identity,
@@ -519,7 +537,8 @@ describe('a nested child resolves AWS::StackName / AWS::StackId to the one helpe
   });
 
   for (const [entryPoint, resolve] of Object.entries(ENTRY_POINTS)) {
-    for (const recordName of NESTED) {
+    // cdkd local serves a nested child's name only; a root's is its record name.
+    for (const recordName of entryPoint.startsWith('cdkd local') ? NESTED : ROWS) {
       it(`${entryPoint}: ${recordName}`, async () => {
         resetAccountInfoCache();
         const got = await resolve(recordName);

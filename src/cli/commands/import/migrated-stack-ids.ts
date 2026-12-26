@@ -1,5 +1,7 @@
 import type { CfnStackResourceTree } from '../retire-cfn-stack/types.js';
 import { isCfnStackName } from '../../../state/nested-stack-name.js';
+import { cfnStackIdTailOf } from '../../../state/stack-id-tail.js';
+import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 
 /**
  * StackId per owning stack (nested: child ARN); handlers key data on it. Held for one import run,
@@ -49,6 +51,27 @@ export function migratedStackIdFor(
 
 export function clearMigratedStackIds(): void {
   migratedStackIds.clear();
+}
+
+/**
+ * Records the CloudFormation StackId a migrated stack keeps as its `AWS::StackId`, or drops an
+ * earlier record's: it is no evidence about this CloudFormation stack.
+ */
+export function withMigratedStackId(
+  state: { migratedStackId?: string },
+  stackId: string | undefined,
+  stackLabel: string,
+  logger: { warn(message: string): void }
+): void {
+  if (cfnStackIdTailOf(stackId) !== undefined) {
+    state.migratedStackId = stackId!;
+    return;
+  }
+  delete state.migratedStackId;
+  logger.warn(
+    safeMsg`Could not read the CloudFormation StackId of stack ${displaySafe(stackLabel)}; ` +
+      'its AWS::StackId becomes the value cdkd derives, so resources built from it may change.'
+  );
 }
 
 const STACK_ARN_NAME = /^arn:[^:]+:cloudformation:[^:]*:[^:]*:stack\/([^/]+)\/[^/]+$/;

@@ -198,6 +198,7 @@ function stackInfo(name: string, tmpl: CloudFormationTemplate) {
 
 type Saved = {
   migratedStackName?: string;
+  migratedStackId?: string;
   resources: Record<string, { properties: Record<string, unknown> }>;
 };
 function saved(stackName: string): Saved {
@@ -372,6 +373,85 @@ describe('cdkd import --migrate-from-cloudformation keeps a nested child its Clo
     await runImport(['P', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
 
     expect(saved('P~Child').migratedStackName).toBe('Src-Child-1ABCDEFGHIJK');
+    expect(saved('P~Child').migratedStackId).toBe(CHILD_ARN);
+  });
+
+  // go-to-k/cdkd#9363: each keeps its CloudFormation StackId, whose tail CloudFormation built
+  // resources from.
+  it('records the root, child and grandchild CloudFormation StackIds, and resolves their resources from them', async () => {
+    const tailBuilt = {
+      Type: 'AWS::SQS::Queue',
+      Properties: {
+        QueueName: { 'Fn::Select': [2, { 'Fn::Split': ['/', { Ref: 'AWS::StackId' }] }] },
+      },
+    };
+    writeFileSync(
+      join(dir, 'Child.nested.template.json'),
+      JSON.stringify({
+        Resources: {
+          Q: tailBuilt,
+          Grand: {
+            Type: 'AWS::CloudFormation::Stack',
+            Properties: { TemplateURL: 'g' },
+            Metadata: { 'aws:asset:path': 'Grand.nested.template.json' },
+          },
+        },
+      })
+    );
+    writeFileSync(join(dir, 'Grand.nested.template.json'), JSON.stringify({ Resources: { Q: tailBuilt } }));
+    mockSynthesize.mockResolvedValue({
+      stacks: [
+        {
+          ...stackInfo(
+            'P',
+            template({
+              Q: tailBuilt,
+              Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'u' } },
+            })
+          ),
+          nestedTemplates: { Child: join(dir, 'Child.nested.template.json') },
+        },
+      ],
+    });
+    const t = tree(CHILD_ARN, GRAND_ARN);
+    (t.resources as Map<string, string>).set('Q', 'https://sqs/root-q');
+    mockGetCfnResourceTree.mockResolvedValue(t);
+
+    await runImport(['P', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
+
+    for (const [record, arn] of [
+      ['P', ROOT_ARN],
+      ['P~Child', CHILD_ARN],
+      ['P~Child~Grand', GRAND_ARN],
+    ] as const) {
+      expect(saved(record).migratedStackId).toBe(arn);
+      expect(saved(record).resources['Q']!.properties['QueueName']).toBe(arn.split('/')[2]);
+    }
+  });
+
+  it('a stack whose StackId is unreadable drops the StackId an earlier record carried, and warns', async () => {
+    store.set('P~Child', {
+      version: 16,
+      stackName: 'P~Child',
+      region: 'us-east-1',
+      resources: {},
+      outputs: {},
+      stackInstanceId: '00000000-0000-4000-8000-000000000001',
+      migratedStackId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/Old/44444444-dddd',
+      parentStack: 'P',
+      parentLogicalId: 'Child',
+      parentRegion: 'us-east-1',
+      lastModified: 0,
+    });
+    mockGetCfnResourceTree.mockResolvedValue(tree('not-an-arn', GRAND_ARN));
+
+    await runImport(['P', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
+
+    expect('migratedStackId' in saved('P~Child')).toBe(false);
+    expect(saved('P~Child~Grand').migratedStackId).toBe(GRAND_ARN);
+    expect(warnSpy.mock.calls.flat().join('\n')).toContain(
+      'Could not read the CloudFormation StackId of stack P~Child'
+    );
   });
 });
 

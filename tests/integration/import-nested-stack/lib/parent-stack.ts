@@ -20,6 +20,12 @@ class ChildNestedStack extends cdk.NestedStack {
     });
     (nameParam.node.defaultChild as cdk.CfnResource).overrideLogicalId('ChildNameParam');
 
+    // go-to-k/cdkd#9363: built from the child's own AWS::StackId.
+    const idParam = new ssm.StringParameter(this, 'ChildIdParam', {
+      stringValue: cdk.Stack.of(this).stackId,
+    });
+    (idParam.node.defaultChild as cdk.CfnResource).overrideLogicalId('ChildIdParam');
+
     const violation = String(this.node.tryGetContext('cdkdImportNestedViolation') ?? '');
     if (violation === 'undeclared' || violation === 'required') {
       const bad = new ssm.CfnParameter(this, 'ChildViolation', { type: 'String', value: 'x' });
@@ -44,5 +50,11 @@ export class ImportNestedStackExample extends cdk.Stack {
       description: 'cdkd #464 integ - parent SSM parameter referencing the child param name',
     });
     (parentParam.node.defaultChild as cdk.CfnResource).overrideLogicalId('ParentParam');
+
+    // go-to-k/cdkd#9363: built from the parent's AWS::StackId.
+    const parentIdParam = new ssm.StringParameter(this, 'ParentIdParam', {
+      stringValue: this.stackId,
+    });
+    (parentIdParam.node.defaultChild as cdk.CfnResource).overrideLogicalId('ParentIdParam');
   }
 }
