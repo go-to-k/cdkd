@@ -3,6 +3,7 @@ import type { ResourceState, SupersededResourceRecord } from '../../types/state.
 import {
   inUpdateRepoint,
   listable,
+  retainedDeleteFirstRefusal,
   type InUpdateRepoint,
 } from '../deploy-engine/replacement/in-update-repoint.js';
 import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
@@ -104,6 +105,7 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
       ...(retains && {
         retainOldOnReplace: true,
         beforeReplace: async (order: 'create-first' | 'delete-first') => {
+          if (order === 'delete-first') throw retainedDeleteFirstRefusal(logicalId);
           createdFirst = order === 'create-first';
           await replaceHooks.beforeReplace?.(order);
         },
@@ -141,7 +143,8 @@ function keepingRetained(
       result === undefined ||
       result.wasReplaced !== true ||
       result.physicalId === current.physicalId ||
-      result.outcome === 'partial'
+      result.outcome === 'partial' ||
+      result.nothingRetained === true
     ) {
       return result;
     }

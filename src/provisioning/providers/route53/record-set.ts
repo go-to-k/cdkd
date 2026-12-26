@@ -208,12 +208,13 @@ export async function updateRecordSet(
     context?.desiredFromAwsReadback !== true &&
     recordIdentityChanged(previousProperties, properties);
   // An export can read only the name; a Type or SetIdentifier change keeps it.
-  if (
+  const renamed =
     identityChanged &&
-    normalizeRecordName(String(previousProperties['Name'])) !== normalizeRecordName(recordName)
-  ) {
-    await context?.beforeReplace?.('delete-first');
-  }
+    normalizeRecordName(String(previousProperties['Name'])) !== normalizeRecordName(recordName);
+  // CloudFormation replaces a renamed record and, under Retain, keeps the old one; the two names
+  // never collide.
+  const keepOld = renamed && context?.retainOldOnReplace === true;
+  if (renamed) await context?.beforeReplace?.(keepOld ? 'create-first' : 'delete-first');
 
   try {
     const resourceRecordSet = stateBorne
@@ -238,7 +239,7 @@ export async function updateRecordSet(
     }
     const changes: Change[] = liveOldRecord
       ? [
-          { Action: 'DELETE', ResourceRecordSet: liveOldRecord },
+          ...(keepOld ? [] : [{ Action: 'DELETE' as const, ResourceRecordSet: liveOldRecord }]),
           { Action: 'CREATE', ResourceRecordSet: resourceRecordSet },
         ]
       : [{ Action: 'UPSERT', ResourceRecordSet: resourceRecordSet }];
@@ -268,6 +269,7 @@ export async function updateRecordSet(
       physicalId: context?.desiredFromAwsReadback === true ? physicalId : compositeId,
       // A SetIdentifier-only rename is a replacement although the composite id is unchanged.
       wasReplaced: identityChanged,
+      ...(keepOld && !liveOldRecord && { nothingRetained: true as const }),
       attributes: {},
     };
   } catch (error) {

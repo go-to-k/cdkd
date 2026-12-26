@@ -1191,6 +1191,15 @@ the same for all of them:
   the topic and deliver every message twice, and that duplicate is precisely
   what the CREATE would add — so not making it is the whole remedy.
 
+Under `UpdateReplacePolicy: Retain` a delete-then-create replacement (Route 53
+record rename, SNS subscription, EC2 route, security group ingress rule) reads
+`UpdateContext.retainOldOnReplace` too: where the new resource can sit beside
+the old one, ask `beforeReplace('create-first')`, create it and return, sending
+no delete. Where it cannot (the same SNS endpoint, the same ingress rule),
+refuse before any write, naming the cause and the next step. The caller refuses
+a `beforeReplace('delete-first')` under Retain (issue
+[#9407](https://github.com/go-to-k/cdkd/issues/9407)).
+
 State the premise as **"the resource was not destroyed"**, never as "no AWS
 call was issued". `ResourceDeleteResult`'s own contract says so, and its
 warning is not academic: `NestedStackProvider` reports `skipped` after

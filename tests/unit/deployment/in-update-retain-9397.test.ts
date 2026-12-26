@@ -133,19 +133,50 @@ describe("a provider's own create-first replacement under UpdateReplacePolicy: R
     expect(printed.warn.join('\n')).not.toContain('UpdateReplacePolicy: Retain');
   });
 
-  it('a delete-first replacement under Retain is not reported kept: its old resource is gone', async () => {
+  it('a delete-first provider honouring Retain creates first and keeps the old resource (#9407)', async () => {
     const { state, completedOperations } = await h.deploy({
       entry: 'provider-delete-first',
       updateReplacePolicy: 'Retain',
     });
-    expect(h.order).toContain('delete Link-a');
+    expect(h.order).not.toContain('delete Link-a');
+    expect(h.live.has('Link-a')).toBe(true);
     expect(state.resources['Link']!.physicalId).toBe('Link-b');
-    expect(completedOperations.find((o) => o.logicalId === 'Link')!.oldResourceRetained).toBe(
-      false
-    );
-    expect(printed.warn.join('\n')).not.toContain('UpdateReplacePolicy: Retain');
+    expect(completedOperations.find((o) => o.logicalId === 'Link')!.oldResourceRetained).toBe(true);
+    expect(printed.warn.join('\n')).toContain('UpdateReplacePolicy: Retain');
   });
+
+  it('a delete-first provider ignoring Retain is refused before it sends anything (#9407)', async () => {
+    h.ignoresRetain = true;
+    const error = await h
+      .deploy({ entry: 'provider-delete-first', updateReplacePolicy: 'Retain' })
+      .then(() => undefined, (e: unknown) => e);
+    expect(errorText(error)).toMatch(/UpdateReplacePolicy: Retain, but its update replaces it by deleting it first/);
+    expect(h.order).not.toContain('delete Link-a');
+    expect(h.order).not.toContain('create Link-b');
+    expect(h.live.has('Link-a')).toBe(true);
+  });
+
+  it.each([undefined, 'Delete', 'Snapshot'] as const)(
+    'a delete-first provider under %s still deletes first',
+    async (policy) => {
+      await h.deploy({
+        entry: 'provider-delete-first',
+        ...(policy !== undefined && { updateReplacePolicy: policy }),
+      });
+      expect(h.order.indexOf('delete Link-a')).toBeGreaterThanOrEqual(0);
+      expect(h.order.indexOf('create Link-b')).toBeGreaterThan(h.order.indexOf('delete Link-a'));
+    }
+  );
 });
+
+/** The error and every `cause` it wraps. */
+function errorText(error: unknown): string {
+  const parts: string[] = [];
+  for (let e = error, depth = 0; e instanceof Error && depth < 8; e = e.cause, depth++) {
+    parts.push(e.message);
+  }
+  return parts.join('\n');
+}
 
 describe('keepRetainedInUpdateOld (#9397)', () => {
   const old = { physicalId: 'old-id', resourceType: 'AWS::IAM::Role' } as ResourceState;
@@ -166,6 +197,10 @@ describe('keepRetainedInUpdateOld (#9397)', () => {
     [
       "the provider's own partial survivor",
       { physicalId: 'new-id', wasReplaced: true, outcome: 'partial', reason: 'not deleted' },
+    ],
+    [
+      'a replacement whose old resource was gone (#9407)',
+      { physicalId: 'new-id', wasReplaced: true, nothingRetained: true },
     ],
   ];
   it.each(notKept)('keeps nothing for %s', async (_name, result) => {

@@ -391,14 +391,19 @@ export async function updateRoute(
       'its route table or destination differs from the route its physical id names'
     );
   }
-  await context?.beforeReplace?.('delete-first');
+  // The copy is in another table or destination, so it sits beside the old route, which Retain
+  // keeps as CloudFormation does; AWS refuses a create where a route already is.
+  const keepOld = context?.retainOldOnReplace === true;
+  await context?.beforeReplace?.(keepOld ? 'create-first' : 'delete-first');
   try {
-    await this.deleteRoute(
-      logicalId,
-      physicalId,
-      resourceType,
-      maskSecrets ? { maskSecrets } : undefined
-    );
+    if (!keepOld) {
+      await this.deleteRoute(
+        logicalId,
+        physicalId,
+        resourceType,
+        maskSecrets ? { maskSecrets } : undefined
+      );
+    }
     const createResult = await this.createRoute(
       logicalId,
       resourceType,

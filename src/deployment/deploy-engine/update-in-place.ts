@@ -88,6 +88,7 @@ import { buildResolverContext, maskedInputSources } from './resolver-context.js'
 import { noEchoDeleteValuesFromResolved } from '../noecho-delete-reresolution.js';
 import { carriedNoEchoMacs, noEchoUpdateContext, noEchoPositionSources } from './noecho-macs.js';
 import { deleteOldIdAfterDeploy } from './replacement/cleanup-old-id.js';
+import { retainedDeleteFirstRefusal } from './replacement/in-update-repoint.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { replaceFallbackFor } from './update-in-place/replace-fallback.js';
 import { forwardInUpdateRepoint } from './update-in-place/repoint-on-copy.js';
@@ -372,6 +373,7 @@ export async function updateInPlace(
   // The marker save failed, so the provider sent no delete of its old copy.
   let oldDeleteWithheld = false;
   let replacedOrder: 'create-first' | 'delete-first' | undefined;
+  const retainOld = updateReplacePolicy === 'Retain';
   const repoint = forwardInUpdateRepoint(engine, {
     ...{ logicalId, resourceType, stackName, currentResource, stateResources, resolvedProps },
     ...{ dependencies, template, typedPayloadLeaves, updateReplacePolicy, inlinePolicyClaimed },
@@ -418,6 +420,10 @@ export async function updateInPlace(
               maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
               expectedRegion: engine.stackRegion,
               beforeReplace: async (order) => {
+                if (order === 'delete-first' && retainOld) {
+                  const refusal = retainedDeleteFirstRefusal(logicalId);
+                  throw attempts === 1 ? markRefusedBeforeApplying(refusal) : refusal;
+                }
                 replacedOrder = order;
                 accepted.stop();
                 replacing = true;
@@ -438,7 +444,7 @@ export async function updateInPlace(
                 }
                 engine.replacementRun.noteOldDeleteSent(logicalId);
               },
-              ...(updateReplacePolicy === 'Retain' && { retainOldOnReplace: true }),
+              ...(retainOld && { retainOldOnReplace: true }),
               recordedAttributes: currentResource.attributes,
               recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
               ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
@@ -491,7 +497,7 @@ export async function updateInPlace(
         result.oldResourceSurvivor === 'kept' || oldDeleteWithheld ? 'kept' : 'unconfirmed'
       );
     }
-    if (updateReplacePolicy === 'Retain' && replacedOrder === 'create-first') {
+    if (retainOld && replacedOrder === 'create-first') {
       await keepRetainedInUpdateOld(engine, logicalId, currentResource, result);
     }
     result = withoutInjectedRemovals(result, removal.injected);

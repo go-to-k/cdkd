@@ -19,7 +19,8 @@ export async function keepRetainedInUpdateOld(
   if (
     result.wasReplaced !== true ||
     result.physicalId === old.physicalId ||
-    result.outcome === 'partial'
+    result.outcome === 'partial' ||
+    result.nothingRetained === true
   ) {
     return;
   }

@@ -71,7 +71,7 @@ export interface Harness {
   createFailsOnce: boolean;
   /** A provider's create-first `update()` throws after its old delete. */
   throwsAfterOldDelete: boolean;
-  /** A provider's create-first `update()` ignores `UpdateContext.retainOldOnReplace`. */
+  /** A provider's own replacing `update()` ignores `UpdateContext.retainOldOnReplace`. */
   ignoresRetain: boolean;
   provider: ResourceProvider;
   deploy(opts?: {
@@ -181,6 +181,10 @@ export function replacementHarness(): Harness {
           throw error;
         }
         if (entry === 'provider-delete-first' && replacedIds.has(logicalId)) {
+          if (context?.retainOldOnReplace === true && !h.ignoresRetain) {
+            await context.beforeReplace?.('create-first');
+            return { ...(await create(logicalId, _type, props)), wasReplaced: true };
+          }
           await context?.beforeReplace?.('delete-first');
           await del(logicalId, physicalId);
           const made = await create(logicalId, _type, props);

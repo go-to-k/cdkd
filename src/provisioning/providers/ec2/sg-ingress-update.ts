@@ -195,7 +195,8 @@ export async function updateSecurityGroupIngress(
   replayingState = false,
   recordedAttributes?: Readonly<Record<string, unknown>>,
   driftRevert = false,
-  beforeReplace?: UpdateContext['beforeReplace']
+  beforeReplace?: UpdateContext['beforeReplace'],
+  retainOldOnReplace = false
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating SecurityGroupIngress ${logicalId}: ${physicalId}`);
 
@@ -260,6 +261,7 @@ export async function updateSecurityGroupIngress(
   }
 
   const identity = comparableIngressIdentity(properties['GroupId'], properties);
+  let oldRuleGone = false;
   if (
     identity !== undefined &&
     identity === comparableIngressIdentity(previousProperties['GroupId'], previousProperties) &&
@@ -299,6 +301,7 @@ export async function updateSecurityGroupIngress(
         ...(narrowed !== properties && { effectiveProperties: narrowed }),
       };
     }
+    oldRuleGone = true;
   }
 
   if (driftRevert) {
@@ -311,7 +314,30 @@ export async function updateSecurityGroupIngress(
     );
   }
 
-  await beforeReplace?.('delete-first');
+  // Under Retain, CloudFormation authorizes the new rule and keeps the old one; EC2 keys a rule on
+  // its protocol, ports and source, so a rule equal to the kept one cannot be authorized beside it.
+  const keepOld = retainOldOnReplace;
+  const nothingKept = keptFor !== undefined || oldRuleGone;
+  if (
+    keepOld &&
+    !nothingKept &&
+    (identity === undefined ||
+      identity === comparableIngressIdentity(previousProperties['GroupId'], previousProperties))
+  ) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Cannot update SecurityGroupIngress ${logicalId}: the rule cannot reach its new ` +
+          `configuration in place, and UpdateReplacePolicy: Retain keeps the old rule, beside ` +
+          `which a rule with the same protocol, ports and source cannot be authorized (or cdkd ` +
+          `cannot tell that it differs). Nothing was changed. Remove UpdateReplacePolicy: Retain ` +
+          `to let cdkd revoke and authorize it again.`,
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    );
+  }
+  await beforeReplace?.(keepOld ? 'create-first' : 'delete-first');
   try {
     if (keptFor !== undefined) {
       this.logger.info(
@@ -319,7 +345,7 @@ export async function updateSecurityGroupIngress(
       );
     }
     const revoked =
-      keptFor !== undefined
+      keptFor !== undefined || keepOld
         ? undefined
         : await this.deleteSecurityGroupIngress(
             logicalId,
@@ -360,7 +386,7 @@ export async function updateSecurityGroupIngress(
       (message) => this.logger.warn(message),
       maskSecrets,
       replayingState,
-      keptFor !== undefined
+      keptFor !== undefined || keepOld
         ? undefined
         : typeof recordedAttributes?.['Id'] === 'string'
           ? recordedAttributes['Id']
@@ -369,6 +395,7 @@ export async function updateSecurityGroupIngress(
     return {
       physicalId: createResult.physicalId,
       wasReplaced: true,
+      ...(keepOld && nothingKept && { nothingRetained: true as const }),
       ...(createResult.attributes && { attributes: createResult.attributes }),
       ...(createResult.effectiveProperties && {
         effectiveProperties: createResult.effectiveProperties,

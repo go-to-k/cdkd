@@ -1,0 +1,183 @@
+/**
+ * Every provider source whose own `update()` replaces the resource delete-first (it asks
+ * `beforeReplace('delete-first')`), with cases driving that path. Each case says what the
+ * provider does under `UpdateReplacePolicy: Retain`: `keeps` (creates the copy and sends no
+ * delete) or `refuses` (the copy cannot sit beside the kept resource; nothing is sent). A new
+ * delete-first provider fails the class test until it has a row.
+ */
+import { NotFoundException } from '@aws-sdk/client-sns';
+import { vi } from 'vite-plus/test';
+import { join } from 'node:path';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+
+export interface DeleteFirstCase {
+  name: string;
+  underRetain: 'keeps' | 'refuses';
+  type: string;
+  physicalId: string;
+  desired: Record<string, unknown>;
+  previous: Record<string, unknown>;
+  /** A provider with its AWS writes faked: each pushes `create` or `delete` onto `order`. */
+  provider(order: string[]): Promise<ResourceProvider>;
+}
+
+type Methods = Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+function spyWrites(
+  provider: object,
+  order: string[],
+  create: string,
+  del: string,
+  made: Record<string, unknown> = { physicalId: 'copy-id', attributes: {} }
+): void {
+  const methods = provider as Methods;
+  vi.spyOn(methods, create).mockImplementation(async () => {
+    order.push('create');
+    return made;
+  });
+  vi.spyOn(methods, del).mockImplementation(async () => {
+    order.push('delete');
+    return undefined;
+  });
+}
+
+async function route53(order: string[]): Promise<ResourceProvider> {
+  const { Route53Provider } = await import('../../../src/provisioning/providers/route53-provider.js');
+  const provider = new Route53Provider();
+  const send = vi.fn(async (command: { constructor: { name: string }; input: unknown }) => {
+    const name = command.constructor.name;
+    if (name === 'ListResourceRecordSetsCommand') {
+      return {
+        ResourceRecordSets: [
+          { Name: 'a.example.com.', Type: 'A', TTL: 60, ResourceRecords: [{ Value: '192.0.2.1' }] },
+        ],
+      };
+    }
+    if (name === 'ChangeResourceRecordSetsCommand') {
+      const input = command.input as { ChangeBatch: { Changes: { Action: string }[] } };
+      for (const change of input.ChangeBatch.Changes) {
+        order.push(change.Action === 'DELETE' ? 'delete' : 'create');
+      }
+      return { ChangeInfo: { Id: '/change/C1' } };
+    }
+    throw new Error(`unexpected Route 53 call ${name}`);
+  });
+  vi.spyOn(provider, 'getClient').mockReturnValue({ send } as never);
+  return provider;
+}
+
+async function sns(
+  order: string[],
+  live: Record<string, string> | 'gone'
+): Promise<ResourceProvider> {
+  const { SNSSubscriptionProvider } = await import(
+    '../../../src/provisioning/providers/sns-subscription-provider.js'
+  );
+  const provider = new SNSSubscriptionProvider();
+  (provider as unknown as { snsClient: unknown }).snsClient = {
+    send: vi.fn(async () => {
+      if (live === 'gone') {
+        throw new NotFoundException({ message: 'Subscription does not exist', $metadata: {} });
+      }
+      return { Attributes: live };
+    }),
+  };
+  spyWrites(provider, order, 'create', 'delete', {
+    physicalId: 'arn:aws:sns:us-east-1:123456789012:t:copy',
+    attributes: {},
+  });
+  return provider;
+}
+
+async function ec2(order: string[], create: string, del: string): Promise<ResourceProvider> {
+  const { EC2Provider } = await import('../../../src/provisioning/providers/ec2-provider.js');
+  const provider = new EC2Provider();
+  spyWrites(provider, order, create, del);
+  return provider;
+}
+
+const TOPIC = 'arn:aws:sns:us-east-1:123456789012:t';
+const QUEUE = 'arn:aws:sqs:us-east-1:123456789012:q';
+const subscription = { TopicArn: TOPIC, Protocol: 'sqs', Endpoint: QUEUE };
+const liveSubscription = { ...subscription, PendingConfirmation: 'false' };
+const ingress = { GroupId: 'sg-1', IpProtocol: 'tcp', CidrIp: '10.0.0.0/8' };
+
+export const DELETE_FIRST_ROWS: Record<string, readonly DeleteFirstCase[]> = {
+  [join('route53', 'record-set.ts')]: [
+    {
+      name: 'a renamed record',
+      underRetain: 'keeps',
+      type: 'AWS::Route53::RecordSet',
+      physicalId: 'Z1|a.example.com|A',
+      desired: { HostedZoneId: 'Z1', Name: 'b.example.com', Type: 'A', TTL: '60', ResourceRecords: ['192.0.2.1'] },
+      previous: { HostedZoneId: 'Z1', Name: 'a.example.com', Type: 'A', TTL: '60', ResourceRecords: ['192.0.2.1'] },
+      provider: route53,
+    },
+  ],
+  'sns-subscription-provider.ts': [
+    {
+      name: 'a removed SubscriptionRoleArn, the same endpoint',
+      underRetain: 'refuses',
+      type: 'AWS::SNS::Subscription',
+      physicalId: `${TOPIC}:old`,
+      desired: subscription,
+      previous: { ...subscription, SubscriptionRoleArn: 'arn:aws:iam::123456789012:role/r' },
+      provider: (order) =>
+        sns(order, {
+          ...liveSubscription,
+          SubscriptionRoleArn: 'arn:aws:iam::123456789012:role/r',
+        }),
+    },
+    {
+      name: 'a live endpoint other than the template one',
+      underRetain: 'keeps',
+      type: 'AWS::SNS::Subscription',
+      physicalId: `${TOPIC}:old`,
+      desired: subscription,
+      previous: subscription,
+      provider: (order) => sns(order, { ...liveSubscription, Endpoint: `${QUEUE}-other` }),
+    },
+    {
+      name: 'a subscription AWS no longer has',
+      underRetain: 'keeps',
+      type: 'AWS::SNS::Subscription',
+      physicalId: `${TOPIC}:old`,
+      desired: subscription,
+      previous: subscription,
+      provider: (order) => sns(order, 'gone'),
+    },
+  ],
+  [join('ec2', 'route.ts')]: [
+    {
+      name: 'a moved destination',
+      underRetain: 'keeps',
+      type: 'AWS::EC2::Route',
+      physicalId: 'rtb-1|10.0.0.0/16',
+      desired: { RouteTableId: 'rtb-1', DestinationCidrBlock: '10.1.0.0/16', GatewayId: 'igw-1' },
+      previous: { RouteTableId: 'rtb-1', DestinationCidrBlock: '10.0.0.0/16', GatewayId: 'igw-1' },
+      provider: (order) => ec2(order, 'createRoute', 'deleteRoute'),
+    },
+  ],
+  [join('ec2', 'sg-ingress-update.ts')]: [
+    {
+      name: 'other ports',
+      underRetain: 'keeps',
+      type: 'AWS::EC2::SecurityGroupIngress',
+      physicalId: 'sgr-old',
+      desired: { ...ingress, FromPort: 443, ToPort: 443 },
+      previous: { ...ingress, FromPort: 80, ToPort: 80 },
+      provider: (order) =>
+        ec2(order, 'createSecurityGroupIngress', 'deleteSecurityGroupIngress'),
+    },
+    {
+      name: 'the same rule with a redacted description',
+      underRetain: 'refuses',
+      type: 'AWS::EC2::SecurityGroupIngress',
+      physicalId: 'sgr-old',
+      desired: { ...ingress, FromPort: 80, ToPort: 80, Description: '***' },
+      previous: { ...ingress, FromPort: 80, ToPort: 80, Description: 'web' },
+      provider: (order) =>
+        ec2(order, 'createSecurityGroupIngress', 'deleteSecurityGroupIngress'),
+    },
+  ],
+};
