@@ -5,6 +5,7 @@
 import { expect, it, vi } from 'vite-plus/test';
 
 const VALUES: Record<string, string> = vi.hoisted(() => ({}));
+const EARLIER: Record<string, string> = vi.hoisted(() => ({}));
 const KMS = vi.hoisted(() => ({ down: false }));
 const ROTATED = vi.hoisted(() => 'deltadelta-deltaone');
 const WARNED = vi.hoisted(() => [] as string[]);
@@ -24,11 +25,16 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     sts: { send: async () => ({ Account: '123456789012' }) },
     secretsManager: {
-      send: async (command: { input: { SecretId: string } }) => ({
-        SecretString: VALUES[command.input.SecretId],
-        ARN: `arn:${command.input.SecretId}`,
-        VersionId: `00000000-0000-4000-8000-00000000000${VALUES[command.input.SecretId] === ROTATED ? 2 : 1}`,
-      }),
+      send: async ({ input }: { input: { SecretId: string; VersionId?: string } }) => {
+        const now = VALUES[input.SecretId]!;
+        if (now !== ROTATED) EARLIER[input.SecretId] = now;
+        const first = now !== ROTATED || input.VersionId?.endsWith('1') === true;
+        return {
+          SecretString: first ? EARLIER[input.SecretId] : now,
+          ARN: `arn:${input.SecretId}`,
+          VersionId: `00000000-0000-4000-8000-00000000000${first ? 1 : 2}`,
+        };
+      },
     },
   }),
 }));

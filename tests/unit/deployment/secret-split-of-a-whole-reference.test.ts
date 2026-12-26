@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange } from '../../../src/types/state.js';
 
-const store = vi.hoisted(() => ({ value: '', lookups: 0 }));
+const store = vi.hoisted(() => ({ value: '', lookups: 0, versions: new Map<string, string>() }));
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -23,10 +23,13 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     sts: { send: async () => ({ Account: '123456789012' }) },
     secretsManager: {
-      send: async (command: { input?: { SecretId?: string } }) => {
+      send: async (command: { input?: { SecretId?: string; VersionId?: string } }) => {
         store.lookups += 1;
         if (command.input?.SecretId === 'other') return { SecretString: 'charlie3', ARN: 'arn:o' };
         const VersionId = `00000000-0000-4000-8000-${String(store.value.length).padStart(12, '0')}`;
+        store.versions.set(VersionId, store.value);
+        const asked = command.input?.VersionId;
+        if (asked) return { SecretString: store.versions.get(asked), ARN: 'arn:db', VersionId: asked };
         return { SecretString: store.value, ARN: 'arn:db', VersionId };
       },
     },
@@ -773,8 +776,12 @@ describe('a nested stack whose secret was rotated since the last deploy', () => 
     }
   );
 
-  it('replaces nothing for an unchanged piece that is still the whole secret', async () => {
-    const [was, now] = secrets[0];
+  it.each([
+    ['kept', UNDELIMITED],
+    // The recorded version shows that the create-only name moved with the secret, as before the split rule.
+    ['rotated', `${UNDELIMITED}rotated`],
+  ])('an unchanged piece that is still the whole secret, %s', async (event, now) => {
+    const was = UNDELIMITED;
     store.value = was;
     const h = secretSplitHarness();
     const named = (value: string): CloudFormationTemplate => {
@@ -785,7 +792,8 @@ describe('a nested stack whose secret was rotated since the last deploy', () => 
     await h.deploy(parentOf(REF, 1), {}, named('x'));
     store.value = now;
     await h.deploy(parentOf(REF, 2), APPROVED, named('y'));
-    expect(h.sent).toEqual(['update Named']);
+    if (event === 'kept') expect(h.sent).toEqual(['update Named']);
+    else expect(h.sent.filter((line) => line.endsWith(' Named'))).toEqual(['create Named', 'delete Named']);
   });
 });
 

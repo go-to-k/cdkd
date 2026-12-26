@@ -327,7 +327,7 @@ describe('a rollback of the producer, killed at any write', () => {
           ...template.Resources,
           W: { ...parameter('w', text), DependsOn: Object.keys(template.Resources) },
         },
-      } as CloudFormationTemplate,
+      } as never as CloudFormationTemplate,
       child,
     ] as const;
   it.each(undoneRows)(
