@@ -49,6 +49,21 @@ export function recordStillOnNewCopy(
   );
 }
 
+/**
+ * After a reversal that failed or was skipped. A same-id copy is under the old id whatever ran, so
+ * only a failure, which may have deleted it, counts.
+ */
+export function unrestoredAfter(
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>,
+  failed: boolean
+): UnrestoredKind | undefined {
+  if (!isReplacementOp(op)) return undefined;
+  if (!replacedUnderAnotherCopy(op)) return failed ? 'failed' : undefined;
+  if (!recordStillOnNewCopy(op, stateResources)) return undefined;
+  return failed ? 'failed' : 'left';
+}
+
 export interface HeldBehind {
   readonly failed: readonly string[];
   readonly left: readonly string[];
@@ -84,15 +99,12 @@ function cause(logicalId: string, held: HeldBehind): string {
     ...(held.failed.length > 0
       ? [safeMsg`the reversal of ${named(held.failed)} failed above`]
       : []),
-    ...(held.left.length > 0
-      ? [
-          safeMsg`this rollback leaves ${named(held.left)} as the deploy made ${held.left.length === 1 ? 'it' : 'them'}`,
-        ]
-      : []),
+    ...(held.left.length > 0 ? [safeMsg`this rollback does not restore ${named(held.left)}`] : []),
   ].join(' and ');
+  const back = all.length === 1 ? 'that copy is' : 'those copies are';
   return (
     safeMsg`its configuration before the deploy names the copy of ${named(all)} from before it, ` +
-    safeMsg`and ${why}, so that copy is not back. cdkd sent nothing for ${shownLogicalId(logicalId)}`
+    safeMsg`and ${why}, so ${back} not back. cdkd sent nothing for ${shownLogicalId(logicalId)}`
   );
 }
 

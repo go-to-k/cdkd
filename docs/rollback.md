@@ -76,6 +76,14 @@ command if `cdkd drift` reports it.
 | Deleted the resource | Cannot restore it; warns and moves on |
 | Not touched the resource | Leaves it alone |
 
+When the rollback does not restore a replaced resource (its reversal failed or
+was refused, a copy that stays keeps its new one, or `--orphan` names it), a
+resource whose previous properties name that resource's old copy is not set
+back either: cdkd sends nothing for it and leaves it as the deploy made it,
+rather than point it at a copy that is not there. While the replacement's
+reversal failed, the rollback journal keeps both, and a re-run reverts them
+once the failure is fixed; otherwise the rollback names `cdkd deploy`.
+
 A resource can still be busy with the update the rollback undoes: a Redshift
 Serverless namespace stays `MODIFYING` for minutes after a password change.
 When Cloud Control fails the revert because of that (`NotStabilized` or

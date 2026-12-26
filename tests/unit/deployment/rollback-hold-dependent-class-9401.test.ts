@@ -13,6 +13,7 @@ import {
   TARGET_MODES,
   forwardDependentId,
   runHold,
+  targetOldId,
   targetRestored,
   type DependentArm,
   type TargetMode,
@@ -45,7 +46,8 @@ describe('a revert naming an old copy its replacement did not restore is held (#
             const run = await runHold({ target, mode, dependent, automatic });
             const restored = targetRestored(run);
             // Never a configuration naming a copy that is gone.
-            if (run.dependentWritten) expect(restored || run.live.has('t-old')).toBe(true);
+            if (run.dependentWritten)
+              expect(restored || run.live.has(targetOldId(target))).toBe(true);
             if (restored) {
               expect(run.dependentWritten).toBe(true);
               bump(reverted, mode);
@@ -54,6 +56,7 @@ describe('a revert naming an old copy its replacement did not restore is held (#
             if (run.dependentWritten) return;
             bump(held, mode);
             bump(held, dependent);
+            bump(held, target);
             expect(run.state['L']?.physicalId).toBe(forwardDependentId(dependent));
             const lines = run.warnings.filter((w) => /\bL\b/.test(w));
             if (FAILED_ARMS.has(dependent)) {
@@ -83,5 +86,7 @@ describe('a revert naming an old copy its replacement did not restore is held (#
     }
     for (const dependent of DEPENDENT_ARMS) expect(held.get(dependent) ?? 0).toBeGreaterThan(0);
     expect(reverted.get('restored') ?? 0).toBe(TARGET_ARMS.length * DEPENDENT_ARMS.length * 2);
+    // A same-id copy left as the deploy made it is still under the id L names: L is reverted.
+    expect(held.get('same-id') ?? 0).toBeGreaterThan(0);
   });
 });

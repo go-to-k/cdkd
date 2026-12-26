@@ -21,8 +21,11 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 export const TYPE = 'AWS::SNS::Topic';
 
-/** How T's replacement was made: its old copy deleted first, re-created first, or kept. */
-export type TargetArm = 'delete-first' | 'renamed' | 'readopt';
+/**
+ * How T's replacement was made: its old copy deleted first, re-created first, or kept; or deleted
+ * first under the same id (a custom name).
+ */
+export type TargetArm = 'delete-first' | 'renamed' | 'readopt' | 'same-id';
 /**
  * Why T's reversal does or does not run: it does (`restored`); a created reader whose delete fails
  * holds its new copy (`refused`); its re-create fails (`recreate-fails`); a listed copy, which
@@ -33,7 +36,7 @@ export type TargetMode = 'restored' | 'refused' | 'recreate-fails' | 'held' | 'o
 export type DependentArm =
   'inplace' | 'recreate' | 'delete-first' | 'readopt' | 'failed-revert' | 'late-recreate';
 
-export const TARGET_ARMS: readonly TargetArm[] = ['delete-first', 'renamed', 'readopt'];
+export const TARGET_ARMS: readonly TargetArm[] = ['delete-first', 'renamed', 'readopt', 'same-id'];
 export const TARGET_MODES: readonly TargetMode[] = [
   'restored',
   'refused',
@@ -115,9 +118,12 @@ export async function runHold(sc: HoldScenario): Promise<HoldRun> {
     resourceType: TYPE,
     provisionedBy: 'sdk',
     physicalId: 't-new',
-    previousState: rec('t-old'),
+    previousState: sc.target === 'same-id' ? rec('t-new', [], 't-before') : rec('t-old'),
     oldResourceRetained: false,
-    ...(sc.target === 'delete-first' && { oldDeletedBeforeCreate: true }),
+    ...((sc.target === 'delete-first' || sc.target === 'same-id') && {
+      oldDeletedBeforeCreate: true,
+    }),
+    ...(sc.target === 'same-id' && { properties: { DisplayName: 't-new' } }),
     ...(sc.target === 'readopt' && { oldResourceMaySurvive: 'kept' as const }),
   };
   ops.push(tOp);
@@ -326,6 +332,11 @@ export async function runHold(sc: HoldScenario): Promise<HoldRun> {
     warnings,
     dependentWritten,
   };
+}
+
+/** The id L's configuration before the deploy names. */
+export function targetOldId(target: TargetArm): string {
+  return target === 'same-id' ? 't-new' : 't-old';
 }
 
 /** Whether T's record ends on a copy its reversal restored. */

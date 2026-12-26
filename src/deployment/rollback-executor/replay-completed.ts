@@ -44,6 +44,7 @@ import {
   leftDependencyHold,
   recordStillOnNewCopy,
   replacedUnderAnotherCopy,
+  unrestoredAfter,
   unrestoredDependencyRefusal,
   type UnrestoredKind,
   type UnrestoredReplacements,
@@ -524,9 +525,8 @@ export async function replayRollbackUnbound(
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
       if (result.failures > failuresBefore) failedReverts.add(op);
-      if (replacedUnderAnotherCopy(op) && recordStillOnNewCopy(op, stateResources)) {
-        unrestoredCopies.set(op.logicalId, result.failures > failuresBefore ? 'failed' : 'left');
-      }
+      const kind = unrestoredAfter(op, stateResources, result.failures > failuresBefore);
+      if (kind !== undefined) unrestoredCopies.set(op.logicalId, kind);
       if (settledLostIds.has(op.logicalId) || settledHeldIds.has(op.logicalId)) {
         supersededSkips.add(op);
         settledSkips.add(op);

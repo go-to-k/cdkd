@@ -101,7 +101,7 @@ describe('the hold converges', () => {
     expect(run.completed.skipped).toBe(1);
     expect(run.calls.filter((c) => c.endsWith(' L') || c.includes(' L '))).toEqual([]);
     expect(run.warnings).toContainEqual(
-      "  Rollback: leaving L as the deploy made it: its configuration before the deploy names the copy of T from before it, and this rollback leaves T as the deploy made it, so that copy is not back. cdkd sent nothing for L. Run 'cdkd deploy S' to re-converge it."
+      "  Rollback: leaving L as the deploy made it: its configuration before the deploy names the copy of T from before it, and this rollback does not restore T, so that copy is not back. cdkd sent nothing for L. Run 'cdkd deploy S' to re-converge it."
     );
   });
 
@@ -153,7 +153,7 @@ describe('the refusal', () => {
     );
     expect(held).toEqual({ failed: [], left: ['T'] });
     expect(unrestoredDependencyRefusal('L', held!, { region: 'us-east-1' }).message).toBe(
-      'Not reverting L: its configuration before the deploy names the copy of T from before it, and this rollback leaves T as the deploy made it, so that copy is not back. cdkd sent nothing for L; state and the rollback journal keep it as the deploy made it. Pass --orphan for L on `cdkd rollback` to keep it as the deploy made it.'
+      'Not reverting L: its configuration before the deploy names the copy of T from before it, and this rollback does not restore T, so that copy is not back. cdkd sent nothing for L; state and the rollback journal keep it as the deploy made it. Pass --orphan for L on `cdkd rollback` to keep it as the deploy made it.'
     );
   });
 
