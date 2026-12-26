@@ -327,7 +327,10 @@ function legacyPrefixHint(foreign: readonly string[]): string {
   const lines = shown.map(
     (p) =>
       `  if ${p === '' ? 'the empty prefix' : displayIdent(p)} is your state prefix, re-run with ` +
-      `--state-prefix ${p === '' ? "''" : displayIdent(p)}`
+      // `''` is a real key space; any other value the paste gate withholds becomes a hole.
+      (p === ''
+        ? "--state-prefix ''"
+        : pasteableCommand('--state-prefix', [{ value: p, hole: 'prefix' }]).command)
   );
   if (all.length > shown.length) lines.push(`  (and ${all.length - shown.length} more prefixes)`);
   return `\nSome of them have the layout of an older cdkd state file:\n${lines.join('\n')}`;

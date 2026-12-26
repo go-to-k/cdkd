@@ -338,6 +338,15 @@ describe('stateBucketAdoptionBasis (bootstrap --force / --state-kms-key-id on an
     ).resolves.toBe('cdkd-objects-only');
   });
 
+  it('a prefix the shell would split is named, and the flag gets a hole, never the raw value', async () => {
+    const err = (await run(bucket([{ versions: ['my team/App/state.json', '/App/lock.json'] }])).catch(
+      (e: unknown) => e
+    )) as Error;
+    expect(err.message).toContain(`if "my team" is your state prefix, re-run with --state-prefix '<prefix>'`);
+    expect(err.message).not.toMatch(/--state-prefix my team/);
+    expect(err.message).toContain("if the empty prefix is your state prefix, re-run with --state-prefix ''");
+  });
+
   it('names no --state-prefix when no foreign key has the legacy layout', async () => {
     const err = (await run(bucket([{ versions: ['team/App/report.csv'] }])).catch(
       (e: unknown) => e
