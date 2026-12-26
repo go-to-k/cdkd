@@ -1,7 +1,7 @@
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../../../types/state.js';
-import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
+import { asIsMessage, displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { isOwedOnly } from '../../create-only-credential-reads.js';
 import { publicPartsUnchanged } from '../../owed-public-parts.js';
 import { recreateDirectionFor } from '../routing.js';
@@ -120,9 +120,9 @@ export async function leavesUnresolvedReads(
   }
   engine.logger.warn(
     safeMsg`${displayIdent(logicalId)}: ${keys.map((key) => displayIdent(key)).join(', ')} was not sent: cdkd cannot read ${[...shown].join(', ')} again, and AWS may hold an earlier value there. ` +
-      readersBehind(logicalId, context) +
+      safeMsg`${asIsMessage(readersBehind(logicalId, context))}` +
       (edited ? safeMsg`No other change of ${displayIdent(logicalId)} was sent either. ` : '') +
-      `To send it, ${supplyAgain(producers, context)}. Each deploy until then says this again.`
+      safeMsg`To send it, ${asIsMessage(supplyAgain(producers, context))}. Each deploy until then says this again.`
   );
   return true;
 }

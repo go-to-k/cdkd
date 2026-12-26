@@ -113,16 +113,17 @@ const started = (row: { kms: boolean; readsBack: boolean }): Harness => {
   KMS.down = !row.kms;
   return h;
 };
-/** The error of a deploy, `''` where it succeeds. */
+/** The error of a deploy, or what it says it left unsent; `''` where it sent everything. */
 const run = async (
   h: Harness,
   template: object,
   child?: object,
   options: object = {}
 ): Promise<string> => {
+  WARNED.length = 0;
   try {
     await h.deploy(template as CloudFormationTemplate, { captureObservedState: true, ...options }, child as CloudFormationTemplate);
-    return '';
+    return WARNED.filter((text) => / was not sent: cdkd cannot read /.test(text)).join('\n');
   } catch (error) {
     const texts: string[] = [];
     for (let at = error as Error | undefined; at; at = at.cause as Error | undefined) texts.push(at.message);
@@ -130,12 +131,12 @@ const run = async (
   }
 };
 const held = (h: Harness, ids: readonly string[]): unknown[] => ids.map((id) => h.live.get(id)?.['Value']);
-const NAMED = /Cannot resolve \S+ for [PRZN]\b|needs a credential|holds only as \*\*\*/;
+const NAMED = /Cannot resolve \S+ for [PRZN]\b|needs a credential|holds only as \*\*\*|[PRZN]: \w+ was not sent: /;
 /** Changes one property of each resource a refusal names as the one to change. */
 const asTold = (refusal: string, template: object): object => {
   const told =
     /change to ([\w, ]+) in the SAME run/.exec(refusal)?.[1] ??
-    /change a property of ([\w, ]+) in the same deploy/.exec(refusal)?.[1];
+    /change a property of ([\w, ]+?) in the (?:same|next) deploy/.exec(refusal)?.[1];
   expect(told, refusal).toBeDefined();
   const { Resources, ...rest } = structuredClone(template) as {
     Resources: Record<string, { Type: string; Properties: Record<string, unknown> }>;
@@ -164,7 +165,7 @@ const settles = async (
     expect(readers.some((id) => new RegExp(`\\b${id}\\b`).test(result))).toBe(true);
     if (child === undefined) deployed = [asTold(result, parent)];
     else {
-      expect(result).toMatch(/change a property of the (nested stack's producer|resource inside)/);
+      expect(result).toMatch(/change a property of the (nested stack's producer|resource inside|resource .* that supplies)/);
       const again = structuredClone(child) as {
         Resources: Record<string, { Properties: Record<string, unknown> }>;
       };

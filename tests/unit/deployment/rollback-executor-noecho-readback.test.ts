@@ -297,7 +297,7 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
       expect(failures).toBe(0);
       for (const call of update.mock.calls) expect((call[3] as Record<string, unknown>)['Value']).toBe(LIVE);
       const text = lines.join('\n');
-      if (update.mock.calls.length > 0) expect(text).toContain('Param restored successfully; Value keeps');
+      if (update.mock.calls.length > 0) expect(text).toContain(`Param restored ${left === 'marked' ? 'except for a secret' : 'successfully'}; Value keeps`);
       else if (left !== 'as an older cdkd') expect(text).toContain('Param was not sent; Value keeps');
       // Where nothing was sent, the record keeps the hash of the deploy's text, so the next deploy sends.
       expect(secretResendOf(state['Param'], 'Value') !== undefined).toBe(left === 'marked');

@@ -1251,10 +1251,6 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'a hit keeps the mark of a nested stack whose failed update may have left another secret; it never unmasks',
   },
-  'src/deployment/owed-public-parts.ts#publicPartsUnchanged#holdsMaskLeaf(held)': {
-    count: 1,
-    why: 'a miss means a public attribute, whose move a masked text cannot show: the property is then sent or refused, never left; it never unmasks',
-  },
   'src/deployment/deploy-engine/output-generations.ts#noteChildOutputs#holdsMaskLeaf(recorded)': {
     count: 1,
     why: 'a hit leaves the output to the proof by generations; a miss needs the equal public value; it never unmasks',
@@ -1275,9 +1271,25 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'a hit marks a reader for sending when its producer moved; it never unmasks',
   },
-  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#leavesCredentialReads#holdsMaskLeaf(record.properties?.[key])': {
+  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#leavesUnresolvedReads#holdsMaskLeaf(recorded)': {
     count: 1,
-    why: 'a miss sends or refuses as before; a hit leaves the credential unsent with a warning; it never unmasks',
+    why: 'a hit marks a property left unsent, so the next deploy sends or names it; it never unmasks',
+  },
+  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#leavesUnresolvedReads#valueMentionsDynamicReference(recorded)': {
+    count: 1,
+    why: 'a hit marks a property left unsent, so the next deploy sends or names it; it never unmasks',
+  },
+  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#readersBehind#holdsMaskLeaf(resources[reader]?.properties)': {
+    count: 1,
+    why: 'a hit names one more reader in a warning; it never unmasks',
+  },
+  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#alwaysMasked#holdsMaskLeaf(producer.properties)': {
+    count: 1,
+    why: 'a miss refuses the read; a hit leaves it unsent with a warning; it never unmasks',
+  },
+  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#alwaysMasked#valueMentionsDynamicReference(producer.properties)': {
+    count: 1,
+    why: 'a miss refuses the read; a hit leaves it unsent with a warning; it never unmasks',
   },
 };
 

@@ -20,7 +20,7 @@ import {
 } from '../secret-redaction/recorded-secrecy.js';
 import { isCreateOnlyCredentialAttribute } from '../../provisioning/create-only-credential-attributes.js';
 import { suppliersOf } from './masking/noecho-attributes.js';
-import { displayIdent, safeMsg } from '../../utils/display-safe.js';
+import { asIsMessage, displayIdent, safeMsg } from '../../utils/display-safe.js';
 import { isCustomResourceType } from '../secret-redaction/secret-attribute-keys.js';
 
 /** Per producer, the keys of its readers that still hold what it returned before. */
@@ -232,7 +232,7 @@ export function supplyAgain(
       .filter(isStack)
       .map((id) => safeMsg`the resource inside ${displayIdent(id)} that supplies the value`),
   ].join(', ');
-  return safeMsg`change a property of ${change} in that deploy (for a custom resource, a nonce; for an access key, its Serial)`;
+  return safeMsg`change a property of ${change} in the next deploy (for a custom resource, a nonce; for an access key, its Serial)`;
 }
 
 /** Says which readers this deploy left behind: the plan ran before their producer was sent. */
@@ -257,7 +257,7 @@ export function warnOfOwedReaders(
         (engine.options.parentStackInfo !== undefined
           ? 'A later deploy runs this nested stack only if something in it or its parameters changes. To send the value, '
           : 'The next deploy sends it, or says so again where it cannot read the value. To be sure, ') +
-        `${supplyAgain(producers, context)}.`
+        safeMsg`${asIsMessage(supplyAgain(producers, context))}.`
     );
   }
 }

@@ -165,13 +165,14 @@ describe('an attribute that holds the secret its producer was sent', () => {
     h.refused.add('R');
     await expect(h.deploy(templateOf(row, 'other'), { noRollback: true })).rejects.toThrow();
     h.refused.clear();
-    const error = await h.deploy(templateOf(row, 'other')).then(
-      () => undefined,
-      (e: unknown) => String((e as { cause?: unknown }).cause ?? e)
-    );
-    // A value cdkd cannot read again is refused by name, never reported as unchanged.
-    if (error === undefined) expect(valueOf(h, row)).toBe(valueOf(fresh, row));
-    else expect(error).toContain(`Cannot resolve P.${row.attribute} for R`);
+    vi.mocked(getLogger().warn).mockClear();
+    await h.deploy(templateOf(row, 'other'));
+    // A value cdkd cannot read again is named, never reported as unchanged.
+    if (valueOf(h, row) !== valueOf(fresh, row)) {
+      expect(warned()).toContain(
+        `R: Value was not sent: cdkd cannot read P.${row.attribute} again`
+      );
+    }
   });
 });
 

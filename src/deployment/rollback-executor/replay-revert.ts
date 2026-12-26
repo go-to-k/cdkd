@@ -757,13 +757,19 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ]);
     if (leftAsHeld.size > 0) (s.result.leftAsHeld ??= new Map()).set(op.logicalId, leftAsHeld);
     else (s.result.putBack ??= new Set()).add(op.logicalId);
-    const left = markLeftAsHeld(op, stateResources[op.logicalId]!, leftAsHeld, s.result.putBack);
+    const left = markLeftAsHeld(
+      op,
+      stateResources[op.logicalId]!,
+      leftAsHeld,
+      s.result.putBack,
+      current
+    );
     const behind = left !== stateResources[op.logicalId];
     stateResources[op.logicalId] = left;
     const note = sentNowNote(sentNow, noEcho.substituted);
     if (behind) {
       logger.warn(
-        `  Rollback: ${safe(op.logicalId)} restored except for a secret${note}. The next deploy sends the earlier one, or says where it cannot`
+        safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} restored except for a secret${asIsMessage(note)}. The next deploy sends the earlier one, or says where it cannot`
       );
     } else logger.info(`  Rollback: ${safe(op.logicalId)} restored successfully${note}`);
   }

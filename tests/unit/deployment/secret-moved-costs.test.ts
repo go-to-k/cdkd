@@ -461,7 +461,7 @@ it('a reader of a nested output beside its own rotated secret is sent with a cha
 });
 
 it.each(['Alias', 'Url'])(
-  'the step a refusal names reaches every reader of %s, also after a retry was rolled back',
+  'the step a warning names reaches every reader of %s, also after a retry was rolled back',
   async (attribute) => {
     const h = started({ readsBack: true });
     const stack = (which: string, edit = 'a'): Stack => {
@@ -487,7 +487,9 @@ it.each(['Alias', 'Url'])(
     expect(await run(h, stack('other'), { noRollback: true })).not.toBe('');
     h.refused.clear();
     for (let retries = 0; retries < 2; retries++) {
-      expect(await run(h, stack('other'))).toMatch(/change a property of the nested stack's producer/);
+      expect(await run(h, stack('other'))).toBe('');
+      expect(h.sent).toEqual([]);
+      expect(WARNED.join(' ')).toMatch(/Y: Value was not sent.*change a property of /);
     }
     expect(await run(h, stack('other', 'b'))).toBe('');
     expect(h.sent.sort()).toEqual(['update K', 'update N', 'update Y']);
@@ -549,7 +551,7 @@ it.each([false, true])(
     }
     expect(said[0]).toMatch(/^ok:.*left the update of this nested stack unfinished.*in one deploy/s);
     for (const later of said.slice(1)) {
-      expect(later).toMatch(/^refused:.*deploy a change to C in the SAME run as Child/s);
+      expect(later).toMatch(/^ok:.*Child: Parameters was not sent: cdkd cannot read C\.Secret again.*change a property of C in the next deploy/s);
     }
     expect(await run(h, stack('other', 'c'))).toBe('');
     expect(valueOf(h, 'K')).toBe(VALUES['other']);

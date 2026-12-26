@@ -302,7 +302,8 @@ function engine(levels: string[][], given: EngineOptions = {}): Engine {
     },
     getAttribute: async (physicalId: string, _type: string, attribute: string) =>
       live.get(physicalId)?.[attribute],
-    readCurrentState: async (physicalId: string) => {
+    readCurrentState: async (physicalId: string, _logicalId?: string, resourceType = '') => {
+      if (resourceType.startsWith('Custom::')) return undefined;
       const read = structuredClone(live.get(physicalId));
       for (const key of given.unreadable ?? []) delete read?.[key];
       return read;
@@ -1023,7 +1024,7 @@ describe('what is not a repeated secret', () => {
     expect(read.every((line) => line.includes('public-image-id'))).toBe(true);
   });
 
-  it('a masked attribute of a custom resource is still refused, not evaluated', async () => {
+  it('a masked attribute of a custom resource is named, not evaluated', async () => {
     const e = engine([['P'], ['R']]);
     const template = (description: string): CloudFormationTemplate =>
       ({
@@ -1035,7 +1036,9 @@ describe('what is not a repeated secret', () => {
     await e.deploy(template('a'));
     expect(e.state().resources['P']!.attributes!['Value']).toBe('***');
     e.ops.length = 0;
-    await expect(e.deploy(template('b'))).rejects.toThrow();
+    H.lines.length = 0;
+    await e.deploy(template('b'));
+    expect(H.lines.join('\n')).toContain('R: Value was not sent: cdkd cannot read P.Value again');
     expect(e.ops).not.toContain('update R');
   });
 
@@ -1778,20 +1781,17 @@ describe('a recorded reference inside an attribute no property names', () => {
     return stack({ P: parameter(TOKEN), R: reader });
   };
 
-  it('an edited reader is refused, not sent the text of the reference', async () => {
+  it('an edited reader is named, not sent the text of the reference', async () => {
     const e = engine([['P'], ['R']], { attributesOf });
     await e.deploy(template('a'));
     expect(e.state().resources['P']!.attributes!['Arn']).toContain(TOKEN);
     e.ops.length = 0;
     H.lines.length = 0;
-    const failure = await e.deploy(template('b')).then(
-      () => undefined,
-      (error: unknown) => error
-    );
-    expect(failure).toBeDefined();
-    expect(H.lines.join('\n')).toContain('cdkd does not send the text of the reference to AWS');
+    await e.deploy(template('b'));
+    expect(H.lines.join('\n')).toContain('R: Value was not sent: cdkd cannot read P.Arn again');
+    expect(H.lines.join('\n')).toContain('No other change of R was sent either');
     expect(e.ops).toEqual([]);
-    expect(leaks(e, ['QZXWVUTSRP'], failure)).toEqual([]);
+    expect(leaks(e, ['QZXWVUTSRP'], undefined)).toEqual([]);
   });
 
   it('an edited reader gets the real value where the physical id proves it', async () => {
@@ -3113,13 +3113,12 @@ describe('a piece of a secret an attribute returns', () => {
           let supply = 'b';
           if (e.sent.get(refused)!['Value'] !== real(MOVED)) {
             supply = 'c';
-            // Nothing supplies a credential AWS returned once: a refusal would stop every deploy.
-            const named = kindName === 'accessKey' ? new RegExp(`^${refused}: Value was not sent: .* change its Serial`) : undefined;
+            const how = kindName === 'accessKey' ? 'change its Serial' : 'change a property of ';
+            const named = new RegExp(`^${refused}: Value was not sent: .*${how}`);
             for (const again of [false, true]) {
               const result = again ? ((H.lines.length = 0), await run(template('b'))) : retried;
-              if (named === undefined) expect(String(result)).toMatch(new RegExp(`ERR .*Cannot resolve .* for ${refused}`));
-              else expect(String(result)).not.toMatch(/^ERR/);
-              if (named !== undefined) expect(H.lines.some((text) => named.test(text))).toBe(true);
+              expect(String(result)).not.toMatch(/^ERR/);
+              expect(H.lines.some((text) => named.test(text))).toBe(true);
             }
             const supplied = await run(template('c'));
             expect(String(supplied)).not.toMatch(/^ERR/);
@@ -3141,15 +3140,17 @@ describe('a piece of a secret an attribute returns', () => {
             return text.includes(real(MOVED)) || spellings(MOVED).some((spelling) => text.includes(spelling));
           };
           const behind = ['P', 'R', 'Z'].filter(holds);
+          H.lines.length = 0;
           const result = await run(template());
           expect(leaks(e, spellings(HELD, MOVED), result)).toEqual([]);
-          if (!String(result).startsWith('ERR')) {
+          expect(String(result)).not.toMatch(/^ERR/);
+          if (!H.lines.some((text) => text.includes(' was not sent: '))) {
             const value = real(behind.length > 0 ? MOVED : HELD);
             for (const id of ['R', 'Z']) expect(e.sent.get(id)!['Value'], id).toBe(value);
             return;
           }
           // Only a custom resource cannot supply its value again.
-          expect(String(result)).toContain(`Cannot resolve C.Secret for ${behind[0]}`);
+          expect(H.lines.join('\n')).toContain('was not sent: cdkd cannot read C.Secret again');
           const supplied = await run(template('c'));
           expect(String(supplied)).not.toMatch(/^ERR/);
           for (const id of ['R', 'Z']) expect(e.sent.get(id)!['Value'], id).toBe(real(MOVED));

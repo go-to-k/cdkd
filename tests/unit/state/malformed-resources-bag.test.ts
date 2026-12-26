@@ -5653,11 +5653,6 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
         'in-memory map read back by that name, and a logical ID holds no `~`',
     ],
     [
-      'src/deployment/deploy-engine/update/unsent-credential-reads.ts',
-      1,
-      'an attribute named `<logicalId>.<attribute>` in a warning only',
-    ],
-    [
       'src/provisioning/cloud-control/handler-settle.ts',
       1,
       'the NotStabilized re-send budget key `<type>\\0<physicalId>\\0<region>` and its ' +
