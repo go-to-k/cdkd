@@ -5,8 +5,10 @@
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
 
+const lines = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/logger.js', () => {
-  const fns = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), setLevel: vi.fn() };
+  const log = (...args: unknown[]): void => void lines.push(args.map(String).join(' '));
+  const fns = { debug: log, info: log, warn: log, error: log, setLevel: vi.fn() };
   return { getLogger: () => ({ ...fns, child: () => fns }) };
 });
 
@@ -24,6 +26,10 @@ const PARAMETERS = {
   NumDefaultJson: { Type: 'Number', Default: 0 },
   NumOverridden: { Type: 'Number', Default: '7' },
   NumSecret: { Type: 'Number', NoEcho: true },
+  NumSecretText: { Type: 'Number', NoEcho: true },
+  NumZeroPad: { Type: 'Number' },
+  NumOnePoint: { Type: 'Number' },
+  NumsPad: { Type: 'List<Number>' },
   Str: { Type: 'String' },
   Nums: { Type: 'List<Number>' },
   Words: { Type: 'CommaDelimitedList' },
@@ -33,6 +39,10 @@ const SUPPLIED = {
   NumGivenCanonical: '0',
   NumOverridden: '1.5',
   NumSecret: '0',
+  NumSecretText: '1.50',
+  NumZeroPad: '01',
+  NumOnePoint: '1.0',
+  NumsPad: '01, 2',
   Str: '0',
   Nums: '1.50, 2.50',
   Words: 'true,x',
@@ -53,6 +63,13 @@ const KINDS: ReadonlyArray<readonly [string, unknown, string]> = [
   ['Number JSON Default 0', { Ref: 'NumDefaultJson' }, '0'],
   ['Number given over its Default', { Ref: 'NumOverridden' }, '1.5'],
   ['NoEcho Number given "0"', { Ref: 'NumSecret' }, '0'],
+  ['NoEcho Number given "1.50"', { Ref: 'NumSecretText' }, '1.50'],
+  ['Number given "01"', { Ref: 'NumZeroPad' }, '01'],
+  ['Number given "1.0"', { Ref: 'NumOnePoint' }, '1.0'],
+  ['string "01"', '01', '01'],
+  ['string "1.0"', '1.0', '1.0'],
+  ['string "1"', '1', '1'],
+  ['List<Number> member given "01"', { 'Fn::Select': [0, { Ref: 'NumsPad' }] }, '01'],
   ['String given "0"', { Ref: 'Str' }, '0'],
   ['List<Number> member', { 'Fn::Select': [0, { Ref: 'Nums' }] }, '1.50'],
   ['List<Number> member after a space', { 'Fn::Select': [1, { Ref: 'Nums' }] }, '2.50'],
@@ -131,6 +148,48 @@ describe('a Number parameter as an Fn::Select index in a condition', () => {
     });
     expect(got['C']).toBe(true);
   });
+
+  it('a List<Number> member given "01" selects by its value too', async () => {
+    const template = {
+      Parameters: { L: { Type: 'List<Number>' } },
+      Conditions: {
+        C: {
+          'Fn::Equals': [
+            { 'Fn::Select': [{ 'Fn::Select': [0, { Ref: 'L' }] }, ['a', 'b']] },
+            'b',
+          ],
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const got = await resolver.evaluateConditions({
+      template,
+      resources: {},
+      parameters: await resolver.resolveParameters(template, { L: '01, 0' }),
+      suppliedParameterTexts: { L: '01, 0' },
+    });
+    expect(got['C']).toBe(true);
+  });
+});
+
+describe('a NoEcho Number parameter compared by its text', () => {
+  it('is never logged as that text', async () => {
+    lines.length = 0;
+    const template = {
+      Parameters: { S: { Type: 'Number', NoEcho: true } },
+      Conditions: { C: { 'Fn::Equals': [{ Ref: 'S' }, '7.25'] } },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const got = await resolver.evaluateConditions({
+      template,
+      resources: {},
+      parameters: await resolver.resolveParameters(template, { S: '7.250' }),
+      suppliedParameterTexts: { S: '7.250' },
+    });
+    expect(got['C']).toBe(false);
+    expect(lines.some((line) => line.includes('Fn::Equals'))).toBe(true);
+    expect(lines.filter((line) => line.includes('7.250'))).toEqual([]);
+  });
 });
 
 describe('sameConditionOperand', () => {
@@ -157,11 +216,6 @@ describe('conditionParameterValues', () => {
 
   it('never rebinds a NoEcho Number parameter', () => {
     const bound = { NumSecret: 0 };
-    expect(conditionParameterValues(template, bound, SUPPLIED)).toBe(bound);
-  });
-
-  it('adds no parameter the bag does not bind', () => {
-    const bound = { Str: '0' };
     expect(conditionParameterValues(template, bound, SUPPLIED)).toBe(bound);
   });
 

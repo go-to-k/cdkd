@@ -47,8 +47,10 @@ export class DeployedParameters {
     return new DeployedParameters(undefined);
   }
 
-  /** For an SSM-typed parameter compare the resolved value: `ParameterValue` is only the SSM key. */
-  /** `boundText` is the text `bound` came from: Conditions compare a Number by its text. */
+  /**
+   * An SSM-typed parameter compares the resolved value (`ParameterValue` is only the key); a Number
+   * also its text, `boundText`, which Conditions compare.
+   */
   provablyEquals(name: string, type: unknown, bound: unknown, boundText?: string): boolean {
     const entry = this.#entries?.get(name);
     if (entry === undefined || typeof type !== 'string') return false;

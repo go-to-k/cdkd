@@ -5,7 +5,7 @@ import { stripControlChars } from '../../utils/regexp.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { withSharedDrainBudget } from '../drain-budget.js';
 import { recordAssumedConditions } from '../assumed-conditions.js';
-import { conditionParameterValues } from '../scalar-spelling.js';
+import { conditionParameterValues, heldParameterTexts } from '../scalar-spelling.js';
 import { ssmResolvedValueType, ssmTypeRefusal } from '../../utils/parameter-types.js';
 import {
   maskSecretsInText,
@@ -212,10 +212,16 @@ export async function evaluateConditions(
     context.parameters,
     context.suppliedParameterTexts
   );
-  const conditionContext: ResolverContext =
-    conditionParameters === context.parameters
-      ? maskingContext
-      : { ...maskingContext, parameters: conditionParameters! };
+  const heldTexts = heldParameterTexts(
+    context.template,
+    context.parameters,
+    context.suppliedParameterTexts
+  );
+  const conditionContext: ResolverContext = {
+    ...maskingContext,
+    ...(conditionParameters !== context.parameters && { parameters: conditionParameters! }),
+    ...(heldTexts.size > 0 && { heldParameterTexts: heldTexts }),
+  };
 
   const inProgress = new Set<string>();
 

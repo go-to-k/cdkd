@@ -78,6 +78,8 @@ export interface ResolverContext {
   parameters?: Record<string, unknown>;
   /** The texts `parameters` were bound from; Conditions read a Number parameter as its text. */
   suppliedParameterTexts?: Readonly<Record<string, string>>;
+  /** Compared by `Fn::Equals` only, never served: it can hold a NoEcho parameter's text. */
+  heldParameterTexts?: ReadonlyMap<string, string | readonly string[]>;
   conditions?: Record<string, boolean>;
   stateBackend?: S3StateBackend;
   stackName?: string;

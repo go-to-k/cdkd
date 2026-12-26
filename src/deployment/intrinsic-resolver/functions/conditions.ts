@@ -7,7 +7,7 @@ import { IntrinsicResolutionRefusalError } from '../../../utils/error-handler.js
 import { type ResolverContext } from '../support.js';
 import { recordTakenIfBranchIn } from '../parameter-secrets.js';
 import { recordIntrinsicLeafResolutionAs } from '../../secret-redaction.js';
-import { sameConditionOperand } from '../../scalar-spelling.js';
+import { heldOperandText, sameConditionOperand } from '../../scalar-spelling.js';
 
 export async function resolveIf(
   resolver: IntrinsicFunctionResolver,
@@ -76,7 +76,11 @@ export async function resolveEquals(
   const resolved1 = await resolver.resolveValue(value1, context);
   const resolved2 = await resolver.resolveValue(value2, context);
 
-  const result = sameConditionOperand(resolved1, resolved2);
+  const held = context.heldParameterTexts;
+  const result = sameConditionOperand(
+    heldOperandText(value1, held) ?? resolved1,
+    heldOperandText(value2, held) ?? resolved2
+  );
 
   resolver.logger.debug(
     `Resolved Fn::Equals: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, resolved1, context)), context, { structured: true })} === ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, resolved2, context)), context, { structured: true })} resolved to ${logOperand(resolver, String(result), context, { render: String })}`

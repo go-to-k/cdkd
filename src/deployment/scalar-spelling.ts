@@ -43,34 +43,88 @@ function spelledMember(text: string, value: unknown): unknown {
   return Number.isInteger(value) && text !== String(value) ? value : text;
 }
 
+interface BoundText {
+  readonly text: string | string[];
+  readonly value: unknown;
+  readonly noEcho: boolean;
+}
+
+function boundTexts(
+  template: CloudFormationTemplate,
+  bound: Record<string, unknown> | undefined,
+  supplied: Readonly<Record<string, string>> | undefined
+): Map<string, BoundText> {
+  const out = new Map<string, BoundText>();
+  const declared = template.Parameters;
+  if (bound === undefined || declared === null || typeof declared !== 'object') return out;
+  const raw = rawParameterValues(template, supplied);
+  for (const [name, definition] of Object.entries(declared)) {
+    const type = (definition as ParameterDefinition | undefined)?.Type;
+    if (type !== 'Number' && type !== 'List<Number>') continue;
+    const text = raw.get(name);
+    if (text === undefined) continue;
+    const value = Object.hasOwn(bound, name) ? bound[name] : undefined;
+    if (!isDeepStrictEqual(coerceParameterTypedValue(text, type), value)) continue;
+    out.set(name, {
+      text: type === 'Number' ? text : text.split(',').map((item) => item.trim()),
+      value,
+      noEcho: declaresNoEcho(definition),
+    });
+  }
+  return out;
+}
+
 /**
- * Conditions read a Number / List<Number> parameter as the text it was bound from. NoEcho ones
- * stay bound: their text would be recorded as a secret.
+ * Conditions read a Number / List<Number> parameter as the text it was bound from. A NoEcho one
+ * stays bound, as the value served is recorded as a secret; `heldParameterTexts` holds its text.
  */
 export function conditionParameterValues(
   template: CloudFormationTemplate,
   bound: Record<string, unknown> | undefined,
   supplied: Readonly<Record<string, string>> | undefined
 ): Record<string, unknown> | undefined {
-  if (bound === undefined) return undefined;
-  const declared = template.Parameters;
-  if (declared === null || typeof declared !== 'object') return bound;
-  const raw = rawParameterValues(template, supplied);
   let spelled: Record<string, unknown> | undefined;
-  for (const [name, definition] of Object.entries(declared)) {
-    const type = (definition as ParameterDefinition | undefined)?.Type;
-    if (type !== 'Number' && type !== 'List<Number>') continue;
-    if (declaresNoEcho(definition) || !Object.hasOwn(bound, name)) continue;
-    const text = raw.get(name);
-    if (text === undefined) continue;
-    const value = bound[name];
-    if (!isDeepStrictEqual(coerceParameterTypedValue(text, type), value)) continue;
+  for (const [name, { text, value, noEcho }] of boundTexts(template, bound, supplied)) {
+    if (noEcho) continue;
     // Null prototype: a parameter may be named __proto__.
     spelled ??= Object.assign(Object.create(null) as Record<string, unknown>, bound);
-    spelled[name] =
-      type === 'Number'
-        ? spelledMember(text, value)
-        : text.split(',').map((item, i) => spelledMember(item.trim(), (value as unknown[])[i]));
+    spelled[name] = Array.isArray(text)
+      ? text.map((item, i) => spelledMember(item, (value as unknown[])[i]))
+      : spelledMember(text, value);
   }
   return spelled ?? bound;
+}
+
+/** The texts of parameters whose condition-scope value is not their text, for `Fn::Equals`. */
+export function heldParameterTexts(
+  template: CloudFormationTemplate,
+  bound: Record<string, unknown> | undefined,
+  supplied: Readonly<Record<string, string>> | undefined
+): ReadonlyMap<string, string | readonly string[]> {
+  const held = new Map<string, string | readonly string[]>();
+  for (const [name, { text, value, noEcho }] of boundTexts(template, bound, supplied)) {
+    const kept = Array.isArray(text)
+      ? text.some((item, i) => spelledMember(item, (value as unknown[])[i]) !== item)
+      : spelledMember(text, value) !== text;
+    if (noEcho || kept) held.set(name, text);
+  }
+  return held;
+}
+
+/** A `Ref` to a held parameter, or a literal-index `Fn::Select` over one, compares by its text. */
+export function heldOperandText(
+  operand: unknown,
+  held: ReadonlyMap<string, string | readonly string[]> | undefined
+): string | readonly string[] | undefined {
+  if (held === undefined || held.size === 0) return undefined;
+  if (operand === null || typeof operand !== 'object' || Array.isArray(operand)) return undefined;
+  const record = operand as Record<string, unknown>;
+  if (Object.keys(record).length !== 1) return undefined;
+  if (typeof record['Ref'] === 'string') return held.get(record['Ref']);
+  const select = record['Fn::Select'];
+  if (!Array.isArray(select) || select.length !== 2) return undefined;
+  const [index, list] = select as [unknown, unknown];
+  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) return undefined;
+  const ref = heldOperandText(list, held);
+  return Array.isArray(ref) ? (ref as readonly string[])[index] : undefined;
 }
