@@ -63,8 +63,28 @@ export function withoutEarlierPublicLeaves(
     if (value === undefined || holdsMaskLeaf(value)) return true;
     const resolved = valueAtCoordinate(evidence.resolved, coordinate);
     if (keyOrderFreeJson(value) === keyOrderFreeJson(resolved)) return true;
-    const text = typeof value === 'string' ? value : JSON.stringify(value);
-    if (typeof text !== 'string') return true;
-    return evidence.needles.some((needle) => text.includes(needle) || needle.includes(text));
+    const texts = scalarTextsOf(value);
+    if (texts.length === 0) return true;
+    return texts.some((text) =>
+      evidence.needles.some((needle) => text.includes(needle) || needle.includes(text))
+    );
   });
+}
+
+/** Every scalar and key under `value` as text, so a secret needing JSON escapes is still found. */
+function scalarTextsOf(value: unknown): string[] {
+  const texts: string[] = [];
+  const seen = new Set<object>();
+  const walk = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') {
+      texts.push(String(node));
+      return;
+    }
+    if (seen.has(node)) return;
+    seen.add(node);
+    if (!Array.isArray(node)) texts.push(...Object.keys(node));
+    for (const child of Array.isArray(node) ? node : Object.values(node)) walk(child);
+  };
+  walk(value);
+  return texts;
 }

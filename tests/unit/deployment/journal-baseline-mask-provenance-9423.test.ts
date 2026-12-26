@@ -271,6 +271,24 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
     }
   });
 
+  it.each([
+    ['an object holding a secret that JSON escapes', 'q"uo\\te9423', { Doc: 'x-q"uo\\te9423-y' }],
+    ['a number spelling the secret', '5432', 5432],
+  ])('%s stays masked', (_name, secret, previous) => {
+    const type = 'AWS::Test::Thing9423';
+    const engine = engineFor(type, 'Doc');
+    engine.noEchoRun.constructPathTemplate = {
+      Parameters: { Tok: { Type: 'String', NoEcho: true } },
+      Resources: { R: { Type: type, Properties: { Doc: { Ref: 'Tok' } } } },
+    } as never;
+    engine.secretsRun.fingerprintNoEchoValues = new Map([[secret, secret]]);
+    engine.secretsRun.perResourceSecrets.set('R', new Map([[secret, secret]]));
+    engine.attemptedResolvedProps.set('R', { Doc: secret });
+    const restored = journaled(engine, type, { Doc: previous });
+    expect(JSON.stringify(restored.properties)).not.toMatch(/te9423|5432/);
+    expect(restored.noEchoLeaves?.length).toBe(1);
+  });
+
   it('a mask already at the position stays listed', () => {
     const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
     expect(journaled(engineFor(type, key), type, { [key]: '***' }).noEchoLeaves).toEqual([[key]]);
