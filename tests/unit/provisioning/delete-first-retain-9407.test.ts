@@ -31,14 +31,19 @@ const record = (name: string, type = 'A') => ({
   ResourceRecords: ['192.0.2.1'],
 });
 
-function route53(live: boolean) {
+/** `live`: every name is live, none, or only the names listed. */
+function route53(live: boolean | readonly string[]) {
   const provider = new Route53Provider();
   const batches: string[][] = [];
   const send = vi.fn(async (command: { constructor: { name: string }; input: unknown }) => {
     if (command.constructor.name === 'ListResourceRecordSetsCommand') {
       const input = command.input as { StartRecordName: string; StartRecordType: string };
       return {
-        ResourceRecordSets: live
+        ResourceRecordSets: (
+          Array.isArray(live)
+            ? live.includes(input.StartRecordName.replace(/\.$/, ''))
+            : live
+        )
           ? [
               {
                 Name: input.StartRecordName.endsWith('.')
@@ -154,6 +159,34 @@ describe('Route 53 record set under Retain (#9407)', () => {
       wasReplaced: false,
       sentNothing: true,
     });
+  });
+
+  it("a rollback revert whose own name is not live re-creates it", async () => {
+    const { provider, batches } = route53(['b.example.com']);
+    const result = await provider.update(
+      'Rec',
+      'Z1|a.example.com|A',
+      'AWS::Route53::RecordSet',
+      record('a.example.com'),
+      record('b.example.com'),
+      { ...retain(), replayingState: true }
+    );
+    expect(batches).toEqual([['CREATE a.example.com']]);
+    expect(result.sentNothing).toBeUndefined();
+  });
+
+  it('a rollback revert whose own name is live sends nothing though the renamed one is gone', async () => {
+    const { provider, batches } = route53(['a.example.com']);
+    const result = await provider.update(
+      'Rec',
+      'Z1|a.example.com|A',
+      'AWS::Route53::RecordSet',
+      record('a.example.com'),
+      record('b.example.com'),
+      { ...retain(), replayingState: true }
+    );
+    expect(batches).toEqual([]);
+    expect(result.sentNothing).toBe(true);
   });
 
   it('without Retain a rename still swaps the records in one batch', async () => {
@@ -294,6 +327,22 @@ describe('security group ingress under Retain, without a write to AWS (#9407)', 
     expect(order).toEqual(['create-first', 'create']);
     expect(result).toMatchObject({ wasReplaced: true, nothingRetained: true });
     expect(result.oldRetained).toBeUndefined();
+  });
+
+  it('refuses when the desired rule is unreadable, so cdkd cannot tell it differs', async () => {
+    const order: string[] = [];
+    const provider = await ec2(order);
+    await expect(
+      provider.update(
+        'Rule',
+        'sg-1|tcp|80|80',
+        'AWS::EC2::SecurityGroupIngress',
+        { ...rule, CidrIp: '***' },
+        rule,
+        retain(order)
+      )
+    ).rejects.toThrow(/UpdateReplacePolicy: Retain keeps the old rule.*Nothing was changed/s);
+    expect(order).toEqual([]);
   });
 
   it('refuses when the recorded rule is unreadable, so cdkd cannot tell the new one differs', async () => {

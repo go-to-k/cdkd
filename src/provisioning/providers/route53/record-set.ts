@@ -238,19 +238,20 @@ export async function updateRecordSet(
         safeMsg`Record set ${logicalId}: the previous record is not live in ${hostedZoneId}; writing the renamed record only`
       );
     }
-    // A rollback revert of a Retain rename: the record's own name is live, kept by Retain. A CREATE
-    // would collide, and the renamed record may be another owner's, so nothing is sent.
+    // A rollback revert of a Retain rename whose own name is live, kept by Retain: a CREATE would
+    // collide, and the renamed record may be another owner's, so nothing is sent.
     if (
       keepOld &&
-      liveOldRecord &&
       context?.replayingState === true &&
       (await this.findLiveRecordSet(hostedZoneId, properties)) !== undefined
     ) {
       const mask = context.maskSecrets ?? ((text: string) => text);
       this.logger.warn(
         mask(
-          safeMsg`Record set ${logicalId}: ${recordName} is live, kept by UpdateReplacePolicy: Retain, so the rollback sent no change. ` +
-            safeMsg`${String(previousProperties['Name'])} is left as it is, tracked by no record: delete it yourself if this deploy created it.`
+          safeMsg`Record set ${logicalId}: ${recordName} is live, kept by UpdateReplacePolicy: Retain, so the rollback sent no change.` +
+            (liveOldRecord
+              ? safeMsg` ${String(previousProperties['Name'])} is left as it is, tracked by no record: delete it yourself if this deploy created it.`
+              : '')
         )
       );
       return { physicalId, wasReplaced: false, sentNothing: true, attributes: {} };

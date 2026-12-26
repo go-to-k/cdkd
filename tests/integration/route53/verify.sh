@@ -57,9 +57,9 @@ KEPT_RECORD_NAME="kept.cdkd-test-${ACCOUNT_ID}.internal."
 ZONE_ID=""
 # The Retain survivor of RetainRenameRecord's rename (#9407): no record tracks it, and the zone's
 # delete refuses while it is there.
-delete_kept_record() { # usage: delete_kept_record <hosted zone id>
+delete_kept_record() { # usage: delete_kept_record <hosted zone id> [record name]
   aws route53 change-resource-record-sets --hosted-zone-id "$1" --region "${REGION}" \
-    --change-batch "{\"Changes\":[{\"Action\":\"DELETE\",\"ResourceRecordSet\":{\"Name\":\"${KEPT_RECORD_NAME}\",\"Type\":\"A\",\"TTL\":60,\"ResourceRecords\":[{\"Value\":\"192.0.2.10\"}]}}]}" \
+    --change-batch "{\"Changes\":[{\"Action\":\"DELETE\",\"ResourceRecordSet\":{\"Name\":\"${2:-${KEPT_RECORD_NAME}}\",\"Type\":\"A\",\"TTL\":60,\"ResourceRecords\":[{\"Value\":\"192.0.2.10\"}]}}]}" \
     --output json
 }
 
@@ -79,6 +79,8 @@ cleanup() {
   fi
   if [ -n "${ZONE_ID:-}" ]; then
     delete_kept_record "${ZONE_ID}" >/dev/null 2>&1 || true
+    # A failed run can leave the renamed record untracked too; state destroy reads a gone one as deleted.
+    delete_kept_record "${ZONE_ID}" "kept-renamed.cdkd-test-${ACCOUNT_ID}.internal." >/dev/null 2>&1 || true
   fi
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     # `state destroy` rejects `--force`. A failed destroy must keep state, or AWS resources are
