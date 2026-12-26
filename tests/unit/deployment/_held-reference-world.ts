@@ -146,7 +146,12 @@ export class World {
         note('create', id, props);
         return {
           physicalId: String(props['QueueName'] ?? `${id}-${randomUUID()}`),
-          attributes: id === 'Role' ? { Arn: `arn:aws:iam::123456789012:role/${id}` } : {},
+          attributes:
+            id === 'Role'
+              ? { Arn: `arn:aws:iam::123456789012:role/${id}` }
+              : id === 'Topic'
+                ? { TopicArn: `arn:aws:sns:${REGION}:123456789012:${String(props['TopicName'])}` }
+                : {},
           ...answered(id, props),
         };
       },

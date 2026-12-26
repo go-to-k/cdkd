@@ -463,7 +463,7 @@ async function stackDiffOf(
         resolve: resolveFn,
         compareProperties: comparingQuietly(diffCalculator),
         isInheritedSecret: (token) =>
-          secretStandInTokens?.has(token) === true ||
+          [secretStandInTokens, options.handedDownTokens].some((set) => set?.has(token)) ||
           standsForInheritedSecret(inheritedForResolver, token),
         inheritedProvenance: options.inheritedReferenceProvenance,
         region,

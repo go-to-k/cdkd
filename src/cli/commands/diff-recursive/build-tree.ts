@@ -374,6 +374,7 @@ export async function buildDiffTree(args: {
           ...(inheritedNoEchoParameters && { inheritedNoEchoParameters }),
           ...(inheritedNoEchoParametersAnyVerdict && { inheritedNoEchoParametersAnyVerdict }),
           ...(inheritedReferenceProvenance && { inheritedReferenceProvenance }),
+          ...(handedDownTokens && { handedDownTokens }),
           ...(earlier && { earlier }),
           ...(inheritedInputs && { inheritedInputs }),
           ...(inheritedSecretTokens && { inheritedSecretTokens }),
