@@ -11444,6 +11444,7 @@
         "custom-resource-getatt-data",
         "custom-resource-inline-response-module",
         "custom-resource-masked-service-token",
+        "custom-resource-noecho-answer",
         "custom-resource-noecho-nested",
         "custom-resource-payload-types",
         "custom-resource-physid-replace",
@@ -11702,6 +11703,9 @@
         "custom-resource-masked-service-token": [
           "l2",
           "literal"
+        ],
+        "custom-resource-noecho-answer": [
+          "l2"
         ],
         "custom-resource-noecho-nested": [
           "l2",
@@ -16999,6 +17003,7 @@
     "AWS::Glue::DataQualityRuleset",
     "AWS::Glue::Registry",
     "AWS::Glue::Schema",
+    "AWS::Glue::SchemaVersion",
     "AWS::GroundStation::Config",
     "AWS::GuardDuty::Detector",
     "AWS::HealthImaging::Datastore",

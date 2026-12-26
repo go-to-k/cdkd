@@ -156,7 +156,10 @@ interface Delegators {
     logicalId: string,
     operation: string,
     timeoutMs?: number,
-    useBackoff?: boolean
+    useBackoff?: boolean,
+    uploadRefused?: boolean,
+    cutShort?: boolean,
+    mask?: (t: string) => string
   ): Promise<unknown>;
 }
 
@@ -303,8 +306,10 @@ describe('the dispatch hands its logical id, operation and target on', () => {
     const poll = vi
       .spyOn(p, 'pollS3Response')
       .mockResolvedValue({ Status: 'SUCCESS' } as never);
-    await p.sendRequest(TOPIC, { a: 1 }, 'key', 'MyRes', 'Create', () => undefined, undefined);
-    expect(poll).toHaveBeenCalledWith('key', 'MyRes', 'Create');
+    const mask = (text: string): string => text;
+    await p.sendRequest(TOPIC, { a: 1 }, 'key', 'MyRes', 'Create', () => undefined, mask);
+    expect(poll.mock.calls[0]?.slice(0, 3)).toEqual(['key', 'MyRes', 'Create']);
+    expect(poll.mock.calls[0]?.[7]).toBe(mask);
   });
 
   it('sendRequest (Lambda): reads the response for the given logical id and operation', async () => {
@@ -362,8 +367,10 @@ describe('the response path hands its logical id and operation on', () => {
     const poll = vi
       .spyOn(p, 'pollS3Response')
       .mockResolvedValue({ Status: 'SUCCESS' } as never);
-    await p.getCustomResourceResponse({}, 'key', 'MyRes', 'Delete', undefined);
+    const mask = (text: string): string => text;
+    await p.getCustomResourceResponse({}, 'key', 'MyRes', 'Delete', mask);
     expect(poll.mock.calls[0]?.slice(0, 3)).toEqual(['key', 'MyRes', 'Delete']);
+    expect(poll.mock.calls[0]?.[7]).toBe(mask);
   });
 
   it('getCustomResourceResponse: an explicit larger --resource-timeout raises the async wait (#8742)', async () => {

@@ -211,7 +211,8 @@ export async function create(
     const physicalId: string = respondedPhysicalId(cfnResponse) ?? logicalId;
     const attributes: Record<string, unknown> = cfnResponse.Data || {};
 
-    this.logger.debug(`Successfully created custom resource ${logicalId}: ${physicalId}`);
+    const show = maskerOrIdentity(context?.maskSecrets);
+    this.logger.debug(show(`Successfully created custom resource ${logicalId}: ${physicalId}`));
 
     // Do not mask NoEcho attributes here: Fn::GetAtt must deliver the clear value, as
     // CloudFormation does.
@@ -248,7 +249,8 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  this.logger.debug(`Updating custom resource ${logicalId}: ${physicalId} (${resourceType})`);
+  const show = maskerOrIdentity(context?.maskSecrets);
+  this.logger.debug(show(`Updating custom resource ${logicalId}: ${physicalId} (${resourceType})`));
 
   const serviceToken = properties['ServiceToken'];
 
@@ -308,7 +310,9 @@ export async function update(
     const attributes: Record<string, unknown> = cfnResponse.Data || {};
 
     this.logger.debug(
-      `Successfully updated custom resource ${logicalId}: ${newPhysicalId}${wasReplaced ? ' (replaced)' : ''}`
+      show(
+        `Successfully updated custom resource ${logicalId}: ${newPhysicalId}${wasReplaced ? ' (replaced)' : ''}`
+      )
     );
 
     return {

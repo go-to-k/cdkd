@@ -124,7 +124,10 @@ import {
 import { withoutEmptyNestedName } from './resource-name.js';
 import { registryDriftUnorderedPaths } from './registry-unordered-paths.js';
 import { alignCidrSpellings } from './providers/ec2/cidr-spelling.js';
-import { withLateServiceDefaultsSettled } from './cloud-control/late-service-defaults.js';
+import {
+  withLateServiceDefaultsSettled,
+  withSiblingDerivedMembersLive,
+} from './cloud-control/late-service-defaults.js';
 import { projectInstanceEbsBag } from './providers/ec2/instance-drift-ebs.js';
 import { enrichResourceAttributes } from './cloud-control/enrich.js';
 import {
@@ -827,6 +830,7 @@ export class CloudControlProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     baseline = withLateServiceDefaultsSettled(resourceType, baseline, aws, properties ?? {});
+    baseline = withSiblingDerivedMembersLive(resourceType, baseline, aws, properties ?? {});
     const aligned = alignCidrSpellings(resourceType, baseline, aws);
     if (isRdsParameterGroup(resourceType)) {
       const io = {

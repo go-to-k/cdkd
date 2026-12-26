@@ -2,6 +2,7 @@ import { displaySafe } from '../../../utils/display-safe.js';
 import { hasAddressablePhysicalId } from '../../../state/malformed-resources-bag.js';
 import type { AwsAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
 import type { CfnCustomResourceResponse } from './lambda-payload.js';
+import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { CR_LOG_TAIL_BOILERPLATE } from './retry-policy.js';
 
 /**
@@ -66,12 +67,18 @@ export const DESCRIBE_MAX_LINE_CHARS = 1000;
 export const DESCRIBE_MAX_DATA_KEYS = 20;
 
 /** Never log `Data` values, `Reason` or raw body bytes: they can hold secrets. */
-export function describeCfnResponseBody(body: string, parsed: CfnResponseBodyParse): string {
+export function describeCfnResponseBody(
+  body: string,
+  parsed: CfnResponseBodyParse,
+  mask: MaskerFn | undefined
+): string {
   if (parsed.kind !== 'envelope') {
     const shape = parsed.kind === 'unparseable' ? 'unparseable body' : 'JSON body is not an object';
     return `${shape} (${body.length} chars)`;
   }
 
+  // Mask before quoting and capping: an escaped or cut value no longer matches a needle.
+  const show = (text: string): string => capForLog(maskerOrIdentity(mask)(text));
   const envelope = parsed.response as unknown as Record<string, unknown>;
   const status = typeof envelope['Status'] === 'string' ? envelope['Status'] : '<absent>';
   const physicalId =
@@ -85,14 +92,14 @@ export function describeCfnResponseBody(body: string, parsed: CfnResponseBodyPar
     dataPart = 'Data absent';
   } else if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
     const keys = Object.keys(data);
-    const shown = keys.slice(0, DESCRIBE_MAX_DATA_KEYS).map((k) => capForLog(k));
+    const shown = keys.slice(0, DESCRIBE_MAX_DATA_KEYS).map((k) => show(k));
     const omitted = keys.length - shown.length;
     dataPart = `Data keys [${shown.join(', ')}${omitted > 0 ? `, +${omitted} more` : ''}]`;
   } else {
     dataPart = 'Data not an object';
   }
 
-  const line = `Status=${capForLog(status)} PhysicalResourceId=${capForLog(physicalId)} ${dataPart}`;
+  const line = `Status=${show(status)} PhysicalResourceId=${show(physicalId)} ${dataPart}`;
   return line.length > DESCRIBE_MAX_LINE_CHARS
     ? `${line.slice(0, DESCRIBE_MAX_LINE_CHARS)}...(${line.length} chars total)`
     : line;
