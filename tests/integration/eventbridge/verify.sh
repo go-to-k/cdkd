@@ -129,7 +129,7 @@ scheduled_fn() {
 }
 scheduled_env() {
   aws lambda get-function-configuration --function-name "${SCHEDULED_FN}" --region "${REGION}" \
-    | jq -c '.Environment.Variables // {}'
+    | jq -ec 'if .Environment.Error then error("Environment.Error is set: the variables are unreadable") else (.Environment.Variables // {}) end'
 }
 SCHEDULED_FN=$(scheduled_fn)
 PRE_ENV=$(scheduled_env)
@@ -338,7 +338,7 @@ if [ "${RESTORED_DLQ}" != "${BUS_DLQ_ARN}" ]; then
 fi
 echo "    OK: DLQ re-attached"
 
-echo "==> Phase 1.75: removal (drop Description, KmsKeyIdentifier, LogConfig, DeadLetterConfig)"
+echo "==> Phase 1.75: removal (drop Description, KmsKeyIdentifier, LogConfig, DeadLetterConfig, and the Lambda Environment for issue #9359)"
 env -u CDKD_TEST_DLQ_EMPTY CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -384,7 +384,7 @@ if [ "${RM_SOURCE_KEY}" != "${BUS_KEY_ARN}" ]; then
 fi
 echo "    OK: removal: ${SOURCE_KEY_FN} keeps the fixture key after UpdateFunctionCode without SourceKMSKeyArn, as CloudFormation does (issue #5300)"
 
-echo "==> Phase 1.8: attach a DLQ out of band, then drift --revert (issue #7779)"
+echo "==> Phase 1.8: attach a DLQ and add a Lambda variable out of band, then drift --revert (issues #7779, #9359)"
 if ! env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "${LOCAL_DIST}" drift "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
   echo "FAIL: the stack is not drift-clean before the out-of-band DLQ attach (output above); the issue #7779 arm needs a clean baseline" >&2

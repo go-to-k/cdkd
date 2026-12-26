@@ -39,7 +39,8 @@ export function unsetReadSpellings(
   removalDefaults: ReadonlyMap<string, unknown> | undefined,
   read: Readonly<Record<string, unknown>> | undefined
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = Object.fromEntries(removalDefaults ?? []);
+  if (removalDefaults === undefined) return {};
+  const out: Record<string, unknown> = Object.fromEntries(removalDefaults);
   out['VpcConfig'] = UNSET_VPC_CONFIG;
   // AWS reports the default log group beside the format.
   const name = read?.['FunctionName'];

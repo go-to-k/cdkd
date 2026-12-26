@@ -317,7 +317,12 @@ describe('a Lambda read after its Environment removal (go-to-k/cdkd#9359)', () =
 
   it('declares exactly what its read spells for every key once its removal applied', async () => {
     const observed = await readFunction(RESET_FUNCTION);
-    const declared = new LambdaFunctionProvider().readUnsetSpellings(LAMBDA, observed);
+    const provider = new LambdaFunctionProvider();
+    const declared = provider.readUnsetSpellings(LAMBDA, observed);
+    expect(Object.keys(declared).sort()).toEqual(
+      [...provider.removalDefaults.get(LAMBDA)!.keys(), 'VpcConfig'].sort()
+    );
+    expect(provider.readUnsetSpellings('AWS::Other::Type', observed)).toEqual({});
     for (const [key, spelling] of Object.entries(declared)) {
       if (Object.hasOwn(observed, key)) expect([key, observed[key]]).toEqual([key, spelling]);
     }
