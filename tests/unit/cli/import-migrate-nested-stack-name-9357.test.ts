@@ -429,6 +429,30 @@ describe('cdkd import --migrate-from-cloudformation keeps a nested child its Clo
     }
   });
 
+  it('a root whose StackId is unreadable drops the StackId an earlier record carried, and warns', async () => {
+    store.set('P', {
+      version: 16,
+      stackName: 'P',
+      region: 'us-east-1',
+      resources: {},
+      outputs: {},
+      stackInstanceId: '00000000-0000-4000-8000-000000000002',
+      migratedStackId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/Old/55555555-eeee',
+      lastModified: 0,
+    });
+    const t = tree(CHILD_ARN, GRAND_ARN);
+    delete (t as { stackId?: string }).stackId;
+    mockGetCfnResourceTree.mockResolvedValue(t);
+
+    await runImport(['P', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src', '--force']);
+
+    expect('migratedStackId' in saved('P')).toBe(false);
+    expect(saved('P~Child').migratedStackId).toBe(CHILD_ARN);
+    expect(warnSpy.mock.calls.flat().join('\n')).toContain(
+      'Could not read the CloudFormation StackId of stack P;'
+    );
+  });
+
   it('a stack whose StackId is unreadable drops the StackId an earlier record carried, and warns', async () => {
     store.set('P~Child', {
       version: 16,

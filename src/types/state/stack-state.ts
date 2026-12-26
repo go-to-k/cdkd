@@ -99,8 +99,8 @@ export interface StackState {
   migratedStackName?: string;
 
   /**
-   * A stack migrated from CloudFormation: its CloudFormation StackId, whose tail stays its
-   * `AWS::StackId` tail because its resources were built from it.
+   * A stack migrated from CloudFormation: its CloudFormation StackId, which stays its
+   * `AWS::StackId`, whole, because its resources were built from it.
    */
   migratedStackId?: string;
 

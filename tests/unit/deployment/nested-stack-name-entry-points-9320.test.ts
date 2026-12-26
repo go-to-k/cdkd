@@ -32,8 +32,27 @@ vi.mock('../../../src/deployment/intrinsic-resolver/account-drain.js', async (im
 }));
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
-  getAwsClients: () => ({ sts: { send: async () => ({ Account: '123456789012' }) } }),
+  getAwsClients: () => ({
+    sts: { send: async () => ({ Account: '123456789012' }) },
+    secretsManager: {
+      send: async () => ({ SecretString: JSON.stringify({ pw: 'scrub-9363-secret-plaintext-value' }) }),
+      config: { region: () => Promise.resolve('us-east-1') },
+    },
+  }),
 }));
+
+vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => {
+  const actual = (await importOriginal()) as object;
+  class FakeSecretsManagerClient {
+    readonly config = { region: () => Promise.resolve('us-east-1') };
+    constructor(_config?: unknown) {}
+    async send(): Promise<unknown> {
+      return { SecretString: JSON.stringify({ pw: 'scrub-9363-secret-plaintext-value' }) };
+    }
+    destroy(): void {}
+  }
+  return { ...actual, SecretsManagerClient: FakeSecretsManagerClient };
+});
 
 vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
   CloudControlProvider: { isSupportedResourceType: vi.fn(() => true) },
@@ -100,6 +119,12 @@ const { resolvedStackNameFrom, resolvedStackNameOf, stateRecordReader, Unresolve
   '../../../src/state/nested-stack-name.js'
 );
 const { stackIdTailOf } = await import('../../../src/state/stack-id-tail.js');
+const { recordImportedOutputs } = await import('../../../src/cli/commands/import/outputs.js');
+const { bindParametersAndConditions } = await import(
+  '../../../src/cli/commands/diff-recursive/parameters-conditions.js'
+);
+const { scrubStack } = await import('../../../src/cli/commands/scrub.js');
+const { stackNameResolverFor } = await import('../../../src/state/nested-stack-name.js');
 
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -202,6 +227,8 @@ const backend = {
 } as unknown as S3StateBackend;
 
 const NAME = { Ref: 'AWS::StackName' };
+const SCRUB_SECRET = 'scrub-9363-secret-plaintext-value';
+const SCRUB_REF = '{{resolve:secretsmanager:db9363:SecretString:pw::}}';
 const SUB = { 'Fn::Sub': '/${AWS::StackName}/p' };
 const ID = { Ref: 'AWS::StackId' };
 
@@ -455,6 +482,7 @@ const ENTRY_POINTS: Record<string, (recordName: string) => Promise<Resolved>> = 
             ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f',
             N: { 'Fn::Join': ['|', [{ Ref: 'Pw' }, NAME]] },
             S: { 'Fn::Join': ['|', [{ Ref: 'Pw' }, SUB]] },
+            I: { 'Fn::Join': ['|', [{ Ref: 'Pw' }, ID]] },
           },
         },
       },
@@ -473,12 +501,180 @@ const ENTRY_POINTS: Record<string, (recordName: string) => Promise<Resolved>> = 
         ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f',
         N: '***',
         S: '***',
+        I: '***',
       },
-      noEchoLeaves: [['N'], ['S']],
+      noEchoLeaves: [['N'], ['S'], ['I']],
     } as never);
     const leaf = (key: string): unknown =>
       String(values?.leaves.find((l) => l.coordinate[0] === key)?.value).split('|')[1];
+    // It holds no stack record, so it withholds an AWS::StackId coordinate rather than derive one
+    // (#9363).
+    expect(values?.leaves.some((l) => l.coordinate[0] === 'I')).toBe(false);
     return { name: leaf('N'), sub: leaf('S') };
+  },
+
+  'cdkd import outputs pass (recordImportedOutputs)': async (recordName) => {
+    const template = {
+      Resources: {},
+      Outputs: { N: { Value: NAME }, S: { Value: SUB }, I: { Value: ID } },
+    } as unknown as CloudFormationTemplate;
+    const state = structuredClone(RECORDS[recordName]!);
+    await recordImportedOutputs(
+      {
+        stateBackend: backend,
+        lockManager: {} as never,
+        providerRegistry: { getProviderFor: vi.fn() } as never,
+        exportIndexStore: undefined,
+        logger: { warn: vi.fn(), debug: vi.fn() },
+      } as never,
+      recordName,
+      REGION,
+      template,
+      state,
+      null
+    );
+    return { name: state.outputs['N'], sub: state.outputs['S'], id: state.outputs['I'] };
+  },
+
+  'cdkd diff template Rules (bindParametersAndConditions)': async (recordName) => {
+    const state = structuredClone(RECORDS[recordName]!);
+    const assert = (description: string, node: unknown, value: string) => ({
+      Assertions: [{ Assert: { 'Fn::Equals': [node, value] }, AssertDescription: description }],
+    });
+    const template = {
+      Resources: {},
+      Rules: {
+        RName: assert('name-differs', NAME, expectedName(recordName)),
+        RSub: assert('sub-differs', SUB, `/${expectedName(recordName)}/p`),
+        RId: assert('id-differs', ID, expectedId(recordName)),
+        RControl: assert('control-refused', ID, 'never'),
+      },
+    } as unknown as CloudFormationTemplate;
+    const { refusals } = await bindParametersAndConditions({
+      template,
+      parameters: undefined,
+      stackName: recordName,
+      resolvedStackName: stackNameResolverFor(recordName, state, stateRecordReader(backend, REGION)),
+      stateBackend: backend,
+      currentState: state,
+      intrinsicResolver: new IntrinsicFunctionResolver(REGION),
+      inheritedForResolver: undefined,
+      inheritedSecrets: undefined,
+      hiddenParameters: undefined,
+      parentUnresolvedParameters: undefined,
+      attributeHealer: undefined,
+      deployBinds: true,
+      mayWriteSsm: undefined,
+    });
+    const text = refusals.join('\n');
+    // The control proves the rules ran: an unevaluated rule refuses nothing.
+    expect(text).toContain('control-refused');
+    const verdict = (description: string, value: string): string =>
+      text.includes(description) ? `REFUSED ${description}` : value;
+    return {
+      name: verdict('name-differs', expectedName(recordName)),
+      sub: verdict('sub-differs', `/${expectedName(recordName)}/p`),
+      id: verdict('id-differs', expectedId(recordName)),
+    };
+  },
+
+  'cdkd diff conditions (bindParametersAndConditions)': async (recordName) => {
+    const state = structuredClone(RECORDS[recordName]!);
+    const equals = (node: unknown, value: string) => ({ 'Fn::Equals': [node, value] });
+    const template = {
+      Resources: {},
+      Conditions: {
+        CName: equals(NAME, expectedName(recordName)),
+        CSub: equals(SUB, `/${expectedName(recordName)}/p`),
+        CId: equals(ID, expectedId(recordName)),
+      },
+    } as unknown as CloudFormationTemplate;
+    const { conditions } = await bindParametersAndConditions({
+      template,
+      parameters: undefined,
+      stackName: recordName,
+      resolvedStackName: stackNameResolverFor(recordName, state, stateRecordReader(backend, REGION)),
+      stateBackend: backend,
+      currentState: state,
+      intrinsicResolver: new IntrinsicFunctionResolver(REGION),
+      inheritedForResolver: undefined,
+      inheritedSecrets: undefined,
+      hiddenParameters: undefined,
+      parentUnresolvedParameters: undefined,
+      attributeHealer: undefined,
+      deployBinds: false,
+      mayWriteSsm: undefined,
+    });
+    const verdict = (name: string, value: string): string =>
+      conditions?.[name] === true ? value : `FALSE ${name}`;
+    return {
+      name: verdict('CName', expectedName(recordName)),
+      sub: verdict('CSub', `/${expectedName(recordName)}/p`),
+      id: verdict('CId', expectedId(recordName)),
+    };
+  },
+
+  'cdkd scrub (scrubStack)': async (recordName) => {
+    // The stored leaf embeds a secret beside each value: scrub writes its reference back in place
+    // only where it renders the template's value exactly.
+    const join = (node: unknown) => ({ 'Fn::Join': ['|', [SCRUB_REF, node]] });
+    const template = {
+      Resources: {
+        P: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: { Type: 'String', N: join(NAME), S: join(SUB), I: join(ID) },
+        },
+      },
+      Outputs: {},
+    } as unknown as CloudFormationTemplate;
+    const state = structuredClone(RECORDS[recordName]!);
+    state.resources = {
+      P: {
+        physicalId: 'p',
+        resourceType: 'AWS::SSM::Parameter',
+        properties: {
+          Type: 'String',
+          N: `${SCRUB_SECRET}|${expectedName(recordName)}`,
+          S: `${SCRUB_SECRET}|/${expectedName(recordName)}/p`,
+          I: `${SCRUB_SECRET}|${expectedId(recordName)}`,
+        },
+        attributes: {},
+        dependencies: [],
+      },
+    };
+    const saveState = vi.fn(async () => 'etag-2');
+    await scrubStack(
+      { stackName: recordName, template } as never,
+      REGION,
+      {
+        getState: vi.fn(async (name: string) =>
+          name === recordName
+            ? { state: structuredClone(state), etag: 'etag-1' }
+            : Object.hasOwn(RECORDS, name)
+              ? { state: structuredClone(RECORDS[name]) }
+              : null
+        ),
+        saveState,
+        purgeNoncurrentVersions: vi.fn(async () => undefined),
+        listStacks: vi.fn(async () => []),
+      } as never,
+      {
+        acquireLockWithRetry: vi.fn(async () => undefined),
+        listRetiringExports: vi.fn(async () => undefined),
+        releaseLock: vi.fn(async () => undefined),
+      } as never,
+      { dryRun: false, logger: getLogger() } as never
+    );
+    const saved = (saveState.mock.calls.at(-1) as unknown[] | undefined)?.[2] as
+      | StackState
+      | undefined;
+    const props = (saved?.resources['P']?.properties ?? {}) as Record<string, unknown>;
+    expect(JSON.stringify(saved ?? {})).not.toContain(SCRUB_SECRET);
+    const value = (key: string): unknown => {
+      const text = String(props[key]);
+      return text.startsWith(`${SCRUB_REF}|`) ? text.slice(SCRUB_REF.length + 1) : text;
+    };
+    return { name: value('N'), sub: value('S'), id: value('I') };
   },
 
   'cdkd local --from-state (S3LocalStateProvider)': async (recordName) => {
