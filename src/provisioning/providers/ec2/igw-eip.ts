@@ -566,6 +566,7 @@ export async function deleteEip(
   let allocationId =
     parsed.allocationId ||
     (typeof recorded === 'string' && recorded.startsWith('eipalloc-') ? recorded : undefined);
+  const provenAllocation = allocationId !== undefined;
 
   if (!allocationId && parsed.publicIp) {
     const lookup = await this.ec2Client.send(
@@ -590,7 +591,13 @@ export async function deleteEip(
       // holds it, an association made outside the stack included.
       if (!isNamedError(error, EIP_IN_USE_NAMES)) throw error;
       throwIfDeadlineExpired(error);
-      const freed = await disassociateBeforeRelease.call(this, logicalId, allocationId, properties);
+      const freed = await disassociateBeforeRelease.call(
+        this,
+        logicalId,
+        allocationId,
+        properties,
+        provenAllocation
+      );
       if (freed === 'not-freed') throw error;
       try {
         for (let attempt = 1; ; attempt++) {
@@ -736,7 +743,8 @@ async function disassociateBeforeRelease(
   this: EC2Provider,
   logicalId: string,
   allocationId: string | undefined,
-  properties: Record<string, unknown> | undefined
+  properties: Record<string, unknown> | undefined,
+  provenAllocation: boolean
 ): Promise<EipFreed> {
   if (!allocationId) return 'not-freed';
   let address: Address | undefined;
@@ -746,6 +754,7 @@ async function disassociateBeforeRelease(
     );
     address = described.Addresses?.[0];
   } catch (error) {
+    if (isThrottlingError(error)) throw markNotGone(error);
     this.logger.debug(
       safeMsg`Could not read EIP ${logicalId} (${allocationId}) to disassociate it: ${error instanceof Error ? error.name : 'unknown error'}`
     );
@@ -753,9 +762,12 @@ async function disassociateBeforeRelease(
   }
   if (!address) return 'not-freed';
   if (!address.AssociationId) return 'gone';
+  const own = address.InstanceId !== undefined && address.InstanceId === properties?.['InstanceId'];
+  // An allocation found by its public IP alone may be another owner's.
+  if (!provenAllocation && !own) return 'not-freed';
   // The kind only: the id can be a value the template took from a secret.
   const holder = address.InstanceId !== undefined ? 'an instance' : 'a network interface';
-  if (address.InstanceId !== undefined && address.InstanceId === properties?.['InstanceId']) {
+  if (own) {
     this.logger.debug(
       safeMsg`Disassociating EIP ${logicalId} (${allocationId}) from its instance before release`
     );

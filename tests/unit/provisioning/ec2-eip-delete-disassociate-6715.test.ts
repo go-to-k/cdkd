@@ -179,6 +179,25 @@ describe('AWS::EC2::EIP delete of an associated address (go-to-k/cdkd#6715)', ()
     );
   });
 
+  it.each([
+    ['another holder', HOLDERS[0]!, false],
+    ['its own instance', { AssociationId: 'eipassoc-1', InstanceId: INSTANCE }, true],
+  ])('detaches an allocation known only by its public IP from %s: %#', async (_n, describe, frees) => {
+    const sent: string[] = [];
+    let releases = 0;
+    mockSend.mockImplementation(async (cmd: unknown) => {
+      sent.push((cmd as object).constructor.name);
+      if (cmd instanceof ReleaseAddressCommand && releases++ === 0) throw inUse();
+      if (cmd instanceof DescribeAddressesCommand)
+        return { Addresses: [{ AllocationId: ALLOC, ...describe }] };
+      return {};
+    });
+    const run = provider().delete('Eip', '203.0.113.10', EIP, { InstanceId: INSTANCE }, CTX);
+    if (frees) await run;
+    else await expect(run).rejects.toThrow(/InvalidIPAddress\.InUse/);
+    expect(sent.includes('DisassociateAddressCommand')).toBe(frees);
+  });
+
   it('releases the recorded allocation, not whichever holds its public IP now', async () => {
     const sent = drive({ release: [awsError('InvalidAllocationID.NotFound')] });
     await provider().delete('Eip', '203.0.113.10', EIP, {}, {
