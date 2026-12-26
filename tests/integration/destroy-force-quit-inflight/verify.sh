@@ -664,7 +664,8 @@ ra_v1_created_at() {
 run_interrupted_readopt() { # usage: run_interrupted_readopt kill
   local mode="$1" log="${LOG_DIR}/readopt-$1.log" rc waited=0 status=""
   CDKD_TEST_READOPT=true CDKD_TEST_READOPT_RENAME=true node "${LOCAL_DIST}" deploy "${STACK}" \
-    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${log}" 2>&1 &
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes \
+    >"${log}" 2>&1 &
   DESTROY_PID=$!
   while true; do
     if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
