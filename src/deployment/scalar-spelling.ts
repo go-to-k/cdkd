@@ -111,14 +111,21 @@ export function heldParameterTexts(
   return held;
 }
 
+const selectedPositions = new WeakMap<object, number>();
+
+/** `resolveSelect` notes each position it validated, keyed by its `Fn::Select` node. */
+export function noteSelectedPosition(selectSource: object, position: number): void {
+  selectedPositions.set(selectSource, position);
+}
+
 function indexPosition(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isInteger(value) && value >= 0 ? value : undefined;
   return typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value) ? Number(value) : undefined;
 }
 
 /**
- * A `Ref` to a held parameter, or an `Fn::Select` over one at a literal or parameter index,
- * compares by its text. Nothing is resolved again: an index read from AWS would be read twice.
+ * A `Ref` to a held parameter, or an `Fn::Select` over one, compares by its text. Nothing is
+ * resolved again: the index is the position `resolveSelect` noted, an index from AWS read once.
  */
 export function heldOperandText(
   operand: unknown,
@@ -136,10 +143,12 @@ export function heldOperandText(
   const texts = heldOperandText(list, held, parameters);
   if (!Array.isArray(texts)) return undefined;
   const ref = (index as { Ref?: unknown } | null)?.Ref;
-  const at = indexPosition(
-    typeof ref === 'string' && parameters !== undefined && Object.hasOwn(parameters, ref)
-      ? parameters[ref]
-      : index
-  );
+  const at =
+    selectedPositions.get(record) ??
+    indexPosition(
+      typeof ref === 'string' && parameters !== undefined && Object.hasOwn(parameters, ref)
+        ? parameters[ref]
+        : index
+    );
   return at === undefined ? undefined : (texts as readonly string[])[at];
 }

@@ -30,6 +30,7 @@ const PARAMETERS = {
   NumZeroPad: { Type: 'Number' },
   NumOnePoint: { Type: 'Number' },
   NumsPad: { Type: 'List<Number>' },
+  NumsSecret: { Type: 'List<Number>', NoEcho: true },
   Str: { Type: 'String' },
   Nums: { Type: 'List<Number>' },
   Words: { Type: 'CommaDelimitedList' },
@@ -43,10 +44,13 @@ const SUPPLIED = {
   NumZeroPad: '01',
   NumOnePoint: '1.0',
   NumsPad: '01, 2',
+  NumsSecret: '1.50, 2',
   Str: '0',
   Nums: '1.50, 2.50',
   Words: 'true,x',
 };
+
+const AT_ZERO = { 'Fn::FindInMap': ['Index', 'Of', 'First'] };
 
 /** Each operand and the text CloudFormation compares for it. */
 const KINDS: ReadonlyArray<readonly [string, unknown, string]> = [
@@ -72,6 +76,8 @@ const KINDS: ReadonlyArray<readonly [string, unknown, string]> = [
   ['List<Number> member given "01"', { 'Fn::Select': [0, { Ref: 'NumsPad' }] }, '01'],
   ['List<Number> member at a Ref index', { 'Fn::Select': [{ Ref: 'Str' }, { Ref: 'NumsPad' }] }, '01'],
   ['List<Number> member at a string index', { 'Fn::Select': ['0', { Ref: 'NumsPad' }] }, '01'],
+  ['List<Number> member at a FindInMap index', { 'Fn::Select': [AT_ZERO, { Ref: 'NumsPad' }] }, '01'],
+  ['NoEcho List<Number> member at a FindInMap index', { 'Fn::Select': [AT_ZERO, { Ref: 'NumsSecret' }] }, '1.50'],
   ['String given "0"', { Ref: 'Str' }, '0'],
   ['List<Number> member', { 'Fn::Select': [0, { Ref: 'Nums' }] }, '1.50'],
   ['List<Number> member after a space', { 'Fn::Select': [1, { Ref: 'Nums' }] }, '2.50'],
@@ -86,6 +92,7 @@ async function verdicts(
 ): Promise<Record<string, boolean>> {
   const template = {
     Parameters: PARAMETERS,
+    Mappings: { Index: { Of: { First: 0 } } },
     Conditions: conditions,
   } as unknown as CloudFormationTemplate;
   const resolver = new IntrinsicFunctionResolver('us-east-1');

@@ -33,6 +33,7 @@ import {
 import { markNonRetryable } from '../retryable-errors.js';
 import { AWS_NO_VALUE } from './ref-values.js';
 import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
+import { noteSelectedPosition } from '../scalar-spelling.js';
 import {
   splitOutsideDynamicReferences,
   standsForInheritedSecret,
@@ -250,6 +251,7 @@ export async function resolveSelect(
     );
   }
 
+  if (context.heldParameterTexts !== undefined) noteSelectedPosition(selectSource, position);
   const { value: resolvedList, ...from } = await resolveKeepingHeldText(resolver, list, context);
 
   if (!Array.isArray(resolvedList)) {
