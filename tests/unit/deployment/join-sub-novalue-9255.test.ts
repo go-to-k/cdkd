@@ -195,17 +195,19 @@ describe('Fn::Sub refuses to substitute AWS::NoValue (#9255)', () => {
         expect((error as Error).message).toContain('resolves to AWS::NoValue');
       });
 
-      it(`${pass.name}: a variable-map value from ${shape.name}, inside a dynamic reference`, async () => {
-        aws.inputs.length = 0;
-        const error = await refusalOf(
-          { 'Fn::Sub': ['{{resolve:ssm:/app/${V}/value}}', { V: shape.part }] },
-          contextFor(pass.extra)
-        );
-        // The lookup through the kept placeholder can fail first, as for a list (#3809); either
-        // way the deploy stops and no `Symbol(...)` text reaches AWS.
-        expect(error).toBeInstanceOf(Error);
-        expect(aws.inputs.join('\n')).not.toContain('Symbol(');
-      });
+      for (const template of ['{{resolve:ssm:/app/${V}/value}}', '{{resolve:ssm:/app/${V}}}']) {
+        it(`${pass.name}: a variable-map value from ${shape.name}, inside ${template}`, async () => {
+          aws.inputs.length = 0;
+          const error = await refusalOf(
+            { 'Fn::Sub': [template, { V: shape.part }] },
+            contextFor(pass.extra)
+          );
+          // The lookup through the kept placeholder can fail first, as for a list (#3809); either
+          // way the deploy stops and no `Symbol(...)` text reaches AWS.
+          expect(error).toBeInstanceOf(Error);
+          expect(aws.inputs.join('\n')).not.toContain('Symbol(');
+        });
+      }
 
       it(`${pass.name}: a variable-map value from ${shape.name}, never substituted`, async () => {
         const result = await resolver.resolve(
