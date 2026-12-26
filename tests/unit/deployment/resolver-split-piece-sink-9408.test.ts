@@ -15,6 +15,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
 const lines = vi.hoisted(() => [] as string[]);
+const pin = vi.hoisted(() => ({ value: '' }));
 vi.mock('../../../src/utils/logger.js', () => {
   const capture = (...args: unknown[]): void => {
     lines.push(args.map(String).join(' '));
@@ -32,6 +33,9 @@ vi.mock('../../../src/utils/logger.js', () => {
 vi.mock('../../../src/utils/aws-clients.js', () => {
   const clients: Record<string, unknown> = {
     sts: { send: async () => ({ Account: '123456789012' }) },
+    ssm: {
+      send: async () => ({ Parameter: { Value: pin.value, Type: 'SecureString' } }),
+    },
     ec2: {
       send: vi.fn(async () => {
         const e = new Error('You are not authorized to perform this operation.');
@@ -359,6 +363,48 @@ describe('a NoEcho value cut below the floor prints no piece (#9408)', () => {
     }
     expect(runs[1]).toEqual(runs[0]);
   });
+
+  it('a non-empty cut that only a twin knows is secret taints the frames around it', async () => {
+    // A short secret reference: no needle sees it, only the position twin of its resolution.
+    const node = {
+      'Fn::Cidr': [
+        {
+          'Fn::Sub': [
+            '10.${V}.0.0/16',
+            { V: { 'Fn::Select': [1, { 'Fn::Split': ['-', 'p-{{resolve:ssm-secure:/b}}'] }] } },
+          ],
+        },
+        1,
+        8,
+      ],
+    };
+    const runs: Run[] = [];
+    for (const value of ['17', '24']) {
+      pin.value = value;
+      const result = await run('property', 'unused', node);
+      expect(result.value).toEqual([`10.${value}.0.0/24`]);
+      runs.push(result);
+    }
+    expect(runs[1]!.lines).toEqual(runs[0]!.lines);
+  });
+
+  for (const [delimiter, index] of [
+    ['-', 1],
+    ['', 2],
+  ] as const) {
+    it(`a short secret cut out of a longer text by ${JSON.stringify(delimiter)} is masked in the child`, async () => {
+      const node = {
+        'Fn::Select': [index, { 'Fn::Split': [delimiter, { 'Fn::Join': ['', ['p-', ref, '-z']] }] }],
+      };
+      const runs: Run[] = [];
+      for (const value of VALUE_PAIRS['short']!) {
+        const result = await run('nested', value, node);
+        expect(result.value).toBe(value[0]);
+        runs.push(result);
+      }
+      expect(runs[1]!.lines).toEqual(runs[0]!.lines);
+    });
+  }
 
   it('a cut mark alone hands no bag on, so persisted state is unchanged', () => {
     const bag = new Map<string, string>();

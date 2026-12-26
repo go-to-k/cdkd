@@ -10,13 +10,13 @@ import {
   unionOfSecretBags,
 } from '../../secret-redaction.js';
 
+const UNSHOWN_AWS_TEXT = `${SECRET_MASK} (AWS's text is not shown: it names a value cdkd masks)`;
+
 /**
  * No minimum length: value bags miss short secrets inside longer names. A short key masks the whole
  * text instead.
  * Longest key first.
  */
-const UNSHOWN_AWS_TEXT = `${SECRET_MASK} (AWS's text is not shown: it names a value cdkd masks)`;
-
 export function positionalNameMask(
   _resolver: IntrinsicFunctionResolver,
   pairs: readonly (readonly [string, string])[]
