@@ -356,16 +356,11 @@ describe('Synthesizer — deferred / selection-aware macro expansion (issues #11
     expect(regions).toEqual(['ap-northeast-1', 'eu-central-1']);
   });
 
-  it('expands each stack in the region the command decided for it, when it passes one', async () => {
-    process.env['AWS_REGION'] = 'eu-west-1';
+  it('expands an env-agnostic stack beside a pinned one in us-east-1 when no region is set', async () => {
     const pinned = { stackName: 'Pinned', template: SAM_TEMPLATE, region: 'ap-northeast-1' };
     const agnostic = { stackName: 'Agnostic', template: SAM_TEMPLATE, region: undefined };
     mockAssemblyStacks.mockReturnValue([pinned, agnostic]);
-    const s = new Synthesizer();
-    const { stacks } = await s.synthesize({ app: 'node app.js', deferMacroExpansion: true });
-    await s.expandMacrosForStacks(stacks, { app: 'node app.js' }, undefined, (stack) =>
-      stack.stackName === 'Agnostic' ? 'us-east-1' : undefined
-    );
+    await new Synthesizer().synthesize({ app: 'node app.js' });
     const regions = mockExpandMacros.mock.calls.map((call) => (call[1] as { region: string }).region);
     expect(regions).toEqual(['ap-northeast-1', 'us-east-1']);
   });

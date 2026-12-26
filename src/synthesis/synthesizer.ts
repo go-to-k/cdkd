@@ -17,6 +17,7 @@ import {
 } from './nested-macro-expansion.js';
 import type { AssemblyManifest } from '../types/assembly.js';
 import { loadCdkJson, loadUserCdkJson } from '../cli/config-loader.js';
+import { LEGACY_DEFAULT_REGION } from '../cli/region-options.js';
 import { getLogger } from '../utils/logger.js';
 import { SynthesisError } from '../utils/error-handler.js';
 import { awsClientDefaults } from '../utils/aws-client-defaults.js';
@@ -225,9 +226,7 @@ export class Synthesizer {
   async expandMacrosForStacks(
     stacks: StackInfo[],
     options: SynthesisOptions,
-    resolved?: { region: string | undefined; accountId?: string | undefined },
-    /** The region the command deploys each stack to, when it has decided that already. */
-    regionOf?: (stack: StackInfo) => string | undefined
+    resolved?: { region: string | undefined; accountId?: string | undefined }
   ): Promise<void> {
     const nestedWithMacros = new Map<StackInfo, string[]>();
     for (const s of stacks) {
@@ -257,13 +256,12 @@ export class Synthesizer {
           `in your CDK Stack constructor.`
       );
     }
-    // An env-agnostic stack deploys to the named or profile region, not a pinned sibling's.
+    // An env-agnostic stack deploys to the named or profile region, never a pinned sibling's.
     const agnosticRegion =
       namedRegion ||
-      (stacksWithMacros.some((s) => !s.region && !regionOf?.(s)) && stacksWithMacros[0]?.region
-        ? await resolveSdkDefaultRegion(options.profile)
-        : undefined) ||
-      region;
+      (stacksWithMacros.some((s) => !s.region) && stacksWithMacros[0]?.region
+        ? (await resolveSdkDefaultRegion(options.profile)) || LEGACY_DEFAULT_REGION
+        : region);
 
     let accountId = resolved?.accountId;
     if (resolved === undefined && !options.stateBucket) {
@@ -312,7 +310,7 @@ export class Synthesizer {
       // A transform writes the transient stack's region in as AWS::Region, and a stack's own
       // env.region is where it deploys, above --region and AWS_REGION.
       const expandOptions = {
-        region: regionOf?.(stack) || stack.region || agnosticRegion,
+        region: stack.region || agnosticRegion,
         ...(stateBucket !== undefined && { stateBucket }),
         ...(options.macroExpandS3ClientOpts && {
           s3ClientOpts: options.macroExpandS3ClientOpts,

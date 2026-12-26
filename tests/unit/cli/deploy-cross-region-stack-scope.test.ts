@@ -209,12 +209,11 @@ vi.mock('../../../src/deployment/deploy-engine.js', () => ({
 }));
 
 const synthStacks = vi.hoisted(() => ({ value: [] as unknown[] }));
-const expandMacrosForStacks = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
 
 vi.mock('../../../src/synthesis/synthesizer.js', () => ({
   Synthesizer: vi.fn(() => ({
     synthesize: vi.fn(async () => ({ stacks: synthStacks.value })),
-    expandMacrosForStacks,
+    expandMacrosForStacks: vi.fn(async () => undefined),
   })),
   synthesisStatusMessage: vi.fn((_app: string, msg: string) => msg),
 }));
@@ -302,22 +301,6 @@ describe('cross-region stacks deployed concurrently keep their own region (#1981
       expect(seen.ambientRegion, `${stackName}: ambientRegion()`).toBe(region);
       expect(seen.sdkClientRegion, `${stackName}: region-less SDK client`).toBe(region);
     }
-  });
-
-  it('expands each stack\'s macros in the region it deploys to', async () => {
-    synthStacks.value = [makeStack('EastStack', 'us-east-1'), makeStack('WestStack', 'eu-west-1')];
-    barrier.expected = 2;
-    expect(await runDeploy(['--all', '--yes'])).toBeUndefined();
-    const [stacks, , , regionOf] = expandMacrosForStacks.mock.calls[0]! as [
-      Array<{ stackName: string }>,
-      unknown,
-      unknown,
-      (stack: unknown) => string | undefined,
-    ];
-    expect(stacks.map((stack) => [stack.stackName, regionOf(stack)])).toEqual([
-      ['EastStack', 'us-east-1'],
-      ['WestStack', 'eu-west-1'],
-    ]);
   });
 
   it('captures each stack region in providers constructed at registration', async () => {
