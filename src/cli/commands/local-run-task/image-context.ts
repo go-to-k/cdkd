@@ -1,11 +1,11 @@
 import { getLogger } from '../../../utils/logger.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
+import { pseudoParameterBag } from '../../../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 import {
   emulatorDefaultRegion,
   namedEnvAwsRegion,
 } from '../../../utils/emulator-default-region.js';
 import {
-  derivePartitionAndUrlSuffix,
   detectEcsImageResolutionNeeds,
   ecsTaskLogicalIdInStack,
   type EcsImageResolutionContext,
@@ -221,16 +221,8 @@ export async function buildEcsImageResolutionContext(
     const accountId = withAccount
       ? await accountLookup(realAwsException('STS'), region)
       : undefined;
-    const partitionAndSuffix = region ? derivePartitionAndUrlSuffix(region) : undefined;
     ctx.pseudoParameters = withDeployedStackName(
-      {
-        ...(accountId !== undefined && { accountId }),
-        ...(region !== undefined && { region }),
-        ...(partitionAndSuffix && {
-          partition: partitionAndSuffix.partition,
-          urlSuffix: partitionAndSuffix.urlSuffix,
-        }),
-      },
+      pseudoParameterBag({ region, accountId }),
       options,
       candidate.stackName
     );

@@ -18,7 +18,7 @@ import {
   type PseudoParameters,
 } from '../../../local/state-resolver.js';
 import { templateSsmParameters } from '../../../local/state-ssm-parameters.js';
-import { derivePartitionAndUrlSuffix } from '../../../local/ecs-task-resolver.js';
+import { pseudoParameterBag } from '../../../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { namedEnvAwsRegion } from '../../../utils/emulator-default-region.js';
 import type { DiscoveredRoute } from '../../../local/route-discovery.js';
@@ -337,14 +337,6 @@ export async function resolvePseudoParametersForStartApi(
         'Substitution will be skipped for AWS::AccountId; affected env entries will be dropped with per-key warnings.'
     );
   }
-  const partitionAndSuffix = region ? derivePartitionAndUrlSuffix(region) : undefined;
-  const bag: PseudoParameters = {
-    ...(accountId !== undefined && { accountId }),
-    ...(region !== undefined && { region }),
-    ...(partitionAndSuffix && {
-      partition: partitionAndSuffix.partition,
-      urlSuffix: partitionAndSuffix.urlSuffix,
-    }),
-  };
+  const bag: PseudoParameters = pseudoParameterBag({ region, accountId });
   return Object.keys(bag).length === 0 ? undefined : bag;
 }

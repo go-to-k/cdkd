@@ -160,7 +160,7 @@ describe('derivePseudoParametersFromRegion (issue #1814 canonicalizing boundary)
       }
     });
 
-    it(`only ${SHIM} sources it from cdk-local`, () => {
+    it('no src file sources it from cdk-local', () => {
       const files = readdirSync(srcRoot, { recursive: true, encoding: 'utf8' }).filter((f) =>
         f.endsWith('.ts'),
       );
@@ -170,16 +170,14 @@ describe('derivePseudoParametersFromRegion (issue #1814 canonicalizing boundary)
         sourcesSymbolFromCdkLocal(readFileSync(new URL(f, srcRoot), 'utf8')),
       );
 
-      expect(offenders.map((f) => `src/${f}`)).toEqual([SHIM]);
+      expect(offenders.map((f) => `src/${f}`)).toEqual([]);
     });
 
-    it('and the shim WRAPS it rather than re-exporting it', () => {
-      const shim = readFileSync(new URL('local/intrinsic-image.ts', srcRoot), 'utf8');
+    it(`and ${SHIM} builds the bag from the pseudo parameter entry point (#9324)`, () => {
+      const shim = stripComments(readFileSync(new URL('local/intrinsic-image.ts', srcRoot), 'utf8'));
 
-      expect(shim).toMatch(
-        /export function derivePseudoParametersFromRegion\s*\(/,
-      );
-      expect(shim).toMatch(/canonicalizeRegion\(region\)/);
+      expect(shim).toMatch(/export function derivePseudoParametersFromRegion\s*\(/);
+      expect(shim).toMatch(/return pseudoParameterBag\(\{ region, accountId \}\)/);
     });
   });
 });
