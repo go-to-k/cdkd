@@ -294,11 +294,8 @@ async function valueMayChange(
     const { move, now } = templateExportMove(parts, read, resources ?? {});
     // Only the secret itself tells whether a piece of it is all of it.
     const same = move === 'unknown' && now ? await givesSameText?.(now, parts) : move === 'same';
-    if (same === undefined && !touchesChangedResource) {
-      compared.unproven = 'unread';
-      return 'unchanged';
-    }
-    if (same !== true) return 'changed';
+    if (same === false) return 'changed';
+    if (same === undefined) compared.unproven = 'unread';
     const verdict = maskedExportVerdict(parts, refs, {
       changes,
       records: resources ?? {},

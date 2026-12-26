@@ -64,6 +64,8 @@ export async function sentOutputTexts(
     recordedSecretValues: secrets,
   };
   const reads = producersOf(input, owners);
+  // The records show what was sent before, not the secret that this deploy sends instead.
+  if ([...reads].some((id) => sendsOtherSecret(input, id))) return new Set();
   const texts = new Map<string, string>();
   for (const id of reads) {
     for (const token of referenceTokensIn(propertiesOf(input, id))) {
@@ -107,6 +109,22 @@ export async function sentOutputTexts(
     if (text !== undefined && !mentionsMask(text)) found.add(text);
   }
   return found;
+}
+
+/** Whether this deploy changes a property of `id` that holds a secret, or takes one now. */
+function sendsOtherSecret(input: SentOutputInput, id: string): boolean {
+  const change = input.changes.get(id);
+  if (change?.changeType !== 'UPDATE') return false;
+  const record = Object.hasOwn(input.resources, id) ? input.resources[id] : undefined;
+  const desired = (propertiesOf(input, id) ?? {}) as Record<string, unknown>;
+  return (change.propertyChanges ?? []).some(({ path }) => {
+    const key = path.split('.')[0]!;
+    // allow-template-keyed-bag-read: guarded by hasOwn
+    const sides = [desired, record?.properties ?? {}].map((bag) =>
+      Object.hasOwn(bag, key) ? bag[key] : undefined
+    );
+    return sides.some((side) => mentionsMask(side) || referenceTokensIn(side).size > 0);
+  });
 }
 
 const propertiesOf = ({ template, conditions }: SentOutputInput, id: string): unknown =>
