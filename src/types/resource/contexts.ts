@@ -22,6 +22,13 @@ export interface SecretMaskingContext {
 export type DeclaredMembers = { readonly [name: string]: DeclaredNode };
 export type DeclaredNode = true | readonly DeclaredNode[] | DeclaredMembers;
 
+export interface ReplaceChange {
+  readonly cfnUpdatesInPlace?: true;
+}
+
+/** A re-create CloudFormation would apply as an in-place update: Retain keeps nothing. */
+export const CFN_UPDATES_IN_PLACE: ReplaceChange = Object.freeze({ cfnUpdatesInPlace: true });
+
 /** What a replacing `update()` created, as its result will name it. */
 export interface ReplacementCopy extends NoEchoAttributesResult {
   physicalId: string;
@@ -36,8 +43,12 @@ export interface UpdateContext extends SecretMaskingContext {
    * An `update()` that replaces the resource itself must await this before it creates or deletes
    * anything. It throws when another stack still imports an export that reads the resource.
    * 'create-first' promises that the old resource stays as it was until `beforeOldDelete`.
+   * `cfnUpdatesInPlace`: CloudFormation updates this change in place, so `UpdateReplacePolicy`
+   * does not govern the re-create.
    */
-  beforeReplace?: ((order: 'create-first' | 'delete-first') => Promise<void>) | undefined;
+  beforeReplace?:
+    | ((order: 'create-first' | 'delete-first', change?: ReplaceChange) => Promise<void>)
+    | undefined;
 
   /**
    * Awaited before the old resource's delete is sent, with the copy `update()` created; a throw

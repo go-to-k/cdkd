@@ -262,6 +262,18 @@ export class Route53Stack extends cdk.Stack {
       resourceRecords: ['198.51.100.14'],
     });
     zoneKeyRecord.node.addDependency(zone);
+
+    // UpdateReplacePolicy: Retain alone: the rename keeps the old record, and destroy deletes the
+    // renamed one. verify.sh deletes the kept record itself before the zone's delete.
+    const retainRenameRecord = new route53.CfnRecordSet(this, 'RetainRenameRecord', {
+      hostedZoneId: zone.hostedZoneId,
+      name: `${renameName ? 'kept-renamed' : 'kept'}.cdkd-test-${this.account}.internal`,
+      type: 'A',
+      ttl: '60',
+      resourceRecords: ['192.0.2.10'],
+    });
+    retainRenameRecord.cfnOptions.updateReplacePolicy = cdk.CfnDeletionPolicy.RETAIN;
+
     // Fail only after the group's update has landed, so the rollback must really undo it.
     if (renameModes.includes('inject-fail')) {
       const failingQueue = this.node.tryFindChild('FailingQueue') as sqs.CfnQueue | undefined;

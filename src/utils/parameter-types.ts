@@ -9,6 +9,14 @@ export function isListParameterType(type: string): boolean {
   return type.length > 'List<>'.length && type.startsWith('List<') && type.endsWith('>');
 }
 
+/**
+ * The text CloudFormation binds and checks for a parameter value, supplied or Default: only space,
+ * tab, CR and LF are trimmed (a no-break or other Unicode space is kept).
+ */
+export function boundParameterText(value: string): string {
+  return value.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
+}
+
 export const SSM_PARAMETER_VALUE_PREFIX = 'AWS::SSM::Parameter::Value<';
 
 export function ssmResolvedValueType(type: string): string | undefined {

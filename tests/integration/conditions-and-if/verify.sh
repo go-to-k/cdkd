@@ -34,6 +34,7 @@ TIER_LABEL_PARAM="/cdkd-conditions-if/${ACCOUNT_ID}/tier-label"
 PREMIUM_ONLY_PARAM="/cdkd-conditions-if/${ACCOUNT_ID}/premium-only"
 PREMIUM_PRIMARY_PARAM="/cdkd-conditions-if/${ACCOUNT_ID}/premium-primary"
 JOINED_TIER_PARAM="/cdkd-conditions-if/${ACCOUNT_ID}/joined-tier"
+PADDED_ONLY_PARAM="/cdkd-conditions-if/${ACCOUNT_ID}/padded-only"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -52,6 +53,7 @@ cleanup() {
   aws ssm delete-parameter --name "${PREMIUM_ONLY_PARAM}" --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${PREMIUM_PRIMARY_PARAM}" --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${JOINED_TIER_PARAM}" --region "${REGION}" >/dev/null 2>&1
+  aws ssm delete-parameter --name "${PADDED_ONLY_PARAM}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
     if [ "${destroy_rc}" -eq 0 ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -130,6 +132,13 @@ if [ "${JOINED}" != "tier,premium,end" ]; then
   exit 1
 fi
 echo "    OK: Fn::Join with an Fn::If part reached AWS == 'tier,premium,end'"
+
+
+if ! ssm_exists "${PADDED_ONLY_PARAM}"; then
+  echo "FAIL: PaddedOnlyParam '${PADDED_ONLY_PARAM}' is ABSENT: Fn::Equals [PaddedTier, premium] must be true on the trimmed Default (go-to-k/cdkd#9406)" >&2
+  exit 1
+fi
+echo "    OK: a condition on a padded parameter Default sees the trimmed value (PaddedOnlyParam PRESENT)"
 
 if ! ssm_exists "${PREMIUM_ONLY_PARAM}"; then
   echo "FAIL: PremiumOnlyParam '${PREMIUM_ONLY_PARAM}' is ABSENT but should exist in premium tier" >&2
@@ -272,6 +281,9 @@ if ssm_exists "${JOINED_TIER_PARAM}"; then
   echo "FAIL: JoinedTierParam still exists after destroy" >&2
   exit 1
 fi
+for padded in "${PADDED_ONLY_PARAM}"; do
+  assert_gone "SSM parameter '${padded}' still exists after destroy" aws ssm get-parameter --name "${padded}" --region "${REGION}"
+done
 assert_gone "SNS topic '${TOPIC_ARN}' still exists after destroy" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 echo "    OK: all AWS resources gone after destroy"
 

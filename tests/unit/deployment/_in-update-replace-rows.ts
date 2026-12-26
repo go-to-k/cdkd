@@ -1,18 +1,25 @@
 /**
- * Every provider source whose own `update()` replaces the resource create-first (it asks
- * `beforeReplace('create-first')`), with what drives that path. A new one fails the class tests
- * until it has a row.
+ * Every provider source whose own `update()` replaces the resource create-first only (it asks
+ * `beforeReplace('create-first')` and never `'delete-first'`), with what drives that path. A new
+ * one fails the class tests until it has a row. `deleteFirst` is every source that can ask
+ * `'delete-first'`; its rows are `_in-update-delete-first-rows.ts`.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
 const root = join(import.meta.dirname, '../../../src/provisioning/providers');
-export const createFirst = readdirSync(root, { recursive: true, encoding: 'utf8' })
+const sources = readdirSync(root, { recursive: true, encoding: 'utf8' })
   .filter((file) => file.endsWith('.ts'))
-  .filter((file) =>
-    readFileSync(join(root, file), 'utf8').includes("beforeReplace?.('create-first')")
-  )
+  .map((file) => [file, readFileSync(join(root, file), 'utf8')] as const);
+export const deleteFirst = sources
+  .filter(([, text]) => /beforeReplace\s*(\?\.)?\s*\([^)]*'delete-first'/.test(text))
+  .map(([file]) => file)
+  .sort();
+export const createFirst = sources
+  .filter(([file]) => !deleteFirst.includes(file))
+  .filter(([, text]) => /beforeReplace\s*(\?\.)?\s*\(\s*'create-first'/.test(text))
+  .map(([file]) => file)
   .sort();
 
 export interface Row {
