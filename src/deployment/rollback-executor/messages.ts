@@ -460,7 +460,8 @@ export function rollbackFinalSnapshotId(
 
 /**
  * CloudFormation keeps a replacement's new copy on rollback per UpdateReplacePolicy, not
- * DeletionPolicy, and orphans it from the stack.
+ * DeletionPolicy, and orphans it from the stack. Pass a reversal's copy through
+ * `reversedNewCopyRecord` first: an in-place re-create keeps nothing.
  */
 export function rollbackRetainsNewResource(
   record: Pick<ResourceState, 'updateReplacePolicy'> | undefined
