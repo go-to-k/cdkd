@@ -233,7 +233,7 @@ export async function deleteImpl(
         this.logger.info(
           show(
             `Custom resource ${logicalId} (${resourceType}): the handler answered FAILED, but S3 ` +
-              `reports bucket ${String(payload['BucketName'])} carries no tags, so it is not ` +
+              `reports bucket ${show(String(payload['BucketName']))} carries no tags, so it is not ` +
               `tagged for auto-delete and the handler had nothing to empty; treating the ` +
               `delete as done (CloudFormation's bucket keeps its aws:cloudformation:* tags, so ` +
               `its handler skips here instead)`

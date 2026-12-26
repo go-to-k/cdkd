@@ -49,7 +49,7 @@ const TOKENS = {
 const maskSecrets = (text: string): string =>
   text.split(VALUE).join(SECRET_MASK).split(ENCODED).join(SECRET_MASK);
 
-function answerWith(status: string, id: string, reason = 'because'): void {
+function answerWith(status: string, id: string, reason = 'because', tail?: string): void {
   mockS3Send.mockImplementation((cmd: { constructor: { name: string } }) =>
     Promise.resolve(
       cmd.constructor.name === 'GetObjectCommand'
@@ -70,7 +70,10 @@ function answerWith(status: string, id: string, reason = 'because'): void {
     )
   );
   mockLambdaSend.mockImplementation(() =>
-    Promise.resolve({ Configuration: { State: 'Active', LastUpdateStatus: 'Successful' } })
+    Promise.resolve({
+      Configuration: { State: 'Active', LastUpdateStatus: 'Successful' },
+      ...(tail !== undefined && { LogResult: Buffer.from(tail).toString('base64') }),
+    })
   );
 }
 
@@ -124,17 +127,24 @@ describe('a custom resource answer that repeats a NoEcho value', () => {
 
   const short = (['Lambda', 'SNS'] as const).flatMap((route) =>
     (['create', 'update', 'delete'] as const).flatMap((operation) =>
-      (['SUCCESS', 'FAILED'] as const).map((status) => [route, operation, status] as const)
+      (
+        [
+          ['SUCCESS', undefined],
+          ['FAILED', undefined],
+          // cdkd adds its own words to the reason of this one.
+          ['FAILED', 'User: x is not authorized to perform: s3:GetObject'],
+        ] as const
+      ).map(([status, tail]) => [route, operation, status, tail] as const)
     )
   );
   it.each(short)(
-    '%s, %s, %s: shows no value under the masker floor that is the whole id or reason',
-    async (route, operation, status) => {
+    '%s, %s, %s, log tail %s: shows no value under the masker floor that is the whole id or reason',
+    async (route, operation, status, tail) => {
       const text = '~9Q';
       const bag = new Map([[text, 'the parameter']]);
       const mask = createSecretMasker(bag);
       expect(mask(`a sentence with ${text} in it`)).toContain(text);
-      answerWith(status, text, text);
+      answerWith(status, text, text, tail);
       const provider = new CustomResourceProvider({ responseBucket: 'test-bucket' });
       const properties = { ServiceToken: TOKENS[route], A: 'b' };
       const context = { maskSecrets: mask };
@@ -153,6 +163,9 @@ describe('a custom resource answer that repeats a NoEcho value', () => {
       const all = [...logged, failure ?? ''].filter((l) => !l.includes('Data keys')).join('\n');
       expect(all).toContain(SECRET_MASK);
       expect(all).not.toContain(text);
+      if (tail !== undefined && route === 'Lambda') {
+        expect(all).toContain(`${SECRET_MASK} [cdkd: the reason carried no authorization wording`);
+      }
       const answer = logged.find((l) => l.includes('Got S3 response for Cr'));
       expect(answer).toContain(`PhysicalResourceId="${SECRET_MASK}"`);
     }
