@@ -417,7 +417,47 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       );
     }
     await context?.beforeReplace?.(keepOld ? 'create-first' : 'delete-first');
-    if (!keepOld) await this.deleteBeforeReplace(logicalId, physicalId, resourceType, context);
+    if (!keepOld) {
+      let deleteResult: void | ResourceDeleteResult = undefined;
+      let deleteThrew = false;
+      try {
+        deleteResult = await this.delete(logicalId, physicalId, resourceType, undefined, {
+          expectedRegion: context?.expectedRegion,
+          ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
+        });
+      } catch (error) {
+        deleteThrew = true;
+        this.logger.warn(
+          `Failed to delete old subscription ${physicalId} during update: ${safeStringify(error)}`
+        );
+      }
+
+      const notDeletedReason = deleteThrew
+        ? SNS_SUBSCRIPTION_DELETE_THREW_REASON
+        : deleteResult?.outcome === 'skipped'
+          ? deleteResult.reason
+          : undefined;
+      if (notDeletedReason !== undefined) {
+        this.logger.warn(
+          `Cannot replace SNS subscription ${logicalId}: the old subscription ${physicalId} was not deleted — ` +
+            `${notDeletedReason}`
+        );
+        throw markNonRetryable(
+          new ProvisioningError(
+            `Cannot replace SNS subscription ${logicalId}: cdkd could not delete the old subscription, and ` +
+              `creating the replacement would leave both subscribed to the topic and deliver every message ` +
+              `twice. See the warning naming ${logicalId} for the recorded physical id and the cause. ` +
+              `Usually the Unsubscribe itself failed (a throttle, a denied sns:Unsubscribe) and the ` +
+              `state record is FINE — clear that cause and re-run, or remove the old subscription in ` +
+              `AWS by hand. Repair the state record only when the warning says the recorded physical ` +
+              `id is malformed, which is the latent skip arm rather than this one.`,
+            resourceType,
+            logicalId,
+            physicalId
+          )
+        );
+      }
+    }
 
     const createResult = await this.create(
       logicalId,
@@ -433,53 +473,6 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       ...(keepOld && plan.old === 'absent' && { nothingRetained: true as const }),
       attributes: createResult.attributes ?? {},
     };
-  }
-
-  private async deleteBeforeReplace(
-    logicalId: string,
-    physicalId: string,
-    resourceType: string,
-    context: UpdateContext | undefined
-  ): Promise<void> {
-    let deleteResult: void | ResourceDeleteResult = undefined;
-    let deleteThrew = false;
-    try {
-      deleteResult = await this.delete(logicalId, physicalId, resourceType, undefined, {
-        expectedRegion: context?.expectedRegion,
-        ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
-      });
-    } catch (error) {
-      deleteThrew = true;
-      this.logger.warn(
-        `Failed to delete old subscription ${physicalId} during update: ${safeStringify(error)}`
-      );
-    }
-
-    const notDeletedReason = deleteThrew
-      ? SNS_SUBSCRIPTION_DELETE_THREW_REASON
-      : deleteResult?.outcome === 'skipped'
-        ? deleteResult.reason
-        : undefined;
-    if (notDeletedReason !== undefined) {
-      this.logger.warn(
-        `Cannot replace SNS subscription ${logicalId}: the old subscription ${physicalId} was not deleted — ` +
-          `${notDeletedReason}`
-      );
-      throw markNonRetryable(
-        new ProvisioningError(
-          `Cannot replace SNS subscription ${logicalId}: cdkd could not delete the old subscription, and ` +
-            `creating the replacement would leave both subscribed to the topic and deliver every message ` +
-            `twice. See the warning naming ${logicalId} for the recorded physical id and the cause. ` +
-            `Usually the Unsubscribe itself failed (a throttle, a denied sns:Unsubscribe) and the ` +
-            `state record is FINE — clear that cause and re-run, or remove the old subscription in ` +
-            `AWS by hand. Repair the state record only when the warning says the recorded physical ` +
-            `id is malformed, which is the latent skip arm rather than this one.`,
-          resourceType,
-          logicalId,
-          physicalId
-        )
-      );
-    }
   }
 
   async delete(

@@ -408,7 +408,7 @@ export async function updateRoute(
       logicalId,
       resourceType,
       properties,
-      // The route is already deleted, so these guards must warn rather than throw.
+      // Without Retain the route is already deleted, so these guards must warn rather than throw.
       (message) => this.logger.warn(message),
       maskSecrets
     );
