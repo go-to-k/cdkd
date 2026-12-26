@@ -18,7 +18,8 @@ const ACCEPTED = [
 ];
 const REFUSED = [
   '', ' ', 'abc', 'true', '0x10', '0b1', '0o7', 'Infinity', 'NaN', '1d', '1f', '1e', '.e3',
-  '1_000', '1 2', '1.2.3', '1e9999999999', '1e2147483648', '1e-2147483648',
+  '1_000', '1 2', '1.2.3', '1e9999999999', '1e2147483648', '1e-2147483648', '\u{1D7D9}',
+  '1e\u{1D7D9}',
 ];
 
 function template(parameters: Record<string, Record<string, unknown>>): CloudFormationTemplate {
@@ -79,6 +80,10 @@ describe('a Number value CloudFormation cannot parse is refused on every route (
     ['a Default under MinLength', { Type: 'String', Default: 'a', MinLength: 5 }, 'abcdef', "Parameter 'P' must contain at least 5 characters"],
     ['an SSM path Default outside its pattern', { Type: 'AWS::SSM::Parameter::Value<String>', Default: '/y', AllowedPattern: '/x.*' }, '/xx', "Parameter 'P' must match pattern /x.*"],
     ['a JSON boolean Default', { Type: 'Number', Default: true }, undefined, NUMBER],
+    ['a Unicode digit within MinValue', { Type: 'Number', Default: '٣', MinValue: 1 }, '5', 'OK'],
+    ['a Unicode digit over MaxValue', { Type: 'List<Number>', MaxValue: 2 }, '1,٣', "Parameter 'P' must be a number not greater than 2"],
+    ['a number past the double range over MaxValue', { Type: 'Number', MaxValue: 2 }, '1e400', "Parameter 'P' must be a number not greater than 2"],
+    ['a parent number matching a Unicode-digit AllowedValues entry', { Type: 'String', AllowedValues: ['٣'] }, '3', 'OK'],
   ])('%s', (_name, definition, supplied, expected) => {
     expect(verdict({ P: definition }, supplied === undefined ? undefined : { P: supplied })).toBe(expected);
   });
@@ -95,6 +100,8 @@ describe('a Number value CloudFormation cannot parse is refused on every route (
     ['MinLength on Number, whatever the value', { Type: 'Number', Default: 'abc', MinLength: 1 }, "Parameter 'P' MinLength must be on a parameter of type String"],
     ['AllowedPattern on List<String> applies', { Type: 'List<String>', Default: '1', AllowedPattern: '.*' }, 'OK'],
     ['MinValue on List<Number> applies', { Type: 'List<Number>', Default: '5,6', MinValue: 1, MaxValue: 9 }, 'OK'],
+    ['AllowedPattern on Number with no value bound', { Type: 'Number', AllowedPattern: '.*' }, "Parameter 'P' AllowedPattern must be on a parameter of type String or CommaDelimitedList"],
+    ['MinValue on String with no value bound', { Type: 'String', MinValue: 1 }, "Parameter 'P' MinValue must be on a parameter of type Number"],
   ])('a constraint on a type it does not apply to: %s', (_name, definition, expected) => {
     expect(verdict({ P: definition })).toBe(expected);
   });

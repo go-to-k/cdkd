@@ -88,10 +88,16 @@ function digitValue(char: string): number {
   return (point - start) % 10;
 }
 
-/** Java's `new BigDecimal(text)`: any Unicode digit, no hex, Infinity or NaN, an int scale. */
+/** A CloudFormation number's value, its Unicode digits read as ASCII ones. */
+function numericValue(text: string): number {
+  return Number(text.replace(/\p{Nd}/gu, (char) => String(digitValue(char))));
+}
+
+/** Java's `new BigDecimal(text)`: any BMP Unicode digit, no hex, Infinity or NaN, an int scale. */
 export function isCloudFormationNumber(text: string): boolean {
   const match = DECIMAL.exec(text);
-  if (!match) return false;
+  // Java reads UTF-16 units, and a surrogate is no digit.
+  if (!match || /[\u{10000}-\u{10FFFF}]/u.test(text)) return false;
   const exponent = match[3];
   if (exponent === undefined) return true;
   const sign = exponent.startsWith('-') ? -1n : 1n;
@@ -168,7 +174,10 @@ function violation(
     const numericMatch =
       spellingUnknown &&
       [...allowed].some(
-        (value) => value !== undefined && value.trim() !== '' && Number(value) === Number(raw)
+        (value) =>
+          value !== undefined &&
+          isCloudFormationNumber(value) &&
+          numericValue(value) === Number(raw)
       );
     if (!numericMatch && !allowed.has(raw) && !values.every((value) => allowed.has(value))) {
       return constraint(`${each} must be one of AllowedValues`);
@@ -198,7 +207,7 @@ function violation(
       );
     }
     for (const value of values) {
-      const number = Number(value);
+      const number = numericValue(value);
       if (definition.MinValue !== undefined && !(number >= Number(definition.MinValue))) {
         return constraint(
           `Parameter '${label}' must be a number not less than ${Number(definition.MinValue)}`
@@ -247,7 +256,6 @@ export function refuseParameterConstraintViolations(
     if (typeof definition.Type !== 'string') continue;
     const value = raw.get(name);
     const defaultText = 'Default' in definition ? rawString(definition.Default) : undefined;
-    if (value === undefined && defaultText === undefined) continue;
     const message =
       placementViolation(name, definition) ??
       (defaultText !== undefined ? violation(name, definition, defaultText, false) : undefined) ??

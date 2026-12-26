@@ -712,6 +712,17 @@ describe('an SSM parameter this run may write before the stack binds is no refus
     ]);
   });
 
+  it('refuses a constraint on a type it does not apply to while the parent value is unknown', async () => {
+    const template = as({
+      Parameters: { P: { Type: 'Number', AllowedPattern: '.*' } },
+      Resources: { T: topic({ DisplayName: { 'Fn::Sub': '${P}' } }) },
+    });
+    const options = { parameters: { P: '1' }, parentUnresolvedParameters: new Set(['P']) };
+    expect((await diff(template, options)).blocking).toEqual([
+      expect.stringContaining("Parameter 'P' AllowedPattern must be on a parameter of type"),
+    ]);
+  });
+
   it('counts templates it cannot read as writers', () => {
     const load = (): never => {
       throw new Error('unreadable');
