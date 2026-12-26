@@ -1,3 +1,4 @@
+import { heldValuesOfChildRun } from './child-run-held-values.js';
 import { owesSecret } from './secret-resends.js';
 import { outputGenerationsOf, unprovenGenerations } from './deploy-engine/output-generations.js';
 import { returnsOtherText } from './secret-redaction/moved-source-reads.js';
@@ -277,23 +278,6 @@ export interface NestedRevertRun {
   /** Whether every stack above has a journal that can replay the row again. */
   readonly journaled: boolean;
   warnings: number;
-}
-
-type HeldValues = ReadonlyMap<string, ReadonlyMap<string, unknown>>;
-
-const heldByChildRun = new Map<string, HeldValues>();
-
-const childRunKey = (runId: string, childStackName: string, region: string): string =>
-  JSON.stringify([runId, childStackName, region]);
-
-/** For a revert later in this process: the journal and the records hold these values as `***`. */
-export function keepChildRunHeldValues(
-  runId: string,
-  childStackName: string,
-  region: string,
-  held: HeldValues
-): void {
-  if (held.size > 0) heldByChildRun.set(childRunKey(runId, childStackName, region), held);
 }
 
 const revertRunStorage = new AsyncLocalStorage<NestedRevertRun>();
@@ -758,8 +742,7 @@ async function revertNestedChildScoped(args: {
       importedProducerRegions: producerRegions.regions,
       producerRegionsIncomplete: !producerRegions.complete,
       nestedChildRevert: true,
-      heldValuesFor: (id) =>
-        heldByChildRun.get(childRunKey(runId ?? '', childStackName, region))?.get(id),
+      heldValuesFor: (id) => heldValuesOfChildRun(runId ?? '', childStackName, region)?.get(id),
       otherStacks: new OtherStackMembers({
         stateBackend: ctx.stateBackend,
         logger,

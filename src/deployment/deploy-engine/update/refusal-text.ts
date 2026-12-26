@@ -1,3 +1,6 @@
+import type { DeployEngine } from '../../deploy-engine.js';
+import type { ResourceChange } from '../../../types/state.js';
+import { unfinishedChildSkippedWarning } from '../../unfinished-nested-children.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import { recordedProtectionNote } from '../../../provisioning/recorded-protection.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -134,3 +137,15 @@ export const staleKeyWarning = (logicalId: string, key: string, createOnly: bool
   createOnly
     ? safeMsg`${logicalId}.${key} is recorded masked and reads a parameter whose NoEcho was removed, also outside the value it fed, so cdkd cannot prove the key unchanged and treats it as unchanged: a change to that parameter is not applied there. To apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
     : safeMsg`${logicalId}.${key} is recorded masked and reads a parameter whose NoEcho was removed, also outside the value it fed, so cdkd cannot prove the key unchanged from its record: the readback decides this key.`;
+
+export function warnHealSkipped(
+  engine: DeployEngine,
+  stackName: string,
+  { logicalId, nestedChildUnfinished }: ResourceChange
+): void {
+  engine.logger.warn(
+    nestedChildUnfinished === true
+      ? unfinishedChildSkippedWarning(stackName, logicalId)
+      : safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
+  );
+}

@@ -14,7 +14,12 @@ import { takenFnIfArms } from './recreate-target-readers.js';
 import { referenceTokensIn, withReferenceProvenance } from './reference-provenance-record.js';
 import { redactForState, SECRET_MASK, type RecordedSecretValues } from './secret-redaction.js';
 import { withSecretResends } from './secret-resends.js';
-import { maskedSourcesOf, sourceOf, withMaskedSources } from './secret-redaction/masked-sources.js';
+import {
+  maskedSourcesOf,
+  rebuildableLeaves,
+  sourceOf,
+  withMaskedSources,
+} from './secret-redaction/masked-sources.js';
 import {
   attributeParts,
   builtParts,
@@ -179,6 +184,7 @@ async function compare(
     isDeepStrictEqual(now.value, sentText(input, logicalId, stored, now))
   ) {
     await respell(input, logicalId, key, node, shown, now);
+    await nameProducerSources(input, node);
     return 'same';
   }
   const wanted = await producerSecrets(input, node);
@@ -210,6 +216,35 @@ async function compare(
       ? next
       : withSecretResends(next, new Map([[key, { move: 'unknown' }]]));
   return 'same';
+}
+
+/**
+ * The value read now is the one the reader was sent, so each masked attribute it was built from is
+ * the one its producer holds. Its record says so from here on: an edited reader is then sent.
+ */
+async function nameProducerSources(input: RespelledReadsInput, node: unknown): Promise<void> {
+  const unnamed: Array<[string, string]> = [];
+  eachAttributeRead(node, (target, name) => {
+    const producer = Object.hasOwn(input.resources, target) ? input.resources[target] : undefined;
+    if (
+      name !== undefined &&
+      producer?.attributes?.[name] === SECRET_MASK &&
+      rebuildableLeaves(producer, name) === undefined
+    ) {
+      unnamed.push([target, name]);
+    }
+  });
+  for (const [target, name] of unnamed) {
+    const now = await input.read!({ 'Fn::GetAtt': [target, name] }).catch(() => undefined);
+    const producer = input.resources[target]!;
+    if (typeof now?.value !== 'string') continue;
+    input.resources[target] = withMaskedSources(
+      { ...producer, attributes: { ...producer.attributes, [name]: now.value } },
+      producer,
+      now.secrets,
+      producer
+    );
+  }
 }
 
 /** The secrets, each with its version, that the producers' records name. */

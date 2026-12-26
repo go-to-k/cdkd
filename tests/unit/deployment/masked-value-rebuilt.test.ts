@@ -291,7 +291,9 @@ async function runRow(row: Row): Promise<void> {
   if (result.error !== '') {
     expect(result.error).toMatch(NAMED);
     // Or an older record that already held the mask, and no source of it.
-    const lost = older && !isNested(row) && row.form !== 'Combo' && row.given === 'piece';
+    const unproven = row.rotated || row.form !== 'Same' || row.read === 'parameter';
+    const lost =
+      older && !isNested(row) && row.form !== 'Combo' && row.given === 'piece' && unproven;
     expect(row.gone || lost).toBe(true);
   } else if (row.edit !== 'none' && row.edit !== 'producer' && row.edit !== 'withdrawn') {
     const live = h.live.get('R')!;

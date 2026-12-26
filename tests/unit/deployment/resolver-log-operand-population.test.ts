@@ -135,6 +135,8 @@ const NOT_AN_OPERAND: Readonly<Record<string, string>> = {
   'getatt-construct-core.ts: attempt': COUNT,
   'intrinsic-function-resolver.ts: pending': COUNT,
   '(concurrentDrainCap.ms ?? DRAIN_AFTER_REJECTION_MS) / 1000': COUNT,
+  'rebuild-masked.ts: about.holder(shown)':
+    'the names of the resource and attribute, or of the output, each through logOperand at both callers',
   'getatt-refusals.ts: read': 'the AWS API name the calling arm issued, a literal at every call site',
   "displaySafe(err instanceof Error && err.name ? err.name : 'Error', { asciiOnly: true }) .slice(0, 64) .trim() || 'Error'":
     ERROR,

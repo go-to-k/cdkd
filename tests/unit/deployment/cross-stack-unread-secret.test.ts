@@ -124,14 +124,85 @@ it('names every read of a secret version that is gone, not only the first', asyn
   expect(warned.filter((text) => text.includes('Fn::GetStackOutput'))).toHaveLength(1);
 });
 
-it('a reader in another account of a masked piece is refused with a way out that applies', async () => {
+/** `q` lies in the other account, and an older cdkd left its output in the clear. */
+async function readAcrossAccounts(others: Record<string, object> = {}): Promise<StackState> {
   expect(await run('q', producer(PIECE, 'Url'))).toBe('');
   const masked = h.states.get('q')!;
   h.states.set('q', { ...masked, outputs: { O: 'https://alphaalpha@h' } } as StackState);
+  expect(await run('c', reader({ R: parameter(READS.account), ...others }))).toBe('');
+  return masked;
+}
+const REFUSED = /R reads Fn::GetStackOutput 'O'[^]*does not read another account's secret/;
+
+it('a reader in another account deploys until its producer is deployed again', async () => {
+  await readAcrossAccounts();
   expect(await run('c', reader({ R: parameter(READS.account) }))).toBe('');
-  h.states.set('q', masked);
-  const error = await run('c', reader({ R: parameter(READS.account, 'b') }));
-  expect(error).toMatch(/R reads Fn::GetStackOutput 'O'[^]*does not read another account's secret/);
-  expect(error).not.toMatch(/--all|alphaalpha/);
   expect(h.sent).toEqual([]);
+  expect(await run('c', reader({ R: parameter(READS.account, 'b') }))).toBe('');
+  expect(h.sent).toEqual(['update R']);
+  expect(h.live.get('R')!['Value']).toBe('https://alphaalpha@h');
+});
+
+it.each([
+  ['unchanged', { R: parameter(READS.account), S: parameter('s') }],
+  ['edited', { R: parameter(READS.account, 'b'), S: parameter('s') }],
+  ['newly pointed at the output', { R: parameter('r'), S: parameter(READS.account) }],
+  ['beside an edited resource', { R: parameter(READS.account), S: parameter('s', 'b') }],
+])('a reader in another account of a masked piece, %s, is refused by name', async (_name, next) => {
+  const masked = await readAcrossAccounts({ S: parameter('s') });
+  h.states.set('q', masked);
+  // A secret of the same name in this account holds the version that the record of `q` names.
+  const error = await run('c', reader(next));
+  expect(error.replaceAll('S reads', 'R reads')).toMatch(REFUSED);
+  expect(error).not.toMatch(/--all|alphaalpha/);
+  expect(h.sent.filter((write) => write !== 'update S')).toEqual([]);
+  expect(h.live.get('S')!['Value']).toBe('s');
+});
+
+it('an unchanged deploy names again what its outputs are made from, where a rollback dropped it', async () => {
+  expect(await run('q', producer(PIECE, 'Url'))).toBe('');
+  const { outputMaskedSources, ...rest } = h.states.get('q')!;
+  expect(outputMaskedSources).toBeDefined();
+  h.states.set('q', { ...rest, outputMaskedSources: [] } as StackState);
+  expect(await run('q', producer(PIECE, 'Url'))).toBe('');
+  expect(h.sent).toEqual([]);
+  expect(h.states.get('q')!.outputMaskedSources).toEqual(outputMaskedSources);
+});
+
+it('no save of a nested stack that is rolled back names a source its resources moved from', async () => {
+  let calls = 0;
+  h.echo = (sent) =>
+    'Pw' in sent ? { CS: `pg://${String(sent['Pw'])}@h?t=token${(calls += 1)}` } : sent;
+  const child = {
+    Resources: {
+      C: { Type: 'AWS::SQS::Queue', Properties: { Pw: PIECE, Rev: 'a' } },
+    },
+    Outputs: { O: { Value: { 'Fn::GetAtt': ['C', 'CS'] } } },
+  };
+  const at = (text: string): readonly [CloudFormationTemplate, CloudFormationTemplate] => {
+    const inner = structuredClone(child);
+    inner.Resources.C.Properties.Rev = text;
+    const Child = { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: text } };
+    const W = { ...parameter('w', text), DependsOn: ['Child'] };
+    return [reader({ Child, W }), inner as never];
+  };
+  h.stack = 'q';
+  await h.deploy(at('a')[0], {}, at('a')[1]);
+  h.refused.add('W');
+  await expect(h.deploy(at('b')[0], { noRollback: true }, at('b')[1])).rejects.toThrow();
+  const saves: string[] = [];
+  const set = h.states.set.bind(h.states);
+  h.states.set = (name, state) => {
+    if (name === 'q~Child') {
+      const token = (value: unknown): string | undefined =>
+        /token\d/.exec(JSON.stringify(value) ?? '')?.[0];
+      const held = state.resources['C']!.maskedSources?.find(({ path }) => path[1] === 'CS');
+      saves.push(`${token(held)} ${token(state.outputMaskedSources) ?? 'none'}`);
+    }
+    return set(name, state);
+  };
+  await h.rollback();
+  // The last one puts the outputs back as recorded, and the stack above sends their readers again.
+  expect(saves.length).toBeGreaterThan(1);
+  for (const save of saves.slice(0, -1)) expect(save).toMatch(/^(\S+) (none|\1)$/);
 });

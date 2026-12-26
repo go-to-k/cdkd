@@ -5,7 +5,6 @@ import {
   leavesCustomResource,
   unreadHeldNoEcho,
 } from '../held-noecho.js';
-import { unfinishedChildSkippedWarning } from '../../unfinished-nested-children.js';
 import type { DeployEngine, ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
@@ -82,7 +81,7 @@ import {
   withoutUnmovedCreateOnly,
 } from './create-only-moves.js';
 import { settleAsEarlierUpdate } from './earlier-verdict.js';
-import { staleKeyWarning, unwrittenCreateOnlyRefusal } from './refusal-text.js';
+import { staleKeyWarning, unwrittenCreateOnlyRefusal, warnHealSkipped } from './refusal-text.js';
 import { noEchoMacVerdicts, withStaleHeldValues } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
 import {
@@ -239,13 +238,7 @@ export async function provisionUpdate(
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;
-  if (healRowReadsRedacted && change.nestedChildUnfinished === true) {
-    engine.logger.warn(unfinishedChildSkippedWarning(stackName, logicalId));
-  } else if (healRowReadsRedacted) {
-    engine.logger.warn(
-      safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
-    );
-  }
+  if (healRowReadsRedacted) warnHealSkipped(engine, stackName, change);
   const leftUnsent = (): void => {
     noteSentVerdict(engine, logicalId, new Map(), false);
     if (counts) counts.skipped++;

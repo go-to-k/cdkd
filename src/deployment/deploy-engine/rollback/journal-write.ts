@@ -10,7 +10,7 @@ import { maskOutputsByPosition } from '../noecho.js';
 import type { RollbackDeps } from './deps.js';
 import { redactOperationsForJournal } from './adopt-orphans.js';
 import { trackJournalWrite } from '../../force-quit-journal.js';
-import { keepChildRunHeldValues } from '../../nested-child-journal.js';
+import { keepChildRunHeldValues } from '../../child-run-held-values.js';
 import { noteChildProgress } from '../../prior-attempt-scope.js';
 
 /**
