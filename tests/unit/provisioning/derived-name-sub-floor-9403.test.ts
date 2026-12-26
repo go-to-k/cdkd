@@ -20,7 +20,10 @@ import { glueOperationSinks } from '../../../src/provisioning/providers/glue/nam
 import { lambdaOperationSinks } from '../../../src/provisioning/providers/lambda-function/shared.js';
 import { SecretsManagerSecretProvider } from '../../../src/provisioning/providers/secretsmanager-secret-provider.js';
 import type { MaskedLogSinks, MaskerFn } from '../../../src/provisioning/masked-retry-logger.js';
-import { secretNameNeedlesOf } from '../../../src/deployment/secret-name-needles.js';
+import {
+  secretNameNeedlesOf,
+  storedSecretNameNeedles,
+} from '../../../src/deployment/secret-name-needles.js';
 import { holdsSecretDerivedLeaf } from '../../../src/provisioning/cloud-control/id-log.js';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
@@ -112,14 +115,17 @@ const sources = readdirSync(join(repo, 'src'), { recursive: true, encoding: 'utf
  * Every caller of the value predicate, by role. A log-needle choice must also see a sub-floor
  * secret (`isSecretDerivedName`, or the record's own bag); a decision must not widen to it.
  */
-const VALUE_PREDICATE_CALLERS: Record<string, string> = {
-  'src/deployment/secret-name-needles.ts': 'log needles, with containsRecordedSecret over the own bag',
-  'src/provisioning/cloud-control/id-log.ts': 'decides what a CC readback records (deploy-only key)',
-  'src/provisioning/providers/emr-cluster/update.ts': 'decides a resize match',
-  'src/provisioning/providers/iam-role/update.ts': 'decides whether a Path change is a secret rotation',
-  'src/provisioning/providers/scheduler-schedule/shared.ts': 'decides a recorded group name',
-  'src/provisioning/providers/scheduler-schedule/update.ts': 'decides a group move',
-  'src/provisioning/secret-reference-immutable.ts': 'decides an immutable-name guard',
+const VALUE_PREDICATE_CALLERS: Record<string, [number, string]> = {
+  'src/deployment/secret-name-needles.ts': [
+    3,
+    'log needles: derivedFromSecret and the public-leaf filter, each beside containsRecordedSecret',
+  ],
+  'src/provisioning/cloud-control/id-log.ts': [1, 'decides what a CC readback records (deploy-only key)'],
+  'src/provisioning/providers/emr-cluster/update.ts': [1, 'decides a resize match'],
+  'src/provisioning/providers/iam-role/update.ts': [1, 'decides whether a Path change is a secret rotation'],
+  'src/provisioning/providers/scheduler-schedule/shared.ts': [1, 'decides a recorded group name'],
+  'src/provisioning/providers/scheduler-schedule/update.ts': [2, 'decides a group move'],
+  'src/provisioning/secret-reference-immutable.ts': [1, 'decides an immutable-name guard'],
 };
 
 describe('every derived-name needle choice sees a sub-floor secret too (#9403 class)', () => {
@@ -128,9 +134,16 @@ describe('every derived-name needle choice sees a sub-floor secret too (#9403 cl
   });
 
   it('every caller of isSecretDerivedValue is classified; the needle choosers ask isSecretDerivedName', () => {
+    // Per call, not per file: a new call in a listed file changes its count until classified.
     expect(
-      sources.filter((f) => f.text.includes('isSecretDerivedValue(')).map((f) => f.path).sort()
-    ).toEqual(Object.keys(VALUE_PREDICATE_CALLERS).sort());
+      Object.fromEntries(
+        sources
+          .map((f) => [f.path, f.text.split('isSecretDerivedValue(').length - 1] as const)
+          .filter(([, n]) => n > 0)
+      )
+    ).toEqual(
+      Object.fromEntries(Object.entries(VALUE_PREDICATE_CALLERS).map(([path, [n]]) => [path, n]))
+    );
     expect(
       sources.filter((f) => f.text.includes('isSecretDerivedName(')).map((f) => f.path).sort()
     ).toEqual([
@@ -165,11 +178,42 @@ describe('every derived-name needle choice sees a sub-floor secret too (#9403 cl
     ).toBeUndefined();
   });
 
+  it("a physical id under a Path built from a sub-floor secret is a needle too", () => {
+    const own = new Map([['q7', REF]]);
+    const needles = secretNameNeedlesOf(
+      'Policy',
+      {
+        resourceType: 'AWS::IAM::ManagedPolicy',
+        physicalId: 'arn:aws:iam::123456789012:policy/q7/p',
+        properties: { ManagedPolicyName: 'p', Path: '/q7/' },
+      },
+      own,
+      { embedded: own }
+    );
+    expect([...(needles ?? [])]).toContain('arn:aws:iam::123456789012:policy/q7/p');
+  });
+
+  it('a leaf embedding a sub-floor secret never clears a stored name needle as public', () => {
+    const bag = storedSecretNameNeedles(
+      {
+        Role: {
+          resourceType: 'AWS::IAM::Role',
+          physicalId: 'role-q7',
+          properties: { RoleName: `role-${REF}`, Description: 'role-q7' },
+        },
+        Reader: { resourceType: 'AWS::SQS::Queue', physicalId: 'q', properties: { Tag: 'role-q7' } },
+      } as never,
+      new Map([['q7', REF]])
+    );
+    expect(createSecretMasker(bag)('reads role-q7')).not.toContain('role-q7');
+  });
+
   it('a Cloud Control id is withheld for a desired leaf embedding a sub-floor secret', () => {
     const bag = new Map([['q7', REF]]);
     withCurrentResourceSecrets(bag, () => {
       expect(holdsSecretDerivedLeaf({ Name: 'name-q7' }, createSecretMasker(bag))).toBe(true);
       expect(holdsSecretDerivedLeaf({ Name: 'name-zz' }, createSecretMasker(bag))).toBe(false);
+      expect(holdsSecretDerivedLeaf({ 'name-q7': 'x' }, createSecretMasker(bag))).toBe(true);
     });
   });
 

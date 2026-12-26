@@ -87,6 +87,8 @@ describe('RetainKeepsOld, over policy x provider x delete outcome (#9397)', () =
           } catch (error) {
             // A delete-first replacement whose delete fails stops before its create.
             expect(entry === 'provider-delete-first' && deleteFails, String(error)).toBe(true);
+            expect(h.order).toContain('delete Link-a');
+            expect(h.order).not.toContain('create Link-b');
             return;
           }
           expect(state.resources['Link']!.physicalId).toBe('Link-b');

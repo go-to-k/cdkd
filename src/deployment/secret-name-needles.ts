@@ -92,7 +92,7 @@ export function secretNameNeedlesOf(
     properties !== null && typeof properties === 'object' && Object.hasOwn(properties, 'Path')
       ? (properties as Record<string, unknown>)['Path']
       : undefined;
-  if (physicalId !== undefined && isSecretDerivedValue(path, mask)) add(physicalId);
+  if (physicalId !== undefined && derivedFromSecret(path)) add(physicalId);
   add(secretPhysicalIdSegment(record?.resourceType, physicalId));
   if (embeddedBag !== undefined && physicalId !== undefined) {
     for (const needle of printingCorpusOf(embeddedBag).keys()) {
@@ -279,7 +279,8 @@ function storedRecordNameNeedles(
       !leaf.includes('{{resolve:') &&
       leaf !== SECRET_MASK &&
       !isSecretDerivedValue(leaf.toLowerCase(), maskFolded) &&
-      !isSecretDerivedValue(leaf, mask)
+      !isSecretDerivedValue(leaf, mask) &&
+      !(bag !== undefined && containsRecordedSecret([bag], leaf))
   );
   for (const needle of [...needles]) {
     if (leavesHoldNeedle(publicLeaves, needle)) needles.delete(needle);
