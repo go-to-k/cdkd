@@ -48,6 +48,7 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { performRollback } from '../../../src/deployment/deploy-engine/rollback.js';
 import {
   replayFailedOperations,
+  type CompletedOperation,
   type FailedOperation,
 } from '../../../src/deployment/rollback-executor.js';
 import {
@@ -140,5 +141,66 @@ describe("the automatic rollback's failed-op re-create reads the run's listed co
       expect([...listedIds]).toContain(LISTED);
       expect(ownedMovesOf(moves as RevisionMoves).size).toBe(0);
     }
+  });
+
+  it("a re-create answering a copy this rollback itself listed notes no evidence", async () => {
+    const P_OLD = 'arn:aws:sns:us-east-1:123456789012:p-old-0003';
+    const P_NEW = 'arn:aws:sns:us-east-1:123456789012:p-new-0004';
+    const P_RE = 'arn:aws:sns:us-east-1:123456789012:p-re-0005';
+    // P's create-first reversal re-creates its old copy, then fails to delete its new one, which it
+    // lists in its own supersededResources; T's re-create, waiting on P, then answers P's listed id.
+    vi.mocked(provider.create)
+      .mockReset()
+      .mockResolvedValueOnce({ physicalId: P_RE, attributes: {} })
+      .mockResolvedValueOnce({ physicalId: P_NEW, attributes: {} });
+    vi.mocked(provider.delete).mockImplementation(async (_l: string, id: string) => {
+      if (id === P_NEW) throw new Error('DependencyViolation: in use');
+      return undefined;
+    });
+    const p = {
+      logicalId: 'P',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: P_NEW,
+      properties: { DisplayName: 'p2' },
+      previousState: { ...record(P_OLD), properties: { DisplayName: 'p1' } },
+      wasReplaced: true,
+      oldDeletedBeforeCreate: false,
+      oldResourceRetained: false,
+    } as CompletedOperation;
+    const failed = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: OLD,
+      previousState: { ...record(OLD), dependencies: ['P'] },
+      oldDeletedBeforeCreate: true,
+      attemptedProperties: { DisplayName: 'v2' },
+    } as FailedOperation;
+    const previousState = {
+      version: 8,
+      stackName: 'MyStack',
+      region: 'us-east-1',
+      resources: { T: record(OLD), P: record(P_OLD) },
+      outputs: {},
+      lastModified: 1,
+    } as unknown as StackState;
+    const stateResources: Record<string, ResourceState> = {
+      T: record(OLD),
+      P: { ...record(P_NEW), properties: { DisplayName: 'p2' } },
+    };
+    await performRollback(engine().rollbackDeps(), [p], stateResources, 'MyStack', previousState, [
+      failed,
+    ]);
+    const tNotes = vi
+      .mocked(noteRecreatedCopy)
+      .mock.calls.filter(([, , recreated]) => recreated.logicalId === 'T');
+    expect(tNotes.length).toBe(1);
+    const [moves, , recreated, listedIds] = tNotes[0]!;
+    expect(recreated.createdId).toBe(P_NEW);
+    expect([...listedIds]).toContain(P_NEW);
+    expect(ownedMovesOf(moves as RevisionMoves).get('T')).toBeUndefined();
   });
 });
