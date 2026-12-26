@@ -6,7 +6,11 @@ import { displaySafe } from '../../utils/display-safe.js';
 import { withSharedDrainBudget } from '../drain-budget.js';
 import { recordAssumedConditions } from '../assumed-conditions.js';
 import { conditionParameterValues, heldParameterTexts } from '../scalar-spelling.js';
-import { ssmResolvedValueType, ssmTypeRefusal } from '../../utils/parameter-types.js';
+import {
+  boundParameterText,
+  ssmResolvedValueType,
+  ssmTypeRefusal,
+} from '../../utils/parameter-types.js';
 import {
   maskSecretsInText,
   hasMaskableValues,
@@ -115,7 +119,7 @@ export async function resolveParameters(
           );
           continue;
         }
-        const ssmPath = String(paramDef.Default);
+        const ssmPath = boundParameterText(String(paramDef.Default));
         resolver.logger.debug(
           `Parameter ${maskInherited(name)}: resolving SSM parameter path ${maskInherited(ssmPath)}`
         );
@@ -160,7 +164,7 @@ export async function resolveParameters(
         const resolvedType = ssmResolvedValueType(paramDef.Type);
         parameters[name] =
           resolvedType === undefined
-            ? resolved
+            ? boundParameterText(resolved)
             : resolver.coerceParameterValue(resolved, resolvedType);
         resolver.logger.debug(
           `Parameter ${maskInherited(name)}: resolved SSM value ${logOperand(

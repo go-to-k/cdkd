@@ -1,7 +1,7 @@
 import { stringifyValue } from '../../utils/stringify.js';
 import { displayIdent, UNRENDERABLE } from '../../utils/display-safe.js';
 import { isInertUnquoted } from '../../utils/pasteable-command.js';
-import { isListParameterType } from '../../utils/parameter-types.js';
+import { boundParameterText, isListParameterType } from '../../utils/parameter-types.js';
 import {
   MIN_NEEDLE_LENGTH,
   SECRET_MASK,
@@ -86,7 +86,8 @@ export function parameterTypeMayLoseSecretIdentity(type: string): boolean {
   return coerceParameterTypedValue(SECRET_IDENTITY_CANARY, type) !== SECRET_IDENTITY_CANARY;
 }
 
-export function coerceParameterTypedValue(value: string, type: string): unknown {
+export function coerceParameterTypedValue(given: string, type: string): unknown {
+  const value = boundParameterText(given);
   switch (type) {
     case 'Number':
       return Number(value);

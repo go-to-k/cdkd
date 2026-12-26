@@ -446,7 +446,7 @@ routed.
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| CloudFormation Parameters | ✅ | Default values, type coercion; `AllowedValues`, `AllowedPattern`, length and value limits are checked before any resource is touched |
+| CloudFormation Parameters | ✅ | Default values, type coercion, surrounding whitespace trimmed as CloudFormation trims it; `AllowedValues`, `AllowedPattern`, length and value limits are checked before any resource is touched |
 | Conditions | ✅ | With logical operators. What CloudFormation refuses inside `Conditions` (`Fn::If`, `Fn::GetAZs`, `Fn::ImportValue`, `Fn::GetStackOutput`, a resource reference, an undeclared condition) refuses the deploy |
 | Rules | ✅ | Every assertion is checked before any resource is touched; a rule cdkd cannot evaluate (`Fn::ValueOf`, `Fn::ValueOfAll`, `Fn::RefAll`) refuses the deploy. CDK's `CheckBootstrapVersion` is skipped |
 | Cross-stack references | ✅ | `Fn::ImportValue`, with a CloudFormation `ListExports` fallback |

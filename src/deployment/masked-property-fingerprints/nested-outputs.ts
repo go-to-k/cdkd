@@ -1,6 +1,7 @@
 import { mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import { createHash } from 'node:crypto';
 import type { CloudFormationTemplate } from '../../types/resource.js';
+import { boundParameterText } from '../../utils/parameter-types.js';
 import { readsReference, textForm, spellsAnyReference } from '../encoded-reference-text.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import {
@@ -124,7 +125,11 @@ function childParameterInputs(
       Object.hasOwn(definition, 'Default') &&
       !carriesSecretValue(definition['Default'], [])
     ) {
-      inputs.set(name, { kind: 'value', value: definition['Default'] });
+      const fallback = definition['Default'];
+      inputs.set(name, {
+        kind: 'value',
+        value: typeof fallback === 'string' ? boundParameterText(fallback) : fallback,
+      });
     } else {
       inputs.set(name, { kind: 'secret' });
     }

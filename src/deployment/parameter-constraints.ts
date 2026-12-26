@@ -1,19 +1,19 @@
 /**
- * CloudFormation judges constraints on the raw string (supplied, else Default), never the coerced
- * or SSM-resolved value.
+ * CloudFormation judges constraints on the bound string (supplied, else Default, trimmed), never
+ * the coerced or SSM-resolved value. It trims `AllowedValues` entries the same way.
  */
 
 import { displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
-import { isListParameterType } from '../utils/parameter-types.js';
+import { boundParameterText, isListParameterType } from '../utils/parameter-types.js';
 import { markNonRetryable } from './retryable-errors.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ParameterDefinition } from './intrinsic-resolver/support.js';
 
 function rawString(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return boundParameterText(value);
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (Array.isArray(value)) return value.map((item) => String(item)).join(',');
+  if (Array.isArray(value)) return boundParameterText(value.map((item) => String(item)).join(','));
   return undefined;
 }
 

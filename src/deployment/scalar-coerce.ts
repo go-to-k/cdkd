@@ -1,4 +1,5 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
+import { boundParameterText } from '../utils/parameter-types.js';
 import { assertNoUnmeasuredProtection } from '../provisioning/unmeasured-protection.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { hasMaskableValues } from './secret-redaction.js';
@@ -125,9 +126,11 @@ export function numberParameterText(
     if (def.Type !== 'Number') continue;
     if (supplied !== undefined && Object.hasOwn(supplied, name)) {
       const value = supplied[name];
-      if (typeof value === 'string' || typeof value === 'number') text.set(name, String(value));
+      if (typeof value === 'string' || typeof value === 'number') {
+        text.set(name, boundParameterText(String(value)));
+      }
     } else if (typeof def.Default === 'string' || typeof def.Default === 'number') {
-      text.set(name, String(def.Default));
+      text.set(name, boundParameterText(String(def.Default)));
     }
   }
   return text;

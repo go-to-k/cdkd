@@ -19,6 +19,7 @@ import {
 } from '../secret-redaction/resolver-outcomes.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
+import { boundParameterText } from '../../utils/parameter-types.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import {
   recordLogOnlyParameterValue,
@@ -510,6 +511,23 @@ export function refuseCoercedInheritedSecret(
   // can read as transient.
   const loggedName = displayMasked(resolver, name);
   const loggedType = displayMasked(resolver, paramDef.Type);
+  if (
+    inheritedSecretsCarriedBy(boundParameterText(userValue), secretPairs).length < carriedBefore
+  ) {
+    throw markNonRetryable(
+      new IntrinsicResolutionRefusalError(
+        `Nested-stack parameter ${quotedRender(loggedName, "'")} is passed a SECRET dynamic ` +
+          `reference whose value begins or ends with whitespace. CloudFormation trims ` +
+          `surrounding spaces, tabs and newlines from every parameter value, so the nested ` +
+          `stack would bind text that is no longer the secret's value, and cdkd could not ` +
+          `rewrite it back to its {{resolve:...}} expression: the DECRYPTED secret would be ` +
+          `left in the child stack's state.json. Store the secret without surrounding ` +
+          `whitespace, or read it in the nested stack with its own {{resolve:...}} reference.`,
+        undefined,
+        'NESTED_STACK_SECRET_PARAMETER_TYPE'
+      )
+    );
+  }
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
       `Nested-stack parameter ${quotedRender(loggedName, "'")} is declared ${QUOTABLE_RENDER.test(loggedType) ? `'Type: ${loggedType}'` : 'with a Type that is not a plain identifier'}, but the ` +

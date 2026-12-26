@@ -15,6 +15,7 @@ import {
 } from './secret-redaction.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { nullPrototypeRecord } from '../utils/own-keys.js';
+import { boundParameterText } from '../utils/parameter-types.js';
 import { declaresNoEcho } from './noecho-declared.js';
 
 export type ConditionParameterInput =
@@ -153,8 +154,9 @@ export function conditionFingerprint(
       if (declaresNoEcho(definition)) return undefined;
       if (typeof input.value !== 'string') return undefined;
       if (carriesDynamicReference(input.value)) return undefined;
-      if (coerceParameterTypedValue(input.value, type) !== input.value) return undefined;
-      inputs[parameter] = { value: input.value };
+      const text = boundParameterText(input.value);
+      if (coerceParameterTypedValue(text, type) !== text) return undefined;
+      inputs[parameter] = { value: text };
     }
   }
 
@@ -307,9 +309,15 @@ export function parentSuppliedValues(
     if (tokens.has(name)) continue;
     const definition = declared[name];
     const fallback = isPlainObject(definition) ? definition['Default'] : undefined;
-    if (fallback === undefined || String(fallback) !== String(value)) names.add(name);
+    if (fallback === undefined || boundTextOf(fallback) !== boundTextOf(value)) names.add(name);
   }
   return names;
+}
+
+function boundTextOf(value: unknown): string {
+  if (typeof value === 'string') return boundParameterText(value);
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return JSON.stringify(value) ?? '';
 }
 
 export function conditionVerdictRecordsEqual(
