@@ -18,7 +18,7 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
     super(scope, id, props);
     const listedPhase = process.env.LISTED_PHASE;
     if (listedPhase !== undefined) {
-      this.listedArm(listedPhase === 'fail');
+      this.listedArm(listedPhase);
       return;
     }
     const fail = process.env.CDKD_TEST_PHASE === 'fail';
@@ -64,15 +64,17 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
   /**
    * #9390: the failed deploy renames Listed and creates Reader, which the new bucket's tag names.
    * Listed's new copy is kept listed when its delete fails (verify.sh fills it), so the rollback
-   * must keep Reader.
+   * must keep Reader. `older` (#9400) is an earlier failed deploy that only replaces ReadRole, so
+   * the ReadRole reversal and Reader land in different journal segments.
    */
-  private listedArm(fail: boolean): void {
+  private listedArm(phase: string): void {
+    const fail = phase === 'fail';
     const suffix = fail ? 'b' : 'a';
     // A custom-named role whose create-only Path changes, so `--replace` deletes it first; Reader
     // names its ARN, so the rollback must not reverse it while it keeps Reader.
     const readRole = new iam.CfnRole(this, 'ReadRole', {
       roleName: `${this.stackName}-read-role`,
-      path: fail ? '/cdkd-9393/' : '/',
+      path: phase === 'base' ? '/' : '/cdkd-9393/',
       assumeRolePolicyDocument: {
         Version: '2012-10-17',
         Statement: [
@@ -97,14 +99,14 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
       ...(reader !== undefined && { tags: [{ key: 'reader', value: reader.ref }] }),
     });
     listed.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
-    if (fail) {
+    if (phase !== 'base') {
       const breaker = new ssm.CfnParameter(this, 'ListedBreaker', {
         name: `${this.stackName}-listed-breaker`,
         type: 'String',
         value: 'not-a-number',
         allowedPattern: '^[0-9]+$',
       });
-      breaker.node.addDependency(listed);
+      breaker.node.addDependency(listed, readRole);
     }
   }
 }
