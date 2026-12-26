@@ -701,6 +701,11 @@ so cdkd reads the Processed template from the failed changeset (issue
 fresh transient stack only when that changeset serves none. Multi-stage macros
 (expansion output that itself contains a macro) remain out of scope.
 
+Each stack is expanded in the region it deploys to: its own `env.region` when
+it has one, otherwise the `--region` / `AWS_REGION` region. A transform such as
+`AWS::LanguageExtensions` writes `AWS::Region`, `AWS::Partition` and
+`AWS::URLSuffix` in as literals of the region the changeset ran in.
+
 ### Nested stacks
 
 Fully supported in both directions. Fresh `cdkd deploy` of nested-stack-bearing
