@@ -44,6 +44,7 @@ import type { DeployResult } from './options.js';
 import {
   backfillMaskedPropertyFingerprints,
   withRebaselinedFingerprints,
+  withSpelledBackfill,
 } from '../masked-property-fingerprints.js';
 import { withPassedSecretBackfill } from '../noecho-value-macs.js';
 import { withProducerRegions } from '../producer-regions-scope.js';
@@ -61,9 +62,13 @@ import { settleHeldCredentialCopies } from './credential-held-superseded.js';
 import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { settleJournalAtStart } from './deploy-flow/journal-at-start.js';
 import { refuseInvalidAttributeNames } from './deploy-flow/attribute-names.js';
-import { resolveDeployParameters } from './deploy-flow/parameters.js';
+import { earlierRunOf } from './earlier-run.js';
+import { warnUnprovenHeldKeys } from './held-noecho.js';
+import { parametersForConditions, resolveDeployParameters } from './deploy-flow/parameters.js';
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
+import { comparingQuietly } from '../earlier-comparison.js';
+import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-references.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
 import { stateWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
@@ -346,7 +351,7 @@ export async function doDeployWithPrefetch(
       stackName,
       template,
       currentState,
-      parameterValues,
+      parameterValues: parametersForConditions(engine, parameterValues),
     });
 
     const effectiveTemplate = engine.templateParser.filterResourcesByCondition(
@@ -356,6 +361,13 @@ export async function doDeployWithPrefetch(
     engine.noEchoRun.constructPathTemplate = effectiveTemplate;
     engine.noEchoRun.noEchoConditions = conditions;
     seedPersistedNoEchoAttributes(engine.noEchoRun, currentState.resources);
+    engine.earlier = await earlierRunOf(engine, {
+      stackName,
+      template,
+      currentState,
+      parameterValues,
+      conditions,
+    }).catch(() => undefined);
 
     // Adopt after condition pruning (else a pruned resource is re-orphaned and its record lost)
     // and before the diff.
@@ -391,6 +403,17 @@ export async function doDeployWithPrefetch(
     for (const row of nestedCheck?.forcedRows ?? []) engine.logger.info(nestedSsmNameRowNote(row));
     for (const row of nestedCheck?.deferredRows ?? [])
       engine.logger.info(nestedSsmNameDeferredNote(row));
+    const sentTextRows = await nestedRowsHoldingSentText({
+      template: effectiveTemplate,
+      resources: currentState.resources,
+      stackName,
+      region: engine.stackRegion,
+      nestedTemplates: getCurrentNestedStackContext()?.nestedTemplates,
+      readRecord: async (name, region) => (await engine.stateBackend.getState(name, region))?.state,
+      withoutMacs: true,
+      compareProperties: comparingQuietly(engine.diffCalculator),
+    });
+    for (const row of sentTextRows) engine.logger.info(nestedSentTextNote(row));
     const unfinishedChildren = await unfinishedNestedChildren({
       segments: engine.replacementRun.ccCreateSegments,
       state: currentState,
@@ -414,7 +437,7 @@ export async function doDeployWithPrefetch(
         parameterValues,
         conditions,
         clock,
-        forcedNestedChildRuns: nestedCheck?.forcedRows,
+        forcedNestedChildRuns: new Set([...(nestedCheck?.forcedRows ?? []), ...sentTextRows]),
         unfinishedChildren,
       });
     clock.lap('diff');
@@ -423,6 +446,11 @@ export async function doDeployWithPrefetch(
       const record = currentState.resources[logicalId];
       if (record === undefined) continue;
       currentState.resources[logicalId] = withRebaselinedFingerprints(record, fingerprints);
+    }
+    for (const [logicalId, entries] of maskedInputs?.spelledBackfills ?? []) {
+      const record = currentState.resources[logicalId];
+      if (record === undefined) continue;
+      currentState.resources[logicalId] = withSpelledBackfill(record, entries);
     }
     for (const [logicalId, members] of maskedInputs?.passedSecretBackfills ?? []) {
       const record = currentState.resources[logicalId];
@@ -595,6 +623,7 @@ export async function doDeployWithPrefetch(
         )
     );
     clock.lap('resource DAG');
+    warnUnprovenHeldKeys(engine, stackName);
 
     try {
       void engine.stateBackend.warmConnections(

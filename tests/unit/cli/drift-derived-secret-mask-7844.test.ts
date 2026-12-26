@@ -288,15 +288,16 @@ describe('cdkd drift over a leaf masked as derived from a secret (go-to-k/cdkd#7
     expect(printed(output)).not.toContain(PIECE);
   });
 
-  it('a fingerprinted mask with no derived coordinate keeps its class (a legacy Fn::Base64 mask): drift', async () => {
+  it('a mask an older cdkd did not list is not compared either', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     mockGetState.mockResolvedValueOnce(makeState({ Consumer: lambdaResource(false) }));
     mockRegistryGetProvider.mockReturnValue({ readCurrentState: async () => awsEnv() });
 
     const { output } = await runDrift(['TestStack']);
 
-    expect(exitSpy).toHaveBeenCalledWith(1);
-    expect(output).toMatch(/[-+] Environment\.Variables\.PIECE/);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(output).toContain('no drift detected');
+    expect(output).not.toMatch(/[-+] Environment\.Variables\.PIECE/);
     expect(printed(output)).not.toContain(PIECE);
   });
 

@@ -15,7 +15,15 @@ export const nestedStackParameterExpressions = new WeakMap<
 
 export const renderedParameterSpellings = new WeakMap<
   RecordedSecretValues,
-  Map<string, { readonly spelling: string; readonly value: string } | null>
+  Map<
+    string,
+    {
+      readonly spelling: string;
+      readonly value: string;
+      /** Certified by an ancestor's pass, whose short secrets this bag does not hold. */
+      readonly handedOn?: true;
+    } | null
+  >
 >();
 
 export const UNFRAMED_SPELLING: unique symbol = Symbol('cdkd.nested-parameter.unframed-spelling');

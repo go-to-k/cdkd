@@ -87,5 +87,8 @@ export interface PropertyChange {
 
   unsettled?: true;
 
+  /** Changed anyway, on a record that may not say what AWS holds. Display only. */
+  awsUncertain?: true;
+
   readProvenancePromoted?: true;
 }

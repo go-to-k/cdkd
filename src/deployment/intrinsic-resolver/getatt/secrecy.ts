@@ -1,11 +1,13 @@
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { displayMasked } from '../masking-display.js';
+import { rememberLogTwin } from '../masking.js';
 import { type RedactedAttributeRead, type ResolverContext } from '../support.js';
 import {
   carriesSecretMask,
   recordFreshNoEchoValuesIn,
   MIN_NEEDLE_LENGTH,
   recordLogOnlyValue,
+  SECRET_MASK,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
 import { credentialAttributeLeavesOf } from '../../../provisioning/secret-physical-id.js';
@@ -97,12 +99,14 @@ export function noteAttributeSecrecy(
   const attributeIsDeclared =
     served || declared === true || (declared !== undefined && declared.has(attributeName));
   if (attributeIsDeclared && context.recordedSecretValues) {
-    recordFreshNoEchoValuesIn(
-      value,
-      context.recordedSecretValues,
-      undefined,
-      publicNoEchoTokens(resolver, context, logicalId)
-    );
+    const publicTokens = publicNoEchoTokens(resolver, context, logicalId);
+    recordFreshNoEchoValuesIn(value, context.recordedSecretValues, undefined, publicTokens);
+    // Too short for a needle: only its log twin hides it.
+    for (const leaf of wholeStringLeavesOf(value)) {
+      if (leaf !== '' && leaf.length < MIN_NEEDLE_LENGTH && !publicTokens.has(leaf)) {
+        rememberLogTwin(resolver, context, leaf, SECRET_MASK);
+      }
+    }
   }
   if (context.redactedAttributeReads !== undefined && carriesSecretMask(value)) {
     // `logicalId` stays raw (it is the routing key and the `--resource` id); only `display` is

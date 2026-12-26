@@ -5,7 +5,7 @@ import {
   substitutedSpellingOf,
   type RecordedSecretValues,
 } from '../pairs.js';
-import { storeAssociation } from '../cross-stack.js';
+import { crossStackSourceKey, storeAssociation } from '../cross-stack.js';
 import { dynamicReferenceTokens } from '../redact-path/reference-tokens.js';
 import { referencesConsumedBy } from '../consumed-references.js';
 import { attributionRefusedReadsOf } from './refused-parameter-reads.js';
@@ -39,6 +39,7 @@ import {
   nestedStackParameterExpressions,
   renderedParameterSpellings,
 } from './parameter-tables.js';
+import { inheritedRenderedSpan } from './inherited-parameters.js';
 import { recordNestedStackRowTagSpellings } from './row-tag-spellings.js';
 
 /**
@@ -91,15 +92,26 @@ export function recordNestedStackParameterExpressions(
     ) {
       markAttributionRefusedParameter(secrets, name, 'sub-floor');
     }
-    if (spelling === undefined || !rendersLiteralTo(spelling, secrets, resolvedValue)) continue;
+    const passedOn =
+      spelling === undefined && isPlainObject(sourceLeaf)
+        ? handedOnSpelling(resolvedValue, sourceLeaf, secrets)
+        : undefined;
+    const written = passedOn ?? spelling;
+    if (written === undefined) continue;
+    if (passedOn === undefined && !rendersLiteralTo(written, secrets, resolvedValue)) continue;
     let rendered = renderedParameterSpellings.get(secrets);
     if (rendered === undefined) {
       rendered = new Map();
       renderedParameterSpellings.set(secrets, rendered);
     }
     const previous = rendered.get(name);
-    if (previous === undefined) rendered.set(name, { spelling, value: resolvedValue });
-    else if (previous?.spelling !== spelling || previous.value !== resolvedValue) {
+    if (previous === undefined) {
+      rendered.set(name, {
+        spelling: written,
+        value: resolvedValue,
+        ...(passedOn !== undefined && { handedOn: true as const }),
+      });
+    } else if (previous?.spelling !== written || previous.value !== resolvedValue) {
       rendered.set(name, null);
     }
   }
@@ -261,6 +273,16 @@ export function recordNestedStackParameterExpressions(
     }
     storeAssociation(table, name, expression, plaintext);
   }
+}
+
+/** The spelling this stack was itself given for a parameter it passes on as it is. */
+function handedOnSpelling(
+  value: string,
+  source: Record<string, unknown>,
+  secrets: RecordedSecretValues
+): string | undefined {
+  const key = Object.hasOwn(source, 'Ref') ? crossStackSourceKey(source) : undefined;
+  return key === undefined ? undefined : inheritedRenderedSpan(secrets, key, value)?.spelling;
 }
 
 function substitutionSpelling(

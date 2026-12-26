@@ -2,11 +2,14 @@ import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolve
 import { logOperand, maskValueLeaves } from '../masking-display.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { type ResolverContext, quotedRender } from '../support.js';
+import { readsHeldText, resolveHeldReferences } from '../held-references.js';
+import { recordIntrinsicLeafResolutionAs } from '../../secret-redaction.js';
 
 export async function resolveFindInMap(
   resolver: IntrinsicFunctionResolver,
   findInMapArgs: [unknown, unknown, unknown] | [unknown, unknown, unknown, unknown],
-  context: ResolverContext
+  context: ResolverContext,
+  source: object
 ): Promise<unknown> {
   const [rawMapName, rawTopLevelKey, rawSecondLevelKey, rawOptions] = findInMapArgs;
 
@@ -19,8 +22,14 @@ export async function resolveFindInMap(
     rawOptions !== null &&
     !Array.isArray(rawOptions) &&
     'DefaultValue' in (rawOptions as Record<string, unknown>);
-  const resolveDefault = (): Promise<unknown> =>
-    resolver.resolveValue((rawOptions as Record<string, unknown>)['DefaultValue'], context);
+  const resolveDefault = async (): Promise<unknown> => {
+    const node = (rawOptions as Record<string, unknown>)['DefaultValue'];
+    const value = await resolver.resolveValue(node, context);
+    if (context.recordedSecretValues !== undefined && readsHeldText(node, context.template)) {
+      recordIntrinsicLeafResolutionAs(context.recordedSecretValues, source, node);
+    }
+    return value;
+  };
 
   const mappings = context.template.Mappings;
   // `hasOwn`: mapping keys are free-form template text. `!= null`: an empty YAML `Mappings:`
@@ -83,5 +92,5 @@ export async function resolveFindInMap(
       `${logOperand(resolver, secondLevelKey, context)} resolved to ` +
       `${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, result, context)), context, { structured: true })}`
   );
-  return result;
+  return await resolveHeldReferences(resolver, result, context, source, true);
 }

@@ -47,7 +47,7 @@ export function notComparedReason(
       'which its state holds only as the redaction mask, so that value, and any text around it, was not compared — ' +
       'every other property was (permanent by design)',
     derivedSecret:
-      `its state holds a value derived from a secret (an Fn::Split piece, an Fn::Base64 encoding, an import from another stack) only as the redaction mask${derivedSecretPathsClause(record)}, ` +
+      `its state holds a secret value, or one built from a secret (an Fn::Split piece, an Fn::Base64 encoding, a join of several, an import from another stack) only as the redaction mask${derivedSecretPathsClause(record)}, ` +
       'so that value, and any text around it, was not compared — every other property was (permanent by design)',
     secretInRecord:
       'its state holds a name or a value the comparison needs only as a secret reference or the ' +

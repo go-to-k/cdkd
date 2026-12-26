@@ -157,6 +157,16 @@ describe('composedOfTemplateText (go-to-k/cdkd#7847)', () => {
   ])('%s', (_label, node, expected) => {
     expect(composedOfTemplateText(node)).toBe(expected);
   });
+
+  it.each<[string, unknown, boolean]>([
+    ['literal entries', 'plain', true],
+    ['an entry with a reference', '{{resolve:ssm:/p}}', false],
+  ])('a mapping entry, in a template with %s', (_label, entry, expected) => {
+    const read = { 'Fn::FindInMap': ['M', 'a', 'b'] };
+    const template = { Mappings: { M: { a: { b: entry } } } };
+    expect(composedOfTemplateText(read, template)).toBe(expected);
+    expect(composedOfTemplateText({ 'Fn::Sub': ['${V}', { V: read }] }, template)).toBe(expected);
+  });
 });
 
 describe('echoesPublicProperty (go-to-k/cdkd#7847)', () => {

@@ -269,11 +269,10 @@ export async function scrubStack(
     let parameters: Record<string, unknown> = {};
     let conditions: Record<string, boolean> = {};
     try {
-      parameters = await resolver.resolveParameters(
-        stack.template,
-        nestedInput?.parameters,
-        inheritedSecrets && { inheritedSecrets }
-      );
+      parameters = await resolver.resolveParameters(stack.template, nestedInput?.parameters, {
+        asDeployed: true,
+        ...(inheritedSecrets && { inheritedSecrets }),
+      });
       // Must run before any resource resolves, as in the deploy, or scrub writes spellings the
       // next deploy diffs against.
       poisonRenderedSpellingsCollidingIn(stack.template, parameters, inheritedSecrets);

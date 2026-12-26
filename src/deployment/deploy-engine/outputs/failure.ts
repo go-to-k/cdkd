@@ -22,6 +22,7 @@ export const EXPORT_NAME_SCOPE: LiveScopePolicy = {
   'physical-name-copies': 'withhold',
   'public-proofs': 'withhold',
   'secret-consumption': 'withhold',
+  'leaf-resolutions': 'withhold',
 };
 
 export function handleOutputResolutionFailure(

@@ -8,8 +8,9 @@ import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { CrossStackPreview } from '../../../src/analyzer/cross-stack-preview.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import {
-  maskedInputFingerprint,
+  inputFingerprinter,
   maskedPropertyFingerprint,
+  maskedSpelledFingerprintsFor,
 } from '../../../src/deployment/masked-property-fingerprints.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
@@ -111,6 +112,8 @@ async function rowOf(
     hidden?: string;
     plain?: string;
     fed?: string;
+    /** The record holds the hashes of the references its inputs stood for. */
+    spelled?: true;
     getState?: (name: string) => void;
     now?: unknown;
     queue?: Record<string, unknown>;
@@ -128,19 +131,20 @@ async function rowOf(
     '{"Fn::GetAtt":["Queue","Sec"]}': '***',
     '{"Fn::GetAtt":["Queue","Arn"]}': 'arn-old',
   };
-  const stamped =
-    over.inputs === false
-      ? undefined
-      : await maskedInputFingerprint(deployed, {
-          template: template({}, type),
-          conditions: { OnPlain: true, OnHidden: true },
-          parameterInput: (name: string) =>
-            name === 'Plain' ? { kind: 'value', value: 'plain-1' } : { kind: 'secret' },
-          resolve: async (node: unknown) => ({
-            value: inputs[JSON.stringify(node)],
-            secrets: new Map(),
-          }),
-        } as never);
+  const fingerprinter = inputFingerprinter({ [key]: deployed }, {
+    template: template({}, type),
+    conditions: { OnPlain: true, OnHidden: true },
+    parameterInput: (name: string) =>
+      name === 'Plain'
+        ? { kind: 'value', value: 'plain-1' }
+        : { kind: 'secret', ...(name === 'SecretFed' && { spelled: TOKEN }) },
+    resolve: async (node: unknown) => ({
+      value: inputs[JSON.stringify(node)],
+      secrets: new Map(),
+    }),
+  } as never);
+  const stamped = over.inputs === false ? undefined : await fingerprinter(key);
+  const spelled = over.spelled && (await maskedSpelledFingerprintsFor([key], fingerprinter));
   const noEcho = members.flatMap((m, i) => (m.noEcho ? [[key, ...(over.recorded ? [i, 'Environment', 0, 'Value'] : at(i))]] : []));
   const state = {
     stackName: 'S',
@@ -161,6 +165,7 @@ async function rowOf(
         properties: { [key]: over.recorded ?? of(members.map((m) => m.recorded)) },
         maskedPropertyFingerprints: { [key]: maskedPropertyFingerprint(deployed) },
         ...(stamped && { maskedPropertyInputFingerprints: { [key]: stamped } }),
+        ...(spelled && { maskedPropertySpelledFingerprints: spelled }),
         ...(noEcho.length > 0 && { noEchoLeaves: noEcho }),
       },
     },
@@ -274,19 +279,20 @@ describe.each([
     M(pieceOf(join('{{resolve:secretsmanager:', read, ':SecretString:a::}}'), index));
   /**
    * What proves an unmoved producer unchanged, and the most state reads that takes with and
-   * without the recorded inputs.
+   * without the recorded inputs. Without them, one read tells whether the producer's value is a
+   * reference, which the diff then names in its warning.
    */
   const rows: Array<[string, Member[], 'template' | 'inputs', [number, number]]> = [
-    ['alone beside NoEcho', [M(read, 'arn-old'), HIDDEN_PARAMETER], 'template', [2, 1]],
-    ['before a piece and NoEcho', [M(read, 'arn-old'), piece, HIDDEN_PARAMETER], 'template', [2, 1]],
-    ['after a piece', [piece, M(read, 'arn-old'), HIDDEN_PARAMETER], 'template', [2, 1]],
-    ['in a text', [M(join('x-', read), 'x-arn-old'), piece, HIDDEN_PARAMETER], 'template', [2, 1]],
-    ['in a text with a secret, beside NoEcho', [M(join(read, '-', TOKEN)), HIDDEN_PARAMETER], 'inputs', [2, 1]],
+    ['alone beside NoEcho', [M(read, 'arn-old'), HIDDEN_PARAMETER], 'template', [2, 2]],
+    ['before a piece and NoEcho', [M(read, 'arn-old'), piece, HIDDEN_PARAMETER], 'template', [2, 2]],
+    ['after a piece', [piece, M(read, 'arn-old'), HIDDEN_PARAMETER], 'template', [2, 2]],
+    ['in a text', [M(join('x-', read), 'x-arn-old'), piece, HIDDEN_PARAMETER], 'template', [2, 2]],
+    ['in a text with a secret, beside NoEcho', [M(join(read, '-', TOKEN)), HIDDEN_PARAMETER], 'inputs', [2, 2]],
     ['in a text with a secret', [M(join(read, '-', TOKEN))], 'template', [2, 3]],
     ['beside a whole secret', [M(read, 'arn-old'), M(TOKEN, TOKEN)], 'template', [1, 1]],
-    ['beside a piece', [M(read, 'arn-old'), piece], 'template', [2, 1]],
-    ['naming the secret of a later piece', [named(7), HIDDEN_PARAMETER], 'inputs', [3, 2]],
-    ['naming the secret of the first piece', [named(0), HIDDEN_PARAMETER], 'inputs', [2, 1]],
+    ['beside a piece', [M(read, 'arn-old'), piece], 'template', [2, 2]],
+    ['naming the secret of a later piece', [named(7), HIDDEN_PARAMETER], 'inputs', [3, 3]],
+    ['naming the secret of the first piece', [named(0), HIDDEN_PARAMETER], 'inputs', [2, 2]],
     ['naming the secret, without NoEcho', [named(7)], name === 'Fn::ImportValue' ? 'inputs' : 'template', [3, 4]],
   ];
 
@@ -392,7 +398,6 @@ const BESIDE: Record<string, Member> = {
   literal: M('x', 'x'),
   NoEcho: HIDDEN_PARAMETER,
 };
-/** The verdicts of the comparison of the whole property, which the unprovable piece must keep. */
 it.each(WHERE)('a piece of a parameter that holds a secret, beside every mix of members in a %s', async (where) => {
   const names = Object.keys(BESIDE);
   const moved = TOKEN.replace(':db:', ':other:');
@@ -400,18 +405,22 @@ it.each(WHERE)('a piece of a parameter that holds a secret, beside every mix of 
     const beside = names.filter((_, i) => mix & (1 << i));
     const has = (...any: string[]) => any.some((name) => beside.includes(name));
     const rest = beside.map((name) => BESIDE[name]!);
+    const unprovable = (index: number) =>
+      has('NoEcho') || (has('attribute', 'plain') && (has('piece') || index === 7));
     for (const index of [0, 7]) {
       const leaf = M(pieceOf({ Ref: 'SecretFed' }, index));
-      const shown =
-        has('NoEcho') ||
-        !has('secret', 'piece') ||
-        (has('attribute', 'plain') && (has('piece') || index === 7));
-      for (const fed of [TOKEN, moved]) {
-        for (const members of [[leaf, ...rest], [...rest, leaf]]) {
-          expect(verdictOf(await rowOf(where, members, { fed })), `${beside} ${index} ${fed}`).toBe(
-            shown ? shownIn(where) : 'NO_CHANGE'
-          );
-        }
+      for (const members of [[leaf, ...rest], [...rest, leaf]]) {
+        const verdict = async (over: Parameters<typeof rowOf>[2]): Promise<string> =>
+          verdictOf(await rowOf(where, members, over));
+        const at = `${beside} ${index}`;
+        // A record of this cdkd tells the reference the parameter held; an older one does not.
+        expect(await verdict({ spelled: true, fed: moved }), at).toBe(shownIn(where));
+        expect(await verdict({ spelled: true }), at).toBe(
+          unprovable(index) ? shownIn(where) : 'NO_CHANGE'
+        );
+        const older = unprovable(index) || !has('secret', 'piece') ? shownIn(where) : 'NO_CHANGE';
+        expect(await verdict({}), at).toBe(older);
+        expect(await verdict({ fed: moved }), at).toBe(older);
       }
     }
   }

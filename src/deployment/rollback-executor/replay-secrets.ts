@@ -1,3 +1,4 @@
+import { withAddedMasksListed } from '../secret-redaction/derived-secret-leaves.js';
 import { isMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
 import {
   cdkdRemedy,
@@ -279,10 +280,13 @@ export function redactRollbackRecord(
     observed: isSameGenerationBag(positioned.observedProperties) ? 'same-generation' : 'unproven',
   });
   return withSecretAttributeKeysDropped(
-    keepPersistedPlainRecordLeaves(scrubbed, record, {
-      properties: journaledProps,
-      attributes: journaledAttributes,
-    }),
+    withAddedMasksListed(
+      record,
+      keepPersistedPlainRecordLeaves(scrubbed, record, {
+        properties: journaledProps,
+        attributes: journaledAttributes,
+      })
+    ),
     record,
     secrets,
     persistedAttributeNames,

@@ -950,6 +950,14 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'go-to-k/cdkd#8832: a SecretString masked on both sides of an in-place revert was never sent; only an exact mask-to-mask match skips the readback, anything else reads AWS as before',
   },
+  'src/deployment/earlier-masked-inputs.ts#settleEarlierInputs#holdsMaskLeaf(properties[key])': {
+    count: 1,
+    why: 'which properties are compared by the fingerprint of their inputs: one without a mask is compared by its value',
+  },
+  'src/deployment/nested-unsent-references.ts#holdsSentNoEchoText#holdsMaskLeaf(properties[key])': {
+    count: 1,
+    why: 'which properties need a MAC check: a property without the mask holds no NoEcho value',
+  },
   'src/deployment/rollback-executor/unrestorable-credential.ts#unrestorableCredentialProducers#holdsMaskLeaf(valueAtCoordinate(baseline.properties, coordinate))': {
     count: 1,
     why: 'go-to-k/cdkd#8832: a reader baseline holding the mask at a noEchoLeaves coordinate cannot be restored once its producer copy is discarded; a hit only REFUSES the revert (fails closed)',
@@ -990,6 +998,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'asks whether a mask sits OUTSIDE the noEchoLeaves coordinates, which no provenance field answers',
   },
+  'src/cli/commands/import/resolve-properties.ts#resolveImportedProperties#holdsMaskLeaf(resource.properties)': {
+    count: 1,
+    why: 'asks only whether the redaction this import just ran masked a value whole, before any provenance field for it exists; a hit refuses the observed baseline',
+  },
   'src/cli/commands/import/deployed-only.ts#idReadsSecret#valueMentionsDynamicReference(properties)': {
     count: 1,
     why: 'a CloudFormation deployed template row, not a record: no provenance field is in hand (go-to-k/cdkd#7402)',
@@ -1015,9 +1027,25 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     why: BOTH,
   },
   'src/deployment/legacy-row-output-mask.ts#maskLegacyTaintedRowOutputs#holdsMaskLeaf(attributes[key])': { count: 1, why: INVERSE },
+  'src/deployment/legacy-row-output-mask.ts#maskLegacyTaintedRowOutputs#mentionsDynamicReference(attributes[key] as string)': {
+    count: 1,
+    why: 'a recorded output keeps its text only if it is a reference that the parent handed to that nested stack; a secret in plain text beside a reference is still masked',
+  },
   'src/deployment/masked-baseline-recapture.ts#isMaskedBaselineRecaptureCandidate#holdsMaskLeaf(properties)': {
     count: 1,
     why: 'the whole bag decides on the mask alone: a reference there is what makes the record a candidate, so `masked` for a reference would end the feature',
+  },
+  'src/deployment/nested-unsent-references.ts#holdsSentText#holdsMaskLeaf(stored)': {
+    count: 1,
+    why: 'a hit only runs the nested stack, whose own comparison then decides; nothing is printed or stored',
+  },
+  'src/deployment/earlier-comparison.ts#warnOfHiddenText#holdsMaskLeaf(stored)': {
+    count: 1,
+    why: 'needs the KIND: only a masked property hides which text was sent; a hit may add one warning that names the property',
+  },
+  'src/deployment/unsent-reference-heal.ts#laterEdit#mentionsMask((record.properties as Record<string, unknown> | undefined)?.[key])': {
+    count: 1,
+    why: 'a mask in the property only chooses the more careful sentence of a warning; no value is printed',
   },
   'src/deployment/secret-redaction/recorded-literals.ts#holdsReference#mentionsDynamicReference(node)': {
     count: 1,
@@ -1101,6 +1129,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     why: 'a wider `masked` would SKIP the delete, leaving the resource in place, for a ServiceToken the record holds in plaintext; that needs its own decision',
   },
   'src/analyzer/diff-calculator/calculate-diff.ts#calculateDiff#holdsMaskLeaf(recordedProps[key])': { count: 1, why: BOTH },
+  'src/deployment/deploy-engine/update/hidden-outputs.ts#hidesA#holdsMaskLeaf(recorded)': {
+    count: 1,
+    why: 'asks where the record hides the value: a reference it names is compared, so only the mask itself needs the warning, and no value is printed',
+  },
   'src/deployment/deploy-engine/update/resolve-inputs.ts#resolveUpdateInputs#holdsMaskLeaf(recorded[key])': { count: 1, why: BOTH },
   'src/deployment/deploy-engine/noecho.ts#noEchoAttributeNamesFor#holdsMaskLeaf(attribute)': {
     count: 1,

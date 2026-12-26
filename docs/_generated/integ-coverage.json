@@ -1383,6 +1383,7 @@
         "nested-stack-rollback",
         "nested-stack-secret",
         "noecho-parameter-masking",
+        "parameter-held-reference",
         "recreate-nested-logical-id-collision",
         "remove-protection-journaled-orphan",
         "require-approval-broadening",
@@ -1461,6 +1462,9 @@
           "literal"
         ],
         "noecho-parameter-masking": [
+          "literal"
+        ],
+        "parameter-held-reference": [
           "literal"
         ],
         "recreate-nested-logical-id-collision": [
@@ -10031,6 +10035,7 @@
         "noecho-parameter-masking",
         "opaque-fresh-role",
         "orphan-getatt-takeover",
+        "parameter-held-reference",
         "pipes-fix-forward-orphan",
         "pipes-input-template-removal",
         "propagation-races-2",
@@ -10605,6 +10610,9 @@
         "orphan-getatt-takeover": [
           "l2",
           "literal"
+        ],
+        "parameter-held-reference": [
+          "l2"
         ],
         "pipes-fix-forward-orphan": [
           "l1"
@@ -11541,6 +11549,7 @@
         "nodejs-function",
         "orphan-replaced-resource",
         "orphan-resource",
+        "parameter-held-reference",
         "pipes-input-template-removal",
         "propagation-races-2",
         "recreate-mixed-direction",
@@ -12054,6 +12063,10 @@
         ],
         "orphan-resource": [
           "l2"
+        ],
+        "parameter-held-reference": [
+          "l1",
+          "literal"
         ],
         "pipes-input-template-removal": [
           "l2"
@@ -15609,6 +15622,7 @@
         "orphan-getatt-takeover",
         "output-never-resolved-diff",
         "outputs-only-export",
+        "parameter-held-reference",
         "pcs-cluster-serial-create",
         "perf-cross-backend-check",
         "profile-region-default",
@@ -16051,6 +16065,9 @@
         ],
         "outputs-only-export": [
           "l2"
+        ],
+        "parameter-held-reference": [
+          "literal"
         ],
         "pcs-cluster-serial-create": [
           "l1"

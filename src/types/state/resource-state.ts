@@ -203,6 +203,12 @@ export interface ResourceState {
   maskedPropertyReferenceFingerprints?: Record<string, string> | undefined;
 
   /**
+   * One hash per kept input, of the reference TEXT it stood for, bound to the input hash. Never hash a
+   * resolved, `NoEcho` or parent-passed value.
+   */
+  maskedPropertySpelledFingerprints?: Record<string, string> | undefined;
+
+  /**
    * KMS HMACs of last-sent NoEcho values. A failed update must drop its keys' entries; a send
    * without a new MAC must not keep a stale one.
    */

@@ -7,6 +7,7 @@ import {
 } from '../types/state/superseded-journal-segments.js';
 import type { FailedOperation } from './rollback-executor/types.js';
 import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address.js';
+import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import { deepEqualJsonValue } from './secret-redaction/redact-path/json-equality.js';
 
@@ -88,17 +89,23 @@ export function updatesToResend(
 ): Map<string, ResentUpdate> {
   const out = new Map<string, ResentUpdate>();
   for (const [logicalId, ops] of failedAttempts(state, segments)) {
-    const sent = sentOf(ops.filter((op) => op.acceptedWrite === true));
+    const accepted = ops.filter((op) => op.acceptedWrite === true);
+    const sent = sentOf(accepted);
     const record = state.resources[logicalId]!;
     const recorded = record.properties ?? {};
     // Those converge from what AWS holds.
     const unsettled = unsettledPropertiesOf(record);
     const keys = new Set(
-      sent
-        .flatMap((bag) =>
-          [...Object.keys(recorded), ...Object.keys(bag)].filter(
-            (key) => !deepEqualJsonValue(recorded[key], bag[key])
-          )
+      accepted
+        .flatMap(({ attemptedProperties: bag, sentAsChanged }) =>
+          bag === undefined
+            ? []
+            : [...Object.keys(recorded), ...Object.keys(bag)].filter(
+                (key) =>
+                  !deepEqualJsonValue(recorded[key], bag[key]) ||
+                  // Both hide the value, so equal masks prove nothing.
+                  (mentionsMask(bag[key]) && sentAsChanged?.includes(key) !== false)
+              )
         )
         .filter((key) => !unsettled.has(key))
     );

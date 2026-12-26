@@ -2,6 +2,7 @@ import {
   PREVIOUS_NOECHO_VALUE,
   canonicalJson,
   containsMask,
+  maskReferenceTexts,
   maskWholeValue,
   noEchoCoordinatesOf,
   readsNoEchoSource,
@@ -47,7 +48,19 @@ export function noEchoOutputsComparison(
     }
     if (maskedKeys.size === 0) return { current, desired, masked: [] };
     const maskedDesired: Record<string, unknown> = { ...desired };
-    for (const key of maskedKeys) maskedDesired[key] = maskWholeValue(desired[key]);
+    const parametersOnly: NoEchoPositionSources = { ...sources, attributeIsNoEcho: () => false };
+    const hidden = new Set(
+      [...maskedKeys]
+        .filter((key) => readsNoEchoSource(templateValues[key], parametersOnly))
+        .map((key) => canonicalJson(desired[key]))
+    );
+    for (const key of maskedKeys) {
+      const masked = maskWholeValue(desired[key]);
+      // The text of a reference in a NoEcho parameter is hidden, also under an export's name.
+      maskedDesired[key] = hidden.has(canonicalJson(desired[key]))
+        ? maskReferenceTexts(masked)
+        : masked;
+    }
     let normalized = current;
     if (current !== undefined && current !== null && typeof current === 'object') {
       for (const key of maskedKeys) {

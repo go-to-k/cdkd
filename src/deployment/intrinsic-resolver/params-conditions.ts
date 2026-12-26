@@ -5,7 +5,7 @@ import { stripControlChars } from '../../utils/regexp.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { withSharedDrainBudget } from '../drain-budget.js';
 import { recordAssumedConditions } from '../assumed-conditions.js';
-import { ssmResolvedValueType } from '../../utils/parameter-types.js';
+import { ssmResolvedValueType, ssmTypeRefusal } from '../../utils/parameter-types.js';
 import {
   maskSecretsInText,
   hasMaskableValues,
@@ -38,6 +38,10 @@ export async function resolveParameters(
   options?: {
     inheritedSecrets?: RecordedSecretValues;
     recordPseudoParameters?: boolean;
+    /** Parameters a parent gave a hidden value: logged as if they declared `NoEcho`. */
+    hidden?: ReadonlySet<string>;
+    /** Binds what an earlier cdkd sent for a SecureString: for a caller that sends nothing new. */
+    asDeployed?: true;
   }
 ): Promise<Record<string, unknown>> {
   const inheritedSecrets = options?.inheritedSecrets;
@@ -87,7 +91,7 @@ export async function resolveParameters(
           `Parameter ${maskInherited(name)}: using user-provided value ${logOperand(
             resolver,
             stringifyParameterForLog(
-              paramDef,
+              options?.hidden?.has(name) === true ? { ...paramDef, NoEcho: true } : paramDef,
               maskValueLeaves(resolver, userValue, inheritedLogContext)
             ),
             inheritedLogContext,
@@ -115,7 +119,21 @@ export async function resolveParameters(
         );
         let resolved: string;
         try {
-          resolved = await resolver.resolveSSMParameter(ssmPath);
+          const read = await resolver.resolveSSMParameter(ssmPath);
+          const refused = ssmTypeRefusal(read.type);
+          if (refused !== undefined && options?.asDeployed !== true) {
+            throw markNonRetryable(
+              new Error(
+                `SSM parameter ${maskInherited(ssmPath)} (the value of template parameter ` +
+                  `${maskInherited(name)}) cannot be used. ${refused}. ` +
+                  (read.type === 'SecureString'
+                    ? `Read it with a {{resolve:ssm-secure:...}} reference in the property that ` +
+                      `needs it, or pass the value to a NoEcho parameter.`
+                    : `Name a String or StringList parameter instead.`)
+              )
+            );
+          }
+          resolved = read.value;
         } catch (error) {
           // SSM reports a missing path as a message-less ParameterNotFound, so the path must be
           // added here.

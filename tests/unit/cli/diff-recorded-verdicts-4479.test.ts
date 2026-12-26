@@ -136,7 +136,8 @@ function fakeBackend(states: Record<string, StackState>): S3StateBackend {
 async function diff(
   state: StackState,
   template: CloudFormationTemplate,
-  parameters: Record<string, unknown> = { Stage: STAGE_EXPR }
+  parameters: Record<string, unknown> = { Stage: STAGE_EXPR },
+  inheritedSecretTokens?: ReadonlyMap<string, ReadonlySet<string>>
 ) {
   return await computeStackDiff(
     state,
@@ -145,7 +146,7 @@ async function diff(
     'S',
     fakeBackend({}),
     new DiffCalculator(),
-    { parameters }
+    { parameters, ...(inheritedSecretTokens && { inheritedSecretTokens }) }
   );
 }
 
@@ -372,7 +373,7 @@ describe('a parameter resolved live from SSM is not trusted (#4479)', () => {
   it('an SSM-typed parameter keeps FALSE even when its current value matches the record', async () => {
     const spy = vi
       .spyOn(IntrinsicFunctionResolver.prototype, 'resolveSSMParameter')
-      .mockResolvedValue('off');
+      .mockResolvedValue({ value: 'off', type: 'String' });
     try {
       const template: CloudFormationTemplate = {
         Parameters: {
@@ -1445,21 +1446,25 @@ describe('the scrub-nested-child integ fixture\'s shape (#4479)', () => {
       recorded(childTemplate(), { IsLive4479: true }, { DbPassword: pwExpr, Stage: stageExpr })
     );
   const inputs = { DbPassword: pwExpr, Stage: stageExpr };
+  const passed = new Map([
+    ['DbPassword', new Set([pwExpr])],
+    ['Stage', new Set([stageExpr])],
+  ]);
 
   it('diffs the unchanged child clean', async () => {
-    const result = await diff(deployed(), childTemplate(), inputs);
+    const result = await diff(deployed(), childTemplate(), inputs, passed);
     expect(changeType(result, 'PwParam')).toBe('NO_CHANGE');
     expect(result.outputChanges).toEqual([]);
   });
 
   it('reports the condition literal edit (CDKD_4479_EDIT=literal)', async () => {
-    const result = await diff(deployed(), childTemplate({ literal: 'cdkd-4479-stage-production' }), inputs);
+    const result = await diff(deployed(), childTemplate({ literal: 'cdkd-4479-stage-production' }), inputs, passed);
     expect(changeType(result, 'PwParam')).toBe('UPDATE');
     expect(result.outputChanges.map((c) => c.name)).toEqual(['Size4479']);
   });
 
   it('reports the branch swap (CDKD_4479_EDIT=swap)', async () => {
-    const result = await diff(deployed(), childTemplate({ swap: true }), inputs);
+    const result = await diff(deployed(), childTemplate({ swap: true }), inputs, passed);
     expect(changeType(result, 'PwParam')).toBe('UPDATE');
     expect(result.changes.get('PwParam')!.propertyChanges![0]!.newValue).toBe(
       'scrub-nested-child other'

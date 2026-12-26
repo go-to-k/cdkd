@@ -91,6 +91,13 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'and its twin for event bus statements (go-to-k/cdkd#9082), which only drops statements; ' +
       "the record persists through the same engine choke point.",
   },
+  'src/deployment/earlier-comparison.ts': {
+    sites: 1,
+    why:
+      '`settle` rewrites one property of the stored baseline to what a save of it writes: the value ' +
+      'redacted for state and masked at its NoEcho positions, or the comparison resolve, which ' +
+      'leaves every secret reference as text.',
+  },
   'src/deployment/stack-records-scope.ts': {
     sites: 2,
     why:
@@ -335,8 +342,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(55);
-    expect(Object.keys(EXPECTED)).toHaveLength(32);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(56);
+    expect(Object.keys(EXPECTED)).toHaveLength(33);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

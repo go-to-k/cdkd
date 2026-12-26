@@ -9,7 +9,7 @@
  * itself (`//{{resolve`): a change on every run, so `--fail` exited 1 on an
  * unchanged tree. It now keeps whole exactly the tokens the parent's REAL pass
  * resolves (the ones its comparison pass left unresolved), and still splits
- * token TEXT the real pass passes through as text (a `Ref` / `Fn::FindInMap`).
+ * token TEXT the child itself holds (its own `Fn::FindInMap`).
  *
  * End to end through `buildDiffTree` with the real resolver. No secret is
  * fetched: the Secrets Manager fake throws.
@@ -72,13 +72,18 @@ const LIST = (param: string): unknown => ({ 'Fn::Split': [':', { Ref: param }] }
 /** What the deploy's child persists: each piece with its plaintext as the token. */
 const PIECE_STORED = `//${USER_EXPR}`;
 const LIST_STORED = ['postgres', `//${USER_EXPR}`, `${PW_EXPR}@host`];
-/** The same text split AS TEXT, as the real pass splits token text it never resolves. */
+/** The same text split AS TEXT: what an earlier cdkd sent where the parent held the text. */
 const PIECE_AS_TEXT = '//{{resolve';
-const LIST_AS_TEXT = SPELLING.split(':');
 
 function res(properties: Record<string, unknown>, resourceType = 'AWS::SSM::Parameter'): ResourceState {
   return { physicalId: 'pid', resourceType, properties, attributes: {}, dependencies: [] };
 }
+
+const provenance = (entry: object): Partial<ResourceState> => ({
+  referenceProvenance: { [USER_EXPR]: entry, [PW_EXPR]: entry },
+});
+/** What this cdkd records for a reference it resolved out of a parameter or a mapping. */
+const MARKED = provenance({ region: 'us-east-1', throughParameter: true });
 
 function st(resources: Record<string, ResourceState>, stackName: string): StackState {
   return { stackName, region: 'us-east-1', resources, outputs: {}, version: 6, lastModified: 0 };
@@ -130,6 +135,8 @@ describe('cdkd diff --recursive keeps a parent-resolved {{resolve:...}} token wh
     stored: unknown;
     rootExtra?: Partial<CloudFormationTemplate>;
     childExtra?: Record<string, unknown>;
+    rowExtra?: Partial<ResourceState>;
+    leafExtra?: Partial<ResourceState>;
   }): Promise<DiffTreeNode> {
     const childPath = join(dir, 'child.json');
     writeFileSync(
@@ -152,10 +159,15 @@ describe('cdkd diff --recursive keeps a parent-resolved {{resolve:...}} token wh
       recursive: true,
       stateBackend: backendOf({
         Root: st(
-          { Child: res({ Parameters: { Conn: args.storedRowValue } }, 'AWS::CloudFormation::Stack') },
+          {
+            Child: {
+              ...res({ Parameters: { Conn: args.storedRowValue } }, 'AWS::CloudFormation::Stack'),
+              ...args.rowExtra,
+            },
+          },
           'Root'
         ),
-        'Root~Child': st({ Leaf: res({ Value: args.stored }) }, 'Root~Child'),
+        'Root~Child': st({ Leaf: { ...res({ Value: args.stored }), ...args.leafExtra } }, 'Root~Child'),
       }),
       diffCalculator: new DiffCalculator(),
       isNestedChild: false,
@@ -212,40 +224,43 @@ describe('cdkd diff --recursive keeps a parent-resolved {{resolve:...}} token wh
     });
   });
 
-  describe('token TEXT the real pass passes through as text is still split as text', () => {
+  describe('a parameter or a mapping of the parent holds the tokens (the real pass resolves them)', () => {
     const MAPPINGS = { Mappings: { Db: { Conn: { Value: SPELLING } } } };
 
     it.each([
-      ['a piece', PIECE('Conn'), PIECE_AS_TEXT],
-      ['the list', LIST('Conn'), LIST_AS_TEXT],
-    ])('a parent Fn::FindInMap row value: %s splits the token text', async (_shape, reads, stored) => {
+      ['a piece', PIECE('Conn'), PIECE_STORED],
+      ['the list', LIST('Conn'), LIST_STORED],
+    ])('a parent Fn::FindInMap row value: %s keeps the token whole', async (_shape, reads, stored) => {
       const root = await treeOf({
         rowValue: { 'Fn::FindInMap': ['Db', 'Conn', 'Value'] },
         storedRowValue: SPELLING,
         reads,
         stored,
         rootExtra: MAPPINGS as Partial<CloudFormationTemplate>,
+        leafExtra: MARKED,
       });
       expect(leafChange(root)).toBe('NO_CHANGE');
     });
 
-    it('a parent Fn::FindInMap row value: the whole-token state is a change (the token is text there)', async () => {
+    it('a parent Fn::FindInMap row value: the pieces of the text an earlier cdkd handed down are a change', async () => {
       const root = await treeOf({
         rowValue: { 'Fn::FindInMap': ['Db', 'Conn', 'Value'] },
         storedRowValue: SPELLING,
         reads: PIECE('Conn'),
-        stored: PIECE_STORED,
+        stored: PIECE_AS_TEXT,
         rootExtra: MAPPINGS as Partial<CloudFormationTemplate>,
+        leafExtra: MARKED,
       });
       expect(leafChange(root)).toBe('UPDATE');
     });
 
-    it('a parent Ref to its own parameter spelling a token: the child splits the token text', async () => {
+    it('a parent Ref to its own parameter spelling a token: the child keeps it whole', async () => {
       const root = await treeOf({
         rowValue: { Ref: 'Spelled' },
         storedRowValue: SPELLING,
         reads: PIECE('Conn'),
-        stored: PIECE_AS_TEXT,
+        stored: PIECE_STORED,
+        leafExtra: MARKED,
         rootExtra: {
           Parameters: { Spelled: { Type: 'String', Default: SPELLING } },
         } as Partial<CloudFormationTemplate>,
@@ -268,6 +283,37 @@ describe('cdkd diff --recursive keeps a parent-resolved {{resolve:...}} token wh
         childExtra: { Mappings: { Local: { Conn: { Value: `postgres://${OTHER}@h` } } } },
       });
       expect(leafChange(root)).toBe('NO_CHANGE');
+    });
+  });
+
+  describe('a child reads a parameter that an earlier cdkd handed down as text', () => {
+    const fromParameter = {
+      rowValue: { Ref: 'Spelled' },
+      rootExtra: {
+        Parameters: { Spelled: { Type: 'String', Default: SPELLING } },
+      } as Partial<CloudFormationTemplate>,
+    };
+    const common = { storedRowValue: SPELLING, reads: { Ref: 'Conn' }, stored: SPELLING };
+
+    it.each([
+      ['an empty provenance entry', provenance({})],
+      ['no provenance', {}],
+    ])('%s: both levels are previewed as sent again', async (_label, record) => {
+      const root = await treeOf({ ...common, ...fromParameter, rowExtra: record, leafExtra: record });
+      expect(root.changes.get('Child')?.changeType).toBe('UPDATE');
+      expect(leafChange(root)).toBe('UPDATE');
+      expect(secretSend).not.toHaveBeenCalled();
+    });
+    it('a record of this cdkd is unchanged', async () => {
+      const root = await treeOf({ ...common, ...fromParameter, rowExtra: MARKED, leafExtra: MARKED });
+      expect(treeHasChanges(root)).toBe(false);
+    });
+    it.each([
+      ['spelled in the row', SPELLING],
+      ['joined in the row', { 'Fn::Join': ['', ['postgres://', USER_EXPR, ':', PW_EXPR, '@host']] }],
+    ])('a reference %s was always resolved, so nothing is sent', async (_label, rowValue) => {
+      const root = await treeOf({ ...common, rowValue, rowExtra: provenance({}), leafExtra: provenance({}) });
+      expect(treeHasChanges(root)).toBe(false);
     });
   });
 
@@ -320,7 +366,7 @@ describe('cdkd diff --recursive keeps a parent-resolved {{resolve:...}} token wh
             },
             'Root~Middle'
           ),
-          'Root~Middle~Grand': st({ Leaf: res({ Value: stored }) }, 'Root~Middle~Grand'),
+          'Root~Middle~Grand': st({ Leaf: { ...res({ Value: stored }), ...MARKED } }, 'Root~Middle~Grand'),
         }),
         diffCalculator: new DiffCalculator(),
         isNestedChild: false,
@@ -342,11 +388,9 @@ describe('cdkd diff --recursive keeps a parent-resolved {{resolve:...}} token wh
       expect(treeHasChanges(root)).toBe(false);
     });
 
-    it('an inherited spelling passed on by a Ref to a DIFFERENT parameter, one holding it as text, is split as text', async () => {
-      // The root resolves `Conn`'s tokens (literal) and hands `Mapped` the same
-      // spelling as text (`Fn::FindInMap`); the middle forwards only `Mapped`.
-      // The deploy's middle reads no secret-fed parameter for that row, so no
-      // pair reaches the grandchild, and its split cuts the text.
+    it('an inherited spelling passed on by a Ref to a DIFFERENT parameter, one a mapping fed, keeps the token whole', async () => {
+      // The root resolves the tokens of `Conn` (literal) and of `Mapped`
+      // (`Fn::FindInMap`); the middle forwards only `Mapped`.
       const middlePath = join(dir, 'middle.json');
       const leafPath = join(dir, 'leaf.json');
       writeFileSync(
@@ -395,26 +439,26 @@ describe('cdkd diff --recursive keeps a parent-resolved {{resolve:...}} token wh
               { Grand: res({ Parameters: { Inner: SPELLING } }, 'AWS::CloudFormation::Stack') },
               'Root~Middle'
             ),
-            'Root~Middle~Grand': st({ Leaf: res({ Value: stored }) }, 'Root~Middle~Grand'),
+            'Root~Middle~Grand': st({ Leaf: { ...res({ Value: stored }), ...MARKED } }, 'Root~Middle~Grand'),
           }),
           diffCalculator: new DiffCalculator(),
           isNestedChild: false,
         });
       const asText = await treeWith(PIECE_AS_TEXT);
-      expect(asText.children[0]?.children[0]?.changes.get('Leaf')?.changeType).toBe('NO_CHANGE');
+      expect(asText.children[0]?.children[0]?.changes.get('Leaf')?.changeType).toBe('UPDATE');
       const whole = await treeWith(PIECE_STORED);
-      expect(whole.children[0]?.children[0]?.changes.get('Leaf')?.changeType).toBe('UPDATE');
+      expect(whole.children[0]?.children[0]?.changes.get('Leaf')?.changeType).toBe('NO_CHANGE');
     });
 
-    it('token TEXT the root hands down (Fn::FindInMap) stays text through a middle Ref: the grandchild splits it', async () => {
+    it('a token the root hands down from Fn::FindInMap stays whole through a middle Ref', async () => {
       const fromMap = {
         row: { 'Fn::FindInMap': ['Db', 'Conn', 'Value'] },
         extra: { Mappings: { Db: { Conn: { Value: SPELLING } } } } as Partial<CloudFormationTemplate>,
       };
       const asText = await threeLevels({ Ref: 'Conn' }, SPELLING, PIECE('Inner'), PIECE_AS_TEXT, fromMap);
-      expect(asText.children[0]?.children[0]?.changes.get('Leaf')?.changeType).toBe('NO_CHANGE');
+      expect(asText.children[0]?.children[0]?.changes.get('Leaf')?.changeType).toBe('UPDATE');
       const whole = await threeLevels({ Ref: 'Conn' }, SPELLING, PIECE('Inner'), PIECE_STORED, fromMap);
-      expect(whole.children[0]?.children[0]?.changes.get('Leaf')?.changeType).toBe('UPDATE');
+      expect(whole.children[0]?.children[0]?.changes.get('Leaf')?.changeType).toBe('NO_CHANGE');
     });
   });
 });

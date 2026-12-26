@@ -40,14 +40,16 @@ export interface NoEchoMac {
   mac: Buffer;
 }
 
+/** `resolvedFrom`: `value` is a reference's text, and what was sent is its value. */
 export function noEchoMacMessage(
   binding: string,
   parameter: string,
-  value: unknown
+  value: unknown,
+  resolvedFrom = false
 ): Buffer | undefined {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   if (typeof text !== 'string') return undefined;
-  const kind = typeof value === 'string' ? 's' : 'j';
+  const kind = `${resolvedFrom ? 'r' : ''}${typeof value === 'string' ? 's' : 'j'}`;
   const message = Buffer.from(`${MAC_DOMAIN}\0${binding}\0${parameter}\0${kind}\0${text}`, 'utf8');
   return message.length > MAX_MESSAGE_BYTES ? undefined : message;
 }
@@ -170,16 +172,33 @@ export function passedSecretMacVerdict(
   return verdict === 'none' ? 'unusable' : verdict;
 }
 
+/** Binds the MACs of the secrets that are left to the fingerprints `settled` gives the keys. */
+export function withReboundPassedSecrets(
+  record: ResourceState,
+  before: ReadonlyMap<string, string>,
+  settled: Readonly<Record<string, string>>,
+  passedPublic: ReadonlySet<string>
+): ResourceState {
+  const members: Record<string, PassedSecretMacsMember & { ofText: true }> = {};
+  for (const [key, { fingerprint, macs }] of passedSecretMacsOf(record)) {
+    if (!Object.hasOwn(settled, key) || fingerprint !== before.get(key)) continue;
+    const left = [...macs].filter(([name]) => !passedPublic.has(name));
+    if (left.length === 0) continue;
+    members[key] = { fingerprint: settled[key]!, macs: Object.fromEntries(left), ofText: true };
+  }
+  return withPassedSecretBackfill(record, members);
+}
+
 export function withPassedSecretBackfill(
   record: ResourceState,
-  members: Readonly<Record<string, PassedSecretMacsMember>>
+  members: Readonly<Record<string, PassedSecretMacsMember & { ofText?: true }>>
 ): ResourceState {
   const inputs = maskedPropertyInputFingerprintsOf(record);
   const field = isPlainRecord(record.noEchoValueMacs) ? record.noEchoValueMacs : {};
   const next: Array<[string, unknown]> = Object.entries(field);
   let changed = false;
   for (const [key, member] of Object.entries(members)) {
-    if (rawPassedSecretMember(record, key) !== undefined) continue;
+    if (member.ofText !== true && rawPassedSecretMember(record, key) !== undefined) continue;
     if (inputs.get(key) !== member.fingerprint) continue;
     const at = next.findIndex(([k]) => k === key);
     const entry = at >= 0 && isPlainRecord(next[at]![1]) ? next[at]![1] : {};
@@ -202,7 +221,9 @@ export function withPassedSecretBackfill(
 export function passedSecretMacSources(
   parameters: ReadonlySet<string>,
   conditions: Readonly<Record<string, boolean>> | undefined,
-  macs: () => Promise<ReadonlyMap<string, NoEchoMac> | undefined>
+  macs: () => Promise<ReadonlyMap<string, NoEchoMac> | undefined>,
+  /** MACs of the reference texts an earlier cdkd handed down in place of the values. */
+  textMacs?: (parameters: readonly string[]) => Promise<ReadonlyMap<string, NoEchoMac> | undefined>
 ): PassedSecretMacSources {
   return {
     readBy: (templateValue) =>
@@ -210,8 +231,22 @@ export function passedSecretMacSources(
         parameters,
         ...(conditions !== undefined && { conditions }),
       }).sort(),
-    verdict: async ({ record, key, parameters: read, fingerprint }) =>
-      passedSecretMacVerdict(record, key, read, fingerprint, await macs()),
+    verdict: async ({ record, key, parameters: read, fingerprint }) => {
+      const current = await macs();
+      const verdict = passedSecretMacVerdict(record, key, read, fingerprint, current);
+      if (verdict !== 'changed') return verdict;
+      const texts = await textMacs?.(read);
+      if (texts === undefined) return verdict;
+      const sent = macsOfSentTexts(
+        passedSecretMacsOf(record).get(key)?.macs,
+        read,
+        new Map([...(current ?? []), ...texts])
+      );
+      return sent !== undefined &&
+        passedSecretMacVerdict(record, key, read, fingerprint, sent) === 'confirmed'
+        ? 'text'
+        : verdict;
+    },
     member: async (read, fingerprint) => {
       const made = noEchoValueMacsFor(read, await macs());
       return made === undefined ? undefined : { fingerprint, macs: made };
@@ -232,7 +267,7 @@ export function passedSecretParametersOf(args: {
     return names;
   }
   for (const [name, passed] of args.passedClasses) {
-    if (passed !== 'secret' || !Object.hasOwn(declared, name)) continue;
+    if ((passed !== 'secret' && passed !== 'held') || !Object.hasOwn(declared, name)) continue;
     if (declaresNoEcho(declared[name]) || args.inheritedNoEcho.has(name)) continue;
     if (!Object.hasOwn(args.parameterValues, name) || args.parameterValues[name] === undefined) {
       continue;
@@ -256,6 +291,50 @@ export function noEchoValueMacsOf(record: unknown): Map<string, Map<string, stri
     if (macs.size > 0) read.set(key, macs);
   }
   return read;
+}
+
+const SENT_TEXT = 'cdkd:text:';
+
+/**
+ * `current` with the MAC of the text in place of the value's, for each parameter whose text the
+ * record shows was sent. `undefined` where there is none. Comparing with it tells whether another
+ * parameter of the property changed.
+ */
+export function macsOfSentTexts(
+  recorded: ReadonlyMap<string, string> | undefined,
+  parameters: readonly string[],
+  current: ReadonlyMap<string, NoEchoMac> | undefined
+): ReadonlyMap<string, NoEchoMac> | undefined {
+  const sent = parameters.flatMap((name) => {
+    const text = current?.get(`${SENT_TEXT}${name}`);
+    const before = parseNoEchoMac(recorded?.get(name));
+    return text !== undefined &&
+      before !== undefined &&
+      before.mac.length === text.mac.length &&
+      timingSafeEqual(before.mac, text.mac)
+      ? [[name, text] as const]
+      : [];
+  });
+  return sent.length === 0 ? undefined : new Map([...(current ?? []), ...sent]);
+}
+
+/** MACs of `texts` as an earlier cdkd made them, each under `cdkd:text:<parameter>`. */
+export async function noEchoMacsOfTexts(
+  texts: ReadonlyMap<string, unknown>,
+  args: Omit<
+    Parameters<typeof createNoEchoValueMacs>[0],
+    'template' | 'parameterValues' | 'inherited' | 'heldTexts' | 'passedSecret' | 'purpose'
+  >
+): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
+  const macs = await createNoEchoValueMacs({
+    ...args,
+    template: {},
+    parameterValues: Object.fromEntries(texts),
+    inherited: new Set(texts.keys()),
+    // Compared with what is recorded, so no key is made for it.
+    purpose: 'diff',
+  })?.macs();
+  return macs && new Map([...macs].map(([name, mac]) => [`${SENT_TEXT}${name}`, mac]));
 }
 
 export type NoEchoMacVerdict = 'confirmed' | 'changed' | 'none';
@@ -309,6 +388,10 @@ export interface NoEchoValueMacsOptions {
   binding: () => string;
   values: Readonly<Record<string, unknown>>;
   parameters: ReadonlySet<string>;
+  /** Texts of parameters that hold a reference: their MAC names the reference, not its value. */
+  heldTexts?: ReadonlyMap<string, unknown>;
+  /** The same for parameters a parent passes, whose earlier MACs are made only where asked for. */
+  passedTexts?: ReadonlyMap<string, unknown>;
   logger: { debug(message: string): void; info(message: string): void };
   client?: () => NoEchoMacClient;
   ensureKey?: () => Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }>;
@@ -373,8 +456,17 @@ export class NoEchoValueMacs {
     const binding = this.options.binding();
     const messages: Array<[string, Buffer]> = [];
     for (const name of names) {
-      const message = noEchoMacMessage(binding, name, values[name]);
+      const held = this.options.heldTexts?.has(name) === true;
+      const passed = !held && this.options.passedTexts?.has(name) === true;
+      const value = held
+        ? this.options.heldTexts?.get(name)
+        : passed
+          ? this.options.passedTexts?.get(name)
+          : values[name];
+      const message = noEchoMacMessage(binding, name, value, held || passed);
       if (message !== undefined) messages.push([name, message]);
+      const text = held ? noEchoMacMessage(binding, name, value) : undefined;
+      if (text !== undefined) messages.push([`${SENT_TEXT}${name}`, text]);
     }
     if (messages.length === 0) return undefined;
     let failure = await this.attempt(NOECHO_MAC_KEY_ALIAS, messages);
@@ -510,6 +602,8 @@ export function createNoEchoValueMacs(args: {
   template: { Parameters?: unknown };
   parameterValues: Readonly<Record<string, unknown>>;
   inherited?: ReadonlySet<string>;
+  heldTexts?: ReadonlyMap<string, unknown>;
+  passedTexts?: ReadonlyMap<string, unknown>;
   passedSecret?: ReadonlySet<string>;
   stackName: string;
   region: string;
@@ -531,6 +625,8 @@ export function createNoEchoValueMacs(args: {
     binding: () => noEchoMacBinding(args.stackInstanceId(), args.stackName, args.region),
     values: args.parameterValues,
     parameters,
+    ...(args.heldTexts !== undefined && { heldTexts: args.heldTexts }),
+    ...(args.passedTexts !== undefined && { passedTexts: args.passedTexts }),
     logger: args.logger,
     ...(args.client !== undefined && { client: args.client }),
     ...(args.purpose !== undefined && { purpose: args.purpose }),

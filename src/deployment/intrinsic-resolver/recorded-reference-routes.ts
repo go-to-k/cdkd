@@ -14,6 +14,7 @@ import {
   dynamicReferenceTokens,
   wholeStringLeavesOf,
 } from '../secret-redaction.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../secret-redaction/nested-stack/parameter-tables.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import { isThrottlingError } from '../retryable-errors.js';
 import {
@@ -41,7 +42,11 @@ export function recordedTokenRoutes(
   record: unknown
 ): Map<string, RecordedTokenRoute> | undefined {
   if (!hasReferenceProvenanceField(record)) return undefined;
-  return routesOf(tokensOf(value), (token) => recordedProvenanceOf(record, token));
+  const row = record as { resourceType?: unknown };
+  return routesOf(tokensOf(value), (token) => {
+    const entry = recordedProvenanceOf(record, token);
+    return row.resourceType === NESTED_STACK_RESOURCE_TYPE ? asGivenNow(entry) : entry;
+  });
 }
 
 export function provenanceTokenRoutes(
@@ -49,7 +54,17 @@ export function provenanceTokenRoutes(
   bag: Readonly<Record<string, ReferenceProvenance>> | undefined
 ): Map<string, RecordedTokenRoute> | undefined {
   if (bag === undefined) return undefined;
-  return routesOf(tokensOf(value), (token) => (Object.hasOwn(bag, token) ? bag[token] : undefined));
+  return routesOf(tokensOf(value), (token) =>
+    asGivenNow(Object.hasOwn(bag, token) ? bag[token] : undefined)
+  );
+}
+
+/** An output of a reference that a parameter holds is the value the reference has now. */
+export function asGivenNow(
+  entry: ReferenceProvenance | undefined
+): ReferenceProvenance | undefined {
+  if (entry?.throughParameter !== true) return entry;
+  return entry.region === undefined ? {} : { region: entry.region };
 }
 
 function routesOf(
