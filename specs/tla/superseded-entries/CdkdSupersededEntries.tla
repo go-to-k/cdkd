@@ -96,8 +96,8 @@
    reads it (replay-scope.ts). A dependent whose re-create needs H's old copy cannot go first.
    go-to-k/cdkd#9399, outside this model: a handler's new copy holding a NoEcho value is listed
    (`canRecordSuperseded`), so H's early delete is a delete-first reversal, an inline policy or a
-   custom resource needing the value; such a dependent left listed is warned about
-   (listed-copy-readers.ts#listedReadersOfDeletedCopies). *)
+   custom resource needing the value; such a dependent left listed is warned about at the end
+   of the replay. *)
 EXTENDS Naturals, Sequences
 
 CONSTANTS Fix, RecordFailed, Minted, Deploys, OutsideChange, OnTaken, HeldUnrecorded
