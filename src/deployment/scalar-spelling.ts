@@ -215,6 +215,8 @@ function readsOnlyPublicText(node: unknown, context: ResolverContext): boolean {
     if (declared == null || !Object.hasOwn(declared, args)) return false;
     return !mayHoldSecret(context, args);
   }
+  // `DefaultValue` is `Fn::FindInMap`'s fourth argument.
+  if (key === 'DefaultValue') return readsOnlyPublicText(args, context);
   return PUBLIC_TEXT_INTRINSICS.has(key) && readsOnlyPublicText(args, context);
 }
 

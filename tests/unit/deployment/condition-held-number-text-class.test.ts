@@ -266,6 +266,17 @@ describe('an Fn::Select index in a condition', () => {
     expect(verdicts).toEqual({ C: true });
   });
 
+  it('an Fn::FindInMap index with a DefaultValue reads the key, or the default on a miss', async () => {
+    const at = (key: unknown, fallback: string): unknown => ({
+      'Fn::Select': [{ 'Fn::FindInMap': ['ByRegion', 'us-east-1', key, { DefaultValue: fallback }] }, LIST],
+    });
+    const { verdicts } = await evaluate({
+      Hit: { 'Fn::Equals': [at({ Ref: 'PadMore' }, '0'), 'v1'] },
+      Miss: { 'Fn::Equals': [at({ Ref: 'Pad' }, '02'), 'v2'] },
+    });
+    expect(verdicts).toEqual({ Hit: true, Miss: true });
+  });
+
   it('a List<Number> member at a string position given 1.0 reads its number', async () => {
     const t = {
       Parameters: { L: { Type: 'List<Number>' } },
