@@ -1,4 +1,5 @@
 import { getLogger } from '../../../utils/logger.js';
+import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import type { RouteWithAuth } from '../../../local/authorizer-resolver.js';
 import { buildCognitoJwksUrl, buildJwksUrlFromIssuer } from '../../../local/cognito-jwt.js';
@@ -62,6 +63,23 @@ export function warnVpcConfigLambdas(
       const shown = stacks.length > 1 ? key : ref.logicalId;
       logger.warn(
         `Lambda ${shown} has VpcConfig — local container will reach external services via the host's network, NOT through the deployed VPC's NAT/private subnets. Calls to private RDS/ElastiCache will fail. See https://cdkd.dev/local-start-api/#vpc-config-lambdas for details.`
+      );
+    }
+  }
+}
+
+export function warnUnenforcedMutualTls(stacks: readonly StackInfo[]): void {
+  for (const stack of stacks) {
+    for (const [logicalId, resource] of Object.entries(stack.template.Resources ?? {})) {
+      if (
+        resource.Type !== 'AWS::ApiGateway::DomainName' &&
+        resource.Type !== 'AWS::ApiGatewayV2::DomainName'
+      ) {
+        continue;
+      }
+      if ((resource.Properties ?? {})['MutualTlsAuthentication'] === undefined) continue;
+      getLogger().warn(
+        safeMsg`${displayStackName(`${stack.stackName}/${logicalId}`)} requires mutual TLS on its custom domain; cdkd local start-api serves without client certificates unless --mtls-truststore / --mtls-cert / --mtls-key are set.`
       );
     }
   }

@@ -260,7 +260,10 @@ curl -H "Authorization: Bearer $JWT" http://127.0.0.1:8080/
 The front door verifies the token's signature, issuer, audience and expiry,
 against the same JWKS or OIDC discovery URL that the deployed load balancer
 uses. A request that carries an `AWSELBAuthSessionCookie-*` cookie, the
-session cookie a deployed load balancer sets after sign-in, also passes.
+session cookie a deployed load balancer sets after sign-in, also passes: the
+cookie is not validated, and `OnUnauthenticatedRequest` is not applied, so a
+request with neither gets 401. cdkd warns about this at startup for each such
+action, unless `--no-verify-auth` is given.
 
 Two flags save you from sending a token on every request:
 

@@ -57,6 +57,10 @@ A request is matched to a route in the order AWS documents:
 When several routes match exactly, the route with more literal path segments
 wins.
 
+On a REST v1 API, a path with an empty segment, such as `/items//1`, gets 403
+`{"message":"Missing Authentication Token"}` without invoking anything, since
+no REST resource has an empty path part.
+
 ## Stage variables
 
 A handler reads stage variables from `event.stageVariables`. cdkd fills that
