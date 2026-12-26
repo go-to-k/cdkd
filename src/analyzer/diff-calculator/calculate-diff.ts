@@ -64,7 +64,7 @@ import { convertScalars, type DiffScalarConversion } from '../../deployment/scal
 import { markLegacyHandleHeals } from './legacy-handle-heal.js';
 import { markPrefixRenames } from './prefix-rename.js';
 import { markProvisionalSwitchOffs } from './provisional-switch-off.js';
-import { keepUnreadPieces, withPublicPieces } from './unread-pieces.js';
+import { comparesByParts, keepUnreadPieces, withPublicPieces } from './unread-pieces.js';
 import { siblingMovedOwners } from './sibling-moved-attrs.js';
 import {
   holdsStaleNoEchoLeafAt,
@@ -383,6 +383,13 @@ export async function calculateDiff(
           maskedFingerprinter,
           maskedInputs?.publicReferences,
           (key) =>
+            comparesByParts(
+              currentResource,
+              key,
+              rawDesiredProps[key],
+              scalarConversion?.conditions,
+              currentState.resources
+            ) ||
             this.logger.warn(
               safeMsg`${logicalId}: ${key} is recorded masked and reads an input cdkd keeps as written or cannot resolve here, so it cannot be proven unchanged and is treated as unchanged. No replacement is planned over it.`
             )

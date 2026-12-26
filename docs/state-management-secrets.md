@@ -66,6 +66,12 @@ nested stack's output, take today's value instead, with a warning.
 Deploy a change to the resource that is read in the same run, or use the
 `{{resolve:...}}` reference directly.
 
+cdkd does not read a secret of another AWS account. When
+`Fn::GetStackOutput` with a `RoleArn` reads an output that is stored as `***`,
+the stack that reads it is refused by name, even if you did not change it.
+Output the secret's ARN from the other account, and use a `{{resolve:...}}`
+reference with that ARN in the stack that needs the value.
+
 An attribute the record does not hold is read from AWS. When it repeats a
 property built from a secret, cdkd does not add it to the record, and reads it
 again on each deploy that needs it.

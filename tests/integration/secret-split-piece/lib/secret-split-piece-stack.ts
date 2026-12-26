@@ -48,3 +48,57 @@ export class SecretSplitPieceStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'Piece', { value: spell(cut) });
   }
 }
+
+const movedPrefix = (): string => `/cdkd-split-piece/${process.env.CDKD_TEST_SUFFIX ?? 'local'}/moved`;
+const parameterIn = (
+  stack: cdk.Stack,
+  logicalId: string,
+  props: Omit<ssm.CfnParameterProps, 'type'>
+): ssm.CfnParameter => {
+  const created = new ssm.CfnParameter(stack, logicalId, { type: 'String', ...props });
+  created.overrideLogicalId(logicalId);
+  return created;
+};
+const firstOf = (value: string): string => cdk.Fn.select(0, cdk.Fn.split('-', value));
+
+/** Outputs what its parameters make of a secret that verify.sh rotates: a piece, and the whole. */
+export class MovedSecretProducerStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    const secret = cdk.SecretValue.secretsManager(
+      `cdkd-split-piece-moved-${process.env.CDKD_TEST_SUFFIX ?? 'local'}`
+    ).unsafeUnwrap();
+    // A new description sends each parameter again, with the version of the secret of that day.
+    const description = process.env.CDKD_TEST_PRODUCER_TEXT ?? 'first';
+    const sources = { Piece: firstOf(secret), Whole: secret };
+    for (const [name, value] of Object.entries(sources)) {
+      const source = parameterIn(this, name, {
+        name: `${movedPrefix()}/${name.toLowerCase()}`,
+        value,
+        description,
+      });
+      new cdk.CfnOutput(this, `${name}Out`, { value: source.attrValue });
+    }
+  }
+}
+
+/** Reads those outputs. verify.sh never edits InPlace and Derived. */
+export class MovedSecretConsumerStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props: cdk.StackProps & { producer: string }) {
+    super(scope, id, props);
+    const read = (OutputName: string): string =>
+      cdk.Token.asString({ 'Fn::GetStackOutput': { StackName: props.producer, OutputName } });
+    parameterIn(this, 'InPlace', { name: `${movedPrefix()}/in-place`, value: read('PieceOut') });
+    parameterIn(this, 'Derived', {
+      name: `${movedPrefix()}/derived`,
+      value: firstOf(read('WholeOut')),
+    });
+    // The name is create-only.
+    if (process.env.CDKD_TEST_NAMED !== 'false') {
+      parameterIn(this, 'CreateOnly', {
+        name: cdk.Fn.join('', [`${movedPrefix()}/by-`, read('PieceOut')]),
+        value: 'named',
+      });
+    }
+  }
+}

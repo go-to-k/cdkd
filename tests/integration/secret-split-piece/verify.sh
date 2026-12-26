@@ -29,8 +29,9 @@ cd "$(dirname "$0")"
 
 STACK="CdkdSecretSplitPieceExample"
 REGION="${AWS_REGION:-us-east-1}"
+PRODUCER="CdkdSecretSplitPieceProducer"
+CONSUMER="CdkdSecretSplitPieceConsumer"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=""
 
@@ -39,40 +40,49 @@ CDKD_TEST_SUFFIX="$(date +%s)"
 export CDKD_TEST_SUFFIX
 SECRET_CUT="cdkd-split-piece-cut-${CDKD_TEST_SUFFIX}"
 SECRET_UNCUT="cdkd-split-piece-uncut-${CDKD_TEST_SUFFIX}"
+SECRET_MOVED="cdkd-split-piece-moved-${CDKD_TEST_SUFFIX}"
 FIRST="cdkdsplitfirst${CDKD_TEST_SUFFIX}"
 SECOND="cdkdsplitsecond${CDKD_TEST_SUFFIX}"
 WHOLE="${FIRST}-${SECOND}"
 UNCUT="cdkdsplituncut${CDKD_TEST_SUFFIX}"
+MOVED_1="cdkdsplitmoveda${CDKD_TEST_SUFFIX}"
+MOVED_2="cdkdsplitmovedb${CDKD_TEST_SUFFIX}"
+MOVED_TAIL="cdkdsplittail${CDKD_TEST_SUFFIX}"
 PREFIX="/cdkd-split-piece/${CDKD_TEST_SUFFIX}"
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  if [ -n "${STATE_BUCKET:-}" ]; then
-    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
-  fi
-  destroy_rc=0
-  if [ -f "${LOCAL_DIST}" ]; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
-      --region "${REGION}" --yes >/dev/null 2>&1
-    destroy_rc=$?
-  fi
+  # The consumer first: it reads the outputs of the producer.
+  for stack in "${CONSUMER}" "${PRODUCER}" "${STACK}"; do
+    if [ -n "${STATE_BUCKET:-}" ]; then
+      aws s3 rm "s3://${STATE_BUCKET}/cdkd/${stack}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    fi
+    destroy_rc=0
+    if [ -f "${LOCAL_DIST}" ]; then
+      node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET:-}" \
+        --region "${REGION}" --yes >/dev/null 2>&1
+      destroy_rc=$?
+    fi
+    if [ -n "${STATE_BUCKET:-}" ]; then
+      # Remove state only after destroy succeeds; else the noncurrent purge reaps the only record.
+      if [ "${destroy_rc}" -eq 0 ]; then
+        aws s3 rm "s3://${STATE_BUCKET}/cdkd/${stack}/${REGION}/state.json" >/dev/null 2>&1 || true
+      fi
+      s3_purge_prefix_versions "${STATE_BUCKET}" "$(s3_stack_prefix "${stack}" "${REGION}")" noncurrent || true
+    fi
+  done
   for name in "${PREFIX}/plain" "${PREFIX}/reader" "${PREFIX}/same-plain" \
+    "${PREFIX}/moved/piece" "${PREFIX}/moved/whole" "${PREFIX}/moved/in-place" \
+    "${PREFIX}/moved/derived" "${PREFIX}/moved/by-${MOVED_1}" "${PREFIX}/moved/by-${MOVED_2}" \
     "${WHOLE}" "${FIRST}" "${UNCUT}"; do
     aws ssm delete-parameter --name "${name}" --region "${REGION}" >/dev/null 2>&1 || true
   done
-  for secret in "${SECRET_CUT}" "${SECRET_UNCUT}"; do
+  for secret in "${SECRET_CUT}" "${SECRET_UNCUT}" "${SECRET_MOVED}"; do
     aws secretsmanager delete-secret --secret-id "${secret}" --force-delete-without-recovery \
       --region "${REGION}" >/dev/null 2>&1 || true
   done
   rm -f "${LOG:-}"
-  if [ -n "${STATE_BUCKET:-}" ]; then
-    # Remove state only after destroy succeeds; else the noncurrent purge reaps the only record.
-    if [ "${destroy_rc}" -eq 0 ]; then
-      aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
-    fi
-    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
-  fi
   set -eu
 }
 trap cleanup EXIT
@@ -103,7 +113,8 @@ cleanup
 LOG="$(mktemp "${TMPDIR:-/tmp}/cdkd-split-piece.XXXXXX")"
 
 has_secret() { # has_secret <text> -> 0 when any secret value or piece is in it
-  grep -qF -e "${FIRST}" -e "${SECOND}" -e "${UNCUT}" <<<"$1"
+  grep -qF -e "${FIRST}" -e "${SECOND}" -e "${UNCUT}" -e "${MOVED_1}" -e "${MOVED_2}" \
+    -e "${MOVED_TAIL}" <<<"$1"
 }
 show_log() {
   if has_secret "$(cat "${LOG}")"; then
@@ -177,6 +188,8 @@ aws secretsmanager create-secret --name "${SECRET_CUT}" --secret-string "${WHOLE
   --region "${REGION}" >/dev/null
 aws secretsmanager create-secret --name "${SECRET_UNCUT}" --secret-string "${UNCUT}" \
   --region "${REGION}" >/dev/null
+aws secretsmanager create-secret --name "${SECRET_MOVED}" \
+  --secret-string "${MOVED_1}-${MOVED_TAIL}" --region "${REGION}" >/dev/null
 
 echo "==> Phase 1: deploy the whole secrets"
 unset CDKD_TEST_UPDATE
@@ -269,26 +282,120 @@ run_cdkd "the unchanged deploy" deploy "${STACK}" --yes
 expect_parameter "Phase 4" "Plain" "${PREFIX}/plain" Version "${PLAIN_VERSION}"
 expect_parameter "Phase 4" "SamePlain" "${PREFIX}/same-plain" Version "${SAME_PLAIN_VERSION}"
 
-echo "==> Phase 5: destroy"
-if ! node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
-  --region "${REGION}" --force >"${LOG}" 2>&1; then
-  echo "FAIL: destroy exited non-zero" >&2
-  show_log >&2
+MOVED="${PREFIX}/moved"
+moved_versions() { # moved_versions -> the SSM versions of the readers nobody edits
+  aws ssm get-parameters --names "${MOVED}/in-place" "${MOVED}/derived" --region "${REGION}" \
+    --query 'sort_by(Parameters,&Name)[].Version' --output text
+}
+assert_readers_unsent() { # assert_readers_unsent <phase>
+  local now
+  now="$(moved_versions)"
+  if [ "${now}" != "${MOVED_VERSIONS}" ]; then
+    echo "FAIL ($1): an unedited reader of another stack was sent (versions ${MOVED_VERSIONS} -> ${now})" >&2
+    exit 1
+  fi
+  expect_parameter "$1" "InPlace" "${MOVED}/in-place" Value "${MOVED_1}"
+  expect_parameter "$1" "Derived" "${MOVED}/derived" Value "${MOVED_1}"
+  expect_parameter "$1" "CreateOnly" "${MOVED}/by-${MOVED_1}" LastModifiedDate "${BY_NAME_MODIFIED}"
+}
+assert_moved_state() { # assert_moved_state <phase>: the physical id of CreateOnly is its name
+  local state kept
+  state="$(node "${LOCAL_DIST}" state show "${CONSUMER}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --json 2>/dev/null)" || { echo "FAIL ($1): could not read state" >&2; exit 1; }
+  kept="$(jq -c '[.state.resources | .InPlace, .Derived, .CreateOnly.properties]' <<<"${state}")"
+  if ! jq -e '.[0].properties.Value and .[1].properties.Value' <<<"${kept}" >/dev/null; then
+    echo "FAIL ($1): premise: the consumer's state holds no readers" >&2
+    exit 1
+  fi
+  if has_secret "${kept}"; then
+    echo "FAIL ($1): the consumer's state holds a secret value in the clear" >&2
+    exit 1
+  fi
+}
+
+echo "==> Phase 5: another stack reads what this one makes of a secret"
+run_cdkd "the producer deploy" deploy "${PRODUCER}" --exclusively --yes
+run_cdkd "the consumer deploy" deploy "${CONSUMER}" --exclusively --yes
+expect_parameter "Phase 5" "InPlace" "${MOVED}/in-place" Value "${MOVED_1}"
+expect_parameter "Phase 5" "Derived" "${MOVED}/derived" Value "${MOVED_1}"
+assert_moved_state "Phase 5"
+MOVED_VERSIONS="$(moved_versions)"
+BY_NAME_MODIFIED="$(aws ssm get-parameter --name "${MOVED}/by-${MOVED_1}" --region "${REGION}" \
+  --query Parameter.LastModifiedDate --output text)"
+
+echo "==> Phase 5b: an edit of the producer beside the secret sends and replaces no reader"
+export CDKD_TEST_PRODUCER_TEXT=second
+run_cdkd "the edited producer deploy" deploy "${PRODUCER}" --exclusively --yes
+expect_parameter "Phase 5b" "Piece" "${MOVED}/piece" Version 2
+run_cdkd "the unedited consumer deploy" deploy "${CONSUMER}" --exclusively --yes
+assert_readers_unsent "Phase 5b"
+
+echo "==> Phase 5c: a rotation alone sends nothing"
+aws secretsmanager put-secret-value --secret-id "${SECRET_MOVED}" \
+  --secret-string "${MOVED_2}-${MOVED_TAIL}" --region "${REGION}" >/dev/null
+run_cdkd "the unedited producer deploy" deploy "${PRODUCER}" --exclusively --yes
+expect_parameter "Phase 5c" "Piece" "${MOVED}/piece" Version 2
+run_cdkd "the unedited consumer deploy" deploy "${CONSUMER}" --exclusively --yes
+assert_readers_unsent "Phase 5c"
+
+echo "==> Phase 5d: once the producer is sent the new version, its readers follow or are refused"
+export CDKD_TEST_PRODUCER_TEXT=third
+run_cdkd "the producer deploy after the rotation" deploy "${PRODUCER}" --exclusively --yes
+expect_parameter "Phase 5d" "Piece" "${MOVED}/piece" Value "${MOVED_2}"
+if node "${LOCAL_DIST}" deploy "${CONSUMER}" --exclusively --yes --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" >"${LOG}" 2>&1; then
+  echo "FAIL (Phase 5d): the deploy that moves a create-only name was not refused" >&2
   exit 1
 fi
 if has_secret "$(cat "${LOG}")"; then
-  echo "FAIL: destroy printed a secret value (output withheld)" >&2
+  echo "FAIL (Phase 5d): the refused deploy printed a secret value (output withheld)" >&2
   exit 1
 fi
-show_log
-for name in "${PREFIX}/plain" "${PREFIX}/reader" "${PREFIX}/same-plain" "${FIRST}" "${UNCUT}"; do
+if ! grep -qF 'requires replacement (immutable property changed: Name)' "${LOG}"; then
+  echo "FAIL (Phase 5d): the refusal does not name the create-only property" >&2
+  show_log >&2
+  exit 1
+fi
+expect_parameter "Phase 5d" "CreateOnly" "${MOVED}/by-${MOVED_1}" LastModifiedDate "${BY_NAME_MODIFIED}"
+assert_gone "a parameter exists under the new name" aws ssm get-parameter --name "${MOVED}/by-${MOVED_2}" --region "${REGION}"
+export CDKD_TEST_NAMED=false
+run_cdkd "the consumer deploy without the name" deploy "${CONSUMER}" --exclusively --yes
+expect_parameter "Phase 5d" "InPlace" "${MOVED}/in-place" Value "${MOVED_2}"
+expect_parameter "Phase 5d" "Derived" "${MOVED}/derived" Value "${MOVED_2}"
+assert_moved_state "Phase 5d"
+MOVED_VERSIONS="$(moved_versions)"
+run_cdkd "the repeated consumer deploy" deploy "${CONSUMER}" --exclusively --yes
+if [ "$(moved_versions)" != "${MOVED_VERSIONS}" ]; then
+  echo "FAIL (Phase 5d): a repeated deploy sent a reader again" >&2
+  exit 1
+fi
+
+echo "==> Phase 6: destroy"
+for stack in "${CONSUMER}" "${PRODUCER}" "${STACK}"; do
+  if ! node "${LOCAL_DIST}" destroy "${stack}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --force >"${LOG}" 2>&1; then
+    echo "FAIL: destroy of ${stack} exited non-zero" >&2
+    show_log >&2
+    exit 1
+  fi
+  if has_secret "$(cat "${LOG}")"; then
+    echo "FAIL: destroy of ${stack} printed a secret value (output withheld)" >&2
+    exit 1
+  fi
+  show_log
+done
+for name in "${PREFIX}/plain" "${PREFIX}/reader" "${PREFIX}/same-plain" "${FIRST}" "${UNCUT}" \
+  "${MOVED}/piece" "${MOVED}/whole" "${MOVED}/in-place" "${MOVED}/derived" "${MOVED}/by-${MOVED_1}"; do
   assert_gone "a parameter still exists after destroy" aws ssm get-parameter --name "${name}" --region "${REGION}"
 done
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+for stack in "${CONSUMER}" "${PRODUCER}"; do
+  assert_gone "the state file of ${stack} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${stack}/${REGION}/state.json"
+done
 
 cleanup
 trap - EXIT INT TERM
-for secret in "${SECRET_CUT}" "${SECRET_UNCUT}"; do
+for secret in "${SECRET_CUT}" "${SECRET_UNCUT}" "${SECRET_MOVED}"; do
   if deleted="$(aws secretsmanager describe-secret --secret-id "${secret}" --region "${REGION}" \
     --query DeletedDate --output text 2>&1)"; then
     if [ "${deleted}" = "None" ]; then
@@ -300,7 +407,10 @@ for secret in "${SECRET_CUT}" "${SECRET_UNCUT}"; do
     exit 1
   fi
 done
-s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
-s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "secret-split-piece state teardown"
+for stack in "${CONSUMER}" "${PRODUCER}" "${STACK}"; do
+  STATE_PREFIX="$(s3_stack_prefix "${stack}" "${REGION}")"
+  s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+  s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "secret-split-piece state teardown"
+done
 
-echo "[verify] PASS — a whole secret reference changed to its first piece is sent, or its resource replaced"
+echo "[verify] PASS — a whole secret reference changed to its first piece is sent, or its resource replaced; a reader in another stack follows its producer"

@@ -16,9 +16,11 @@ import { splitValueResolvesReferences } from '../../deployment/intrinsic-resolve
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
 import {
   builtParts,
+  propertyParts,
   holdsSecretPart,
 } from '../../deployment/secret-redaction/moved-source-reads.js';
 import { takenFnIfArms } from '../../deployment/recreate-target-readers.js';
+import { readsAcrossStacks } from '../read-provenance-promotion.js';
 import type { IntrinsicResolveFn } from './shared.js';
 
 async function resolved(resolveFn: IntrinsicResolveFn, value: unknown): Promise<unknown> {
@@ -181,6 +183,25 @@ export function withPublicPieces(
     (out ??= { ...desired })[key] = recorded;
   }
   return out ?? desired;
+}
+
+/**
+ * Whether the record says what the property was built from, and that can be compared with what it
+ * reads now. `promoteReadProvenance` then plans a move: a mask that proves nothing is no doubt.
+ */
+export function comparesByParts(
+  record: ResourceState,
+  key: string,
+  template: unknown,
+  conditions: Readonly<Record<string, boolean>> | undefined,
+  records: Readonly<Record<string, ResourceState>>
+): boolean {
+  if (propertyParts(record, key).length === 0) return false;
+  if (maskedPropertyFingerprintsOf(record).get(key) !== maskedPropertyFingerprint(template)) {
+    return false;
+  }
+  const taken = takenFnIfArms(template, conditions ?? {});
+  return readsAcrossStacks(taken) || builtParts(taken, { records }) !== undefined;
 }
 
 async function isRecordedTemplate(

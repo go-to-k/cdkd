@@ -6,11 +6,13 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 const STORE = vi.hoisted(() => ({ current: 1 }));
+const WARNED = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/logger.js', () => {
   const fns: Record<string, unknown> = {
     ...Object.fromEntries(
-      ['setLevel', 'debug', 'info', 'warn', 'error'].map((name) => [name, vi.fn()])
+      ['setLevel', 'debug', 'info', 'error'].map((name) => [name, vi.fn()])
     ),
+    warn: (text: string) => void WARNED.push(text),
     child: () => fns,
   };
   return { getLogger: () => fns };
@@ -209,10 +211,12 @@ describe.each(rows)('$form.$attribute by $route, read $reader into $property, re
     const h = await start(row);
     const before = held(row, h);
     for (let i = 0; i < 3; i++) {
+      WARNED.length = 0;
       const error = await run(h, row, 'b', 'a');
       if (clearExport(row)) expect(error).toMatch(/^$|would change or remove exports/);
       else expect(error).toBe('');
     }
+    if (row.record === 'ours') expect(WARNED).toEqual([]);
     expect(toR().filter((write) => write !== 'update R')).toEqual([]);
     if (row.property === 'Name' || row.record === 'ours') expect(toR().length).toBeLessThan(2);
     if (row.property === 'Name') expect(toR()).toEqual([]);
