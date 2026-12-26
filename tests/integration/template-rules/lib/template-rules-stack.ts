@@ -42,7 +42,14 @@ export class TemplateRulesStack extends cdk.Stack {
 
     const child = new cdk.NestedStack(this, 'Child', {
       parameters: {
-        ChildStage: mode === 'nested' ? 'blocked' : mode === 'nested-constraint' ? 'other' : 'ok',
+        ChildStage:
+          mode === 'nested'
+            ? 'blocked'
+            : mode === 'nested-constraint'
+              ? 'other'
+              : mode === 'nested-number' || mode === 'nested-default'
+                ? 'changed'
+                : 'ok',
         ChildCount: mode === 'nested-number' ? 'abc' : '2',
       },
     });
@@ -53,7 +60,7 @@ export class TemplateRulesStack extends cdk.Stack {
     });
     const childStage = new cdk.CfnParameter(child, 'ChildStage', {
       type: 'String',
-      allowedValues: ['ok', 'blocked'],
+      allowedValues: ['ok', 'blocked', 'changed'],
     });
     new cdk.CfnRule(child, 'ChildGuard', {
       assertions: [
