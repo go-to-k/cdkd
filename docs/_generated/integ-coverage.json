@@ -13451,6 +13451,7 @@
         "redshift-cluster-getatt",
         "removal-delete-failure-kept",
         "rollback-command",
+        "rollback-deferred-old-gone",
         "rollback-leftover-settings",
         "rollback-observed-baseline-refresh",
         "rollback-replay-effective-props",
@@ -13732,6 +13733,10 @@
         ],
         "rollback-command": [
           "l2"
+        ],
+        "rollback-deferred-old-gone": [
+          "l1",
+          "literal"
         ],
         "rollback-leftover-settings": [
           "l1"

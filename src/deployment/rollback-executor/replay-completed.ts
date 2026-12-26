@@ -70,6 +70,7 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
+import { listedCopyReaders } from './listed-copy-readers.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
@@ -101,6 +102,8 @@ export async function replayRollbackUnbound(
     revisionMoves?: RevisionMoves;
     reversalUpstreams?: readonly string[];
     heldReaders?: ReadonlySet<string>;
+    /** Every entry the run's saves list, loaded ones included, read live. */
+    listedCopies?: () => readonly SupersededResourceRecord[];
     orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
     lateFailedOps?: {
       ops: readonly FailedOperation[];
@@ -223,6 +226,21 @@ export async function replayRollbackUnbound(
   for (const [id, refs] of orphanedReaderRefs(operations, stateResources, orphanLogicalIds)) {
     orphanedReaders.set(id, new Set([...(orphanedReaders.get(id) ?? []), ...refs]));
   }
+  // The old copies a replacement this replay reverses takes back: they predate this deploy's copies.
+  // Not when the old id is also the new copy's (an in-place update's id the rollback moves off, a
+  // delete-first or same-id re-create): a row on that id may carry the newer record.
+  const restoredRecords = new Map(
+    operations.flatMap((op) =>
+      isReplacementOp(op) &&
+      op.oldDeletedBeforeCreate !== true &&
+      op.previousState !== undefined &&
+      (op.previousState.physicalId !== op.physicalId ||
+        (op.previousState.resourceType ?? op.resourceType) !== op.resourceType)
+        ? [[op.logicalId, op.previousState] as const]
+        : []
+    )
+  );
+  const keptCreates = new Set<string>();
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /** The kept rotated keys an IAM user `target` creates or replaces owns, with the user noted. */
@@ -255,8 +273,27 @@ export async function replayRollbackUnbound(
         ...orphanedReadersOf(target),
         ...startedOf(target),
         ...heldKeysOf(target),
+        ...listedReadersOf(target),
+        ...keptCreatesOf(target),
       ]),
     ].sort();
+  }
+  function listedReadersOf(target: CompletedOperation): string[] {
+    const listed = options.listedCopies?.() ?? [
+      ...(ctx.supersededResources ?? []),
+      ...recordedSuperseded,
+    ];
+    return listedCopyReaders(target.logicalId, listed, stateResources, restoredRecords);
+  }
+  /** Created resources this replay kept in state: what they read stays with them. */
+  function keptCreatesOf(target: CompletedOperation): string[] {
+    return [...keptCreates]
+      .filter(
+        (id) =>
+          id !== target.logicalId &&
+          stateResources[id]?.dependencies?.includes(target.logicalId) === true
+      )
+      .sort();
   }
   function orphanedReadersOf(target: CompletedOperation): string[] {
     return [...orphanedReaders]
@@ -279,6 +316,8 @@ export async function replayRollbackUnbound(
       settledOrphaned: settled.filter((id) => orphaned.has(id)),
       settledStarted: started,
       settledHeldKeys: heldKeys,
+      settledListed: listedReadersOf(target),
+      settledKept: keptCreatesOf(target),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
         credentialHoldFor(
@@ -608,6 +647,13 @@ export async function replayRollbackUnbound(
         (peek) => newCopyReaders(op, peek)
       );
       if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
+      else if (
+        typeof op.physicalId === 'string' &&
+        Object.hasOwn(stateResources, op.logicalId) &&
+        stateResources[op.logicalId]?.physicalId === op.physicalId
+      ) {
+        keptCreates.add(op.logicalId);
+      }
       continue;
     }
     if (part === 'recreate') {
@@ -645,7 +691,12 @@ export async function replayRollbackUnbound(
       if (pending?.keep !== undefined && usedByFailedRevert(op)) {
         const readers = newCopyReaders(op, true);
         const orphaned = readers.settledOrphaned ?? [];
-        const kept = [...(readers.settledStarted ?? []), ...(readers.settledHeldKeys ?? [])];
+        const kept = [
+          ...(readers.settledStarted ?? []),
+          ...(readers.settledHeldKeys ?? []),
+          ...(readers.settledListed ?? []),
+          ...(readers.settledKept ?? []),
+        ];
         await pending.keep(
           orphaned.length > 0
             ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`
