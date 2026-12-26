@@ -1,6 +1,7 @@
 /** Values AWS reads back in its own spelling: letter case, an ARN for a name, empty members. */
 import { isDeepStrictEqual } from 'node:util';
 import { calculateResourceDrift } from '../../analyzer/drift-calculator.js';
+import type { KnownUpdateAttempts } from '../../deployment/prior-attempt-scope.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { registryDriftUnorderedPaths } from '../registry-unordered-paths.js';
 import { scalarTypeTreeFor } from '../schema-scalar-coerce.js';
@@ -29,25 +30,18 @@ const elements = (nodes: readonly unknown[]): unknown[] =>
 
 /**
  * `live` in the spelling of `sent`; what is not a respelling of it stays as AWS shows it. So does
- * what `others`, the values another update sent, spell there exactly as AWS does, and a word AWS
- * showed there before the update.
+ * what one of `others`, the values this update did not send, spells there exactly as AWS does.
  */
-function respell(
-  live: unknown,
-  sent: unknown,
-  others: readonly unknown[] = [],
-  before: readonly unknown[] = []
-): unknown {
+function respell(live: unknown, sent: unknown, others: readonly unknown[] = []): unknown {
   if (typeof live === 'string' && typeof sent === 'string') {
     const same = TOKEN.test(sent) && live.toLowerCase() === sent.toLowerCase();
-    return same && !others.includes(live) && !before.includes(live) ? sent : live;
+    return same && !others.includes(live) ? sent : live;
   }
   if (Array.isArray(live) && Array.isArray(sent)) {
     const open = [...(sent as unknown[])];
     const inside = elements(others);
-    const shown = elements(before);
     return live.map((entry: unknown) => {
-      const at = open.findIndex((s) => isDeepStrictEqual(respell(entry, s, inside, shown), s));
+      const at = open.findIndex((s) => isDeepStrictEqual(respell(entry, s, inside), s));
       return at === -1 ? entry : open.splice(at, 1)[0];
     });
   }
@@ -62,7 +56,7 @@ function respell(
         );
     if (declared !== undefined && (declared === key || inside.length === 0)) {
       const under = declared === key ? inside : children(others, declared);
-      out[declared] = respell(value, sent[declared], under, children(before, key));
+      out[declared] = respell(value, sent[declared], under);
     } else if (!isEmpty(value) || inside.length > 0) out[key] = value;
   }
   return out;
@@ -71,7 +65,7 @@ function respell(
 /**
  * The names whose live value is the sent one in AWS's spelling. A name stays out when a value
  * another update sent reads the same way: the read cannot tell the two apart. Unless every attempt
- * is known, a name also stays out when AWS showed the same before this update (`before`).
+ * is known (`attempts`), a name also stays out when AWS showed the same before this update (`before`).
  */
 export async function respelledNames(
   resourceType: string,
@@ -80,7 +74,8 @@ export async function respelledNames(
   live: Bag | undefined,
   context: UpdateContext | undefined,
   physicalId?: string,
-  before?: Bag
+  before?: Bag,
+  attempts?: () => Promise<KnownUpdateAttempts | undefined>
 ): Promise<string[]> {
   const candidates = names.filter(
     (name) =>
@@ -108,7 +103,8 @@ export async function respelledNames(
   /** A value another update sent, its ARN of what the sent value names spelled as the name. */
   const other = (name: string, side: unknown): unknown =>
     isDeepStrictEqual(sentAs(name, side), side) ? desired[name] : side;
-  return candidates.filter((name) => {
+  /** `undefined`: not without the values of every attempt. */
+  const settled = (name: string, known?: readonly unknown[]): boolean | undefined => {
     if (same(name, desired[name], live![name])) return false;
     const shown = isDeepStrictEqual(sentAs(name, live![name]), live![name])
       ? desired[name]
@@ -116,18 +112,33 @@ export async function respelledNames(
     const sides = [
       context?.unsettledRecordedValues?.[name],
       context?.unsettledForwardValues?.[name],
+      ...(known ?? []),
     ].flatMap((side) => (side === undefined ? [] : [other(name, side)]));
     if (sides.some(holdsStandIn)) return false;
-    const shows = (value: unknown, others: unknown[], earlier: unknown[] = []): boolean =>
-      same(name, value, respell(shown, value, others, earlier));
+    const shows = (value: unknown, others: unknown[]): boolean =>
+      same(name, value, respell(shown, value, others));
     if (sides.some((s) => !isDeepStrictEqual(s, desired[name]) && shows(s, []))) return false;
     if (same(name, desired[name], shown)) return true;
-    if (context?.attemptsKnown?.has(name) === true) return shows(desired[name], sides);
+    const others = sides.filter((side) => !isDeepStrictEqual(side, desired[name]));
+    if (!shows(desired[name], others)) return false;
+    if (known !== undefined || context?.attemptsKnown?.has(name) === true) return true;
     const earlier = before?.[name];
-    return (
+    const moved =
       earlier !== undefined &&
+      !holdsStandIn(earlier) &&
       !same(name, earlier, live![name]) &&
-      shows(desired[name], sides, [earlier])
-    );
-  });
+      shows(desired[name], [...others, earlier]);
+    return moved ? true : undefined;
+  };
+  const verdicts = new Map(candidates.map((name) => [name, settled(name)]));
+  if (attempts !== undefined && [...verdicts.values()].includes(undefined)) {
+    const journaled = await attempts().catch(() => undefined);
+    for (const [name, verdict] of verdicts) {
+      if (verdict !== undefined || journaled === undefined) continue;
+      if (journaled.unsettledBefore.has(name)) continue;
+      const values = journaled.bags.map((bag) => bag[name]);
+      verdicts.set(name, settled(name, values));
+    }
+  }
+  return candidates.filter((name) => verdicts.get(name) === true);
 }

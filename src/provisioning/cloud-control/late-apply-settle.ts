@@ -9,6 +9,7 @@ import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IdLogSink } from './id-log.js';
+import { getPriorAttempts } from '../../deployment/prior-attempt-scope.js';
 import { markMovedIdentifier, previousAtMovedIdentifier } from './moved-identifier.js';
 import { FEATURE_GROUP_TYPE, showsFeatures } from './feature-group-second-call.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
@@ -399,7 +400,8 @@ export async function confirmLateApplyRevert(
               live,
               context,
               input.physicalId,
-              input.previous
+              input.previous,
+              getPriorAttempts(input.logicalId)?.updates
             )),
           ]
         );

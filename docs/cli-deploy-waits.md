@@ -321,7 +321,9 @@ the newly created subnet.
 An `AWS::ApiGateway::RestApi` update that changes the endpoint type or IP
 address type waits in every mode while API Gateway still applies the previous
 such change and refuses this one: up to 5 minutes, or half an explicit
-`--resource-timeout`. A rollback restores the other settings before that wait.
+`--resource-timeout`. A rollback restores the other settings before that wait,
+except the access settings of an API going back to `PRIVATE`, which wait with the
+endpoint type.
 
 A Cloud Control update that sends again a property an earlier update left
 unsettled (its read-back still showed the old value after the update reported

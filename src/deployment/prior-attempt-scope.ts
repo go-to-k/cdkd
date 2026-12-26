@@ -1,13 +1,22 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../types/rollback-journal.js';
 
 type FailedOperation = NonNullable<RollbackJournalSegment['failedOperations']>[number];
+
+/** Every failed update since the resource last completed one. */
+export interface KnownUpdateAttempts {
+  readonly bags: ReadonlyArray<Record<string, unknown>>;
+  /** Names an update before those already left unsettled: its value is not among `bags`. */
+  readonly unsettledBefore: ReadonlySet<string>;
+}
 
 export interface PriorAttemptLookup {
   readonly logicalId: string;
   /** A throw means "no evidence", never "attempted". */
   readonly attempts: () => Promise<ReadonlyArray<Record<string, unknown>>>;
   readonly provenOrphanIds?: () => Promise<readonly string[]>;
+  readonly updates?: () => Promise<KnownUpdateAttempts | undefined>;
   readonly notePossiblyLanded: () => void;
   readonly possiblyLanded: () => boolean;
 }
@@ -21,13 +30,15 @@ export function withPriorAttempts<T>(lookup: PriorAttemptLookup, fn: () => T): T
 export function priorAttemptLookup(
   logicalId: string,
   attempts: () => Promise<ReadonlyArray<Record<string, unknown>>>,
-  provenOrphanIds?: () => Promise<readonly string[]>
+  provenOrphanIds?: () => Promise<readonly string[]>,
+  updates?: () => Promise<KnownUpdateAttempts | undefined>
 ): PriorAttemptLookup {
   let landed = false;
   return {
     logicalId,
     attempts,
     ...(provenOrphanIds !== undefined && { provenOrphanIds }),
+    ...(updates !== undefined && { updates }),
     notePossiblyLanded: () => {
       landed = true;
     },
@@ -59,6 +70,24 @@ export function priorAttemptsInJournal(
     bags.push(op.attemptedProperties);
   }
   return bags;
+}
+
+/** `undefined` unless the journal tells the values of every failed update. */
+export function updateAttemptsInJournal(
+  journal: RollbackJournal | null,
+  logicalId: string,
+  resourceType: string
+): KnownUpdateAttempts | undefined {
+  const ops = unsupersededFailedOps(journal, logicalId, resourceType);
+  const first = ops[0]?.previousState;
+  if (first === undefined) return undefined;
+  const bags: Array<Record<string, unknown>> = [];
+  for (const op of ops) {
+    if (op.changeType !== 'UPDATE' || !isBag(op.attemptedProperties)) return undefined;
+    if (op.replacementOrphaned !== undefined || recordedAsNewResource(op)) return undefined;
+    bags.push(op.attemptedProperties);
+  }
+  return { bags, unsettledBefore: unsettledPropertiesOf(first) };
 }
 
 export function provenOrphanIdsInJournal(

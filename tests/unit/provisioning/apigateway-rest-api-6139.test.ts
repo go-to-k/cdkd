@@ -602,6 +602,20 @@ describe('ApiGatewayProvider: AWS::ApiGateway::RestApi (#6139)', () => {
         expect(names().indexOf('TagResourceCommand')).toBeLessThan(names().lastIndexOf('UpdateRestApiCommand'));
       });
 
+      it('sends the endpoint change on after refused tags, then reports the tags', async () => {
+        let calls = 0;
+        mockSend.mockImplementation((command: Sent) => {
+          if (command.constructor.name === 'TagResourceCommand') {
+            return Promise.reject(new Error('not authorized to tag'));
+          }
+          calls += 1;
+          return calls === 1 ? refuse(command) : Promise.resolve({});
+        });
+        const error = await change({ replayingState: true });
+        expect((error as Error).message).toContain('not authorized to tag');
+        expect(patches().at(-1)!.every((p) => p.startsWith('/endpointConfiguration'))).toBe(true);
+      });
+
       it('a deploy sends the patch whole or not at all', async () => {
         mockSend.mockImplementation(refuse);
         const error = await change(undefined);

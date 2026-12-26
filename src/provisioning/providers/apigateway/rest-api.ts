@@ -713,6 +713,7 @@ export async function updateRestApi(
       );
     };
     let tagsApplied = false;
+    let tagError: unknown;
     if (patchOperations.length > 0) {
       let unsent: readonly PatchOperation[] = patchOperations;
       try {
@@ -728,14 +729,22 @@ export async function updateRestApi(
             ),
           restoreRest: async (left) => {
             unsent = left;
-            await applyTags();
             tagsApplied = true;
+            // Refused tags must not stop the endpoint change behind them.
+            await applyTags().catch((error: unknown) => {
+              tagError = error;
+            });
           },
           sleep: (ms) => this.sleep(ms),
           warn: (message) => log.warn(message),
         });
       } catch (error) {
         warnLostHeldTypes(log, `${logicalId} (${resourceType})`, physicalId, held, unsent);
+        if (tagError !== undefined) {
+          log.warn(
+            safeMsg`${logicalId} (${resourceType}): the tags were not restored: ${describeAwsFailure(tagError).detail}`
+          );
+        }
         throw error;
       }
       log.debug(
@@ -743,6 +752,7 @@ export async function updateRestApi(
       );
     }
 
+    if (tagError !== undefined) throw tagError;
     if (!tagsApplied) await applyTags();
 
     return {
