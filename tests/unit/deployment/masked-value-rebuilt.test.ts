@@ -396,3 +396,51 @@ describe('`cdkd rollback` in a later process', () => {
     }
   );
 });
+
+describe('a handler that returns the secret of the call before', () => {
+  const read = (id: string, name: string, how: string): unknown =>
+    how === 'join' ? { 'Fn::Join': ['', ['x', getAtt(id, name)]] } : getAtt(id, name);
+  it.each(
+    [true, false].flatMap((gone) =>
+      ['whole', 'join'].flatMap((how) =>
+        ['deploy', 'later'].map((undone) => ({ gone, how, undone }))
+      )
+    )
+  )('version gone $gone, read $how, rolled back by $undone', async ({ gone, how, undone }) => {
+    STORE.current = 1;
+    STORE.gone = false;
+    const h = secretSplitHarness();
+    h.noEchoData = () => undefined;
+    let before: string | undefined;
+    let returnedLast = '';
+    h.echo = (sent) => {
+      if (!('Pw' in sent)) return { ...sent };
+      returnedLast = `pg://${before ?? String(sent['Pw'])}@h`;
+      before = String(sent['Pw']);
+      return { CS: returnedLast };
+    };
+    const template = (text: string, readerText = text): CloudFormationTemplate =>
+      ({
+        Resources: {
+          P: { Type: 'AWS::SSM::Parameter', Properties: { Value: REFERENCE, Description: text } },
+          C: { Type: 'Custom::Conn', Properties: { ServiceToken: 't', Pw: getAtt('P', 'Value'), Note: text } },
+          R: {
+            Type: 'AWS::SSM::Parameter',
+            Properties: { Value: read('C', 'CS', how), Description: readerText },
+          },
+        },
+      }) as unknown as CloudFormationTemplate;
+    expect((await deployed(h, [template('a'), undefined])).error).toBe('');
+    STORE.current = 2;
+    STORE.gone = gone;
+    h.refused.add('R');
+    await expect(h.deploy(template('b'), { noRollback: undone === 'later' })).rejects.toThrow();
+    if (undone === 'later') await h.rollback();
+    h.refused.clear();
+    expect(JSON.stringify([...h.states])).not.toMatch(SECRET_TEXT);
+    const { error } = await deployed(h, [template('a', 'c'), undefined]);
+    if (error !== '') expect(error).toMatch(/Cannot resolve C\.CS for R/);
+    else expect(h.live.get('R')!['Value']).toBe(how === 'join' ? `x${returnedLast}` : returnedLast);
+    expect(JSON.stringify([...h.states])).not.toMatch(SECRET_TEXT);
+  });
+});

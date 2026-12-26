@@ -5,28 +5,52 @@
  */
 import { withUnsettledProperties } from '../../state/unsettled-properties.js';
 import type { ResourceState } from '../../types/state.js';
+import { hiddenPropertyMoves } from '../secret-redaction/masked-sources.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../secret-redaction/recorded-secrecy.js';
+import { runAgainForOwed } from '../secret-resends.js';
+import { hiddenMovesOf } from './secret-moves.js';
 import { deepEqual } from './plan/classify.js';
 import type { CompletedOperation } from './types.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
+const holdsSecret = (value: unknown): boolean =>
+  holdsMaskLeaf(value) || valueMentionsDynamicReference(value);
+
 export class RevertWriteMarks {
   private readonly pending = new Map<string, Set<string>>();
   private readonly sent = new Set<string>();
+  /** Whether a revert puts a secret back: a nested stack may return it, or be passed it. */
+  private movesSecret = false;
+  private readonly nested = new Set<string>();
 
   /** Read before the replay changes `resources`. */
   constructor(ops: readonly CompletedOperation[], resources: Record<string, ResourceState>) {
     for (const op of ops) {
-      if (op.changeType !== 'UPDATE' || op.resourceType === NESTED_STACK_TYPE) continue;
+      if (op.changeType !== 'UPDATE') continue;
       const record = Object.hasOwn(resources, op.logicalId) ? resources[op.logicalId] : undefined;
       const previous = op.previousState;
       if (record === undefined || previous === undefined) continue;
       if (record.physicalId !== previous.physicalId) continue;
       const now = record.properties ?? {};
       const before = previous.properties ?? {};
-      const names = [...new Set([...Object.keys(now), ...Object.keys(before)])].filter(
+      const shown = [...new Set([...Object.keys(now), ...Object.keys(before)])].filter(
         (key) => !deepEqual(now[key], before[key])
       );
+      const hidden = [
+        ...hiddenPropertyMoves(previous, record),
+        ...hiddenMovesOf(op).map(([key]) => key),
+      ];
+      this.movesSecret ||=
+        hidden.length > 0 || shown.some((key) => holdsSecret(now[key]) || holdsSecret(before[key]));
+      if (op.resourceType === NESTED_STACK_TYPE) {
+        this.nested.add(op.logicalId);
+        continue;
+      }
+      const names = [...shown, ...hidden];
       if (names.length === 0) continue;
       const held = this.pending.get(op.logicalId) ?? new Set<string>();
       for (const name of names) held.add(name);
@@ -42,6 +66,11 @@ export class RevertWriteMarks {
     return this.pending.has(logicalId);
   }
 
+  /** Whether a kill inside this revert leaves something that only a save before it tells. */
+  needsSave(logicalId: string): boolean {
+    return this.has(logicalId) || (this.movesSecret && this.nested.has(logicalId));
+  }
+
   /** The revert is about to be sent. */
   sending(logicalId: string): void {
     this.sent.add(logicalId);
@@ -55,12 +84,17 @@ export class RevertWriteMarks {
   /** The step rewrote the record, or left it as the revert found it. */
   done(logicalId: string): void {
     this.pending.delete(logicalId);
+    this.nested.delete(logicalId);
   }
 
   /** The bag a save writes; `resources` itself is never changed. */
   overlay(resources: Record<string, ResourceState>): Record<string, ResourceState> {
-    if (this.pending.size === 0) return resources;
+    const rerun = this.movesSecret ? [...this.nested] : [];
+    if (this.pending.size === 0 && rerun.length === 0) return resources;
     const out = { ...resources };
+    for (const logicalId of rerun) {
+      if (Object.hasOwn(out, logicalId)) out[logicalId] = runAgainForOwed(out[logicalId]!);
+    }
     for (const [logicalId, names] of this.pending) {
       const record = Object.hasOwn(out, logicalId) ? out[logicalId] : undefined;
       if (record !== undefined) out[logicalId] = withUnsettledProperties(record, names);

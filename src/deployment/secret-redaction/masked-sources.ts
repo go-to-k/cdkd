@@ -505,18 +505,41 @@ export function rebuildableLeaves(
   return found.length > 0 && found.every((entry) => entry !== undefined) ? found : undefined;
 }
 
-/** Whether two records whose properties look alike were sent other secrets, as far as both tell. */
-export function hiddenPropertyMoved(before: Attributed, now: Attributed): boolean {
+/** The properties for which two records that look alike were sent other secrets, as far as both tell. */
+export function hiddenPropertyMoves(before: Attributed, now: Attributed): string[] {
   const earlier = maskedSourcesOf(before);
-  return maskedSourcesOf(now).some(({ path, source }) => {
+  const masked = maskedSourcesOf(now).flatMap(({ path, source }) => {
     const was = earlier.find((entry) => samePath(entry.path, path))?.source;
-    return (
-      path[0] === 'properties' &&
+    return path[0] === 'properties' &&
       was !== undefined &&
       JSON.stringify(was) !== JSON.stringify(source)
-    );
+      ? [String(path[1])]
+      : [];
   });
+  const versionsOf = (record: Attributed, ref: string): string | undefined => {
+    const versions = record.referenceProvenance?.[ref]?.versions;
+    return Array.isArray(versions) && versions.length > 0 ? JSON.stringify(versions) : undefined;
+  };
+  const read = Object.entries(now.properties ?? {}).flatMap(([key, value]) => {
+    const spelled = referencesSpelledIn(before.properties?.[key]);
+    return [...referencesSpelledIn(value)].some((ref) => {
+      const [was, is] = [versionsOf(before, ref), versionsOf(now, ref)];
+      return spelled.has(ref) && was !== undefined && is !== undefined && was !== is;
+    })
+      ? [key]
+      : [];
+  });
+  return [...new Set([...masked, ...read])];
 }
+
+const referencesSpelledIn = (value: unknown, into = new Set<string>()): Set<string> => {
+  if (typeof value === 'string') {
+    for (const { start, end } of dynamicReferenceSpans(value)) into.add(value.slice(start, end));
+  } else if (value !== null && typeof value === 'object') {
+    for (const item of Object.values(value)) referencesSpelledIn(item, into);
+  }
+  return into;
+};
 
 /** What rebuilds the masked text at `path` of `record`. */
 export function maskedSourceAt(record: unknown, path: Path): MaskedSource | undefined {

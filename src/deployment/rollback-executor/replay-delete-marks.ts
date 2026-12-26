@@ -66,7 +66,7 @@ export function revertGate(
     const marks = reverts();
     if (marks === undefined) return;
     marks.sending(logicalId);
-    if (!marks.has(logicalId) || saved === marks) return;
+    if (!marks.needsSave(logicalId) || saved === marks) return;
     if (!(await save())) {
       throw markNonRetryable(
         new CdkdError(

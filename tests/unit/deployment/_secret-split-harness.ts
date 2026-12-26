@@ -65,6 +65,10 @@ export interface Harness {
   killedAfter?: string;
   /** The run is killed at this write to the bucket, counted from 1: that write is lost too. */
   killedAtWrite?: number;
+  /** Whether the last run was killed. */
+  wasKilled: () => boolean;
+  /** The writes the last run had made when AWS refused something. */
+  writesBeforeRefusal: number;
   /** Lets a deploy read a resource back from AWS. */
   readsBack: boolean;
   /** Attributes repeat the properties sent, as an SSM parameter's `Value` does. */
@@ -114,6 +118,7 @@ export function secretSplitHarness(): Harness {
   const refuse = (id: string): void => {
     if (killed) throw new Error('the run was killed');
     if (h.refused.has(id)) {
+      h.writesBeforeRefusal = writes;
       throw Object.assign(new Error('refused by AWS'), {
         name: 'ValidationException',
         $metadata: { httpStatusCode: 400 },
@@ -303,6 +308,8 @@ export function secretSplitHarness(): Harness {
     appliedThenFailed: new Set(),
     readsBack: false,
     repeats: false,
+    wasKilled: () => killed,
+    writesBeforeRefusal: 0,
     journal: [],
     journals: new Map(),
     deploy: async (template, extra = {}, child, grandchild) => {

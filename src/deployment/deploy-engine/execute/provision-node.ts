@@ -12,6 +12,8 @@ import {
 } from '../../masked-property-fingerprints.js';
 import type { JournaledSecretMove } from '../../rollback-executor/secret-moves.js';
 import { buildResolverContext, maskedInputSources } from '../resolver-context.js';
+import { withOutputVersionsRead } from '../../reference-provenance-record.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../../secret-redaction/nested-stack/parameter-tables.js';
 import { runAgainForOwed } from '../../secret-resends.js';
 import { dropReadersOfARewrite, noteOwedReaders } from '../owed-readers.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
@@ -201,6 +203,12 @@ export async function provisionCreateUpdateNode(
       const before = Object.hasOwn(engine.healBaseline, logicalId)
         ? engine.healBaseline[logicalId]
         : undefined;
+      if (change.resourceType === NESTED_STACK_RESOURCE_TYPE && newResources[logicalId]) {
+        newResources[logicalId] = withOutputVersionsRead(
+          newResources[logicalId],
+          engine.secretsRun.perResourceSecrets.get(logicalId)
+        );
+      }
       const now = newResources[logicalId];
       if (before !== undefined && now !== undefined) {
         const secrets = engine.secretsRun.perResourceSecrets.get(logicalId) ?? new Map();

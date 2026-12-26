@@ -23,7 +23,7 @@ import {
   sameResourceId,
 } from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
-import { hiddenPropertyMoved } from '../../secret-redaction/masked-sources.js';
+import { hiddenPropertyMoves } from '../../secret-redaction/masked-sources.js';
 import { deepEqual, isReplacementOp, isTypeChangeOp } from './classify.js';
 import { withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
 import { seedsDeleteFirstGuard } from './delete-first.js';
@@ -138,7 +138,8 @@ function isRecreatedOldCopy(
 ): boolean {
   const prev = op.previousState!;
   if (record.resourceType !== prev.resourceType) return false;
-  if (deepEqual(record.properties, prev.properties)) return !hiddenPropertyMoved(prev, record);
+  if (deepEqual(record.properties, prev.properties))
+    return hiddenPropertyMoves(prev, record).length === 0;
   return (
     moves !== undefined &&
     deepEqual(record.properties, withMovedDependencyValues(prev, prev.properties, moves))
