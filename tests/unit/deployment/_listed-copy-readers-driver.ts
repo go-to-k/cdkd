@@ -15,6 +15,11 @@ import {
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import {
+  keptCreatesRecord,
+  noteJournaledKeptCreates,
+  withKeptCreatesRun,
+} from '../../../src/deployment/rollback-executor/kept-creates-run.js';
+import {
   supersededAfterRollback,
   supersededResourcesOf,
 } from '../../../src/deployment/superseded-resources.js';
@@ -131,6 +136,83 @@ export interface Scenario {
   sameIdListed?: boolean;
   /** With the `deferred` source: L's replacement changed its type and kept its id. */
   typeChange?: boolean;
+  /**
+   * Journal segments, oldest first, each naming its ops' logical ids; an op named by none is in
+   * the newest. Replayed newest first, as `cdkd rollback` does.
+   */
+  segments?: readonly (readonly string[])[];
+  /**
+   * With `segments`: one run replays the newest this many, then stops; a second run, seeded with
+   * what the first carried onto the journal, replays the rest. Without it every segment
+   * replays in one run.
+   */
+  rerunAfter?: number;
+  /** With `segments`: each replay keeps its own kept set, as before the run shared one. */
+  unsharedSegments?: boolean;
+  /** With the `create` arm: T's op is one the replay skips, leaving T's record where it is. */
+  targetSkip?: TargetSkip;
+  /**
+   * With `segments`: the oldest segment also updated T in place, so its replay puts T back on the
+   * record from before it, which reads no copy of A.
+   */
+  olderTargetUpdate?: boolean;
+}
+
+/**
+ * The controls: `gone` leaves T no record, `mismatch` a record a later attempt replaced. The others leave T's record on the failed
+ * deploy's copy: a CREATE with no journaled id, an UPDATE with no previous state, an in-place
+ * revert or a reversal with no previous properties, a record with no usable id, and a revert AWS
+ * refuses for good because its previous record names a copy of A lost before this deploy.
+ */
+export type TargetSkip =
+  | 'create-no-id'
+  | 'no-previous-state'
+  | 'absent-baseline'
+  | 'replacement-absent-baseline'
+  | 'unaddressable'
+  | 'lost-copy'
+  | 'gone'
+  | 'mismatch';
+
+export const TARGET_SKIPS: readonly TargetSkip[] = [
+  'create-no-id',
+  'no-previous-state',
+  'absent-baseline',
+  'replacement-absent-baseline',
+  'unaddressable',
+  'lost-copy',
+  'gone',
+  'mismatch',
+];
+
+const LOST_A = 'a-lost-0000000001';
+
+function skippedTarget(skip: TargetSkip): CompletedOperation {
+  const update = (previousState?: ResourceState): CompletedOperation => ({
+    logicalId: 'T',
+    changeType: 'UPDATE',
+    resourceType: TYPE,
+    provisionedBy: 'sdk',
+    physicalId: T_NEW,
+    ...(previousState && { previousState }),
+  });
+  switch (skip) {
+    case 'create-no-id':
+      return { logicalId: 'T', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk' };
+    case 'no-previous-state':
+      return update();
+    case 'absent-baseline':
+      return update({ ...rec(T_NEW), properties: undefined as never });
+    case 'replacement-absent-baseline':
+      return update({ ...rec('t-old'), properties: undefined as never });
+    case 'mismatch':
+      return { logicalId: 'T', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: T_NEW };
+    case 'lost-copy':
+      return update({ ...rec(T_NEW), properties: { DisplayName: 't-before', Topic: LOST_A } });
+    case 'unaddressable':
+    case 'gone':
+      return update({ ...rec(T_NEW), properties: { DisplayName: 't-before' } });
+  }
 }
 
 export const T_NEW = 't-new';
@@ -308,6 +390,16 @@ export async function runScenario(sc: Scenario) {
     undoSaveFails = sc.source === 'residue';
   }
 
+  if (sc.targetSkip !== undefined) {
+    const at = ops.findIndex((op) => op.logicalId === 'T');
+    ops[at] = skippedTarget(sc.targetSkip);
+    if (sc.targetSkip === 'unaddressable') state['T'] = { ...state['T']!, physicalId: '' };
+    if (sc.targetSkip === 'gone') delete state['T'];
+    if (sc.targetSkip === 'lost-copy') {
+      state['T'] = { ...state['T']!, properties: { DisplayName: T_NEW, Topic: 'a-new' } };
+    }
+    if (sc.targetSkip === 'mismatch') state['T'] = { ...state['T']!, physicalId: 't-later' };
+  }
   const host: Pick<StackState, 'destroyUnsettled'> = {};
   const base: Pick<StackState, 'supersededResources'> =
     baseRows.length === 0 ? {} : { supersededResources: [...baseRows] };
@@ -348,15 +440,26 @@ export async function runScenario(sc: Scenario) {
       deleted.push(physicalId);
       live.delete(physicalId);
     }),
-    update: vi.fn(async (_l: string, physicalId: string) =>
-      physicalId === 'l-1'
+    update: vi.fn(async (logicalId: string, physicalId: string) => {
+      if (sc.targetSkip === 'lost-copy' && logicalId === 'T') {
+        throw new ProvisioningError(
+          'Failed to update T',
+          TYPE,
+          'T',
+          physicalId,
+          Object.assign(new Error(`Invalid request: the referenced topic ${LOST_A} was not found`), {
+            name: 'InvalidRequestException',
+          })
+        );
+      }
+      return physicalId === 'l-1'
         ? {
             physicalId: 'l-moved',
             wasReplaced: true,
             ...(sc.queuedCleanup === true && { oldPhysicalIdLeftForCleanup: true }),
           }
-        : { physicalId, wasReplaced: false }
-    ),
+        : { physicalId, wasReplaced: false };
+    }),
     readCurrentState: vi.fn(async (physicalId: string) =>
       live.has(physicalId) ? { DisplayName: physicalId.replace(/-2$/, '') } : RESOURCE_NOT_FOUND
     ),
@@ -386,13 +489,53 @@ export async function runScenario(sc: Scenario) {
     (step) => `${step.op.logicalId}:${step.part}`
   );
   const parts = steps.filter((s) => s.startsWith('T:')).map((s) => s.slice(2));
-  const result = await replayRollback(ops, state, 'S', ctx, {
-    afterOp: settlingAfterOp(marks, save),
-    ...cleanup,
-  });
+  const replayOps = (segmentOps: CompletedOperation[]) =>
+    replayRollback(segmentOps, state, 'S', ctx, {
+      afterOp: settlingAfterOp(marks, save),
+      ...cleanup,
+      ...(sc.unsharedSegments === true && { keptCreates: new Set<string>() }),
+    });
+  const carried: Record<string, string[]>[] = [];
+  let result: Awaited<ReturnType<typeof replayRollback>>;
+  if (sc.segments === undefined) {
+    result = await replayOps(ops);
+  } else {
+    const named = new Set(sc.segments.flat());
+    const bySegment = sc.segments.map((ids) => ops.filter((op) => ids.includes(op.logicalId)));
+    bySegment[bySegment.length - 1]!.push(...ops.filter((op) => !named.has(op.logicalId)));
+    if (sc.olderTargetUpdate === true) {
+      bySegment[0]!.push({
+        logicalId: 'T',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: T_NEW,
+        previousState: { ...rec(T_NEW, ['A']), properties: { DisplayName: 't-older' } },
+      });
+    }
+    const total = { failures: 0, warnings: 0, skipped: 0 };
+    let last: Awaited<ReturnType<typeof replayRollback>> | undefined;
+    const newestFirst = [...bySegment].reverse();
+    const cut = sc.rerunAfter ?? newestFirst.length;
+    const runs = [newestFirst.slice(0, cut), newestFirst.slice(cut)].filter((r) => r.length > 0);
+    for (const segmentsOfRun of runs) {
+      await withKeptCreatesRun(async (run) => {
+        // What the last pop wrote onto the segment the re-run starts with.
+        noteJournaledKeptCreates(carried[carried.length - 1]);
+        for (const segmentOps of segmentsOfRun) {
+          last = await replayOps(segmentOps);
+          total.failures += last.failures;
+          total.warnings += last.warnings;
+          total.skipped += last.skipped;
+        }
+        carried.push(keptCreatesRecord(run));
+      });
+    }
+    result = { ...last!, ...total };
+  }
   save();
   const warnings = logger.warn.mock.calls.map((c) => String(c[0]));
-  return { result, deleted, live, state, saved: saved.body, warnings, parts, steps };
+  return { result, deleted, live, state, saved: saved.body, warnings, parts, steps, carried };
 }
 
 /** Whether `T`'s copy the failed deploy made is still live and named by the saved state. */

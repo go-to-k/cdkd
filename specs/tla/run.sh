@@ -60,6 +60,8 @@ BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/X-prefix:ObserveWithinExplicit cc-cre
 CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P delete-in-flight/N"
 CI_CONFIGS="$CI_CONFIGS segments/S-7746"
 BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges"
+CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-unlisted kept-creates/K-drop"
+BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:KeptReadsLive kept-creates/K-persist-prefix:KeptReadsLive kept-creates/K-drop-prefix:NoOverKeep"
 BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
 BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"
@@ -365,6 +367,7 @@ module_for() {
     ecs-protection) echo CdkdEcsProtection.tla ;;
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
     superseded-entries) echo CdkdSupersededEntries.tla ;;
+    kept-creates) echo CdkdKeptCreates.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
     created-replay) echo CdkdCreatedReplay.tla ;;

@@ -402,6 +402,7 @@ gates:
       - "src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts"
       - "src/deployment/rollback-executor/replay-reverse-replacement/finish.ts"
       - "src/deployment/rollback-executor/replay-scope.ts"
+      - "src/deployment/rollback-executor/kept-creates-run.ts"
       - "src/deployment/rollback-executor/replaced-survivor.ts"
       - "src/deployment/rollback-executor/replay-revert.ts"
       - "src/deployment/rollback-executor/revision-readers.ts"

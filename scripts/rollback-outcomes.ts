@@ -15,6 +15,8 @@ export const RESULT_FIELDS: Record<keyof FailedOpReplayResult | keyof PerformRol
   rolledBackCreates: "CREATEs taken back: the caller retires each logical id's name generation",
   regeneratedSecrets: 'secrets whose revert regenerated their value: carried to the segments left in the journal',
   unrestoredSecrets: 'secrets whose regenerating revert failed: a deleted resolver reading one is not put back yet',
+  keptCreates:
+    'per stack record, created resources the replay kept in state on the failed deploy\'s copy: carried to the segments left in the journal, whose replays count them as readers',
   revisionMoves: "revision types whose revert registered a new revision: the save moves the stack's recorded outputs",
   newCopyOf:
     "each replayed replacement orphan's verdict: a re-create replayed in a later pass (inside the completed replay) reads it, so it waits for or skips a new copy still holding the name",

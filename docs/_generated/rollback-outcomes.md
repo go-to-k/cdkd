@@ -63,6 +63,7 @@ runs each row through each of them against a fake AWS and asserts the cell.
 | `deletedOutsideOps` | the skipped ops AWS reports gone: the skip already printed the remedy (the automatic rollback warns from its own read instead) |
 | `failures` | a replay call threw: every caller keeps the whole segment |
 | `interrupted` | a Ctrl-C stopped the replay: every caller keeps the whole segment |
+| `keptCreates` | per stack record, created resources the replay kept in state on the failed deploy's copy: carried to the segments left in the journal, whose replays count them as readers |
 | `leftInPlace` | proven-orphan deletes that left part of what they wrote: handled, counted in warnings |
 | `movedUpstreams` | failed-op re-creates of a deleted old copy that moved its id: the reader sweep re-points their readers; `cdkd rollback` keeps each such op on a kept segment so a re-run rebuilds the move |
 | `newCopyOf` | each replayed replacement orphan's verdict: a re-create replayed in a later pass (inside the completed replay) reads it, so it waits for or skips a new copy still holding the name |
