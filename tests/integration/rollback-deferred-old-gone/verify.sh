@@ -338,6 +338,12 @@ grep -qF "not reversing the replacement of ReadRole: Reader, which this rollback
   { echo "FAIL: state does not keep ReadRole on its new role (issue #9400)" >&2; exit 1; }
 [ "$(state_json | jq -r '.resources.Reader.physicalId // "<absent>"')" = "${READER_NAME}" ] ||
   { echo "FAIL: state does not record Reader after the rollback kept it (issue #9400)" >&2; exit 1; }
+AWS_CLI_AUTO_PROMPT=off AWS_PAGER= aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}" >/dev/null 2>&1 ||
+  { echo "FAIL: the rollback deleted Reader, which the listed ${LISTED_B} still names (issue #9400)" >&2; exit 1; }
+# Both refusals settle as skips: a partial rollback (exit 2) that pops both segments.
+[ "${SRB_RC}" -eq 2 ] || { echo "FAIL: cdkd rollback exited ${SRB_RC}, expected 2 (partial)" >&2; exit 1; }
+assert_gone "the rollback journal survived a rollback that settled both segments" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/rollback-journal.json"
 echo "    OK: ReadRole's new role kept across segments while the kept Reader names it (rollback rc=${SRB_RC})"
 
 echo "==> Phase 17: empty the new bucket; the next deploy deletes it, then Reader, and puts ReadRole back"
@@ -347,6 +353,10 @@ env LISTED_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${S
   { echo "FAIL: the next deploy did not put ReadRole back at path /" >&2; exit 1; }
 assert_gone "the listed new bucket ${LISTED_B} survived the next deploy" aws s3api head-bucket --bucket "${LISTED_B}" --region "${REGION}"
 assert_gone "Reader survived the next deploy" aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}"
+[ "$(state_json | jq '(.supersededResources // []) | length')" = "0" ] ||
+  { echo "FAIL: state still lists a superseded copy after the next deploy" >&2; exit 1; }
+[ "$(state_json | jq -r '.resources.Reader // "<absent>"')" = "<absent>" ] ||
+  { echo "FAIL: state still records Reader after the next deploy" >&2; exit 1; }
 
 echo "==> Phase 18: Destroy + gone-probes"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes

@@ -48,19 +48,28 @@
    the same run set under its record name (nested-child-journal.ts), so the
    model covers it unchanged.
 
+   OlderRevertsT: S1 also updated T, so S1's replay reverts T onto its record
+   from before, which reads A's old copy; A's reversal must then go ahead.
+   DropReplayed (main): a segment's replay drops from the run set every id it
+   replays again (replay-completed.ts `keptCreates.delete`), and the pop
+   writes the run set, not the popped segment's (rollback-journal.ts
+   `popRollbackJournalSegment`).
+
    Witnesses: Shared = FALSE (`K-prefix`): main before #9400, every replay
    call had its own set; Persist = FALSE (`K-persist-prefix`): the set lived
-   in memory, so a Ctrl-C after S2 popped left S1 with no evidence. *)
+   in memory, so a Ctrl-C after S2 popped left S1 with no evidence;
+   DropReplayed = FALSE (`K-drop-prefix`): the set only grew, so A was held
+   for a T that S1 had put back. *)
 EXTENDS Naturals
 
-CONSTANTS Listed, Shared, Persist, MaxInterrupts
+CONSTANTS Listed, Shared, Persist, MaxInterrupts, OlderRevertsT, DropReplayed
 
-VARIABLES tInState, aNewLive, segs, runKept, s1Kept, failed, interrupts, phase
+VARIABLES tInState, tReadsNew, aNewLive, segs, runKept, s1Kept, failed, interrupts, phase
 
-vars == <<tInState, aNewLive, segs, runKept, s1Kept, failed, interrupts, phase>>
+vars == <<tInState, tReadsNew, aNewLive, segs, runKept, s1Kept, failed, interrupts, phase>>
 
 Init ==
-  /\ tInState = TRUE /\ aNewLive = TRUE
+  /\ tInState = TRUE /\ tReadsNew = TRUE /\ aNewLive = TRUE
   /\ segs = 2 /\ runKept = {} /\ s1Kept = {}
   /\ failed = FALSE /\ interrupts = 0 /\ phase = "T"
 
@@ -70,34 +79,38 @@ StepT ==
        THEN /\ runKept' = runKept \cup {"T"} /\ UNCHANGED tInState
        ELSE /\ tInState' = FALSE /\ UNCHANGED runKept
   /\ phase' = "pop"
-  /\ UNCHANGED <<aNewLive, segs, s1Kept, failed, interrupts>>
+  /\ UNCHANGED <<tReadsNew, aNewLive, segs, s1Kept, failed, interrupts>>
 
 PopS2 ==
   /\ ~failed /\ segs = 2 /\ phase = "pop"
   /\ segs' = 1
   /\ s1Kept' = IF Persist THEN s1Kept \cup runKept ELSE s1Kept
   /\ phase' = "A"
-  /\ UNCHANGED <<tInState, aNewLive, runKept, failed, interrupts>>
+  /\ UNCHANGED <<tInState, tReadsNew, aNewLive, runKept, failed, interrupts>>
 
+\* S1's replay: with OlderRevertsT, T's revert puts T back on a record that
+\* reads A's old copy, as one step with A's reversal.
 StepA ==
   /\ ~failed /\ segs = 1 /\ phase = "A"
-  /\ LET seen == IF Shared THEN runKept ELSE {}
+  /\ LET carried == IF OlderRevertsT /\ DropReplayed THEN runKept \ {"T"} ELSE runKept
+         seen == IF Shared THEN carried ELSE {}
          reader == tInState /\ "T" \in seen
      IN aNewLive' = (aNewLive /\ reader)
+  /\ tReadsNew' = (tReadsNew /\ ~OlderRevertsT)
   /\ segs' = 0
   /\ UNCHANGED <<tInState, runKept, s1Kept, failed, interrupts, phase>>
 
 Interrupt ==
   /\ ~failed /\ segs > 0 /\ interrupts < MaxInterrupts
   /\ failed' = TRUE /\ interrupts' = interrupts + 1
-  /\ UNCHANGED <<tInState, aNewLive, segs, runKept, s1Kept, phase>>
+  /\ UNCHANGED <<tInState, tReadsNew, aNewLive, segs, runKept, s1Kept, phase>>
 
 Rerun ==
   /\ failed /\ segs > 0
   /\ failed' = FALSE
   /\ runKept' = IF Persist /\ segs = 1 THEN s1Kept ELSE {}
   /\ phase' = IF segs = 2 THEN "T" ELSE "A"
-  /\ UNCHANGED <<tInState, aNewLive, segs, s1Kept, interrupts>>
+  /\ UNCHANGED <<tInState, tReadsNew, aNewLive, segs, s1Kept, interrupts>>
 
 Done == segs = 0 /\ UNCHANGED vars
 
@@ -105,11 +118,14 @@ Next == StepT \/ PopS2 \/ StepA \/ Interrupt \/ Rerun \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepT) /\ WF_vars(PopS2) /\ WF_vars(StepA) /\ WF_vars(Rerun)
 
 TypeOK ==
-  /\ tInState \in BOOLEAN /\ aNewLive \in BOOLEAN /\ segs \in 0..2
+  /\ tInState \in BOOLEAN /\ tReadsNew \in BOOLEAN /\ aNewLive \in BOOLEAN /\ segs \in 0..2
   /\ runKept \subseteq {"T"} /\ s1Kept \subseteq {"T"} /\ failed \in BOOLEAN
 
 \* KeptReadsLive (#9400): a created resource the rollback keeps in state never
 \* reads a new copy the rollback deleted.
-KeptReadsLive == tInState => aNewLive
+KeptReadsLive == tInState /\ tReadsNew => aNewLive
+\* NoOverKeep: once nothing kept reads A's new copy, the finished rollback
+\* reverses A rather than holding it.
+NoOverKeep == (segs = 0 /\ ~(tInState /\ tReadsNew)) => ~aNewLive
 Converges == <>(segs = 0)
 =============================================================================
