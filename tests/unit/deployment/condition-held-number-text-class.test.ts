@@ -12,7 +12,7 @@ import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-fun
 import { isMaskOnlyPlaintext } from '../../../src/deployment/secret-redaction/mask-only.js';
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
 import type { ResolverContext } from '../../../src/deployment/intrinsic-resolver/context.js';
-import { SelectIndexRefusalError } from '../../../src/deployment/intrinsic-resolver/string-functions.js';
+import { SelectIndexRefusalError } from '../../../src/utils/error-handler.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
 interface Kind {

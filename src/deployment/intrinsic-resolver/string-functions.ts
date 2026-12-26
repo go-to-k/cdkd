@@ -20,6 +20,7 @@ import {
 } from './masking.js';
 import {
   IntrinsicResolutionRefusalError,
+  SelectIndexRefusalError,
   SelectOutOfBoundsRefusalError,
   SubValueRefusalError,
 } from '../../utils/error-handler.js';
@@ -240,9 +241,9 @@ export async function resolveSelect(
     index,
     publicText ? context : boundValueScope(context)
   );
-  const position =
-    selectIndexPosition(resolvedIndex) ??
-    (publicText ? publicIndexPosition(resolver, resolvedIndex, context) : undefined);
+  const position = publicText
+    ? publicIndexPosition(resolver, resolvedIndex, context)
+    : selectIndexPosition(resolvedIndex);
   if (position === undefined) {
     const source = describeSplitValueSource(resolver, index);
     const sourceClause = source
@@ -317,34 +318,31 @@ export async function resolveSelect(
   return result;
 }
 
-/** A Conditions index CloudFormation refuses for its text, re-raised like an out-of-bounds one. */
-export class SelectIndexRefusalError extends SelectOutOfBoundsRefusalError {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SelectIndexRefusalError';
-    Object.setPrototypeOf(this, SelectIndexRefusalError.prototype);
-  }
-}
-
 /** A public index text read as CloudFormation reads it: `isPublicIndexText` held for its source. */
 function publicIndexPosition(
   resolver: IntrinsicFunctionResolver,
   resolvedIndex: unknown,
   context: ResolverContext
 ): number | undefined {
-  if (typeof resolvedIndex !== 'string') return undefined;
-  const read = cfnIndexOfText(resolvedIndex);
+  const text =
+    typeof resolvedIndex === 'number' && Number.isFinite(resolvedIndex)
+      ? String(resolvedIndex)
+      : resolvedIndex;
+  if (typeof text !== 'string') return undefined;
+  const read = cfnIndexOfText(text);
   if (read !== undefined && read >= 0) return read;
-  const shown = `"${logOperand(resolver, resolvedIndex, context, { render: 'plain' })}"`;
+  // The render trims, so say what it hid.
+  const padded = text.trim() === text ? '' : ', padded with whitespace';
+  const shown = `${describeOperandShape(resolver, resolvedIndex, context)}${padded}`;
   throw markNonRetryable(
     read === undefined
       ? new SelectIndexRefusalError(
-          `Fn::Select: the index ${shown} is not an integer. CloudFormation refuses this template ` +
+          `Fn::Select: the index (${shown}) is not an integer. CloudFormation refuses this template ` +
             'too ("Fn::Select requires a list argument with two elements: an integer index and a ' +
             'list"); give the index as decimal digits.'
         )
       : new SelectOutOfBoundsRefusalError(
-          `Fn::Select: the index ${shown} is negative. CloudFormation refuses this template too ` +
+          `Fn::Select: the index (${shown}) is negative. CloudFormation refuses this template too ` +
             '("Fn::Select cannot select nonexistent value"); select an index inside the list.'
         )
   );
@@ -561,6 +559,11 @@ function readsStackId(node: unknown): boolean {
   const subText = typeof sub === 'string' ? sub : Array.isArray(sub) ? sub[0] : undefined;
   if (typeof subText === 'string' && subText.includes('${AWS::StackId}')) return true;
   return Object.values(record).some(readsStackId);
+}
+
+/** An index text CloudFormation refuses: no later value can change it. */
+export function isSelectIndexRefusal(error: unknown): boolean {
+  return causedBy(error, SelectIndexRefusalError);
 }
 
 export function isSelectOutOfBounds(error: unknown): boolean {

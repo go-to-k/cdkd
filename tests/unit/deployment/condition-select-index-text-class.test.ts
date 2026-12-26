@@ -11,10 +11,8 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { isMaskOnlyPlaintext } from '../../../src/deployment/secret-redaction/mask-only.js';
 import { cfnIndexOfText, isPublicIndexText } from '../../../src/deployment/scalar-spelling.js';
-import {
-  SelectIndexRefusalError,
-  isSelectOutOfBounds,
-} from '../../../src/deployment/intrinsic-resolver/string-functions.js';
+import { isSelectOutOfBounds } from '../../../src/deployment/intrinsic-resolver/string-functions.js';
+import { SelectIndexRefusalError } from '../../../src/utils/error-handler.js';
 import type { ResolverContext } from '../../../src/deployment/intrinsic-resolver/context.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
@@ -263,6 +261,14 @@ describe('which index texts are public', () => {
     expect(isPublicIndexText({ Ref: 'Text' }, context({ Text: '01' }))).toBe(true);
   });
 
+  it('a mapping column the lookup never reads', () => {
+    const c = context();
+    (c.template.Mappings as Record<string, unknown>)['Wide'] = { k: { I: '01', Body: '{}' } };
+    expect(isPublicIndexText({ 'Fn::FindInMap': ['Wide', { Ref: 'Pad' }, 'I'] }, c)).toBe(true);
+    expect(isPublicIndexText({ 'Fn::FindInMap': ['Wide', { Ref: 'Pad' }, 'Body'] }, c)).toBe(false);
+    expect(isPublicIndexText({ 'Fn::FindInMap': ['Wide', 'k', { Ref: 'Pad' }] }, c)).toBe(false);
+  });
+
   it('a mapping holding a dynamic reference', () => {
     const c = context();
     (c.template.Mappings as Record<string, unknown>)['Dyn'] = { k: { v: '{{resolve:ssm-secure:/x}}' } };
@@ -276,14 +282,50 @@ describe('a public index text CloudFormation refuses fails the evaluation', () =
     async (literal, expected) => {
       const outcome = evaluate({ C: { 'Fn::Equals': [{ 'Fn::Select': [literal, LIST] }, 'v1'] } });
       await expect(outcome).rejects.toSatisfy((error: unknown) => isSelectOutOfBounds(error));
-      // Canonical digits past the list are out of bounds, as before; other text is the grammar's refusal.
-      if (expected === 'negative' || /^[0-9]+$/.test(literal)) {
+      if (expected === 'negative') {
         await expect(outcome).rejects.not.toBeInstanceOf(SelectIndexRefusalError);
       } else {
         await expect(outcome).rejects.toBeInstanceOf(SelectIndexRefusalError);
       }
     }
   );
+
+  it.each<[number, 'negative' | 'refused']>([
+    [-1, 'negative'],
+    [1.5, 'refused'],
+    [2147483648, 'refused'],
+  ])('the number literal %j', async (literal, expected) => {
+    const outcome = evaluate({ C: { 'Fn::Equals': [{ 'Fn::Select': [literal, LIST] }, 'v1'] } });
+    await expect(outcome).rejects.toSatisfy((error: unknown) => isSelectOutOfBounds(error));
+    if (expected === 'refused') await expect(outcome).rejects.toBeInstanceOf(SelectIndexRefusalError);
+  });
+
+  it('names a padded index text it refuses as padded', async () => {
+    const outcome = evaluate({ C: { 'Fn::Equals': [{ 'Fn::Select': [' 1 ', LIST] }, 'v1'] } });
+    await expect(outcome).rejects.toBeInstanceOf(SelectIndexRefusalError);
+    await expect(outcome).rejects.toThrow(/index \(string "1", padded with whitespace\) is not an integer/);
+  });
+
+  it('a Number parameter given a padded value reads it trimmed, as CloudFormation does', async () => {
+    const t = {
+      Parameters: { N: { Type: 'Number' } },
+      Conditions: {
+        Picked: { 'Fn::Equals': [{ 'Fn::Select': [{ Ref: 'N' }, LIST] }, 'v1'] },
+        Joined: { 'Fn::Equals': [{ 'Fn::Join': ['', [{ Ref: 'N' }]] }, '1'] },
+        Equal: { 'Fn::Equals': [{ Ref: 'N' }, '1'] },
+      },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const supplied = { N: ' 1 ' };
+    const verdicts = await resolver.evaluateConditions({
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, supplied),
+      suppliedParameterTexts: supplied,
+      stackName: 'TopLevel',
+    });
+    expect(verdicts).toEqual({ Picked: true, Joined: true, Equal: true });
+  });
 
   it('-0 selects the first element', async () => {
     const { verdicts } = await evaluate({ C: { 'Fn::Equals': [{ 'Fn::Select': ['-0', LIST] }, 'v0'] } });

@@ -40,7 +40,7 @@ export function sameConditionOperand(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** An integer spelled `01` / `1.0` stays a number: `Fn::Select` reads it as an index by value. */
+/** An integer spelled `01` / `1.0` stays a number, which `Ref` serves as its held text in Conditions. */
 function spelledMember(text: string, value: unknown): unknown {
   return Number.isInteger(value) && text !== String(value) ? value : text;
 }
@@ -68,7 +68,8 @@ function boundTexts(
     const value = Object.hasOwn(bound, name) ? bound[name] : undefined;
     if (!isDeepStrictEqual(coerceParameterTypedValue(text, type), value)) continue;
     out.set(name, {
-      text: type === 'Number' ? text : text.split(',').map((item) => item.trim()),
+      // CloudFormation trims a parameter's value (#9406).
+      text: type === 'Number' ? text.trim() : text.split(',').map((item) => item.trim()),
       value,
       noEcho: declaresNoEcho(definition),
     });
@@ -201,14 +202,21 @@ export function isPublicIndexText(node: unknown, context: ResolverContext): bool
 }
 
 function isPublicLookup(args: readonly unknown[], context: ResolverContext): boolean {
-  const [mapName, , , options] = args;
+  const [mapName, , column, options] = args;
   const maps = context.template.Mappings as Record<string, unknown> | undefined;
   if (args.length < 3 || args.length > 4 || typeof mapName !== 'string') return false;
   if (maps == null || !Object.hasOwn(maps, mapName)) return false;
   const map = maps[mapName];
   if (map === null || typeof map !== 'object') return false;
+  // A literal second key reads one column; a column the lookup never reads cannot reach the index.
   const values = Object.values(map as Record<string, unknown>).flatMap((keys) =>
-    keys !== null && typeof keys === 'object' ? Object.values(keys) : [keys]
+    keys === null || typeof keys !== 'object'
+      ? [keys]
+      : typeof column === 'string'
+        ? Object.hasOwn(keys, column)
+          ? [(keys as Record<string, unknown>)[column]]
+          : []
+        : Object.values(keys)
   );
   if (!isPublicIndexText(values, context)) return false;
   if (options === undefined) return true;

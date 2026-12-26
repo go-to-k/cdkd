@@ -14,6 +14,7 @@ export {
 } from './error-handler/base-errors.js';
 export {
   IntrinsicResolutionRefusalError,
+  SelectIndexRefusalError,
   SelectOutOfBoundsRefusalError,
   SubValueRefusalError,
   CrossAccountSecretRefusalError,
