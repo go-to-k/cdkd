@@ -11,6 +11,7 @@ import {
   type FailedOperation,
 } from '../../../src/deployment/rollback-executor.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import { RevertWriteMarks } from '../../../src/deployment/rollback-executor/revert-write-marks.js';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
 import { driver, namedIds, nextDeploy, rec, OLD, TYPE } from './_replay-kill-driver.js';
@@ -114,11 +115,15 @@ describe('a killed revert whose update() replaces create-first leaves every copy
   it('a re-run of the rollback after a kill deletes nothing', async () => {
     const live = new Set([OLD]);
     const d = driver(live, { Topic: forwardRecord() });
+    // What `cdkd rollback`'s saves write: the revert's keys named unsettled on its record.
+    const reverts = new RevertWriteMarks([revertOp()], { Topic: forwardRecord() });
     replacing(d, live);
     await d.run([revertOp()]);
     for (const point of d.kills.filter((p) => p.at !== 'start')) {
       const rerunLive = new Set(point.live);
-      const rerun = driver(rerunLive, structuredClone(point.saved.resources), {
+      const saved =
+        point.at === 'step save' ? point.saved.resources : reverts.overlay(point.saved.resources);
+      const rerun = driver(rerunLive, structuredClone(saved), {
         base: structuredClone(supersededResourcesOf(point.saved)),
       });
       replacing(rerun, rerunLive);
@@ -197,7 +202,11 @@ describe('a killed revert whose update() replaces create-first leaves every copy
     const ROLE = 'AWS::IAM::Role';
     const live = new Set([OLD]);
     const d = driver(live, {
-      Topic: rec(OLD, { resourceType: ROLE, properties: { DisplayName: 'after' } }),
+      Topic: rec(OLD, {
+        resourceType: ROLE,
+        properties: { DisplayName: 'after' },
+        attributes: { RoleId: 'AROAOLD' },
+      }),
     });
     replacing(d, live);
     const op = {

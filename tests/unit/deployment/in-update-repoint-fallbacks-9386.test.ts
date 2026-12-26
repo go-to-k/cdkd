@@ -15,11 +15,11 @@ const OLD: ResourceState = {
   physicalId: 'role-a',
   resourceType: 'AWS::IAM::Role',
   properties: { RoleName: 'role-a' },
-  attributes: { Arn: 'arn-a' },
+  attributes: { Arn: 'arn-a', RoleId: 'AROAOLD' },
   provisionedBy: 'sdk',
 };
 
-function setup(opts: { bound?: boolean; old?: ResourceState } = {}) {
+function setup(opts: { bound?: boolean; old?: ResourceState; policy?: 'Retain' } = {}) {
   const old = opts.old ?? OLD;
   const run = new ReplacementRunState();
   const host = { version: 19, stackName: 'S', resources: { Role: old } } as unknown as StackState;
@@ -51,7 +51,7 @@ function setup(opts: { bound?: boolean; old?: ResourceState } = {}) {
     dependencies: undefined,
     template: undefined,
     typedPayloadLeaves: undefined,
-    updateReplacePolicy: old.updateReplacePolicy as 'Retain' | undefined,
+    updateReplacePolicy: opts.policy ?? (old.updateReplacePolicy as 'Retain' | undefined),
     inlinePolicyClaimed: vi.fn(() => false),
   });
   return { repoint, resources, bodies, host };
@@ -74,8 +74,14 @@ describe("the deploy's re-point before a provider's old delete (#9386)", () => {
 
   const fallbacks: Array<[string, Parameters<typeof setup>[0], ReplacementCopy]> = [
     ['UpdateReplacePolicy: Retain', { old: { ...OLD, updateReplacePolicy: 'Retain' } }, COPY],
+    ['UpdateReplacePolicy: Retain added by the template', { policy: 'Retain' }, COPY],
     ['a copy with NoEcho attributes', {}, { ...COPY, noEchoAttributeNames: ['Arn'] }],
     ['a copy flagged NoEcho whole', {}, { ...COPY, noEchoAttributes: true }],
+    [
+      'a role record with no RoleId, which a later delete by name could not tell from a namesake',
+      { old: { ...OLD, attributes: { Arn: 'arn-a' } } },
+      COPY,
+    ],
   ];
   for (const [name, opts, copy] of fallbacks) {
     it(`${name}: the marker names the old record and nothing is listed`, async () => {
@@ -109,5 +115,11 @@ describe("the deploy's re-point before a provider's old delete (#9386)", () => {
     ).rejects.toThrow('InternalFailure');
     expect(resources['Role']!.physicalId).toBe('role-b');
     expect(supersededResourcesOf(host).map((e) => e.state.physicalId)).toEqual(['role-a']);
+  });
+
+  it('a copy naming secret attributes records the names, as the row does', async () => {
+    const { repoint, bodies } = setup();
+    await repoint.beforeOldDelete({ ...COPY, secretNamedAttributeNames: ['Arn'] });
+    expect(bodies[0]!.resources['Role']!.secretNamedAttributes).toEqual(['Arn']);
   });
 });

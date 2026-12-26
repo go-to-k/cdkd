@@ -5,16 +5,25 @@
  */
 import type { ReplacementCopy } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
+import { DELETE_IDENTITY_ATTRIBUTES } from '../../recorded-identity-attributes.js';
+import { recordedIdentityId } from '../../../provisioning/recorded-identity.js';
 
 /**
- * Whether the old resource may be listed for a later delete in place of the marker: never one the
- * template keeps on replacement, nor a copy whose attributes this save would persist unmasked.
+ * Whether the old resource may be listed for a later delete in place of the marker: never one kept
+ * on replacement, one a later by-name delete could not tell from a namesake, nor a copy whose
+ * attributes this save would persist unmasked.
  */
 export function listable(
-  old: Pick<ResourceState, 'updateReplacePolicy'>,
+  old: Pick<ResourceState, 'resourceType' | 'attributes' | 'updateReplacePolicy'>,
   copy: ReplacementCopy
 ): boolean {
   if (old.updateReplacePolicy === 'Retain') return false;
+  if (
+    Object.hasOwn(DELETE_IDENTITY_ATTRIBUTES, old.resourceType) &&
+    recordedIdentityId(old.resourceType, { recordedAttributes: old.attributes }) === undefined
+  ) {
+    return false;
+  }
   return copy.noEchoAttributes !== true && (copy.noEchoAttributeNames ?? []).length === 0;
 }
 
@@ -69,13 +78,10 @@ export function inUpdateRepoint(side: InUpdateRepointSide): InUpdateRepoint {
       repointed = undefined;
     },
     settling: async (sent) => {
-      try {
-        const value = await sent;
-        self.settle();
-        return value;
-      } finally {
-        repointed = undefined;
-      }
+      // A rejection leaves `repointed` set: a retried update() puts it back before its own.
+      const value = await sent;
+      self.settle();
+      return value;
     },
     around:
       (send) =>

@@ -56,6 +56,7 @@ IU_ID="IuRole"
 # Per run: a force-deleted secret's name can stay taken for a while.
 IU_SECRET="cdkd-integ/${STACK}/iu-name-$(date +%s)"
 export CDKD_TEST_IU_SECRET="${IU_SECRET}"
+IU_SECRET_CREATED=""
 Q_ID="Q63C6E3AB"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -100,8 +101,11 @@ sweep_unrecorded_leftovers() {
       done
       aws iam delete-role --role-name "${r}" >/dev/null 2>&1
     done
-    aws secretsmanager delete-secret --region "${REGION}" --secret-id "${IU_SECRET}" \
-      --force-delete-without-recovery >/dev/null 2>&1
+    if [ -n "${IU_SECRET_CREATED}" ]; then
+      aws secretsmanager delete-secret --region "${REGION}" --secret-id "${IU_SECRET}" \
+        --force-delete-without-recovery >/dev/null 2>&1
+    fi
+    exit 0
   )
 }
 
@@ -798,6 +802,7 @@ iu_name_is() { # usage: iu_name_is v1|v2
   if [ "$1" = "v1" ]; then
     aws secretsmanager create-secret --region "${REGION}" --name "${IU_SECRET}" \
       --secret-string v1 >/dev/null
+    IU_SECRET_CREATED=1
   else
     aws secretsmanager put-secret-value --region "${REGION}" --secret-id "${IU_SECRET}" \
       --secret-string "$1" >/dev/null
@@ -1044,6 +1049,7 @@ for mode in ${CDKD_INTEG_IN_UPDATE_STOP_MODES:-kill}; do
     aws iam get-role --role-name "${IU_V2_NAME}"
   aws secretsmanager delete-secret --region "${REGION}" --secret-id "${IU_SECRET}" \
     --force-delete-without-recovery >/dev/null
+  IU_SECRET_CREATED=""
 done
 
 echo "==> Final: destroy to completion"

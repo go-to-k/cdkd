@@ -306,7 +306,9 @@ Four of these fields change what a command does:
   resource again from this list. It also keeps the old copy of a replaced
   resource that was still in use when the deploy tried to delete it, such as a target group a
   listener still pointed at, and the old physical id of a custom resource whose
-  update answered a new one, from the update until the deploy's `Delete` of it. Every later `cdkd deploy` retries the delete once
+  update answered a new one, from the update until the deploy's `Delete` of it, and the old copy a
+  resource's own update deletes after creating its replacement, from just before that delete until
+  the update returns. Every later `cdkd deploy` retries the delete once
   its own changes are done, before deleting a resource its template removed
   that the old copy uses (such as its VPC), and drops the entry when it
   succeeds, and

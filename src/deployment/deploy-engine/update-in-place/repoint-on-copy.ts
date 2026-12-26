@@ -8,6 +8,7 @@ import {
   acceptedCreateOnlyDropsField,
   extractTemplateAttributes,
   propertiesToRecord,
+  secretNamedAttributesField,
 } from '../record-shape.js';
 import { recordSupersededForDeferral } from '../replacement/delete-replaced.js';
 import { replacementMarkerUnsaved } from '../replacement/delete-marker.js';
@@ -53,7 +54,11 @@ export function forwardInUpdateRepoint(
   };
   return inUpdateRepoint({
     repoint: async (copy) => {
-      if (!run.deleteMarking.canSave || !listable(input.currentResource, copy)) return false;
+      const old = input.currentResource;
+      const policy = input.updateReplacePolicy ?? old.updateReplacePolicy;
+      if (!run.deleteMarking.canSave || !listable({ ...old, updateReplacePolicy: policy }, copy)) {
+        return false;
+      }
       prior = run.supersededEntries.get(logicalId);
       recordSupersededForDeferral(run, engine.replacementDeps(), logicalId, input.currentResource, {
         updateReplacePolicy: input.updateReplacePolicy,
@@ -98,6 +103,7 @@ function recordOnCopy(input: RepointOnCopyInput, copy: ReplacementCopy): Resourc
     properties,
     ...acceptedCreateOnlyDropsField(properties, resourceType, provisionedBy, 'new-resource'),
     ...(copy.attributes !== undefined && { attributes: copy.attributes }),
+    ...secretNamedAttributesField(copy),
     ...(input.dependencies &&
       input.dependencies.length > 0 && { dependencies: input.dependencies }),
     ...extractTemplateAttributes(input.template, input.logicalId),
