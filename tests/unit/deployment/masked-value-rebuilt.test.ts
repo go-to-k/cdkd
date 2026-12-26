@@ -49,14 +49,14 @@ import { secretSplitHarness, type Harness } from './_secret-split-harness.js';
 const REFERENCE = '{{resolve:secretsmanager:db}}';
 const SECRET_TEXT = /alphaalpha|deltadelta|alphaone|deltaone/;
 const VERSION_GONE = 'Could not read the secret version';
-const NAMED = /Cannot resolve (P|Child)\.\S+ for (R|Child)/;
+const NAMED = /Cannot resolve (P|R|Child)\.\S+ for (R|Z|Child)/;
 
 interface Row {
   producer: 'parameter' | 'readback' | 'noReadback' | 'nested' | 'nestedNoEcho';
   form: 'Equal' | 'Combo';
   given: 'piece' | 'whole';
   read: 'whole' | 'join' | 'parameter';
-  edit: 'reader' | 'producer' | 'both' | 'none' | 'rolledBack';
+  edit: 'reader' | 'producer' | 'both' | 'none' | 'rolledBack' | 'withdrawn';
   rotated: boolean;
   gone: boolean;
   record: 'ours' | 'older';
@@ -87,6 +87,11 @@ function templates(row: Row, edit: Edit = {}): Pair {
     Type: 'AWS::SSM::Parameter',
     Properties: { Type: 'String', Value: value, Description: edit.reader ?? 'a' },
   });
+  /** Reads the reader in turn. */
+  const Z = {
+    Type: 'AWS::SSM::Parameter',
+    Properties: { Type: 'String', Value: getAtt('R', 'Combo') },
+  };
   const nested = (child: object, parameters: object): Pair => [
     {
       Resources: {
@@ -106,16 +111,16 @@ function templates(row: Row, edit: Edit = {}): Pair {
   if (row.read === 'parameter') {
     parent = { P: producer(REFERENCE) };
     return nested(
-      { Parameters: { V: { Type: 'String' } }, Resources: { R: reader({ Ref: 'V' }) } },
+      { Parameters: { V: { Type: 'String' } }, Resources: { R: reader({ Ref: 'V' }), Z } },
       { V: getAtt('P', row.form) }
     );
   }
   const source = isNested(row) ? getAtt('Child', 'Outputs.O') : getAtt('P', row.form);
   const R = reader(row.read === 'join' ? { 'Fn::Join': ['/', ['pre', source]] } : source);
   if (!isNested(row)) {
-    return [{ Resources: { P: producer(REFERENCE), R } } as CloudFormationTemplate, undefined];
+    return [{ Resources: { P: producer(REFERENCE), R, Z } } as CloudFormationTemplate, undefined];
   }
-  parent = { R };
+  parent = { R, Z };
   const noEcho = row.producer === 'nestedNoEcho' && { NoEcho: true };
   return nested(
     {
@@ -132,34 +137,53 @@ const returned = (value: string): Record<string, string> => ({
   Combo: `user:${value}@h/${value}`,
 });
 
-/** The record a cdkd that knew no such mask wrote: the texts AWS returned, in the clear. */
-function asOlder(h: Harness, form: Row['form']): void {
+/** The record a cdkd that knew no such mask wrote: only what a template spells is no clear text. */
+function asOlder(h: Harness, row: Row): void {
+  const noEcho = row.producer === 'nestedNoEcho';
   for (const state of h.states.values()) {
     for (const [id, record] of Object.entries(state.resources)) {
-      const clear = (bag: Record<string, unknown> | undefined, live: Record<string, unknown>) => {
-        for (const [name, value] of Object.entries(bag ?? {})) {
-          if (value === '***' && typeof live[name] === 'string') bag![name] = live[name];
-        }
-      };
+      const bag = record as unknown as Record<string, unknown>;
       const live = h.live.get(id) ?? {};
-      const sent = (live['Value'] ?? live['Pass']) as string;
-      if (id === 'R' || id === 'Child') {
-        clear(record.properties, live);
-        clear(record.properties['Parameters'] as Record<string, unknown> | undefined, {
-          V: h.live.get('R')?.['Value'],
-        });
-        for (const field of Object.keys(record)) {
-          if (field === 'derivedSecretLeaves' || field.startsWith('maskedProperty')) {
-            delete (record as unknown as Record<string, unknown>)[field];
-          }
-        }
+      const producer = h.live.get('P')!;
+      const sent = (producer['Value'] ?? producer['Pass']) as string;
+      const spelled = id === 'P' && row.given === 'whole' && !noEcho;
+      const secretKey = 'Pass' in live ? 'Pass' : 'Value';
+      const ownPiece = id === 'P' && !isNested(row) && row.given === 'piece';
+      for (const field of Object.keys(bag)) {
+        const known = ownPiece && !/Spelled/.test(field);
+        if (/^(maskedSources|nestedOutputGenerations)$/.test(field)) delete bag[field];
+        else if (/^(derivedSecretLeaves|maskedProperty)/.test(field) && !known) delete bag[field];
       }
-      clear(record.attributes, {
-        ...returned(sent),
-        'Outputs.O': returned((h.live.get('P')?.['Value'] ?? '') as string)[form],
-      });
-      delete (record as { maskedSources?: unknown }).maskedSources;
-      if (id === 'P') delete (record.attributes as Record<string, unknown>)['Value'];
+      if (id === 'P' && noEcho) continue;
+      if (ownPiece) {
+        record.attributes = {
+          ...record.attributes,
+          [secretKey]: '***',
+          Equal: '***',
+          Combo: returned(sent)['Combo'],
+        };
+        delete bag['referenceProvenance'];
+        delete bag['noEchoAttributeNames'];
+        continue;
+      }
+      if (id === 'Child') {
+        if (row.read === 'parameter') {
+          record.properties['Parameters'] = { V: h.live.get('R')!['Value'] };
+          delete bag['referenceProvenance'];
+        } else if (row.given === 'piece') {
+          record.attributes = { ...record.attributes, 'Outputs.O': returned(sent)[row.form] };
+        }
+        delete bag['noEchoAttributeNames'];
+        continue;
+      }
+      if (!spelled) {
+        record.properties[secretKey] = live[secretKey];
+        if (id !== 'P') delete bag['referenceProvenance'];
+      }
+      const text = record.properties[secretKey] as string;
+      record.attributes = { ...record.attributes, [secretKey]: text, ...returned(text) };
+      delete bag['noEchoAttributeNames'];
+      if ('noEchoLeaves' in bag) bag['noEchoLeaves'] = [];
     }
   }
 }
@@ -208,7 +232,7 @@ for (const producer of ['parameter', 'readback', 'noReadback', 'nested', 'nested
     for (const given of ['piece', 'whole'] as const) {
       for (const read of ['whole', 'join', 'parameter'] as const) {
         if (read === 'parameter' && producer.startsWith('nested')) continue;
-        for (const edit of ['reader', 'producer', 'both', 'none', 'rolledBack'] as const) {
+        for (const edit of ['reader', 'producer', 'both', 'none', 'rolledBack', 'withdrawn'] as const) {
           for (const [rotated, gone] of [
             [false, false],
             [true, false],
@@ -230,6 +254,7 @@ const EDITS: Record<Row['edit'], Edit> = {
   both: { reader: 'b', producer: 'b' },
   none: {},
   rolledBack: { reader: 'b', producer: 'b' },
+  withdrawn: { reader: 'b', producer: 'b' },
 };
 
 async function runRow(row: Row): Promise<void> {
@@ -245,23 +270,24 @@ async function runRow(row: Row): Promise<void> {
   const base = templates(row);
   expect((await deployed(h, base)).error).toBe('');
   if (row.record === 'ours') expect(JSON.stringify([...h.states])).not.toMatch(SECRET_TEXT);
-  else asOlder(h, row.form);
+  else asOlder(h, row);
   if (row.rotated) STORE.current = 2;
   STORE.gone = row.gone;
 
   let edited = templates(row, EDITS[row.edit]);
-  if (row.edit === 'rolledBack') {
+  if (row.edit === 'rolledBack' || row.edit === 'withdrawn') {
     h.refused.add('R');
     expect((await deployed(h, edited, older)).error).not.toBe('');
     h.refused.clear();
-    edited = templates(row, { reader: 'c' });
+    edited = row.edit === 'withdrawn' ? base : templates(row, { reader: 'c' });
   }
   const result = await deployed(h, edited, older);
   if (result.error !== '') {
     expect(result.error).toMatch(NAMED);
-    // Nothing but a version that is gone, or an older record that never named it, stops it.
-    expect(row.gone).toBe(true);
-  } else if (row.edit !== 'none' && row.edit !== 'producer') {
+    // Or an older record that already held the mask, and no source of it.
+    const lost = older && !isNested(row) && row.form === 'Equal' && row.given === 'piece';
+    expect(row.gone || lost).toBe(true);
+  } else if (row.edit !== 'none' && row.edit !== 'producer' && row.edit !== 'withdrawn') {
     const live = h.live.get('R')!;
     expect(live['Description']).toBe(row.edit === 'rolledBack' ? 'c' : 'b');
     // Text beside a reference takes the value of today, with a warning, once its version is gone.
@@ -271,12 +297,18 @@ async function runRow(row: Row): Promise<void> {
   if (result.sentReader || result.error !== '') expect(result.listed).toBe(true);
   if (result.error !== '') return;
 
-  const settling = await deployed(h, edited, older);
-  expect(settling.error).toBe('');
+  // Records in clear text are masked one reader further on each deploy.
+  for (let i = 0; i < (older ? 2 : 1); i++) {
+    expect((await deployed(h, edited, older)).error).toBe('');
+  }
   const again = await deployed(h, edited, older);
   // A deploy never runs a nested stack only to mask an older record, whose reader stays listed.
   const listed = older && row.read === 'parameter' ? again.listed : false;
   expect(again).toEqual({ error: '', listed, sentReader: false, reads: 0 });
+  if (!row.gone) {
+    const { Combo } = returned(h.live.get('R')!['Value'] as string);
+    expect(h.live.get('Z')!['Value']).toBe(Combo);
+  }
   if (row.record === 'ours') expect(JSON.stringify([...h.states])).not.toMatch(SECRET_TEXT);
 }
 
