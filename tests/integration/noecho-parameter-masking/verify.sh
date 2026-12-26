@@ -820,6 +820,15 @@ if [ "${P1_CHILD_LEAVES}" != '[["Value"]]' ]; then
   echo "FAIL: SplitChild's record does not name its NoEcho position (got ${P1_CHILD_LEAVES}; issue #4043 review round 9)" >&2
   exit 1
 fi
+P1_CHAR_PERSISTED=$(jq -r '.resources.CharChildConsumer.properties.Value // "<absent>"' "${P1_CHILD_STATE}")
+if [ "${P1_CHAR_PERSISTED}" != '***' ]; then
+  echo "FAIL: SplitChild's state.json does not hold CharChildConsumer's character cut from a NoEcho value as the mask (go-to-k/cdkd#9408)" >&2
+  exit 1
+fi
+if grep -qF -- "\"${CHAR_TOKEN:0:1}\"" "${P1_CHILD_STATE}"; then
+  echo "FAIL: SplitChild's state.json carries the character cut from the NoEcho value in plaintext (go-to-k/cdkd#9408)" >&2
+  exit 1
+fi
 if grep -qF -- "${SPLIT_A}" "${P1_CHILD_STATE}" || grep -qF -- "${SPLIT_B}" "${P1_CHILD_STATE}"; then
   echo "FAIL: SplitChild's state.json carries a split piece of the NoEcho value in plaintext (issue #4043)" >&2
   exit 1
