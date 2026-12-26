@@ -90,10 +90,10 @@ Run `/verify-pr`, which adds a **live-test of the changed behavior** to
   holds the object (the asset bucket persists across runs): take a fixture
   with a fresh destination and name the evidence the path ran (#6184).
 - **A change to what cdkd PRINTS or DECIDES** (a message's text or line split,
-  a refuse / adopt outcome) → `grep -rlF --include='*.sh' --include='*.ts'
+  a refuse / adopt outcome, a refusal now answering BEFORE another: `<old text>`
+  is the pre-empted one's, #9353) → `grep -rlF --include='*.sh' --include='*.ts'
   --include='*.mjs' --exclude-dir=node_modules '<old text>' tests/integration`
-  (`.ts` / `.mjs` helpers read output; a top-level helper's hit means every
-  fixture sourcing it); dropped AWS text (an id an SDK error echoes) has no
+  (a top-level helper's hit means every fixture sourcing it); dropped AWS text (an id an SDK error echoes) has no
   literal, so grep its error code and API call, in fixtures the PR never edits
   too (#5268). Run each fixture named before merge, whatever the tier (#5046).
   Before an AWS run, a fixture whose newest PASS in
