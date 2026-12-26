@@ -1,5 +1,6 @@
 import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { substitutePseudoParameters } from '../../../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 import { indexNestedChildTemplates, readNestedTemplate } from './nested-template.js';
 import {
@@ -126,7 +127,7 @@ function exportNameOf(output: Output, stackName: string | undefined): string | n
     Object.keys(name).length === 1 &&
     typeof sub === 'string'
   ) {
-    const resolved = sub.split('${AWS::StackName}').join(stackName);
+    const resolved = substitutePseudoParameters(sub, { stackName });
     if (!resolved.includes('${')) return resolved;
   }
   return null;

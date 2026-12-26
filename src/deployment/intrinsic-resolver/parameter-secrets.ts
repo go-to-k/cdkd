@@ -11,7 +11,7 @@ import {
   templateRereadsAccountId,
   type ParameterBinding,
 } from '../secret-redaction/nested-stack.js';
-import { accountIdForReread } from './account-drain.js';
+import { accountIdForReread, effectiveAccountInfoRegion } from './account-drain.js';
 import { arrayPairsWhateverDrops } from '../secret-redaction/redact-path.js';
 import {
   recordDroppedArrayElements,
@@ -47,7 +47,10 @@ import {
 import { declaresNoEcho } from '../noecho-declared.js';
 import { type ResolverMasker, displayMasked } from './masking-display.js';
 import { publicNoEchoTokens } from './getatt.js';
-import { resolvePseudoParameter } from './functions.js';
+import {
+  type PseudoParameterName,
+  resolvePseudoParameterValue,
+} from './pseudo-parameter-values.js';
 
 /**
  * Record a pair only on the resource that resolves the parameter. Pre-seeding every child resource
@@ -100,12 +103,14 @@ export async function recordInheritedPseudoParameterValues(
 ): Promise<void> {
   if (inherited.size === 0) return;
   const values = new Map<string, unknown>();
-  for (const name of ['AWS::Region', 'AWS::Partition', 'AWS::URLSuffix']) {
-    values.set(name, await resolvePseudoParameter(resolver, name));
-  }
-  if (templateRereadsAccountId(template)) {
-    const accountId = await accountIdForReread(resolver.resolverRegion);
-    if (accountId !== undefined) values.set('AWS::AccountId', accountId);
+  const names: PseudoParameterName[] = ['AWS::Region', 'AWS::Partition', 'AWS::URLSuffix'];
+  if (templateRereadsAccountId(template)) names.push('AWS::AccountId');
+  for (const name of names) {
+    const value = await resolvePseudoParameterValue(name, {
+      region: effectiveAccountInfoRegion(resolver.resolverRegion),
+      accountId: () => accountIdForReread(resolver.resolverRegion),
+    });
+    if (value !== undefined) values.set(name, value);
   }
   recordInheritedPseudoParameters(inherited, values);
 }
