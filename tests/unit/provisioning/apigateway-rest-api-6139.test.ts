@@ -602,6 +602,17 @@ describe('ApiGatewayProvider: AWS::ApiGateway::RestApi (#6139)', () => {
         expect(names().indexOf('TagResourceCommand')).toBeLessThan(names().lastIndexOf('UpdateRestApiCommand'));
       });
 
+      it('sends the tags once when the wait ends well', async () => {
+        let calls = 0;
+        mockSend.mockImplementation((command: Sent) =>
+          command.constructor.name === 'UpdateRestApiCommand' && (calls += 1) === 1
+            ? refuse(command)
+            : Promise.resolve({})
+        );
+        expect(await change({ replayingState: true })).toMatchObject({ wasReplaced: false });
+        expect(sent('TagResourceCommand')).toHaveLength(1);
+      });
+
       it('sends the endpoint change on after refused tags, then reports the tags', async () => {
         let calls = 0;
         mockSend.mockImplementation((command: Sent) => {

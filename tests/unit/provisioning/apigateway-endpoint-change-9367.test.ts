@@ -125,9 +125,14 @@ describe('an endpoint change AWS refuses while it applies the previous one (#936
     }
   });
 
-  it('restores the access settings of a private API only with its endpoint type', async () => {
+  it.each([
+    '/policy',
+    '/disableExecuteApiEndpoint',
+    '/securityPolicy',
+    '/endpointAccessMode',
+  ])('restores %s of a private API only with its endpoint type', async (path) => {
     const PRIVATE: PatchOperation = { ...TYPE, value: 'PRIVATE' };
-    const POLICY: PatchOperation = { op: 'replace', path: '/policy', value: '{}' };
+    const POLICY: PatchOperation = { op: 'replace', path, value: 'x' };
     const w = world(30_000);
     await sendRestApiPatch(w.input([NAME, POLICY, PRIVATE], true));
     expect(w.sent[1]).toEqual([NAME.path]);
@@ -232,6 +237,18 @@ describe('an endpoint change AWS refuses while it applies the previous one (#936
       delete interruptWatchTestSeam.commandOwnsInterrupts;
       delete interruptWatchTestSeam.forceQuit;
     }
+  });
+
+  it('sends nothing once the operation deadline passed during a wait', async () => {
+    const send = vi.fn().mockRejectedValue(busy());
+    const sleep = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60));
+    let inner: Promise<unknown> = Promise.resolve();
+    await withResourceDeadline(
+      () => (inner = sendRestApiPatch({ ...world(0).input([TYPE], false), send, sleep })),
+      { warnAfterMs: 10, timeoutMs: 20, onTimeout: () => new Error('deadline') }
+    ).catch(() => undefined);
+    await inner.catch(() => undefined);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('stops at a Ctrl-C during the refused call, before the other settings', async () => {

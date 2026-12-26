@@ -103,6 +103,13 @@ fdl_id() {
   aws route53resolver list-firewall-domain-lists --region "${REGION}" \
     --query "FirewallDomainLists[?Name=='cdkd-wokb-fdl-${WOKB_SUFFIX}'].Id | [0]" --output text
 }
+fdl_phase_tags() {
+  local arn
+  arn="$(aws route53resolver get-firewall-domain-list --firewall-domain-list-id "${FDL_ID}" --region "${REGION}" \
+    --query FirewallDomainList.Arn --output text)" || return 1
+  aws route53resolver list-tags-for-resource --resource-arn "${arn}" --region "${REGION}" \
+    --query "length(Tags[?Key=='phase'])" --output text
+}
 assert_domains_kept() { # usage: assert_domains_kept <when>
   local domains
   domains="$(aws route53resolver list-firewall-domains --firewall-domain-list-id "${FDL_ID}" --region "${REGION}" \
@@ -141,6 +148,8 @@ echo "    OK: both users deployed and tagged"
 
 FDL_ID="$(fdl_id)"
 assert_domains_kept "phase 1 (premise)"
+FDL_TAG="$(fdl_phase_tags)"
+[ "${FDL_TAG}" = "1" ] || { echo "FAIL: phase 1: the firewall domain list carries ${FDL_TAG} 'phase' tags, expected 1" >&2; exit 1; }
 
 echo "==> UPDATE (phase 2: Tags removed, write-only keys unchanged) — the #8085 repro"
 deploy_phase 2
@@ -153,10 +162,7 @@ echo "    OK: tags removed in place on both users"
 
 [ "$(fdl_id)" = "${FDL_ID}" ] || { echo "FAIL: the firewall domain list was replaced" >&2; exit 1; }
 assert_domains_kept "phase 2 (Domains removed from the template)"
-FDL_ARN="$(aws route53resolver get-firewall-domain-list --firewall-domain-list-id "${FDL_ID}" --region "${REGION}" \
-  --query FirewallDomainList.Arn --output text)"
-FDL_TAG="$(aws route53resolver list-tags-for-resource --resource-arn "${FDL_ARN}" --region "${REGION}" \
-  --query "length(Tags[?Key=='phase'])" --output text)"
+FDL_TAG="$(fdl_phase_tags)"
 [ "${FDL_TAG}" = "0" ] || { echo "FAIL: phase 2 did not update the firewall domain list (its phase tag is still there)" >&2; exit 1; }
 
 echo "==> UPDATE (phase 3: AccessString changed)"

@@ -237,6 +237,11 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
     const live = (read: number): Bag => (read < 3 ? {} : { Description: 'Target' });
     const { result } = await confirm({ desired: { Description: 'Target' }, live });
     expect(result.heldNames ?? []).toEqual([]);
+    // Shown again at another value, the window starts over.
+    const again = (read: number): Bag =>
+      read < 2 ? {} : { Description: read === 2 ? 'Other' : 'Target' };
+    const later = await confirm({ desired: { Description: 'Target' }, live: again });
+    expect(later.result.heldNames).toEqual(['Description']);
     const last = (read: number): Bag => (read < 3 ? {} : { Description: 'target' });
     const respelled = await confirm({
       desired: { Description: 'Target' },
