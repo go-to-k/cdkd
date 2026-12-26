@@ -3,10 +3,16 @@ import type {
   MaskedSource,
   ResourceState,
 } from '../../types/state/resource-state.js';
-import { SECRET_MASK, type RecordedSecretValues } from './pairs.js';
+import {
+  SECRET_MASK,
+  type DynamicReferenceSubstitution,
+  type RecordedSecretValues,
+} from './pairs.js';
 import { MIN_NEEDLE_LENGTH } from './rules.js';
 import { dynamicReferenceSpans } from './redact-path/reference-tokens.js';
-import { NESTED_OUTPUT_PREFIX } from '../masked-property-fingerprints/input-walk.js';
+
+/** Written out: the module that exports it imports this one, and would start before its rules. */
+const NESTED_OUTPUT_PREFIX = 'Outputs.';
 
 export interface MaskedReference {
   ref: string;
@@ -25,6 +31,9 @@ const whole = new Set<string>();
 /** The value of each reference version this process read. */
 const values = new Map<string, string>();
 
+/** The version whose value each reference was last replaced with. */
+const served = new Map<string, MaskedReference>();
+
 const referenceKey = ({ ref, version, region }: MaskedReference): string =>
   JSON.stringify([ref, version, region]);
 
@@ -34,6 +43,7 @@ export function clearMaskedSources(): void {
   whole.clear();
   values.clear();
   partsByRoot.clear();
+  served.clear();
 }
 
 export function noteSecretSource(text: string, source: MaskedSource): void {
@@ -60,6 +70,7 @@ export function noteReferenceSource(
   if (version === undefined || isHiddenReference(ref)) return;
   const source = { ref, version, ...(region !== undefined && { region }) };
   values.set(referenceKey(source), text);
+  served.set(JSON.stringify([ref, text]), source);
   noteSecretSource(text, source);
 }
 
@@ -188,6 +199,38 @@ function sourceOfReferences(
     return undefined;
   }
   return parts.length === 1 ? parts[0] : parts;
+}
+
+/** Notes what a text with its references replaced is built from, also where a value is too short. */
+export function noteResolvedText(
+  template: string,
+  result: string,
+  substitutions: readonly DynamicReferenceSubstitution[],
+  secrets: RecordedSecretValues
+): void {
+  if (substitutions.length === 0 || !substitutions.some(({ secret }) => secret)) return;
+  const parts: MaskedSource[] = [];
+  let literal = '';
+  let at = 0;
+  for (const { token, value, secret } of substitutions) {
+    const start = template.indexOf(token, at);
+    if (start < 0) return;
+    literal += template.slice(at, start);
+    at = start + token.length;
+    if (!secret) literal += value;
+    else {
+      const reference = served.get(JSON.stringify([token, value]));
+      if (reference === undefined) return;
+      if (literal !== '') parts.push(literal);
+      literal = '';
+      parts.push(reference);
+    }
+  }
+  literal += template.slice(at);
+  if (literal !== '') parts.push(literal);
+  if (parts.length < 2 || knownText(parts) !== result) return;
+  if (parts.some((part) => typeof part === 'string' && doubtful(part, whole, secrets))) return;
+  noteSecretSource(result, parts);
 }
 
 /** What rebuilds `text`, or `undefined` where a part of it may be a secret without a source. */

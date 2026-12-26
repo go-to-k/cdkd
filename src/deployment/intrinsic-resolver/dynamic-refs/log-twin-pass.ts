@@ -35,7 +35,7 @@ import {
   recordSecretResolution,
 } from '../../secret-redaction.js';
 import { classifyReplaySecretRegion } from '../../secret-region-classification.js';
-import { noteReferenceSource } from '../../secret-redaction/masked-sources.js';
+import { noteReferenceSource, noteResolvedText } from '../../secret-redaction/masked-sources.js';
 import { recordReferenceResolution } from '../../secret-redaction/reference-provenance.js';
 
 import { resolveSSMReference, resolveSecretsManagerReference } from '../dynamic-ref-lookups.js';
@@ -466,5 +466,6 @@ export async function resolveDynamicReferencesWithLogTwin(
   }
 
   if (context) rememberLogTwin(resolver, context, result, twin);
+  noteResolvedText(value, result, substitutions, context?.recordedSecretValues ?? new Map());
   return { result, twin, substitutions, complete };
 }
