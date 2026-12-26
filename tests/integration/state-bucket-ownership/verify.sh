@@ -33,6 +33,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 # The last release before state-bucket ownership: its buckets are untagged.
 OLD_CDKD_VERSION="0.388.0"
 CUSTOM_PREFIX="sbo-team"
+LEGACY_PREFIX="sbo-legacy"
 FOREIGN_KEY="team-notes/keep-me.txt"
 OWNER_TAG_KEY="cdkd:state-bucket"
 
@@ -187,14 +188,30 @@ node "${LOCAL_DIST}" bootstrap --state-bucket "${NEW_BUCKET}" --region "${REGION
 expect_tag "${NEW_BUCKET}" "true"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${NEW_BUCKET}" --state-prefix "${CUSTOM_PREFIX}" \
   --region "${REGION}" --no-auto-asset-storage --yes
-# Leaves only deployment history under the prefix: it must still prove its stack.
+# state destroy purges the record's history: only deployment history must be left to prove it.
 node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${NEW_BUCKET}" \
   --state-prefix "${CUSTOM_PREFIX}" --region "${REGION}" --yes
+if ! N1_LISTING=$(aws s3api list-object-versions --bucket "${NEW_BUCKET}" --region "${REGION}" \
+  --prefix "${CUSTOM_PREFIX}/${STACK}/" --output json); then
+  echo "FAIL: could not list ${NEW_BUCKET} under ${CUSTOM_PREFIX}/${STACK}/" >&2
+  exit 1
+fi
+[ -n "${N1_LISTING}" ] || N1_LISTING='{}'
+N1_CURRENT=$(jq -r '[.Versions[]? | select(.IsLatest) | .Key] | .[]' <<<"${N1_LISTING}")
+if [ -z "${N1_CURRENT}" ] || grep -qv '/deployments/' <<<"${N1_CURRENT}"; then
+  echo "FAIL: expected only deployments/ keys current under ${CUSTOM_PREFIX}/${STACK}/, got:" >&2
+  printf '%s\n' "${N1_CURRENT}" >&2
+  exit 1
+fi
+if jq -e '[.Versions[]? | select(.Key | endswith("/state.json"))] | length > 0' <<<"${N1_LISTING}" >/dev/null; then
+  echo "FAIL: a state.json version survived state destroy, so it, not the history, proves the stack" >&2
+  exit 1
+fi
 node "${LOCAL_DIST}" bootstrap --destroy --include-state-bucket --state-bucket "${NEW_BUCKET}" \
   --region "${REGION}" --yes
 assert_gone "the teardown left ${NEW_BUCKET}" \
   aws s3api head-bucket --bucket "${NEW_BUCKET}" --region "${REGION}"
-echo "    OK: created tagged, torn down with no flag after state destroy"
+echo "    OK: created tagged; proven by deployment history alone after state destroy, torn down with no flag"
 
 echo "==> U1: a state bucket cdkd ${OLD_CDKD_VERSION} set up keeps working (grandfathered)"
 old_cdkd bootstrap --state-bucket "${OLD_BUCKET}" --region "${REGION}" --no-assets
@@ -205,11 +222,17 @@ deploy_and_destroy "${OLD_BUCKET}" "${CUSTOM_PREFIX}"
 deploy_and_destroy "${OLD_BUCKET}" ""
 node "${LOCAL_DIST}" bootstrap --force --state-bucket "${OLD_BUCKET}" --region "${REGION}" --no-assets
 expect_tag "${OLD_BUCKET}" "true"
+# A region-less legacy record under a custom prefix, left as an earlier version only: proven by
+# the prefix the teardown is told the stacks use, and by nothing else in the bucket.
+printf '{"version":1}\n' | aws s3 cp - "s3://${OLD_BUCKET}/${LEGACY_PREFIX}/App/state.json" --region "${REGION}"
+aws s3 rm "s3://${OLD_BUCKET}/${LEGACY_PREFIX}/App/state.json" --region "${REGION}" >/dev/null
+run_refused "Refusing --include-state-bucket|${LEGACY_PREFIX}/App/state.json" \
+  bootstrap --destroy --include-state-bucket --state-bucket "${OLD_BUCKET}" --region "${REGION}" --yes
 node "${LOCAL_DIST}" bootstrap --destroy --include-state-bucket --state-bucket "${OLD_BUCKET}" \
-  --region "${REGION}" --yes
+  --state-prefix "${LEGACY_PREFIX}" --region "${REGION}" --yes
 assert_gone "the teardown left ${OLD_BUCKET}" \
   aws s3api head-bucket --bucket "${OLD_BUCKET}" --region "${REGION}"
-echo "    OK: deployed into (default, custom and empty prefix), reconfigured with no flag and tagged, torn down"
+echo "    OK: deployed into (default, custom and empty prefix), reconfigured with no flag and tagged; a legacy-only prefix needs --state-prefix; torn down"
 
 echo "==> F1: a bucket holding someone else's object"
 if [ "${REGION}" = "us-east-1" ]; then
@@ -279,8 +302,18 @@ run_refused "Refusing --include-state-bucket|${FOREIGN_LISTED}" \
   bootstrap --destroy --include-state-bucket --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --yes
 echo "    OK: a tagged bucket, and a noncurrent version alone, still refuse the teardown"
 
-node "${LOCAL_DIST}" bootstrap --destroy --include-state-bucket --include-foreign-objects \
-  --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --yes
+if ! OVERRIDE_OUT=$(node "${LOCAL_DIST}" bootstrap --destroy --include-state-bucket --include-foreign-objects \
+  --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --yes 2>&1); then
+  echo "FAIL: --include-foreign-objects did not tear ${FOREIGN_BUCKET} down. Output:" >&2
+  printf '%s\n' "${OVERRIDE_OUT}" >&2
+  exit 1
+fi
+if ! grep -qF -- "--include-foreign-objects: deleting" <<<"${OVERRIDE_OUT}" ||
+  ! grep -qF -- "${FOREIGN_KEY}" <<<"${OVERRIDE_OUT}"; then
+  echo "FAIL: the deletion warning does not name ${FOREIGN_KEY}. Output:" >&2
+  printf '%s\n' "${OVERRIDE_OUT}" >&2
+  exit 1
+fi
 assert_gone "--include-foreign-objects left ${FOREIGN_BUCKET}" \
   aws s3api head-bucket --bucket "${FOREIGN_BUCKET}" --region "${REGION}"
 echo "    OK: --include-foreign-objects deletes the bucket with the object it was told about"

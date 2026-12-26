@@ -29,6 +29,8 @@ import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import { LockManager } from '../../../src/state/lock-manager.js';
 import { getBootstrapMarkerKey } from '../../../src/assets/asset-storage/marker.js';
 import { signalKeyFor } from '../../../src/provisioning/wait-condition-signal-store.js';
+import { scrubbedExportIndexKey } from '../../../src/cli/commands/scrub/save-state.js';
+import { reconcileExportIndexRegion } from '../../../src/cli/region-options.js';
 
 const ACCOUNT = '123456789012';
 const R = 'us-east-1';
@@ -107,11 +109,26 @@ describe('the key shapes come from the writers', () => {
   }
   const root = join(__dirname, '../../..');
 
+  /** Every way a file can write an object: aliased or namespaced commands, multipart, lib-storage. */
+  const WRITE_CONSTRUCTORS = [
+    'PutObjectCommand',
+    'CopyObjectCommand',
+    'CreateMultipartUploadCommand',
+    'UploadPartCommand',
+    'Upload',
+  ];
+  const writesObjects = (source: string): boolean => {
+    if (/\.putRawObject\(/.test(source)) return true;
+    const names = [...WRITE_CONSTRUCTORS];
+    for (const n of WRITE_CONSTRUCTORS) {
+      for (const m of source.matchAll(new RegExp(`\\b${n}\\s+as\\s+(\\w+)`, 'g'))) names.push(m[1]!);
+    }
+    return names.some((n) => new RegExp(`new\\s+(?:\\w+\\.)?${n}\\(`).test(source));
+  };
+
   it('the files that write objects are exactly the mapped ones, and every shape has a writer', () => {
     const writers = walk(join(root, 'src'))
-      .filter((f) =>
-        /new PutObjectCommand\(|\.putRawObject\(|new CopyObjectCommand\(/.test(readFileSync(f, 'utf8'))
-      )
+      .filter((f) => writesObjects(readFileSync(f, 'utf8')))
       .map((f) => relative(root, f))
       .sort();
     expect(writers.length).toBeGreaterThan(0);
@@ -121,6 +138,24 @@ describe('the key shapes come from the writers', () => {
     for (const name of written) expect(names, name).toContain(name);
     // The legacy layout is only read and deleted now; every other shape has a mapped writer.
     expect([...names].filter((n) => !written.has(n))).toEqual(['legacy state', 'legacy lock']);
+  });
+
+  it('the exports-index key the other readers build is the layout’s, byte for byte', async () => {
+    expect(layout.exportIndexKey('team/', R)).toBe('team//_index/us-east-1/exports.json');
+    expect(scrubbedExportIndexKey({ prefix: 'team/' } as never, R)).toBe(layout.exportIndexKey('team/', R));
+    const probed: string[] = [];
+    await reconcileExportIndexRegion({
+      effective: { region: 'eu-west-1', source: 'profile' } as never,
+      probe: {
+        rawObjectExists: async (key: string) => {
+          probed.push(key);
+          return false;
+        },
+      } as never,
+      statePrefix: 'team/',
+      logger: { debug: vi.fn(), warn: vi.fn() },
+    });
+    expect(probed).toEqual([layout.exportIndexKey('team/', R)]);
   });
 
   it.each([['cdkd'], [''], ['team/'], ['team/cdkd'], ['sbo-team']])(
@@ -163,6 +198,13 @@ describe('foreignStateBucketKeys', () => {
   it('the legacy region-less file counts only under the default prefix or a proven one', () => {
     expect(foreignStateBucketKeys(['cdkd/App/state.json', 'cdkd/App/lock.json'])).toEqual([]);
     expect(foreignStateBucketKeys(['photos/2024/lock.json'])).toEqual(['photos/2024/lock.json']);
+  });
+
+  it('the --state-prefix the command was given is proven: legacy-only keys under it are cdkd’s', () => {
+    const legacyOnly = ['team/App/state.json', 'team/App/lock.json', 'team/App/old.json'];
+    expect(foreignStateBucketKeys(legacyOnly, 'team')).toEqual([]);
+    expect(foreignStateBucketKeys(legacyOnly)).toEqual(legacyOnly);
+    expect(foreignStateBucketKeys(legacyOnly, 'other')).toEqual(legacyOnly);
   });
 
   it('a stack file needs a region segment to prove anything (both polarities)', () => {
@@ -238,6 +280,8 @@ function bucket(
       return { TagSet: tags };
     }
     if (name === 'ListObjectVersionsCommand') {
+      // A marker that is never sent would loop forever: fail instead of hanging the worker.
+      if (asked.length > pages.length + 1) throw new Error('too many listing calls: a marker was not followed');
       asked.push({
         ...(cmd.input['KeyMarker'] !== undefined && { KeyMarker: cmd.input['KeyMarker'] }),
         ...(cmd.input['VersionIdMarker'] !== undefined && { VersionIdMarker: cmd.input['VersionIdMarker'] }),
@@ -377,6 +421,32 @@ describe('assertStateBucketHoldsOnlyCdkdObjects (a teardown that empties the buc
     expect(() => check(['anything'])).not.toThrow();
     expect(String(mockWarn.mock.calls[0]?.[0])).toMatch(/--include-foreign-objects: deleting 1 version/);
   });
+
+  it('--include-foreign-objects still names a foreign object that appears while emptying', async () => {
+    const check = await run(bucket([{ versions: ['backups/a'] }]), true);
+    mockWarn.mockClear();
+    check(['backups/a', 'cdkd/App/us-east-1/lock.json']);
+    expect(mockWarn).not.toHaveBeenCalled();
+    check(['late/upload.bin']);
+    const warned = mockWarn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warned).toMatch(/appeared while emptying/);
+    expect(warned).toContain('late/upload.bin');
+  });
+
+  it('the --state-prefix it is given proves legacy-only stacks under it', async () => {
+    const b = () => bucket([{ versions: ['team/App/state.json'] }]);
+    await expect(run(b())).rejects.toMatchObject({ code: 'STATE_BUCKET_HOLDS_FOREIGN_OBJECTS' });
+    await expect(
+      assertStateBucketHoldsOnlyCdkdObjects({
+        s3: b().s3,
+        bucket: 'team-state',
+        accountId: ACCOUNT,
+        action: '--include-state-bucket',
+        remedy: 'Remedy.',
+        statePrefix: 'team',
+      })
+    ).resolves.toBeTypeOf('function');
+  });
 });
 
 describe('the tag-failure warning', () => {
@@ -405,7 +475,7 @@ describe('every whole-bucket delete in the CLI is gated before it is sent', () =
     return names;
   };
   const sendsDeleteBucket = (source: string): boolean =>
-    deleteBucketNames(source).some((n) => new RegExp(`new ${n}\\(`).test(source));
+    deleteBucketNames(source).some((n) => new RegExp(`new\\s+(?:\\w+\\.)?${n}\\(`).test(source));
 
   it('the files sending DeleteBucketCommand (any alias) outside providers are exactly the gated ones', () => {
     const found = walk(join(root, 'src'))

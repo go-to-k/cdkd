@@ -336,6 +336,7 @@ or DSSE-KMS through the bucket's S3 default-encryption setting, then re-run.
 | `--dry-run` | off | Report what would be copied and change nothing. |
 | `--remove-legacy` | off | Delete the source bucket after the copy has been verified. |
 | `--include-foreign-objects` | off | With `--remove-legacy`: also delete objects in the source that cdkd did not write (their current versions are copied first). |
+| `--state-prefix <prefix>` | `cdkd` | The state prefix your stacks use: `--remove-legacy` counts older region-less state files under it as cdkd's. |
 
 ### Running it again
 

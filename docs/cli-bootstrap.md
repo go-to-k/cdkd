@@ -53,6 +53,7 @@ into a region [creates its asset storage](#auto-create-on-first-deploy).
 | `--destroy` | `false` | Tear down the region's asset storage. |
 | `--include-state-bucket` | `false` | With `--destroy`: also delete the state bucket. |
 | `--include-foreign-objects` | `false` | With `--destroy --include-state-bucket`: also delete objects in the state bucket that cdkd did not write. See [Deleting the state bucket](cli-bootstrap-teardown.md#deleting-the-state-bucket). |
+| `--state-prefix <prefix>` | `cdkd` | The state prefix your stacks use. Only the state bucket's ownership check reads it: older region-less state files under it count as cdkd's. |
 | `-y`, `--yes` | `false` | Skip the teardown confirmation. |
 | `--profile <profile>` | | AWS profile. |
 | `--role-arn <arn>` | `CDKD_ROLE_ARN` | IAM role to assume for AWS API calls. |

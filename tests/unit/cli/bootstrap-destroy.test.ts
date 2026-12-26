@@ -250,10 +250,13 @@ beforeEach(() => {
     callLog.push(`s3:${command.constructor.name}`);
     if (command instanceof ListObjectVersionsCommand) {
       // The state bucket holds only what cdkd writes; a teardown refuses anything else.
-      const key = String(command.input.Bucket).startsWith('cdkd-state-')
-        ? 'cdkd/App/us-east-1/lock.json'
-        : 'asset.zip';
-      return { Versions: [{ Key: key, VersionId: 'v1' }], IsTruncated: false };
+      const state = String(command.input.Bucket).startsWith('cdkd-state-');
+      return {
+        Versions: [{ Key: state ? 'cdkd/App/us-east-1/lock.json' : 'asset.zip', VersionId: 'v1' }],
+        // A delete marker holds no data: a foreign name on one is no reason to refuse.
+        ...(state && { DeleteMarkers: [{ Key: 'team-notes/gone.txt', VersionId: 'dm1' }] }),
+        IsTruncated: false,
+      };
     }
     return {};
   });
@@ -818,6 +821,19 @@ describe('cdkd bootstrap --destroy', () => {
         callLog.indexOf(`rebuilt:${DeleteBucketCommand.name}`)
       );
       expect(rebuiltDestroy).toHaveBeenCalled();
+    });
+
+    it('a foreign-named delete marker, with no foreign version, neither refuses nor stops the emptying', async () => {
+      await runDestroy(['--yes', '--include-state-bucket']);
+      expect(s3Inputs(DeleteBucketCommand.name)).toContainEqual(
+        expect.objectContaining({ Bucket: `cdkd-state-${ACCOUNT}` })
+      );
+      const stateDeletes = s3Inputs(DeleteObjectsCommand.name).filter((i) =>
+        String((i as { Bucket?: string }).Bucket).startsWith('cdkd-state-')
+      ) as { Delete: { Objects: { Key: string }[] } }[];
+      expect(stateDeletes.flatMap((d) => d.Delete.Objects.map((o) => o.Key))).toContain(
+        'team-notes/gone.txt'
+      );
     });
 
     it('--include-foreign-objects deletes the bucket with its foreign objects', async () => {

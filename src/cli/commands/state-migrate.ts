@@ -14,7 +14,7 @@ import {
   type _Object,
 } from '@aws-sdk/client-s3';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
-import { commonOptions } from '../options.js';
+import { commonOptions, statePrefixOption } from '../options.js';
 import { getLogger } from '../../utils/logger.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable-command.js';
 import { confirmOrRefuse } from './confirm-prompt.js';
@@ -59,6 +59,7 @@ interface MigrateOptions {
   yes: boolean;
   removeLegacy: boolean;
   includeForeignObjects?: boolean;
+  statePrefix?: string;
   verbose: boolean;
 }
 
@@ -181,6 +182,7 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
               'Run without --remove-legacy (every current object is still copied), then delete ' +
               'the source bucket yourself once you have kept what you need.',
             ...(options.includeForeignObjects === true && { includeForeign: true }),
+            ...(options.statePrefix !== undefined && { statePrefix: options.statePrefix }),
           })
         : undefined;
 
@@ -667,6 +669,12 @@ export function createStateMigrateCommand(): Command {
       'With --remove-legacy: also delete objects in the source bucket that cdkd did not write ' +
         '(the copy includes their current versions). Without it such a source is refused',
       false
+    )
+    .addOption(
+      statePrefixOption(
+        'The state prefix your stacks use (default cdkd). --remove-legacy counts region-less ' +
+          'legacy state files under it as cdkd’s'
+      )
     )
     .action(withErrorHandling(stateMigrateCommand));
 

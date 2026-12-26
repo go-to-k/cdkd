@@ -4,7 +4,7 @@ import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { ECRClient } from '@aws-sdk/client-ecr';
 import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { KMSClient } from '@aws-sdk/client-kms';
-import { commonOptions } from '../options.js';
+import { commonOptions, statePrefixOption } from '../options.js';
 import { getLogger } from '../../utils/logger.js';
 import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
 import { withErrorHandling, normalizeAwsError, CdkdError } from '../../utils/error-handler.js';
@@ -63,6 +63,7 @@ async function bootstrapCommand(options: {
   adoptExistingStateBucket?: boolean;
   stateKmsKeyId?: string;
   bootstrapKmsKeyId?: string;
+  statePrefix?: string;
   verbose: boolean;
 }): Promise<void> {
   const logger = getLogger();
@@ -278,6 +279,7 @@ async function bootstrapCommand(options: {
         accountId,
         adopt: options.adoptExistingStateBucket === true,
         change: options.force ? '--force' : '--state-kms-key-id',
+        ...(options.statePrefix !== undefined && { statePrefix: options.statePrefix }),
       });
     }
 
@@ -478,6 +480,7 @@ interface BootstrapCommandOptions {
   destroy: boolean;
   includeStateBucket: boolean;
   includeForeignObjects?: boolean;
+  statePrefix?: string;
   yes: boolean;
   verbose: boolean;
 }
@@ -563,6 +566,13 @@ export function createBootstrapCommand(): Command {
       false
     )
     .addOption(
+      statePrefixOption(
+        "The state prefix your stacks use (default cdkd). The state bucket's ownership check " +
+          '(--force, --state-kms-key-id, --include-state-bucket) counts region-less legacy ' +
+          'state files under it as cdkd’s'
+      )
+    )
+    .addOption(
       new Option(
         '--region <region>',
         'AWS region to bootstrap, or to tear down with --destroy (defaults to AWS_REGION, ' +
@@ -631,6 +641,7 @@ export function createBootstrapCommand(): Command {
             force: options.force,
             includeStateBucket: options.includeStateBucket,
             ...(options.includeForeignObjects === true && { includeForeignObjects: true }),
+            ...(options.statePrefix !== undefined && { statePrefix: options.statePrefix }),
             yes: options.yes,
             verbose: options.verbose,
           });

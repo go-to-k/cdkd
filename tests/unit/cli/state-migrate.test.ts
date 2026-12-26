@@ -1151,6 +1151,30 @@ describe('cdkd state migrate', () => {
     expect(sent).not.toContain('DeleteBucketCommand');
   });
 
+  it('--remove-legacy: a foreign-named delete marker, with no foreign version, does not stop the emptying', async () => {
+    planRemoveLegacy([
+      () => ({
+        Versions: [{ Key: 'cdkd/X/us-east-1/state.json', VersionId: 'v1' }],
+        DeleteMarkers: [{ Key: 'exports/gone.csv', VersionId: 'dm1' }],
+      }),
+    ]);
+    await runMigrate(['migrate', '--region', 'us-east-1', '--yes', '--remove-legacy']);
+    const sent = s3SendImpl.mock.calls.map((c) => c[0].constructor.name);
+    expect(sent).toContain('DeleteBucketCommand');
+  });
+
+  it('tags the destination bucket it creates', async () => {
+    planRemoveLegacy([() => ({ Versions: [{ Key: 'cdkd/X/us-east-1/state.json', VersionId: 'v1' }] })]);
+    await runMigrate(['migrate', '--region', 'us-east-1', '--yes']);
+    const tagging = s3SendImpl.mock.calls
+      .map((c) => c[0] as { constructor: { name: string }; input: Record<string, unknown> })
+      .find((c) => c.constructor.name === 'PutBucketTaggingCommand');
+    expect(tagging?.input).toMatchObject({
+      Bucket: expect.stringMatching(/^cdkd-state-/),
+      Tagging: { TagSet: [{ Key: 'cdkd:state-bucket', Value: 'true' }] },
+    });
+  });
+
   it('--remove-legacy --include-foreign-objects deletes a source holding foreign objects', async () => {
     planRemoveLegacy([
       () => ({

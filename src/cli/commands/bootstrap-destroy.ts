@@ -70,6 +70,8 @@ export interface BootstrapDestroyOptions {
   includeStateBucket: boolean;
   /** `--include-foreign-objects`: the state bucket's teardown also deletes objects cdkd did not write. */
   includeForeignObjects?: boolean;
+  /** The `--state-prefix` the stacks use: legacy files under it count as cdkd's. */
+  statePrefix?: string;
   yes: boolean;
   verbose: boolean;
 }
@@ -647,6 +649,7 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
           'Move or delete those objects first, or keep the state bucket by running the ' +
           'teardown without --include-state-bucket.',
         ...(options.includeForeignObjects === true && { includeForeign: true }),
+        ...(options.statePrefix !== undefined && { statePrefix: options.statePrefix }),
       });
     }
 

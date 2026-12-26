@@ -131,8 +131,9 @@ version in the bucket. Before the prompt, cdkd lists every version
   empty or trailing-slash one included;
 - or it lies under `<prefix>/<stack>/` for a stack one of those keys proves,
   which covers layouts earlier releases wrote for that stack. The older
-  region-less `<prefix>/<stack>/state.json` counts under `cdkd` or a proven
-  prefix only.
+  region-less `<prefix>/<stack>/state.json` and `lock.json` count under `cdkd`,
+  a prefix another key proves, or the one you pass with `--state-prefix` (pass
+  it when a custom prefix holds only that older layout).
 
 Delete markers hold no data and are not counted. A key that only sits next to
 cdkd's, such as `<prefix>/report.csv`, is not cdkd's. The refusal shows the

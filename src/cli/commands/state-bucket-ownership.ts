@@ -156,13 +156,15 @@ export function stateBucketKeyShape(
 /**
  * Which keys are cdkd's, given the whole listing. A key is cdkd's when it has a cdkd key shape,
  * or lies under `<prefix>/<stack>/` for a stack another key proves (layouts earlier releases
- * wrote for that stack). A legacy shape counts only under the default prefix or a proven one.
+ * wrote for that stack). A legacy shape counts only under a proven prefix: the default, the one
+ * the command was given (`--state-prefix`), or one another key proves.
  */
 class StateBucketKeyClassifier {
   private readonly prefixes = new Set<string>([DEFAULT_STATE_PREFIX]);
   private readonly stacks = new Set<string>();
 
-  constructor(keys: readonly string[]) {
+  constructor(keys: readonly string[], statePrefix?: string) {
+    if (statePrefix !== undefined) this.prefixes.add(statePrefix);
     const legacy: { prefix: string; stack: string }[] = [];
     for (const key of keys) {
       for (const c of COMPILED) {
@@ -198,8 +200,8 @@ class StateBucketKeyClassifier {
 }
 
 /** The versions (one entry each) cdkd did not write. */
-export function foreignStateBucketKeys(keys: readonly string[]): string[] {
-  return new StateBucketKeyClassifier(keys).foreign(keys);
+export function foreignStateBucketKeys(keys: readonly string[], statePrefix?: string): string[] {
+  return new StateBucketKeyClassifier(keys, statePrefix).foreign(keys);
 }
 
 /**
@@ -318,9 +320,11 @@ export async function assertStateBucketHoldsOnlyCdkdObjects(args: {
   remedy: string;
   /** `--include-foreign-objects`: delete them too. */
   includeForeign?: boolean;
+  /** The `--state-prefix` the command was given: legacy files under it are cdkd's. */
+  statePrefix?: string;
 }): Promise<(keys: readonly string[]) => void> {
   const keys = await listStateBucketKeys(args.s3, args.bucket, args.accountId);
-  const classifier = new StateBucketKeyClassifier(keys);
+  const classifier = new StateBucketKeyClassifier(keys, args.statePrefix);
   const foreign = classifier.foreign(keys);
   const refuse = (found: readonly string[]): CdkdError => {
     const { head, tail } = describeForeign(args.bucket, found);
@@ -332,12 +336,17 @@ export async function assertStateBucketHoldsOnlyCdkdObjects(args: {
       'STATE_BUCKET_HOLDS_FOREIGN_OBJECTS'
     );
   };
+  const warnDeleting = (found: readonly string[], when: string): void => {
+    const lines = `${INCLUDE_FOREIGN_OBJECTS_FLAG}: deleting${when} ${describeForeign(args.bucket, found).head}`;
+    for (const line of lines.split('\n')) getLogger().warn(safeMsg`${line}`);
+  };
   if (args.includeForeign === true) {
-    if (foreign.length > 0) {
-      const lines = `${INCLUDE_FOREIGN_OBJECTS_FLAG}: deleting ${describeForeign(args.bucket, foreign).head}`;
-      for (const line of lines.split('\n')) getLogger().warn(safeMsg`${line}`);
-    }
-    return () => undefined;
+    if (foreign.length > 0) warnDeleting(foreign, '');
+    // Still deleted, as asked, but never unshown: objects that appear while emptying are named.
+    return (page: readonly string[]) => {
+      const late = classifier.foreign(page).filter((k) => !foreign.includes(k));
+      if (late.length > 0) warnDeleting(late, ' (appeared while emptying)');
+    };
   }
   if (foreign.length > 0) throw refuse(foreign);
   return (page: readonly string[]) => {
@@ -360,6 +369,8 @@ export async function stateBucketAdoptionBasis(args: {
   adopt: boolean;
   /** The flag that asked for the change, for the message. */
   change: string;
+  /** The `--state-prefix` the command was given: legacy files under it are cdkd's. */
+  statePrefix?: string;
 }): Promise<StateBucketAdoption> {
   if (isDefaultStateBucketName(args.bucket, args.accountId)) return 'default-name';
   let tags: Awaited<ReturnType<typeof readBucketTags>>;
@@ -380,7 +391,8 @@ export async function stateBucketAdoptionBasis(args: {
   }
   // Every version: a stack whose state was destroyed may be proven only by noncurrent ones.
   const foreign = foreignStateBucketKeys(
-    await listStateBucketKeys(args.s3, args.bucket, args.accountId)
+    await listStateBucketKeys(args.s3, args.bucket, args.accountId),
+    args.statePrefix
   );
   if (foreign.length === 0) return 'cdkd-objects-only';
   if (args.adopt) return 'flag';
@@ -404,7 +416,7 @@ export function writeStateBucketOwnershipTag(
   return mergeBucketTag(s3, bucket, accountId, { ...STATE_BUCKET_OWNERSHIP_TAG });
 }
 
-/** Only `--force` tags an existing bucket, so that is what the warning points at. */
+/** `--force` or `--state-kms-key-id` tags an existing bucket; a plain re-run does not. */
 export function stateBucketTagWarning(bucket: string, reason: string): string {
   return (
     `Could not tag the state bucket ${displayIdent(bucket)} with ` +

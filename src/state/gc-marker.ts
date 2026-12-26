@@ -6,9 +6,9 @@ import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import type { S3StateBackend } from './s3-state-backend.js';
 import { isConditionFailure, isNoSuchKey } from './s3-state-backend/shared.js';
 
-/** Outside every state prefix. */
 import { gcMarkerKey } from './state-key-layout.js';
 
+/** Outside every state prefix. */
 export { GC_MARKER_ROOT } from './state-key-layout.js';
 export { gcMarkerKey };
 
