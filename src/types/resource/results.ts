@@ -65,6 +65,8 @@ interface ResourceUpdateResultBase
    * objects it saw AWS hold with a declared member under another name.
    */
   confirmedLists?: readonly string[];
+  /** Names whose reads held still for the whole confirmation window, so a later read is not stale. */
+  heldNames?: readonly string[];
   /** Never include a value. */
   withheld?: ReadonlyArray<{ path: string; reason: string }>;
 }

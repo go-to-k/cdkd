@@ -7,6 +7,7 @@
  * gone-wait, and the drift / import reads.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import fc from 'fast-check';
 import {
   CreateTagsCommand,
   CreateVpcEndpointCommand,
@@ -31,6 +32,7 @@ import {
   disarmInterruptWatchForTests,
   interruptWatchTestSeam,
   isInterruptedWaitError,
+  startInterruptWatch,
 } from '../../../src/provisioning/interrupt-watch.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import {
@@ -264,7 +266,7 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
         PolicyDocument: '{"Statement":[]}',
         PrivateDnsEnabled: true,
       });
-      expect(sent(DescribeVpcEndpointsCommand)).toHaveLength(1);
+      expect(sent(DescribeVpcEndpointsCommand)).toHaveLength(2);
     });
 
     it('resets a removed policy and keeps a removed private DNS (CloudFormation behavior, #7538)', async () => {
@@ -406,9 +408,14 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
 
     it('under --no-wait leaves out the network attributes of a still-pending endpoint', async () => {
       process.env['CDKD_NO_WAIT'] = 'true';
-      mockSend.mockImplementation((cmd: unknown) =>
-        Promise.resolve(cmd instanceof DescribeVpcEndpointsCommand ? described({ State: 'pending' }) : {})
-      );
+      let state = 'available';
+      mockSend.mockImplementation((cmd: unknown) => {
+        if (cmd instanceof DescribeVpcEndpointsCommand) {
+          return Promise.resolve(described({ State: state }));
+        }
+        state = 'pending';
+        return Promise.resolve({});
+      });
       const result = await provider().update(
         'Endpoint',
         ID,
@@ -418,6 +425,116 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       );
       expect(sent(ModifyVpcEndpointCommand)).toHaveLength(1);
       expect(result.attributes).toEqual({ Id: ID, CreationTimestamp: '2026-11-24T14:28:20.570Z' });
+    });
+
+    // EC2 drops an id added back while the endpoint still applies its removal (go-to-k/cdkd#9372).
+    it.each([
+      ['a subnet', 'SubnetIds', 'AddSubnetIds'],
+      ['a security group', 'SecurityGroupIds', 'AddSecurityGroupIds'],
+      ['a route table', 'RouteTableIds', 'AddRouteTableIds'],
+    ])('adds %s only once the endpoint left pending, --no-wait too', async (_what, key, addKey) => {
+      for (const noWait of ['true', undefined]) {
+        mockSend.mockReset();
+        if (noWait) process.env['CDKD_NO_WAIT'] = noWait;
+        else delete process.env['CDKD_NO_WAIT'];
+        const states = ['pending', 'pending', 'available'];
+        const atSend: Array<string | undefined> = [];
+        mockSend.mockImplementation(async (command: { input: Record<string, unknown> }) => {
+          if (command instanceof ModifyVpcEndpointCommand) {
+            atSend.push(states[0]);
+            expect(command.input[addKey]).toEqual(['id-b']);
+            return {};
+          }
+          const State = states.length > 1 ? states.shift() : states[0];
+          return described({ State });
+        });
+        await provider().update('Ep', ID, TYPE, { [key]: ['id-a', 'id-b'] }, { [key]: ['id-a'] });
+        expect(atSend).toEqual(['available']);
+      }
+    });
+
+    it.each([
+      ['after a wait', ['pending', 'pending', 'available']],
+      ['at the first read', ['available']],
+    ])('adds nothing after a Ctrl-C during the read that shows it available, %s', async (_w, answers) => {
+      disarmInterruptWatchForTests();
+      interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+      interruptWatchTestSeam.forceQuit = () => undefined;
+      const command = startInterruptWatch('test');
+      try {
+        const states = [...answers];
+        mockSend.mockReset();
+        mockSend.mockImplementation(async (command: unknown) => {
+          if (command instanceof ModifyVpcEndpointCommand) return {};
+          const State = states.length > 1 ? states.shift() : states[0];
+          if (State === 'available') process.emit('SIGINT');
+          return described({ State });
+        });
+        const error = await provider()
+          .update('Ep', ID, TYPE, { SubnetIds: ['a', 'b'] }, { SubnetIds: ['a'] })
+          .catch((e: unknown) => e);
+        expect(isInterruptedWaitError(error)).toBe(true);
+        const sent = mockSend.mock.calls.map(([command]) => command as unknown);
+        expect(sent.some((c) => c instanceof ModifyVpcEndpointCommand)).toBe(false);
+      } finally {
+        command.dispose();
+        disarmInterruptWatchForTests();
+        delete interruptWatchTestSeam.commandOwnsInterrupts;
+        delete interruptWatchTestSeam.forceQuit;
+      }
+    });
+
+    // The property twin of RecordIsLive in specs/tla/pending-id-add.
+    it('leaves the last recorded subnets on the endpoint, whatever the timing', async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.boolean(),
+          fc.array(fc.nat({ max: 4 }), { minLength: 1, maxLength: 5 }),
+          async (noWait, gaps) => {
+            if (noWait) process.env['CDKD_NO_WAIT'] = 'true';
+            else delete process.env['CDKD_NO_WAIT'];
+            let live = ['id-a', 'id-b'];
+            let busy = 0;
+            let removing: string[] = [];
+            const tick = (): void => {
+              if (busy > 0 && --busy === 0) removing = [];
+            };
+            mockSend.mockReset();
+            mockSend.mockImplementation(async (command: { input: Record<string, unknown> }) => {
+              if (command instanceof ModifyVpcEndpointCommand) {
+                const { AddSubnetIds: add = [], RemoveSubnetIds: remove = [] } = command.input;
+                live = [
+                  ...live.filter((id) => !remove.includes(id)),
+                  ...add.filter((id) => !removing.includes(id)),
+                ];
+                if (remove.length > 0) removing = remove;
+                busy = 4;
+                return {};
+              }
+              const State = busy > 0 ? 'pending' : 'available';
+              tick();
+              return described({ State, SubnetIds: live });
+            });
+            let recorded = ['id-a', 'id-b'];
+            for (const gap of gaps) {
+              const next = recorded.length === 2 ? ['id-a'] : ['id-a', 'id-b'];
+              await provider().update('Ep', ID, TYPE, { SubnetIds: next }, { SubnetIds: recorded });
+              recorded = next;
+              for (let i = 0; i < gap; i += 1) tick();
+            }
+            expect([...live].sort()).toEqual(recorded);
+          }
+        )
+      );
+    });
+
+    it('reads nothing before an update that adds no id', async () => {
+      process.env['CDKD_NO_WAIT'] = 'true';
+      mockSend.mockImplementation(async (command: unknown) =>
+        command instanceof ModifyVpcEndpointCommand ? {} : described({ State: 'available' })
+      );
+      await provider().update('Ep', ID, TYPE, { SubnetIds: ['id-a'] }, { SubnetIds: ['id-a', 'id-b'] });
+      expect(mockSend.mock.calls[0]![0]).toBeInstanceOf(ModifyVpcEndpointCommand);
     });
 
     it('a tag-only change sends no ModifyVpcEndpoint and does not wait', async () => {

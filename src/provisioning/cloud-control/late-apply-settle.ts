@@ -34,6 +34,7 @@ import {
 } from '../cc-read-model-aliases.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { filledListNames } from './filled-list-members.js';
+import { respelledNames } from './respelled-values.js';
 import { neverAppliesUpdate, withNeverAppliedSettled } from './never-applied-updates.js';
 import { respelledWatch, type RespelledWatch } from './whole-object-resend.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
@@ -282,6 +283,8 @@ export async function confirmLateApplyRevert(
   // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
   let attachmentsProven = false;
   let keptWarned = false;
+  // Names a read of the window left out: nothing showed them held.
+  const unshown = new Set<string>();
   for (;;) {
     const aliased = withAliasesRead(
       input.resourceType,
@@ -374,12 +377,15 @@ export async function confirmLateApplyRevert(
       throw failedUpdate(service, serviceNames(), input);
     }
     if (off.length === 0) {
+      if (heldSince === undefined) unshown.clear();
       heldSince ??= t;
+      for (const name of names) if (live?.[name] === undefined) unshown.add(name);
       if (t - heldSince >= LATE_APPLY_STABLE_MS) {
         input.debug(
           `${input.logicalId}: AWS held the sent ${names.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s after ${resends} re-send(s) (go-to-k/cdkd#8098)`
         );
-        return withConfirmedLists(
+        const shownNames = names.filter((name) => !unshown.has(name));
+        const confirmed = withConfirmedLists(
           input.resourceType,
           withConfirmed(result, names, desired),
           names,
@@ -387,8 +393,17 @@ export async function confirmLateApplyRevert(
           [
             ...(input.respelled?.held(LATE_APPLY_STABLE_MS) ?? []),
             ...(await filledListNames(input.resourceType, names, desired, live, context)),
+            ...(await respelledNames(
+              input.resourceType,
+              shownNames,
+              desired,
+              live,
+              context,
+              input.physicalId
+            )),
           ]
         );
+        return { ...confirmed, heldNames: shownNames };
       }
     } else {
       heldSince = undefined;

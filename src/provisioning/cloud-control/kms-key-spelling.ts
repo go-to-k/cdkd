@@ -1,3 +1,5 @@
+import { namesAsRead } from './own-arn-spelling.js';
+
 type Bag = Readonly<Record<string, unknown>>;
 
 /**
@@ -13,7 +15,7 @@ const OWNER_ARN = /^(arn:[^:]+:)[^:]+(:[^:]*:[^:]*:)/;
 
 /**
  * For comparing only: `sent` with a key ARN spelled as the id `read` holds, when it is that key in
- * the partition, Region and account of the resource's own ARN.
+ * the partition, Region and account of the resource's own ARN; and a name as the ARN `read` holds.
  */
 export function sentAsRead<T extends Bag>(
   resourceType: string,
@@ -21,7 +23,12 @@ export function sentAsRead<T extends Bag>(
   sent: T,
   read: Bag | undefined
 ): T {
-  return withKeyIds(resourceType, physicalId, sent, (path, id) => valueAt(read, path) === id);
+  return withKeyIds(
+    resourceType,
+    physicalId,
+    namesAsRead(physicalId, sent, read),
+    (path, id) => valueAt(read, path) === id
+  );
 }
 
 /** `sent` as a later read will spell it, whichever key `read` holds: a baseline AWS never spells is drift. */

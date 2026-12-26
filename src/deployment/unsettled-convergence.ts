@@ -552,6 +552,8 @@ export async function unsettledAfterUpdate(
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
     baseline?: HeldBaseline | undefined;
+    /** Cloud Control: the names whose reads the update saw hold still. */
+    heldNames?: readonly string[] | undefined;
   }
 ): Promise<string[]> {
   return (await unsettledAfterUpdateWithItems(args)).kept;
@@ -565,6 +567,8 @@ export async function unsettledAfterUpdateWithItems(
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
     baseline?: HeldBaseline | undefined;
+    /** Cloud Control: the names whose reads the update saw hold still. */
+    heldNames?: readonly string[] | undefined;
   }
 ): Promise<{
   kept: string[];
@@ -585,6 +589,8 @@ async function keptAfterUpdate(
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
     baseline?: HeldBaseline | undefined;
+    /** Cloud Control: the names whose reads the update saw hold still. */
+    heldNames?: readonly string[] | undefined;
   },
   heldItems: Map<string, ReadonlySet<string>>,
   keptOverRestore: Set<string>
@@ -622,7 +628,11 @@ async function keptAfterUpdate(
     // showed while the same value was deployed as proof.
     const shownAsBefore = (name: string): boolean => {
       const observed = usableRestoredValue(args.baseline?.observed, name);
-      if (observed === undefined || provider instanceof CloudControlProvider) return false;
+      if (observed === undefined) return false;
+      // A Cloud Control read can still show the value before the update.
+      if (provider instanceof CloudControlProvider && args.heldNames?.includes(name) !== true) {
+        return false;
+      }
       const same: SameValue = (a, b) =>
         a !== undefined &&
         b !== undefined &&
@@ -714,6 +724,8 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
     restoredObserved?: Readonly<Record<string, unknown>> | undefined;
     forwardProperties?: Readonly<Record<string, unknown>> | undefined;
     baseline?: HeldBaseline | undefined;
+    /** Cloud Control: the names whose reads the update saw hold still. */
+    heldNames?: readonly string[] | undefined;
   },
   warn: (message: string) => void
 ): Promise<R> {

@@ -888,6 +888,7 @@ export async function replayFailedOperationsUnbound(
               }),
               restoredObserved: prev.observedProperties,
               baseline: restoredBaseline(op.previousState!, desiredProps),
+              heldNames: revertFailedResult?.heldNames,
               forwardProperties: attemptedBag ?? current.properties,
             },
             (message) => logger.warn(mask(message))

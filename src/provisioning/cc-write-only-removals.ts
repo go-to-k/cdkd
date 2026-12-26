@@ -75,6 +75,12 @@ const MEASURED_IN_8040 = {
   evidence: '#8040',
 } as const satisfies CcWriteOnlyRemovalMeasurement;
 
+const MEASURED_IN_9373 = {
+  verdict: 'no-op-cfn-parity',
+  measuredOn: '2026-12-26',
+  evidence: '#9373',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
 const MEASURED_IN_8310 = {
   verdict: 'no-op-cfn-parity',
   measuredOn: '2026-12-15',
@@ -118,7 +124,7 @@ const MAPPING_TEMPLATES = {
   ),
 } as const;
 
-/** cfn-verdict: cc-write-only-removal-rows (CloudFormation A/Bs in #8081, #8040, #8047 and #8310) */
+/** cfn-verdict: cc-write-only-removal-rows (CloudFormation A/Bs in #8081, #8040, #8047, #8310 and #9373) */
 export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
@@ -338,6 +344,7 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     { Password: { ...MEASURED, onlyWhileDeclared: ['PostgreSqlSettings.SecretsManagerSecretId'] } },
   ],
   ['AWS::EC2::LaunchTemplate', { VersionDescription: MEASURED_IN_8040 }],
+  ['AWS::Route53Resolver::FirewallDomainList', { Domains: MEASURED_IN_9373 }],
   [
     'AWS::ElastiCache::ReplicationGroup',
     {

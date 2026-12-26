@@ -57,6 +57,10 @@ cleanup() {
     --query "Users[?starts_with(UserId, 'cdkd-wokb-ec-')].UserId" --output text 2>/dev/null); do
     aws elasticache delete-user --user-id "${u}" --region "${REGION}" >/dev/null 2>&1
   done
+  for l in $(aws route53resolver list-firewall-domain-lists --region "${REGION}" \
+    --query "FirewallDomainLists[?Name=='cdkd-wokb-fdl-${WOKB_SUFFIX}'].Id" --output text 2>/dev/null); do
+    aws route53resolver delete-firewall-domain-list --firewall-domain-list-id "${l}" --region "${REGION}" >/dev/null 2>&1
+  done
   for a in $(aws secretsmanager list-secrets --region "${REGION}" \
     --filters "Key=description,Values=${SECRET_DESCRIPTION}" \
     --query 'SecretList[].ARN' --output text 2>/dev/null); do
@@ -95,6 +99,23 @@ deploy_phase() {
   [ "${rc}" -eq 0 ] || { echo "FAIL: phase ${phase} deploy exited ${rc}" >&2; exit 1; }
   rm -f "${PHASE_LOG}"
 }
+fdl_id() {
+  aws route53resolver list-firewall-domain-lists --region "${REGION}" \
+    --query "FirewallDomainLists[?Name=='cdkd-wokb-fdl-${WOKB_SUFFIX}'].Id | [0]" --output text
+}
+fdl_phase_tags() {
+  local arn
+  arn="$(aws route53resolver get-firewall-domain-list --firewall-domain-list-id "${FDL_ID}" --region "${REGION}" \
+    --query FirewallDomainList.Arn --output text)" || return 1
+  aws route53resolver list-tags-for-resource --resource-arn "${arn}" --region "${REGION}" \
+    --query "length(Tags[?Key=='phase'])" --output text
+}
+assert_domains_kept() { # usage: assert_domains_kept <when>
+  local domains
+  domains="$(aws route53resolver list-firewall-domains --firewall-domain-list-id "${FDL_ID}" --region "${REGION}" \
+    --query 'join(`,`, sort(Domains))' --output text)" || return 1
+  [ "${domains}" = "b.example.com.,c.example.com." ] || { echo "FAIL: ${1}: the firewall domain list holds '${domains}'" >&2; exit 1; }
+}
 mdb_arn() {
   aws memorydb describe-users --user-name "${MDB_USER}" --region "${REGION}" --query 'Users[0].ARN' --output text
 }
@@ -125,6 +146,11 @@ N=$(aws elasticache list-tags-for-resource --resource-name "${EC_ARN}" --region 
 [ "${N}" = "1" ] || { echo "FAIL: phase 1: the ElastiCache user carries ${N} 'phase' tags, expected 1" >&2; exit 1; }
 echo "    OK: both users deployed and tagged"
 
+FDL_ID="$(fdl_id)"
+assert_domains_kept "phase 1 (premise)"
+FDL_TAG="$(fdl_phase_tags)"
+[ "${FDL_TAG}" = "1" ] || { echo "FAIL: phase 1: the firewall domain list carries ${FDL_TAG} 'phase' tags, expected 1" >&2; exit 1; }
+
 echo "==> UPDATE (phase 2: Tags removed, write-only keys unchanged) — the #8085 repro"
 deploy_phase 2
 [ "$(mdb_arn)" = "${MDB_ARN}" ] || { echo "FAIL: phase 2: the MemoryDB user was replaced" >&2; exit 1; }
@@ -133,6 +159,11 @@ N=$(aws memorydb list-tags --resource-arn "${MDB_ARN}" --region "${REGION}" --qu
 N=$(aws elasticache list-tags-for-resource --resource-name "${EC_ARN}" --region "${REGION}" --query "length(TagList[?Key=='phase'])" --output text)
 [ "${N}" = "0" ] || { echo "FAIL: phase 2: the ElastiCache user still carries its 'phase' tag" >&2; exit 1; }
 echo "    OK: tags removed in place on both users"
+
+[ "$(fdl_id)" = "${FDL_ID}" ] || { echo "FAIL: the firewall domain list was replaced" >&2; exit 1; }
+assert_domains_kept "phase 2 (Domains removed from the template)"
+FDL_TAG="$(fdl_phase_tags)"
+[ "${FDL_TAG}" = "0" ] || { echo "FAIL: phase 2 did not update the firewall domain list (its phase tag is still there)" >&2; exit 1; }
 
 echo "==> UPDATE (phase 3: AccessString changed)"
 deploy_phase 3
@@ -203,7 +234,9 @@ if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_
   echo "FAIL: state remains after destroy" >&2
   exit 1
 fi
-echo "    OK: both users and state gone"
+assert_gone "firewall domain list ${FDL_ID} survived destroy" aws route53resolver get-firewall-domain-list \
+  --firewall-domain-list-id "${FDL_ID}" --region "${REGION}"
+echo "    OK: both users, the domain list and state gone"
 trap - EXIT INT TERM
 cleanup
 # Must run AFTER cleanup: its `aws s3 rm` of each key writes a delete marker.

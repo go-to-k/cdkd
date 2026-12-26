@@ -535,6 +535,9 @@ gates:
       # ledger-entry/CdkdLedgerEntry.tla (#9145).
       - "src/provisioning/create-token-holders.ts"
       - "src/deployment/deploy-engine/deploy-flow/no-change.ts"
+      # endpoint-change/CdkdEndpointChange.tla (#9367).
+      - "src/provisioning/providers/apigateway/rest-api-endpoint-change.ts"
+      - "src/provisioning/providers/apigateway/rest-api.ts"
       # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
       - "src/provisioning/cloud-control/lattice-draining-targets.ts"
       # export-index-removal/CdkdExportIndexRemoval.tla (#9202).

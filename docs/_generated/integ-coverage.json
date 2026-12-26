@@ -428,6 +428,7 @@
       "integs": [
         "api-gateway-retained-references",
         "apigw-cloudwatch-role-redeploy",
+        "apigw-endpoint-type-rollback",
         "apigw-gateway-response",
         "apigw-parallel-deployments",
         "apigw-restapi-spec",
@@ -458,6 +459,10 @@
           "literal"
         ],
         "apigw-cloudwatch-role-redeploy": [
+          "literal"
+        ],
+        "apigw-endpoint-type-rollback": [
+          "l1",
           "literal"
         ],
         "apigw-gateway-response": [
@@ -14569,6 +14574,7 @@
     {
       "resourceType": "AWS::SQS::Queue",
       "integs": [
+        "apigw-endpoint-type-rollback",
         "appsync",
         "appsync-schema-update-drift",
         "asg-update-policy",
@@ -14761,6 +14767,9 @@
         "wide-independent"
       ],
       "signals": {
+        "apigw-endpoint-type-rollback": [
+          "l1"
+        ],
         "appsync": [
           "l1"
         ],
@@ -16904,6 +16913,7 @@
     "AWS::DMS::Endpoint",
     "AWS::DMS::EventSubscription",
     "AWS::DSQL::Cluster",
+    "AWS::DataBrew::Recipe",
     "AWS::DataSync::LocationObjectStorage",
     "AWS::DataSync::LocationS3",
     "AWS::DataSync::Task",

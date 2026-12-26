@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 456
+# Ceiling: 455
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -215,7 +215,7 @@ AWS::RoboMaker::RobotApplication Sources
 AWS::RoboMaker::SimulationApplication RenderingEngine Sources
 AWS::Route53GlobalResolver::FirewallDomainList DomainFileUrl Domains
 AWS::Route53Profiles::ProfileAssociation Arn
-AWS::Route53Resolver::FirewallDomainList DomainFileUrl Domains
+AWS::Route53Resolver::FirewallDomainList DomainFileUrl
 AWS::SES::MailManagerIngressPoint IngressPointConfiguration
 AWS::SSM::Association WaitForSuccessTimeoutSeconds
 AWS::SSM::Document Attachments UpdateMethod

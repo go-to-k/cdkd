@@ -51,7 +51,7 @@ export const ASYNC_OPERATION_CLASSIFICATION: Readonly<Record<string, AsyncOperat
     'settled when AWS answers: GetRestApi read apiStatus AVAILABLE on the first read after an OpenAPI put (#7132)'
   ),
   'api-gateway:UpdateRestApi': byDesign(
-    'settled when AWS answers: GetRestApi read apiStatus AVAILABLE on the first read, an EDGE to REGIONAL endpoint change included (#7132)'
+    'readers can use the API when AWS answers: GetRestApi read apiStatus AVAILABLE on the first read, an EDGE to REGIONAL endpoint change included (#7132); a second endpoint change is refused for minutes, and sendRestApiPatch sends that one again (#9367)'
   ),
   'api-gateway:UpdateStage': byDesign(
     'CloudFormation does not wait for a cache-size change either (cacheClusterStatus CREATE_IN_PROGRESS ~196 s after the call); AWS refuses a second cache change meanwhile, and CloudFormation fails the same way (#7132)'

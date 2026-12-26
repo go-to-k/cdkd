@@ -715,6 +715,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       }),
       restoredObserved: restored.observedProperties,
       baseline: restoredBaseline(op.previousState!, desiredProps),
+      heldNames: revertResult?.heldNames,
       forwardProperties: current.properties,
     },
     (message) => logger.warn(mask(message))

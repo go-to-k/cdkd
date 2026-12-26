@@ -108,7 +108,7 @@
       ],
       "classification": {
         "verdict": "no-wait-by-design",
-        "reason": "settled when AWS answers: GetRestApi read apiStatus AVAILABLE on the first read, an EDGE to REGIONAL endpoint change included (#7132)"
+        "reason": "readers can use the API when AWS answers: GetRestApi read apiStatus AVAILABLE on the first read, an EDGE to REGIONAL endpoint change included (#7132); a second endpoint change is refused for minutes, and sendRestApiPatch sends that one again (#9367)"
       }
     },
     {
