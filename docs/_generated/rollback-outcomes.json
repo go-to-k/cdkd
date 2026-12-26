@@ -703,7 +703,7 @@
     },
     {
       "field": "skippedOps",
-      "meaning": "the failed ops counted in `skipped`: handled, out of the journal"
+      "meaning": "the failed ops counted in `skipped`: handled, out of the journal, except an op also in `remainingFailedOps` (a hold behind a replacement not restored), which stays unsent"
     },
     {
       "field": "superseded",

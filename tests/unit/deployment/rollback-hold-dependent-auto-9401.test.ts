@@ -53,91 +53,116 @@ function rec(physicalId: string, dependencies: string[] = []): ResourceState {
 }
 
 describe('the automatic rollback holds a late re-create behind a reversal that failed (#9401)', () => {
-  it('sends no create for L and keeps its failed op', async () => {
-    const live = new Set(['t-new']);
-    const creates: string[] = [];
-    const provider = {
-      create: vi.fn(async (logicalId: string) => {
-        creates.push(logicalId);
-        if (logicalId === 'T') {
-          throw markNonRetryable(
-            new ProvisioningError('InvalidParameter: the create failed', TYPE, logicalId)
-          );
-        }
-        live.add(`${logicalId.toLowerCase()}-old-2`);
-        return { physicalId: `${logicalId.toLowerCase()}-old-2`, attributes: {} };
-      }),
-      delete: vi.fn(async (_l: string, physicalId: string) => {
-        live.delete(physicalId);
-      }),
-      update: vi.fn(async (_l: string, physicalId: string) => ({ physicalId, wasReplaced: false })),
-      readCurrentState: vi.fn(async (physicalId: string) =>
-        live.has(physicalId) ? { DisplayName: physicalId } : RESOURCE_NOT_FOUND
-      ),
-    };
-    const registry = {
-      getProvider: vi.fn().mockReturnValue(provider),
-      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
-      getCloudControlProvider: vi.fn().mockReturnValue(provider),
-      getRegisteredTypes: vi.fn().mockReturnValue([]),
-      validateResourceTypes: vi.fn(),
-      validateResourceProperties: vi.fn(),
-    };
-    const engine = new DeployEngine(
-      { getState: vi.fn(), saveState: vi.fn() } as unknown as never,
-      { acquireLockWithRetry: vi.fn(), releaseLock: vi.fn() } as unknown as never,
-      { buildGraph: vi.fn(), getExecutionLevels: vi.fn(), getDirectDependencies: vi.fn() } as never,
-      { calculateDiff: vi.fn(), hasChanges: vi.fn(), filterByType: vi.fn() } as never,
-      registry as unknown as never,
-      {},
-      'us-east-1'
-    );
-    const t: CompletedOperation = {
-      logicalId: 'T',
-      changeType: 'UPDATE',
-      resourceType: TYPE,
-      provisionedBy: 'sdk',
-      physicalId: 't-new',
-      previousState: rec('t-old'),
-      oldResourceRetained: false,
-      oldDeletedBeforeCreate: true,
-    };
-    // Its delete-first replacement deleted the old copy, then its create failed.
-    const l: FailedOperation = {
-      logicalId: 'L',
-      changeType: 'UPDATE',
-      resourceType: TYPE,
-      provisionedBy: 'sdk',
-      physicalId: 'l-old',
-      oldDeletedBeforeCreate: true,
-      previousState: rec('l-old', ['T']),
-    };
-    const stateResources: Record<string, ResourceState> = {
-      T: rec('t-new'),
-      L: rec('l-old', ['T']),
-    };
-    const result = await performRollback(
-      engine.rollbackDeps(),
-      [t],
-      stateResources,
-      'S',
-      {
-        version: 19,
-        stackName: 'S',
-        region: 'us-east-1',
-        resources: { T: rec('t-old'), L: rec('l-old', ['T']) },
-        outputs: {},
-        lastModified: 1,
-      },
-      [l]
-    );
-    expect(creates).toEqual(['T']);
-    expect(result.remainingFailedOps.map((op) => op.logicalId)).toEqual(['L']);
-    expect(result.failures).toBeGreaterThanOrEqual(2);
-    expect(warnings).toContainEqual(
-      expect.stringContaining(
-        'Rollback failed for failed-op L (UPDATE): Not reverting L: its configuration before the deploy names the copy of T from before it, and the reversal of T failed above'
-      )
-    );
-  });
+  for (const held of [false, true]) {
+    it(`sends no create for L and keeps its failed op${held ? ' (T held for a listed copy)' : ''}`, async () => {
+      const live = new Set(['t-new', ...(held ? ['k-listed'] : [])]);
+      const creates: string[] = [];
+      const provider = {
+        create: vi.fn(async (logicalId: string) => {
+          creates.push(logicalId);
+          if (logicalId === 'T' && !held) {
+            throw markNonRetryable(
+              new ProvisioningError('InvalidParameter: the create failed', TYPE, logicalId)
+            );
+          }
+          live.add(`${logicalId.toLowerCase()}-old-2`);
+          return { physicalId: `${logicalId.toLowerCase()}-old-2`, attributes: {} };
+        }),
+        delete: vi.fn(async (_l: string, physicalId: string) => {
+          live.delete(physicalId);
+        }),
+        update: vi.fn(async (_l: string, physicalId: string) => ({
+          physicalId,
+          wasReplaced: false,
+        })),
+        readCurrentState: vi.fn(async (physicalId: string) =>
+          live.has(physicalId) ? { DisplayName: physicalId } : RESOURCE_NOT_FOUND
+        ),
+      };
+      const registry = {
+        getProvider: vi.fn().mockReturnValue(provider),
+        getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
+        getCloudControlProvider: vi.fn().mockReturnValue(provider),
+        getRegisteredTypes: vi.fn().mockReturnValue([]),
+        validateResourceTypes: vi.fn(),
+        validateResourceProperties: vi.fn(),
+      };
+      const engine = new DeployEngine(
+        { getState: vi.fn(), saveState: vi.fn() } as unknown as never,
+        { acquireLockWithRetry: vi.fn(), releaseLock: vi.fn() } as unknown as never,
+        {
+          buildGraph: vi.fn(),
+          getExecutionLevels: vi.fn(),
+          getDirectDependencies: vi.fn(),
+        } as never,
+        { calculateDiff: vi.fn(), hasChanges: vi.fn(), filterByType: vi.fn() } as never,
+        registry as unknown as never,
+        {},
+        'us-east-1'
+      );
+      const t: CompletedOperation = {
+        logicalId: 'T',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 't-new',
+        previousState: rec('t-old'),
+        oldResourceRetained: false,
+        oldDeletedBeforeCreate: true,
+      };
+      // Its delete-first replacement deleted the old copy, then its create failed.
+      const l: FailedOperation = {
+        logicalId: 'L',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'l-old',
+        oldDeletedBeforeCreate: true,
+        previousState: rec('l-old', ['T']),
+      };
+      const stateResources: Record<string, ResourceState> = {
+        T: rec('t-new'),
+        L: rec('l-old', ['T']),
+      };
+      const result = await performRollback(
+        engine.rollbackDeps(),
+        [t],
+        stateResources,
+        'S',
+        {
+          version: 19,
+          stackName: 'S',
+          region: 'us-east-1',
+          resources: { T: rec('t-old'), L: rec('l-old', ['T']) },
+          outputs: {},
+          lastModified: 1,
+          // A copy an earlier run listed, which reads T's new copy: it stays on every re-run.
+          ...(held && {
+            supersededResources: [
+              { logicalId: 'K', supersededAt: 1, state: rec('k-listed', ['T']) },
+            ],
+          }),
+        },
+        [l]
+      );
+      if (held) {
+        expect(creates).toEqual([]);
+        expect(result.failures).toBe(0);
+        expect(result.remainingFailedOps.map((op) => op.logicalId)).toEqual(['L']);
+        expect(result.unrestoredReplacements).toEqual(new Map([['T', 'left']]));
+        expect(warnings).toContainEqual(
+          expect.stringContaining('Rollback: leaving L as the deploy left it')
+        );
+        return;
+      }
+      expect(creates).toEqual(['T']);
+      expect(result.remainingFailedOps.map((op) => op.logicalId)).toEqual(['L']);
+      expect(result.failures).toBeGreaterThanOrEqual(2);
+      expect(warnings).toContainEqual(
+        expect.stringContaining(
+          'Rollback failed for failed-op L (UPDATE): Not reverting L: its configuration before the deploy names the copy of T from before it, and the reversal of T failed above'
+        )
+      );
+    });
+  }
 });

@@ -61,8 +61,11 @@ export function orphanedReplacements(
   stateResources: Records,
   orphanLogicalIds: ReadonlySet<string>
 ): Map<string, UnrestoredKind> {
-  // The replay's own test for a reversal an earlier run finished, same-id copies included.
+  // The replay's own test for a reversal an earlier run finished, same-id copies included, on the
+  // old id itself: a third id with equal properties is another copy, whose move is not rebuilt.
   const backOnOld = (op: CompletedOperation): boolean =>
+    op.previousState !== undefined &&
+    stateResources[op.logicalId]?.physicalId === op.previousState.physicalId &&
     classifyRollbackOp(op, stateResources, new Set()) === 'skip-already-done';
   return new Map(
     operations

@@ -70,6 +70,8 @@ export interface PerformRollbackResult {
   remainingFailedOps: FailedOperation[];
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   regeneratedSecrets?: ReadonlySet<string>;
+  /** The completed replay's replacements left on their new copy: the failed ops behind one wait. */
+  unrestoredReplacements?: UnrestoredReplacements;
 }
 
 /** Whether no earlier deploy's journal, read when this one started, still names the resource. */
@@ -462,5 +464,8 @@ async function performRollbackBody(
     remainingFailedOps: failedOperations.filter((_, i) => !handled.has(i)),
     ...(revisionMoves.size > 0 && { revisionMoves }),
     ...(regeneratedSecretsSoFar().size > 0 && { regeneratedSecrets: regeneratedSecretsSoFar() }),
+    ...(result.unrestoredReplacements !== undefined && {
+      unrestoredReplacements: result.unrestoredReplacements,
+    }),
   };
 }

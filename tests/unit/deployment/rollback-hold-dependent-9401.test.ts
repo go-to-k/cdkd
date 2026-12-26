@@ -229,6 +229,10 @@ describe('the refusal', () => {
     ).message;
     expect(message).toContain('re-run the rollback of the top-level stack');
     expect(message).not.toContain('pass --orphan');
+    expect(
+      leftDependencyHold('L', { failed: [], left: ['T'] }, 'P~C', { nestedChildStack: 'P~C' })
+        .message
+    ).toContain('Re-deploy the top-level stack');
   });
 
   it('reads nothing but a replacement still on its new copy', () => {
@@ -278,6 +282,14 @@ describe('the passes that decide a failed op before or beside T', () => {
     // A same-id copy keeps the id but not what the old configuration named.
     const sameId = { ...replacement, previousState: topic('t-new') };
     expect(orphanedReplacements([sameId], state, new Set(['T']))).toEqual(new Map([['T', 'left']]));
+    // A third id holding the old properties is another copy: still unrestored.
+    expect(
+      orphanedReplacements(
+        [replacement],
+        { T: { ...topic('t-later'), properties: { DisplayName: 't-old' } } },
+        new Set(['T'])
+      )
+    ).toEqual(new Map([['T', 'left']]));
     // ...unless an earlier run already put its old configuration back.
     const reverted = {
       ...sameId,
