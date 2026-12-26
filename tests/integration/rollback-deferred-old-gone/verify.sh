@@ -41,6 +41,11 @@ LISTED_BREAKER_NAME="${STACK}-listed-breaker"
 READ_ROLE="${STACK}-read-role"
 LISTED_A=""
 LISTED_B=""
+# Must match lib/rollback-deferred-old-gone-stack.ts's holdArm.
+HOLD_ROLE="${STACK}-hold-role"
+HOLD_READER="${STACK}-hold-reader"
+HOLD_BREAKER="${STACK}-hold-breaker"
+HOLD_BUCKET=""
 # Must match lib/rollback-deferred-old-gone-stack.ts's staleArm.
 STALE_NAME="${STACK}-stale"
 STALE_READER="${STACK}-stale-reader"
@@ -91,6 +96,10 @@ cleanup() {
   delete_bucket_whole "${LISTED_A}"
   delete_bucket_whole "${LISTED_B}"
   delete_role_whole "${READ_ROLE}"
+  aws ssm delete-parameter --name "${HOLD_READER}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${HOLD_BREAKER}" --region "${REGION}" >/dev/null 2>&1 || true
+  delete_bucket_whole "${HOLD_BUCKET}"
+  delete_role_whole "${HOLD_ROLE}"
   aws ssm delete-parameter --name "${STALE_READER}" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${STALE_BREAKER}" --region "${REGION}" >/dev/null 2>&1 || true
   delete_bucket_whole "${STALE_A}"
@@ -118,6 +127,7 @@ command -v jq >/dev/null || { echo "FAIL: jq required" >&2; exit 1; }
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 LISTED_A="cdkd-rdog-listed-a-${ACCOUNT_ID}-${REGION}"
 LISTED_B="cdkd-rdog-listed-b-${ACCOUNT_ID}-${REGION}"
+HOLD_BUCKET="cdkd-rdog-hold-${ACCOUNT_ID}-${REGION}"
 STALE_A="cdkd-rdog-stale-a-${ACCOUNT_ID}-${REGION}"
 STALE_B="cdkd-rdog-stale-b-${ACCOUNT_ID}-${REGION}"
 echo "==> Pre-run cleanup"; cleanup
@@ -285,37 +295,131 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"
 
+hold_reader_value() {
+  aws ssm get-parameter --name "${HOLD_READER}" --region "${REGION}" --query Parameter.Value --output text
+}
+
+echo "==> Phase 12: #9401 -- deploy HoldRole at path / and HoldReader, which names its ARN"
+env HOLD_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+HOLD_OLD_ARN=$(aws iam get-role --role-name "${HOLD_ROLE}" --query Role.Arn --output text)
+[ "$(aws iam get-role --role-name "${HOLD_ROLE}" --query Role.Path --output text)" = "/" ] ||
+  { echo "FAIL: premise: HoldRole ${HOLD_ROLE} is not at path /" >&2; exit 1; }
+[ "$(hold_reader_value)" = "${HOLD_OLD_ARN}" ] ||
+  { echo "FAIL: premise: HoldReader does not name ${HOLD_OLD_ARN}" >&2; exit 1; }
+
+echo "==> Phase 13: replace HoldRole deleting it first, move HoldReader onto it, and create HoldBucket, which names it, while HoldBreaker fails, under --no-rollback"
+set +e
+HFAIL_OUT=$(env HOLD_PHASE=fail node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --replace --yes 2>&1)
+HFAIL_RC=$?
+set -e
+printf '%s\n' "${HFAIL_OUT}"
+[ "${HFAIL_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 13 deploy succeeded; HoldBreaker was meant to fail it" >&2; exit 1; }
+grep -q 'HoldBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter HoldBreaker' <<<"${HFAIL_OUT}" || {
+  echo "FAIL: premise: the phase 13 deploy failed for another reason than HoldBreaker's refused value" >&2
+  exit 1
+}
+HFAIL_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${HFAIL_OUT}" | tr '\n' ' ' | tr -s ' ')
+grep -qF -- "--replace is set — deleting old HoldRole (${HOLD_ROLE}) first..." <<<"${HFAIL_FLAT}" || {
+  echo "FAIL: premise: HoldRole was not replaced deleting the old role first (wording drift?)" >&2
+  exit 1
+}
+HOLD_NEW_ARN=$(aws iam get-role --role-name "${HOLD_ROLE}" --query Role.Arn --output text)
+[ "$(aws iam get-role --role-name "${HOLD_ROLE}" --query Role.Path --output text)" = "/cdkd-9401/" ] ||
+  { echo "FAIL: premise: the new HoldRole is not at path /cdkd-9401/" >&2; exit 1; }
+[ "$(hold_reader_value)" = "${HOLD_NEW_ARN}" ] ||
+  { echo "FAIL: premise: HoldReader was not moved onto ${HOLD_NEW_ARN} before the failure" >&2; exit 1; }
+aws s3api head-bucket --bucket "${HOLD_BUCKET}" --region "${REGION}" >/dev/null ||
+  { echo "FAIL: premise: HoldBucket ${HOLD_BUCKET} was not created" >&2; exit 1; }
+
+echo "==> Phase 14: fill HoldBucket so the rollback cannot delete it"
+printf 'keeps the bucket' | aws s3 cp - "s3://${HOLD_BUCKET}/keep.txt" --region "${REGION}" >/dev/null
+
+echo "==> Phase 15: THE ARM -- cdkd rollback refuses HoldRole's reversal and holds HoldReader on the new role"
+set +e
+HRB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
+HRB_RC=$?
+set -e
+printf '%s\n' "${HRB_OUT}"
+HRB_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${HRB_OUT}" | tr '\n' ' ' | tr -s ' ')
+[ "${HRB_RC}" -ne 0 ] || { echo "FAIL: premise: the rollback succeeded; HoldBucket's delete was meant to fail" >&2; exit 1; }
+grep -qF "Not reversing the replacement of HoldRole: HoldBucket, whose copy stays after its rollback step failed" <<<"${HRB_FLAT}" ||
+  { echo "FAIL: premise: the rollback did not refuse HoldRole's reversal for the kept HoldBucket (wording drift?)" >&2; exit 1; }
+[ "$(aws iam get-role --role-name "${HOLD_ROLE}" --query Role.Path --output text)" = "/cdkd-9401/" ] ||
+  { echo "FAIL: premise: the refused reversal changed HoldRole" >&2; exit 1; }
+[ "$(hold_reader_value)" = "${HOLD_NEW_ARN}" ] ||
+  { echo "FAIL: the rollback put HoldReader back onto ${HOLD_OLD_ARN}, the old HoldRole it never restored (issue #9401)" >&2; exit 1; }
+grep -qF "Not reverting HoldReader: its configuration before the deploy names the copy of HoldRole from before it, and the reversal of HoldRole failed above" <<<"${HRB_FLAT}" ||
+  { echo "FAIL: the rollback did not say it holds HoldReader (issue #9401)" >&2; exit 1; }
+[ "$(state_json | jq -r '.resources.HoldReader.properties.Value')" = "${HOLD_NEW_ARN}" ] ||
+  { echo "FAIL: state does not keep HoldReader on the new role (issue #9401)" >&2; exit 1; }
+echo "    OK: HoldReader held on the new role while HoldRole's reversal is refused (rollback rc=${HRB_RC})"
+
+echo "==> Phase 15b: cdkd rollback --orphan HoldRole leaves HoldReader on the new role too (same role name, a new ARN)"
+set +e
+HOR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --orphan HoldRole --force 2>&1)
+HOR_RC=$?
+set -e
+printf '%s\n' "${HOR_OUT}"
+HOR_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${HOR_OUT}" | tr '\n' ' ' | tr -s ' ')
+[ "${HOR_RC}" -ne 0 ] || { echo "FAIL: premise: the --orphan rollback succeeded; HoldBucket's delete was meant to fail again" >&2; exit 1; }
+[ "$(hold_reader_value)" = "${HOLD_NEW_ARN}" ] ||
+  { echo "FAIL: --orphan HoldRole put HoldReader back onto ${HOLD_OLD_ARN}, an ARN no role holds (issue #9401)" >&2; exit 1; }
+grep -qF "Rollback: leaving HoldReader as the deploy left it: its configuration before the deploy names the copy of HoldRole from before it, and this rollback does not restore HoldRole" <<<"${HOR_FLAT}" ||
+  { echo "FAIL: the --orphan rollback did not say it leaves HoldReader (issue #9401)" >&2; exit 1; }
+echo "    OK: HoldReader left on the new role under --orphan HoldRole (rollback rc=${HOR_RC})"
+
+echo "==> Phase 16: empty HoldBucket; re-running the rollback reverses HoldRole, then HoldReader"
+aws s3 rm "s3://${HOLD_BUCKET}/keep.txt" --region "${REGION}" >/dev/null
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force ||
+  { echo "FAIL: the re-run of the rollback did not converge once HoldBucket could be deleted (issue #9401)" >&2; exit 1; }
+[ "$(aws iam get-role --role-name "${HOLD_ROLE}" --query Role.Path --output text)" = "/" ] ||
+  { echo "FAIL: the re-run did not put HoldRole back at path /" >&2; exit 1; }
+HOLD_BACK_ARN=$(aws iam get-role --role-name "${HOLD_ROLE}" --query Role.Arn --output text)
+[ "$(hold_reader_value)" = "${HOLD_BACK_ARN}" ] ||
+  { echo "FAIL: the re-run did not revert HoldReader onto the restored HoldRole (issue #9401)" >&2; exit 1; }
+assert_gone "HoldBucket survived the re-run" aws s3api head-bucket --bucket "${HOLD_BUCKET}" --region "${REGION}"
+echo "    OK: the re-run restored HoldRole and reverted HoldReader onto it"
+
+echo "==> Phase 17: Destroy + gone-probes"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_gone "role ${HOLD_ROLE} survived destroy" aws iam get-role --role-name "${HOLD_ROLE}"
+assert_gone "SSM parameter ${HOLD_READER} survived destroy" aws ssm get-parameter --name "${HOLD_READER}" --region "${REGION}"
+assert_gone "SSM parameter ${HOLD_BREAKER} exists" aws ssm get-parameter --name "${HOLD_BREAKER}" --region "${REGION}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+echo "    OK: destroyed clean"
+
 journal_json() {
   aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - 2>/dev/null || true
 }
 
-echo "==> Phase 12: #9435 -- deploy StaleSub, which subscribes a queue to a topic"
+echo "==> Phase 18: #9435 -- deploy StaleSub, which subscribes a queue to a topic"
 env STALE_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SUB_A=$(state_json | jq -r '.resources.StaleSub.physicalId')
 [ "$(aws sns get-subscription-attributes --subscription-arn "${SUB_A}" --region "${REGION}" --query Attributes.RawMessageDelivery --output text)" = "false" ] ||
   { echo "FAIL: premise: StaleSub ${SUB_A} is not live with RawMessageDelivery false" >&2; exit 1; }
 
-echo "==> Phase 13: set StaleSub's RawMessageDelivery in place while StaleBreaker fails, under --no-rollback"
+echo "==> Phase 19: set StaleSub's RawMessageDelivery in place while StaleBreaker fails, under --no-rollback"
 set +e
 SFAIL1_OUT=$(env STALE_PHASE=inplace node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --yes 2>&1)
 SFAIL1_RC=$?
 set -e
 printf '%s\n' "${SFAIL1_OUT}"
-[ "${SFAIL1_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 13 deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
+[ "${SFAIL1_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 19 deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
 grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${SFAIL1_OUT}" ||
-  { echo "FAIL: premise: the phase 13 deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
+  { echo "FAIL: premise: the phase 19 deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
 [ "$(journal_json | jq -r --arg a "${SUB_A}" '[.segments[-1].operations[]? | select(.logicalId == "StaleSub" and .changeType == "UPDATE" and .physicalId == $a and .previousState.physicalId == $a)] | length')" = "1" ] ||
   { echo "FAIL: premise: the journal does not hold StaleSub's in-place update of ${SUB_A}: $(journal_json | jq -c '[.segments[]?.operations[]? | select(.logicalId == "StaleSub")]')" >&2; exit 1; }
 
-echo "==> Phase 14: add a FilterPolicy and its scope (re-created delete-first under a new ARN), create StaleReader naming it and rename StaleListed to name StaleReader, while StaleBreaker fails, under --no-rollback"
+echo "==> Phase 20: add a FilterPolicy and its scope (re-created delete-first under a new ARN), create StaleReader naming it and rename StaleListed to name StaleReader, while StaleBreaker fails, under --no-rollback"
 set +e
 SFAIL2_OUT=$(env STALE_PHASE=replace node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --force-stateful-recreation --yes 2>&1)
 SFAIL2_RC=$?
 set -e
 printf '%s\n' "${SFAIL2_OUT}"
-[ "${SFAIL2_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 14 deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
+[ "${SFAIL2_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 20 deploy succeeded; StaleBreaker was meant to fail it" >&2; exit 1; }
 grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${SFAIL2_OUT}" ||
-  { echo "FAIL: premise: the phase 14 deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
+  { echo "FAIL: premise: the phase 20 deploy failed for another reason than StaleBreaker's refused value" >&2; exit 1; }
 grep -qF "Old StaleListed (${STALE_A}) was not deleted: the deploy failed first" <<<"${SFAIL2_OUT}" ||
   { echo "FAIL: premise: StaleListed was not replaced with its old copy's delete deferred (wording drift?)" >&2; exit 1; }
 SUB_B=$(state_json | jq -r '.resources.StaleSub.physicalId')
@@ -330,12 +434,12 @@ assert_gone "premise: StaleSub's old subscription ${SUB_A} was not deleted first
 [ "$(aws ssm get-parameter --name "${STALE_READER}" --region "${REGION}" --query Parameter.Value --output text)" = "${SUB_B}" ] ||
   { echo "FAIL: premise: StaleReader does not name ${SUB_B}" >&2; exit 1; }
 
-echo "==> Phase 15: delete the old bucket out of band, and fill the new one so the rollback cannot delete it"
+echo "==> Phase 21: delete the old bucket out of band, and fill the new one so the rollback cannot delete it"
 aws s3api delete-bucket --bucket "${STALE_A}" --region "${REGION}"
 assert_gone "premise: the old bucket ${STALE_A} is still there" aws s3api head-bucket --bucket "${STALE_A}" --region "${REGION}"
 printf 'keeps the bucket' | aws s3 cp - "s3://${STALE_B}/keep.txt" --region "${REGION}" >/dev/null
 
-echo "==> Phase 16: THE ARM -- cdkd rollback holds StaleSub's new copy, and the older segment's in-place update leaves it recorded"
+echo "==> Phase 22: THE ARM -- cdkd rollback holds StaleSub's new copy, and the older segment's in-place update leaves it recorded"
 set +e
 SRB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
 SRB_RC=$?
@@ -358,7 +462,7 @@ assert_gone "the rollback journal ${JOURNAL_KEY} was kept; both segments should 
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 echo "    OK: StaleSub stays recorded on its newer copy ${SUB_B}, which is live and untouched"
 
-echo "==> Phase 17: empty the new bucket; the next deploy converges"
+echo "==> Phase 23: empty the new bucket; the next deploy converges"
 aws s3 rm "s3://${STALE_B}/keep.txt" --region "${REGION}" >/dev/null
 env STALE_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes
 SUB_C=$(state_json | jq -r '.resources.StaleSub.physicalId')
@@ -373,7 +477,7 @@ assert_gone "StaleReader survived the next deploy" aws ssm get-parameter --name 
 [ "$(state_json | jq -r '.resources.StaleReader // "<absent>"')" = "<absent>" ] ||
   { echo "FAIL: state still records StaleReader after the next deploy" >&2; exit 1; }
 
-echo "==> Phase 18: Destroy + gone-probes"
+echo "==> Phase 24: Destroy + gone-probes"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone "subscription ${SUB_C} survived destroy" aws sns get-subscription-attributes --subscription-arn "${SUB_C}" --region "${REGION}"
 assert_gone "topic ${STALE_NAME} survived destroy" aws sns get-topic-attributes --topic-arn "arn:aws:sns:${REGION}:${ACCOUNT_ID}:${STALE_NAME}" --region "${REGION}"
@@ -384,4 +488,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"
 
-echo "[verify] PASS — rollback-deferred-old-gone (cdkd rollback re-creates a deleted old role before its readers; keeps what a listed copy reads, and what that reads; an older in-place update leaves a held newer copy recorded)"
+echo "[verify] PASS — rollback-deferred-old-gone (cdkd rollback re-creates a deleted old role before its readers; keeps what a listed copy reads, and what that reads; holds a reader of a replacement whose reversal is refused; an older in-place update leaves a held newer copy recorded)"

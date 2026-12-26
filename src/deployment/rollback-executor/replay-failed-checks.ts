@@ -10,7 +10,13 @@ import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import type { RevisionMoves } from './revision-readers.js';
 import type { NewCopyVerdict } from './plan/new-copy.js';
-import { type RollbackExecutorContext, type FailedOperation } from './types.js';
+import {
+  type RollbackExecutorContext,
+  type FailedOperation,
+  type FailedOpActionKind,
+} from './types.js';
+import { recordUnderIdIsNotOwn } from './plan.js';
+import type { UnrestoredReplacements } from './unrestored-replacements.js';
 import {
   askForeignHolder,
   createdResourceStillThere,
@@ -92,6 +98,28 @@ export function ownRecord(
   return Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
 }
 
+/** Whether the op's outcome is its own record's, for `RollbackInlinePolicyWriters.noteOutcome`. */
+export function failedOpSettledItsRecord(
+  op: FailedOperation,
+  action: FailedOpActionKind,
+  stateResources: Record<string, ResourceState>,
+  recordBefore: ResourceState | undefined,
+  pending: ReadonlySet<FailedOperation>
+): boolean {
+  return (
+    action === 'skip-failed-noop' ||
+    action === 'skip-failed-mismatch' ||
+    action === 'skip-failed-superseded' ||
+    action === 'skip-failed-replaced-deleted' ||
+    ownRecord(stateResources, op.logicalId) !== recordBefore ||
+    (recordUnderIdIsNotOwn(op, stateResources) &&
+      !pending.has(op) &&
+      (action === 'delete-failed-create' ||
+        action === 'delete-failed-create-with-final-snapshot' ||
+        action === 'orphan-failed-create-retain'))
+  );
+}
+
 export function withKeysFrom(
   bag: Record<string, unknown>,
   source: Record<string, unknown> | undefined,
@@ -140,6 +168,8 @@ export interface ReplayFailedOperationsOptions {
   ownUpdateAsSent?: ReadonlyMap<string, OwnUnsettled>;
   revisionMoves?: RevisionMoves;
   unrestoredSecrets?: ReadonlySet<string> | undefined;
+  /** Replacements the completed-op replay did not restore: a revert naming their old copy waits. */
+  unrestoredReplacements?: UnrestoredReplacements | undefined;
   /** Resolvers a reverted schema must not re-create: orphaned, or with a completed op to revert. */
   leaveResolvers?: ReadonlySet<string>;
   /** Nested stacks `--orphan` names. */

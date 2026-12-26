@@ -39,12 +39,27 @@ export function noteEarlierReplayCopy(
     typeof op.physicalId === 'string' &&
     forwardRecord?.physicalId !== op.physicalId &&
     forwardRecord?.physicalId !== op.previousState?.physicalId &&
-    classifyRollbackOp(op, stateResources, orphanLogicalIds) === 'skip-mismatch'
+    classifyRollbackOp(
+      op,
+      withoutReplayEvidence(stateResources, op.logicalId),
+      orphanLogicalIds
+    ) === 'skip-mismatch'
   ) {
     ctx.logger.debug(
       safeMsg`  Rollback: ${safe(op.logicalId)} reads the copy an earlier replay put back`
     );
   }
+}
+
+/** The record without what an earlier replay left on it: its moves and its re-create stamp. */
+function withoutReplayEvidence(
+  stateResources: Record<string, ResourceState>,
+  logicalId: string
+): Record<string, ResourceState> {
+  const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
+  if (record?.recreatedFrom === undefined) return stateResources;
+  const { recreatedFrom: _evidence, ...rest } = record;
+  return { ...stateResources, [logicalId]: rest };
 }
 
 /**
