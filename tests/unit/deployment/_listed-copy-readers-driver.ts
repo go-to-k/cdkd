@@ -90,6 +90,10 @@ export interface Scenario {
   unlistableTarget?: boolean;
   /** T's record depends on A, which the failed deploy also created. */
   targetReadsCreated?: boolean;
+  /** T's replacement deleted the old copy before creating the new one. */
+  deleteFirst?: boolean;
+  /** With the `deferred` source: L's re-adopt cannot delete its new copy. */
+  readoptFails?: boolean;
 }
 
 export const T_NEW = 't-new';
@@ -110,7 +114,10 @@ export async function runScenario(sc: Scenario) {
       physicalId: T_NEW,
     });
   } else {
-    ops.push(replacementOp('T', 't', sc.arm === 'readopt'));
+    ops.push({
+      ...replacementOp('T', 't', sc.arm === 'readopt'),
+      ...(sc.deleteFirst === true && { oldDeletedBeforeCreate: true }),
+    });
     if (sc.arm === 'readopt') live.add('t-old');
     if (sc.arm === 'inline') state['Twin'] = rec('t-old');
     if (sc.arm === 'renamed') {
@@ -165,6 +172,7 @@ export async function runScenario(sc: Scenario) {
     baseRows.push({ logicalId: 'L', supersededAt: 1, state: rec('l-old', ['T']) });
     state['L'] = rec(L_NEW);
     live.add(L_NEW).add('l-old');
+    if (sc.readoptFails === true) failFor.add(L_NEW);
   } else {
     ops.push(replacementOp('L', 'l', sc.source === 'residue'));
     state['L'] = rec(L_NEW, ['T']);

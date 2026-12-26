@@ -110,6 +110,40 @@ describe('a reversal whose new copy cannot be listed (#9390)', () => {
   }
 });
 
+describe('a delete-first reversal (#9390)', () => {
+  it('refuses rather than deleting the new copy a listed copy reads', async () => {
+    const run = await runScenario({
+      arm: 'inline',
+      source: 'loaded',
+      shape: 'unheld',
+      automatic: false,
+      deleteFirst: true,
+    });
+    expect(run.deleted).not.toContain(T_NEW);
+    expect(run.state['T']?.physicalId).toBe(T_NEW);
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining('Not reversing the replacement of T: L, whose other copy')
+    );
+  });
+});
+
+describe('an old copy the rollback fails to take back (#9390)', () => {
+  it('keeps what it reads through its failed op, not its listing', async () => {
+    const run = await runScenario({
+      arm: 'create',
+      source: 'deferred',
+      shape: 'restored',
+      automatic: false,
+      readoptFails: true,
+    });
+    expect(run.deleted).not.toContain(T_NEW);
+    expect(run.state['T']?.physicalId).toBe(T_NEW);
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining('Not deleting created T yet: L did not revert')
+    );
+  });
+});
+
 describe('a re-adopt whose new copy cannot be listed (#9390)', () => {
   it('refuses while a listed copy uses it, keeping the new copy', async () => {
     const run = await runScenario({
