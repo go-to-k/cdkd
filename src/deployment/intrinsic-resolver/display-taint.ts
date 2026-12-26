@@ -2,9 +2,13 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import { MIN_NEEDLE_LENGTH, type RecordedSecretValues } from '../secret-redaction.js';
 import { logOnlyValuesOf, recordLogOnlyValue } from '../secret-redaction/log-only.js';
-import { attributionRefusedParameters } from '../secret-redaction/nested-stack/parameter-tables.js';
+import {
+  attributionRefusedParameters,
+  cutSecretParameters,
+} from '../secret-redaction/nested-stack/parameter-tables.js';
 import { literalTextHoldsSubFloorSecret } from '../secret-redaction/positions.js';
 import { readsNoEchoSource } from '../secret-redaction/noecho-leaves.js';
+import { holdsSplit, noteSecretCut } from '../secret-redaction/holds-split.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { boundPrintingBags } from '../resource-secrets-scope.js';
 import {
@@ -43,6 +47,11 @@ export function parameterDisplayTainted(
   value: unknown,
   context: ResolverContext | undefined
 ): boolean {
+  const inherited = context?.inheritedSecrets;
+  // By name, before the value: a coerced `Number` holds no text.
+  if (inherited !== undefined && cutSecretParameters.get(inherited)?.has(name) === true) {
+    return true;
+  }
   const leaves = stringLeaves(value);
   if (leaves.length === 0) return false;
   if (
@@ -51,7 +60,6 @@ export function parameterDisplayTainted(
   ) {
     return true;
   }
-  const inherited = context?.inheritedSecrets;
   if (
     inherited !== undefined &&
     attributionRefusedParameters.get(inherited)?.get(name) === 'sub-floor' &&
@@ -203,8 +211,14 @@ export function withDisplayScope<T>(
 ): Promise<T> | undefined {
   const names = displayTaintedNames(context);
   // With no tainted names, still open the scope if the preview holds a tainted export or output,
-  // so a read of one can taint the enclosing calls.
-  if (names.size === 0 && crossStackTaintOf(context)?.holdsAnyTaint() !== true) return undefined;
+  // or the node can cut a secret, so either can taint the enclosing calls.
+  if (
+    names.size === 0 &&
+    crossStackTaintOf(context)?.holdsAnyTaint() !== true &&
+    !holdsSplit(node)
+  ) {
+    return undefined;
+  }
   const tainted =
     names.size > 0 &&
     readsNoEchoSource(node, {
@@ -217,8 +231,17 @@ export function withDisplayScope<T>(
 export function markCrossStackReadTainted(): void {
   const own = scope.getStore();
   if (own !== undefined) own.crossStackRead = true;
-  for (let frame = own; frame !== undefined; frame = frame.parent) {
-    frame.tainted = true;
+  markSecretCut(true);
+}
+
+/**
+ * A piece below the floor leaves its `Fn::Split` only through the intrinsics around it. `taint`
+ * masks their operands; a cut a twin can mask is only noted, for the nested parameter it feeds.
+ */
+export function markSecretCut(taint: boolean): void {
+  for (let frame = scope.getStore(); frame !== undefined; frame = frame.parent) {
+    if (taint) frame.tainted = true;
+    noteSecretCut(frame.node);
   }
 }
 

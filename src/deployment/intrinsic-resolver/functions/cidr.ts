@@ -2,6 +2,8 @@ import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolve
 import { logOperand, maskValueLeaves } from '../masking-display.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { type ResolverContext } from '../support.js';
+import { logTextOfLeaf } from '../masking.js';
+import { SECRET_MASK } from '../../secret-redaction.js';
 
 export async function resolveCidr(
   resolver: IntrinsicFunctionResolver,
@@ -73,8 +75,13 @@ export async function resolveCidr(
 
   // Keep both masks: redundant only while `results` holds computed values; the leaf walk still
   // works if that changes.
+  // Computed from the block, so a masked span of it masks every result.
+  const shown =
+    logTextOfLeaf(resolver, ipBlock, context) !== ipBlock
+      ? SECRET_MASK
+      : JSON.stringify(maskValueLeaves(resolver, results, context));
   resolver.logger.debug(
-    `Fn::Cidr result: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, results, context)), context, { render: 'plain' })}`
+    `Fn::Cidr result: ${logOperand(resolver, shown, context, { render: 'plain' })}`
   );
   return results;
 }

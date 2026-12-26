@@ -210,9 +210,8 @@ describe('(b) Fn::Split over a NoEcho value records its pieces as log-only needl
     expect(maskSecretsInText(FIRST, inherited)).toBe(FIRST);
   });
 
-  it('leaves an Fn::Join over an EMPTY-delimiter split character-spaced (a documented residual)', async () => {
-    // The split line is masked; a Join re-assembling the characters with a
-    // separator prints them, since no character is a needle.
+  it('masks an Fn::Join over an EMPTY-delimiter split character-spaced (go-to-k/cdkd#9408)', async () => {
+    // No character is a needle: the cut taints the display frames around it.
     const bag: RecordedSecretValues = new Map();
     await new IntrinsicFunctionResolver().resolve(
       { 'Fn::Join': ['-', { 'Fn::Split': ['', { Ref: 'Secret' }] }] },
@@ -220,7 +219,8 @@ describe('(b) Fn::Split over a NoEcho value records its pieces as log-only needl
     );
     const split = logLines.find((l) => l.includes('Resolved Fn::Split'))!;
     expect(split).not.toContain('"h"');
-    expect(lines()).toContain('h-u-n-t-e-r-2-z-z');
+    expect(lines()).not.toContain('h-u-n');
+    expect(lines()).toContain('Resolved Fn::Join: ***');
   });
 
   it('records nothing for a parameter that is not NoEcho (negative control)', async () => {

@@ -21,6 +21,14 @@ class SplitChild extends cdk.NestedStack {
       type: 'String',
       value: cdk.Fn.select(0, listIn.valueAsList),
     });
+    // go-to-k/cdkd#9408: one character of a NoEcho value, handed down by the parent.
+    const charIn = new cdk.CfnParameter(this, 'CharIn', { type: 'String' });
+    charIn.overrideLogicalId('CharIn');
+    new ssm.CfnParameter(this, 'CharChildConsumer', {
+      name: `cdkd-test-noecho-charchild-${cdk.Stack.of(this).account}`,
+      type: 'String',
+      value: charIn.valueAsString,
+    });
   }
 }
 
@@ -147,8 +155,25 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
       value: 'split-alias-probe-value',
       exportName: cdk.Fn.select(0, pieces),
     });
+    // go-to-k/cdkd#9408: `Fn::Split ""` cuts the value into characters no value scan can mask.
+    const charToken = new cdk.CfnParameter(this, 'NoEchoCharToken', {
+      type: 'String',
+      noEcho: true,
+      default: process.env['CDKD_TEST_NOECHO_CHAR_TOKEN'] ?? 'qzx7',
+    });
+    const firstChar = cdk.Fn.select(0, cdk.Fn.split('', charToken.valueAsString));
+    const charCut = new cdk.CfnCondition(this, 'NoEchoCharCut', {
+      expression: cdk.Fn.conditionEquals(firstChar, 'none'),
+    });
+    charCut.overrideLogicalId('NoEchoCharCut');
+    const gated = new ssm.CfnParameter(this, 'NoEchoCharGated', {
+      name: `cdkd-test-noecho-chargated-${account}`,
+      type: 'String',
+      value: 'gated',
+    });
+    gated.cfnOptions.condition = charCut;
     new SplitChild(this, 'SplitChild', {
-      parameters: { ListIn: splitToken.valueAsString },
+      parameters: { ListIn: splitToken.valueAsString, CharIn: firstChar },
     });
 
     if (process.env['CDKD_TEST_NOECHO_SNAPSHOT'] === 'true') {

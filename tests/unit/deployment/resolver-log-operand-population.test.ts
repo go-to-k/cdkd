@@ -114,7 +114,8 @@ const NOT_AN_OPERAND: Readonly<Record<string, string>> = {
   'cfnExport.exportingStackId': PRODUCER,
   'displayMasked(this, regionText, context)': 'a region the `producerRegions` option names (CLI input)',
   'this.deps.resolverRegion': "the resolver's own region (operator --region or a state field)",
-  'displaySafe(loggedTarget)': 'the region a region-scoped client set targets, display-safe',
+  'displaySafe(shownTarget)':
+    'the region a region-scoped client set targets, display-safe, `***` in a tainted frame',
   'displayIdent(roleArn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS })':
     'the RoleArn argument, refused unless it is a literal template string',
   'displayIdent(readRoleArn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS, })':
@@ -125,9 +126,6 @@ const NOT_AN_OPERAND: Readonly<Record<string, string>> = {
   'missingWhere(resolver)': "the resolver's own region, its masked log text where it has one",
   'dynamic-ref-lookups.ts: answer': ERROR,
   'dynamic-ref-lookups.ts: service': "the typed reference service ('ssm' | 'ssm-secure')",
-  // An index over `AWS::StackId` only, gated on `loggedPosition === String(position)`.
-  'publicText ? publicIndexPosition(resolver, resolvedIndex, context) : selectIndexPosition(resolvedIndex)':
-    'a Select index no mask altered, over AWS::StackId only',
   'base64.ts: SECRET_MASK': 'the mask itself',
   'allStacks.length': COUNT,
   'resolvedList.length': COUNT,

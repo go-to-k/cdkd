@@ -34,6 +34,7 @@ import {
 import { markNonRetryable } from '../retryable-errors.js';
 import { AWS_NO_VALUE } from './ref-values.js';
 import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
+import { markSecretCut, operandDisplayTainted } from './display-taint.js';
 import { boundValueScope, cfnIndexOfText, isPublicIndexText } from '../scalar-spelling.js';
 import {
   splitOutsideDynamicReferences,
@@ -285,7 +286,7 @@ export async function resolveSelect(
     }
     if (tail === undefined && loggedPosition === String(position) && readsStackId(list)) {
       resolver.logger.warn(
-        `Fn::Select: index ${position} out of bounds (array length: ${resolvedList.length}) ` +
+        `Fn::Select: index ${logOperand(resolver, String(position), context, { render: () => loggedPosition })} out of bounds (array length: ${resolvedList.length}) ` +
           "over this stack's AWS::StackId, which ends in `cdkd` because the stack was first " +
           'deployed before cdkd derived it from a UUID; the value is a placeholder'
       );
@@ -543,16 +544,25 @@ export async function resolveSplit(
       result
     );
   }
-  // An empty delimiter yields characters no needle can mask: if the value holds a masked needle,
-  // print `***`. Per-character log twins would move state.
-  const pieceTwins =
-    String(delimiter) === '' &&
-    maskRenderedNeedlesForLog(resolver, resolvedValue, lineContext) !== resolvedValue
-      ? result.map(() => SECRET_MASK)
-      : splitLogTwins(resolver, resolvedValue, delimiter, result, context);
+  const holdsSecret =
+    maskRenderedNeedlesForLog(resolver, resolvedValue, lineContext) !== resolvedValue;
+  // An empty delimiter yields characters no needle can mask: print `***`. Per-character log twins
+  // would move state.
+  const characterCut = String(delimiter) === '' && holdsSecret;
+  const pieceTwins = characterCut
+    ? result.map(() => SECRET_MASK)
+    : splitLogTwins(resolver, resolvedValue, delimiter, result, context);
   resolver.logger.debug(
     `Resolved Fn::Split: split by ${logOperand(resolver, String(delimiter), lineContext, { render: (text) => splitDelimiterRender(resolver, text, lineContext) })} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, pieceTwins, lineContext)), lineContext, { structured: true })}`
   );
+  // Twins mask the other pieces where they print; a nested parameter fed one reads the note.
+  if (
+    holdsSecret ||
+    pieceTwins.some((twin, index) => twin !== result[index]) ||
+    operandDisplayTainted(context)
+  ) {
+    markSecretCut(characterCut);
+  }
   return (await resolvePickedText(resolver, result, from, context, splitSource)) as unknown[];
 }
 
