@@ -111,26 +111,14 @@ export function heldParameterTexts(
   return held;
 }
 
-const selectedPositions = new WeakMap<object, number>();
-
-/** `resolveSelect` notes each position it validated, keyed by its `Fn::Select` node. */
-export function noteSelectedPosition(selectSource: object, position: number): void {
-  selectedPositions.set(selectSource, position);
-}
-
-function indexPosition(value: unknown): number | undefined {
-  if (typeof value === 'number') return Number.isInteger(value) && value >= 0 ? value : undefined;
-  return typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value) ? Number(value) : undefined;
-}
-
 /**
  * A `Ref` to a held parameter, or an `Fn::Select` over one, compares by its text. Nothing is
- * resolved again: the index is the position `resolveSelect` noted, an index from AWS read once.
+ * resolved again: the index is the position `resolveSelect` noted in this evaluation.
  */
 export function heldOperandText(
   operand: unknown,
   held: ReadonlyMap<string, string | readonly string[]> | undefined,
-  parameters: Readonly<Record<string, unknown>> | undefined
+  positions: WeakMap<object, number> | undefined
 ): string | readonly string[] | undefined {
   if (held === undefined || held.size === 0) return undefined;
   if (operand === null || typeof operand !== 'object' || Array.isArray(operand)) return undefined;
@@ -139,16 +127,7 @@ export function heldOperandText(
   if (typeof record['Ref'] === 'string') return held.get(record['Ref']);
   const select = record['Fn::Select'];
   if (!Array.isArray(select) || select.length !== 2) return undefined;
-  const [index, list] = select as [unknown, unknown];
-  const texts = heldOperandText(list, held, parameters);
-  if (!Array.isArray(texts)) return undefined;
-  const ref = (index as { Ref?: unknown } | null)?.Ref;
-  const at =
-    selectedPositions.get(record) ??
-    indexPosition(
-      typeof ref === 'string' && parameters !== undefined && Object.hasOwn(parameters, ref)
-        ? parameters[ref]
-        : index
-    );
-  return at === undefined ? undefined : (texts as readonly string[])[at];
+  const texts = heldOperandText(select[1], held, positions);
+  const at = positions?.get(record);
+  return Array.isArray(texts) && at !== undefined ? (texts as readonly string[])[at] : undefined;
 }

@@ -221,6 +221,7 @@ export async function evaluateConditions(
     ...maskingContext,
     ...(conditionParameters !== context.parameters && { parameters: conditionParameters! }),
     heldParameterTexts: heldTexts,
+    selectedPositions: new WeakMap<object, number>(),
   };
 
   const inProgress = new Set<string>();

@@ -158,6 +158,31 @@ describe('a Number parameter as an Fn::Select index in a condition', () => {
     expect(got['C']).toBe(true);
   });
 
+  it('a template evaluated again at another index reads that evaluation’s position', async () => {
+    const template = {
+      Parameters: { L: { Type: 'List<Number>' }, Key: { Type: 'String' } },
+      Mappings: { At: { A: { I: 0 }, B: { I: 1 } } },
+      Conditions: {
+        C: {
+          'Fn::Equals': [{ 'Fn::Select': [{ 'Fn::FindInMap': ['At', { Ref: 'Key' }, 'I'] }, { Ref: 'L' }] }, '01'],
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const verdict = async (key: string): Promise<boolean | undefined> => {
+      const supplied = { L: '01, 1.0', Key: key };
+      return (
+        await resolver.evaluateConditions({
+          template,
+          resources: {},
+          parameters: await resolver.resolveParameters(template, supplied),
+          suppliedParameterTexts: supplied,
+        })
+      )['C'];
+    };
+    expect([await verdict('A'), await verdict('B'), await verdict('A')]).toEqual([true, false, true]);
+  });
+
   it('a List<Number> member given "01" selects by its value too', async () => {
     const template = {
       Parameters: { L: { Type: 'List<Number>' } },
