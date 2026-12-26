@@ -124,7 +124,7 @@ describe("the deploy's re-point before a provider's old delete (#9386)", () => {
   });
 
   it('a retry after a kept re-point puts it back, then re-points at its own copy', async () => {
-    const { repoint, resources, host, run } = setup();
+    const { repoint, resources, host, run, bodies } = setup();
     await expect(
       repoint.settling(
         (async () => {
@@ -135,6 +135,9 @@ describe("the deploy's re-point before a provider's old delete (#9386)", () => {
     ).rejects.toThrow('InternalFailure');
     const second: ReplacementCopy = { physicalId: 'role-c', attributes: { Arn: 'arn-c' } };
     await repoint.settling(repoint.beforeOldDelete(second));
+    const saved = bodies.at(-1)!;
+    expect(saved.resources['Role']!.physicalId).toBe('role-c');
+    expect(supersededResourcesOf(saved).map((e) => e.state.physicalId)).toEqual(['role-a']);
     expect(resources['Role']!.physicalId).toBe('role-c');
     expect(supersededResourcesOf(host)).toEqual([]);
     // The deploy's own map of what it listed must not keep the first try's entry.
