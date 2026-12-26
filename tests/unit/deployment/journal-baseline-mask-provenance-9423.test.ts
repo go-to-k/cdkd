@@ -308,6 +308,89 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
     expect(literal.properties?.[key]).toBe(`${PREFIX}a`);
   });
 
+  it('a piece of a nested Fn::Split stays masked', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const split = (by: string, of: unknown) => ({ 'Fn::Split': [by, of] });
+    const template = {
+      ...newTemplate(type, key),
+      Outputs: {
+        P: { Value: { 'Fn::Select': [0, split(':', { 'Fn::Select': [1, split('|', { Ref: 'Tok' })] })] } },
+      },
+    } as unknown as CloudFormationTemplate;
+    const engine = engineFor(type, key);
+    engine.noEchoRun.constructPathTemplate = template;
+    settleParameters(engine, template, { Tok: 'alpha9423|bravo9423:charlie9423' });
+    engine.secretsRun.perResourceSecrets.set('R', new Map());
+    expect(journaled(engine, type, { [key]: 'old-bravo9423' }).properties?.[key]).toBe('***');
+  });
+
+  it("a parent stack's secret handed to a nested child stays masked", () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const parent = 'parent9423secret';
+    const engine = new DeployEngine(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { dryRun: false, inheritedSecrets: new Map([[parent, parent]]) } as never,
+      'us-east-1'
+    );
+    const template = newTemplate(type, key);
+    engine.noEchoRun.constructPathTemplate = template;
+    settleParameters(engine, template, { Tok: SECRET });
+    engine.secretsRun.perResourceSecrets.set('R', new Map());
+    engine.secretsRun.perResourceResolvedType.set('R', type);
+    engine.attemptedResolvedProps.set('R', { [key]: PREFIX + SECRET });
+    expect(journaled(engine, type, { [key]: `x-${parent}` }).properties?.[key]).toBe('***');
+  });
+
+  it('an attribute named by an expression keeps the position masked', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const engine = engineFor(type, key);
+    engine.noEchoRun.constructPathTemplate = {
+      Parameters: { Tok: { Type: 'String', NoEcho: true }, Which: { Type: 'String' } },
+      Resources: {
+        Src: { Type: 'Custom::Src', Properties: {} },
+        R: {
+          Type: type,
+          Properties: {
+            [key]: { 'Fn::Join': ['-', [{ Ref: 'Tok' }, { 'Fn::GetAtt': ['Src', { Ref: 'Which' }] }]] },
+          },
+        },
+      },
+    } as never;
+    expect(journaled(engine, type, { [key]: `${PREFIX}a` }).properties?.[key]).toBe('***');
+  });
+
+  it('an observed list AWS reordered is tested whole', () => {
+    const type = 'AWS::Test::Thing9423';
+    const engine = engineFor(type, 'Names');
+    engine.noEchoRun.constructPathTemplate = {
+      Parameters: { Tok: { Type: 'String', NoEcho: true } },
+      Resources: { R: { Type: type, Properties: { Names: ['pub', { Ref: 'Tok' }] } } },
+    } as never;
+    engine.attemptedResolvedProps.set('R', { Names: ['pub', SECRET] });
+    const [op] = redactOperationsForJournal(engine.rollbackDeps(), [
+      {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: type,
+        physicalId: 'p',
+        previousState: {
+          physicalId: 'p',
+          resourceType: type,
+          properties: { Names: ['pub', 'old-public'] },
+          observedProperties: { Names: [SECRET, 'pub'] },
+          attributes: {},
+          dependencies: [],
+          noEchoLeaves: [],
+        },
+      } as unknown as CompletedOperation,
+    ]);
+    expect(JSON.stringify(op)).not.toContain(SECRET);
+  });
+
   it('a position a held reference or a NoEcho attribute also fills stays masked', () => {
     const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
     const held = engineFor(type, key);

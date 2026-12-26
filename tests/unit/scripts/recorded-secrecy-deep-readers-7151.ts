@@ -324,6 +324,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9423: a hit keeps the position masked and listed as before; only a miss may leave an earlier public leaf in the clear, so a wrong yes masks more",
   },
+  "src/deployment/deploy-engine/noecho/earlier-public-leaves.ts#withoutEarlierPublicLeaves#holdsMaskLeaf(subtree)": {
+    count: 1,
+    why: "go-to-k/cdkd#9423: a hit keeps the position masked and listed as before; only a miss may leave an earlier public leaf in the clear, so a wrong yes masks more",
+  },
   "src/deployment/deploy-engine/noecho/earlier-public-leaves.ts#withoutEarlierPublicLeaves#holdsMaskLeaf(valueAtCoordinate(persisted, coordinate))": {
     count: 1,
     why: "go-to-k/cdkd#9423: a hit keeps the position masked and listed as before; only a miss may leave an earlier public leaf in the clear, so a wrong yes masks more",

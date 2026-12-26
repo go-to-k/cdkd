@@ -13,7 +13,7 @@ import { isWrittenFromDeployedTemplate } from '../../masked-property-fingerprint
 import { keyOrderFreeJson } from '../../deploy-value-equality.js';
 import type { NoEchoDeps } from '../noecho.js';
 
-/** Each value of the named parameters as sent, its list joins and its literal `Fn::Split` pieces. */
+/** Each value of the named parameters as sent, and its literal `Fn::Split` pieces. */
 export function noEchoParameterTextsOf(
   template: CloudFormationTemplate,
   values: Readonly<Record<string, unknown>>,
@@ -23,20 +23,22 @@ export function noEchoParameterTextsOf(
   const delimiters = literalSplitDelimitersOf(template, names);
   const add = (leaf: unknown): void => {
     if (typeof leaf !== 'string' && typeof leaf !== 'number' && typeof leaf !== 'boolean') return;
-    const text = String(leaf);
-    texts.add(text);
-    for (const delimiter of delimiters) {
-      if (delimiter !== '' && text.includes(delimiter))
-        for (const p of text.split(delimiter)) texts.add(p);
+    // Nested splits cut a piece again, so every piece is split by every delimiter.
+    const pending = [String(leaf)];
+    while (pending.length > 0) {
+      const text = pending.pop()!;
+      if (texts.has(text)) continue;
+      texts.add(text);
+      for (const delimiter of delimiters) {
+        if (delimiter !== '' && text.includes(delimiter)) pending.push(...text.split(delimiter));
+      }
     }
   };
   for (const name of names) {
     if (!Object.hasOwn(values, name)) continue;
     const value = values[name];
-    if (Array.isArray(value)) {
-      for (const element of value) add(element);
-      add(value.map((element: unknown) => String(element)).join(','));
-    } else add(value);
+    if (Array.isArray(value)) for (const element of value) add(element);
+    else add(value);
   }
   return texts;
 }
@@ -78,8 +80,23 @@ export function readsBeyondPlainParameters(node: unknown, sources: NoEchoPositio
   const conditions = sources.conditions !== undefined && { conditions: sources.conditions };
   return (
     readsNoEchoSource(node, { ...sources, parameters: new Set() }) ||
-    (held.size > 0 && readsNoEchoSource(node, { parameters: held, ...conditions }))
+    (held.size > 0 && readsNoEchoSource(node, { parameters: held, ...conditions })) ||
+    namesAttributeByExpression(node)
   );
+}
+
+/** An `Fn::GetAtt` whose attribute name is an expression may read a NoEcho attribute. */
+function namesAttributeByExpression(node: unknown): boolean {
+  const seen = new Set<object>();
+  const walk = (value: unknown): boolean => {
+    if (value === null || typeof value !== 'object' || seen.has(value)) return false;
+    seen.add(value);
+    if (Array.isArray(value)) return value.some(walk);
+    const getAtt = (value as Record<string, unknown>)['Fn::GetAtt'];
+    if (Array.isArray(getAtt) && getAtt.some((part) => typeof part !== 'string')) return true;
+    return Object.values(value).some(walk);
+  };
+  return walk(node);
 }
 
 export function withoutEarlierPublicLeaves(
@@ -102,13 +119,21 @@ export function withoutEarlierPublicLeaves(
     }
     const resolved = valueAtCoordinate(evidence.resolved, coordinate);
     if (secretAt(record.properties, coordinate, resolved, evidence.needles)) return true;
-    if (observed === undefined) return false;
+    // AWS may reorder a list, so the whole observed property is tested, not the coordinate.
     const top = coordinate[0];
-    if (valueAtCoordinate(observed, coordinate) === undefined) {
-      return observed !== null && typeof observed === 'object' && Object.hasOwn(observed, top!);
-    }
-    return secretAt(observed, coordinate, resolved, evidence.needles);
+    if (observed === null || typeof observed !== 'object' || top === undefined) return false;
+    if (!Object.hasOwn(observed, top)) return false;
+    const subtree = (observed as Record<string | number, unknown>)[top];
+    if (holdsMaskLeaf(subtree)) return true;
+    const sent = typeof resolved === 'string' ? [resolved] : [];
+    return scalarTextsOf(subtree).some(
+      (text) => sent.includes(text) || matchesNeedle(text, evidence.needles)
+    );
   });
+}
+
+function matchesNeedle(text: string, needles: readonly string[]): boolean {
+  return needles.some((needle) => text.includes(needle) || needle.includes(text));
 }
 
 function secretAt(
@@ -122,9 +147,7 @@ function secretAt(
   if (keyOrderFreeJson(value) === keyOrderFreeJson(resolved)) return true;
   const texts = scalarTextsOf(value);
   if (texts.length === 0) return true;
-  return texts.some((text) =>
-    needles.some((needle) => text.includes(needle) || needle.includes(text))
-  );
+  return texts.some((text) => matchesNeedle(text, needles));
 }
 
 /** Scalars and keys as text: a secret JSON would escape is still found. */
