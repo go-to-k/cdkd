@@ -133,6 +133,24 @@ describe('every Conditions route reads a Number parameter as its given text (#92
     expect(pick(conditions)).toEqual(EXPECTED);
   });
 
+  it('deploy: a NoEcho Number joined in a condition is its text, never a redaction needle', async () => {
+    const engine = fakeEngine({ S: '007' });
+    const t = {
+      Parameters: { S: { Type: 'Number', NoEcho: true } },
+      Conditions: { Joined: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'S' }]] }, 'a007'] } },
+      Resources: {},
+    } as unknown as CloudFormationTemplate;
+    const { conditions } = await evaluateDeployConditions(engine, {
+      stackName: 'S',
+      template: t,
+      currentState: state('S'),
+      parameterValues: await engine.resolver.resolveParameters(t, { S: '007' }),
+    });
+    expect(conditions['Joined']).toBe(true);
+    const bag = engine.secretsRun.conditionsPassSecrets!;
+    expect([...bag.keys()].filter((plaintext) => plaintext.includes('7'))).toEqual([]);
+  });
+
   it("deploy's earlier run, which binds what the earlier cdkd was given", async () => {
     const engine = new DeployEngine(
       {} as never,

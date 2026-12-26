@@ -78,7 +78,7 @@ export interface ResolverContext {
   parameters?: Record<string, unknown>;
   /** The texts `parameters` were bound from; Conditions read a Number parameter as its text. */
   suppliedParameterTexts?: Readonly<Record<string, string>>;
-  /** Compared by `Fn::Equals` only, never served: it can hold a NoEcho parameter's text. */
+  /** Served by `Ref` in Conditions only; a NoEcho one's secrets are recorded from its bound value. */
   heldParameterTexts?: ReadonlyMap<string, string | readonly string[]>;
   /** Set by Conditions: each `Fn::Select` node's validated index, for `heldParameterTexts`. */
   selectedPositions?: WeakMap<object, number>;

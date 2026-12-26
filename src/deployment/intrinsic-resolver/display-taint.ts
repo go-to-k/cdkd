@@ -131,7 +131,13 @@ function computeTaintedNames(
 ): ReadonlySet<string> {
   const passed: string[] = [];
   for (const [name, value] of Object.entries(context.parameters ?? {})) {
-    if (isShortNoEcho(template, name, value) || parameterDisplayTainted(name, value, context)) {
+    // Conditions serve a NoEcho Number's text (`1e3`), which can be short where its number is not.
+    const held = context.heldParameterTexts?.get(name);
+    if (
+      isShortNoEcho(template, name, value) ||
+      (held !== undefined && isShortNoEcho(template, name, held)) ||
+      parameterDisplayTainted(name, value, context)
+    ) {
       passed.push(name);
     }
   }

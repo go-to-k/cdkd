@@ -30,8 +30,29 @@ import {
 import { resolvePseudoParameter } from './functions.js';
 import { COMPOSITE_ID_SEPARATOR } from '../../provisioning/composite-id.js';
 import { ANOMALY_DETECTOR_TYPE } from '../../provisioning/anomaly-detector-id.js';
-import { recordPhysicalNameCopy } from '../secret-redaction.js';
+import {
+  recordLogOnlyParameterValue,
+  recordPhysicalNameCopy,
+  SECRET_MASK,
+} from '../secret-redaction.js';
 import { declaresNoEcho } from '../noecho-declared.js';
+import { heldConditionText } from '../scalar-spelling.js';
+import { rememberLogTwin } from './masking.js';
+
+/** Masks a NoEcho text in debug lines at any length, also where it is joined to other text. */
+function hideTextInLog(
+  resolver: IntrinsicFunctionResolver,
+  text: string | string[],
+  context: ResolverContext
+): void {
+  if (context.recordedSecretValues !== undefined) {
+    recordLogOnlyParameterValue(context.recordedSecretValues, text);
+  }
+  const items = Array.isArray(text) ? [...text, text.join(',')] : [text];
+  for (const item of items) {
+    if (item !== '') rememberLogTwin(resolver, context, item, SECRET_MASK);
+  }
+}
 
 /**
  * Don't also return true for names missing from template.Resources: some callers pass state
@@ -196,20 +217,25 @@ export async function resolveRef(
     recordNoEchoParameterValue(resolver, paramDef, value, context);
     // Record secrets before the debug line, which relies on them for masking.
     recordInheritedParameterSecrets(resolver, logicalId, value, context);
+    const text = heldConditionText(context, logicalId);
+    // Secrets come from the bound number above: a text such as `0` must never become a mask-only
+    // needle, so the text is hidden from logs only.
+    if (text !== undefined && declaresNoEcho(paramDef)) hideTextInLog(resolver, text, context);
+    const served = text ?? value;
     resolver.logger.debug(
       `Resolved Ref to parameter: ${logRender(resolver, logicalId, context)} resolved to ${logOperand(
         resolver,
-        stringifyParameterForLog(paramDef, maskValueLeaves(resolver, value, context)),
+        stringifyParameterForLog(paramDef, maskValueLeaves(resolver, served, context)),
         context,
         {
-          structured: isStructured(value),
+          structured: isStructured(served),
           redacted: declaresNoEcho(paramDef),
-          parameter: { name: logicalId, value },
+          parameter: { name: logicalId, value: served },
         }
       )}`
     );
     onParameter?.();
-    return value;
+    return served;
   }
 
   const pseudoValue = await resolvePseudoParameter(resolver, logicalId, context);

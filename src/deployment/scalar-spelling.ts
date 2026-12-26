@@ -11,6 +11,7 @@ import {
   type ParameterDefinition,
 } from './intrinsic-resolver/support.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
+import type { ResolverContext } from './intrinsic-resolver/context.js';
 
 export function sameScalar(a: unknown, b: unknown): boolean {
   if (a instanceof SpellingUnknownNumber || b instanceof SpellingUnknownNumber) {
@@ -76,7 +77,7 @@ function boundTexts(
 
 /**
  * Conditions read a Number / List<Number> parameter as the text it was bound from. A NoEcho one
- * stays bound, as the value served is recorded as a secret; `heldParameterTexts` holds its text.
+ * stays bound, its secrets recorded from that number; `Ref` serves its `heldParameterTexts` text.
  */
 export function conditionParameterValues(
   template: CloudFormationTemplate,
@@ -109,6 +110,26 @@ export function heldParameterTexts(
     if (noEcho || kept) held.set(name, text);
   }
   return held;
+}
+
+/** The text a `Ref` serves inside Conditions for a parameter whose bound value is not its text. */
+export function heldConditionText(
+  context: ResolverContext,
+  name: string
+): string | string[] | undefined {
+  if (context.conditionResolver === undefined || context.heldNoEcho?.own.has(name))
+    return undefined;
+  const text = context.heldParameterTexts?.get(name);
+  return typeof text === 'string' || text === undefined ? text : [...text];
+}
+
+/** `Fn::Select` reads its index by value: `selectIndexPosition` refuses `01`, CloudFormation reads 1. */
+export function boundValueScope(context: ResolverContext): ResolverContext {
+  if (context.heldParameterTexts === undefined || context.heldParameterTexts.size === 0) {
+    return context;
+  }
+  const { heldParameterTexts: _held, ...rest } = context;
+  return rest;
 }
 
 /**
