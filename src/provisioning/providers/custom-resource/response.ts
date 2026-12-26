@@ -160,7 +160,8 @@ export async function getCustomResourceResponse(
     timeoutMs,
     isAsyncPattern,
     uploadRefused,
-    isAsyncPattern && cutShort
+    isAsyncPattern && cutShort,
+    mask
   );
 }
 
@@ -192,7 +193,8 @@ export async function pollS3Response(
   timeoutMs: number = this.SYNC_RESPONSE_TIMEOUT_MS,
   useBackoff: boolean = false,
   uploadRefused: boolean = false,
-  cutShort: boolean = false
+  cutShort: boolean = false,
+  mask?: MaskerFn
 ): Promise<CfnCustomResourceResponse> {
   const startTime = Date.now();
   let currentInterval = this.INITIAL_POLL_INTERVAL_MS;
@@ -226,7 +228,7 @@ export async function pollS3Response(
           // Never log the body: its `Data` can hold handler-generated secrets.
           const parsed = parseCfnResponseBody(body);
           this.logger.debug(
-            `Got S3 response for ${logicalId}: ${describeCfnResponseBody(body, parsed)}`
+            `Got S3 response for ${logicalId}: ${describeCfnResponseBody(body, parsed, mask)}`
           );
 
           if (parsed.kind === 'envelope') {
