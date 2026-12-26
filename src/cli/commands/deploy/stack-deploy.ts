@@ -51,6 +51,7 @@ import type { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import type { ExportIndexStore } from '../../../state/export-index-store.js';
 import type { StackOutputsByStack } from '../outputs-file.js';
 import type { DeployCommandOptions } from './types.js';
+import type { InRunConsumers } from '../../../deployment/in-run-consumers.js';
 import { type ConsumerCleanupHold, runHeldProducerCleanup } from './consumer-cleanup-hold.js';
 
 export interface DeployStackContext {
@@ -79,6 +80,7 @@ export interface DeployStackContext {
   addUnaddressed: (stackUnaddressed: number, crossPrefixKept: number) => void;
   addCancelledStack: () => void;
   inRunStacks: ReadonlySet<string>;
+  inRunConsumers: (stack: StackInfo) => InRunConsumers;
   consumerHold?: ConsumerCleanupHold<StackInfo>;
 }
 
@@ -337,6 +339,7 @@ export async function deployStackInScope(
       ...(stackInfo.terminationProtection === true && { terminationProtection: true }),
       ...(stackTags !== undefined && { stackTags }),
       inRunStacks: ctx.inRunStacks,
+      inRunConsumers: ctx.inRunConsumers(stackInfo),
       ...(consumerCleanupQueue !== undefined && { consumerCleanupQueue }),
     };
 

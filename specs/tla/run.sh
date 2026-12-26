@@ -278,6 +278,9 @@ CI_CONFIGS="$CI_CONFIGS ledger-entry/E"
 BUG_CONFIGS="$BUG_CONFIGS ledger-entry/E-prefix:KeptMeansLeft ledger-entry/E-find-prefix:KeptMeansLeft ledger-entry/E-replace-prefix:NoUntracked ledger-entry/E-id-prefix:NoUntracked ledger-entry/E-overwrite-prefix:NoUntracked ledger-entry/E-refused-prefix:NoUntracked ledger-entry/E-newest-prefix:NoUntracked"
 # export-index-removal/CdkdExportIndexRemoval.tla (#9202; K-overlap: a known limit).
 CI_CONFIGS="$CI_CONFIGS export-index-removal/E export-index-removal/K"
+# in-run-consumer-order/CdkdInRunConsumerOrder.tla (#9250).
+CI_CONFIGS="$CI_CONFIGS in-run-consumer-order/O"
+BUG_CONFIGS="$BUG_CONFIGS in-run-consumer-order/O-prefix:NoStaleImport"
 # events-index/CdkdEventsIndex.tla (#9293).
 CI_CONFIGS="$CI_CONFIGS events-index/E"
 BUG_CONFIGS="$BUG_CONFIGS events-index/E-prefix:EveryRunListed"
@@ -369,6 +372,7 @@ module_for() {
     export-index-removal) echo CdkdExportIndexRemoval.tla ;;
     import-destroy-race) echo CdkdImportDestroyRace.tla ;;
     events-index) echo CdkdEventsIndex.tla ;;
+    in-run-consumer-order) echo CdkdInRunConsumerOrder.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

@@ -24,6 +24,18 @@ describe('cdkd deploy hands every stack of the run to each engine (go-to-k/cdkd#
     );
   });
 
+  it('orders the in-use export exemption by the same edges as the work graph (go-to-k/cdkd#9250)', () => {
+    const handler = readDeployModule('command.ts');
+    expect(handler).toMatch(
+      /dependencyStacks: \(stack, inferred, pool\) =>\s*dependenciesInPool\(stack, inferred, pool, allStacks, leftOutStacks\),\s*inferredCrossStackDeps,/
+    );
+    expect(handler).toMatch(
+      /inRunConsumers: deployRunConsumers\(\{\s*targetStacks,\s*allStacks,\s*inferred: inferredCrossStackDeps,\s*leftOut: leftOutStacks,\s*keyOf: \(s\) =>\s*inRunStackKey\(s\.stackName, stackRegions\.get\(s\) \?\? deployStackRegion\(s, baseRegion\)\),\s*\}\),/
+    );
+    expect(handler).toMatch(/addStacksToWorkGraph\(\{\s*targetStacks,/);
+    expect(stackDeploy).toMatch(/^\s*inRunConsumers: ctx\.inRunConsumers\(stackInfo\),$/m);
+  });
+
   it('passes the set into the engine options', () => {
     const optionsAt = stackDeploy.indexOf('const deployEngineOptions: DeployEngineOptions = {');
     expect(optionsAt).toBeGreaterThan(-1);

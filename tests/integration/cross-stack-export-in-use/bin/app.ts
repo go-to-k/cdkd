@@ -8,6 +8,8 @@ import {
   EmbraceProducerStack,
   LateConsumerStack,
   LateProducerStack,
+  NamedExportProducerStack,
+  NamedImportConsumerStack,
   ProducerStack,
 } from '../lib/stacks.ts';
 
@@ -38,3 +40,29 @@ new CrConsumerStack(app, 'CdkdExportInUseCrCons', { env }).addDependency(crProdu
 
 const lateProducer = new LateProducerStack(app, 'CdkdExportInUseLateProd', { env, updated });
 new LateConsumerStack(app, 'CdkdExportInUseLateCons', { env }).addDependency(lateProducer);
+
+// go-to-k/cdkd#9250: no addDependency. The first pair's names are both statically readable
+// (Fn::Sub over AWS::StackName, a literal), so cdkd orders the consumer after the producer. The
+// second pair's import goes through Fn::Select / Fn::Split, which only the deploy resolves.
+new NamedExportProducerStack(app, 'CdkdExportInUseSubProd', {
+  env,
+  queuePrefix: 'cdkd-integ-export-in-use-sub',
+  renamed: updated,
+});
+new NamedImportConsumerStack(app, 'CdkdExportInUseSubCons', {
+  env,
+  parameterName: '/cdkd-integ/export-in-use/sub-arn',
+  importName: 'CdkdExportInUseSubProd-QueueArn',
+});
+new NamedExportProducerStack(app, 'CdkdExportInUseUnordProd', {
+  env,
+  queuePrefix: 'cdkd-integ-export-in-use-unord',
+  renamed: process.env.CDKD_TEST_UNORDERED_RENAME === 'true',
+});
+new NamedImportConsumerStack(app, 'CdkdExportInUseUnordCons', {
+  env,
+  parameterName: '/cdkd-integ/export-in-use/unord-arn',
+  importName: cdk.Token.asString({
+    'Fn::Select': [0, { 'Fn::Split': [',', 'CdkdExportInUseUnordProd-QueueArn,unused'] }],
+  }),
+});

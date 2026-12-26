@@ -47,6 +47,7 @@ const AUDITED_MEMBERS = [
   'eventRecorder',
   'consumerCleanupQueue',
   'inRunStacks',
+  'inRunConsumers',
   'concurrency',
   'dryRun',
   'lockTimeout',

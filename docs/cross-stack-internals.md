@@ -1111,10 +1111,12 @@ in the plan checks, after the diff and before any provider call, in two halves:
    rollback re-creating a deleted resource (a stateful one empty). Otherwise
    the export stays `changed` and is refused before anything is touched.
 2. Only when that list is non-empty does it call `scanActiveConsumers`, the
-   same O(N) scan destroy uses. A consumer in `DeployEngineOptions.inRunStacks`
-   (every stack this `cdkd deploy` deploys) is exempt. As at destroy, a
-   record the scan cannot read refuses the deploy, unless its stack is in the
-   run.
+   same O(N) scan destroy uses. A consumer this `cdkd deploy` also deploys is
+   exempt only when `DeployEngineOptions.inRunConsumers` says so: the work
+   graph orders it after the producer, or its template imports none of the
+   changed exports (`src/deployment/in-run-consumers.ts`). As at destroy, a
+   record the scan cannot read refuses the deploy, unless its stack is exempt
+   by the same rule.
 
 A deferred export is judged by `refuseDeferredExportChanges`
 (`deploy-flow/plan-checks.ts`), which `execute.ts` calls after the create /

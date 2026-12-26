@@ -171,7 +171,7 @@ cross-region-concurrent-stacks	2026-11-29T11:22:37Z	PASS	174	verify.sh	rc ok, or
 cross-region-state-bucket	2026-12-26T01:13:46Z	PASS	31	verify.sh	PR 9338 at 221d8274: us-east-1; rc ok, orph clean
 cross-stack-cfn-fallback	2026-12-25T03:29:43Z	PASS	170	verify.sh	rc ok, orph clean; PR #9201
 cross-stack-early-delete-consumer	2026-12-24T18:16:14Z	PASS	205	verify.sh	PR 9192 at a0da593a62: rc ok, orph clean
-cross-stack-export-in-use	2026-12-25T08:49:23Z	PASS	313	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
+cross-stack-export-in-use	2026-12-26T08:19:43Z	PASS	407	verify.sh	us-east-1, PR 9382 8a3b63987; rc ok, orph clean
 cross-stack-references	2026-12-25T21:04:22Z	PASS	45	standard	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=shared, orph clean
 cross-stack-replace-consumer-rollback	2026-12-23T15:54:20Z	PASS	281	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 cross-stack-secret-import	2026-12-25T08:49:23Z	PASS	808	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean

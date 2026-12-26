@@ -43,6 +43,7 @@ vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { childrenLostWith } from '../../../src/deployment/child-of-recreated-parent.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { inRunConsumersOf } from '../../../src/deployment/in-run-consumers.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import {
   findAffectedExports,
@@ -400,7 +401,13 @@ describe('a replacement found during the deploy, of a resource an imported expor
   it('replaces the queue when the consumer deploys in the same run', async () => {
     const run = await deploy({
       ...named('q2'),
-      options: { inRunStacks: new Set([inRunStackKey('Consumer', 'us-east-1')]) },
+      options: {
+        inRunConsumers: inRunConsumersOf(['Producer', 'Consumer'], {
+          keyOf: (n) => inRunStackKey(n, 'us-east-1'),
+          dependenciesOf: (n) => (n === 'Consumer' ? ['Producer'] : []),
+          importsOf: () => undefined,
+        })('Producer'),
+      },
     });
     expect(run.thrown).toBeUndefined();
     expect(run.calls).toEqual(['update P', 'create Q', 'delete Q']);
