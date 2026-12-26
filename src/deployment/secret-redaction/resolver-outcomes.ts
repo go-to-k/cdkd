@@ -66,3 +66,25 @@ export function droppedArrayElementsOf(
   const dropped = droppedElements.get(secrets)?.get(source);
   return dropped === CONFLICTING ? undefined : dropped;
 }
+
+/**
+ * The parts of an `Fn::Join` list that reach the joined text: a part that resolved to
+ * `AWS::NoValue` drops out with its delimiter (#9255).
+ */
+export function keptJoinParts(
+  secrets: RecordedSecretValues | undefined,
+  parts: readonly unknown[]
+): readonly unknown[] {
+  const dropped = secrets === undefined ? undefined : droppedArrayElementsOf(secrets, parts);
+  return parts.filter((part, index) => !dropped?.includes(index) && !isBareNoValue(part));
+}
+
+function isBareNoValue(part: unknown): boolean {
+  return (
+    typeof part === 'object' &&
+    part !== null &&
+    !Array.isArray(part) &&
+    Object.keys(part).length === 1 &&
+    (part as Record<string, unknown>)['Ref'] === 'AWS::NoValue'
+  );
+}

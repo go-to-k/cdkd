@@ -36,7 +36,7 @@ export function positionByIntrinsicFrame(
   secretExpressions: ReadonlySet<string>,
   bagIsSameGeneration: boolean
 ): string | undefined {
-  const segments = intrinsicSkeletonSegments(source);
+  const segments = intrinsicSkeletonSegments(source, secrets);
   if (segments === undefined) return undefined;
   if (segments.some((s) => s !== UNKNOWN_PART && s.includes(UNKNOWN_PART_PLACEHOLDER))) {
     return undefined;

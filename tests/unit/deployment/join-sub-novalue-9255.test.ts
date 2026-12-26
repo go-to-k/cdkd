@@ -18,11 +18,31 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => fns };
 });
 
+/** Every AWS call's input; each one fails, as a missing parameter would. */
+const aws = vi.hoisted(() => ({ inputs: [] as string[] }));
+vi.mock('../../../src/utils/aws-clients.js', () => {
+  const failing = {
+    send: async (command: { input?: unknown }) => {
+      aws.inputs.push(JSON.stringify(command.input ?? null));
+      throw Object.assign(new Error('ParameterNotFound'), { name: 'ParameterNotFound' });
+    },
+  };
+  const clients = new Proxy({} as Record<string, unknown>, {
+    get: (_target, prop) => {
+      if (prop === 'sts') return { send: async () => ({ Account: '123456789012' }) };
+      if (prop === 'withRegion' || prop === 'then' || typeof prop === 'symbol') return undefined;
+      return failing;
+    },
+  });
+  return { getAwsClients: () => clients };
+});
+
 import {
   IntrinsicFunctionResolver,
   type ResolverContext,
 } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { intrinsicLeafResolutionOf } from '../../../src/deployment/secret-redaction.js';
+import { droppedArrayElementsOf } from '../../../src/deployment/secret-redaction/resolver-outcomes.js';
 import { IntrinsicResolutionRefusalError } from '../../../src/utils/error-handler.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -93,15 +113,51 @@ describe('Fn::Join drops an AWS::NoValue part with its delimiter (#9255)', () =>
 
             if (context.recordedSecretValues) {
               const leaf = intrinsicLeafResolutionOf(context.recordedSecretValues, join);
-              if (leaf !== undefined) {
-                expect(leaf.output).toBe(kept.join(delimiter));
-                expect(leaf.input).not.toContain('Symbol(');
-              }
+              expect(leaf?.output).toBe(kept.join(delimiter));
+              expect(leaf?.input).not.toContain('Symbol(');
+              // Secret redaction reads which parts dropped to rebuild the joined text.
+              const dropped = list.flatMap((part, index) => (part === shape.part ? [index] : []));
+              expect(droppedArrayElementsOf(context.recordedSecretValues, list)).toEqual(dropped);
             }
           });
         }
       }
     }
+  }
+});
+
+describe('a secret part beside a dropped AWS::NoValue part keeps its recorded span (#9255)', () => {
+  const resolver = new IntrinsicFunctionResolver('us-east-1');
+  const secret = 's3cret-value';
+  const pw = { Ref: 'Pw' };
+  const lists: ReadonlyArray<{ list: unknown[]; text: string }> = [
+    { list: [{ Ref: 'AWS::NoValue' }, 'user', pw], text: `user:${secret}` },
+    { list: ['user', { Ref: 'AWS::NoValue' }, pw], text: `user:${secret}` },
+    { list: ['user', pw, { Ref: 'AWS::NoValue' }], text: `user:${secret}` },
+    { list: [pw, { Ref: 'AWS::NoValue' }, 'tail'], text: `${secret}:tail` },
+  ];
+  for (const { list, text } of lists) {
+    it(`${JSON.stringify(list)} -> spans cover the secret in ${JSON.stringify(text.replace(secret, '<secret>'))}`, async () => {
+      const recordedSecretValues = new Map();
+      const join = { 'Fn::Join': [':', list] };
+      const result = await resolver.resolve(join, {
+        template: {
+          Resources: {},
+          Parameters: { Pw: { Type: 'String', NoEcho: true } },
+        } as CloudFormationTemplate,
+        resources: {},
+        parameters: { Pw: secret },
+        recordedSecretValues,
+      });
+      expect(result).toBe(text);
+      const leaf = intrinsicLeafResolutionOf(recordedSecretValues, join);
+      expect(leaf?.output).toBe(text);
+      const spans = leaf?.parameterSpans ?? [];
+      expect(spans.length).toBeGreaterThan(0);
+      for (const span of spans) {
+        expect(text.slice(span.start, span.start + span.length)).toBe(secret);
+      }
+    });
   }
 });
 
@@ -137,6 +193,17 @@ describe('Fn::Sub refuses to substitute AWS::NoValue (#9255)', () => {
         expect(isMarkedNonRetryable(error)).toBe(true);
         expect((error as Error).message).toContain('the variable-map value V');
         expect((error as Error).message).toContain('resolves to AWS::NoValue');
+      });
+
+      it(`${pass.name}: a variable-map value from ${shape.name}, inside a dynamic reference`, async () => {
+        aws.inputs.length = 0;
+        const error = await refusalOf(
+          { 'Fn::Sub': ['{{resolve:ssm:/app/${V}/value}}', { V: shape.part }] },
+          contextFor(pass.extra)
+        );
+        expect(error).toBeInstanceOf(IntrinsicResolutionRefusalError);
+        expect((error as Error).message).toContain('resolves to AWS::NoValue');
+        expect(aws.inputs.join('\n')).not.toContain('Symbol(');
       });
 
       it(`${pass.name}: a variable-map value from ${shape.name}, never substituted`, async () => {

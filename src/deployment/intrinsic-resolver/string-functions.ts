@@ -31,6 +31,7 @@ import {
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { AWS_NO_VALUE } from './ref-values.js';
+import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
 import {
   splitOutsideDynamicReferences,
   standsForInheritedSecret,
@@ -173,6 +174,10 @@ export async function resolveJoin(
   );
   // An AWS::NoValue part drops out of the list with its delimiter, as in any other list.
   const keptParts = resolvedParts.filter((part) => part.noValue !== true);
+  if (literalList && keptParts.length !== resolvedParts.length) {
+    const dropped = resolvedParts.flatMap((part, index) => (part.noValue ? [index] : []));
+    recordDroppedArrayElementsIn(context, rawValues, dropped);
+  }
   const parts = keptParts.map((part) => {
     if (!part.product) return part;
     if (part.raw)

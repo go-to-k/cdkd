@@ -19,7 +19,7 @@ Stack: `CdkdConditionsIfExample`.
 - `Fn::Or` (`IsPremiumOrSecondary = IsPremium OR IsSecondaryRegion`).
 
 ### Cheap resources (no NAT / no VPC)
-- 3x `AWS::SSM::Parameter`, 1x `AWS::SNS::Topic`.
+- 4x `AWS::SSM::Parameter`, 1x `AWS::SNS::Topic`.
 
 ### Condition-gated resource creation (`Condition:` key)
 - `PremiumOnlyParam` — `Condition: IsPremium`. Created in premium, ABSENT in basic.
@@ -35,6 +35,9 @@ Stack: `CdkdConditionsIfExample`.
 ### Fn::If -> AWS::NoValue property omission
 - SNS topic `DisplayName` — `Fn::If(IsPremium, 'Premium Notifications', AWS::NoValue)`.
   SET in premium, genuinely ABSENT on AWS in basic.
+- `JoinedTierParam.Value` — `Fn::Join(',', ['tier', Fn::If(IsPremium, 'premium', AWS::NoValue), 'end'])`.
+  `tier,premium,end` in premium; in basic the `AWS::NoValue` part drops out with
+  its delimiter, `tier,end` (#9255).
 
 ## Driving both settings
 

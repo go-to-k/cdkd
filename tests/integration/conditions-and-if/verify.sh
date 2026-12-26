@@ -33,6 +33,7 @@ ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 TIER_LABEL_PARAM="/cdkd-conditions-if/${ACCOUNT_ID}/tier-label"
 PREMIUM_ONLY_PARAM="/cdkd-conditions-if/${ACCOUNT_ID}/premium-only"
 PREMIUM_PRIMARY_PARAM="/cdkd-conditions-if/${ACCOUNT_ID}/premium-primary"
+JOINED_TIER_PARAM="/cdkd-conditions-if/${ACCOUNT_ID}/joined-tier"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -50,6 +51,7 @@ cleanup() {
   aws ssm delete-parameter --name "${TIER_LABEL_PARAM}" --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${PREMIUM_ONLY_PARAM}" --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${PREMIUM_PRIMARY_PARAM}" --region "${REGION}" >/dev/null 2>&1
+  aws ssm delete-parameter --name "${JOINED_TIER_PARAM}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
     if [ "${destroy_rc}" -eq 0 ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -122,6 +124,13 @@ if [ "${LABEL}" != "tier-is-premium" ]; then
 fi
 echo "    OK: Fn::If property branch reached AWS == 'tier-is-premium'"
 
+JOINED=$(ssm_value "${JOINED_TIER_PARAM}")
+if [ "${JOINED}" != "tier,premium,end" ]; then
+  echo "FAIL: JoinedTierParam Value is '${JOINED}', expected 'tier,premium,end' (Fn::Join with the Fn::If value part)" >&2
+  exit 1
+fi
+echo "    OK: Fn::Join with an Fn::If part reached AWS == 'tier,premium,end'"
+
 if ! ssm_exists "${PREMIUM_ONLY_PARAM}"; then
   echo "FAIL: PremiumOnlyParam '${PREMIUM_ONLY_PARAM}' is ABSENT but should exist in premium tier" >&2
   exit 1
@@ -178,6 +187,13 @@ if [ "${LABEL}" != "tier-is-basic" ]; then
   exit 1
 fi
 echo "    OK: Fn::If property branch flipped on AWS == 'tier-is-basic'"
+
+JOINED=$(ssm_value "${JOINED_TIER_PARAM}")
+if [ "${JOINED}" != "tier,end" ]; then
+  echo "FAIL: JoinedTierParam Value is '${JOINED}', expected 'tier,end' (an Fn::Join part that is AWS::NoValue drops out with its delimiter; 'tier,Symbol(AWS::NoValue),end' is go-to-k/cdkd#9255)" >&2
+  exit 1
+fi
+echo "    OK: Fn::Join dropped the AWS::NoValue part on AWS == 'tier,end'"
 
 if ssm_exists "${PREMIUM_ONLY_PARAM}"; then
   echo "FAIL: PremiumOnlyParam '${PREMIUM_ONLY_PARAM}' STILL EXISTS but should be removed in basic tier" >&2
@@ -252,6 +268,10 @@ if ssm_exists "${TIER_LABEL_PARAM}"; then
   echo "FAIL: TierLabelParam still exists after destroy" >&2
   exit 1
 fi
+if ssm_exists "${JOINED_TIER_PARAM}"; then
+  echo "FAIL: JoinedTierParam still exists after destroy" >&2
+  exit 1
+fi
 assert_gone "SNS topic '${TOPIC_ARN}' still exists after destroy" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 echo "    OK: all AWS resources gone after destroy"
 
@@ -259,4 +279,4 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
 echo "    OK: state file is gone"
 
 echo ""
-echo "==> conditions-and-if test passed (All 16 assertions passed)"
+echo "==> conditions-and-if test passed"

@@ -2,6 +2,7 @@ import { DYNAMIC_REFERENCE_INNER_CHAR, escapeRegExp } from '../rules.js';
 import type { RecordedSecretValues } from '../pairs.js';
 import { recordedSecretExpressions } from '../mask-only.js';
 import { plaintextIndexOf } from '../certified-positions.js';
+import { keptJoinParts } from '../resolver-outcomes.js';
 
 /**
  * Excludes `}` so a wildcard cannot cross a token's terminator; zero-or-more since a part may
@@ -37,8 +38,11 @@ function joinSkeletonSegments(segments: readonly string[]): string | undefined {
   return out.join('');
 }
 
-export function intrinsicSkeletonPattern(source: Record<string, unknown>): RegExp | undefined {
-  const segments = intrinsicSkeletonSegments(source);
+export function intrinsicSkeletonPattern(
+  source: Record<string, unknown>,
+  secrets?: RecordedSecretValues
+): RegExp | undefined {
+  const segments = intrinsicSkeletonSegments(source, secrets);
   if (segments === undefined) return undefined;
   return anchoredSkeletonPattern(segments);
 }
@@ -69,7 +73,8 @@ export function joinPartLiteralText(part: unknown): string | undefined {
 }
 
 export function intrinsicSkeletonSegments(
-  source: Record<string, unknown>
+  source: Record<string, unknown>,
+  secrets?: RecordedSecretValues
 ): Array<string | typeof UNKNOWN_PART> | undefined {
   const keys = Object.keys(source);
   if (keys.length !== 1) return undefined;
@@ -81,7 +86,7 @@ export function intrinsicSkeletonSegments(
     const [delimiter, parts] = args as [unknown, unknown];
     if (typeof delimiter !== 'string' || !Array.isArray(parts)) return undefined;
     const segments: Array<string | typeof UNKNOWN_PART> = [];
-    parts.forEach((part, index) => {
+    keptJoinParts(secrets, parts).forEach((part, index) => {
       if (index > 0) segments.push(delimiter);
       segments.push(joinPartLiteralText(part) ?? UNKNOWN_PART);
     });
@@ -118,7 +123,7 @@ export function positionByIntrinsicSkeleton(
 ): string | undefined {
   if (bag === '' || !secrets.has(bag)) return undefined;
 
-  const pattern = intrinsicSkeletonPattern(source);
+  const pattern = intrinsicSkeletonPattern(source, secrets);
   if (!pattern) return undefined;
 
   const plaintextOf = plaintextIndexOf(secrets);

@@ -107,8 +107,8 @@ export function subListRefusal(
     return markNonRetryable(
       new IntrinsicResolutionRefusalError(
         `Fn::Sub: ${logOperand(resolver, subject, context, { render: 'plain' })} resolves to AWS::NoValue, ` +
-          `which has no text to substitute. Put the Fn::If outside the Fn::Sub so each branch is a ` +
-          `whole value, or build the string with Fn::Join, which drops an AWS::NoValue part.`
+          `which has no text to substitute. Remove the reference, or move the Fn::If that selects ` +
+          `it outside the Fn::Sub so each branch is a whole value; Fn::Join drops an AWS::NoValue part.`
       )
     );
   }
@@ -244,7 +244,8 @@ export async function resolveSub(
     let parameterSpans: ParameterSpans = [];
 
     if (Object.hasOwn(variables, varNameStr)) {
-      if (variables[varNameStr] === AWS_NO_VALUE) {
+      const noValue = variables[varNameStr] === AWS_NO_VALUE;
+      if (noValue) {
         listRefusal ??= subListRefusal(
           resolver,
           `the variable-map value ${varNameStr}`,
@@ -252,7 +253,7 @@ export async function resolveSub(
           context
         );
       }
-      replacement = String(variables[varNameStr]);
+      replacement = noValue ? match[0] : String(variables[varNameStr]);
       twinReplacement = Object.hasOwn(variableTwins, varNameStr)
         ? variableTwins[varNameStr]
         : productLogTwin(resolver, variables[varNameStr], context);
@@ -389,7 +390,15 @@ export async function resolveSub(
   let complete = replacements.every((entry) => entry.record?.complete ?? true);
 
   if (result.includes('{{resolve:')) {
-    const substituted = await resolveDynamicReferencesWithLogTwin(resolver, result, twin, context);
+    // A pending refusal names the cause; a lookup through a refused placeholder only fails.
+    const substituted = await resolveDynamicReferencesWithLogTwin(
+      resolver,
+      result,
+      twin,
+      context
+    ).catch((error: unknown) => {
+      throw listRefusal ?? error;
+    });
     if (substituted.result !== result) parameterSpans = undefined;
     ({ result, twin } = substituted);
     substitutions.push(...substituted.substitutions);
