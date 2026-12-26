@@ -354,7 +354,7 @@ describe('cdkd export puts no state or template value inside its own quotes (go-
     for (let code = 0x21; code <= 0x7e; code++) {
       const c = String.fromCharCode(code);
       const name = `a${c}_b`;
-      const message = await refusal(async () => cdkd2cfnStackName(name));
+      const message = await refusal(async () => cdkd2cfnStackName(name, () => undefined));
       if (plain.test(c)) {
         quoted++;
         expect(message, name).toContain(`cdkd stack name '${name}' maps`);

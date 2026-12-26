@@ -496,7 +496,11 @@ the `getatt-construct-*.ts` per-type handlers, `cross-stack.ts`, `cfn-fallback.t
   A custom resource's request `StackId` is this value at its create, recorded
   on its state record and re-sent verbatim on its update and delete; one an
   older cdkd created keeps the legacy `stack/cdkd-<logicalId>/cdkd` (#7400)
-- `AWS::StackName`: From stack configuration
+- `AWS::StackName`: the stack's name. A nested child's is CloudFormation's
+  shape, `<parent's AWS::StackName>-<row logical id>-<SUFFIX>`, its 12-character
+  suffix derived from the child's `stackInstanceId` (from its record name on a
+  legacy child), cut to 128 characters at the prefix; its `AWS::StackId` embeds
+  that name. The state record keeps `<parent>~<logicalId>`
 - `AWS::URLSuffix`: Derived from the region (`amazonaws.com` /
   `amazonaws.com.cn` / `c2s.ic.gov` / `sc2s.sgov.gov` / `cloud.adc-e.uk` /
   `csp.hci.ic.gov` / `amazonaws.eu`) — issues #1730 / #1764

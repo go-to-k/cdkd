@@ -1,0 +1,514 @@
+/**
+ * go-to-k/cdkd#9320: every entry point that resolves a nested child's `AWS::StackName`,
+ * `${AWS::StackName}` inside `Fn::Sub` or `AWS::StackId` serves the one helper's value,
+ * CloudFormation's `<Parent>-<LogicalId>-<SUFFIX>`, never the `<Parent>~<LogicalId>` record name.
+ * Each row drives the entry point's own input selection over a child and a grandchild.
+ */
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const fns = {
+    setLevel: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => fns,
+  };
+  return { getLogger: () => fns };
+});
+
+vi.mock('../../../src/deployment/intrinsic-resolver/account-drain.js', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../../../src/deployment/intrinsic-resolver/account-drain.js')
+  >()),
+  getAccountInfo: vi.fn(async () => ({
+    accountId: '123456789012',
+    partition: 'aws',
+    region: 'us-east-1',
+  })),
+}));
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({ sts: { send: async () => ({ Account: '123456789012' }) } }),
+}));
+
+vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
+  CloudControlProvider: { isSupportedResourceType: vi.fn(() => true) },
+}));
+
+vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-cloudformation')>();
+  return {
+    ...actual,
+    CloudFormationClient: vi.fn(() => ({
+      send: async () => {
+        throw Object.assign(new Error('not in this test'), { name: 'TypeNotFoundException' });
+      },
+    })),
+  };
+});
+
+const { IntrinsicFunctionResolver, resetAccountInfoCache } = await import(
+  '../../../src/deployment/intrinsic-function-resolver.js'
+);
+const { buildResolverContext } = await import(
+  '../../../src/deployment/deploy-engine/resolver-context.js'
+);
+const { engineResolvedStackName } = await import(
+  '../../../src/deployment/deploy-engine/resolved-stack-name.js'
+);
+const { customResourceStackIdFor } = await import(
+  '../../../src/deployment/deploy-engine/custom-resource-stack-id.js'
+);
+const { resolvedParentStackNameOf } = await import(
+  '../../../src/provisioning/providers/nested-stack/shared.js'
+);
+const { computeStackDiff } = await import('../../../src/cli/commands/diff-recursive.js');
+const { resolveChildStackParameters } = await import(
+  '../../../src/cli/commands/diff-recursive/child-parameters.js'
+);
+const { DiffCalculator } = await import('../../../src/analyzer/diff-calculator.js');
+const { buildResolvedParametersPerStack } = await import(
+  '../../../src/cli/commands/export/parameters.js'
+);
+const { cdkd2cfnStackName } = await import('../../../src/cli/commands/export/stack-tree.js');
+const { resolveImportedProperties } = await import('../../../src/cli/commands/import.js');
+const { TemplateNoEchoReresolver } = await import(
+  '../../../src/deployment/noecho-delete-reresolution.js'
+);
+const { getLogger } = await import('../../../src/utils/logger.js');
+const { isMarkedNonRetryable } = await import('../../../src/deployment/retryable-errors.js');
+const { resolvedStackNameFrom, resolvedStackNameOf, stateRecordReader, UnresolvedNestedStackNameError } =
+  await import(
+  '../../../src/state/nested-stack-name.js'
+);
+const { stackIdTailOf } = await import('../../../src/state/stack-id-tail.js');
+
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { StackState } from '../../../src/types/state.js';
+import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import type { ResolverContextDeps } from '../../../src/deployment/deploy-engine/resolver-context.js';
+import type { CdkdStateStackTree } from '../../../src/cli/commands/export/render.js';
+
+const REGION = 'us-east-1';
+const RECORDS: Record<string, StackState> = {
+  Root: stateOf('Root', {}),
+  'Root~Kid': stateOf('Root~Kid', {
+    stackInstanceId: '11111111-2222-4333-8444-555555555555',
+    stackIdFromInstance: true,
+    parentStack: 'Root',
+    parentLogicalId: 'Kid',
+    parentRegion: REGION,
+  }),
+  'Root~Kid~Grand': stateOf('Root~Kid~Grand', {
+    stackInstanceId: '66666666-7777-4888-9999-aaaaaaaaaaaa',
+    stackIdFromInstance: true,
+    parentStack: 'Root~Kid',
+    parentLogicalId: 'Grand',
+    parentRegion: REGION,
+  }),
+};
+const NESTED = ['Root~Kid', 'Root~Kid~Grand'] as const;
+
+function stateOf(stackName: string, extra: Partial<StackState>): StackState {
+  return {
+    version: 16,
+    stackName,
+    region: REGION,
+    resources: {},
+    outputs: {},
+    lastModified: 0,
+    ...extra,
+  } as StackState;
+}
+
+const recordOf = (name: string): StackState | undefined => RECORDS[name];
+const expectedName = (recordName: string): string => resolvedStackNameFrom(recordName, recordOf);
+const expectedId = (recordName: string): string =>
+  `arn:aws:cloudformation:${REGION}:123456789012:stack/${expectedName(recordName)}/${stackIdTailOf(RECORDS[recordName], recordName)}`;
+
+const backend = {
+  getState: async (name: string) =>
+    Object.hasOwn(RECORDS, name) ? { state: structuredClone(RECORDS[name]) } : null,
+} as unknown as S3StateBackend;
+
+const NAME = { Ref: 'AWS::StackName' };
+const SUB = { 'Fn::Sub': '/${AWS::StackName}/p' };
+const ID = { Ref: 'AWS::StackId' };
+
+/** The engine's own chain: each child's parent name comes from the engine above it. */
+function engineChainName(recordName: string): string | undefined {
+  const parts = recordName.split('~');
+  let resolved: string | undefined = parts[0]!;
+  for (let i = 1; i < parts.length; i++) {
+    const parentResolved: string | undefined = resolved;
+    const name = parts.slice(0, i + 1).join('~');
+    resolved = engineResolvedStackName(
+      {
+        parentStack: parts.slice(0, i).join('~'),
+        parentLogicalId: parts[i]!,
+        parentRegion: REGION,
+        parentResolvedStackName: () => parentResolved,
+      },
+      RECORDS[name],
+      name
+    );
+  }
+  return resolved;
+}
+
+/** Each entry point reports the fields it resolves; a field it never resolves is left out. */
+type Resolved = { name?: unknown; sub?: unknown; id?: unknown };
+
+const ENTRY_POINTS: Record<string, (recordName: string) => Promise<Resolved>> = {
+  'deploy engine resolver context': async (recordName) => {
+    const deps = {
+      options: {},
+      stateBackend: backend,
+      resolver: new IntrinsicFunctionResolver(REGION),
+      secretsRun: () => ({ perResourceSecrets: new Map() }),
+      noEchoRun: () => ({}),
+      healBaseline: () => ({}),
+      attributeHealer: () => ({}),
+      recordedImports: () => [],
+      recordedOutputReads: () => [],
+      runProducerRegionEvidence: () => undefined,
+      runStackIdTail: () => () => stackIdTailOf(RECORDS[recordName], recordName),
+      runResolvedStackName: () => () => engineChainName(recordName),
+      signalReceiverStackId: () => undefined,
+    } as unknown as ResolverContextDeps;
+    const context = buildResolverContext(
+      deps,
+      { template: { Resources: {} }, resources: {} },
+      recordName
+    );
+    const resolver = new IntrinsicFunctionResolver(REGION);
+    return {
+      name: await resolver.resolve(NAME, context),
+      sub: await resolver.resolve(SUB, context),
+      id: await resolver.resolve(ID, context),
+    };
+  },
+
+  'deploy engine custom resource StackId': async (recordName) => {
+    const engine = {
+      resolver: new IntrinsicFunctionResolver(REGION),
+      runStackIdTail: () => stackIdTailOf(RECORDS[recordName], recordName),
+      runResolvedStackName: () => engineChainName(recordName),
+      signalReceiverStackId: undefined,
+    };
+    const id = await customResourceStackIdFor(engine as never, 'Custom::Thing', recordName);
+    return { id };
+  },
+
+  'cdkd diff (computeStackDiff)': async (recordName) => {
+    const template = {
+      Resources: {
+        N: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: NAME } },
+        S: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: SUB } },
+        I: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: ID } },
+      },
+    } as unknown as CloudFormationTemplate;
+    // The diff renders template values, so read the resolution through its verdict: a record
+    // holding the helper's value is NO_CHANGE.
+    const recorded = {
+      N: expectedName(recordName),
+      S: `/${expectedName(recordName)}/p`,
+      I: expectedId(recordName),
+    };
+    const state = structuredClone(RECORDS[recordName]!);
+    for (const [id, value] of Object.entries(recorded)) {
+      state.resources[id] = {
+        physicalId: id,
+        resourceType: 'AWS::SSM::Parameter',
+        properties: { Type: 'String', Value: value },
+        attributes: {},
+        dependencies: [],
+      };
+    }
+    const result = await computeStackDiff(
+      state,
+      template,
+      REGION,
+      recordName,
+      backend,
+      new DiffCalculator()
+    );
+    const value = (id: keyof typeof recorded): unknown =>
+      result.changes.get(id)?.changeType === 'NO_CHANGE'
+        ? recorded[id]
+        : result.changes.get(id)?.changeType;
+    return { name: value('N'), sub: value('S'), id: value('I') };
+  },
+
+  'cdkd diff child parameters (parent is the nested record)': async (recordName) => {
+    const row = {
+      Type: 'AWS::CloudFormation::Stack',
+      Properties: { Parameters: { N: NAME, S: SUB, I: ID } },
+    };
+    const parentTemplate = { Resources: { Next: row } } as unknown as CloudFormationTemplate;
+    const params = await resolveChildStackParameters(
+      row as never,
+      parentTemplate,
+      structuredClone(RECORDS[recordName]!),
+      REGION,
+      recordName,
+      backend,
+      undefined,
+      undefined
+    );
+    return { name: params['N'], sub: params['S'], id: params['I'] };
+  },
+
+  'cdkd export child parameters (parent is the nested record)': async (recordName) => {
+    const childName = `${recordName}~Next`;
+    const parentTemplate = {
+      Resources: {
+        Next: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: { Parameters: { N: NAME, S: SUB, I: ID } },
+        },
+      },
+    };
+    const chain = recordName.split('~');
+    const names = chain.map((_, i) => chain.slice(0, i + 1).join('~'));
+    const leaf: CdkdStateStackTree = {
+      stackName: childName,
+      region: REGION,
+      state: {} as StackState,
+      nestedChildren: new Map(),
+    };
+    let tree = leaf;
+    for (const name of [...names].reverse()) {
+      tree = {
+        stackName: name,
+        region: REGION,
+        state: {} as StackState,
+        nestedChildren: new Map([[tree.stackName.slice(name.length + 1), tree]]),
+      };
+    }
+    const { paramsByCdkdName } = await buildResolvedParametersPerStack({
+      rootStackName: 'Root',
+      rootParameters: [],
+      perStackNodes: [
+        ...names.map((name) => ({
+          cdkdName: name,
+          template: name === recordName ? parentTemplate : { Resources: {} },
+          state: RECORDS[name]!,
+        })),
+        {
+          cdkdName: childName,
+          template: { Resources: {} },
+          state: stateOf(childName, {
+            parentStack: recordName,
+            parentLogicalId: 'Next',
+            parentRegion: REGION,
+          }),
+        },
+      ],
+      tree,
+      resolver: new IntrinsicFunctionResolver(REGION),
+    });
+    const value = (key: string): unknown =>
+      paramsByCdkdName.get(childName)?.find((p) => p.ParameterKey === key)?.ParameterValue;
+    return { name: value('N'), sub: value('S'), id: value('I') };
+  },
+
+  'cdkd import (resolveImportedProperties)': async (recordName) => {
+    const template = {
+      Resources: {
+        Res: { Type: 'AWS::SQS::Queue', Properties: { N: NAME, S: SUB, I: ID } },
+      },
+    } as unknown as CloudFormationTemplate;
+    const state = structuredClone(RECORDS[recordName]!);
+    state.resources = {
+      Res: {
+        physicalId: 'res',
+        resourceType: 'AWS::SQS::Queue',
+        properties: { N: NAME, S: SUB, I: ID },
+      },
+    };
+    await resolveImportedProperties(state, template, REGION, backend, getLogger());
+    const props = state.resources['Res']!.properties as Record<string, unknown>;
+    return { name: props['N'], sub: props['S'], id: props['I'] };
+  },
+
+  'destroy-time NoEcho re-resolution': async (recordName) => {
+    const template = {
+      Parameters: { Pw: { Type: 'String', NoEcho: true } },
+      Resources: {
+        Cr: {
+          Type: 'Custom::Thing',
+          Properties: {
+            ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f',
+            N: { 'Fn::Join': ['|', [{ Ref: 'Pw' }, NAME]] },
+            S: { 'Fn::Join': ['|', [{ Ref: 'Pw' }, SUB]] },
+          },
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    const reresolver = new TemplateNoEchoReresolver({
+      template,
+      stackName: recordName,
+      resolvedStackName: () => expectedName(recordName),
+      region: REGION,
+      parameters: { Pw: 'pw' },
+    });
+    const values = await reresolver.valuesFor('Cr', {
+      physicalId: 'cr',
+      resourceType: 'Custom::Thing',
+      properties: {
+        ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f',
+        N: '***',
+        S: '***',
+      },
+      noEchoLeaves: [['N'], ['S']],
+    } as never);
+    const leaf = (key: string): unknown =>
+      String(values?.leaves.find((l) => l.coordinate[0] === key)?.value).split('|')[1];
+    return { name: leaf('N'), sub: leaf('S') };
+  },
+
+  'cdkd export default CloudFormation stack name': async (recordName) => {
+    return { name: cdkd2cfnStackName(recordName, recordOf) };
+  },
+};
+
+describe('a nested child resolves AWS::StackName / AWS::StackId to the one helper value (#9320)', () => {
+  it('the helper value is CloudFormation-shaped and the grandchild nests under the child', () => {
+    expect(expectedName('Root~Kid')).toMatch(/^Root-Kid-[A-Z0-9]{12}$/);
+    expect(expectedName('Root~Kid~Grand')).toMatch(
+      new RegExp(`^${expectedName('Root~Kid')}-Grand-[A-Z0-9]{12}$`)
+    );
+  });
+
+  it('the engine chain wiring (child-deploy, delete) yields the helper value', () => {
+    for (const recordName of NESTED) expect(engineChainName(recordName)).toBe(expectedName(recordName));
+    const ctx = { parentStackName: 'Root~Kid', parentResolvedStackName: () => expectedName('Root~Kid') };
+    expect(resolvedParentStackNameOf(ctx as never)).toBe(expectedName('Root~Kid'));
+    expect(resolvedParentStackNameOf({ parentStackName: 'Root~Kid' } as never)).toBeUndefined();
+    expect(resolvedParentStackNameOf({ parentStackName: 'Root' } as never)).toBe('Root');
+  });
+
+  for (const [entryPoint, resolve] of Object.entries(ENTRY_POINTS)) {
+    for (const recordName of NESTED) {
+      it(`${entryPoint}: ${recordName}`, async () => {
+        resetAccountInfoCache();
+        const got = await resolve(recordName);
+        const expected = {
+          name: expectedName(recordName),
+          sub: `/${expectedName(recordName)}/p`,
+          id: expectedId(recordName),
+        };
+        expect(Object.keys(got).length).toBeGreaterThan(0);
+        expect(got).toEqual(
+          Object.fromEntries(Object.keys(got).map((key) => [key, expected[key as keyof Resolved]]))
+        );
+        expect(JSON.stringify(got)).not.toContain('~');
+      });
+    }
+  }
+
+  it("cdkd diff leaves a never-deployed child's name unknown: its first deploy mints the suffix", async () => {
+    resetAccountInfoCache();
+    const row = {
+      Type: 'AWS::CloudFormation::Stack',
+      Properties: { Parameters: { N: NAME, S: SUB, I: ID } },
+    };
+    const unresolved = new Set<string>();
+    const params = await resolveChildStackParameters(
+      row as never,
+      { Resources: { Next: row } } as unknown as CloudFormationTemplate,
+      stateOf('Root~Fresh', {}),
+      REGION,
+      'Root~Fresh',
+      backend,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      unresolved
+    );
+    expect(params).toEqual({});
+    expect([...unresolved].sort()).toEqual(['I', 'N', 'S']);
+  });
+
+  it("cdkd diff renders no legacy suffix for a never-deployed child's output", async () => {
+    resetAccountInfoCache();
+    const template = {
+      Resources: {},
+      Outputs: { N: { Value: NAME } },
+    } as unknown as CloudFormationTemplate;
+    const result = await computeStackDiff(
+      stateOf('Root~Fresh', {}),
+      template,
+      REGION,
+      'Root~Fresh',
+      backend,
+      new DiffCalculator()
+    );
+    const legacy = resolvedStackNameFrom('Root~Fresh', () => undefined);
+    expect(JSON.stringify(result.outputChanges)).not.toContain(legacy);
+    // Only the deploy knows it: the output is unknown, not dropped and not guessed.
+    expect(await result.settledOutput('N')).toEqual({ kind: 'unknown' });
+  });
+
+  it('a recorded StackId override answers without reading an unknown nested name', async () => {
+    resetAccountInfoCache();
+    const override = 'arn:aws:cloudformation:us-east-1:123456789012:stack/Signal/1234';
+    const context = {
+      template: { Resources: {} },
+      resources: {},
+      stackName: 'Root~Kid',
+      stackIdOverride: () => override,
+    };
+    expect(await new IntrinsicFunctionResolver(REGION).resolve(ID, context as never)).toBe(override);
+  });
+
+  it("a failure deriving the name is non-retryable: a retry cannot change a record's id", async () => {
+    resetAccountInfoCache();
+    const context = {
+      template: { Resources: {} },
+      resources: {},
+      stackName: 'Root~Kid',
+      resolvedStackName: () => Promise.reject(new Error('derivation failed')),
+    };
+    const error = await new IntrinsicFunctionResolver(REGION)
+      .resolve(NAME, context as never)
+      .then(() => undefined, (e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+  });
+
+  it('ancestors are read read-only, so a newer schema never refuses a name read', async () => {
+    const calls: unknown[][] = [];
+    const spy = {
+      getState: async (...args: unknown[]) => {
+        calls.push(args);
+        return { state: structuredClone(RECORDS[args[0] as string]!) };
+      },
+    };
+    const name = await resolvedStackNameOf(
+      'Root~Kid~Grand',
+      RECORDS['Root~Kid~Grand'],
+      stateRecordReader(spy as never, REGION)
+    );
+    expect(name).toBe(expectedName('Root~Kid~Grand'));
+    expect(calls).toEqual([['Root~Kid', REGION, { readOnly: true }]]);
+  });
+
+  it('a context naming a nested record without the helper refuses instead of serving it', async () => {
+    resetAccountInfoCache();
+    const resolver = new IntrinsicFunctionResolver(REGION);
+    const context = { template: { Resources: {} }, resources: {}, stackName: 'Root~Kid' };
+    for (const node of [NAME, SUB, ID]) {
+      await expect(resolver.resolve(node, context as never)).rejects.toThrow(
+        UnresolvedNestedStackNameError
+      );
+    }
+    const root = { template: { Resources: {} }, resources: {}, stackName: 'Root' };
+    expect(await resolver.resolve(NAME, root as never)).toBe('Root');
+  });
+});

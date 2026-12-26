@@ -20,6 +20,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { withStackScope, type StackScope } from '../../provisioning/resource-name.js';
 import { stackInstanceIdOf } from '../../state/stack-instance-id.js';
 import { stackIdTailOf } from '../../state/stack-id-tail.js';
+import { engineResolvedStackName } from './resolved-stack-name.js';
 import type { StackInstanceIdentity } from '../../state/stack-instance-id.js';
 import { randomUUID } from 'node:crypto';
 import { StateError } from '../../utils/error-handler.js';
@@ -231,16 +232,16 @@ export async function doDeployWithPrefetch(
     firstDeployIdentityRead?.catch(() => undefined);
     let firstDeployIdentity: StackInstanceIdentity | undefined;
     engine.signalReceiverStackId = currentState.signalReceiverStackId;
-    engine.runStackIdTail = () =>
-      stackIdTailOf(
-        currentState.stackInstanceId === undefined && firstDeployIdentity !== undefined
-          ? {
-              stackInstanceId: firstDeployIdentity.stackInstanceId,
-              ...(firstDeployIdentity.stackIdFromInstance && { stackIdFromInstance: true }),
-            }
-          : currentState,
-        stackName
-      );
+    const identityState = (): Pick<StackState, 'stackInstanceId' | 'stackIdFromInstance'> =>
+      currentState.stackInstanceId === undefined && firstDeployIdentity !== undefined
+        ? {
+            stackInstanceId: firstDeployIdentity.stackInstanceId,
+            ...(firstDeployIdentity.stackIdFromInstance && { stackIdFromInstance: true }),
+          }
+        : currentState;
+    engine.runStackIdTail = () => stackIdTailOf(identityState(), stackName);
+    engine.runResolvedStackName = () =>
+      engineResolvedStackName(engine.options.parentStackInfo, identityState(), stackName);
     refuseUnreadableLoadedState(engine, {
       stackName,
       currentState,

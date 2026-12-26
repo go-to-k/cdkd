@@ -85,6 +85,11 @@ export interface ResolverContext {
    */
   stackIdTail?: () => string | undefined;
   stackIdOverride?: () => string | undefined;
+  /**
+   * `AWS::StackName` when `stackName` is a nested child's record name, from `resolvedStackNameOf`;
+   * reading either pseudo parameter of a nested child without it refuses.
+   */
+  resolvedStackName?: () => string | undefined | Promise<string | undefined>;
   exportIndex?: ExportIndexStore;
   crossStackPreview?: CrossStackPreview;
   /** Preview only: names whose value the parent stack's deploy moves, so reading one throws. */

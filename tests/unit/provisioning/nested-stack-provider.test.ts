@@ -70,6 +70,8 @@ const deployCalls: Array<{
 }> = [];
 vi.mock('../../../src/deployment/deploy-engine.js', () => ({
   DeployEngine: vi.fn((...ctor: unknown[]) => ({
+    // The child engine's own AWS::StackName, which its grandchildren prefix theirs with.
+    runResolvedStackName: () => 'Parent-Child-CHILDSUFFIX1',
     deploy: vi.fn(async (stackName: string, template: { Resources?: Record<string, unknown> }) => {
       // Dynamic import inside the mock factory body: top-level imports
       // are hoisted before vi.mock() and would create a TDZ / circular
@@ -526,7 +528,16 @@ describe('NestedStackProvider', () => {
         parentStack: 'Parent',
         parentLogicalId: 'Child',
         parentRegion: 'us-east-1',
+        parentResolvedStackName: expect.any(Function),
       });
+      // go-to-k/cdkd#9320: the child prefixes its AWS::StackName with its parent's.
+      expect(
+        (opts.parentStackInfo as { parentResolvedStackName: () => unknown }).parentResolvedStackName()
+      ).toBe('Parent');
+      // A grandchild row inside this child reads the child engine's name.
+      expect(deployCalls[0]!.deploy.capturedCtx?.parentResolvedStackName?.()).toBe(
+        'Parent-Child-CHILDSUFFIX1'
+      );
       // Child region inherits parent region (AWS forbids cross-region nested stacks).
       expect(deployCalls[0]!.ctor[6]).toBe('us-east-1');
 
@@ -955,7 +966,10 @@ describe('NestedStackProvider', () => {
         noEchoLeaves: [['Parameters', 'ChildSecret']],
         values: rowValues,
       });
-      expect(childStackName).toBe('Parent~Child');
+      const childName = childStackName as { recordName: string; resolvedName: () => unknown };
+      expect(childName.recordName).toBe('Parent~Child');
+      // go-to-k/cdkd#9320: the child's AWS::StackName, never its record name.
+      expect(childName.resolvedName()).toMatch(/^Parent-Child-[A-Z0-9]{12}$/);
       // The provider's own parameter extraction, as a deploy hands them.
       expect((extract as (p: unknown) => unknown)(rowProperties)).toEqual({
         ChildSecret: '***',

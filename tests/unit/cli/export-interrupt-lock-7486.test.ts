@@ -1187,10 +1187,10 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
     const err = await rejection(loop(client));
     expect(err).toBeInstanceOf(ExportInterruptedError);
     // The child's own IMPORT ran; the root's never started.
-    expect(imports(client)).toEqual(['Root-Child']);
+    expect(imports(client)).toEqual(['Root-Child-ZIGS2TSDI3K3']);
     expect(client.names()).toContain('ExecuteChangeSet');
     expect(err.message).toContain(
-      "Interrupted after cdkd stack 'Root~Child' (CFn name 'Root-Child') completed"
+      "Interrupted after cdkd stack 'Root~Child' (CFn name 'Root-Child-ZIGS2TSDI3K3') completed"
     );
     expect(err.message).toContain('These stacks finished phase 2 but still have cdkd state');
     expect(err.message).toContain("cdkd state orphan 'Root~Child'");
@@ -1205,7 +1205,7 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
     const client = cfn(() => 'UPDATE_COMPLETE');
     const err = await rejection(loop(client, false, false, true));
     expect(err).toBeInstanceOf(ExportInterruptedError);
-    expect(imports(client)).toEqual(['Root-Child']);
+    expect(imports(client)).toEqual(['Root-Child-ZIGS2TSDI3K3']);
     expect(err.message).toContain("Interrupted after the Phase 1A IMPORT of cdkd stack 'Root~Child'");
     expect(err.message).toContain("Once this stack's phase 2");
   });
@@ -1218,7 +1218,7 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
     const client = cfn(() => 'UPDATE_COMPLETE');
     const err = await rejection(loop(client, false, false, true));
     expect(err).toBeInstanceOf(ExportInterruptedError);
-    expect(imports(client)).toEqual(['Root-Child', 'Root-Child']);
+    expect(imports(client)).toEqual(['Root-Child-ZIGS2TSDI3K3', 'Root-Child-ZIGS2TSDI3K3']);
     expect(err.message).toContain("Interrupted after phase 2 of cdkd stack 'Root~Child'");
   });
 
@@ -1327,7 +1327,7 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
     const client = cfn(() => 'UPDATE_COMPLETE');
     const err = await rejection(loop(client));
     expect(err).toBeInstanceOf(ExportInterruptedError);
-    expect(imports(client)).toEqual(['Root-Child', 'Root']);
+    expect(imports(client)).toEqual(['Root-Child-ZIGS2TSDI3K3', 'Root']);
     expect(err.message).toContain("Interrupted after the Phase 1A IMPORT of cdkd stack 'Root'");
     expect(err.message).toContain('nested-child adoption');
   });

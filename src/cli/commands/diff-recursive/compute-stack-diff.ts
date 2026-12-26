@@ -96,6 +96,10 @@ import { namingJudges, recordNoEchoParameterNeedles } from './naming-judges.js';
 import { maskedForDisplay } from './masked-for-display.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
+import {
+  previewStackNameResolverFor,
+  stateRecordReader,
+} from '../../../state/nested-stack-name.js';
 import { previewNoEchoMacChanges } from './noecho-macs.js';
 import {
   type MovedInputs,
@@ -190,6 +194,11 @@ async function stackDiffOf(
     secretFedNames,
   } = options;
   const currentState = previewSsmNameHeal(loadedState, template, stackName, ssmNameHeal);
+  const resolvedStackName = previewStackNameResolverFor(
+    stackName,
+    currentState,
+    stateRecordReader(stateBackend, region)
+  );
   let healResources: Readonly<Record<string, ResourceState>> = currentState.resources ?? {};
   let healNamingSecrets:
     | ((resources: Readonly<Record<string, ResourceState>>) => StateNamingSecrets)
@@ -240,6 +249,7 @@ async function stackDiffOf(
       template,
       parameters: values,
       stackName,
+      resolvedStackName,
       stateBackend,
       currentState,
       intrinsicResolver,
@@ -396,6 +406,7 @@ async function stackDiffOf(
         ...(crossStackPreview && { crossStackPreview }),
         ...(movedInputs && { movedInputs: withoutInputs(movedInputs, inputs) }),
         stackIdTail: () => stackIdTailOf(currentState, stackName),
+        resolvedStackName,
         stackIdOverride: () => currentState?.signalReceiverStackId,
         bestEffort: true,
         // Pass parameters and defaults as the deploy does, or `Ref`s to them diff as spurious
@@ -526,6 +537,7 @@ async function stackDiffOf(
         stateBackend,
         stackName,
         stackIdTail: () => stackIdTailOf(currentState, stackName),
+        resolvedStackName,
         stackIdOverride: () => currentState?.signalReceiverStackId,
         bestEffort: true,
         ...(Object.keys(classified.bound).length > 0 && { parameters: classified.bound }),

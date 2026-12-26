@@ -54,6 +54,7 @@ import {
   findDroppedOutputReaders,
 } from './outputs.js';
 import { repairCrossStackReadNames } from './cross-stack-read-names.js';
+import { resolvedStackNameOf, stateRecordReader } from '../../../state/nested-stack-name.js';
 import { type ScrubStackResult, exportNameDisplayOver } from './stack-result.js';
 import type { ScrubStackRewriteInput } from './stack.js';
 import {
@@ -116,9 +117,14 @@ export async function scrubStackRewritePass({
 
   // A leaf now served from `NoEcho` is stored `***`; plaintext still there becomes a needle for a
   // second scrub of that record alone.
+  const stackPseudoName = await resolvedStackNameOf(
+    stack.stackName,
+    state,
+    stateRecordReader(stateBackend, region)
+  ).catch(() => undefined);
   const pseudoValues: ReadonlyMap<string, string> = new Map([
     ['AWS::Region', region],
-    ['AWS::StackName', stack.stackName],
+    ...(stackPseudoName === undefined ? [] : [['AWS::StackName', stackPseudoName] as const]),
   ]);
   const noEchoPlans = planScrubNoEcho(
     state,

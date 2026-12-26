@@ -119,7 +119,7 @@ export function createExportCommand(): Command {
     .option(
       '--cfn-stack-name <name>',
       'Name of the destination CloudFormation stack for the root stack. Defaults to the ' +
-        "cdkd stack name (or the cdkd2cfnStackName mapping when the name contains '~'). " +
+        'cdkd stack name. ' +
         'For per-nested-child overrides, use --cfn-child-stack-name.'
     )
     .option(
@@ -127,7 +127,8 @@ export function createExportCommand(): Command {
       "Per-nested-child CFn stack-name override. Repeatable. Format: '<cdkdName>=<cfnName>' " +
         "(e.g. --cfn-child-stack-name 'MyApp~Database=my-app-db'). The cdkd stack name for a " +
         "nested child is '<parent>~<childLogicalId>' (v6 state-key form). Without an override " +
-        "the CFn name is derived by replacing '~' with '-'. Only consulted when the exported " +
+        "the CFn name is the child's AWS::StackName as cdkd resolves it " +
+        "('<parent>-<childLogicalId>-<SUFFIX>'). Only consulted when the exported " +
         'stack tree contains nested children; ignored for flat stacks.',
       collectRepeated
     )

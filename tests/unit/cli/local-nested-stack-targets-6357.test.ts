@@ -154,9 +154,9 @@ describe('withDeployedStackName for nested names', () => {
     expect(withDeployedStackName({}, { fromCfnStack: true }, 'App~Inner').stackName).toBeUndefined();
     expect(withDeployedStackName({}, { fromCfnStack: 'X' }, 'App~Inner').stackName).toBeUndefined();
   });
-  it('keeps the record name for --from-state', () => {
-    expect(withDeployedStackName({}, {}, 'App~Inner').stackName).toBe('App~Inner');
-    expect(withDeployedStackName({}, { fromCfnStack: false }, 'App~Inner').stackName).toBe('App~Inner');
+  it('never serves the record name for --from-state', () => {
+    expect(withDeployedStackName({}, {}, 'App~Inner').stackName).toBeUndefined();
+    expect(withDeployedStackName({}, { fromCfnStack: false }, 'App~Inner').stackName).toBeUndefined();
   });
   it('resolves a top-level name under --from-cfn-stack', () => {
     expect(withDeployedStackName({}, { fromCfnStack: 'X' }, 'App').stackName).toBe('X');

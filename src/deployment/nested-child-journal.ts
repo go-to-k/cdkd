@@ -1,5 +1,6 @@
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
+import { resolvedChildStackName, resolvedParentStackNameOf } from '../state/nested-stack-name.js';
 /**
  * A child's journal segments match the parent's by runId, not position: a self-rolled-back child
  * leaves segments the parent never reverts.
@@ -716,6 +717,12 @@ async function revertNestedChildScoped(args: {
     const childCtx: NestedStackProviderContext = {
       ...ctx,
       parentStackName: childStackName,
+      parentResolvedStackName: () => {
+        const parentResolved = resolvedParentStackNameOf(ctx);
+        return parentResolved === undefined
+          ? undefined
+          : resolvedChildStackName(parentResolved, logicalId, base, childStackName);
+      },
       parentRegion: region,
       nestedTemplates: undefined,
     };

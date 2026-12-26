@@ -5,6 +5,7 @@ import {
   type NestedStackProviderContext,
 } from '../../nested-stack-context.js';
 import { withoutSdkUnwiredProperties } from '../../property-coverage.js';
+import { NESTED_RECORD_SEPARATOR } from '../../../state/nested-stack-name.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   carryRedactionMarks,
@@ -93,8 +94,10 @@ export function deriveChildStackName(
   parentStackName: string,
   nestedLogicalId: string
 ): string {
-  return `${parentStackName}~${nestedLogicalId}`;
+  return `${parentStackName}${NESTED_RECORD_SEPARATOR}${nestedLogicalId}`;
 }
+
+export { resolvedParentStackNameOf } from '../../../state/nested-stack-name.js';
 
 /**
  * The region segment is load-bearing: the resolver reads it back to resolve the child's
