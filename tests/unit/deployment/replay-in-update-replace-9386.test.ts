@@ -40,7 +40,7 @@ const revertOp = (): CompletedOperation => ({
 
 const forwardRecord = () => rec(OLD, { properties: { DisplayName: 'after' } });
 
-function replacing(d: ReturnType<typeof driver>, live: Set<string>) {
+function replacing(d: ReturnType<typeof driver>, live: Set<string>, throwsAfterDelete = false) {
   const provider = d.provider as typeof d.provider & { update?: unknown };
   provider.update = vi.fn(
     async (
@@ -68,6 +68,7 @@ function replacing(d: ReturnType<typeof driver>, live: Set<string>) {
           reason: 'not deleted',
         };
       }
+      if (throwsAfterDelete) throw new Error('InternalFailure: the update failed after its delete');
       return { ...made, wasReplaced: true };
     }
   );
@@ -176,5 +177,17 @@ describe('a killed revert whose update() replaces create-first leaves every copy
     expect(supersededResourcesOf(before.saved).map((e) => e.state.physicalId)).toEqual([OLD]);
     const after = d.kills.find((k) => k.at === `after deleting ${OLD}`)!;
     expect((await nextDeploy(after)).resources['Topic']?.physicalId).toBe(COPY);
+  });
+
+  it('an update() that throws after the re-point names the old resource again, marked', async () => {
+    const live = new Set([OLD]);
+    const state = { Topic: forwardRecord() };
+    const d = driver(live, state);
+    replacing(d, live, true);
+    const result = await d.run([revertOp()]);
+    expect(result.failures).toBe(1);
+    expect(state.Topic.physicalId).toBe(OLD);
+    expect(supersededResourcesOf(d.pending)).toEqual([]);
+    expect(d.store.saved.destroyUnsettled).toMatchObject({ inFlight: ['Topic'] });
   });
 });
