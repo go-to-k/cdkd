@@ -80,9 +80,15 @@ export class ConditionsStack extends cdk.Stack {
     new cdk.CfnMapping(this, 'Pads', {
       mapping: { '007': { Hit: 'text' }, '7': { Hit: 'number' } },
     });
+    // An Fn::Select index looks its position up by that text too (#9402): '007' -> 1, '7' -> 0.
+    new cdk.CfnMapping(this, 'PadIndex', {
+      mapping: { '007': { I: '1' }, '7': { I: '0' } },
+    });
+    const paddedIndex = cdk.Token.asNumber(cdk.Fn.findInMap('PadIndex', paddedParam.valueAsString, 'I'));
     const paddedArms: Array<[string, unknown, string]> = [
       ['PaddedJoined', cdk.Fn.join('', ['n', paddedParam.valueAsString]), 'n007'],
       ['PaddedMapped', cdk.Fn.findInMap('Pads', paddedParam.valueAsString, 'Hit'), 'text'],
+      ['PaddedIndexed', cdk.Fn.select(paddedIndex, ['index-a', 'index-b']), 'index-b'],
     ];
     for (const [name, operand, expected] of paddedArms) {
       const condition = new cdk.CfnCondition(this, name, {
