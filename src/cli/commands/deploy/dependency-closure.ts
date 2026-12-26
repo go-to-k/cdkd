@@ -86,9 +86,7 @@ export function withDependencyStacks<T extends ClosureStack>(
 }
 
 /** Each producer's view of the run, ordered by the same edges the deploy's work graph waits on. */
-export function deployRunConsumers<
-  T extends ClosureStack & { account?: string | undefined; nestedTemplates?: unknown },
->(args: {
+export function deployRunConsumers<T extends ClosureStack & { nestedTemplates?: unknown }>(args: {
   targetStacks: readonly T[];
   allStacks: readonly T[];
   inferred: ReadonlyMap<T, ReadonlySet<T>>;

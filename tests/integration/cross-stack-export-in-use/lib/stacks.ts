@@ -180,8 +180,8 @@ export class LateConsumerStack extends cdk.Stack {
 }
 
 /**
- * go-to-k/cdkd#9250: exports a queue's ARN under a computed `Export.Name`. `CDKD_TEST_RENAME`
- * picks the queue's suffix (`<prefix>1` by default), so a rename replaces it.
+ * go-to-k/cdkd#9250: exports a queue's ARN under a computed `Export.Name`. `renamed` switches the
+ * queue's suffix from 1 to 2, a replacement.
  */
 export class NamedExportProducerStack extends cdk.Stack {
   constructor(

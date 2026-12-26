@@ -9,7 +9,7 @@ import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import {
   inferCrossStackStackDeps,
-  type CrossStackScanStack,
+  type CrossStackNameScope,
 } from '../../../analyzer/cross-stack-deps.js';
 import { parseContextOptions } from '../../options.js';
 import { resolveApp } from '../../config-loader.js';
@@ -48,7 +48,7 @@ export type DestroyTarget = {
 
 export interface DestroySelection {
   appStacks: AppStack[];
-  synthScanStacks: CrossStackScanStack[];
+  synthScanStacks: CrossStackNameScope[];
   stackPatterns: string[];
   allStateRefs: Awaited<ReturnType<S3StateBackend['listStacks']>>;
   targets: DestroyTarget[];
@@ -71,7 +71,7 @@ export async function selectDestroyTargets(
 ): Promise<DestroySelection | undefined> {
   const appCmd = options.app || resolveApp();
   let appStacks: AppStack[] = [];
-  let synthScanStacks: CrossStackScanStack[] = [];
+  let synthScanStacks: CrossStackNameScope[] = [];
   let synthesized = false;
   let synthError: Error | undefined;
 
@@ -105,6 +105,7 @@ export async function selectDestroyTargets(
       synthScanStacks = result.stacks.map((s) => ({
         stackName: s.stackName,
         template: s.template,
+        ...(s.region && { region: s.region }),
       }));
       synthesized = true;
     } catch (error) {
@@ -349,7 +350,7 @@ export function describeWithDependency(
 export async function orderDestroyTargets(
   targets: DestroyTarget[],
   appStacks: AppStack[],
-  synthScanStacks: CrossStackScanStack[],
+  synthScanStacks: CrossStackNameScope[],
   regionForStack: (stackName: string) => Promise<string>,
   logger: ConsoleLogger
 ): Promise<{

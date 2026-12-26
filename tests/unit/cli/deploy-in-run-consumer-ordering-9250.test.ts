@@ -30,6 +30,7 @@ const EXPORT_SPELLINGS = {
     name: { 'Fn::Join': ['-', [{ Ref: 'AWS::StackName' }, 'QueueArn']] },
     parameters: {},
   },
+  subAccountOfExplicitEnv: { name: { 'Fn::Sub': 'P-QueueArn${AWS::AccountId}' }, parameters: {} },
   unresolvable: {
     name: { 'Fn::Sub': '${Env}-QueueArn' },
     parameters: { Env: { Type: 'String' } },

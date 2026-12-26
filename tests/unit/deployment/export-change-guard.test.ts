@@ -14,6 +14,7 @@ import { exportNamesChanged, findAffectedExports, inRunStackKey, outputsDependOn
 import {
   deferralIsReversible,
   refuseDeferredExportChanges,
+  refuseInUseExports,
   refuseUnsafePlan,
 } from '../../../src/deployment/deploy-engine/deploy-flow/plan-checks.js';
 import { ExportInUseError } from '../../../src/utils/error-handler.js';
@@ -323,7 +324,9 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
     expect((error as Error).message).toContain(
       'which this deploy would change (it deploys in this run, but nothing orders it after this stack)'
     );
-    expect((error as Error).message).toContain('addDependency in the CDK app');
+    expect((error as Error).message).toContain(
+      '(addDependency) unless this stack already depends on it'
+    );
   });
 
   it('refuses an unordered consumer in the run whose import name is computed (#9250)', async () => {
@@ -364,6 +367,22 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
     await expect(
       refuseUnsafePlan(ordered.engine, plan(new Map([['Q', replacingChange]])))
     ).resolves.toMatchObject({ deferredExports: [] });
+  });
+
+  it('refuses an unordered consumer whose template imports one of two changed exports', async () => {
+    const both = [
+      { exportName: EXPORT, reason: 'changed' as const },
+      { exportName: 'Other:Export', reason: 'changed' as const },
+    ];
+    for (const unreadable of [false, true]) {
+      const { engine } = engineDouble({
+        consumers: [{ name: 'Consumer', imports: [EXPORT], templateImports: ['Other:Export'], unreadable }],
+        inRun: ['Producer', 'Consumer'],
+        unordered: ['Consumer'],
+      });
+      const error = await refuseInUseExports(engine, 'Producer', both, {}).catch((e: unknown) => e);
+      expect(error, `unreadable: ${unreadable}`).toBeInstanceOf(ExportInUseError);
+    }
   });
 
   it('ignores a consumer importing an export the plan leaves alone', async () => {

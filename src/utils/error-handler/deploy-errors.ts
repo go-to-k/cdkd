@@ -379,10 +379,11 @@ export class ExportInUseError extends CdkdError {
           : '')
     );
     const unorderedStep = changes.some((c) => c.unordered === true)
-      ? `  0. For a consumer in this run that nothing orders after this stack: make it depend\n` +
-        `     on this stack (addDependency in the CDK app), or write the export name and the\n` +
-        `     Fn::ImportValue name as a literal, or as Fn::Sub / Fn::Join over parameter defaults,\n` +
-        `     AWS::StackName, and AWS::Region / AWS::AccountId of a stack with an explicit env.\n`
+      ? `\n  3. For a consumer marked as in this run, order it after this stack: add the\n` +
+        `     dependency in the CDK app (addDependency) unless this stack already depends on it,\n` +
+        `     or write the export name and the Fn::ImportValue name as a literal, or as Fn::Sub /\n` +
+        `     Fn::Join over parameter defaults, AWS::StackName, and AWS::Region of a stack with an\n` +
+        `     explicit env.`
       : '';
     const unreadableBlock = unreadableConsumersBlock(
       unreadable,
@@ -411,11 +412,11 @@ export class ExportInUseError extends CdkdError {
         `This matches CloudFormation, which refuses to update or\n` +
         `remove an export while another stack imports it.\n\n` +
         `To proceed:\n` +
-        unorderedStep +
         `  1. Deploy the consumers in the same run (name them with this stack, or use --all),\n` +
         `     so each one picks up the new value right after this stack.\n` +
         `  2. Or remove the Fn::ImportValue from each consumer's template and re-deploy\n` +
-        `     the consumer first, then retry this deploy.`,
+        `     the consumer first, then retry this deploy.` +
+        unorderedStep,
       'EXPORT_IN_USE'
     );
     this.unreadable = unreadable;

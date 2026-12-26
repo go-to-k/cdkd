@@ -676,7 +676,8 @@ export async function refuseInUseExports(
     const reason = reasons.get(consumer.exportName);
     if (reason === undefined) continue;
     const key = inRunStackKey(consumer.consumerStack, consumer.consumerRegion);
-    if (inRun?.exempts(key, [consumer.exportName]) === true) continue;
+    // Every changed name: a template adding another changed import would read its old value.
+    if (inRun?.exempts(key, affectedNames) === true) continue;
     refused.push({ ...consumer, reason, ...(inRun?.has(key) === true && { unordered: true }) });
   }
   // An unreadable record may hold an importer, so refuse rather than guess.

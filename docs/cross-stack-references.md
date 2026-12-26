@@ -169,9 +169,11 @@ cdkd deploy --all
 cdkd orders a consumer after a producer when the consumer depends on it
 (`addDependency`), or when the `Fn::ImportValue` name matches the producer's
 `Export.Name`. Either name may be a literal, or an `Fn::Sub` / `Fn::Join` over
-parameter defaults, `AWS::StackName`, and `AWS::Region` / `AWS::AccountId` of a
-stack with an explicit env. A name that needs anything else (an attribute, an
-SSM parameter, the region of an env-agnostic stack) gives no order. A consumer
+parameter defaults, `AWS::StackName`, and `AWS::Region` of a stack with an
+explicit env; a computed import orders only outside `Fn::If` and conditional
+resources. A name that needs anything else (an attribute, an SSM parameter, a
+dynamic reference, `AWS::AccountId`, the region of an env-agnostic stack) gives
+no order. A consumer
 of the run that nothing orders after the producer would deploy at the same time
 and could keep the old value, so the deploy refuses it as it refuses one
 outside the run, adding `(it deploys in this run, but nothing orders it after
@@ -180,7 +182,9 @@ this stack)` to its line.
 That leaves the case where the consumer drops its reference and the
 producer drops the resource in the same change, which CloudFormation cannot
 deploy in one step: a consumer whose template no longer imports the export is
-not refused, ordered or not. If the consumer's own deploy then fails, it keeps the old
+not refused, ordered or not. That holds only when cdkd can read every import
+name left in the consumer's template, and the consumer has no nested stacks;
+otherwise it may still import the export, and an unordered one is refused. If the consumer's own deploy then fails, it keeps the old
 value until you deploy it again. Otherwise, remove the `Fn::ImportValue` from
 the consumer and deploy it first, as for a refused destroy.
 

@@ -69,7 +69,12 @@ export function inferCrossStackDepsByStack<
       let found: T[] = [];
       if (kind === 'ImportValue') {
         if (!wantImportValue) return;
-        const name = staticCrossStackName(value, stack);
+        // A computed name in a branch the deploy may not take must not add an edge: it can close a
+        // cycle with a declared dependency.
+        const name =
+          typeof value === 'string' || unconditional
+            ? staticCrossStackName(value, stack)
+            : undefined;
         if (name !== undefined) {
           const owners = (exporters.get(name) ?? []).filter((s) => s !== stack);
           found = preferRegion(owners, stack.region);
@@ -113,7 +118,6 @@ export function inferCrossStackDepsByStack<
 
 export interface CrossStackNameScope extends CrossStackScanStack {
   region?: string | undefined;
-  account?: string | undefined;
 }
 
 /** The export names the template's Fn::ImportValue reads; `unresolved` when one is not static. */
@@ -140,7 +144,9 @@ export function staticCrossStackName(
   value: unknown,
   scope: CrossStackNameScope
 ): string | undefined {
-  return staticString(value, scope, 0);
+  const name = staticString(value, scope, 0);
+  // A dynamic reference resolves to the referenced value at deploy, not to its own text.
+  return name === undefined || name.includes('{{resolve:') ? undefined : name;
 }
 
 function staticString(
@@ -186,10 +192,10 @@ function staticString(
 
 function staticRef(name: string, scope: CrossStackNameScope): string | undefined {
   if (name.startsWith('AWS::')) {
+    // No account: the deploy answers AWS::AccountId with the caller's, not the synthesized env's.
     const value = pseudoParameterValue(name, {
       stackName: scope.stackName,
       region: scope.region || undefined,
-      accountId: scope.account || undefined,
     });
     return typeof value === 'string' ? value : undefined;
   }
@@ -199,8 +205,12 @@ function staticRef(name: string, scope: CrossStackNameScope): string | undefined
   const { Type: type, Default: fallback } = definition as Record<string, unknown>;
   // An SSM-typed parameter's Default is a parameter name, not the value the deploy reads.
   if (type !== 'String' && type !== 'Number') return undefined;
-  return typeof fallback === 'string' || typeof fallback === 'number'
-    ? String(fallback)
+  if (typeof fallback !== 'string' && typeof fallback !== 'number') return undefined;
+  if (type === 'String') return String(fallback);
+  // The deploy coerces a Number parameter, so "05" reaches Fn::Sub as 5.
+  const coerced = Number(fallback);
+  return typeof fallback === 'number' || (fallback.trim() !== '' && Number.isFinite(coerced))
+    ? String(coerced)
     : undefined;
 }
 
