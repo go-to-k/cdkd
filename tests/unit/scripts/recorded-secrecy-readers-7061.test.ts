@@ -1223,6 +1223,50 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "a hit marks a reader for sending when its producer moved; it never unmasks",
   },
+  'src/deployment/deploy-engine/output-generations.ts#noteChildOutputs#holdsMaskLeaf(attributes[name])': {
+    count: 1,
+    why: 'a hit also counts the move for readers an earlier run missed, so more of them are sent; it never unmasks',
+  },
+  'src/deployment/deploy-engine/state-persist.ts#newlyHidden#mentionsMask(record.properties?.[key])': {
+    count: 1,
+    why: 'asks whether this save is the one that hides the value: a key already masked gets no new mark; it never unmasks',
+  },
+  'src/deployment/deploy-engine/state-persist.ts#newlyHidden#mentionsMask(stored.properties?.[key])': {
+    count: 1,
+    why: 'a hit marks a key that nothing can rebuild for the next deploy; it never unmasks',
+  },
+  'src/deployment/deploy-engine/state-persist.ts#redactStateForPersist#mentionsMask(kept.properties?.[key])': {
+    count: 1,
+    why: 'a hit keeps the mark of a create-only property left as AWS holds it; it never unmasks',
+  },
+  'src/deployment/deploy-engine/update/resolve-inputs.ts#clearCopyVerdict#mentionsMask(record.properties?.[key])': {
+    count: 1,
+    why: 'a hit compares the value with the clear copy an older cdkd left in an attribute; it decides what is sent and stores nothing',
+  },
+  'src/deployment/deploy-engine/update/resolve-inputs.ts#readsOtherSecret#isMaskLeaf(record.properties?.[key])': {
+    count: 1,
+    why: 'a hit compares the recorded secret versions, so a key at another version is sent; it never unmasks',
+  },
+  'src/deployment/respelled-reads.ts#healOnce#mentionsMask(stored)': {
+    count: 1,
+    why: 'a hit takes the spelling of a producer that shows a reference, only where the versions are proven equal; no value is written',
+  },
+  'src/deployment/respelled-reads.ts#hides#mentionsMask(value)': {
+    count: 1,
+    why: 'a hit counts the text as hidden: it is compared by what it is built from, and stays masked',
+  },
+  'src/deployment/rollback-executor/revert-write-marks.ts#holdsSecret#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'a hit marks more readers of a restored secret as unsettled; it never unmasks',
+  },
+  'src/deployment/rollback-executor/revert-write-marks.ts#holdsSecret#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a hit marks more readers of a restored secret as unsettled; it never unmasks',
+  },
+  'src/deployment/rollback-executor/revert-write-marks.ts#reported#holdsMaskLeaf(record?.properties?.[key])': {
+    count: 1,
+    why: 'a hit turns an unsettled key that nothing rebuilds into a mark the next deploy reports; it never unmasks',
+  },
   'src/deployment/deploy-engine/producer-moves.ts#textOf#mentionsMask(stored)': {
     count: 1,
     why: 'a hit leaves the output out of the comparison of two readable texts, so nothing is claimed about it; it never unmasks',

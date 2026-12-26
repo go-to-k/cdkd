@@ -69,6 +69,7 @@ import {
   referenceProvenanceToPersist,
   withParentInfo,
 } from './deploy-engine/state-persist.js';
+import type { RevertWriteMarks } from './rollback-executor/revert-write-marks.js';
 import {
   deleteDeps,
   freshObservedCapture,
@@ -475,8 +476,8 @@ export class DeployEngine {
   }
 
   /** @internal */
-  withParentInfo(state: StackState): StackState {
-    return withParentInfo.call(this, state);
+  withParentInfo(state: StackState, reverts?: Pick<RevertWriteMarks, 'reported'>): StackState {
+    return withParentInfo.call(this, state, reverts);
   }
 
   /** @internal */

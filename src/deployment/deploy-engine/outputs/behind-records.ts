@@ -2,7 +2,6 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ReferenceProvenance, ResourceState, StackState } from '../../../types/state.js';
 import type { MaskedLeafSource } from '../../../types/state/resource-state.js';
 import { movedParts, publishedParts, type PublishedState } from '../../masked-exports.js';
-import { SECRET_MASK } from '../../secret-redaction/pairs.js';
 import {
   attributeParts,
   builtParts,
@@ -15,7 +14,7 @@ import {
   referenceTokensIn,
 } from '../../reference-provenance-record.js';
 import { rebuildableLeaves } from '../../secret-redaction/masked-sources.js';
-import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { holdsMaskLeaf, isMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 
 type Conditions = Readonly<Record<string, boolean>>;
 
@@ -60,7 +59,7 @@ export function outputsBehindResources(
   );
   for (const [output, value] of Object.entries(values)) {
     // Two masks look alike: what they are built from does not.
-    if (state.outputs?.[output] !== SECRET_MASK) continue;
+    if (!isMaskLeaf(state.outputs?.[output])) continue;
     const was = publishedParts(state, output);
     const now = was && builtParts(takenFnIfArms(value, conditions), { records: state.resources });
     if (was !== undefined && now !== undefined && movedParts(now, was)) return true;

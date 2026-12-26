@@ -6,6 +6,8 @@ import { passEarlierValues } from '../earlier-run.js';
 import { passHeldTexts } from '../held-noecho.js';
 import {
   holdsMaskLeaf,
+  isMaskLeaf,
+  mentionsDynamicReference,
   mentionsMask,
   valueMentionsDynamicReference,
 } from '../../secret-redaction/recorded-secrecy.js';
@@ -36,7 +38,6 @@ import {
   sourceOf,
   unreadVersions,
 } from '../../secret-redaction/masked-sources.js';
-import { SECRET_MASK } from '../../secret-redaction/pairs.js';
 import { secretsRead } from '../../secret-redaction/moved-source-reads.js';
 import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
 import { secretResendOf } from '../../secret-resends.js';
@@ -99,7 +100,7 @@ function clearCopyVerdict(
   if (typeof value !== 'string') return undefined;
   const masked = mentionsMask(record.properties?.[key]);
   if (!masked && sourceOf(value, secrets) === undefined) return undefined;
-  const hides = (text: string): boolean => mentionsMask(text) || text.includes('{{resolve:');
+  const hides = (text: string): boolean => mentionsMask(text) || mentionsDynamicReference(text);
   const copy = [record.properties?.[key], record.attributes?.[key]].find(
     (text): text is string => typeof text === 'string' && !hides(text)
   );
@@ -128,7 +129,7 @@ function readsOtherSecret(
     return (
       clearCopyVerdict(record, key, value, secrets) === 'moved' ||
       // Masked without a source: the versions of its references are all the record tells.
-      (record.properties?.[key] === SECRET_MASK &&
+      (isMaskLeaf(record.properties?.[key]) &&
         [...secretsRead(now)].map(versionOf).some(([ref, version]) => {
           const sent = record.referenceProvenance?.[ref!]?.versions ?? [];
           return sent.length > 0 && typeof version === 'string' && !sent.includes(version);

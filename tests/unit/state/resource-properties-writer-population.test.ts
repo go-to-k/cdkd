@@ -126,10 +126,30 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'copy',
     why: "The journaled rotation's recorded properties, on the kept row of a key no state save recorded.",
   },
+  'src/deployment/respelled-reads.ts#compare': {
+    sites: 1,
+    kind: 'mask',
+    why: 'Clear text an older cdkd recorded becomes the mask or reference its producer shows; the key is marked for the next deploy.',
+  },
+  'src/deployment/respelled-reads.ts#respell': {
+    sites: 2,
+    kind: 'mask',
+    why: 'The value just proven equal to what the record holds, redacted; the raw copy only names its sources and is never saved.',
+  },
+  'src/deployment/respelled-reads.ts#takeReferenceSpelling': {
+    sites: 1,
+    kind: 'rename',
+    why: 'A mask becomes the reference text it was built from, at the versions its producer holds.',
+  },
   'src/deployment/rollback-executor/plan/classify.ts#recreatedNewCopy': {
     sites: 1,
     kind: 'transient',
     why: 'A comparison record for the rollback plan, never saved.',
+  },
+  'src/deployment/rollback-executor/plan/failed-ops.ts#keptAccessKeyRecord': {
+    sites: 1,
+    kind: 'mask',
+    why: 'The orphan row of a kept key no state held: an empty bag claims no value.',
   },
   'src/deployment/rollback-executor/replay-cc-removal-keep.ts#withProperties': {
     sites: 1,
@@ -155,11 +175,6 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     sites: 1,
     kind: 'rename',
     why: 'Repoints moved dependency values of the existing bag.',
-  },
-  'src/deployment/rollback-executor/plan/failed-ops.ts#keptAccessKeyRecord': {
-    sites: 1,
-    kind: 'mask',
-    why: 'The orphan row of a kept key no state held: an empty bag claims no value.',
   },
   'src/deployment/rollback-executor/replay-noecho.ts#maskRestoredNoEchoRecord': {
     sites: 1,
@@ -211,15 +226,15 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'readback',
     why: 'Records the live zone only where it equals the declared one.',
   },
-  'src/state/malformed-resources-bag/properties.ts#repairMalformedResourcePropertiesForReadOnly': {
-    sites: 1,
-    kind: 'transient',
-    why: 'A read-only repair of an unreadable bag to `{}` for one diff; never saved.',
-  },
   'src/state/logical-id-rename.ts#rewriteRecordReferences': {
     sites: 1,
     kind: 'rename',
     why: '`cdkd refactor` / `state orphan` rename references in existing values.',
+  },
+  'src/state/malformed-resources-bag/properties.ts#repairMalformedResourcePropertiesForReadOnly': {
+    sites: 1,
+    kind: 'transient',
+    why: 'A read-only repair of an unreadable bag to `{}` for one diff; never saved.',
   },
 };
 

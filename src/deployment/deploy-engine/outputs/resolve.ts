@@ -29,6 +29,8 @@ import {
   type RecordedSecretValues,
   SECRET_MASK,
 } from '../../secret-redaction.js';
+import { isMaskLeaf, mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
+import { referenceTokensIn } from '../../reference-provenance-record.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { heldVersionSources, holdVersion } from '../../same-content-versions.js';
 
@@ -311,12 +313,15 @@ export async function resolveOutputs(
   // reads the output as if it were the value.
   for (const [name, value] of Object.entries(outputs)) {
     const stored = storedOutputs?.[name];
-    if (typeof stored !== 'string' || typeof value !== 'string' || value === SECRET_MASK) continue;
-    const text = value.replace(/\{\{resolve:[^}]*\}\}/g, SECRET_MASK);
+    if (typeof stored !== 'string' || typeof value !== 'string' || isMaskLeaf(value)) continue;
+    const text = [...referenceTokensIn(value)].reduce(
+      (masked, token) => masked.replaceAll(token, SECRET_MASK),
+      value
+    );
     const derives = /"Fn::(Split|Base64)"/.test(JSON.stringify(run.outputsTemplateSource[name]));
     const unread =
-      text !== value && (stored === SECRET_MASK || (derives && !stored.includes('{{resolve:')));
-    if (!unread && (stored !== SECRET_MASK || !run.maskReadOutputs.has(name))) continue;
+      text !== value && (isMaskLeaf(stored) || (derives && !mentionsDynamicReference(stored)));
+    if (!unread && (!isMaskLeaf(stored) || !run.maskReadOutputs.has(name))) continue;
     run.maskedOutputTexts.set(name, text);
     outputs[name] = SECRET_MASK;
   }

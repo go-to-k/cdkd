@@ -154,7 +154,7 @@ async function killedRun(row: Row, at: number) {
   };
   h.noEchoData = (sent) =>
     'Rev' in sent ? { Url: (returned = url(`noechovalue-${String(sent['Rev'])}`)) } : undefined;
-  const deploy = async (edited: boolean, options: object = {}): Promise<string> => {
+  const deploy = async (edited: boolean, options: Record<string, unknown> = {}): Promise<string> => {
     const [top, child, grandchild] = templates(row, edited);
     let error = '';
     try {

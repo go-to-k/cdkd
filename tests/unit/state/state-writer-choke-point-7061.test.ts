@@ -75,8 +75,8 @@ const SITES: Record<string, Site> = {
   [`${ENGINE}/execute.ts#executeDeploymentBody#engine.withParentInfo(preRollbackState)`]: { kind: 'redacted', count: 1 },
   [`${ENGINE}/execute.ts#savePartialState#engine.withParentInfo(partialState)`]: { kind: 'redacted', count: 2 },
   [`${ENGINE}/execute.ts#persistStateAfterOutputFailure#engine.withParentInfo(buildState())`]: { kind: 'redacted', count: 2 },
-  [`${ENGINE}/execute/rollback-after-failure.ts#rollbackFailedDeploy#engine.withParentInfo(postRollbackState())`]: { kind: 'redacted', count: 2 },
-  [`${ENGINE}/execute/rollback-step-save.ts#save#engine.withParentInfo(stepState)`]: { kind: 'redacted', count: 2 },
+  [`${ENGINE}/execute/rollback-after-failure.ts#rollbackFailedDeploy#engine.withParentInfo(postRollbackState(), rollbackSteps?.reverts)`]: { kind: 'redacted', count: 2 },
+  [`${ENGINE}/execute/rollback-step-save.ts#save#engine.withParentInfo(stepState, reverts)`]: { kind: 'redacted', count: 2 },
   [`${ENGINE}/execute/pre-rollback-state.ts#savePendingHolds#engine.withParentInfo(held)`]: { kind: 'redacted', count: 2 },
   [`${ENGINE}/nested-cleanup.ts#persistDropped#engine.withParentInfo(next)`]: { kind: 'redacted', count: 1 },
 

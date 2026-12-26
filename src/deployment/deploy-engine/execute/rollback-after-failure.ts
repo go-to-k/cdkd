@@ -147,11 +147,6 @@ export async function rollbackFailedDeploy(
       }
     );
 
-  const savedState = (): StackState => {
-    const state = engine.withParentInfo(postRollbackState());
-    return rollbackSteps?.reverts.reported(state) ?? state;
-  };
-
   /** A clean rollback that left no failed operation also left no journal. */
   const keepFirstDeployProof = async (): Promise<void> => {
     // A nested stack records its reads itself, and takes its proof from here.
@@ -412,9 +407,14 @@ export async function rollbackFailedDeploy(
     return;
   }
   try {
-    await engine.stateBackend.saveState(stackName, engine.stackRegion, savedState(), {
-      ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
-    });
+    await engine.stateBackend.saveState(
+      stackName,
+      engine.stackRegion,
+      engine.withParentInfo(postRollbackState(), rollbackSteps?.reverts),
+      {
+        ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
+      }
+    );
     engine.logger.debug('State saved after deployment failure');
     if (autoRollbackClean) {
       await settleNestedChildrenAfterCleanRollback(
@@ -444,7 +444,7 @@ export async function rollbackFailedDeploy(
         engine.stateBackend,
         stackName,
         engine.stackRegion,
-        savedState()
+        engine.withParentInfo(postRollbackState(), rollbackSteps?.reverts)
       );
       engine.logger.debug('State saved after deployment failure (retry succeeded)');
       if (autoRollbackClean) {

@@ -36,17 +36,21 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'the live value read from AWS, no record bag: a hit sends the property again',
   },
-  'src/deployment/rollback-executor/revert-write-marks.ts#holdsSecret#holdsMaskLeaf(value)': {
-    count: 1,
-    why: 'a hit marks more readers of a restored secret as unsettled; it never unmasks',
-  },
-  'src/deployment/rollback-executor/revert-write-marks.ts#holdsSecret#valueMentionsDynamicReference(value)': {
-    count: 1,
-    why: 'a hit marks more readers of a restored secret as unsettled; it never unmasks',
-  },
   'src/deployment/deploy-engine/update/resolve-inputs.ts#resolveUpdateInputs#holdsMaskLeaf(currentProps[key])': {
+    count: 2,
+    why: 'a hit lets the key count as moved when what it reads moved, so it is sent; it never unmasks',
+  },
+  'src/deployment/respelled-reads.ts#compare#mentionsMask(shown)': {
     count: 1,
-    why: 'a hit lets the key count as moved when the nested output it reads moved, so it is sent; it never unmasks',
+    why: 'a hit lets a record in clear be compared with a producer that is masked now; the answer only masks it or sends it',
+  },
+  'src/deployment/respelled-reads.ts#respell#mentionsMask(redacted)': {
+    count: 1,
+    why: 'a hit records what the masked value is built from beside it; it never unmasks',
+  },
+  'src/deployment/respelled-reads.ts#respell#mentionsMask(shown)': {
+    count: 1,
+    why: 'a hit writes the mask the producer shows into the record; it never unmasks',
   },
   'src/deployment/rollback-executor/replay-props.ts#walk#mentionsMask(v)': {
     count: 1,

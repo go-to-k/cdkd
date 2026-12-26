@@ -77,9 +77,11 @@ const SITES: Record<string, Site & { count: number }> = {
     count: 1,
   },
   // `postRollbackState()` and each step's save: `postRollbackStateOf`'s
-  // `currentState.outputs`; the final save's fresh read is for its ETag.
-  'src/deployment/deploy-engine/execute/rollback-after-failure.ts#rollbackFailedDeploy#postRollbackState()':
-    { outputs: 'deploy-state', count: 2 },
+  // `currentState.outputs`, kept by `reported`; the final save's fresh read is for its ETag.
+  'src/deployment/deploy-engine/execute/rollback-after-failure.ts#rollbackFailedDeploy#postRollbackState()': {
+    outputs: 'deploy-state',
+    count: 2,
+  },
   'src/deployment/deploy-engine/execute/rollback-step-save.ts#save#stepState': {
     outputs: 'deploy-state',
     count: 2,
@@ -285,6 +287,7 @@ describe('engine saves carry output reference provenance (go-to-k/cdkd#7110)', (
         outputProvenanceSinks: new Map(),
         outputsResolvedThisRun: new WeakSet(),
         resolvedOutputsBag: undefined,
+        outputsTemplateSource: {},
       },
     }) as unknown as DeployEngine;
 

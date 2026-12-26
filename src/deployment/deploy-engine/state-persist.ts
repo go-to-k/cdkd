@@ -62,6 +62,7 @@ import {
   withMaskedSources,
   withVersionsOfReplacedText,
 } from '../secret-redaction/masked-sources.js';
+import type { RevertWriteMarks } from '../rollback-executor/revert-write-marks.js';
 import { withNoEchoValueMacs } from '../noecho-value-macs.js';
 import {
   isSupersededHeldBySameType,
@@ -676,10 +677,16 @@ export function crossStackReadKeyNormalizer(this: DeployEngine): (name: string) 
 }
 
 /** Every `saveState` must wrap its state here: this is where secret plaintext is redacted. */
-export function withParentInfo(this: DeployEngine, state: StackState): StackState {
-  const redacted = timePhaseSync('state saves (every stack)', 'redact for persist', () =>
+/** `reverts` reads the masks, so it follows the redaction. */
+export function withParentInfo(
+  this: DeployEngine,
+  state: StackState,
+  reverts?: Pick<RevertWriteMarks, 'reported'>
+): StackState {
+  const masked = timePhaseSync('state saves (every stack)', 'redact for persist', () =>
     this.redactStateForPersist(state)
   );
+  const redacted = reverts?.reported(masked) ?? masked;
   if (!this.options.parentStackInfo) return redacted;
   const { parentStack, parentLogicalId, parentRegion } = this.options.parentStackInfo;
   return {

@@ -143,9 +143,11 @@ export function warnHealSkipped(
   stackName: string,
   { logicalId, nestedChildUnfinished }: ResourceChange
 ): void {
+  if (nestedChildUnfinished === true) {
+    engine.logger.warn(unfinishedChildSkippedWarning(stackName, logicalId));
+    return;
+  }
   engine.logger.warn(
-    nestedChildUnfinished === true
-      ? unfinishedChildSkippedWarning(stackName, logicalId)
-      : safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
+    safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
   );
 }
