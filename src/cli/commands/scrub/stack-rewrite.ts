@@ -97,7 +97,6 @@ export async function scrubStackRewritePass({
   collisions,
   outputsSourceUntrusted,
   everyExportAliasReproduced,
-  pseudoValues,
   declaredAliasOf,
   nestedRowParameters,
 }: ScrubStackRewriteInput): Promise<ScrubStackResult> {
@@ -124,7 +123,6 @@ export async function scrubStackRewritePass({
     conditions,
     nestedInput?.noEchoParameters ?? [],
     nestedInput?.noEchoConditionalParameters ?? [],
-    pseudoValues,
     declaredAliasOf
   );
   const storedRows = storedNoEchoRows(state.orphans, state.supersededResources);
@@ -496,12 +494,7 @@ export async function scrubStackRewritePass({
     redactedOutputs,
     noEchoPlans.outputKeys,
     new Set(Object.keys(stack.template.Outputs ?? {})),
-    declaredAliasOf,
-    {
-      templateOutputs: stack.template.Outputs ?? {},
-      sources: noEchoPlans.sources,
-      pseudo: pseudoValues,
-    }
+    declaredAliasOf
   );
   emitAbandonedScanNotes();
   // A stored key the template can't name and no pass rewrote is dropped, unless another stack

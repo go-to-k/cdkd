@@ -61,6 +61,8 @@ class SecretChild extends cdk.NestedStack {
       value: cdk.Fn.sub('${AWS::AccountId}:${AWS::StackName}:${PseudoToken}'),
     });
     pseudoOutput.overrideLogicalId('PseudoOut');
+    const nameOutput = new cdk.CfnOutput(this, 'ChildName', { value: cdk.Aws.STACK_NAME });
+    nameOutput.overrideLogicalId('ChildName');
   }
 }
 

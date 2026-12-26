@@ -236,14 +236,13 @@ if [ "$(jq -r '.outputs.PseudoOut' "${WORK_DIR}/child-deployed.json")" != '***' 
   echo "FAIL: premise: the child's PseudoOut, which reads a NoEcho parameter, is not stored as *** whole after deploy" >&2
   exit 1
 fi
-# The child's CloudFormation name, which its AWS::StackName resolves to: a seed spelling it is the
-# one scrub's exact mask could match.
-CHILD_PHYSICAL_ID="$(jq -r '.resources.Child.physicalId' "${WORK_DIR}/parent-deployed.json")"
-if ! [[ "${CHILD_PHYSICAL_ID}" =~ :stack/([A-Za-z][-A-Za-z0-9]*)/ ]]; then
-  echo "FAIL: premise: the parent's Child row holds no stack ARN (got '${CHILD_PHYSICAL_ID}')" >&2
+# The child's AWS::StackName as the deploy resolved it: a seed spelling it is the one scrub's exact
+# mask could match.
+CHILD_CFN_NAME="$(jq -r '.outputs.ChildName' "${WORK_DIR}/child-deployed.json")"
+if ! [[ "${CHILD_CFN_NAME}" =~ ^[A-Za-z][-A-Za-z0-9]*$ ]]; then
+  echo "FAIL: premise: the child's ChildName output is not a CloudFormation stack name (got '${CHILD_CFN_NAME}')" >&2
   exit 1
 fi
-CHILD_CFN_NAME="${BASH_REMATCH[1]}"
 echo "    OK: child record holds the expression; the live parameter holds the secret"
 
 echo "==> Phase 1b: cdkd diff --recursive --fail over a secret-fed condition (#4479)"
