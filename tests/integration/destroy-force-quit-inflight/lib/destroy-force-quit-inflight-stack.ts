@@ -69,10 +69,11 @@ export class DestroyForceQuitInflightStack extends cdk.Stack {
     // CDKD_TEST_IN_UPDATE=true adds IuRole, named from the secret CDKD_TEST_IU_SECRET names, which
     // the plan does not resolve; CDKD_TEST_IN_UPDATE_RENAME=true changes it in place, so its
     // provider meets the secret's new value and replaces the role inside update(). The inline
-    // policies keep the old role's delete busy.
+    // policies keep the old role's delete busy. CDKD_TEST_IN_UPDATE_RETAIN=true sets
+    // UpdateReplacePolicy: Retain, so that replacement keeps the old role.
     if (process.env.CDKD_TEST_IN_UPDATE === 'true') {
       const renamed = process.env.CDKD_TEST_IN_UPDATE_RENAME === 'true';
-      new iam.CfnRole(this, 'IuRole', {
+      const iuRole = new iam.CfnRole(this, 'IuRole', {
         roleName: `${this.stackName}-iu-role-{{resolve:secretsmanager:${process.env.CDKD_TEST_IU_SECRET}:SecretString:::}}`,
         assumeRolePolicyDocument: {
           Version: '2012-10-17',
@@ -93,6 +94,9 @@ export class DestroyForceQuitInflightStack extends cdk.Stack {
           },
         })),
       });
+      if (process.env.CDKD_TEST_IN_UPDATE_RETAIN === 'true') {
+        iuRole.cfnOptions.updateReplacePolicy = cdk.CfnDeletionPolicy.RETAIN;
+      }
     }
     const role = new iam.Role(this, 'SchedRole', {
       roleName: `${this.stackName}-role`,

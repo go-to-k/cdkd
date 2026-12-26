@@ -339,7 +339,7 @@ describe('DeployEngine - a leaf EMBEDDING a NoEcho custom-resource value is posi
     expect(consumer.properties['Conn']).toBe(SECRET_MASK);
     expect(consumer.noEchoLeaves).toEqual([['Conn']]);
     expect(deleteNeedsThisRunsNoEchoValues(consumer, undefined)).toBe(true);
-    expect(canRecordSuperseded(consumer, { persistedRecord: true })).toBe(false);
+    expect(canRecordSuperseded(consumer, {})).toBe(false);
     expect(JSON.stringify(savedState())).not.toContain(GENERATED);
   });
 

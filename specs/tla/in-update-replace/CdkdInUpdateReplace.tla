@@ -11,9 +11,16 @@
    The window is the same on a deploy's in-update replacement and on a
    rollback's in-place revert whose `update()` replaces.
 
+   go-to-k/cdkd#9397. Under `UpdateReplacePolicy: Retain` the provider deleted
+   the old resource all the same, where CloudFormation keeps it. The caller now
+   passes `retainOldOnReplace`, and the provider returns once the copy exists:
+   no hook, no delete; the old resource stays, untracked, as the engine's own
+   Retain replacement leaves it (`KeepOnRetain`).
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/deploy-engine/update-in-place.ts
      src/deployment/deploy-engine/update-in-place/repoint-on-copy.ts
+     src/deployment/deploy-engine/update-in-place/retain-on-replace.ts
      src/deployment/deploy-engine/replacement/in-update-repoint.ts
      src/deployment/deploy-engine/replacement/delete-marker.ts
      src/deployment/rollback-executor/in-update-repoint.ts
@@ -22,7 +29,10 @@
      src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts
 
    Code map:
-     Create     the provider's create of the copy (`update()`'s own create).
+     Create     the provider's create of the copy (`update()`'s own create). Under
+                Retain with KeepOnRetain, `update()` returns here
+                (`UpdateContext.retainOldOnReplace`), and the hook refuses the delete
+                (replacement/in-update-repoint.ts#retainedOldDeleteRefusal).
      Hook       `beforeOldDelete(copy)`, one save:
                 Repoint = TRUE: replacement/in-update-repoint.ts#inUpdateRepoint saves the record
                 on the copy with the old resource listed in `supersededResources`
@@ -33,7 +43,9 @@
                 old resource.
      Delete     the provider's delete of the old resource; AWS takes it at once.
      Save       the step's save after `update()` returns: the record on the
-                copy, the entry dropped (`settle`), the mark settled.
+                copy, the entry dropped (`settle`), the mark settled; a Retain
+                survivor is named retained (retain-on-replace.ts#keepRetainedInUpdateOld,
+                rollback-executor/in-update-repoint.ts#keepingRetained), never listed.
      Kill       kill -9 after the hook's save: nothing more is written.
      Deploy     the next deploy: destroy-unsettled.ts#reconcileDestroyUnsettled
                 drops a marked record AWS reports gone; the cleanup deletes each
@@ -46,14 +58,18 @@
    this model's; the hook's save lands (one that does not sends no delete and
    is the unit tests'); a delete AWS takes is immediate; existence reads are
    conclusive. `Repoint` is per call in the code: an old resource that cannot
-   be listed (`UpdateReplacePolicy: Retain`, a copy with NoEcho attributes, a
-   driver with no superseded list) takes the marker save, which is
-   `Repoint = FALSE`. An `update()` that throws after the hook keeps the
+   be listed (a copy with NoEcho attributes, a driver with no superseded list;
+   before #9397 also `UpdateReplacePolicy: Retain`) takes the marker save,
+   which is `Repoint = FALSE`. A kill under Retain between the copy's create and
+   the step's save is the create's own window, as above. An `update()` that throws after the hook keeps the
    re-point, so the next save writes the hook's body again: the same state
    as a kill at "delete" or "save". *)
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Repoint
+CONSTANTS Repoint, Retain, KeepOnRetain
+
+\* What the next deploy leaves to the user: the Retain survivor, never recorded.
+Kept == IF Retain THEN {"old"} ELSE {}
 
 Copies == {"old", "copy", "re"}
 
@@ -67,12 +83,13 @@ Init ==
 
 Create ==
   /\ pc = "create"
-  /\ aws' = aws \cup {"copy"} /\ pc' = "hook"
+  /\ aws' = aws \cup {"copy"}
+  /\ pc' = IF Retain /\ KeepOnRetain THEN "returned" ELSE "hook"
   /\ UNCHANGED <<rec, listed, marked, collided>>
 
 Hook ==
   /\ pc = "hook"
-  /\ IF Repoint
+  /\ IF Repoint /\ ~Retain
        THEN /\ rec' = "copy" /\ listed' = {"old"} /\ UNCHANGED marked
        ELSE /\ marked' = TRUE /\ UNCHANGED <<rec, listed>>
   /\ pc' = "delete"
@@ -84,7 +101,7 @@ Delete ==
   /\ UNCHANGED <<rec, listed, marked, collided>>
 
 Save ==
-  /\ pc = "save"
+  /\ pc \in {"save", "returned"}
   /\ rec' = "copy" /\ listed' = {} /\ marked' = FALSE /\ pc' = "done"
   /\ UNCHANGED <<aws, collided>>
 
@@ -113,9 +130,13 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
   /\ aws \subseteq Copies /\ rec \in Copies \cup {"none"} /\ listed \subseteq Copies
   /\ marked \in BOOLEAN /\ collided \in BOOLEAN
-  /\ pc \in {"create", "hook", "delete", "save", "done", "killed", "deployed"}
+  /\ pc \in {"create", "hook", "delete", "save", "returned", "done", "killed", "deployed"}
 
-\* After the next deploy, the record names every live copy and nothing collided.
-NoUntrackedCopy == pc = "deployed" => (~collided /\ aws = {rec})
+\* After the next deploy, the record names every live copy but a Retain survivor, and nothing
+\* collided.
+NoUntrackedCopy == pc = "deployed" => (~collided /\ aws \ Kept = {rec})
+
+\* UpdateReplacePolicy: Retain keeps the old resource, as CloudFormation does (#9397).
+RetainKeepsOld == Retain => "old" \in aws
 
 =============================================================================

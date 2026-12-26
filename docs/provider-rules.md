@@ -1180,7 +1180,10 @@ the same for all of them:
   cleanup.`), naming the skip's `reason` — and since issue
   [#1819](https://github.com/go-to-k/cdkd/issues/1819) ALSO return
   `{ outcome: 'partial', reason }`, so the outcome is counted and recorded
-  rather than living only in the log.
+  rather than living only in the log. Under `UpdateReplacePolicy: Retain` the
+  caller sets `UpdateContext.retainOldOnReplace`: return once the new resource
+  exists, sending no delete of the old one (issue
+  [#9397](https://github.com/go-to-k/cdkd/issues/9397)).
 - **delete-then-create** (SNS subscription, for a change it cannot apply in
   place with `SetSubscriptionAttributes`; issue
   [#4853](https://github.com/go-to-k/cdkd/issues/4853)): ABORT with a

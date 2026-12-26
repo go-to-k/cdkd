@@ -692,13 +692,14 @@ describe('the deferred delete of the new resource (review of go-to-k/cdkd#5064)'
     expect(m.warns.some((w) => w.includes('next `cdkd deploy`'))).toBe(true);
   });
 
-  it('a new copy a later run could not delete the same way is not recorded', async () => {
+  it('a new copy holding a NoEcho mask is recorded as state holds it, then deleted', async () => {
     const m = iamModel();
     const state = e1State();
     state['Role'] = { ...state['Role']!, noEchoLeaves: [['X']] } as ResourceState;
+    const loaded = structuredClone(state['Role']);
     const onSuperseded = vi.fn();
     await replayRollback(e1Ops(), state, 'App', m.ctx, { onSuperseded });
-    expect(onSuperseded).not.toHaveBeenCalled();
+    expect(onSuperseded).toHaveBeenCalledWith(expect.objectContaining({ state: loaded }));
     expect(m.calls.at(-1)).toBe(`delete Role ${NEW_ROLE}`);
   });
 });

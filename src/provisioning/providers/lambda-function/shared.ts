@@ -7,7 +7,7 @@ import {
 } from '../../../deployment/retryable-errors.js';
 import {
   createMaskedLogSinks,
-  isSecretDerivedValue,
+  isSecretDerivedName,
   MASK_WALK_DEPTH_CAP_MARKER,
   MASK_WALK_MAX_DEPTH,
   withDerivedNameMasks,
@@ -54,7 +54,7 @@ export function lambdaOperationSinks(
   const pairs = [...namePairs, ...jsonEscapedPairs(bag)];
   const secretNames = new Set<string>();
   for (const [raw, name] of pairs) {
-    if (typeof name === 'string' && name !== '' && isSecretDerivedValue(raw, base.mask)) {
+    if (typeof name === 'string' && name !== '' && isSecretDerivedName(raw, base.mask)) {
       secretNames.add(name);
     }
   }

@@ -45,6 +45,12 @@ export interface UpdateContext extends SecretMaskingContext {
    */
   beforeOldDelete?: ((copy: ReplacementCopy) => Promise<void>) | undefined;
 
+  /**
+   * `UpdateReplacePolicy: Retain`: a create-first replacement keeps the old resource. Return once
+   * the copy exists, with no `beforeOldDelete` and no delete.
+   */
+  retainOldOnReplace?: boolean | undefined;
+
   declaredEmptyProperties?: ReadonlySet<string> | undefined;
 
   declaredTrueProperties?: ReadonlySet<string> | undefined;

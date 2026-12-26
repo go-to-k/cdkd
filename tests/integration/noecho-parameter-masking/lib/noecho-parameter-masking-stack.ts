@@ -71,7 +71,7 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
           : 'noecho-consumer',
     });
 
-    new sns.CfnTopic(this, 'NoEchoRenamed', {
+    const renamed = new sns.CfnTopic(this, 'NoEchoRenamed', {
       topicName:
         process.env['CDKD_TEST_NOECHO_RENAME'] === 'true'
           ? cdk.Fn.sub('cdkd-test-noecho-rename-${AWS::AccountId}-${NoEchoToken}')
@@ -172,6 +172,8 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
         messageRetentionPeriod: 9999999,
       });
       failing.addDependency(consumer);
+      // With the rename too, the replacement must have completed before the failure.
+      if (process.env['CDKD_TEST_NOECHO_RENAME'] === 'true') failing.addDependency(renamed);
     }
 
     if (process.env['CDKD_TEST_NOECHO_REJECT'] === 'true') {

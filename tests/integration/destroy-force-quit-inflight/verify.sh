@@ -919,6 +919,78 @@ redeploy_after_in_update() { # usage: redeploy_after_in_update kill
   echo "    OK: in-update-$1 (stopped ${IU_STOP}): the deploy kept ${IU_V2_NAME} as it was, ${IU_V1_NAME} is gone, no copy is untracked"
 }
 
+# The renamed template under UpdateReplacePolicy: Retain (#9397): the provider creates the v2 role
+# and keeps the v1 role, which no record names after that, as CloudFormation leaves it. The v2
+# secret is two characters, so the provider's own replacement line also proves #9403's masking.
+run_in_update_retain() { # usage: run_in_update_retain retain
+  local log="${LOG_DIR}/in-update-$1.log" body v1_before v1_after line
+  v1_before="$(iu_role_id "${IU_V1_NAME}")" || { echo "FAIL: in-update-$1: ${IU_V1_NAME} unreadable before the rename" >&2; return 1; }
+  iu_name_is v2
+  CDKD_TEST_IN_UPDATE=true CDKD_TEST_IN_UPDATE_RENAME=true CDKD_TEST_IN_UPDATE_RETAIN=true \
+    node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    --verbose --yes >"${log}" 2>&1 || {
+    echo "FAIL: in-update-$1: the renaming deploy under Retain failed:" >&2
+    cat "${log}" >&2
+    exit 1
+  }
+  strip_ansi "${log}" | sed 's/^/      | /'
+  line="$(grep -F 'RoleName changed, replacing role:' <<<"$(strip_ansi "${log}")" || true)"
+  if [ -z "${line}" ]; then
+    echo "FAIL: in-update-$1: IuRole was not replaced inside its provider's update(), so this arm proves nothing" >&2
+    exit 1
+  fi
+  # Every line of the deploy, the provider's and the engine's: both names come from a 2-char secret.
+  if grep -nF -e "${IU_V2_NAME}" -e "${IU_V1_NAME}" <<<"$(strip_ansi "${log}")" >&2; then
+    echo "FAIL: in-update-$1: the deploy prints a secret-derived role name (#9403), lines above" >&2
+    exit 1
+  fi
+  line="$(grep -F "${IU_ID} has UpdateReplacePolicy: Retain" <<<"$(strip_ansi "${log}")" || true)"
+  if [ -z "${line}" ]; then
+    echo "FAIL: in-update-$1: the deploy did not report ${IU_ID}'s old role as retained" >&2
+    exit 1
+  fi
+  if ! grep -qF 'is RETAINED and no longer tracked by cdkd' <<<"${line}"; then
+    echo "FAIL: in-update-$1: the Retain line's wording changed, update this arm: ${line}" >&2
+    exit 1
+  fi
+  if gone_probe aws iam get-role --role-name "${IU_V1_NAME}"; then
+    echo "FAIL: in-update-$1: ${IU_V1_NAME} was deleted under UpdateReplacePolicy: Retain" >&2
+    exit 1
+  fi
+  v1_after="$(iu_role_id "${IU_V1_NAME}")" || { echo "FAIL: in-update-$1: ${IU_V1_NAME} unreadable after the rename" >&2; return 1; }
+  [ "${v1_after}" = "${v1_before}" ] \
+    || { echo "FAIL: in-update-$1: ${IU_V1_NAME} was created again (${v1_before} -> ${v1_after})" >&2; exit 1; }
+  iu_role_id "${IU_V2_NAME}" >/dev/null || { echo "FAIL: in-update-$1: ${IU_V2_NAME} unreadable after the rename" >&2; return 1; }
+  body="$(state_body)" || { echo "FAIL: in-update-$1: state.json unreadable" >&2; exit 1; }
+  if ! jq -e --arg id "${IU_ID}" --arg v2 "${IU_V2_NAME}" '.resources[$id].physicalId == $v2' <<<"${body}" >/dev/null; then
+    echo "FAIL: in-update-$1: state.json records IuRole as $(jq -c --arg id "${IU_ID}" '.resources[$id].physicalId // null' <<<"${body}"), not ${IU_V2_NAME}" >&2
+    exit 1
+  fi
+  if jq -e --arg v1 "${IU_V1_NAME}" '[.supersededResources[]? | .state.physicalId] | index($v1) != null' <<<"${body}" >/dev/null; then
+    echo "FAIL: in-update-$1: state.json lists the retained ${IU_V1_NAME} for a later delete" >&2
+    exit 1
+  fi
+  if jq -e 'has("destroyUnsettled")' <<<"${body}" >/dev/null; then
+    echo "FAIL: in-update-$1: state.json carries a marker after the deploy" >&2
+    exit 1
+  fi
+  echo "    OK: in-update-$1: ${IU_V2_NAME} recorded, ${IU_V1_NAME} kept (RoleId ${v1_after}) and named by no record"
+}
+
+# The retained v1 role outlives the stack, as CloudFormation leaves it; the fixture removes it.
+remove_retained_iu_role() { # usage: remove_retained_iu_role retain
+  local pol
+  iu_role_id "${IU_V1_NAME}" >/dev/null \
+    || { echo "FAIL: in-update-$1: the retained ${IU_V1_NAME} did not survive the stack's destroy" >&2; exit 1; }
+  for pol in $(aws iam list-role-policies --role-name "${IU_V1_NAME}" --query 'PolicyNames[]' --output text); do
+    aws iam delete-role-policy --role-name "${IU_V1_NAME}" --policy-name "${pol}"
+  done
+  aws iam delete-role --role-name "${IU_V1_NAME}"
+  assert_gone "in-update-$1: ${IU_V1_NAME} left after the fixture removed it" \
+    aws iam get-role --role-name "${IU_V1_NAME}"
+  echo "    OK: in-update-$1: ${IU_V1_NAME} survived the destroy and was removed by the fixture"
+}
+
 # Back to the base template, so the final destroy meets the fixture's own resources only.
 restore_after_rollback() { # usage: restore_after_rollback kill
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -1052,6 +1124,23 @@ for mode in ${CDKD_INTEG_IN_UPDATE_STOP_MODES:-kill}; do
   IU_SECRET_CREATED=""
 done
 
+# CDKD_INTEG_IN_UPDATE_RETAIN_MODES likewise for the in-update replacement under Retain (#9397).
+IU_RETAINED=""
+for mode in ${CDKD_INTEG_IN_UPDATE_RETAIN_MODES:-retain}; do
+  [ "${mode}" = "none" ] && continue
+  case "${mode}" in retain) ;; *) echo "FAIL: unknown in-update retain mode '${mode}'" >&2; exit 1 ;; esac
+  # Per run and per arm: the kill arm force-deleted its secret, whose name can stay taken.
+  IU_SECRET="cdkd-integ/${STACK}/iu-retain-$(date +%s)"
+  export CDKD_TEST_IU_SECRET="${IU_SECRET}"
+  echo "==> Phase: deploy adding IuRole under UpdateReplacePolicy: Retain"
+  iu_name_is v1
+  CDKD_TEST_IN_UPDATE=true CDKD_TEST_IN_UPDATE_RETAIN=true node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  echo "==> Phase: deploy renaming IuRole under Retain"
+  run_in_update_retain "${mode}" || { echo "FAIL: in-update-${mode}: an AWS read failed" >&2; exit 1; }
+  IU_RETAINED="${mode}"
+done
+
 echo "==> Final: destroy to completion"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "state.json still present after the final destroy" \
@@ -1068,6 +1157,14 @@ assert_gone "schedule ${SCHED_NAME} left after destroy" \
   aws scheduler get-schedule --region "${REGION}" --name "${SCHED_NAME}" --group-name "${GROUP_NAME}"
 assert_gone "schedule group ${GROUP_NAME} left after destroy" \
   aws scheduler get-schedule-group --region "${REGION}" --name "${GROUP_NAME}"
+if [ -n "${IU_RETAINED}" ]; then
+  assert_gone "in-update-${IU_RETAINED}: ${IU_V2_NAME} left after destroy" \
+    aws iam get-role --role-name "${IU_V2_NAME}"
+  remove_retained_iu_role "${IU_RETAINED}"
+  aws secretsmanager delete-secret --region "${REGION}" --secret-id "${IU_SECRET}" \
+    --force-delete-without-recovery >/dev/null
+  IU_SECRET_CREATED=""
+fi
 assert_gone "stream ${RB_STREAM_NAME} left after destroy" \
   aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RB_STREAM_NAME}"
 assert_gone "queue ${RB_BAD_NAME} left after destroy" \

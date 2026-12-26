@@ -71,6 +71,8 @@ export interface Harness {
   createFailsOnce: boolean;
   /** A provider's create-first `update()` throws after its old delete. */
   throwsAfterOldDelete: boolean;
+  /** A provider's create-first `update()` ignores `UpdateContext.retainOldOnReplace`. */
+  ignoresRetain: boolean;
   provider: ResourceProvider;
   deploy(opts?: {
     entry?: Entry;
@@ -82,6 +84,8 @@ export interface Harness {
     creates?: string[];
     /** Resources the deploy updates in place, `Tag` v1 to v2. */
     inPlace?: string[];
+    /** The template's `UpdateReplacePolicy` on the replaced ids. */
+    updateReplacePolicy?: 'Delete' | 'Retain' | 'Snapshot';
   }): Promise<{ state: StackState; completedOperations: CompletedOperation[] }>;
 }
 
@@ -98,6 +102,7 @@ export function replacementHarness(): Harness {
     createFails: false,
     createFailsOnce: false,
     throwsAfterOldDelete: false,
+    ignoresRetain: false,
     createLeavesCopyOnce: false,
     handOver: new Set<string>(),
     skip: new Set<string>(),
@@ -184,6 +189,9 @@ export function replacementHarness(): Harness {
         if (entry === 'provider-create-first' && replacedIds.has(logicalId)) {
           await context?.beforeReplace?.('create-first');
           const made = await create(logicalId, _type, props);
+          if (context?.retainOldOnReplace === true && !h.ignoresRetain) {
+            return { ...made, wasReplaced: true };
+          }
           try {
             await context?.beforeOldDelete?.(made);
             await del(logicalId, physicalId);
@@ -325,7 +333,13 @@ export function replacementHarness(): Harness {
         provisionedBy: 'sdk',
       } as ResourceState;
       h.live.set(`${id}-a`, { ...oldProps });
-      templateResources[id] = { Type: type, Properties: newProps };
+      templateResources[id] = {
+        Type: type,
+        Properties: newProps,
+        ...(opts.updateReplacePolicy !== undefined && {
+          UpdateReplacePolicy: opts.updateReplacePolicy,
+        }),
+      };
       changes.set(id, {
         logicalId: id,
         changeType: 'UPDATE',

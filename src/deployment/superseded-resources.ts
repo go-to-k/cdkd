@@ -246,25 +246,17 @@ export function addSuperseded(
 }
 
 /**
- * Record only if a later run can delete with the same context; secret values must never go to
- * state.
+ * Record only if a later run can delete with the same context. A NoEcho record is listed as state
+ * holds it (`***` at each NoEcho position): every save scrubs superseded entries.
  */
 export function canRecordSuperseded(
   record: ResourceState,
   deleteContext: {
     noEchoDeleteValues?: unknown;
     inlinePolicyClaimed?: unknown;
-    persistedRecord?: boolean;
   }
 ): boolean {
   if (deleteNeedsThisRunsNoEchoValues(record, deleteContext.noEchoDeleteValues)) return false;
-  if (
-    deleteContext.persistedRecord !== true &&
-    Array.isArray(record.noEchoLeaves) &&
-    record.noEchoLeaves.length > 0
-  ) {
-    return false;
-  }
   if (deleteContext.inlinePolicyClaimed !== undefined) return false;
   return !INLINE_POLICY_TYPES.has(record.resourceType);
 }

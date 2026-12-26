@@ -187,7 +187,7 @@ masked_gone_probe() { # usage: masked_gone_probe aws <service> <read-verb> [args
   local err rc
   err=$( { gone_probe "$@"; } 2>&1 >/dev/null ) && rc=0 || rc=$?
   if [ -n "${err}" ]; then
-    mask_literals "${err}" "${TOKEN}" "${SNAP_STEM}" >&2
+    mask_literals "${err}" "${TOKEN}" "${SNAP_STEM}" "${TOKEN_RN:-}" >&2
     echo >&2
     exit 1
   fi
@@ -261,6 +261,9 @@ cleanup() {
     aws iam delete-role --role-name "${cv_role}" >/dev/null 2>&1 || true
   done
   aws sns delete-topic --topic-arn "${RENAME_NEW_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
+  if [ -n "${RN_NEW_ARN:-}" ]; then
+    aws sns delete-topic --topic-arn "${RN_NEW_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
   # A creating/modifying group or creating snapshot refuses delete, so wait and retry (bounded) to
   # avoid orphans.
   for _ in $(seq 1 90); do
@@ -1478,6 +1481,120 @@ if [ "${P3B_TOPIC}" != '***' ] || [ "${P3B_LEAVES}" != '[["TopicName"]]' ]; then
   exit 1
 fi
 echo "    OK: the create-only topic is not replaced, and state holds *** at its TopicName"
+
+# Drops the documented placements of a value-derived physical name (SECURITY.md): every
+# `physicalId` holding the value, and the same object's attributes equal to that id (an SNS
+# topic's `TopicArn`). Anything left that still holds the value is a leak.
+RN_STRIP_JQ='walk(if type == "object" and (.physicalId | type) == "string" and (.physicalId | contains($t))
+  then .physicalId as $p
+    | (if (.attributes | type) == "object" then .attributes |= with_entries(select(.value != $p)) else . end)
+    | del(.physicalId)
+  else . end)'
+
+# After Phase 3b, so Phase 3a's diff reads the record a deploy wrote: a `cdkd rollback` restores the
+# journal's baseline, masked at this deploy's NoEcho positions.
+echo "==> Phase 3c: cdkd rollback re-adopts a replaced topic whose new name holds the NoEcho value (go-to-k/cdkd#9399)"
+TOKEN_RN="$(gen_rb_token rn)"
+RN_NEW_NAME="cdkd-test-noecho-rename-${ACCOUNT_ID}-${TOKEN_RN}"
+RN_NEW_ARN="arn:aws:sns:${REGION}:${ACCOUNT_ID}:${RN_NEW_NAME}"
+# Spells the name only where it is the copy's identity, so a log line naming the copy passes.
+rn_unname() { # rn_unname <text>
+  local t="${1//${RN_NEW_ARN}/<RN_ARN>}"
+  printf '%s' "${t//${RN_NEW_NAME}/<RN_NAME>}"
+}
+set +e
+DEPLOY_OUT_P2A=$(CDKD_TEST_NOECHO_TOKEN="${TOKEN_RN}" CDKD_TEST_NOECHO_FAIL=true CDKD_TEST_NOECHO_RENAME=true \
+  node "${LOCAL_DIST}" deploy --force-stateful-recreation "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --no-rollback \
+  --yes 2>&1)
+P3C_RC=$?
+set -e
+if [ "${P3C_RC}" -eq 0 ] || ! grep -qF 'NoEchoFailingQueue' <<< "${DEPLOY_OUT_P2A}"; then
+  echo "FAIL: premise: the Phase 3c deploy did not fail on NoEchoFailingQueue (rc ${P3C_RC})" >&2
+  diag_output "$(mask_literals "$(rn_unname "${DEPLOY_OUT_P2A}")" "${TOKEN_RN}")"
+  exit 1
+fi
+if [[ "$(rn_unname "${DEPLOY_OUT_P2A}")" == *"${TOKEN_RN}"* ]]; then
+  echo "FAIL: the Phase 3c deploy output carries the NoEcho value outside the new topic's name (issue #9399)" >&2
+  exit 1
+fi
+P3C_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")
+if [ "$(jq -r '.resources.NoEchoRenamed.physicalId' <<< "${P3C_STATE}")" != "${RN_NEW_ARN}" ]; then
+  echo "FAIL: premise: NoEchoRenamed's record does not name the new topic after the failed deploy -- the replacement did not complete" >&2
+  exit 1
+fi
+if masked_gone_probe aws sns get-topic-attributes --topic-arn "${RN_NEW_ARN}" --region "${REGION}" \
+  || masked_gone_probe aws sns get-topic-attributes --topic-arn "${RENAME_NEW_ARN}" --region "${REGION}"; then
+  echo "FAIL: premise: the new and the old topic do not both exist after the failed deploy -- the old one's delete did not wait for the cleanup phase" >&2
+  exit 1
+fi
+set +e
+ROLLBACK_OUT_P2A=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
+P3C_ROLLBACK_RC=$?
+set -e
+if [ "${P3C_ROLLBACK_RC}" -ne 0 ]; then
+  diag_output "$(mask_literals "$(rn_unname "${ROLLBACK_OUT_P2A}")" "${TOKEN_RN}")"
+  echo "FAIL: the Phase 3c cdkd rollback exited ${P3C_ROLLBACK_RC}" >&2
+  exit 1
+fi
+# The rollback masks the physical ids it prints, the new topic's included.
+if [[ "${ROLLBACK_OUT_P2A}" == *"${TOKEN_RN}"* ]]; then
+  echo "FAIL: the Phase 3c rollback output carries the NoEcho value (issue #9399)" >&2
+  exit 1
+fi
+P3C_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")
+if [ "$(jq -r '.resources.NoEchoRenamed.physicalId' <<< "${P3C_STATE}")" != "${RENAME_NEW_ARN}" ] \
+  || [ "$(jq '.supersededResources // [] | length' <<< "${P3C_STATE}")" != "0" ]; then
+  echo "FAIL: after the Phase 3c rollback NoEchoRenamed is not back on the old topic, or a supersededResources entry is left (issue #9399)" >&2
+  exit 1
+fi
+if masked_gone_probe aws sns get-topic-attributes --topic-arn "${RENAME_NEW_ARN}" --region "${REGION}"; then
+  echo "FAIL: the old topic the Phase 3c rollback re-adopted does not exist" >&2
+  exit 1
+fi
+masked_assert_gone "the new topic survived the Phase 3c rollback" \
+  aws sns get-topic-attributes --topic-arn "${RN_NEW_ARN}" --region "${REGION}"
+if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}rollback-journal.json"; then
+  echo "FAIL: the rollback journal survived the clean Phase 3c rollback" >&2
+  exit 1
+fi
+P3C_VERSION_ROWS=$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" \
+  --prefix "${STATE_PREFIX}" --output json \
+  | jq -r '.Versions // [] | .[] | "\(.Key)\t\(.VersionId)"')
+P3C_SCANNED=0
+P3C_LISTED=0
+while IFS=$'\t' read -r version_key version_id || [ -n "${version_key}" ]; do
+  [ -n "${version_key}" ] || continue
+  VERSION_FILE=$(mktemp)
+  SCRATCH_FILES+=("${VERSION_FILE}")
+  aws s3api get-object --bucket "${STATE_BUCKET}" --key "${version_key}" \
+    --version-id "${version_id}" "${VERSION_FILE}" >/dev/null
+  P3C_SCANNED=$((P3C_SCANNED + 1))
+  grep -qF -- "${TOKEN_RN}" "${VERSION_FILE}" || continue
+  # A body that is not JSON keeps no documented placement: every occurrence is a leak.
+  if ! STRIPPED=$(jq -c --arg t "${TOKEN_RN}" "${RN_STRIP_JQ}" "${VERSION_FILE}" 2>/dev/null); then
+    echo "FAIL: ${version_key} (version ${version_id}) is not JSON and carries the NoEcho value (issue #9399)" >&2
+    exit 1
+  fi
+  if [[ "${STRIPPED}" == *"${TOKEN_RN}"* ]]; then
+    echo "FAIL: an object version of ${version_key} carries the NoEcho value outside a physicalId (issue #9399)" >&2
+    exit 1
+  fi
+  if [ "${version_key}" = "${STATE_KEY}" ] && jq -e --arg a "${RN_NEW_ARN}" \
+    '[.supersededResources[]? | select(.logicalId == "NoEchoRenamed" and .state.physicalId == $a and .state.properties.TopicName == "***")] | length > 0' \
+    "${VERSION_FILE}" >/dev/null; then
+    P3C_LISTED=$((P3C_LISTED + 1))
+  fi
+done < <(printf '%s\n' "${P3C_VERSION_ROWS}")
+# The entry exists only between the re-point and the delete: without one, the listing never ran.
+if [ "${P3C_LISTED}" -lt 1 ]; then
+  echo "FAIL: premise: no state.json version (of ${P3C_SCANNED} versions) lists NoEchoRenamed's new topic masked in supersededResources -- the rollback did not list the copy before its delete (issue #9399)" >&2
+  exit 1
+fi
+echo "    OK: the rollback listed the new topic masked, then deleted it; the value is in no version outside a physicalId (${P3C_SCANNED} versions, ${P3C_LISTED} listing it)"
 
 echo "==> Phase 4: redeploy with NoEchoRenamed's literal TopicName"
 if ! DEPLOY_OUT_P4=$(env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME \

@@ -28,6 +28,8 @@ import type {
 } from '../../../src/types/state.js';
 
 export const TYPE = 'AWS::SNS::Topic';
+/** A custom resource holding a NoEcho value: its delete needs that value, so no entry lists it. */
+export const UNLISTABLE_TYPE = 'Custom::Unlistable';
 
 /** How the failed deploy left `T`, the resource `L`'s listed copy reads. */
 /**
@@ -68,6 +70,19 @@ export function rec(physicalId: string, dependencies: string[] = []): ResourceSt
   };
 }
 
+function typedRec(record: ResourceState, unlistable: boolean | undefined): ResourceState {
+  return unlistable === true ? { ...record, resourceType: UNLISTABLE_TYPE } : record;
+}
+
+function typed(op: CompletedOperation, unlistable: boolean | undefined): CompletedOperation {
+  if (unlistable !== true) return op;
+  return {
+    ...op,
+    resourceType: UNLISTABLE_TYPE,
+    ...(op.previousState !== undefined && { previousState: typedRec(op.previousState, true) }),
+  };
+}
+
 function replacementOp(logicalId: string, prefix: string, readopt: boolean): CompletedOperation {
   return {
     logicalId,
@@ -86,8 +101,10 @@ export interface Scenario {
   source: ListedSource;
   shape: ListedShape;
   automatic: boolean;
-  /** T's new copy holds a NoEcho value, so it cannot be listed (`canRecordSuperseded`). */
+  /** T is a custom resource holding a NoEcho value, so it cannot be listed (`canRecordSuperseded`). */
   unlistableTarget?: boolean;
+  /** T's new copy, of an ordinary type, holds a NoEcho value: listed as state holds it. */
+  noEchoTarget?: boolean;
   /** T's record depends on A, which the failed deploy also created. */
   targetReadsCreated?: boolean;
   /**
@@ -96,7 +113,7 @@ export interface Scenario {
    * old one for a re-adopt (`readopt`).
    */
   targetReadsReplaced?: 'delete-first' | 'renamed' | 'readopt';
-  /** A's new copy holds a NoEcho value, so it cannot be listed. */
+  /** A is a custom resource holding a NoEcho value, so it cannot be listed. */
   unlistableRead?: boolean;
   /** With `delete-first`: A's new copy reuses its old copy's id (a custom name). */
   sameIdRead?: boolean;
@@ -151,12 +168,17 @@ export async function runScenario(sc: Scenario) {
       physicalId: T_NEW,
     });
   } else {
-    ops.push({
-      ...replacementOp('T', 't', sc.arm === 'readopt'),
-      ...(sc.deleteFirst === true && { oldDeletedBeforeCreate: true }),
-    });
+    ops.push(
+      typed(
+        {
+          ...replacementOp('T', 't', sc.arm === 'readopt'),
+          ...(sc.deleteFirst === true && { oldDeletedBeforeCreate: true }),
+        },
+        sc.unlistableTarget
+      )
+    );
     if (sc.arm === 'readopt') live.add('t-old');
-    if (sc.arm === 'inline') state['Twin'] = rec('t-old');
+    if (sc.arm === 'inline') state['Twin'] = typedRec(rec('t-old'), sc.unlistableTarget);
     if (sc.arm === 'renamed') {
       // A revert naming T sits between its re-create and its new copy's delete, so they stay apart.
       ops.push({
@@ -173,24 +195,31 @@ export async function runScenario(sc: Scenario) {
   }
   const readsA = sc.targetReadsCreated === true || sc.targetReadsReplaced !== undefined;
   state['T'] = {
-    ...rec(T_NEW, readsA ? ['A'] : []),
-    ...(sc.unlistableTarget === true && { noEchoLeaves: [['DisplayName']] }),
+    ...typedRec(rec(T_NEW, readsA ? ['A'] : []), sc.unlistableTarget),
+    ...((sc.unlistableTarget === true || sc.noEchoTarget === true) && {
+      noEchoLeaves: [['DisplayName']],
+    }),
   };
   const failFor = new Set<string>();
   if (sc.targetReadsReplaced !== undefined) {
     const how = sc.targetReadsReplaced;
     const sameId = how === 'delete-first' && sc.sameIdRead === true;
-    ops.unshift({
-      ...replacementOp('A', 'a', how === 'readopt'),
-      ...(how === 'delete-first' && { oldDeletedBeforeCreate: true }),
-      ...(sameId && {
-        physicalId: 'a-new',
-        properties: { DisplayName: 'a-new' },
-        previousState: { ...rec('a-new'), properties: { DisplayName: 'a-before' } },
-      }),
-    });
+    ops.unshift(
+      typed(
+        {
+          ...replacementOp('A', 'a', how === 'readopt'),
+          ...(how === 'delete-first' && { oldDeletedBeforeCreate: true }),
+          ...(sameId && {
+            physicalId: 'a-new',
+            properties: { DisplayName: 'a-new' },
+            previousState: { ...rec('a-new'), properties: { DisplayName: 'a-before' } },
+          }),
+        },
+        sc.unlistableRead
+      )
+    );
     state['A'] = {
-      ...rec('a-new'),
+      ...typedRec(rec('a-new'), sc.unlistableRead),
       ...(sc.unlistableRead === true && { noEchoLeaves: [['DisplayName']] }),
     };
     live.add('a-new');

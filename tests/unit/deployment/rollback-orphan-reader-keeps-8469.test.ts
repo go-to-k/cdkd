@@ -339,10 +339,23 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(result.failures).toBe(0);
   });
 
+  it('a new copy holding a NoEcho mask is kept as superseded, as state holds it', async () => {
+    const h = harness();
+    const { ops, state } = roleShape(false);
+    state['Role'] = { ...state['Role']!, noEchoLeaves: [['Secret']] } as ResourceState;
+    const loaded = structuredClone(state['Role']);
+    const result = await replayRollback(ops, state, 'S', h.ctx, {
+      orphanLogicalIds: new Set(['Managed']),
+      ...h.recording,
+    });
+    expect(h.calls).toEqual(['create Role']);
+    expect(h.recording.onSuperseded).toHaveBeenCalledWith(
+      expect.objectContaining({ logicalId: 'Role', state: loaded })
+    );
+    expect(result.failures).toBe(0);
+  });
+
   for (const [name, mutate] of [
-    ['a new copy no superseded record can hold (a NoEcho mask)', (st: Record<string, ResourceState>) => {
-      st['Role'] = { ...st['Role']!, noEchoLeaves: [['Secret']] } as ResourceState;
-    }],
     ['a delete-first reversal', (_st: Record<string, ResourceState>, ops: CompletedOperation[]) => {
       ops[0] = { ...ops[0]!, oldDeletedBeforeCreate: true } as CompletedOperation;
     }],

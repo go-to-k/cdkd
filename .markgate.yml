@@ -283,6 +283,7 @@ gates:
       - "src/deployment/deploy-engine/replacement/delete-marker.ts"
       - "src/deployment/deploy-engine/replacement/in-update-repoint.ts"
       - "src/deployment/deploy-engine/update-in-place/repoint-on-copy.ts"
+      - "src/deployment/deploy-engine/update-in-place/retain-on-replace.ts"
       - "src/deployment/rollback-executor/in-update-repoint.ts"
       - "src/deployment/rollback-executor/replay-delete-marks.ts"
       - "src/deployment/rollback-executor/revert-write-marks.ts"

@@ -12,7 +12,7 @@ import {
 import type { DeleteContext } from '../region-check.js';
 import {
   createMaskedLogSinks,
-  isSecretDerivedValue,
+  isSecretDerivedName,
   withDerivedNameMasks,
   MASK_WALK_DEPTH_CAP_MARKER,
   type MaskedLogSinks,
@@ -141,7 +141,7 @@ export class SecretsManagerSecretProvider implements ResourceProvider {
     const needlePairs: Array<readonly [unknown, string]> = [];
     for (const [raw, name] of pairs) {
       if (typeof name !== 'string' || name === '') continue;
-      if (!isSecretDerivedValue(raw, base.mask)) continue;
+      if (!isSecretDerivedName(raw, base.mask)) continue;
       const embedded = arnName(name);
       for (const spelling of embedded === undefined ? [name] : [name, embedded]) {
         secretNames.add(spelling);

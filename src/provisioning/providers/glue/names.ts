@@ -8,7 +8,7 @@ import {
 import { segmentAfterAnchor } from '../../composite-id.js';
 import {
   createMaskedLogSinks,
-  isSecretDerivedValue,
+  isSecretDerivedName,
   MASK_WALK_DEPTH_CAP_MARKER,
   withDerivedNameMasks,
   type MaskedLogSinks,
@@ -197,7 +197,7 @@ export function glueOperationSinks(
   const base = createMaskedLogSinks(logger, maskSecrets);
   const secretNames = new Set<string>();
   for (const [raw, name] of pairs) {
-    if (typeof name === 'string' && name !== '' && isSecretDerivedValue(raw, base.mask)) {
+    if (typeof name === 'string' && name !== '' && isSecretDerivedName(raw, base.mask)) {
       secretNames.add(name);
     }
   }
