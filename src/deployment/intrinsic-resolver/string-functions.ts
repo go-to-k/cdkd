@@ -236,7 +236,11 @@ export async function resolveSelect(
   }
   const [index, list] = selectArgs as [unknown, unknown];
 
-  const publicText = context.conditionResolver !== undefined && isPublicIndexText(index, context);
+  // A secret list keeps main's reading too: a newly read index must not pick a piece to print.
+  const publicText =
+    context.conditionResolver !== undefined &&
+    isPublicIndexText(index, context) &&
+    isPublicIndexText(list, context);
   const resolvedIndex = await resolver.resolveValue(
     index,
     publicText ? context : boundValueScope(context)

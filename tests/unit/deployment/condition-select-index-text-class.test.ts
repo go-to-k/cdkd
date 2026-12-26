@@ -214,6 +214,31 @@ describe('an index a secret can reach keeps the bound reading', () => {
     expect(verdicts).toEqual({ C: true });
   });
 
+  it('a public index text over a list a secret can reach is refused, as before', async () => {
+    lines.length = 0;
+    const t = {
+      Parameters: { S: { Type: 'String', NoEcho: true } },
+      Mappings: { M: { k: { I: '01' } } },
+      Conditions: {
+        C: {
+          'Fn::Equals': [
+            { 'Fn::Select': [{ 'Fn::FindInMap': ['M', 'k', 'I'] }, { 'Fn::Split': ['', { Ref: 'S' }] }] },
+            'x',
+          ],
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const verdicts = await resolver.evaluateConditions({
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, { S: '9876' }),
+      recordedSecretValues: new Map(),
+    });
+    expect(verdicts).toEqual({ C: false });
+    expect(lines.filter((line) => /resolved to "[9876]"|"[9876]" ===/.test(line))).toEqual([]);
+  });
+
   it.each<[string, Partial<ResolverContext>]>([
     ['of a nested record', { stackName: 'Parent~Child' }],
     ['of a stack carrying a parent secret', { inheritedSecrets: new Map([['zzzz', '{{resolve:secretsmanager:p:SecretString}}']]) }],
