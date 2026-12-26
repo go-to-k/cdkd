@@ -10,12 +10,26 @@ import {
   showsMeasuredRemovedShape,
 } from '../../provisioning/cc-read-only-removal-proof.js';
 
-/** An SDK read spells an unset property as a placeholder (`{ Arn: '' }`), which holds nothing. */
-export function holdsReadValue(value: unknown): boolean {
+function holdsSomething(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return false;
-  if (Array.isArray(value)) return value.some(holdsReadValue);
-  if (typeof value === 'object') return Object.values(value).some(holdsReadValue);
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value).length > 0;
   return true;
+}
+
+function holdsLeaf(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return false;
+  if (Array.isArray(value)) return value.some(holdsLeaf);
+  if (typeof value === 'object') return Object.values(value).some(holdsLeaf);
+  return true;
+}
+
+/**
+ * An SDK read spells an unset block as an empty-leaved placeholder (`{ Arn: '' }`); a map's keys are
+ * data (`{ FLAG: '' }`), so the placeholder counts as unset only when the removed value had a leaf.
+ */
+function stillShows(removed: unknown, read: unknown): boolean {
+  return holdsSomething(read) && (holdsLeaf(read) || !holdsLeaf(removed));
 }
 
 /** A key the prior record sent, this one dropped, and the read still shows not at its default. */
@@ -34,7 +48,7 @@ function shownRemovals(
         before[name] != null &&
         !holdsOnlyReadOnlyMembers(target.resourceType, name, before[name]) &&
         after[name] == null &&
-        holdsReadValue(observed[name]) &&
+        stillShows(before[name], observed[name]) &&
         !(Object.hasOwn(defaults, name) && sameUncutValue(defaults[name], observed[name])) &&
         more(name)
     )

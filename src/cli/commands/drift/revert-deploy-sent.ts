@@ -7,7 +7,7 @@ import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { comparableRecordedValue } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
 import { baselineIsTemplateList } from '../../../deployment/deploy-engine/untouched-list-entries.js';
-import { holdsReadValue } from '../../../deployment/deploy-engine/removal-shown-keys.js';
+import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
 import {
   elbv2AttributeKeys,
   elbv2AttributeValues,
@@ -62,18 +62,13 @@ function removalShownKeysOf(record: ResourceState): readonly unknown[] {
   return Array.isArray(keys) ? keys : [];
 }
 
-/** Only while the baseline still holds a value: a revert sending nothing re-applies the removal. */
 function removalShown(record: ResourceState, key: string): boolean {
-  return (
-    !valueAt(record.properties, [key]).found &&
-    removalShownKeysOf(record).includes(key) &&
-    !holdsNothing(record.observedProperties, key)
-  );
+  return !valueAt(record.properties, [key]).found && removalShownKeysOf(record).includes(key);
 }
 
-function holdsNothing(bag: unknown, key: string): boolean {
-  const live = valueAt(bag, [key]);
-  return !live.found || !holdsReadValue(live.value);
+function holdsNothing(aws: unknown, key: string): boolean {
+  const live = valueAt(aws, [key]);
+  return !live.found || live.value === '' || isCapturedEmpty(live.value);
 }
 
 function removedByLastDeploy(record: ResourceState, key: string, aws: unknown): boolean {

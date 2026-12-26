@@ -87,11 +87,11 @@ describe('an EventBus read after its DeadLetterConfig removal (go-to-k/cdkd#9350
     expect(target.sdkRemovalShownKeys).toEqual(['DeadLetterConfig']);
   });
 
-  it('reverts an out-of-band queue over a baseline holding none, even with a stale note', async () => {
-    const record = busRecord({
-      observedProperties: { Name: NAME, DeadLetterConfig: { Arn: '' } },
-      sdkRemovalShownKeys: ['DeadLetterConfig'],
-    });
+  it('then reverts a queue attached out of band', async () => {
+    const prior = busRecord({ properties: { Name: NAME, DeadLetterConfig: { Arn: QUEUE } } });
+    const observed = { Name: NAME, DeadLetterConfig: { Arn: '' } };
+    const record = busRecord({ observedProperties: observed });
+    stampSdkRemovalShownKeys(record, prior, observed);
     const aws = { Name: NAME, DeadLetterConfig: { Arn: QUEUE } };
     const changes = [
       { path: 'DeadLetterConfig.Arn', stateValue: '', awsValue: QUEUE },
@@ -101,22 +101,23 @@ describe('an EventBus read after its DeadLetterConfig removal (go-to-k/cdkd#9350
     expect(await deploySentKeys(record, outcome, {} as ResourceProvider)).toEqual([]);
   });
 
-  it('refuses it while the baseline holds the removed queue', () => {
-    const record = busRecord({
-      observedProperties: { Name: NAME, DeadLetterConfig: { Arn: QUEUE } },
-      sdkRemovalShownKeys: ['DeadLetterConfig'],
-    });
-    const aws = { Name: NAME, DeadLetterConfig: { Arn: `${QUEUE}-other` } };
-    const changes = [
-      { path: 'DeadLetterConfig.Arn', stateValue: QUEUE, awsValue: `${QUEUE}-other` },
-    ] as DriftedOutcome['changes'];
-    expect(sentUnshownDriftKeys(record, outcomeOf(record, changes, aws))).toEqual([
-      'DeadLetterConfig',
-    ]);
+  it('keeps a removed map whose values are empty: its keys are the configuration', () => {
+    const lambda = 'AWS::Lambda::Function';
+    for (const read of [{ Variables: { FLAG: '' } }, { Variables: {} }]) {
+      const prior: ResourceState = {
+        physicalId: 'fn',
+        resourceType: lambda,
+        properties: { Environment: { Variables: { FLAG: '' } } },
+      };
+      const observed = { Environment: read };
+      const target: ResourceState = { physicalId: 'fn', resourceType: lambda, properties: {} };
+      stampSdkRemovalShownKeys(target, prior, observed);
+      expect(target.sdkRemovalShownKeys).toEqual(['Environment']);
+    }
   });
 });
 
-/** Independent oracle: a value holds something only where some leaf is a non-empty scalar. */
+/** Independent of the code under test: some leaf is a non-empty scalar. */
 function leafHeld(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return false;
   if (Array.isArray(value)) return value.some(leafHeld);
@@ -131,43 +132,63 @@ const tree = fc.letrec<{ node: unknown }>((tie) => ({
     { depthSize: 'small', withCrossShrink: true },
     scalar,
     fc.array(tie('node'), { maxLength: 2 }),
-    fc.dictionary(fc.constantFrom('Arn', 'Level', 'Items'), tie('node'), { maxKeys: 2 })
+    fc.dictionary(fc.constantFrom('Arn', 'FLAG', 'Items'), tie('node'), { maxKeys: 2 })
   ),
 })).node;
+const removed = tree.filter((v) => v !== null && v !== undefined);
+
+function stamped(prior: unknown, read: unknown, cc: boolean): boolean {
+  const before: ResourceState = { physicalId: 'r', resourceType: TYPE, properties: { K: prior } };
+  const target: ResourceState = {
+    physicalId: 'r',
+    resourceType: TYPE,
+    properties: {},
+    ...(cc && { provisionedBy: 'cc-api' as const }),
+  };
+  if (cc) stampRemovalShownKeys(target, before, { K: read });
+  else stampSdkRemovalShownKeys(target, before, { K: read });
+  return ((cc ? target.ccRemovalShownKeys : target.sdkRemovalShownKeys) ?? []).includes('K');
+}
 
 describe('removal notes over generated read shapes (go-to-k/cdkd#9350)', () => {
-  it('both routes record a removal exactly when the read still holds a non-empty leaf', () => {
+  it('both routes note every read still holding the removed value or any non-empty leaf', () => {
     fc.assert(
-      fc.property(tree, fc.boolean(), (read, cc) => {
-        const prior: ResourceState = { physicalId: 'r', resourceType: TYPE, properties: { K: 'v' } };
-        const target: ResourceState = {
-          physicalId: 'r',
-          resourceType: TYPE,
-          properties: {},
-          ...(cc && { provisionedBy: 'cc-api' as const }),
-        };
-        const observed = { K: read };
-        if (cc) stampRemovalShownKeys(target, prior, observed);
-        else stampSdkRemovalShownKeys(target, prior, observed);
-        const listed = cc ? target.ccRemovalShownKeys : target.sdkRemovalShownKeys;
-        expect(listed ?? []).toEqual(leafHeld(read) ? ['K'] : []);
+      fc.property(removed, tree, fc.boolean(), (prior, read, cc) => {
+        const stale = JSON.stringify(read) === JSON.stringify(prior);
+        const shallowEmpty =
+          read === undefined ||
+          read === null ||
+          read === '' ||
+          (typeof read === 'object' && Object.keys(read).length === 0);
+        if (leafHeld(read) || (stale && !shallowEmpty)) expect(stamped(prior, read, cc)).toBe(true);
       }),
-      { numRuns: 500 }
+      { numRuns: 1000 }
     );
   });
 
-  it('a noted removal refuses a revert exactly when both the baseline and AWS hold a leaf', async () => {
+  it('neither route notes an empty-leaved placeholder after removing a value with a leaf', () => {
+    fc.assert(
+      fc.property(removed, tree, fc.boolean(), (prior, read, cc) => {
+        if (leafHeld(prior) && !leafHeld(read)) expect(stamped(prior, read, cc)).toBe(false);
+      }),
+      { numRuns: 1000 }
+    );
+  });
+
+  it('a revert after the capture refuses the key exactly when the capture noted it', async () => {
     await fc.assert(
-      fc.asyncProperty(tree, tree, fc.boolean(), async (baseline, live, cc) => {
+      fc.asyncProperty(removed, tree, tree, fc.boolean(), async (prior, read, live, cc) => {
+        const before: ResourceState = { physicalId: 'r', resourceType: TYPE, properties: { K: prior } };
         const record: ResourceState = {
           physicalId: 'r',
           resourceType: TYPE,
           properties: {},
-          observedProperties: { K: baseline },
-          ...(cc
-            ? { provisionedBy: 'cc-api' as const, ccRemovalShownKeys: ['K'] }
-            : { sdkRemovalShownKeys: ['K'] }),
+          observedProperties: { K: read },
+          ...(cc && { provisionedBy: 'cc-api' as const }),
         };
+        if (cc) stampRemovalShownKeys(record, before, { K: read });
+        else stampSdkRemovalShownKeys(record, before, { K: read });
+        const noted = ((cc ? record.ccRemovalShownKeys : record.sdkRemovalShownKeys) ?? []).length > 0;
         const aws = { K: live };
         const changes = await computeDriftChanges({
           resource: record,
@@ -178,11 +199,10 @@ describe('removal notes over generated read shapes (go-to-k/cdkd#9350)', () => {
           resolvePrincipalUniqueId: async () => undefined,
         });
         const outcome = outcomeOf(record, changes, aws);
-        const drifted = changes.length > 0;
-        const unshown = sentUnshownDriftKeys(record, outcome);
-        const sent = await deploySentKeys(record, outcome, {} as ResourceProvider);
-        const refused = unshown.includes('K') || sent.includes('K');
-        expect(refused).toBe(drifted && leafHeld(baseline));
+        const refused =
+          sentUnshownDriftKeys(record, outcome).includes('K') ||
+          (await deploySentKeys(record, outcome, {} as ResourceProvider)).includes('K');
+        expect(refused).toBe(changes.length > 0 && noted);
       }),
       { numRuns: 500 }
     );

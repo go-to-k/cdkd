@@ -32,7 +32,6 @@ const value = fc.oneof(
     { p: 'y' },
     {},
     { p: 'x', q: 'y' },
-    { p: '' },
     { p: 'y', q: 'x' },
     { p: '***' },
     { p: 'x', q: '***' },
@@ -57,13 +56,11 @@ const contains = (sent: unknown, live: unknown): boolean =>
   isBag(sent) && isBag(live)
     ? Object.entries(sent).every(([k, v]) => v === undefined || contains(v, live[k]))
     : isDeepStrictEqual(sent, live);
-/** No non-empty leaf: a read's placeholder (`{ p: '' }`) holds nothing (go-to-k/cdkd#9350). */
 const empty = (v: unknown): boolean =>
   v === undefined ||
-  v === null ||
   v === '' ||
-  (Array.isArray(v) && v.every(empty)) ||
-  (isBag(v) && Object.values(v).every(empty));
+  (Array.isArray(v) && v.length === 0) ||
+  (typeof v === 'object' && v !== null && Object.keys(v).length === 0);
 
 const provider = {} as ResourceProvider;
 
@@ -144,10 +141,7 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
               );
             });
             const removed =
-              sent === undefined &&
-              (cc ? shown : sdkShown).includes(name) &&
-              !empty(observedProperties[name]) &&
-              empty(live);
+              sent === undefined && (cc ? shown : sdkShown).includes(name) && empty(live);
             const removable = removed && changesOf.some((c) => !maskedChange(c));
             const expected = drifted.has(name) && (held || removable);
             expect({ name, refused: refused.has(name) }).toEqual({ name, refused: expected });
@@ -197,7 +191,6 @@ describe('deploySentKeys over generated records (go-to-k/cdkd#9108)', () => {
               (unshown.includes(name) ||
                 (properties[name] === undefined &&
                   (cc ? shown : sdkShown).includes(name) &&
-                  !empty(record.observedProperties![name]) &&
                   !empty(aws[name])))
           );
           expect(sentUnshownDriftKeys(record, outcome)).toEqual(expected);

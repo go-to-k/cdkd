@@ -138,8 +138,7 @@ per attribute. A masked value is never compared; the other members of its proper
 
 When the read right after a deploy did not show what the deploy sent (AWS spells the
 value another way, or had not applied it yet), or still showed a property the deploy
-removed while the drift baseline still holds it, `--revert` refuses that property once drift
-reports it, and marks it so the
+removed, `--revert` refuses that property once drift reports it, and marks it so the
 next `cdkd deploy` sends your app's value again. `--accept` keeps AWS's value instead.
 `--revert --dry-run` names the refusal and marks nothing.
 
