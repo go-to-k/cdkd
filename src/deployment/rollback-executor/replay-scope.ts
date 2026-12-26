@@ -14,7 +14,12 @@ import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../retryable-errors.js';
-import { shownLogicalId } from './messages.js';
+import {
+  orphanRemedy,
+  recordRollbackSkip,
+  rerunRollbackPhrase,
+  shownLogicalId,
+} from './messages.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
 import type { OpMasker } from './names.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
@@ -62,8 +67,12 @@ export interface NewCopyReaders {
   readonly settledHeldKeys?: readonly string[] | undefined;
   /** Logical ids whose copy listed in `supersededResources` records a dependency on this one. */
   readonly settledListed?: readonly string[] | undefined;
+  /** Of `settledListed`, those whose copy this replay's moved-id cleanup still deletes. */
+  readonly settledListedQueued?: readonly string[] | undefined;
   /** Created resources this replay kept in state, whose record depends on this one. */
   readonly settledKept?: readonly string[] | undefined;
+  /** Failed ops whose copy depending on this one stays, in state or listed. */
+  readonly failedCopies?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   /** What a kept credential copy's entry must carry. */
   readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
@@ -75,7 +84,9 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   const started = new Set(readers.settledStarted ?? []);
   const heldKeys = new Set(readers.settledHeldKeys ?? []);
   const listed = new Set(readers.settledListed ?? []);
+  const queued = new Set(readers.settledListedQueued ?? []);
   const kept = new Set(readers.settledKept ?? []);
+  const failed = new Set(readers.failedCopies ?? []);
   const kinds = new Set(
     readers.settled.map((id) =>
       orphaned.has(id)
@@ -86,11 +97,15 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
             ? 'started'
             : lost.has(id)
               ? 'lost'
-              : listed.has(id)
-                ? 'listed'
-                : kept.has(id)
-                  ? 'kept'
-                  : 'later'
+              : queued.has(id)
+                ? 'queued'
+                : listed.has(id)
+                  ? 'listed'
+                  : kept.has(id)
+                    ? 'kept'
+                    : failed.has(id)
+                      ? 'failed'
+                      : 'later'
     )
   );
   if (kinds.size === 1 && kinds.has('started')) {
@@ -111,6 +126,12 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   if (kinds.size === 1 && kinds.has('kept')) {
     return 'which this rollback keeps in state';
   }
+  if (kinds.size === 1 && kinds.has('queued')) {
+    return 'whose copy it moved off is deleted only at the end of this rollback';
+  }
+  if (kinds.size === 1 && kinds.has('failed')) {
+    return 'whose copy stays after its rollback step failed';
+  }
   return [
     ...(kinds.has('orphaned') ? ['left in place by --orphan'] : []),
     ...(kinds.has('started') ? ['maybe holding its new credential from the failed deploy'] : []),
@@ -119,6 +140,8 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
     ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
     ...(kinds.has('listed') ? ['with a copy the next deploy deletes'] : []),
     ...(kinds.has('kept') ? ['kept in state by this rollback'] : []),
+    ...(kinds.has('queued') ? ['with a moved-off copy this rollback deletes last'] : []),
+    ...(kinds.has('failed') ? ['with a copy its failed rollback step kept'] : []),
   ].join(' or ');
 }
 
@@ -181,25 +204,72 @@ export function noteRolledBackCreate(
   scope.onRolledBackCreate?.(create);
 }
 
+const ROLLBACK_NEW_COPY_HELD = 'ROLLBACK_NEW_COPY_HELD';
+
+/** Settles a refusal no re-run can change: warns, counts a skip, and lets the replay go on. */
+export function settleHeldNewCopy(
+  error: unknown,
+  op: CompletedOperation,
+  scope: {
+    ctx: RollbackExecutorContext;
+    stackName: string;
+    result: RollbackReplayResult;
+  }
+): boolean {
+  if (!(error instanceof CdkdError) || error.code !== ROLLBACK_NEW_COPY_HELD) return false;
+  scope.ctx.logger.warn(error.message);
+  recordRollbackSkip(
+    { ...scope, mask: (t) => t },
+    op,
+    'A copy the rollback keeps still uses its new resource, so the replacement is left as the deploy made it.'
+  );
+  return true;
+}
+
 export function refuseRemovingOrphanReadersCopy(
   s: ReplayOpScope,
   current: ResourceState,
   deletedFirst: boolean
 ): void {
   const readers = s.readersOnNewCopy?.(true);
-  const holders = [
-    ...new Set([
-      ...(readers?.settledOrphaned ?? []),
-      ...(readers?.settledStarted ?? []),
-      ...(readers?.settledHeldKeys ?? []),
-      ...(readers?.settledListed ?? []),
-      ...(readers?.settledKept ?? []),
-    ]),
-  ].sort();
-  if (readers === undefined || holders.length === 0) return;
+  if (readers === undefined) return;
   const keepable = readers.recordSuperseded !== undefined && canRecordSuperseded(current, {});
   if (!deletedFirst && keepable) return;
+  // Not a dependent still to run: it needs this op's old copy first, so refusing on what it may do
+  // would leave it reverted onto an old copy never re-created.
+  const holders = [
+    ...new Set([
+      ...(readers.settledOrphaned ?? []),
+      ...(readers.settledStarted ?? []),
+      ...(readers.settledHeldKeys ?? []),
+      ...(readers.settledListed ?? []),
+      ...(readers.settledKept ?? []),
+      ...(readers.failedCopies ?? []),
+    ]),
+  ].sort();
+  if (holders.length === 0) return;
   const one = holders.length === 1;
+  // A listed or kept copy stays on every re-run of the rollback: refusing again would never end.
+  const lasting = new Set([...(readers.settledListed ?? []), ...(readers.settledKept ?? [])]);
+  const transient = new Set([
+    ...(readers.settledOrphaned ?? []),
+    ...(readers.settledStarted ?? []),
+    ...(readers.settledHeldKeys ?? []),
+    ...(readers.failedCopies ?? []),
+    ...(readers.settledListedQueued ?? []),
+  ]);
+  if (holders.every((id) => lasting.has(id) && !transient.has(id))) {
+    throw markNonRetryable(
+      new CdkdError(
+        safeMsg`  Rollback: not reversing the replacement of ${shownLogicalId(s.op.logicalId)}: ` +
+          safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...readers, settled: holders })}, ` +
+          safeMsg`still ${one ? 'uses' : 'use'} its new resource (${s.mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), ` +
+          `which this reversal cannot keep, so it is left as the deploy made it. ` +
+          safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', s.stackName))} to re-converge it.`,
+        ROLLBACK_NEW_COPY_HELD
+      )
+    );
+  }
   throw markNonRetryable(
     new CdkdError(
       safeMsg`Not reversing the replacement of ${shownLogicalId(s.op.logicalId)}: ` +
@@ -209,7 +279,11 @@ export function refuseRemovingOrphanReadersCopy(
         ((readers.settledStarted?.length ?? 0) > 0
           ? // `--orphan` of such a rotation is refused: deploying again keeps the new key.
             safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} to go forward with it.`
-          : safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`),
+          : s.ctx.nestedChildRevert === true
+            ? orphanRemedy(s.op.logicalId, s.ctx).clause.trimStart()
+            : holders.every((id) => readers.settledListedQueued?.includes(id) === true)
+              ? safeMsg`once this rollback has deleted ${one ? 'that copy' : 'those copies'}, re-running ${rerunRollbackPhrase(s.ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverses it.`
+              : safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`),
       'ROLLBACK_NEW_COPY_IN_USE'
     )
   );

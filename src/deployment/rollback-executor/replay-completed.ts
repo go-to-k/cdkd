@@ -7,7 +7,12 @@ import type { ReplayMoves } from './plan/classify.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
-import { type NewCopyReaders, type ReplayDeferral, settledReadersWhy } from './replay-scope.js';
+import {
+  type NewCopyReaders,
+  type ReplayDeferral,
+  settleHeldNewCopy,
+  settledReadersWhy,
+} from './replay-scope.js';
 import {
   newMovedIdCleanupQueue,
   runMovedIdCleanups,
@@ -70,7 +75,8 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
-import { listedCopyReaders } from './listed-copy-readers.js';
+import { copyDeletingSteps, listedCopyReaders } from './listed-copy-readers.js';
+import { namesSameResource } from '../superseded-resources.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
@@ -220,6 +226,7 @@ export async function replayRollbackUnbound(
   const keptForReaders = new Set<CompletedOperation>();
   const settledSkips = new Set<CompletedOperation>();
   const settledLostIds = new Set<string>();
+  const settledHeldIds = new Set<string>();
   // `--orphan`ed ops are never reverted, so they count as readers of every copy they name, from
   // the first step.
   const orphanedReaders = new Map(options.orphanedReaders ?? []);
@@ -241,6 +248,12 @@ export async function replayRollbackUnbound(
     )
   );
   const keptCreates = new Set<string>();
+  // The copies' own dependencies as the replay starts: a failed op's record may be its old one.
+  const copyDeps = new Map(
+    [...copyDeletingSteps(steps, stateResources, orphanLogicalIds, movedView)].map(
+      ([step, deps]) => [step.op.logicalId, deps]
+    )
+  );
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /** The kept rotated keys an IAM user `target` creates or replaces owns, with the user noted. */
@@ -278,14 +291,19 @@ export async function replayRollbackUnbound(
       ]),
     ].sort();
   }
-  function listedReadersOf(target: CompletedOperation): string[] {
+  function listedReadersOf(target: CompletedOperation, onlyQueued = false): string[] {
     const listed = options.listedCopies?.() ?? [
       ...(ctx.supersededResources ?? []),
       ...recordedSuperseded,
     ];
-    return listedCopyReaders(target.logicalId, listed, stateResources, restoredRecords);
+    // A moved-off id this replay's cleanup still deletes is listed only until then.
+    const queued = movedIdCleanups.pending.filter((p) => p.superseded !== undefined);
+    const rows = onlyQueued
+      ? listed.filter((row) => queued.some((p) => namesSameResource(p.sent, row.state)))
+      : listed;
+    return listedCopyReaders(target.logicalId, rows, stateResources, restoredRecords);
   }
-  /** Created resources this replay kept in state: what they read stays with them. */
+  /** Resources this replay kept in state on the failed deploy's copy: what they read stays too. */
   function keptCreatesOf(target: CompletedOperation): string[] {
     return [...keptCreates]
       .filter(
@@ -317,7 +335,9 @@ export async function replayRollbackUnbound(
       settledStarted: started,
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
+      settledListedQueued: listedReadersOf(target, true),
       settledKept: keptCreatesOf(target),
+      failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
         credentialHoldFor(
@@ -436,6 +456,12 @@ export async function replayRollbackUnbound(
           operations
         );
         if (settled) settledLostIds.add(op.logicalId);
+        else if (settleHeldNewCopy(error, op, { ctx, stackName, result })) {
+          settledHeldIds.add(op.logicalId);
+          // Its new copy stays in state, as a kept created resource does: what it reads stays too.
+          keptCreates.add(op.logicalId);
+          return true;
+        }
         return settled;
       },
       discardedProducers
@@ -449,7 +475,7 @@ export async function replayRollbackUnbound(
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
       if (result.failures > failuresBefore) failedReverts.add(op);
-      if (settledLostIds.has(op.logicalId)) {
+      if (settledLostIds.has(op.logicalId) || settledHeldIds.has(op.logicalId)) {
         supersededSkips.add(op);
         settledSkips.add(op);
       }
@@ -482,7 +508,8 @@ export async function replayRollbackUnbound(
     forwardRecord: ResourceState | undefined
   ): Promise<void> => {
     const moved = noteReversalMove(revisionMoves, op, stateResources, forwardRecord);
-    if (moved === 'unmatchable') {
+    // A held reversal re-created nothing: its readers still map onto the copy it keeps.
+    if (moved === 'unmatchable' && !settledHeldIds.has(op.logicalId)) {
       const readers = Object.entries(stateResources)
         .filter(
           ([id, record]) =>
