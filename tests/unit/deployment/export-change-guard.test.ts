@@ -14,9 +14,11 @@ import { exportNamesChanged, findAffectedExports, inRunStackKey, outputsDependOn
 import {
   deferralIsReversible,
   refuseDeferredExportChanges,
+  refuseInUseExports,
   refuseUnsafePlan,
 } from '../../../src/deployment/deploy-engine/deploy-flow/plan-checks.js';
 import { ExportInUseError } from '../../../src/utils/error-handler.js';
+import { inRunConsumersOf } from '../../../src/deployment/in-run-consumers.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
@@ -207,8 +209,15 @@ describe('findAffectedExports', () => {
 
 describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)', () => {
   function engineDouble(opts: {
-    consumers: Array<{ name: string; imports: string[]; unreadable?: boolean }>;
+    consumers: Array<{
+      name: string;
+      imports: string[];
+      unreadable?: boolean;
+      templateImports?: string[];
+      computedImport?: boolean;
+    }>;
     inRun?: string[];
+    unordered?: string[];
     inRunRegion?: string;
     options?: Record<string, unknown>;
   }) {
@@ -235,9 +244,14 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
       options: {
         ...opts.options,
         ...(opts.inRun && {
-          inRunStacks: new Set(
-            opts.inRun.map((n) => inRunStackKey(n, opts.inRunRegion ?? 'us-east-1'))
-          ),
+          inRunConsumers: inRunConsumersOf(opts.inRun, {
+            keyOf: (n) => inRunStackKey(n, opts.inRunRegion ?? 'us-east-1'),
+            dependenciesOf: (n) => (n === 'Producer' || opts.unordered?.includes(n) ? [] : ['Producer']),
+            importsOf: (n) => {
+              const c = opts.consumers.find((consumer) => consumer.name === n);
+              return { names: new Set(c?.templateImports ?? c?.imports ?? []), unresolved: c?.computedImport === true };
+            },
+          })('Producer'),
         }),
       },
       resolver: { resolve: vi.fn().mockResolvedValue(OLD_ARN) },
@@ -278,7 +292,7 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
     expect((error as Error).message).toContain('which this deploy would change');
   });
 
-  it('lets a consumer deployed in the same run through', async () => {
+  it('lets a consumer deployed in the same run, after the producer, through', async () => {
     const { engine } = engineDouble({
       consumers: [{ name: 'Consumer', imports: [EXPORT] }],
       inRun: ['Producer', 'Consumer'],
@@ -286,6 +300,89 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
     await expect(
       refuseUnsafePlan(engine, plan(new Map([['Q', replacingChange]])))
     ).resolves.toMatchObject({ deferredExports: [] });
+  });
+
+  it('refuses a consumer in the run that nothing orders after the producer, naming why (#9250)', async () => {
+    const { engine } = engineDouble({
+      consumers: [{ name: 'Consumer', imports: [EXPORT] }],
+      inRun: ['Producer', 'Consumer'],
+      unordered: ['Consumer'],
+    });
+    const error = await refuseUnsafePlan(engine, plan(new Map([['Q', replacingChange]]))).catch(
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(ExportInUseError);
+    expect((error as ExportInUseError).changes).toEqual([
+      {
+        consumerStack: 'Consumer',
+        consumerRegion: 'us-east-1',
+        exportName: EXPORT,
+        reason: 'changed',
+        unordered: true,
+      },
+    ]);
+    expect((error as Error).message).toContain(
+      'which this deploy would change (it deploys in this run, but nothing orders it after this stack)'
+    );
+    expect((error as Error).message).toContain(
+      '(addDependency) unless this stack already depends on it'
+    );
+  });
+
+  it('refuses an unordered consumer in the run whose import name is computed (#9250)', async () => {
+    const { engine } = engineDouble({
+      consumers: [{ name: 'Consumer', imports: [EXPORT], templateImports: [], computedImport: true }],
+      inRun: ['Producer', 'Consumer'],
+      unordered: ['Consumer'],
+    });
+    await expect(
+      refuseUnsafePlan(engine, plan(new Map([['Q', replacingChange]])))
+    ).rejects.toBeInstanceOf(ExportInUseError);
+  });
+
+  it('lets an unordered consumer in the run through when its template no longer imports the export', async () => {
+    const { engine } = engineDouble({
+      consumers: [{ name: 'Consumer', imports: [EXPORT], templateImports: ['Other:Export'] }],
+      inRun: ['Producer', 'Consumer'],
+      unordered: ['Consumer'],
+    });
+    await expect(
+      refuseUnsafePlan(engine, plan(new Map([['Q', replacingChange]])))
+    ).resolves.toMatchObject({ deferredExports: [] });
+  });
+
+  it('refuses over an unreadable record of an unordered stack in the run, and not an ordered one', async () => {
+    const unordered = engineDouble({
+      consumers: [{ name: 'Consumer', imports: [EXPORT], unreadable: true }],
+      inRun: ['Producer', 'Consumer'],
+      unordered: ['Consumer'],
+    });
+    await expect(
+      refuseUnsafePlan(unordered.engine, plan(new Map([['Q', replacingChange]])))
+    ).rejects.toBeInstanceOf(ExportInUseError);
+    const ordered = engineDouble({
+      consumers: [{ name: 'Consumer', imports: [EXPORT], unreadable: true }],
+      inRun: ['Producer', 'Consumer'],
+    });
+    await expect(
+      refuseUnsafePlan(ordered.engine, plan(new Map([['Q', replacingChange]])))
+    ).resolves.toMatchObject({ deferredExports: [] });
+  });
+
+  it('refuses an unordered consumer whose template imports one of two changed exports', async () => {
+    const both = [
+      { exportName: EXPORT, reason: 'changed' as const },
+      { exportName: 'Other:Export', reason: 'changed' as const },
+    ];
+    for (const unreadable of [false, true]) {
+      const { engine } = engineDouble({
+        consumers: [{ name: 'Consumer', imports: [EXPORT], templateImports: ['Other:Export'], unreadable }],
+        inRun: ['Producer', 'Consumer'],
+        unordered: ['Consumer'],
+      });
+      const error = await refuseInUseExports(engine, 'Producer', both, {}).catch((e: unknown) => e);
+      expect(error, `unreadable: ${unreadable}`).toBeInstanceOf(ExportInUseError);
+    }
   });
 
   it('ignores a consumer importing an export the plan leaves alone', async () => {
@@ -825,7 +922,13 @@ describe('refuseDeferredExportChanges (#6865)', () => {
       )
     );
     const engine = {
-      options: { inRunStacks: new Set(inRun.map((n) => inRunStackKey(n, 'us-east-1'))) },
+      options: {
+        inRunConsumers: inRunConsumersOf(['Producer', ...inRun], {
+          keyOf: (n) => inRunStackKey(n, 'us-east-1'),
+          dependenciesOf: (n) => (n === 'Producer' ? [] : ['Producer']),
+          importsOf: () => ({ names: new Set([EXPORT]), unresolved: false }),
+        })('Producer'),
+      },
       stateBackend: { listStacks, getState },
       lockManager: { listRetiringExports: vi.fn(async () => undefined) },
       stackRegion: 'us-east-1',

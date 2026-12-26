@@ -11,6 +11,7 @@ import type { ForeignHolding } from '../rollback-executor/journaled-orphans.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import type { ProducerRegionEvidence } from '../producer-regions-scope.js';
 import type { NestedCleanupQueue } from '../nested-cleanup-scope.js';
+import type { InRunConsumers } from '../in-run-consumers.js';
 import type { LockRecoveryContext } from '../../state/lock-contention-message.js';
 import type { ProducerLookup } from '../intrinsic-resolver/cdk-cross-account-ref.js';
 
@@ -49,6 +50,7 @@ export interface DeployEngineOptions {
   /** Must be overwritten for each nested child, never inherited through the options spread. */
   stackTags?: Readonly<Record<string, string>>;
   inRunStacks?: ReadonlySet<string>;
+  inRunConsumers?: InRunConsumers;
   consumerCleanupQueue?: NestedCleanupQueue;
   parentStackInfo?: {
     parentStack: string;

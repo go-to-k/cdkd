@@ -20,6 +20,8 @@ export interface ReplayDeleteMarks {
   beforeDelete(logicalId: string): Promise<void>;
   /** The record no longer names what the step deleted, or the delete changed nothing. */
   settle(logicalId: string): void;
+  /** Resolves once the state as it stands is saved; a throw means it was not. */
+  saveNow?(): Promise<void>;
 }
 
 /** `host` is the object every save of the driver spreads `destroyUnsettled` from. */
@@ -33,6 +35,7 @@ export function replayDeleteMarks(
   return {
     beforeDelete: (logicalId) => marking.beforeOldDelete(logicalId),
     settle: (logicalId) => marking.settle(logicalId),
+    saveNow: () => save(() => undefined),
   };
 }
 

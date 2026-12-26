@@ -20,4 +20,12 @@ that value. The producer alone is refused then, before the queue is touched,
 and the parameter is rolled back
 ([#8949](https://github.com/go-to-k/cdkd/issues/8949)).
 
+Two pairs have no `addDependency` ([#9250](https://github.com/go-to-k/cdkd/issues/9250)).
+One exports under `Fn::Sub '${AWS::StackName}-QueueArn'` and imports the
+literal name: cdkd orders the consumer after the producer, and `deploy --all`
+moves it to the replaced queue's ARN. The other imports through
+`Fn::Select` / `Fn::Split`, which only the deploy resolves: deploying both
+together with a renamed queue is refused, naming the consumer as one nothing
+orders after the producer.
+
 Run: `/run-integ cross-stack-export-in-use`

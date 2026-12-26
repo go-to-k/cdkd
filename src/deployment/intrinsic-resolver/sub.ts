@@ -9,7 +9,10 @@ import {
   recordLeafResolution,
   rememberLogTwin,
 } from './masking.js';
-import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
+import {
+  IntrinsicResolutionRefusalError,
+  SubValueRefusalError,
+} from '../../utils/error-handler.js';
 import {
   type ResolverContext,
   isUnboundTemplateParameter,
@@ -28,6 +31,7 @@ import { nameIsNeverAResource, resolveRef } from './refs.js';
 import { resolvePseudoParameter } from './functions.js';
 import { resolveGetAtt } from './getatt.js';
 import { openPartReads, type PartReads } from './getatt/unresolved-reads.js';
+import { AWS_NO_VALUE } from './ref-values.js';
 
 export function subPlaceholderWarning(
   _resolver: IntrinsicFunctionResolver,
@@ -103,10 +107,20 @@ export function subListRefusal(
   value: unknown,
   context: ResolverContext
 ): IntrinsicResolutionRefusalError | undefined {
+  if (value === AWS_NO_VALUE) {
+    return markNonRetryable(
+      new SubValueRefusalError(
+        `Fn::Sub: ${logOperand(resolver, subject, context, { render: 'plain' })} resolves to AWS::NoValue, ` +
+          `which has no text to substitute; CloudFormation rejects this template too. ` +
+          `Remove the reference, or move the Fn::If that selects ` +
+          `it outside the Fn::Sub so each branch is a whole value; Fn::Join drops an AWS::NoValue part.`
+      )
+    );
+  }
   if (!Array.isArray(value)) return undefined;
   const count = `${value.length} item${value.length === 1 ? '' : 's'}`;
   return markNonRetryable(
-    new IntrinsicResolutionRefusalError(
+    new SubValueRefusalError(
       `Fn::Sub: ${logOperand(resolver, subject, context, { render: 'plain' })} resolves to a list (an array of ${count}), ` +
         `not a string. CloudFormation rejects this template too, because every Fn::Sub ` +
         `variable must resolve to a string. Render the list with Fn::Join in the variable ` +
@@ -237,7 +251,8 @@ export async function resolveSub(
     let parameterSpans: ParameterSpans = [];
 
     if (Object.hasOwn(variables, varNameStr)) {
-      replacement = String(variables[varNameStr]);
+      replacement =
+        variables[varNameStr] === AWS_NO_VALUE ? match[0] : String(variables[varNameStr]);
       const reads = variableReads.get(varNameStr);
       if (reads !== undefined) partReads.push({ reads, text: replacement });
       twinReplacement = Object.hasOwn(variableTwins, varNameStr)

@@ -337,6 +337,8 @@ export class ImportedProducerRetiredError extends CdkdError {
 
 export interface InUseExportChange extends ActiveImportConsumer {
   reason: 'removed' | 'changed';
+  /** Deploys in this run, but nothing orders it after the producer. */
+  unordered?: true;
 }
 
 export class ExportInUseError extends CdkdError {
@@ -371,8 +373,18 @@ export class ExportInUseError extends CdkdError {
       (c) =>
         `  - ${plainOrDescribed(c.consumerStack, 'stack name')} (${plainOrDescribed(c.consumerRegion, 'region')}): ` +
         `imports ${exportNamePhrase(c.exportName)}, which this deploy would ` +
-        (c.reason === 'removed' ? 'remove' : 'change')
+        (c.reason === 'removed' ? 'remove' : 'change') +
+        (c.unordered === true
+          ? ' (it deploys in this run, but nothing orders it after this stack)'
+          : '')
     );
+    const unorderedStep = changes.some((c) => c.unordered === true)
+      ? `\n  3. For a consumer marked as in this run, order it after this stack: add the\n` +
+        `     dependency in the CDK app (addDependency) unless this stack already depends on it,\n` +
+        `     or write the export name and the Fn::ImportValue name as a literal, or as Fn::Sub /\n` +
+        `     Fn::Join over parameter defaults, AWS::StackName, and AWS::Region of a stack with an\n` +
+        `     explicit env.`
+      : '';
     const unreadableBlock = unreadableConsumersBlock(
       unreadable,
       (opts.affectedExportNames ?? []).map((n) => exportNamePhrase(n)).join(', ') ||
@@ -403,7 +415,8 @@ export class ExportInUseError extends CdkdError {
         `  1. Deploy the consumers in the same run (name them with this stack, or use --all),\n` +
         `     so each one picks up the new value right after this stack.\n` +
         `  2. Or remove the Fn::ImportValue from each consumer's template and re-deploy\n` +
-        `     the consumer first, then retry this deploy.`,
+        `     the consumer first, then retry this deploy.` +
+        unorderedStep,
       'EXPORT_IN_USE'
     );
     this.unreadable = unreadable;

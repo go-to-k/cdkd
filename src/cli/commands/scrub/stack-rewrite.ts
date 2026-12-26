@@ -57,13 +57,13 @@ import {
   findDroppedOutputReaders,
 } from './outputs.js';
 import { repairCrossStackReadNames } from './cross-stack-read-names.js';
-import { resolvedStackNameOf, stateRecordReader } from '../../../state/nested-stack-name.js';
 import { type ScrubStackResult, exportNameDisplayOver } from './stack-result.js';
 import type { ScrubStackRewriteInput } from './stack.js';
 import {
   planScrubNoEcho,
   scrubMigrationNeedles,
   maskScrubNoEchoOutputs,
+  alwaysPublishedOutputs,
   applyScrubNoEcho,
   noEchoFilledRowParameters,
 } from './noecho.js';
@@ -120,15 +120,6 @@ export async function scrubStackRewritePass({
 
   // A leaf now served from `NoEcho` is stored `***`; plaintext still there becomes a needle for a
   // second scrub of that record alone.
-  const stackPseudoName = await resolvedStackNameOf(
-    stack.stackName,
-    state,
-    stateRecordReader(stateBackend, region)
-  ).catch(() => undefined);
-  const pseudoValues: ReadonlyMap<string, string> = new Map([
-    ['AWS::Region', region],
-    ...(stackPseudoName === undefined ? [] : [['AWS::StackName', stackPseudoName] as const]),
-  ]);
   const noEchoPlans = planScrubNoEcho(
     state,
     stack.template,
@@ -136,7 +127,7 @@ export async function scrubStackRewritePass({
     conditions,
     nestedInput?.noEchoParameters ?? [],
     nestedInput?.noEchoConditionalParameters ?? [],
-    pseudoValues
+    declaredAliasOf
   );
   const storedRows = storedNoEchoRows(state.orphans, state.supersededResources);
   const storedNoEcho = planScrubStoredNoEcho(
@@ -515,11 +506,7 @@ export async function scrubStackRewritePass({
     noEchoPlans.outputKeys,
     new Set(Object.keys(stack.template.Outputs ?? {})),
     declaredAliasOf,
-    {
-      templateOutputs: stack.template.Outputs ?? {},
-      sources: noEchoPlans.sources,
-      pseudo: pseudoValues,
-    }
+    alwaysPublishedOutputs(stack.template)
   );
   emitAbandonedScanNotes();
   // A stored key the template can't name and no pass rewrote is dropped, unless another stack

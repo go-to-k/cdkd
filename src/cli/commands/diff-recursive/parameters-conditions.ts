@@ -35,7 +35,10 @@ import { isMarkedNonRetryable } from '../../../deployment/retryable-errors.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
-import { isSelectOutOfBounds } from '../../../deployment/intrinsic-resolver/string-functions.js';
+import {
+  isSelectOutOfBounds,
+  isSubValueRefusal,
+} from '../../../deployment/intrinsic-resolver/string-functions.js';
 
 export function collectRefTargets(value: unknown, refs: Set<string>): void {
   if (Array.isArray(value)) {
@@ -436,11 +439,11 @@ export async function bindParametersAndConditions({
         : undefined;
     if (certain !== undefined) {
       refusals.push(certain.message);
-    } else if (isSelectOutOfBounds(error)) {
+    } else if (isSelectOutOfBounds(error) || isSubValueRefusal(error)) {
       warnOfRefusal(
         logger,
         stackName,
-        `${message}. \`cdkd deploy\` refuses this template${deployBinds ? ' unless a value it settles later changes the list' : ''}.`
+        `${message}. \`cdkd deploy\` refuses this template${deployBinds && isSelectOutOfBounds(error) ? ' unless a value it settles later changes the list' : ''}.`
       );
     } else {
       logger.debug(message);

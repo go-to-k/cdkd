@@ -669,14 +669,15 @@ export async function refuseInUseExports(
       affected.map((a) => a.exportName)
     );
   }
-  const inRun = engine.options.inRunStacks;
+  const inRun = engine.options.inRunConsumers;
+  const affectedNames = affected.map((a) => a.exportName);
   const unreadable: Array<{ stackName: string; region: string }> = [];
   const consumers = await scanActiveConsumers(
     stackName,
     engine.stackRegion,
     { stateBackend: engine.stateBackend, baseRegion: engine.stackRegion },
     (unreadableStack, region) => {
-      if (inRun?.has(inRunStackKey(unreadableStack, region)) !== true) {
+      if (inRun?.exempts(inRunStackKey(unreadableStack, region), affectedNames) !== true) {
         unreadable.push({ stackName: unreadableStack, region });
       }
     }
@@ -685,14 +686,16 @@ export async function refuseInUseExports(
   for (const consumer of consumers) {
     const reason = reasons.get(consumer.exportName);
     if (reason === undefined) continue;
-    if (inRun?.has(inRunStackKey(consumer.consumerStack, consumer.consumerRegion))) continue;
-    refused.push({ ...consumer, reason });
+    const key = inRunStackKey(consumer.consumerStack, consumer.consumerRegion);
+    // Every changed name: a template adding another changed import would read its old value.
+    if (inRun?.exempts(key, affectedNames) === true) continue;
+    refused.push({ ...consumer, reason, ...(inRun?.has(key) === true && { unordered: true }) });
   }
   // An unreadable record may hold an importer, so refuse rather than guess.
   if (refused.length > 0 || unreadable.length > 0) {
     throw new ExportInUseError(stackName, engine.stackRegion, refused, {
       unreadable,
-      affectedExportNames: affected.map((a) => a.exportName),
+      affectedExportNames: affectedNames,
       nested: engine.options.parentStackInfo !== undefined,
       ...(opts.afterProvisioning === true && { afterProvisioning: true }),
       respelledSsmParameters:

@@ -283,8 +283,10 @@ describe('cdkd rollback re-adopts a deferred old resource and drops its supersed
       stateBucket: 'b',
       region: REGION,
     } as unknown as Parameters<typeof rollbackCommand>[1]);
-    // The snapshot, the preceding write, then the probe's confirmation read.
-    expect(order).toEqual(['holder read', 'update Policy', 'holder read']);
+    // The snapshot, the preceding write, the probe's confirmation read, then the new copy's read
+    // before it is listed superseded (go-to-k/cdkd#9331).
+    expect(order).toEqual(['holder read', 'update Policy', 'holder read', 'holder read']);
+    expect(provider.replacedSurvivorIdentity.mock.calls.at(-1)![0]).toBe('topic-new');
     expect(provider.delete.mock.calls.map((c) => c[1])).toEqual(['topic-new']);
     expect(saves.at(-1)!.resources['Topic']!.physicalId).toBe('topic-old');
   });
@@ -334,7 +336,8 @@ describe('cdkd rollback re-adopts a deferred old resource and drops its supersed
       stateBucket: 'b',
       region: REGION,
     } as unknown as Parameters<typeof rollbackCommand>[1]);
-    expect(order).toEqual(['holder read', 'update Policy', 'holder read']);
+    expect(order).toEqual(['holder read', 'update Policy', 'holder read', 'holder read']);
+    expect(provider.replacedSurvivorIdentity.mock.calls.at(-1)![0]).toBe('topic-new');
     expect(provider.delete.mock.calls.map((c) => c[1])).toEqual(['topic-new']);
     expect(saves.at(-1)!.resources['Topic']!.physicalId).toBe('topic-old');
   });

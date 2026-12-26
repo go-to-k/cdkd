@@ -34,6 +34,7 @@ import {
   placed,
 } from './rendered-definition/places.js';
 import { escapeRegExp, isPlainObject } from './rules.js';
+import { keptJoinParts } from './resolver-outcomes.js';
 import { createHash } from 'node:crypto';
 export type { MayShowASecret } from './rendered-definition/places.js';
 
@@ -108,7 +109,7 @@ function literalsAround(source: unknown): Around | undefined {
   };
   const join = source['Fn::Join'];
   if (Array.isArray(join) && typeof join[0] === 'string' && Array.isArray(join[1])) {
-    for (const [i, part] of (join[1] as unknown[]).entries()) {
+    for (const [i, part] of keptJoinParts(undefined, join[1] as unknown[]).entries()) {
       if (i > 0) add(join[0]);
       if (typeof part === 'string') addWithReferences(part);
       else open(isPlainSource(part));

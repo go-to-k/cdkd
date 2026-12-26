@@ -775,7 +775,6 @@ const VALUE_SHAPES: ReadonlyArray<{ shape: string; pattern: RegExp }> = [
 /** Sites allowed a value-giving shape. A held site moves onto the entry point and leaves the list. */
 const ALLOWED: Readonly<Record<string, string>> = {
   'deployment/intrinsic-resolver/pseudo-parameter-values.ts': 'the entry point',
-  'cli/commands/scrub/stack-rewrite.ts': 'held by open PR #9185',
   'utils/aws-partition.ts': 'the partition table the entry point derives Partition and URLSuffix from',
   'synthesis/transient-stack-values.ts': 'gives no value: turns a transient value back into the Ref',
   'assets/asset-redirect.ts': 'folds asset names in the spelling of the asset-manifest region',
@@ -795,7 +794,6 @@ const ALLOWED_SHAPES: Readonly<Record<string, readonly string[]>> = {
   'assets/asset-redirect.ts': ['placeholder regex', 'switch case'],
   'assets/docker-asset-publisher.ts': ['placeholder regex'],
   'assets/file-asset-publisher.ts': ['placeholder regex'],
-  'cli/commands/scrub/stack-rewrite.ts': ['map entry'],
   'deployment/intrinsic-resolver/cdk-cross-account-ref.ts': ['placeholder regex', 'placeholder split'],
   'deployment/intrinsic-resolver/pseudo-parameter-values.ts': ['bag field', 'equality ternary', 'switch case'],
   'local/ecs-task-resolver/role-arn.ts': ['placeholder constant'],

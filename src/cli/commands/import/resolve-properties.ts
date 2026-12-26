@@ -8,7 +8,10 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { stackNameResolverFor, stateRecordReader } from '../../../state/nested-stack-name.js';
-import { isSelectOutOfBounds } from '../../../deployment/intrinsic-resolver/string-functions.js';
+import {
+  isSelectOutOfBounds,
+  isSubValueRefusal,
+} from '../../../deployment/intrinsic-resolver/string-functions.js';
 import {
   IntrinsicFunctionResolver,
   isUnboundTemplateParameter,
@@ -119,7 +122,7 @@ export async function resolveImportedProperties(
     recordImportConditionVerdicts(stackState, conditions);
   } catch (err) {
     const message = `Template condition evaluation failed during import-time property resolution: ${describeAwsFailure(err).detail} — continuing without conditions.`;
-    if (isSelectOutOfBounds(err)) logger.warn(message);
+    if (isSelectOutOfBounds(err) || isSubValueRefusal(err)) logger.warn(message);
     else logger.debug(message);
   }
 

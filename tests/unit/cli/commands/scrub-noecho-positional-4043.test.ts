@@ -611,7 +611,7 @@ describe('cdkd scrub - the NoEcho positional arm and migration rule (go-to-k/cdk
     expect(res.recordsChanged).toBe(0);
   });
 
-  it("an output joining the nested child's AWS::StackName masks only the NoEcho span (#9320)", async () => {
+  it("an output joining the nested child's AWS::StackName and a passed NoEcho parameter is stored *** whole, as a deploy does", async () => {
     const childTemplate = {
       Parameters: { ListIn: { Type: 'String' } },
       Resources: {
@@ -624,7 +624,7 @@ describe('cdkd scrub - the NoEcho positional arm and migration rule (go-to-k/cdk
     const state = legacyState('q7z');
     state.outputs = { Conn: `${CHILD_NAME}|q7z` };
     const { saved } = await childScrubWith(childTemplate, state);
-    expect(saved!.outputs['Conn']).toBe(`${CHILD_NAME}|***`);
+    expect(saved!.outputs['Conn']).toBe('***');
   });
 
   // Round 4 (#4764), R4 / security M2: the PARENT side of decision 8. A row

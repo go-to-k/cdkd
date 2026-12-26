@@ -83,7 +83,7 @@ import { deployStackInScope, type DeployStackContext } from './stack-deploy.js';
 import { checkPinCcApiOptions } from './pin-cc-api-checks.js';
 import { checkReplaceResourceOptions } from './replace-resource-checks.js';
 import { selectDeployStacks } from './cfn-managed-dependencies.js';
-import { dependenciesInPool } from './dependency-closure.js';
+import { dependenciesInPool, deployRunConsumers } from './dependency-closure.js';
 import { startReadAhead } from './read-ahead.js';
 import { warnDeprecatedReplacementFlags } from '../../deprecated-replacement-flags.js';
 import { confirmAutoAssetStorageCreate, createDeploySigintHandler } from './helpers.js';
@@ -516,6 +516,14 @@ export async function deployCommand(
           inRunStackKey(s.stackName, stackRegions.get(s) ?? deployStackRegion(s, baseRegion))
         )
       ),
+      inRunConsumers: deployRunConsumers({
+        targetStacks,
+        allStacks,
+        inferred: inferredCrossStackDeps,
+        leftOut: leftOutStacks,
+        keyOf: (s) =>
+          inRunStackKey(s.stackName, stackRegions.get(s) ?? deployStackRegion(s, baseRegion)),
+      }),
       ...(consumerHold !== undefined && { consumerHold }),
     };
 
