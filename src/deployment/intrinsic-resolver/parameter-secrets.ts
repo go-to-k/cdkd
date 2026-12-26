@@ -499,12 +499,12 @@ function trimmedPairOf(plaintext: string, expression: string): [string, string] 
   const lead = plaintext.length - plaintext.replace(/^[\t\n\r ]+/, '').length;
   const trail = plaintext.length - plaintext.replace(/[\t\n\r ]+$/, '').length;
   let from = 0;
-  while (from < lead && expression[from] === plaintext[from]) from++;
+  while (from < lead && expression.charAt(from) === plaintext.charAt(from)) from++;
   let cut = 0;
   while (
     cut < trail &&
     cut < expression.length - from &&
-    expression[expression.length - 1 - cut] === plaintext[plaintext.length - 1 - cut]
+    expression.charAt(expression.length - 1 - cut) === plaintext.charAt(plaintext.length - 1 - cut)
   ) {
     cut++;
   }
