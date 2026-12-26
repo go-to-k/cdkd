@@ -382,27 +382,14 @@ function staleInPlaceId(op: CompletedOperation, current: ResourceState): boolean
 }
 
 /**
- * A retained replacement this rollback reads as `skip-mismatch` only for want of a re-create stamp,
- * where a move or equal old properties used to tie the record to it (#9435). The journal is the only
- * record of the retained old copy, so the replay must keep it rather than pop it.
+ * A replacement whose old copy was retained: the journal is that copy's only record, so a
+ * `skip-mismatch` of it fails and keeps the segment rather than pop it (#9435).
  */
-export function unprovenRetainedCopy(
-  op: CompletedOperation,
-  current: ResourceState | undefined,
-  moves: ReplayMoves = NO_MOVES
-): boolean {
-  if (current === undefined || !isReplacementOp(op) || op.previousState === undefined) return false;
+export function retainedOldCopyOf(op: CompletedOperation): string | undefined {
+  if (!isReplacementOp(op) || op.previousState === undefined) return undefined;
   const retained = op.oldResourceRetained ?? op.previousState.updateReplacePolicy === 'Retain';
-  if (!retained || !hasAddressablePhysicalId(current) || typeof op.physicalId !== 'string') {
-    return false;
-  }
-  if (current.physicalId === op.physicalId || current.physicalId === op.previousState.physicalId) {
-    return false;
-  }
-  return (
-    moves.movedTo(op.physicalId) === current.physicalId ||
-    (recordIsOldType(op, current) && deepEqual(current.properties, op.previousState.properties))
-  );
+  const oldId = op.previousState.physicalId;
+  return retained && typeof oldId === 'string' ? oldId : undefined;
 }
 
 export function templatePoliciesDiffer(

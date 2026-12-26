@@ -56,25 +56,30 @@
        FALSE: the revert drops it, and a still older op loses its evidence);
      replacement done (the record holds its old properties): DoneGuard (TRUE
        on main; FALSE: a third copy is claimed as the old one put back).
+     a retained replacement it does not act on: RetainedKeepsJournal (TRUE on
+       main: the step fails and keeps the journal; FALSE: the skip pops it).
    Each `-prefix` config turns one guard off and violates.  A copy a reversal
    re-created whose evidence was not recorded is skipped: the safe direction,
    which RevertsOwnedCopy does not require. *)
 EXTENDS Naturals
 
 CONSTANTS IdEvidence, KeepAddressedId, PropsEvidence, OwnRanOnly,
-          StampSurvivesRevert, DoneGuard,
+          StampSurvivesRevert, DoneGuard, RetainedKeepsJournal,
           RestoreGuard, CreateOwned, ReplaceOwned, CreatedOnly
 
-VARIABLES kind, rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
+VARIABLES retained, journalHoldsOld, kind, rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
           acted, phase, reverted
 
-vars == <<kind, rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
+vars == <<retained, journalHoldsOld, kind, rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
           acted, phase, reverted>>
 
 Ids == 1..3
 
 Init ==
   /\ kind \in {"inplace", "create", "replace"}
+  \* A replacement whose old copy was retained: the journal is that copy's only record.
+  /\ retained \in IF kind = "replace" THEN BOOLEAN ELSE {FALSE}
+  /\ journalHoldsOld = TRUE
   /\ rec = 2
   /\ \E mode \in {"createFirst", "deleteFirst"} :
        live = IF mode = "createFirst" THEN {1, 2} ELSE {2}
@@ -112,7 +117,7 @@ StepNewer ==
         /\ owned' = IF CreatedOnly THEN owned ELSE [owned EXCEPT ![1] = 2]
         /\ UNCHANGED <<rec, live, listed, copyOf>>
   /\ phase' = "older"
-  /\ UNCHANGED <<kind, sameProps, prevProps, acted, reverted>>
+  /\ UNCHANGED <<retained, journalHoldsOld, kind, sameProps, prevProps, acted, reverted>>
 
 \* What the classifier reads as holding the properties the older op wrote.
 EqualProps(i) == i = 1 \/ copyOf[i] = 1 \/ (i = 2 /\ sameProps)
@@ -155,8 +160,10 @@ StepOlder ==
                  ELSE /\ live' = live \ {rec}
                       /\ UNCHANGED <<rec, owned>>
        ELSE UNCHANGED <<acted, rec, reverted, live, owned>>
+  \* A skip pops the segment; replay-single.ts fails a retained one instead, keeping it.
+  /\ journalHoldsOld' = (journalHoldsOld /\ (reverted' \/ ~retained \/ RetainedKeepsJournal))
   /\ phase' = "done"
-  /\ UNCHANGED <<kind, listed, moved, copyOf, sameProps, prevProps>>
+  /\ UNCHANGED <<retained, kind, listed, moved, copyOf, sameProps, prevProps>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
@@ -174,6 +181,8 @@ NoUntrackedCopy ==
 \* copy has the newer deploy's create-only values and its own policies.
 RevertsOwnCopy == acted \in {0, 1} \cup {i \in Ids : copyOf[i] = 1}
 \* ...and it does act on a re-created copy whose re-create was recorded.
+\* A retained old copy keeps its only record unless the older op re-adopted it.
+RetainedTracked == ~retained \/ journalHoldsOld
 \* A copy a re-create made keeps its stamp to the end, so a still older op on 1 can own it.
 StampKept == (phase = "done" /\ rec \in live /\ copyOf[rec] = 1) => owned[1] = rec
 RevertsOwnedCopy ==

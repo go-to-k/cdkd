@@ -1122,20 +1122,23 @@ describe('classifier: unaddressable-record branch, argument by argument', () => 
 
   it("T-N2: the record's own route wins over the op's (as the arms' lookup reads it)", async () => {
     // Record on SDK, op on Cloud Control: the arms route by the record, so the
-    // record is exempt and the good op id then makes it a mismatch.
+    // record is exempt and the good op id then makes it a mismatch. The old copy
+    // was retained, so that mismatch fails and keeps the journal, its only record (#9435).
     const provider = makeProvider();
     const state = { Q: res(' ', { resourceType: STACK, provisionedBy: 'sdk' }) };
+    const op = goodStackReplacement(true, 'cc-api');
 
-    const result = await replayRollback(
-      [goodStackReplacement(true, 'cc-api')],
-      state,
-      'S',
-      makeCtx(provider)
-    );
+    const result = await replayRollback([op], state, 'S', makeCtx(provider));
 
     expect(provider.delete).not.toHaveBeenCalled();
-    expect(result.failures).toBe(0);
-    expect(warnLines.join('\n')).toContain(MISMATCH);
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(result.failures).toBe(1);
+    expect(result.skipped).toBe(0);
+    const lines = warnLines.join('\n');
+    expect(lines).toContain('the retained old resource');
+    expect(lines).toContain('phys-old');
+    expect(lines).toContain('The journal is kept');
+    expect(op.previousState!.physicalId).toBe('phys-old');
   });
 
   it('T-N3: an exempt nested record with a blank id under a good op id is a mismatch, no AWS call', async () => {

@@ -527,7 +527,7 @@ describe('round 3 (#9435): the stamp outlives an in-place revert, and every arm 
     }
   );
 
-  it('a retained replacement over another attempt\'s unrelated copy is a skip, as before', async () => {
+  it('a retained replacement over another attempt\'s unrelated copy fails too, naming the retained copy', async () => {
     const retained: CompletedOperation = {
       ...olderUpdate,
       physicalId: T0,
@@ -536,7 +536,25 @@ describe('round 3 (#9435): the stamp outlives an in-place revert, and every arm 
       oldResourceRetained: true,
     };
     const out = await replayRollback([retained], { T: record(T_NEW, 'v9') }, 'S', ctx);
-    expect({ failures: out.failures, skipped: out.skipped }).toEqual({ failures: 0, skipped: 1 });
+    expect({ failures: out.failures, skipped: out.skipped }).toEqual({ failures: 1, skipped: 0 });
+    expect(warned.join('\n')).toContain(X);
+    expect(retained.previousState!.physicalId).toBe(X);
+  });
+
+  it('a retained replacement whose record is gone fails too, keeping the journal', async () => {
+    const retained: CompletedOperation = {
+      ...olderUpdate,
+      physicalId: T0,
+      previousState: record(X, 'v1'),
+      wasReplaced: true,
+      oldResourceRetained: true,
+    };
+    const out = await replayRollback([retained], {}, 'S', ctx);
+    expect({ failures: out.failures, skipped: out.skipped }).toEqual({ failures: 1, skipped: 0 });
+    expect(warned.join('\n')).toContain('it is no longer in state');
+    expect(warned.join('\n')).toContain(X);
+    const [item] = planRollback([retained], {});
+    expect(actionLabel(item!, false)).toContain('(REFUSED) T');
   });
 
   it('a retained replacement over its stamped copy still re-adopts', () => {
@@ -662,8 +680,16 @@ describe('the plan labels a retained copy it will not re-adopt as the run behave
     expect(actionLabel(item!, false)).toContain('the journal is kept');
   });
 
-  it('an unrelated copy stays a skip, as the run treats it', () => {
+  it('an unrelated copy is refused the same way, as the run treats it', () => {
     const [item] = planRollback([retained], { T: record(T_NEW, 'v9') });
+    expect(item!.retainedCopyUnowned).toBe(true);
+    expect(actionLabel(item!, false)).toContain('(REFUSED) T');
+  });
+
+  it('a replacement whose old copy was not retained stays a skip', () => {
+    const [item] = planRollback([{ ...retained, oldResourceRetained: false }], {
+      T: record(T_NEW, 'v9'),
+    });
     expect(item!.retainedCopyUnowned).toBeUndefined();
     expect(actionLabel(item!, false)).toContain('- skip     T');
   });

@@ -15,7 +15,7 @@ import {
   recordNamesOldCopy,
   withRecreatedId,
   NO_MOVES,
-  unprovenRetainedCopy,
+  retainedOldCopyOf,
   type ReplayMoves,
 } from './plan/classify.js';
 import { orderInlinePolicyReversals } from '../inline-policy-claims.js';
@@ -35,7 +35,7 @@ export {
   sameIdReversalUndecidable,
   deepEqual,
   classifyRollbackOp,
-  unprovenRetainedCopy,
+  retainedOldCopyOf,
   withPreviousPolicies,
 } from './plan/classify.js';
 export {
@@ -94,8 +94,8 @@ export function planRollback(
     const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
     const reverses = action === 'reverse-replacement' || action === 'reverse-replacement-readopt';
     const retainedCopyUnowned =
-      action === 'skip-mismatch' &&
-      unprovenRetainedCopy(op, stateResources[op.logicalId], moves ?? NO_MOVES);
+      (action === 'skip-mismatch' || action === 'skip-absent') &&
+      retainedOldCopyOf(op) !== undefined;
     const keepsNewKey =
       reverses && startedCredentialReaders(op, readers.outputsPublished === true).length > 0;
     return {

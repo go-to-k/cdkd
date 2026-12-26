@@ -167,7 +167,8 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
     pipeline: 'completed',
     forward:
       'CREATE or UPDATE whose record now names another physical id (a later attempt\'s): only a re-create of this replay that made that copy from the op\'s id, for its logical id, ties it to the op; a re-point move or equal properties do not (go-to-k/cdkd#9435)',
-    replay: 'sends nothing; leaves the record; the op\'s own resource is not proven gone',
+    replay:
+      'sends nothing; leaves the record; the op\'s own resource is not proven gone. A replacement whose old copy was retained fails instead, keeping the journal, its only record (go-to-k/cdkd#9435)',
     callers: {
       auto: { decision: 'keep', recordMatchesAws: false },
       cli: { decision: 'drop', recordMatchesAws: false },
@@ -178,7 +179,8 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   'skip-absent': {
     pipeline: 'completed',
     forward: 'UPDATE whose record is no longer in state',
-    replay: 'sends nothing; the updated resource stays as the forward left it, unrecorded',
+    replay:
+      'sends nothing; the updated resource stays as the forward left it, unrecorded. A replacement whose old copy was retained fails instead, keeping the journal, its only record (go-to-k/cdkd#9435)',
     callers: {
       auto: { decision: 'keep', recordMatchesAws: false },
       cli: { decision: 'drop', recordMatchesAws: false },
