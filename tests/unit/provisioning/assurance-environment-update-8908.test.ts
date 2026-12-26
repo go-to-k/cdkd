@@ -250,7 +250,7 @@ describe('every property of an environment Cloud Control refuses to update (#890
     for (const type of [ENVIRONMENT_TYPE, 'AWS::AppIntegrations::DataIntegration']) {
       const target = record(type, {});
       const before = type === ENVIRONMENT_TYPE ? names : { Description: 'x' };
-      stampRemovalShownKeys(target, record(type, before), before);
+      stampRemovalShownKeys(target, record(type, before), before, undefined);
       expect(target.ccRemovalShownKeys).toBeUndefined();
     }
   });

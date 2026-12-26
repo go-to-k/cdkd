@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
@@ -9,6 +11,11 @@ import {
   holdsOnlyReadOnlyMembers,
   showsMeasuredRemovedShape,
 } from '../../provisioning/cc-read-only-removal-proof.js';
+
+type UnsetSpellingReader =
+  | ResourceProvider
+  | Pick<ResourceProvider, 'readUnsetSpellings'>
+  | undefined;
 
 function holdsSomething(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return false;
@@ -22,8 +29,10 @@ function shownRemovals(
   target: ResourceState,
   prior: ResourceState | undefined,
   observed: Readonly<Record<string, unknown>>,
-  more: (name: string) => boolean
+  more: (name: string) => boolean,
+  reader: UnsetSpellingReader
 ): string[] {
+  const unset = reader?.readUnsetSpellings?.(target.resourceType) ?? {};
   const before = prior?.properties ?? {};
   const after = target.properties ?? {};
   const defaults = TOP_LEVEL_DEFAULTS.get(target.resourceType) ?? {};
@@ -35,6 +44,7 @@ function shownRemovals(
         after[name] == null &&
         holdsSomething(observed[name]) &&
         !(Object.hasOwn(defaults, name) && sameUncutValue(defaults[name], observed[name])) &&
+        !(Object.hasOwn(unset, name) && isDeepStrictEqual(unset[name], observed[name])) &&
         more(name)
     )
     .sort();
@@ -43,7 +53,8 @@ function shownRemovals(
 export function stampRemovalShownKeys(
   target: ResourceState,
   prior: ResourceState | undefined,
-  observed: Readonly<Record<string, unknown>>
+  observed: Readonly<Record<string, unknown>>,
+  reader: UnsetSpellingReader
 ): void {
   const kept = CC_TOP_LEVEL_REMOVALS.get(target.resourceType) ?? {};
   const shown = shownRemovals(
@@ -52,7 +63,8 @@ export function stampRemovalShownKeys(
     observed,
     (name) =>
       !showsMeasuredRemovedShape(target.resourceType, name, observed[name]) &&
-      !(kept[name] && keepsRemovedValue(kept[name]))
+      !(kept[name] && keepsRemovedValue(kept[name])),
+    reader
   );
   if (shown.length > 0) target.ccRemovalShownKeys = shown;
   else delete target.ccRemovalShownKeys;
@@ -62,9 +74,10 @@ export function stampRemovalShownKeys(
 export function stampSdkRemovalShownKeys(
   target: ResourceState,
   prior: ResourceState | undefined,
-  observed: Readonly<Record<string, unknown>>
+  observed: Readonly<Record<string, unknown>>,
+  reader: UnsetSpellingReader
 ): void {
-  const shown = shownRemovals(target, prior, observed, () => true);
+  const shown = shownRemovals(target, prior, observed, () => true, reader);
   if (shown.length > 0) target.sdkRemovalShownKeys = shown;
   else delete target.sdkRemovalShownKeys;
 }

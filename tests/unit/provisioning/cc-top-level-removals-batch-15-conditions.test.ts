@@ -127,7 +127,7 @@ describe('batch 15 refusals that a sibling lifts (go-to-k/cdkd#8040)', () => {
     const arn = 'arn:aws:iam::<ACCOUNT_ID>:role/r';
     const record = { physicalId: 'p', resourceType: type, properties: { ...mode, [other]: 'x' }, attributes: {}, dependencies: [] };
     const target: ResourceState = { ...record };
-    stampRemovalShownKeys(target, { ...record, properties: { ...record.properties, [property]: arn } }, { [property]: arn });
+    stampRemovalShownKeys(target, { ...record, properties: { ...record.properties, [property]: arn } }, { [property]: arn }, undefined);
     expect(target.ccRemovalShownKeys).toBeUndefined();
     expect(confirmableRemovals(type, record.properties, new Set([property]))).toEqual([]);
     expect([...retainedReferences({ ...record, observedProperties: { [property]: arn } })]).toEqual([arn]);
