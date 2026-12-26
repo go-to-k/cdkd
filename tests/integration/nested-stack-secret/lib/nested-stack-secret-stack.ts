@@ -752,7 +752,7 @@ export class NestedStackSecretStack extends cdk.Stack {
     });
     ((embedSecretPair.node.defaultChild as ssm.CfnParameter)).overrideLogicalId('EmbedSecretPair');
 
-    // Only the description changes, so the child runs just to give the reader its output again.
+    // Only the description changes, so the parent builds the output's value again and the child does not run.
     const pieceDescription = updateMode.includes('piece-fail')
       ? 'failed'
       : updateMode.includes('piece-edit')

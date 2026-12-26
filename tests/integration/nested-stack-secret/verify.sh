@@ -352,6 +352,25 @@ assert_child_state_carries_no_plaintext() { # $1 = label, $2 = child state json
   echo "    OK: ${label}: no resolved plaintext anywhere else in the child's state.json"
 }
 
+scan_no_plaintext() { # scan_no_plaintext <label> <text>
+  local label="$1" text="$2"
+  if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIECE_HEAD_VALUE}|${PIECE_TAIL_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${text}"; then
+    echo "FAIL: ${label}: --verbose printed a resolved secret plaintext" >&2
+    exit 1
+  fi
+}
+
+# A deploy that edits only the parent runs no child engine, so the child's lines are absent.
+scan_parent_only_output() { # scan_parent_only_output <label> <text>
+  if grep -qF 'UPDATE: Child (' <<<"$2"; then
+    echo "FAIL: $1: the plan runs the nested stack, only to supply a value the parent can build (issue #9160)" >&2
+    diag_output "$2"
+    exit 1
+  fi
+  scan_no_plaintext "$1" "$2"
+  echo "    OK: $1: the nested stack is not run, and no line carries a plaintext"
+}
+
 scan_verbose_output() { # scan_verbose_output <label> <text>
   local label="$1" text="$2"
   # Use here-strings, not `printf | grep -q`: under pipefail, SIGPIPE causes false FAILs, or a
@@ -366,10 +385,7 @@ scan_verbose_output() { # scan_verbose_output <label> <text>
     echo "      the log format drifted, so the plaintext scan below proves nothing" >&2
     exit 1
   fi
-  if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIECE_HEAD_VALUE}|${PIECE_TAIL_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${text}"; then
-    echo "FAIL: ${label}: --verbose printed a resolved secret plaintext" >&2
-    exit 1
-  fi
+  scan_no_plaintext "${label}" "${text}"
   if ! grep -q 'Resolved Fn::Join:' <<<"${text}"; then
     echo "FAIL: ${label}: no 'Resolved Fn::Join:' line in the --verbose output" >&2
     echo "      the log format drifted, so the plaintext scan above proves nothing for the framed pin" >&2
@@ -1539,7 +1555,7 @@ echo "    OK: the updated tree also converges"
 
 echo "==> Phase 2d: #4914, FallConnA2 split on ':' is not planned as a change by a child redeploy"
 DEPLOY_2D_OUT=""
-deploy_2d() { # deploy_2d <CDKD_TEST_UPDATE> <label> -- sets DEPLOY_2D_OUT
+deploy_2d() { # deploy_2d <CDKD_TEST_UPDATE> <label> [scan] -- sets DEPLOY_2D_OUT
   local rc
   set +e
   DEPLOY_2D_OUT="$(CDKD_TEST_UPDATE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -1551,7 +1567,7 @@ deploy_2d() { # deploy_2d <CDKD_TEST_UPDATE> <label> -- sets DEPLOY_2D_OUT
     diag_output "${DEPLOY_2D_OUT}"
     exit 1
   fi
-  scan_verbose_output "phase 2d deploy (${2})" "${DEPLOY_2D_OUT}"
+  "${3:-scan_verbose_output}" "phase 2d deploy (${2})" "${DEPLOY_2D_OUT}"
 }
 colon_version() {
   aws ssm get-parameter --name "${CHILD_FALLTHROUGH_COLON_REV_PARAM}" --region "${REGION}" \
@@ -1643,13 +1659,13 @@ piece_assert() { # piece_assert <label> <description>
 PIECE_BASE_MODE="child-property,colon-touch"
 piece_assert "before the edit" "steady"
 PIECE_COLON_VERSION="$(colon_version)"
-deploy_2d "${PIECE_BASE_MODE},piece-edit" "edit only PieceReader"
+deploy_2d "${PIECE_BASE_MODE},piece-edit" "edit only PieceReader" scan_parent_only_output
 piece_assert "after the edit" "edited"
 if [[ "${DEPLOY_2D_OUT}" != *"UPDATE: PieceReader ("* ]]; then
   echo "FAIL: premise: the plan has no 'UPDATE: PieceReader (' line (issue #9160)" >&2
   exit 1
 fi
-if grep -F "UPDATE: " <<<"${DEPLOY_2D_OUT}" | grep -vE 'UPDATE: (PieceReader|Child) \(' | grep -q .; then
+if grep -F "UPDATE: " <<<"${DEPLOY_2D_OUT}" | grep -vF 'UPDATE: PieceReader (' | grep -q .; then
   echo "FAIL: the edit of a reader of a nested output planned an update of another resource (issue #9160)" >&2
   exit 1
 fi
@@ -1677,14 +1693,14 @@ if [ "${PIECE_RC}" -eq 0 ]; then
   echo "FAIL: premise: the deploy with an invalid SQS queue exited 0 (issue #9160)" >&2
   exit 1
 fi
-scan_verbose_output "phase 2e failing deploy" "${PIECE_OUT}"
+scan_parent_only_output "phase 2e failing deploy" "${PIECE_OUT}"
 if [[ "${PIECE_OUT}" != *"Updating PieceReader"* ]] || [ "$(piece_live Version)" = "${PIECE_VERSION}" ]; then
   echo "FAIL: premise: the failing deploy never updated PieceReader (issue #9160)" >&2
   diag_output "${PIECE_OUT}"
   exit 1
 fi
 if grep -qE 'Cannot (roll|revert) ' <<<"${PIECE_OUT}"; then
-  echo "FAIL: the rollback refused PieceReader or the nested stack that ran for it (issue #9160)" >&2
+  echo "FAIL: the rollback refused a resource (issue #9160)" >&2
   diag_output "${PIECE_OUT}"
   exit 1
 fi
@@ -1706,7 +1722,7 @@ if [ "${PIECE_RC}" -eq 0 ]; then
   echo "FAIL: premise: the deploy with an invalid SQS queue exited 0 (issue #9160)" >&2
   exit 1
 fi
-scan_verbose_output "phase 2f failing deploy" "${PIECE_OUT}"
+scan_parent_only_output "phase 2f failing deploy" "${PIECE_OUT}"
 if [ "$(piece_live Version)" = "${PIECE_VERSION}" ]; then
   echo "FAIL: premise: the failing deploy never updated PieceReader (issue #9160)" >&2
   diag_output "${PIECE_OUT}"
@@ -1718,7 +1734,7 @@ if [ "$(piece_live Value)" != "${PIECE_TAIL_VALUE}" ] ||
   diag_output "${PIECE_OUT}"
   exit 1
 fi
-deploy_2d "${PIECE_BASE_MODE},piece-edit" "the earlier template after the rollback"
+deploy_2d "${PIECE_BASE_MODE},piece-edit" "the earlier template after the rollback" scan_parent_only_output
 piece_assert "after deploying the earlier template again" "edited"
 
 echo "==> Phase 3: destroy"
