@@ -78,7 +78,7 @@ export interface ResolverContext {
   parameters?: Record<string, unknown>;
   /** The texts `parameters` were bound from; Conditions read a Number parameter as its text. */
   suppliedParameterTexts?: Readonly<Record<string, string>>;
-  /** Served by `Ref` in Conditions only; a NoEcho one's secrets are recorded from its bound value. */
+  /** Compared by `Fn::Equals`; served by `Ref` in Conditions only where no secret can be its text. */
   heldParameterTexts?: ReadonlyMap<string, string | readonly string[]>;
   /** Set by Conditions: each `Fn::Select` node's validated index, for `heldParameterTexts`. */
   selectedPositions?: WeakMap<object, number>;
@@ -126,6 +126,8 @@ export interface ResolverContext {
     string,
     import('../masked-property-fingerprints/nested-outputs.js').PassedParameterClass
   >;
+  /** Plain parameters of a nested child that its parent passed a NoEcho value into. */
+  passedNoEchoParameters?: ReadonlySet<string>;
   /** Absent means `literal`: a token the template spells. */
   provenanceRoute?: 'read';
   /** Receives provenance only, never secret pairs. */

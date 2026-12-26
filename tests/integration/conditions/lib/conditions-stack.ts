@@ -75,29 +75,23 @@ export class ConditionsStack extends cdk.Stack {
       marker.cfnOptions.condition = condition;
     }
 
-    // Text built from a NoEcho Number is the text given ('007'), not its number (7); the marker's
-    // literal '007' must reach state unmasked, as the parameter's text is no redaction needle.
-    const secretParam = new cdk.CfnParameter(this, 'SecretCount', {
-      type: 'Number',
-      noEcho: true,
-      default: '007',
-    });
+    // Text built from a Number parameter is the text given ('007'), not its number (7).
+    const paddedParam = new cdk.CfnParameter(this, 'PaddedCount', { type: 'Number', default: '007' });
     new cdk.CfnMapping(this, 'Pads', {
       mapping: { '007': { Hit: 'text' }, '7': { Hit: 'number' } },
     });
-    const secretArms: Array<[string, unknown]> = [
-      ['SecretJoined', cdk.Fn.join('', ['n', secretParam.valueAsString])],
-      ['SecretMapped', cdk.Fn.findInMap('Pads', secretParam.valueAsString, 'Hit')],
+    const paddedArms: Array<[string, unknown, string]> = [
+      ['PaddedJoined', cdk.Fn.join('', ['n', paddedParam.valueAsString]), 'n007'],
+      ['PaddedMapped', cdk.Fn.findInMap('Pads', paddedParam.valueAsString, 'Hit'), 'text'],
     ];
-    const secretExpected: Record<string, string> = { SecretJoined: 'n007', SecretMapped: 'text' };
-    for (const [name, operand] of secretArms) {
+    for (const [name, operand, expected] of paddedArms) {
       const condition = new cdk.CfnCondition(this, name, {
-        expression: cdk.Fn.conditionEquals(operand, secretExpected[name]!),
+        expression: cdk.Fn.conditionEquals(operand, expected),
       });
       const marker = new ssm.CfnParameter(this, `${name}Marker`, {
         name: `/cdkd-integ/${this.stackName}/${name}`,
         type: 'String',
-        value: '007',
+        value: expected,
       });
       marker.cfnOptions.condition = condition;
     }

@@ -125,33 +125,13 @@ function isShortNoEcho(template: CloudFormationTemplate, name: string, value: un
   });
 }
 
-function servesNoEchoText(
-  template: CloudFormationTemplate,
-  name: string,
-  context: ResolverContext
-): boolean {
-  const declared = template.Parameters;
-  return (
-    context.heldParameterTexts?.has(name) === true &&
-    declared != null &&
-    Object.hasOwn(declared, name) &&
-    declaresNoEcho(declared[name])
-  );
-}
-
 function computeTaintedNames(
   context: ResolverContext,
   template: CloudFormationTemplate
 ): ReadonlySet<string> {
   const passed: string[] = [];
   for (const [name, value] of Object.entries(context.parameters ?? {})) {
-    // A NoEcho Number's text served in Conditions is a log-only needle, which no needle finds
-    // once split into characters or shortened (`1e3`).
-    if (
-      isShortNoEcho(template, name, value) ||
-      servesNoEchoText(template, name, context) ||
-      parameterDisplayTainted(name, value, context)
-    ) {
+    if (isShortNoEcho(template, name, value) || parameterDisplayTainted(name, value, context)) {
       passed.push(name);
     }
   }

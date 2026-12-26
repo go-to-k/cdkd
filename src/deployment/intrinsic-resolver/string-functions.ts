@@ -33,7 +33,7 @@ import {
 import { markNonRetryable } from '../retryable-errors.js';
 import { AWS_NO_VALUE } from './ref-values.js';
 import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
-import { boundValueScope } from '../scalar-spelling.js';
+import { conditionIndexPosition } from '../scalar-spelling.js';
 import {
   splitOutsideDynamicReferences,
   standsForInheritedSecret,
@@ -235,13 +235,9 @@ export async function resolveSelect(
   }
   const [index, list] = selectArgs as [unknown, unknown];
 
-  let resolvedIndex = await resolver.resolveValue(index, context);
-  let position = selectIndexPosition(resolvedIndex);
-  const byValue = boundValueScope(context);
-  if (position === undefined && byValue !== context) {
-    resolvedIndex = await resolver.resolveValue(index, byValue);
-    position = selectIndexPosition(resolvedIndex);
-  }
+  const resolvedIndex = await resolver.resolveValue(index, context);
+  const position =
+    selectIndexPosition(resolvedIndex) ?? conditionIndexPosition(resolvedIndex, context);
   if (position === undefined) {
     const source = describeSplitValueSource(resolver, index);
     const sourceClause = source

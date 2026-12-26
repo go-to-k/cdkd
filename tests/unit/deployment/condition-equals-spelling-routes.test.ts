@@ -133,22 +133,44 @@ describe('every Conditions route reads a Number parameter as its given text (#92
     expect(pick(conditions)).toEqual(EXPECTED);
   });
 
-  it('deploy: a NoEcho Number joined in a condition is its text, never a redaction needle', async () => {
-    const engine = fakeEngine({ S: '007' });
+  it('deploy: a Number given 007 is joined as its text; a NoEcho one is no redaction needle', async () => {
+    const engine = fakeEngine({ P: '007', S: '007' });
     const t = {
-      Parameters: { S: { Type: 'Number', NoEcho: true } },
-      Conditions: { Joined: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'S' }]] }, 'a007'] } },
+      Parameters: { P: { Type: 'Number' }, S: { Type: 'Number', NoEcho: true } },
+      Conditions: {
+        Joined: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'P' }]] }, 'a007'] },
+        Secret: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'S' }]] }, 'a7'] },
+      },
       Resources: {},
     } as unknown as CloudFormationTemplate;
     const { conditions } = await evaluateDeployConditions(engine, {
       stackName: 'S',
       template: t,
       currentState: state('S'),
-      parameterValues: await engine.resolver.resolveParameters(t, { S: '007' }),
+      parameterValues: await engine.resolver.resolveParameters(t, { P: '007', S: '007' }),
     });
     expect(conditions['Joined']).toBe(true);
+    expect(conditions['Secret']).toBe(true);
     const bag = engine.secretsRun.conditionsPassSecrets!;
     expect([...bag.keys()].filter((plaintext) => plaintext.includes('7'))).toEqual([]);
+  });
+
+  it("deploy of a nested child keeps the number of a Number its parent passed a NoEcho value", async () => {
+    const engine = fakeEngine({ P: '007' });
+    (engine.options as { passedNoEchoParameters?: ReadonlySet<string> }).passedNoEchoParameters =
+      new Set(['P']);
+    const t = {
+      Parameters: { P: { Type: 'Number' } },
+      Conditions: { Bound: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'P' }]] }, 'a7'] } },
+      Resources: {},
+    } as unknown as CloudFormationTemplate;
+    const { conditions } = await evaluateDeployConditions(engine, {
+      stackName: 'S',
+      template: t,
+      currentState: state('S'),
+      parameterValues: await engine.resolver.resolveParameters(t, { P: '007' }),
+    });
+    expect(conditions['Bound']).toBe(true);
   });
 
   it("deploy's earlier run, which binds what the earlier cdkd was given", async () => {

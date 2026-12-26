@@ -77,7 +77,7 @@ function boundTexts(
 
 /**
  * Conditions read a Number / List<Number> parameter as the text it was bound from. A NoEcho one
- * stays bound, its secrets recorded from that number; `Ref` serves its `heldParameterTexts` text.
+ * stays bound, as the value served is recorded as a secret; `heldParameterTexts` holds its text.
  */
 export function conditionParameterValues(
   template: CloudFormationTemplate,
@@ -112,40 +112,43 @@ export function heldParameterTexts(
   return held;
 }
 
-/** The text a `Ref` serves inside Conditions for a parameter whose bound value is not its text. */
+/**
+ * The text a `Ref` serves inside Conditions for a parameter whose bound value is not its text.
+ * None for a secret: masking keys on the bound value, and a short text would become a needle.
+ */
 export function heldConditionText(
   context: ResolverContext,
   name: string
 ): string | string[] | undefined {
-  if (context.conditionResolver === undefined || context.heldNoEcho?.own.has(name))
+  if (context.conditionResolver === undefined || context.heldNoEcho?.own.has(name)) {
     return undefined;
+  }
   const text = context.heldParameterTexts?.get(name);
-  if (text === undefined) return undefined;
-  const leaves = typeof text === 'string' ? [text] : [...text];
-  // A plain parameter has no secret provenance: a parent's secret in its text must stay unserved.
+  if (text === undefined || mayHoldSecret(context, name)) return undefined;
+  return typeof text === 'string' ? text : [...text];
+}
+
+function mayHoldSecret(context: ResolverContext, name: string): boolean {
   const declared = context.template.Parameters;
-  const definition = declared != null && Object.hasOwn(declared, name) ? declared[name] : undefined;
-  if (!declaresNoEcho(definition) && carriesInheritedSecret(leaves, context)) return undefined;
-  return typeof text === 'string' ? text : leaves;
+  if (declared != null && Object.hasOwn(declared, name) && declaresNoEcho(declared[name])) {
+    return true;
+  }
+  if (context.passedNoEchoParameters?.has(name) === true) return true;
+  const passed = context.passedParameterClasses?.get(name);
+  if (passed !== undefined) return passed !== 'clean';
+  return context.inheritedSecrets !== undefined;
 }
 
-function carriesInheritedSecret(leaves: readonly string[], context: ResolverContext): boolean {
-  const inherited = context.inheritedSecrets;
-  if (inherited === undefined || inherited.size === 0) return false;
-  const all = [...leaves, leaves.join(',')];
-  for (const plaintext of inherited.keys()) {
-    if (plaintext !== '' && all.some((leaf) => leaf.includes(plaintext))) return true;
-  }
-  return false;
-}
-
-/** Where a held text is no index (`selectIndexPosition` refuses `01`), CloudFormation reads its value. */
-export function boundValueScope(context: ResolverContext): ResolverContext {
-  if (context.heldParameterTexts === undefined || context.heldParameterTexts.size === 0) {
-    return context;
-  }
-  const { heldParameterTexts: _held, ...rest } = context;
-  return rest;
+/** CloudFormation reads an index given as `01` or `1.0` by its value. */
+export function conditionIndexPosition(
+  value: unknown,
+  context: ResolverContext
+): number | undefined {
+  if (context.conditionResolver === undefined || typeof value !== 'string') return undefined;
+  const digits = /^\s*([0-9]+)(?:\.0*)?\s*$/.exec(value)?.[1];
+  if (digits === undefined) return undefined;
+  const n = Number(digits);
+  return Number.isSafeInteger(n) ? n : undefined;
 }
 
 /**
