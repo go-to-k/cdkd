@@ -34,6 +34,7 @@ import {
 import { markNonRetryable } from '../retryable-errors.js';
 import { AWS_NO_VALUE } from './ref-values.js';
 import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
+import { markSecretCutTainted } from './display-taint.js';
 import { boundValueScope, cfnIndexOfText, isPublicIndexText } from '../scalar-spelling.js';
 import {
   splitOutsideDynamicReferences,
@@ -545,14 +546,16 @@ export async function resolveSplit(
   }
   // An empty delimiter yields characters no needle can mask: if the value holds a masked needle,
   // print `***`. Per-character log twins would move state.
-  const pieceTwins =
+  const cutsSecret =
     String(delimiter) === '' &&
-    maskRenderedNeedlesForLog(resolver, resolvedValue, lineContext) !== resolvedValue
-      ? result.map(() => SECRET_MASK)
-      : splitLogTwins(resolver, resolvedValue, delimiter, result, context);
+    maskRenderedNeedlesForLog(resolver, resolvedValue, lineContext) !== resolvedValue;
+  const pieceTwins = cutsSecret
+    ? result.map(() => SECRET_MASK)
+    : splitLogTwins(resolver, resolvedValue, delimiter, result, context);
   resolver.logger.debug(
     `Resolved Fn::Split: split by ${logOperand(resolver, String(delimiter), lineContext, { render: (text) => splitDelimiterRender(resolver, text, lineContext) })} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, pieceTwins, lineContext)), lineContext, { structured: true })}`
   );
+  if (cutsSecret) markSecretCutTainted();
   return (await resolvePickedText(resolver, result, from, context, splitSource)) as unknown[];
 }
 

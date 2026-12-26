@@ -3,23 +3,28 @@ import { displayMasked } from '../masking-display.js';
 import { displaySafe, displayStackName } from '../../../utils/display-safe.js';
 import type { NamedRequestMasks, ResolverContext } from '../support.js';
 import {
+  MIN_NEEDLE_LENGTH,
+  SECRET_MASK,
   hasMaskableValues,
   maskSecretsInError,
   unionOfSecretBags,
 } from '../../secret-redaction.js';
 
 /**
- * No minimum length: value bags miss short secrets inside longer names, and over-masking is safe.
+ * No minimum length: value bags miss short secrets inside longer names. A short key masks the whole
+ * text instead.
  * Longest key first.
  */
 export function positionalNameMask(
   _resolver: IntrinsicFunctionResolver,
   pairs: readonly (readonly [string, string])[]
 ): ((text: string) => string) | undefined {
-  const substitutions = pairs
-    // Drop unmasked pairs BEFORE expanding, or a sanitized spelling gets rewritten back to the raw
-    // one.
-    .filter(([raw, masked]) => raw !== '' && raw !== masked)
+  // Drop unmasked pairs BEFORE expanding, or a sanitized spelling gets rewritten back to the raw
+  // one.
+  const masking = pairs.filter(([raw, masked]) => raw !== '' && raw !== masked);
+  // Where a key below the floor is masked out of a text, the masks spell it.
+  if (masking.some(([raw]) => raw.length < MIN_NEEDLE_LENGTH)) return () => SECRET_MASK;
+  const substitutions = masking
     .flatMap(([raw, masked]) => {
       // Each replacement must be at least as sanitized and as masked as its key.
       const shown = displaySafe(raw, { asciiOnly: true });

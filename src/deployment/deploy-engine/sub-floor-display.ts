@@ -1,4 +1,7 @@
-import { attributionRefusedParameters } from '../secret-redaction/nested-stack/parameter-tables.js';
+import {
+  attributionRefusedParameters,
+  cutSecretParameters,
+} from '../secret-redaction/nested-stack/parameter-tables.js';
 import { literalTextHoldsSubFloorSecret } from '../secret-redaction/positions.js';
 import {
   calculatorMaskingPassedSecretLines,
@@ -24,10 +27,12 @@ export function subFloorDisplayTainted(
 ): Set<string> {
   if (inheritedSecrets === undefined) return new Set();
   const marks = attributionRefusedParameters.get(inheritedSecrets);
-  if (marks === undefined) return new Set();
+  const cut = cutSecretParameters.get(inheritedSecrets);
+  if (marks === undefined && cut === undefined) return new Set();
   const passed = new Set<string>();
   for (const [name, value] of Object.entries(diffParameters)) {
-    if (marks.get(name) === 'sub-floor' && holdsSubFloorText(value, inheritedSecrets))
+    if (cut?.has(name) === true) passed.add(name);
+    else if (marks?.get(name) === 'sub-floor' && holdsSubFloorText(value, inheritedSecrets))
       passed.add(name);
   }
   return passed.size === 0 ? passed : taintedNamesOf(template, passed);

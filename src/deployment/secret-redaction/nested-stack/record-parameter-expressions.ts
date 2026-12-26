@@ -35,12 +35,16 @@ import {
   NESTED_STACK_RESOURCE_TYPE,
   UNFRAMED_SPELLING,
   carriesSubFloorEvidence,
+  cutSecretParameters,
   markAttributionRefusedParameter,
+  markCutSecretParameter,
   nestedStackParameterExpressions,
   renderedParameterSpellings,
 } from './parameter-tables.js';
 import { inheritedRenderedSpan } from './inherited-parameters.js';
 import { recordNestedStackRowTagSpellings } from './row-tag-spellings.js';
+import { holdsSplit } from '../character-split.js';
+import { hasMaskableValues } from '../log-only.js';
 
 /**
  * Expressions come from positioning the parent's source: the plaintext-keyed map collapses
@@ -75,6 +79,9 @@ export function recordNestedStackParameterExpressions(
   for (const [name, resolvedValue] of Object.entries(resolvedParameters)) {
     const sourceLeaf = sourceParameters[name];
     if (typeof resolvedValue !== 'string') continue;
+    if (isPlainObject(sourceLeaf) && feedsCutSecret(sourceLeaf, secrets)) {
+      markCutSecretParameter(secrets, name);
+    }
     const spelling =
       typeof sourceLeaf === 'string'
         ? !isSingleDynamicReferenceToken(sourceLeaf) && positioned[name] === sourceLeaf
@@ -306,6 +313,32 @@ function substitutionSpelling(
   return spelled === undefined || isMaskLeaf(spelled) || spelled === resolvedValue
     ? undefined
     : spelled;
+}
+
+/** Cut by `Fn::Split` in a pass that recorded a secret, or reading a parameter that was. */
+function feedsCutSecret(sourceLeaf: object, secrets: RecordedSecretValues): boolean {
+  if (holdsSplit(sourceLeaf) && hasMaskableValues(secrets)) return true;
+  const cut = cutSecretParameters.get(secrets);
+  if (cut === undefined || cut.size === 0) return false;
+  const reads = (node: unknown, depth: number): boolean => {
+    if (depth > 64) return true;
+    if (Array.isArray(node)) return node.some((item) => reads(item, depth + 1));
+    if (!isPlainObject(node)) return false;
+    return Object.entries(node).some(([key, inner]) => {
+      if (key === 'Ref' && typeof inner === 'string' && cut.has(inner)) return true;
+      if (key === 'Fn::Sub') {
+        const text =
+          typeof inner === 'string' ? inner : Array.isArray(inner) ? inner[0] : undefined;
+        if (typeof text === 'string') {
+          for (const match of text.matchAll(/\$\{([^}!][^}]*)\}/g)) {
+            if (cut.has(match[1]!.split('.')[0]!)) return true;
+          }
+        }
+      }
+      return reads(inner, depth + 1);
+    });
+  };
+  return reads(sourceLeaf, 0);
 }
 
 function holdsConsumedSubFloorSecret(

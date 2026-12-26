@@ -8,8 +8,10 @@ import { deepEqualJsonValue } from '../redact-path.js';
 import {
   attributionRefusedParameters,
   carriesSubFloorEvidence,
+  cutSecretParameters,
   inheritedSubFloorPlaintexts,
   markAttributionRefusedParameter,
+  markCutSecretParameter,
   nestedStackParameterExpressions,
   renderedParameterSpellings,
 } from './parameter-tables.js';
@@ -23,6 +25,9 @@ export function inheritNestedStackParameterAssociations(
 ): void {
   for (const [name, kind] of attributionRefusedParameters.get(parentSecrets) ?? []) {
     markAttributionRefusedParameter(childSecrets, name, kind);
+  }
+  for (const name of cutSecretParameters.get(parentSecrets) ?? []) {
+    markCutSecretParameter(childSecrets, name);
   }
   inheritSubFloorPlaintexts(childSecrets, parentSecrets);
   const table = nestedStackParameterExpressions.get(parentSecrets);
