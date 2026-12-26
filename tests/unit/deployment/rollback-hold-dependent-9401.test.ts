@@ -1,0 +1,176 @@
+/**
+ * go-to-k/cdkd#9401: a rollback that refuses or fails to reverse a replacement of T leaves T's
+ * record on its new copy. A dependent L whose configuration before the deploy names T's old copy
+ * is then held, not put back onto a copy that is not there: counted as failed and kept in the
+ * journal while T's reversal is retried, settled when T stays as the deploy made it.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import { runScenario } from './_listed-copy-readers-driver.js';
+import { runHold } from './_unrestored-dependency-driver.js';
+import {
+  heldBehind,
+  unrestoredDependencyRefusal,
+} from '../../../src/deployment/rollback-executor/unrestored-replacements.js';
+
+vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
+  return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
+});
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({}),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+
+describe("a dependent of a replacement whose reversal was refused (#9401's example)", () => {
+  it('is not re-created from its old record, which names the copy never restored', async () => {
+    const run = await runScenario({
+      arm: 'inline',
+      deleteFirst: true,
+      source: 'recorded',
+      shape: 'settled',
+      oldReadsTarget: true,
+      failingCreatedReader: true,
+      automatic: false,
+    });
+    expect(run.state['T']?.physicalId).toBe('t-new');
+    expect(run.state['L']?.physicalId).toBe('l-new');
+    expect([...run.live].sort()).toEqual(['c-1', 'l-new', 't-new']);
+    expect(run.deleted).toEqual([]);
+    // C's delete, T's refusal and L's hold: each keeps the journal for the re-run.
+    expect(run.result.failures).toBe(3);
+    expect(run.warnings).toContainEqual(
+      '  Rollback failed for L (UPDATE): Not reverting L: its configuration before the deploy names the copy of T from before it, and the reversal of T failed above, so that copy is not back. cdkd sent nothing for L; state and the rollback journal keep it as the deploy made it. Re-run `cdkd rollback` once that failure is fixed, or pass --orphan for L, T too to keep them as the deploy made them.'
+    );
+    // T was never re-created, so nothing says it was.
+    expect(run.warnings.filter((w) => w.includes('Rollback re-created T'))).toEqual([]);
+  });
+});
+
+describe('the hold converges', () => {
+  it('a re-run reverts L once the failure holding T is fixed', async () => {
+    const first = await runHold({
+      target: 'delete-first',
+      mode: 'refused',
+      dependent: 'recreate',
+    });
+    expect(first.state['L']?.physicalId).toBe('l-new');
+    expect(first.completed.failures).toBe(3);
+    const second = await runHold({
+      target: 'delete-first',
+      mode: 'refused',
+      dependent: 'recreate',
+      fixed: true,
+      rerun: { state: first.state, live: first.live },
+    });
+    expect(second.completed.failures).toBe(0);
+    expect(second.state['T']?.physicalId).toBe('t-old-2');
+    expect(second.state['L']?.physicalId).toBe('l-old-2');
+    expect(second.live.has('l-new')).toBe(false);
+  });
+
+  it('a held T settles L on every run, so the journal does not keep refusing', async () => {
+    for (const dependent of ['inplace', 'recreate', 'delete-first', 'readopt'] as const) {
+      const first = await runHold({
+        target: 'delete-first',
+        mode: 'held',
+        dependent,
+      });
+      const second = await runHold({
+        target: 'delete-first',
+        mode: 'held',
+        dependent,
+        rerun: { state: first.state, live: first.live },
+      });
+      for (const run of [first, second]) {
+        expect(run.completed.failures).toBe(0);
+        expect(run.completed.skipped).toBe(2);
+        expect(run.dependentWritten).toBe(false);
+      }
+    }
+  });
+
+  it('`--orphan` for T leaves L as the deploy made it, naming the deploy that re-converges it', async () => {
+    const run = await runHold({
+      target: 'delete-first',
+      mode: 'orphan',
+      dependent: 'inplace',
+    });
+    expect(run.completed.failures).toBe(0);
+    expect(run.completed.skipped).toBe(1);
+    expect(run.calls.filter((c) => c.endsWith(' L') || c.includes(' L '))).toEqual([]);
+    expect(run.warnings).toContainEqual(
+      "  Rollback: leaving L as the deploy made it: its configuration before the deploy names the copy of T from before it, and this rollback leaves T as the deploy made it, so that copy is not back. cdkd sent nothing for L. Run 'cdkd deploy S' to re-converge it."
+    );
+  });
+
+  it("a later reversal reading L's new copy keeps it, since L stays on it", async () => {
+    const run = await runHold({
+      target: 'delete-first',
+      mode: 'held',
+      dependent: 'recreate',
+    });
+    expect(run.live.has('l-new')).toBe(true);
+    expect(run.state['L']?.dependencies).toEqual(['T']);
+  });
+});
+
+describe('a failed op whose old configuration names T', () => {
+  for (const dependent of ['failed-revert', 'late-recreate'] as const) {
+    it(`${dependent}: refused before any call, and kept for the re-run`, async () => {
+      const run = await runHold({
+        target: 'delete-first',
+        mode: 'recreate-fails',
+        dependent,
+      });
+      expect(run.calls.filter((c) => c === 'update L' || c === 'create L')).toEqual([]);
+      expect(run.failedFailures).toBe(1);
+      expect(run.failedRemaining.map((op) => op.logicalId)).toEqual(['L']);
+      expect(run.warnings).toContainEqual(
+        expect.stringContaining(
+          'Rollback failed for failed-op L (UPDATE): Not reverting L: its configuration before the deploy names the copy of T from before it, and the reversal of T failed above'
+        )
+      );
+    });
+  }
+});
+
+describe('the refusal', () => {
+  it('names --orphan for the dependent alone when T stays as the deploy made it', () => {
+    const held = heldBehind(
+      {
+        physicalId: 'l-1',
+        resourceType: 'AWS::SNS::Topic',
+        properties: {},
+        dependencies: ['T', 'U', 'L'],
+      },
+      'L',
+      new Map([
+        ['T', 'left'],
+        ['L', 'failed'],
+      ])
+    );
+    expect(held).toEqual({ failed: [], left: ['T'] });
+    expect(unrestoredDependencyRefusal('L', held!, { region: 'us-east-1' }).message).toBe(
+      'Not reverting L: its configuration before the deploy names the copy of T from before it, and this rollback leaves T as the deploy made it, so that copy is not back. cdkd sent nothing for L; state and the rollback journal keep it as the deploy made it. Pass --orphan for L on `cdkd rollback` to keep it as the deploy made it.'
+    );
+  });
+
+  it('inside a nested stack revert names the parent rollback, not --orphan', () => {
+    const message = unrestoredDependencyRefusal(
+      'L',
+      { failed: ['T'], left: [] },
+      { region: 'us-east-1', nestedChildRevert: true }
+    ).message;
+    expect(message).toContain('re-run the rollback of the top-level stack');
+    expect(message).not.toContain('pass --orphan');
+  });
+
+  it('reads nothing but a replacement still on its new copy', () => {
+    expect(heldBehind(undefined, 'L', new Map([['T', 'failed']]))).toBeUndefined();
+    expect(heldBehind({ physicalId: 'x', resourceType: 'T', properties: {} }, 'L', new Map())).toBe(
+      undefined
+    );
+  });
+});

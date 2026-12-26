@@ -11,6 +11,7 @@ import {
   replayFailedOperations,
 } from '../../rollback-executor.js';
 import { failedOpOwnRecord } from '../../rollback-executor/plan.js';
+import type { UnrestoredReplacements } from '../../rollback-executor/unrestored-replacements.js';
 import {
   unsettledItemsTopKey,
   unsettledPropertiesOf,
@@ -85,6 +86,7 @@ export async function revertUnsettledFailedUpdates(
       leaveNestedStacks?: ReadonlySet<string>;
       resolverRecords?: ReadonlyMap<string, ResourceState>;
       unrestoredSecrets?: ReadonlySet<string> | undefined;
+      unrestoredReplacements?: UnrestoredReplacements | undefined;
     };
   }
 ): Promise<{ handled: number[]; warnings: number; interrupted: boolean }> {

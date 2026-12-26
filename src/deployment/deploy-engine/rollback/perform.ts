@@ -18,6 +18,7 @@ import {
 } from '../../rollback-executor/plan.js';
 import type { RevisionMoves } from '../../rollback-executor/revision-readers.js';
 import type { LateFailedOpsRun } from '../../rollback-executor/replay-completed.js';
+import type { UnrestoredReplacements } from '../../rollback-executor/unrestored-replacements.js';
 import { snapshotSurvivorIdentities } from '../../rollback-executor/replaced-survivor.js';
 import type { RolledBackCreate } from '../../../state/name-generation.js';
 import type {
@@ -211,7 +212,10 @@ async function performRollbackBody(
     runId,
     async (scope) => {
       const lateRuns: Array<{ ops: FailedOperation[]; result: FailedOpReplayResult }> = [];
-      const replayLateRecreates = async (ops: FailedOperation[]): Promise<LateFailedOpsRun> => {
+      const replayLateRecreates = async (
+        ops: FailedOperation[],
+        unrestored: UnrestoredReplacements
+      ): Promise<LateFailedOpsRun> => {
         const late = await withPrintingSecrets(
           replayPrintingBag(
             deps,
@@ -225,6 +229,7 @@ async function performRollbackBody(
               revisionMoves,
               ...resolvers,
               newCopyOf: failedFirst?.newCopyOf,
+              unrestoredReplacements: unrestored,
               isInterrupted: () => deps.userInterrupted(),
               ...step,
             })
@@ -317,7 +322,10 @@ async function performRollbackBody(
         }
       );
       const customRuns: Array<Awaited<ReturnType<typeof revertUnsettledFailedUpdates>>> = [];
-      const revertAfterHandler = async (ops: FailedOperation[]): Promise<LateFailedOpsRun> => {
+      const revertAfterHandler = async (
+        ops: FailedOperation[],
+        unrestored: UnrestoredReplacements
+      ): Promise<LateFailedOpsRun> => {
         const run = await revertUnsettledFailedUpdates(
           deps,
           ctx,
@@ -329,18 +337,27 @@ async function performRollbackBody(
             emitEnvelope: false,
             inlinePolicyWriters,
             hooks: unsettledRevert,
-            cleanup: { ...cleanup, ...resolvers, ...(hooks && { afterOp: hooks.afterOp }) },
+            cleanup: {
+              ...cleanup,
+              ...resolvers,
+              unrestoredReplacements: unrestored,
+              ...(hooks && { afterOp: hooks.afterOp }),
+            },
           }
         );
         customRuns.push(run);
         return { interrupted: run.interrupted, movedUpstreams: [] };
       };
-      const runLate = async (ops: FailedOperation[]): Promise<LateFailedOpsRun> => {
+      const runLate = async (
+        ops: FailedOperation[],
+        unrestored: UnrestoredReplacements
+      ): Promise<LateFailedOpsRun> => {
         const custom = ops.filter((op) => awaitsHandler.has(op));
         const recreates = ops.filter((op) => !awaitsHandler.has(op));
-        const first = recreates.length > 0 ? await replayLateRecreates(recreates) : undefined;
+        const first =
+          recreates.length > 0 ? await replayLateRecreates(recreates, unrestored) : undefined;
         if (custom.length === 0 || first?.interrupted === true) return first!;
-        const then = await revertAfterHandler(custom);
+        const then = await revertAfterHandler(custom, unrestored);
         return { ...then, movedUpstreams: first?.movedUpstreams ?? [] };
       };
       const lateAll = [...lateOps, ...awaitsHandler.keys()];
@@ -401,6 +418,7 @@ async function performRollbackBody(
                   ...cleanup,
                   ...resolvers,
                   unrestoredSecrets: completedResult.unrestoredSecrets,
+                  unrestoredReplacements: completedResult.unrestoredReplacements,
                   ...(hooks && { afterOp: hooks.afterOp }),
                 },
               }

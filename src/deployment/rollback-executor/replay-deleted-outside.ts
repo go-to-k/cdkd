@@ -8,6 +8,7 @@ import { getStackRecords } from '../stack-records-scope.js';
 import { recordRollbackSkip, refusalResourceType, shownLogicalId } from './messages.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { recordFailedOpRevertFailure } from './replay-failed-failure.js';
+import { isUnrestoredDependencyRefusal } from './unrestored-replacements.js';
 import {
   recreateFailedReplacedDeleted,
   type ReplacedDeletedScope,
@@ -46,7 +47,10 @@ export async function settleFailedOpRevertError(
   pending: Set<FailedOperation>
 ): Promise<void> {
   let failure: unknown = revertError;
-  const gone = await goneUnderRecord(action, op, s);
+  // Refused before any call: reading AWS for a gone resource would add one.
+  const gone = isUnrestoredDependencyRefusal(revertError)
+    ? undefined
+    : await goneUnderRecord(action, op, s);
   if (gone === 'own-update') {
     const keys = getStackRecords()?.ccCreateKeys;
     keys?.confirmOwnRemoval(op.logicalId);

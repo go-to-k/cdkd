@@ -251,6 +251,8 @@ export interface FailedOpReplayResult extends RollbackReplayResult {
 
 export interface RollbackReplayResult {
   failures: number;
+  /** Replacements whose record stays on the new copy: `failed` retried on a re-run, `left` kept. */
+  unrestoredReplacements?: ReadonlyMap<string, 'failed' | 'left'>;
   warnings: number;
   /** Non-zero must keep the journal segment, else the record of never-reverted ops is lost. */
   skipped: number;
