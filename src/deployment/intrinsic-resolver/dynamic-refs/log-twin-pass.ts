@@ -37,6 +37,7 @@ import {
 import { classifyReplaySecretRegion } from '../../secret-region-classification.js';
 import { noteReferenceSource, noteResolvedText } from '../../secret-redaction/masked-sources.js';
 import {
+  noteServedInstead,
   recordReferenceProvenanceEntry,
   recordReferenceResolution,
 } from '../../secret-redaction/reference-provenance.js';
@@ -85,7 +86,9 @@ function recordProvenanceOfResolution(
       readVersions: [...recorded],
     };
     for (const sink of [context.recordedSecretValues, context.provenanceSink]) {
-      if (sink !== undefined) recordReferenceProvenanceEntry(sink, token, entry, 'literal');
+      if (sink === undefined) continue;
+      recordReferenceProvenanceEntry(sink, token, entry, 'literal');
+      noteServedInstead(sink, token, version);
     }
     return;
   }

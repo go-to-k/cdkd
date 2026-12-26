@@ -16,6 +16,8 @@ interface PassEntry {
   versions: Set<string>;
   versionUnknown: boolean;
   readVersions: Set<string>;
+  /** The versions of today, where the recorded one could not be read. */
+  servedInstead?: Set<string>;
   throughParameter?: true;
 }
 
@@ -95,6 +97,23 @@ export function recordReferenceProvenanceEntry(
   }
 }
 
+export function noteServedInstead(
+  secrets: RecordedSecretValues,
+  token: string,
+  version: string
+): void {
+  (entryFor(secrets, token).servedInstead ??= new Set()).add(version);
+}
+
+/** The versions of a secret that the values of this pass hold: what a comparison asks for. */
+export function versionsServedFor(
+  secrets: RecordedSecretValues | undefined,
+  token: string
+): readonly string[] | undefined {
+  const instead = secrets && passProvenanceOf.get(secrets)?.get(token)?.servedInstead;
+  return instead === undefined ? passProvenanceFor(secrets, token)?.versions : [...instead];
+}
+
 /** For a parameter handed on: the stack above took the token out of a parameter or a mapping. */
 export function markThroughParameter(secrets: RecordedSecretValues, token: string): void {
   entryFor(secrets, token).throughParameter = true;
@@ -113,6 +132,9 @@ export function mergeReferenceProvenance(
     for (const version of entry.versions) target.versions.add(version);
     target.versionUnknown ||= entry.versionUnknown;
     for (const version of entry.readVersions) target.readVersions.add(version);
+    for (const version of entry.servedInstead ?? []) {
+      (target.servedInstead ??= new Set()).add(version);
+    }
     if (entry.throughParameter === true) target.throughParameter = true;
   }
 }

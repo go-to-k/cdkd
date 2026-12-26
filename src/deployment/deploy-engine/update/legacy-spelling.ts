@@ -1,5 +1,5 @@
 import { referenceProvenanceOf } from '../../reference-provenance-record.js';
-import { passProvenanceFor } from '../../secret-redaction/reference-provenance.js';
+import { versionsServedFor } from '../../secret-redaction/reference-provenance.js';
 import { dynamicReferenceTokens, type RecordedSecretValues } from '../../secret-redaction.js';
 
 export function tokensIn(value: unknown): string[] {
@@ -14,7 +14,7 @@ export function tokenVersionKept(
   secrets: RecordedSecretValues
 ): boolean {
   const was = referenceProvenanceOf(record)?.[token]?.versions;
-  const now = passProvenanceFor(secrets, token)?.versions;
+  const now = versionsServedFor(secrets, token);
   return was !== undefined && now?.some((version) => was.includes(version)) === true;
 }
 
@@ -45,7 +45,7 @@ export function tokenVersionMoved(
   if (recorded === undefined) return false;
   for (const token of tokens) {
     const was = recorded[token]?.versions;
-    const now = passProvenanceFor(secrets, token)?.versions;
+    const now = versionsServedFor(secrets, token);
     if (was === undefined || was.length === 0 || now === undefined || now.length === 0) continue;
     if (!now.some((version) => was.includes(version))) return true;
   }

@@ -36,6 +36,7 @@ import {
   sourceOf,
   unreadVersions,
 } from '../../secret-redaction/masked-sources.js';
+import { SECRET_MASK } from '../../secret-redaction/pairs.js';
 import { secretsRead } from '../../secret-redaction/moved-source-reads.js';
 import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
 import { secretResendOf } from '../../secret-resends.js';
@@ -122,8 +123,18 @@ function readsOtherSecret(
   const was = maskedSourcesOf(record).find(
     ({ path }) => path.length === 2 && path[0] === 'properties' && path[1] === key
   );
-  if (was === undefined) return clearCopyVerdict(record, key, value, secrets) === 'moved';
   const versionOf = (secret: string): string[] => JSON.parse(secret) as string[];
+  if (was === undefined) {
+    return (
+      clearCopyVerdict(record, key, value, secrets) === 'moved' ||
+      // Masked without a source: the versions of its references are all the record tells.
+      (record.properties?.[key] === SECRET_MASK &&
+        [...secretsRead(now)].map(versionOf).some(([ref, version]) => {
+          const sent = record.referenceProvenance?.[ref!]?.versions ?? [];
+          return sent.length > 0 && typeof version === 'string' && !sent.includes(version);
+        }))
+    );
+  }
   const earlier = [...secretsRead(was.source)].map(versionOf);
   return [...secretsRead(now)]
     .map(versionOf)
