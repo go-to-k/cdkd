@@ -322,6 +322,15 @@ describe('an output of an older cdkd that is hidden without its source', () => {
     }
   );
 
+  // That cdkd refuses this reader too, and its record still shows what a replacement is judged by.
+  it('goes on refusing the reader of an output that no cut keeps', async () => {
+    const h = harnessOf('base64_Url_bare_bare_output_Name');
+    const row = { secret: base64, attribute: 'Url', output: bare, shape: bare, route: 'output', prop: 'Name' };
+    expect(await failure(h, stacks(row))).toMatch(/holds only as \*\*\*/);
+    STORE.current = 2;
+    expect(await failure(h, stacks(row, 'b'))).toMatch(/requires replacement/);
+  });
+
   it.each(Object.entries(HIDDEN))('refuses an edited reader by name: %s', async (id, row) => {
     const h = harnessOf(id);
     await run(h, stacks(row));

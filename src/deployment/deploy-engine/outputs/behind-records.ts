@@ -105,16 +105,15 @@ export function outputsOfUnknownVersion(
 }
 
 /**
- * The outputs an earlier cdkd recorded in the clear that this run hides, still the same value,
- * without knowing what they are built from. A `NoEcho` value is none of them: its readers are
- * refused, not left as they are.
+ * The outputs an earlier cdkd recorded in the clear that this run hides without knowing what they
+ * are built from, where that cdkd kept the text: it could not cut the mask. For any other its
+ * readers are refused, as they were, and so are those of a `NoEcho` value.
  */
 export function outputsHiddenUnsourced(
   names: ReadonlySet<string>,
   resources: Readonly<Record<string, ResourceState>>,
   values: Readonly<Record<string, unknown>>,
-  before: PublishedState | undefined,
-  resolved: Readonly<Record<string, unknown>>
+  before: PublishedState | undefined
 ): MaskedLeafSource[] {
   const found = new Set(names);
   for (const { output, record } of attributeReads(values, {}, resources)) {
@@ -127,7 +126,7 @@ export function outputsHiddenUnsourced(
       const earlier: unknown = before?.outputs?.[name];
       if (typeof earlier !== 'string') return false;
       if (mentionsMask(earlier)) return isHiddenUnsourced(before, name);
-      return earlier === resolved[name] || cutsPastTheFirst(values[name]);
+      return cutsPastTheFirst(values[name]);
     })
     .map((name) => ({ path: [name], source: SECRET_MASK }));
 }

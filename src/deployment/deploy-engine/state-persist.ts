@@ -481,7 +481,7 @@ export function outputMaskedSourcesOfRun(
   const unsourced = [...unknown].filter(
     (name) => isMaskLeaf(redacted[name]) && !kept.some(({ path }) => path[0] === name)
   );
-  const hidden = outputsHiddenUnsourced(new Set(unsourced), resources, values, baseline, resolved);
+  const hidden = outputsHiddenUnsourced(new Set(unsourced), resources, values, baseline);
   return hidden.length === 0
     ? built && kept
     : [...kept, ...hidden].sort((a, b) =>
