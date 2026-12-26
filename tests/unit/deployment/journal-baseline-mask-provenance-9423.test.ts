@@ -330,14 +330,14 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
       Parameters: { Tok: { Type: 'CommaDelimitedList', NoEcho: true } },
       Resources: { R: { Type: type, Properties: { [key]: { 'Fn::Sub': `${PREFIX}\${Tok}` } } } },
       Outputs: {
-        P: { Value: { 'Fn::Select': [0, { 'Fn::Split': ['X', { 'Fn::Join': [',', { Ref: 'Tok' }] }] }] } },
+        P: { Value: { 'Fn::Select': [0, { 'Fn::Split': ['3,b', { 'Fn::Join': [',', { Ref: 'Tok' }] }] }] } },
       },
     } as unknown as CloudFormationTemplate;
     const engine = engineFor(type, key);
     engine.noEchoRun.constructPathTemplate = template;
-    settleParameters(engine, template, { Tok: ['bravo9423X', 'Ycharlie9423'] });
+    settleParameters(engine, template, { Tok: ['aa9423', 'bb9423'] });
     engine.secretsRun.perResourceSecrets.set('R', new Map());
-    expect(journaled(engine, type, { [key]: 'old-bravo9423' }).properties?.[key]).toBe('***');
+    expect(journaled(engine, type, { [key]: 'old-aa942' }).properties?.[key]).toBe('***');
   });
 
   it("a parent stack's secret handed to a nested child stays masked", () => {
