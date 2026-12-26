@@ -92,6 +92,8 @@ cleanup() {
   if [ -n "${KMS_KEY_ARN}" ]; then
     aws kms schedule-key-deletion --key-id "${KMS_KEY_ARN}" --pending-window-in-days 7 \
       --region "${REGION}" >/dev/null 2>&1
+    echo "    KMS key ${KMS_KEY_ARN##*/}: $(aws kms describe-key --key-id "${KMS_KEY_ARN}" \
+      --region "${REGION}" --query 'KeyMetadata.KeyState' --output text 2>/dev/null || echo unreadable)"
   fi
   set -eu
 }
@@ -200,23 +202,51 @@ node "${LOCAL_DIST}" bootstrap --state-bucket "${NEW_BUCKET}" --region "${REGION
 expect_tag "${NEW_BUCKET}" "true"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${NEW_BUCKET}" --state-prefix "${CUSTOM_PREFIX}" \
   --region "${REGION}" --no-auto-asset-storage --yes
-# state destroy purges the record's history: only deployment history must be left to prove it.
+# state destroy purges the record's history and keeps a retained.json tombstone, which is a cdkd
+# shape and proves the stack by itself. Remove it so deployment history alone must prove it.
 node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${NEW_BUCKET}" \
   --state-prefix "${CUSTOM_PREFIX}" --region "${REGION}" --yes
-if ! N1_LISTING=$(aws s3api list-object-versions --bucket "${NEW_BUCKET}" --region "${REGION}" \
-  --prefix "${CUSTOM_PREFIX}/${STACK}/" --output json); then
-  echo "FAIL: could not list ${NEW_BUCKET} under ${CUSTOM_PREFIX}/${STACK}/" >&2
+N1_STACK_DIR="${CUSTOM_PREFIX}/${STACK}/"
+n1_listing() {
+  local out
+  if ! out=$(aws s3api list-object-versions --bucket "${NEW_BUCKET}" --region "${REGION}" \
+    --prefix "${N1_STACK_DIR}" --output json); then
+    echo "FAIL: could not list ${NEW_BUCKET} under ${N1_STACK_DIR}" >&2
+    exit 1
+  fi
+  [ -n "${out}" ] || out='{}'
+  printf '%s' "${out}"
+}
+N1_LISTING=$(n1_listing)
+N1_UNEXPECTED=$(jq -r '[.Versions[]? | select(.IsLatest) | .Key
+  | select((test("/deployments/") or endswith("/retained.json")) | not)] | .[]' <<<"${N1_LISTING}")
+if [ -n "${N1_UNEXPECTED}" ] ||
+  ! jq -e '[.Versions[]? | select(.IsLatest) | .Key | select(test("/deployments/"))] | length > 0' <<<"${N1_LISTING}" >/dev/null ||
+  ! jq -e '[.Versions[]? | select(.IsLatest) | .Key | select(endswith("/retained.json"))] | length == 1' <<<"${N1_LISTING}" >/dev/null; then
+  echo "FAIL: expected exactly deployments/ keys and retained.json current under ${N1_STACK_DIR}, got:" >&2
+  jq -r '[.Versions[]? | select(.IsLatest) | .Key] | .[]' <<<"${N1_LISTING}" >&2
   exit 1
 fi
-[ -n "${N1_LISTING}" ] || N1_LISTING='{}'
+N1_RETAINED_BATCH=$(jq -c '{Objects: ([.Versions[]?, .DeleteMarkers[]?]
+  | map(select(.Key | endswith("/retained.json"))) | map({Key, VersionId})), Quiet: true}' <<<"${N1_LISTING}")
+case "${NEW_BUCKET}" in
+  cdkd-sbo-new-?*-"${RUN_ID}") ;;
+  *)
+    echo "FAIL: refusing to delete from '${NEW_BUCKET}': not this run's bucket" >&2
+    exit 1
+    ;;
+esac
+aws s3api delete-objects --bucket "${NEW_BUCKET}" --region "${REGION}" \
+  --delete "${N1_RETAINED_BATCH}" >/dev/null
+N1_LISTING=$(n1_listing)
 N1_CURRENT=$(jq -r '[.Versions[]? | select(.IsLatest) | .Key] | .[]' <<<"${N1_LISTING}")
 if [ -z "${N1_CURRENT}" ] || grep -qv '/deployments/' <<<"${N1_CURRENT}"; then
-  echo "FAIL: expected only deployments/ keys current under ${CUSTOM_PREFIX}/${STACK}/, got:" >&2
+  echo "FAIL: expected only deployments/ keys current under ${N1_STACK_DIR}, got:" >&2
   printf '%s\n' "${N1_CURRENT}" >&2
   exit 1
 fi
-if jq -e '[.Versions[]? | select(.Key | endswith("/state.json"))] | length > 0' <<<"${N1_LISTING}" >/dev/null; then
-  echo "FAIL: a state.json version survived state destroy, so it, not the history, proves the stack" >&2
+if jq -e '[.Versions[]?, .DeleteMarkers[]? | select(.Key | endswith("/state.json") or endswith("/retained.json"))] | length > 0' <<<"${N1_LISTING}" >/dev/null; then
+  echo "FAIL: a state.json or retained.json version is left, so it, not the history, proves the stack" >&2
   exit 1
 fi
 node "${LOCAL_DIST}" bootstrap --destroy --include-state-bucket --state-bucket "${NEW_BUCKET}" \
@@ -254,8 +284,12 @@ printf 'not cdkd state\n' | aws s3 cp - "s3://${FOREIGN_BUCKET}/${FOREIGN_KEY}" 
 node "${LOCAL_DIST}" bootstrap --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --no-assets
 run_refused "Refusing --force on it|--adopt-existing-state-bucket|${FOREIGN_LISTED}" \
   bootstrap --force --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --no-assets
+# Tagged with the run id so a sweep can find it; the id (not the ARN: it carries the account) is
+# logged, and cleanup logs its state after scheduling the deletion.
 KMS_KEY_ARN=$(aws kms create-key --region "${REGION}" --description "cdkd state-bucket-ownership integ ${RUN_ID}" \
+  --tags "TagKey=cdkd-integ,TagValue=state-bucket-ownership" "TagKey=cdkd-integ-run,TagValue=${RUN_ID}" \
   --query 'KeyMetadata.Arn' --output text)
+echo "    created KMS key ${KMS_KEY_ARN##*/} (tag cdkd-integ-run=${RUN_ID})"
 run_refused "Refusing --state-kms-key-id on it|${FOREIGN_LISTED}" \
   bootstrap --state-kms-key-id "${KMS_KEY_ARN}" --state-bucket "${FOREIGN_BUCKET}" \
   --region "${REGION}" --no-assets
