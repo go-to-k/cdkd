@@ -195,9 +195,10 @@ function skippedTarget(skip: TargetSkip): CompletedOperation {
       return update({ ...rec(T_NEW), properties: undefined as never });
     case 'replacement-absent-baseline':
       return update({ ...rec('t-old'), properties: undefined as never });
+    case 'mismatch':
+      return { logicalId: 'T', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: T_NEW };
     case 'unaddressable':
     case 'gone':
-    case 'mismatch':
       return update({ ...rec(T_NEW), properties: { DisplayName: 't-before' } });
   }
 }

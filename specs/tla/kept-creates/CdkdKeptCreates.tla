@@ -27,7 +27,10 @@
 
    One run (rollback/replay.ts newest-first segment loop):
      StepT    S2's replay of T: kept in state when Listed (a listed copy reads
-              it, replay-completed.ts `keptCreates`), else deleted.
+              it, replay-completed.ts `keptCreates`), else deleted.  A skip
+              that leaves T's record on the failed deploy's copy while S2
+              still pops (replay-completed.ts `leftOnFailedCopy`) is the same
+              step with Listed = TRUE.
      PopS2    the segment pops (deferred-readers.ts `popCarryingMoves`, or the
               automatic rollback's own pop, settle.ts
               `settleJournalAfterCleanRollback`); when Persist (main) the same
