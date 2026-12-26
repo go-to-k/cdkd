@@ -1,6 +1,6 @@
 /**
- * Over every reversal arm of `T` (and of `A`, which a created `T` reads), a listable or unlistable
- * new copy, and every way a copy reading it stays (listed by a failed delete before or after the
+ * Over every reversal arm of `T` (and of `A`, which a created `T` reads), a listable new copy, one
+ * holding a NoEcho value (listed as state holds it), or an unlistable one, and every way a copy reading it stays (listed by a failed delete before or after the
  * target's step, loaded listed, a created resource whose delete fails, a created resource kept for
  * a listed reader): after the rollback no copy the failed deploy made that state or the list still
  * names reads a new copy the rollback deleted, and no new copy is left live without a name.
@@ -96,14 +96,23 @@ const READERS: readonly Reader[] = [
   'none',
 ];
 
+type Listability = 'listable' | 'noecho' | 'unlistable';
+const LISTABILITY: readonly Listability[] = ['listable', 'noecho', 'unlistable'];
+
 function targetScenario(
   arm: Scenario['arm'],
   deleteFirst: boolean,
-  unlistable: boolean,
+  listability: Listability,
   reader: Reader,
   automatic: boolean
 ): Scenario {
-  const base = { arm, automatic, unlistableTarget: unlistable, deleteFirst };
+  const base = {
+    arm,
+    automatic,
+    unlistableTarget: listability === 'unlistable',
+    noEchoTarget: listability === 'noecho',
+    deleteFirst,
+  };
   switch (reader) {
     case 'listed-before':
     case 'listed-after':
@@ -156,20 +165,24 @@ describe('no copy a rollback keeps reads a new copy it deleted (#9393)', () => {
   let cases = 0;
   let deletedTargets = 0;
   for (const [arm, deleteFirst] of TARGET_ARMS) {
-    for (const unlistable of [false, true]) {
+    for (const listability of LISTABILITY) {
       for (const reader of READERS) {
         for (const automatic of [false, true]) {
           cases++;
-          const name = `${arm}${deleteFirst ? ' delete-first' : ''} T, ${unlistable ? 'unlistable' : 'listable'}, reader ${reader}, ${automatic ? 'automatic' : 'cdkd rollback'}`;
+          const name = `${arm}${deleteFirst ? ' delete-first' : ''} T, ${listability}, reader ${reader}, ${automatic ? 'automatic' : 'cdkd rollback'}`;
           it(name, async () => {
             const run = await runScenario(
-              targetScenario(arm, deleteFirst, unlistable, reader, automatic)
+              targetScenario(arm, deleteFirst, listability, reader, automatic)
             );
-            // go-to-k/cdkd#9399: a reader that must follow a step that cannot keep the new copy.
+            // A reader that must follow a step that cannot keep the new copy: it is warned about.
             const residual =
               reader === 'listed-after' &&
-              (arm === 'inline' || (arm === 'renamed' && (deleteFirst || unlistable)));
+              (arm === 'inline' ||
+                (arm === 'renamed' && (deleteFirst || listability === 'unlistable')));
             expect(brokenReads(run)).toEqual(residual ? ['l-new -> t-new'] : []);
+            expect(run.warnings.filter((w) => w.includes('which this rollback deleted'))).toEqual(
+              residual ? [expect.stringContaining('the copy of L the rollback could not delete')] : []
+            );
             expect(untracked(run)).toEqual([]);
             expect(staleRecordReads(run)).toEqual([]);
             if (run.deleted.includes('t-new')) deletedTargets++;
@@ -207,7 +220,9 @@ describe('no copy a rollback keeps reads a new copy it deleted (#9393)', () => {
   }
 
   it('covers every arm, listability, reader and shape, and deletes the target where it may', () => {
-    expect(cases).toBe(TARGET_ARMS.length * 2 * READERS.length * 2 + CHAIN_ARMS.length * 2 * 2 * 2);
-    expect(deletedTargets).toBeGreaterThanOrEqual(TARGET_ARMS.length * 2 * 2);
+    expect(cases).toBe(
+      TARGET_ARMS.length * LISTABILITY.length * READERS.length * 2 + CHAIN_ARMS.length * 2 * 2 * 2
+    );
+    expect(deletedTargets).toBeGreaterThanOrEqual(TARGET_ARMS.length * LISTABILITY.length * 2);
   });
 });
