@@ -94,12 +94,12 @@ names the options that apply the value (`--recreate-via-cc-api` and
 cdkd wrote the record.
 
 If a deploy fails after it changed such a reader, the automatic rollback and
-`cdkd rollback` restore the reader's other properties. The record holds the
-earlier value only as `***`, so that part is sent as AWS holds it now. If the
+`cdkd rollback` restore the reader, and build the earlier value again as above.
+Where no reference gives it, that part is sent as AWS holds it now. If the
 deploy had changed it, the rollback warns, names the property, and
 `cdkd deploy` of the earlier template sends the earlier value. Where AWS does
-not return the property, `cdkd rollback` leaves the whole reader as it is, names
-it and exits `2`.
+not return the property either, `cdkd rollback` leaves the whole reader as it
+is, names it and exits `2`.
 
 > [!WARNING]
 > Versions of cdkd without this rule stored these values in plain text. The
