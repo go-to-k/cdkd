@@ -178,8 +178,8 @@ Only `UpdateReplacePolicy` has this effect; `DeletionPolicy` does not.
 
 A re-create cdkd makes for a change CloudFormation updates in place, such as
 an SNS subscription's filter policy, is not a replacement to CloudFormation, so
-`Retain` does not keep its copy: the rollback deletes the new copy first, then
-re-creates the old one. A rollback journal written by an older cdkd keeps the
+`Retain` does not keep its copy: the rollback deletes it and re-creates the old
+one, in the order an ordinary replacement's reversal takes. A rollback journal written by an older cdkd keeps the
 copy as before.
 
 So when the deploy kept the old resource, both copies survive the rollback,
