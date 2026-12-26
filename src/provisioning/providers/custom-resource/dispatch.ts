@@ -52,7 +52,18 @@ export async function sendRequest(
     this.logger.debug(`ServiceToken is SNS topic, publishing to: ${serviceToken}`);
     await this.publishToSns(serviceToken, request);
     onDelivered();
-    return { response: await this.pollS3Response(responseKey, logicalId, operation) };
+    return {
+      response: await this.pollS3Response(
+        responseKey,
+        logicalId,
+        operation,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mask
+      ),
+    };
   }
 
   await this.waitForBackingLambdaReady(serviceToken, logicalId, mask);

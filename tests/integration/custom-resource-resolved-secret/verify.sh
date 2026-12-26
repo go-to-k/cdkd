@@ -194,8 +194,9 @@ assert_versions_clean() {
 
 assert_refusal_text() {
   local txt="$1" line="$2" what="$3" head_seen=0 line_seen=0
-  if grep -q 'resolved to the value of a secret' <<<"${txt}"; then head_seen=1; fi
-  if grep -qF "Custom resource ${line}" <<<"${txt}"; then line_seen=1; fi
+  # Refused at the handler invoke, or before a nested stack that is handed the secret changes anything.
+  if grep -qE 'resolved to the value of a secret|holds a secure dynamic reference' <<<"${txt}"; then head_seen=1; fi
+  if grep -qF -e "Custom resource ${line}" -e "  - ${line}" <<<"${txt}"; then line_seen=1; fi
   if [ "${line_seen}" -eq 1 ] && [ "${head_seen}" -eq 0 ]; then
     echo "FAIL: ${what}: the refusal names ${line} but its wording drifted — fix verify.sh" >&2
     exit 1
