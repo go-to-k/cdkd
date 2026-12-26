@@ -33,12 +33,15 @@ fi
 export AWS_REGION="${REGION_A}"
 export CDKD_IT_5176_REGION_A="${REGION_A}"
 export CDKD_IT_5176_REGION_B="${REGION_B}"
+unset CDKD_IT_9249_PREFIX
 
 PRODUCER="CdkdSharedName5176"
 CONSUMER="CdkdSharedConsumer5176"
 CONSUMER_PARAM="/cdkd-5176/consumer"
 EXPORT_NAME_PREFIX="${PRODUCER}:ExportsOutputRef"
 INDEX_KEY="cdkd/_index/${REGION_A}/exports.json"
+NAMED_EXPORT="CdkdIt9249Shared"
+NAMED_CONSUMER_PARAM="/cdkd-9249/consumer"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 OUT_LOG="${TMPDIR:-/tmp}/cdkd-5176-verify.$$.log"
@@ -46,6 +49,8 @@ CLEANED_UP=0
 
 producer_param() { echo "/cdkd-5176/producer-$1"; }
 stage_of() { if [ "$1" = "${REGION_A}" ]; then echo RegionA; else echo RegionB; fi; }
+named_param() { echo "/cdkd-9249/named-$1"; }
+named_stack() { echo "CdkdNamedProducer9249$(stage_of "$1")"; }
 other_region() { if [ "$1" = "${REGION_A}" ]; then echo "${REGION_B}"; else echo "${REGION_A}"; fi; }
 
 # Delete by exact literal names only, never from a listing, so the sweep cannot widen.
@@ -55,6 +60,7 @@ reap_region() { # usage: reap_region <region>
     local r="$1"
     aws ssm delete-parameters --region "${r}" \
       --names "${CONSUMER_PARAM}" "$(producer_param "${REGION_A}")" "$(producer_param "${REGION_B}")" \
+      "${NAMED_CONSUMER_PARAM}" "$(named_param "${REGION_A}")" "$(named_param "${REGION_B}")" \
       >/dev/null 2>&1
     true
   )
@@ -71,7 +77,7 @@ cleanup() {
   reap_region "${REGION_A}"
   reap_region "${REGION_B}"
   for r in "${REGION_A}" "${REGION_B}"; do
-    for s in "${CONSUMER}" "${PRODUCER}"; do
+    for s in "${CONSUMER}" "${PRODUCER}" "$(named_stack "${r}")"; do
       if [ -f "${LOCAL_DIST}" ]; then
         node "${LOCAL_DIST}" state destroy "${s}" --state-bucket "${STATE_BUCKET:-}" \
           --region "${r}" --yes >/dev/null 2>&1
@@ -114,8 +120,29 @@ param_value() { # usage: param_value <region> <name>
   aws ssm get-parameter --region "$1" --name "$2" --query Parameter.Value --output text
 }
 
-assert_region() { # usage: assert_region <region> <v1|v2>
-  local r="$1" prefix="$2" other got
+# #9249: the consumer reads its own region's export of NAMED_EXPORT, whose producers' stack names differ.
+assert_named() { # usage: assert_named <region> <named prefix>
+  local r="$1" nprefix="$2" got
+  got="$(param_value "${r}" "$(named_param "${r}")")" || {
+    echo "FAIL: could not read $(named_param "${r}") in ${r}" >&2
+    exit 1
+  }
+  if [ "${got}" != "named" ]; then
+    echo "FAIL: $(named_param "${r}") in ${r} is '${got}', expected 'named'" >&2
+    exit 1
+  fi
+  got="$(param_value "${r}" "${NAMED_CONSUMER_PARAM}")" || {
+    echo "FAIL: could not read ${NAMED_CONSUMER_PARAM} in ${r}" >&2
+    exit 1
+  }
+  if [ "${got}" != "${nprefix}:$(named_param "${r}")" ]; then
+    echo "FAIL: ${NAMED_CONSUMER_PARAM} in ${r} is '${got}', expected '${nprefix}:$(named_param "${r}")' — the consumer imported another region's ${NAMED_EXPORT} (#9249)" >&2
+    exit 1
+  fi
+}
+
+assert_region() { # usage: assert_region <region> <v1|v2> [<named prefix>]
+  local r="$1" prefix="$2" nprefix="${3:-v1}" other got
   other="$(other_region "${r}")"
   got="$(param_value "${r}" "$(producer_param "${r}")")" || {
     echo "FAIL: could not read $(producer_param "${r}") in ${r}" >&2
@@ -135,7 +162,8 @@ assert_region() { # usage: assert_region <region> <v1|v2>
     echo "FAIL: ${CONSUMER_PARAM} in ${r} is '${got}', expected '${prefix}:$(producer_param "${r}")' — the consumer imported another region's export" >&2
     exit 1
   fi
-  for s in "${PRODUCER}" "${CONSUMER}"; do
+  assert_named "${r}" "${nprefix}"
+  for s in "${PRODUCER}" "${CONSUMER}" "$(named_stack "${r}")"; do
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${s}/${r}/state.json" >/dev/null
   done
   echo "    $(stage_of "${r}"): producer and consumer in ${r}, consumer reads '${got}'"
@@ -147,33 +175,34 @@ env -u CDKD_TEST_UPDATE CDKD_NO_LIVE=1 node "${LOCAL_DIST}" deploy '**' \
 assert_region "${REGION_A}" v1
 assert_region "${REGION_B}" v1
 
-echo "==> Phase 2: list '**' shows all four stacks"
+echo "==> Phase 2: list '**' shows all six stacks"
 LIST_OUT="$(env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" list '**')"
 printf '%s\n' "${LIST_OUT}"
 for line in "RegionA/Producer (${PRODUCER})" "RegionA/Consumer (${CONSUMER})" \
-  "RegionB/Producer (${PRODUCER})" "RegionB/Consumer (${CONSUMER})"; do
+  "RegionB/Producer (${PRODUCER})" "RegionB/Consumer (${CONSUMER})" \
+  "RegionA/NamedProducer ($(named_stack "${REGION_A}"))" "RegionB/NamedProducer ($(named_stack "${REGION_B}"))"; do
   if ! grep -qxF "${line}" <<<"${LIST_OUT}"; then
     echo "FAIL: 'cdkd list **' does not print '${line}'" >&2
     exit 1
   fi
 done
-if [ "$(printf '%s\n' "${LIST_OUT}" | grep -c .)" != "4" ]; then
-  echo "FAIL: 'cdkd list **' printed $(printf '%s\n' "${LIST_OUT}" | grep -c .) line(s), expected 4" >&2
+if [ "$(printf '%s\n' "${LIST_OUT}" | grep -c .)" != "6" ]; then
+  echo "FAIL: 'cdkd list **' printed $(printf '%s\n' "${LIST_OUT}" | grep -c .) line(s), expected 6" >&2
   exit 1
 fi
 
-echo "==> Phase 3: deploy '**' again is a no-op for all four stacks"
+echo "==> Phase 3: deploy '**' again is a no-op for all six stacks"
 REDEPLOY_OUT="$(env -u CDKD_TEST_UPDATE CDKD_NO_LIVE=1 node "${LOCAL_DIST}" deploy '**' \
   --state-bucket "${STATE_BUCKET}" --yes 2>&1)"
 printf '%s\n' "${REDEPLOY_OUT}"
 NOOPS="$(grep -c 'No changes detected. Stack is up to date.' <<<"${REDEPLOY_OUT}" || true)"
 STARTED="$(grep -c 'Deploying stack:' <<<"${REDEPLOY_OUT}" || true)"
-if [ "${STARTED}" != "4" ]; then
-  echo "FAIL: the redeploy started ${STARTED} stack(s), expected 4" >&2
+if [ "${STARTED}" != "6" ]; then
+  echo "FAIL: the redeploy started ${STARTED} stack(s), expected 6" >&2
   exit 1
 fi
-if [ "${NOOPS}" != "4" ]; then
-  echo "FAIL: the redeploy reported 'No changes detected' for ${NOOPS} of 4 stacks" >&2
+if [ "${NOOPS}" != "6" ]; then
+  echo "FAIL: the redeploy reported 'No changes detected' for ${NOOPS} of 6 stacks" >&2
   exit 1
 fi
 
@@ -211,11 +240,39 @@ if [ "${GOT}" != "v1:$(producer_param "${HELD_REGION}")" ]; then
 fi
 echo "    ${TARGET_REGION} consumer reads its own region's producer"
 
+echo "==> Phase 4b: update the consumer whose region the ${NAMED_EXPORT} index entry does NOT hold (#9249)"
+INDEX_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${INDEX_KEY}" -)"
+HELD_NAMED="$(printf '%s' "${INDEX_JSON}" | NAMED_EXPORT="${NAMED_EXPORT}" node -e '
+  let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+    const e = (JSON.parse(s).exports ?? {})[process.env.NAMED_EXPORT];
+    if (!e) { console.error("no index entry for " + process.env.NAMED_EXPORT); process.exit(1); }
+    console.log(`${e.producerRegion} ${e.producerStack}`);
+  });')"
+HELD_NAMED_REGION="${HELD_NAMED%% *}"
+case "${HELD_NAMED}" in
+  "${REGION_A} $(named_stack "${REGION_A}")" | "${REGION_B} $(named_stack "${REGION_B}")") ;;
+  *)
+    echo "FAIL: the ${NAMED_EXPORT} index entry is '${HELD_NAMED}', neither region's named producer" >&2
+    exit 1
+    ;;
+esac
+NAMED_TARGET="$(other_region "${HELD_NAMED_REGION}")"
+# Keep the consumer's Phase 4 value, so only the #9249 parameter changes.
+if [ "${NAMED_TARGET}" = "${TARGET_REGION}" ]; then KEEP_UPDATE=true; else KEEP_UPDATE=false; fi
+echo "    index holds ${HELD_NAMED}; updating $(stage_of "${NAMED_TARGET}")/Consumer in ${NAMED_TARGET}"
+CDKD_TEST_UPDATE="${KEEP_UPDATE}" CDKD_IT_9249_PREFIX=v3 CDKD_NO_LIVE=1 node "${LOCAL_DIST}" deploy \
+  "$(stage_of "${NAMED_TARGET}")/Consumer" --exclusively --state-bucket "${STATE_BUCKET}" --yes 2>&1 | tee "${OUT_LOG}"
+assert_named "${NAMED_TARGET}" v3
+assert_named "${HELD_NAMED_REGION}" v1
+echo "    ${NAMED_TARGET} consumer reads its own region's ${NAMED_EXPORT}, not ${HELD_NAMED}"
+
 echo "==> Phase 5: destroy 'RegionB/Consumer' only"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy 'RegionB/Consumer' \
   --state-bucket "${STATE_BUCKET}" --force
 assert_gone "consumer parameter still exists in ${REGION_B} after destroying RegionB/Consumer" \
   aws ssm get-parameter --region "${REGION_B}" --name "${CONSUMER_PARAM}"
+assert_gone "#9249 consumer parameter still exists in ${REGION_B} after destroying RegionB/Consumer" \
+  aws ssm get-parameter --region "${REGION_B}" --name "${NAMED_CONSUMER_PARAM}"
 assert_gone "state file for ${CONSUMER} in ${REGION_B} still exists after destroying RegionB/Consumer" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${CONSUMER}/${REGION_B}/state.json"
 param_value "${REGION_A}" "${CONSUMER_PARAM}" >/dev/null
@@ -229,11 +286,12 @@ env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy '**' \
   --state-bucket "${STATE_BUCKET}" --force --purge-events
 
 for r in "${REGION_A}" "${REGION_B}"; do
-  for name in "${CONSUMER_PARAM}" "$(producer_param "${REGION_A}")" "$(producer_param "${REGION_B}")"; do
+  for name in "${CONSUMER_PARAM}" "$(producer_param "${REGION_A}")" "$(producer_param "${REGION_B}")" \
+    "${NAMED_CONSUMER_PARAM}" "$(named_param "${REGION_A}")" "$(named_param "${REGION_B}")"; do
     assert_gone "parameter ${name} still exists in ${r} after destroy" \
       aws ssm get-parameter --region "${r}" --name "${name}"
   done
-  for s in "${PRODUCER}" "${CONSUMER}"; do
+  for s in "${PRODUCER}" "${CONSUMER}" "$(named_stack "${r}")"; do
     assert_gone "state file for ${s} in ${r} still exists after destroy" \
       aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${s}/${r}/state.json"
   done
@@ -244,7 +302,7 @@ if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${INDEX_
   LEFT="$(aws s3 cp "s3://${STATE_BUCKET}/${INDEX_KEY}" - | PRODUCER="${PRODUCER}" node -e '
     let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
       const left = Object.values(JSON.parse(s).exports ?? {}).filter(
-        (e) => e.producerStack === process.env.PRODUCER
+        (e) => e.producerStack === process.env.PRODUCER || e.producerStack.startsWith("CdkdNamedProducer9249")
       );
       console.log(left.map((e) => e.producerRegion).join(" "));
     });')"
@@ -256,4 +314,4 @@ fi
 
 trap - EXIT INT TERM
 rm -f "${OUT_LOG}"
-echo "[verify] PASS — shared-stackname-multi-region: both regions' stacks under one stackName deployed, listed, re-deployed as a no-op, imported their own region's export, and were destroyed region by region"
+echo "[verify] PASS — shared-stackname-multi-region: both regions' stacks under one stackName deployed, listed, re-deployed as a no-op, imported their own region's export (also from a differently named producer, #9249), and were destroyed region by region"

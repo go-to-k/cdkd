@@ -15,6 +15,21 @@ export class ProducerStack extends cdk.Stack {
   }
 }
 
+/** The name each region's differently named producer exports (#9249). */
+export const NAMED_EXPORT = 'CdkdIt9249Shared';
+
+/** covers: AWS::SSM::Parameter */
+export class NamedProducerStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props: cdk.StackProps) {
+    super(scope, id, props);
+    const parameter = new ssm.StringParameter(this, 'NamedParam', {
+      parameterName: `/cdkd-9249/named-${this.region}`,
+      stringValue: 'named',
+    });
+    this.exportValue(parameter.parameterName, { name: NAMED_EXPORT });
+  }
+}
+
 export interface ConsumerStackProps extends cdk.StackProps {
   readonly producerParameterName: string;
 }
@@ -27,6 +42,11 @@ export class ConsumerStack extends cdk.Stack {
     new ssm.StringParameter(this, 'ConsumerParam', {
       parameterName: '/cdkd-5176/consumer',
       stringValue: `${prefix}:${props.producerParameterName}`,
+    });
+    const namedPrefix = process.env['CDKD_IT_9249_PREFIX'] ?? 'v1';
+    new ssm.StringParameter(this, 'NamedConsumerParam', {
+      parameterName: '/cdkd-9249/consumer',
+      stringValue: `${namedPrefix}:${cdk.Fn.importValue(NAMED_EXPORT)}`,
     });
   }
 }

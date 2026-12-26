@@ -283,6 +283,9 @@ CI_CONFIGS="$CI_CONFIGS in-run-consumer-order/O"
 BUG_CONFIGS="$BUG_CONFIGS in-run-consumer-order/O-prefix:NoStaleImport"
 # events-index/CdkdEventsIndex.tla (#9293).
 CI_CONFIGS="$CI_CONFIGS events-index/E"
+# export-index-region/CdkdExportIndexRegion.tla (#9249; R-none-prefix: before #5176).
+CI_CONFIGS="$CI_CONFIGS export-index-region/R"
+BUG_CONFIGS="$BUG_CONFIGS export-index-region/R-prefix:BindsOwnRegion export-index-region/R-none-prefix:BindsOwnRegion"
 BUG_CONFIGS="$BUG_CONFIGS events-index/E-prefix:EveryRunListed"
 BUG_CONFIGS="$BUG_CONFIGS export-index-removal/E-prefix:NoSilentStaleEntry export-index-removal/K-after-prefix:NoSilentStaleEntry export-index-removal/E-first-only:NoSilentStaleEntry export-index-removal/E-rewrite:NoSilentStaleEntry export-index-removal/E-guard:NoSilentStaleEntry export-index-removal/K-overlap:NoSilentStaleEntry"
 # import-destroy-race/CdkdImportDestroyRace.tla (#9203; I-lock-only, I-concurrent, I-skip-listed: weaker checks;
@@ -370,6 +373,7 @@ module_for() {
     state-destroy-order) echo MC.tla ;;
     destroy-consumer-recheck) echo CdkdDestroyConsumerRecheck.tla ;;
     export-index-removal) echo CdkdExportIndexRemoval.tla ;;
+    export-index-region) echo CdkdExportIndexRegion.tla ;;
     import-destroy-race) echo CdkdImportDestroyRace.tla ;;
     events-index) echo CdkdEventsIndex.tla ;;
     in-run-consumer-order) echo CdkdInRunConsumerOrder.tla ;;

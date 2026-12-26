@@ -51,9 +51,11 @@ export class CfnFallbackCache {
     this.deps = deps;
   }
 
+  /** `onFailure` takes a failed listing in place of the warning. */
   async lookupCfnExport(
     exportName: string,
-    context?: ResolverContext
+    context?: ResolverContext,
+    onFailure?: (error: unknown) => void
   ): Promise<{ value: string; exportingStackId?: string } | undefined> {
     const listingKey = credentialFingerprint(ambientCredentialConfig());
     let listing = this.cfnExportsPromises.get(listingKey);
@@ -79,6 +81,10 @@ export class CfnFallbackCache {
       }
       return undefined;
     } catch (error) {
+      if (onFailure) {
+        onFailure(error);
+        return undefined;
+      }
       // not-in-class(this.deps.resolverRegion): a region, operator-supplied (--region) or a
       // state-record field.
       this.deps

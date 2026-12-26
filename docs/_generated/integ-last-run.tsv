@@ -695,7 +695,7 @@ schema-v18-to-v19-migration	2026-12-24T03:12:43Z	PASS	706	verify.sh	PR 9073 at 8
 schema-v5-to-v6-migration	2026-11-29T12:49:13Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v6-to-v7-migration	2026-11-29T12:49:16Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v7-to-v8-migration	2026-11-29T11:38:43Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-schema-v8-to-v9-migration	2026-11-29T10:56:07Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
+schema-v8-to-v9-migration	2026-12-26T08:24:17Z	PASS	161	verify.sh	rc ok, orph clean; #9249 run, us-east-2 own bucket
 schema-v9-to-v10-migration	2026-11-29T11:27:07Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
 scrub-nested-child	2026-12-26T07:25:53Z	PASS	236	verify.sh	PR for #9366 on the 729518518 build: rc ok, orph clean
 sdk-ccapi-crossref	2026-11-29T12:31:56Z	PASS	128	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -723,7 +723,7 @@ sg-ingress-secret-source	2026-11-29T20:15:47Z	PASS	121	verify.sh	#7330 2e217ae71
 sg-ingress-source-replacement	2026-12-23T14:16:17Z	PASS	125	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 sg-rule-description-update	2026-12-23T14:23:03Z	PASS	281	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 sgw-file-share-encryption-removal	2026-12-21T17:20:19Z	PASS	2069	verify.sh	rc ok, orph clean; #8818 final head, all phases
-shared-stackname-multi-region	2026-11-29T12:43:19Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
+shared-stackname-multi-region	2026-12-26T08:24:17Z	PASS	151	verify.sh	rc ok, orph clean; #9249 Phase 4b, us-east-2/us-west-1 own bucket
 sns-event-source	2026-11-29T12:58:40Z	PASS	69	verify.sh	rc ok, orph clean; #7208 full sweep
 sns-inline-subscription	2026-12-22T20:42:38Z	PASS	63	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 sns-pending-subscription	2026-12-05T02:07:13Z	PASS	75	verify.sh	rc ok, orph clean; Phase 1b pending subscription attributes updated in place (#7715); pre-fix probe RED at Phase 1b
